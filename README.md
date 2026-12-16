@@ -17,7 +17,7 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 
-The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md).
+The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md).
 
 ## Development setup
 

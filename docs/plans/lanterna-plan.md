@@ -119,13 +119,49 @@
 - Richiede il Mac per compilare e provare.
 - Si sviluppa in parallelo su un ramo dedicato, partendo da `initial-development`; il lavoro Windows continua sul suo ramo. Il nucleo `core/` è condiviso: le modifiche al nucleo fatte su un ramo vanno portate sull'altro.
 - Prima di iniziare: setup macOS nel README (Rust, ffmpeg, `brew install mpv`, `bash tools/make-samples.sh`, `cargo test -p lanterna-core`).
-- Prerequisito dalla fase 2: binding UniFFI per Swift.
+- Prerequisito dalla fase 2: binding UniFFI per Swift. Si fanno in 4.A dentro `macos/ffi/`, una crate separata che avvolge il nucleo senza modificarlo.
+- Specifica in [docs/macos-app-spec.md](../macos-app-spec.md). Stessa disposizione e stesse funzioni di Windows, con l'aspetto nativo del Mac (scelto il 2026-12-16).
+- Ramo `macos-development`; ogni passo ha un suo ramo `macos-development-stepN-…` e una PR verso `macos-development`. Gli aggiornamenti di `initial-development` vengono uniti con un merge (mai rebase).
+- Ambiente Mac verificato il 2026-12-16: macOS 27.2 su Apple Silicon, Xcode con Swift 6.4, Rust 1.100 (rustup di Homebrew, `/opt/homebrew/opt/rustup/bin` nel PATH), mpv 0.42 di Homebrew con `macvk`. Il nucleo passa tutti i test sul Mac (29 unitari + 20 di integrazione).
+- Tutto il codice Mac sta in `macos/`: niente modifiche a `core/`, al `Cargo.toml` o al `Cargo.lock` della radice, salvo necessità (da segnalare nella PR).
 
-- [ ] Progetto Swift + AppKit che usa il nucleo tramite UniFFI
-- [ ] Video di mpv in un livello grafico nativo
-- [ ] Controlli sovrapposti, barra dei menu, schermo intero nativo
-- [ ] Now Playing, Picture-in-Picture, gesti del trackpad
-- [ ] Associazione dei formati, firma e notarizzazione
+### 4.0 Prototipo del video e scelta
+
+- [ ] Prototipo in `prototypes/macos-video/` (Swift + AppKit, libmpv chiamata direttamente): video con `wid` + `gpu-next` + `macvk` e, a confronto, l'API di rendering OpenGL in un `CAOpenGLLayer`
+- [ ] Misurare finestra visibile, file caricato e primo fotogramma (H.264 1080p e HEVC 4K HDR, prima esecuzione e mediana di 7 a cache calda)
+- [ ] Verificare una barra sfocata (`NSVisualEffectView`) sopra il video, il ridimensionamento e lo schermo intero nativo
+- [ ] Verificare l'uscita HDR sullo schermo del Mac
+- [ ] Scegliere la strada e annotare qui la decisione con i numeri
+
+### 4.A Base dell'app
+
+- [ ] Crate `macos/ffi` (`lanterna-ffi`) con i binding UniFFI del nucleo, test Rust e generazione del codice Swift
+- [ ] Pacchetto Swift e `macos/build.sh` che produce `Lanterna.app`; una prova Swift apre un campione tramite il ponte
+- [ ] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, `--measure`; tempi nella stessa fascia di Windows
+- [ ] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
+- [ ] Controlli: barra inferiore sfocata, titolo in alto, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
+- [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
+- [ ] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
+- [ ] Schermata vuota, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
+- [ ] Barra dei menu di base con le scorciatoie
+- [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
+- [ ] Verifica con input reale, catture e misure di avvio
+
+### 4.B Integrazioni macOS e menu
+
+- [ ] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
+- [ ] Now Playing e tasti multimediali
+- [ ] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
+- [ ] Finestra delle impostazioni essenziali (⌘,)
+- [ ] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
+- [ ] Menu del Dock
+
+### 4.C Distribuzione
+
+- [ ] libmpv e le sue librerie dentro `Lanterna.app`
+- [ ] Decidere Intel o app universale
+- [ ] Associazione dei formati video
+- [ ] Firma Developer ID, notarizzazione e DMG
 
 ## Fase 5 — Rilascio
 
