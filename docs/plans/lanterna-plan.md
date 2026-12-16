@@ -206,7 +206,7 @@
 - [ ] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
 - [x] `Theme.swift` allineato a `windows/src/theme.rs` e controlli con la grafica di Windows: barra inferiore, titolo in alto accanto ai semafori, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
 - [x] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
-- [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
+- [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
 - [ ] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
 - [x] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
 - [x] Barra dei menu di base con le scorciatoie

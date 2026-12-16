@@ -1,0 +1,111 @@
+import AppKit
+import ImageIO
+import LanternaCore
+
+/// What the seek tooltip shows for the pointer's position, and where the thumbnails come from.
+///
+/// The player gets one thumbnail generator (its own libmpv instance, created on the first request and
+/// only ever used from the loader's queue); the JPEG files it writes are cached on disk.
+final class SeekPreview {
+    private let tooltip: SeekTooltipView
+    private let loader: ThumbnailLoader<CGImage>
+    private var path: String?
+    private var duration: Double = 0
+    private var aspect: CGFloat = 16.0 / 9.0
+    private var hasVideo = false
+
+    init(tooltip: SeekTooltipView) {
+        self.tooltip = tooltip
+        let source = ThumbnailSource()
+        sourceBox = source
+        loader = ThumbnailLoader(queue: DispatchQueue(label: "lanterna.thumbnails", qos: .userInitiated)) { secs in
+            try source.image(at: secs)
+        }
+        loader.onImage = { [weak tooltip] image in tooltip?.setImage(image) }
+        loader.onUnsupported = { [weak self] in self?.dropThumbnails() }
+    }
+
+    private let sourceBox: ThumbnailSource
+
+    /// A new file is loaded (or `nil` when there is none).
+    func fileChanged(_ info: MediaInfo?) {
+        hide()
+        loader.reset()
+        tooltip.setImage(nil)
+        path = info?.path
+        duration = info?.duration ?? 0
+        hasVideo = (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
+        if let info, hasVideo { aspect = CGFloat(info.videoWidth) / CGFloat(info.videoHeight) }
+        sourceBox.path = path
+    }
+
+    /// The pointer is at `fraction` of the seek bar; `anchorX` and `barTop` are in the tooltip's
+    /// superview's coordinates.
+    func hover(fraction: Double, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
+        guard duration > 0, path != nil else { return hide() }
+        let secs = min(max(fraction, 0), 1) * duration
+        let thumbs = hasVideo && !loader.isUnsupported
+        tooltip.show(
+            text: TimeFormat.clock(secs), withThumb: thumbs, aspect: aspect,
+            anchorX: anchorX, barTop: barTop, containerWidth: containerWidth)
+        if thumbs { loader.request(seconds: secs) }
+    }
+
+    func hide() {
+        loader.cancel()
+        tooltip.hide()
+    }
+
+    private func dropThumbnails() {
+        tooltip.setImage(nil)
+    }
+}
+
+/// Makes thumbnail images with the core's generator. Touched only from the loader's queue, except
+/// `path`, which is set on the main thread before a file's first request.
+private final class ThumbnailSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _path: String?
+    private var generator: ThumbnailGenerator?
+    private var generatorFailed = false
+
+    var path: String? {
+        get { lock.withLock { _path } }
+        set { lock.withLock { _path = newValue } }
+    }
+
+    func image(at secs: Double) throws -> CGImage {
+        guard let path else { throw ThumbnailFailure.failed }
+        if generatorFailed { throw ThumbnailFailure.unsupported }
+        if generator == nil {
+            do {
+                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
+            } catch {
+                Log.error("thumbnails unavailable: \(error)")
+                generatorFailed = true
+                throw ThumbnailFailure.unsupported
+            }
+        }
+        guard let generator else { throw ThumbnailFailure.failed }
+        let file: String
+        do {
+            file = try generator.thumbnailAt(path: path, secs: secs)
+        } catch LanternaError.Unsupported {
+            throw ThumbnailFailure.unsupported
+        } catch {
+            throw ThumbnailFailure.failed
+        }
+        // Decode here, off the main thread, so showing it costs nothing.
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(src, 0, options)
+        else { throw ThumbnailFailure.failed }
+        return image
+    }
+
+    static var cacheDir: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
+    }
+}

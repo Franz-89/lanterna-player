@@ -8,6 +8,7 @@ final class ControlsView: NSView {
     let bottomBar = BottomBarView()
     let osd = OSDView()
     let glyph = GlyphView()
+    let tooltip = SeekTooltipView()
 
     /// Whether the bars are shown (the target of the fade, not its current opacity).
     private(set) var isShown = false
@@ -17,7 +18,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [topBar, bottomBar, osd, glyph] as [NSView] { addSubview(sub) }
+        for sub in [topBar, bottomBar, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
     }
@@ -59,6 +60,7 @@ final class ControlsView: NSView {
         guard shown != isShown else { return }
         isShown = shown
         let target = barFrame(shown: shown)
+        if !shown { tooltip.hide() }
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shown ? 1 : 0
@@ -73,6 +75,15 @@ final class ControlsView: NSView {
             bottomBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().setFrameOrigin(target.origin)
         }
+    }
+
+    /// Where the seek tooltip anchors for a pointer at `fraction` of the seek bar: the x of that point
+    /// and the top of the (shown) bar, in this view's coordinates.
+    func seekAnchor(fraction: Double) -> (x: CGFloat, barTop: CGFloat) {
+        let seek = bottomBar.seek
+        let local = CGPoint(x: seek.frame.minX + Theme.knobR + CGFloat(min(max(fraction, 0), 1)) * (seek.frame.width - 2 * Theme.knobR), y: 0)
+        let x = convert(local, from: bottomBar).x
+        return (x, barFrame(shown: true).minY)
     }
 
     // MARK: Hit testing
