@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: PlayerWindow!
     private var videoView: VideoView!
     private var controls: ControlsController!
+    private var empty: EmptyStateView!
+    private var menu: MainMenu!
     private var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
     private let startup: Startup
@@ -28,7 +30,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func prepare() {
         buildWindow()
         Timing.markWindow()
-        buildMenu()
+        menu = MainMenu(
+            window: window, controls: controls, player: { [weak self] in self?.controller }, openFile: { [weak self] in self?.chooseFile() })
+        menu.install()
+        if measure, initialFile == nil {
+            // Nothing will play: the measure is the time to the empty window.
+            DispatchQueue.main.async {
+                Timing.emit()
+                NSApp.terminate(nil)
+            }
+        }
         // The player was started in the background by `main`; the first file (from the arguments) is
         // already opening. Only wire it to the window here.
         startup.whenReady { [weak self] result in self?.playerReady(result) }
@@ -48,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Files from Finder, `open -a Lanterna file` and drops on the Dock icon. The first one opens;
     /// a later one replaces it in the same window.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first(where: { $0.isFileURL }) else { return }
+        guard let url = VideoFiles.pick(from: urls) else { return }
         if controller == nil {
             pendingFile = url.path
         } else {
@@ -61,12 +72,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func buildWindow() {
         window = PlayerWindow()
         window.delegate = self
-        let root = NSView(frame: window.contentLayoutRect)
-        root.wantsLayer = true
-        root.layer?.backgroundColor = Theme.background.cgColor
+        let root = DropView(frame: window.contentLayoutRect)
+        root.onDrop = { [weak self] urls in self?.openDropped(urls) }
         window.contentView = root
         videoView = VideoView(frame: root.bounds)
         root.addSubview(videoView)
+        // The empty state sits above the video and goes away when a file plays. With a file on the
+        // command line it starts hidden so the video is the first thing drawn.
+        empty = EmptyStateView()
+        empty.frame = root.bounds
+        empty.onOpen = { [weak self] in self?.chooseFile() }
+        root.addSubview(empty)
+        showEmptyState(initialFile == nil)
         window.makeKeyAndOrderFront(nil)
         // The controls come after the window is on screen: they are not needed for the first frame.
         controls = ControlsController(window: window)
@@ -87,11 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         renderer = ready.renderer
         ready.controller.onFileLoaded = { [weak self] info in
             self?.window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)))
-            self?.window.title = info.title ?? URL(fileURLWithPath: info.path).lastPathComponent
+            self?.window.title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            self?.showEmptyState(false)
             self?.controls.fileLoaded(info)
         }
         ready.controller.onEndOfFile = { [weak self] reason in
-            if case .error = reason { self?.report(Strings.cannotOpen, onScreen: true) }
+            if case .error = reason { self?.openFailed(Strings.cannotOpen) }
         }
         ready.controller.onError = { [weak self] message in self?.report(message) }
         controls.connect(player: ready.controller)
@@ -101,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.terminate(nil)
         }
         videoView.show(renderer: ready.renderer)
-        if let error = ready.openError { report("\(Strings.cannotOpen): \(error)", onScreen: true) }
+        if let error = ready.openError { openFailed("\(Strings.cannotOpen): \(error)") }
         if let file = pendingFile { open(file) }
     }
 
@@ -109,8 +127,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try controller?.open(path)
         } catch {
-            report("\(Strings.cannotOpen): \(error)", onScreen: true)
+            openFailed("\(Strings.cannotOpen): \(error)")
         }
+    }
+
+    /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
+    private func openFailed(_ message: String) {
+        Log.error(message)
+        window.title = Strings.appName
+        controls.mediaFailed()
+        showEmptyState(true)
+        controls.showError(Strings.cannotOpen)
+    }
+
+    /// The empty state replaces the video while nothing plays.
+    private func showEmptyState(_ visible: Bool) {
+        empty.isHidden = !visible
+        videoView.isHidden = visible
+    }
+
+    private func openDropped(_ urls: [URL]) {
+        guard let url = VideoFiles.pick(from: urls) else { return }
+        if controller == nil { pendingFile = url.path } else { open(url.path) }
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).
@@ -135,50 +174,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: Actions
 
-    @objc private func openDocument(_ sender: Any?) {
+    /// The open panel (⌘O and the button). Not modal, so playback keeps running behind it.
+    private func chooseFile() {
         let panel = NSOpenPanel()
         panel.message = Strings.openPanelMessage
-        panel.allowedContentTypes = [.movie, .audiovisualContent]
+        panel.allowedContentTypes = VideoFiles.contentTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url.path)
-    }
-
-    @objc private func showAbout(_ sender: Any?) {
-        NSApp.orderFrontStandardAboutPanel(nil)
-    }
-
-    // MARK: Menu
-
-    private func buildMenu() {
-        let main = NSMenu()
-        main.addItem(submenu(Strings.appName) { menu in
-            menu.addItem(withTitle: Strings.about, action: #selector(showAbout(_:)), keyEquivalent: "").target = self
-            menu.addItem(.separator())
-            menu.addItem(withTitle: Strings.hide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-            menu.addItem(.separator())
-            menu.addItem(withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        })
-        main.addItem(submenu(Strings.fileMenu) { menu in
-            menu.addItem(withTitle: Strings.open, action: #selector(openDocument(_:)), keyEquivalent: "o").target = self
-            menu.addItem(withTitle: Strings.close, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        })
-        let windowMenu = submenu(Strings.windowMenu) { menu in
-            menu.addItem(withTitle: Strings.minimize, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-            menu.addItem(withTitle: Strings.zoom, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.open(url.path)
         }
-        main.addItem(windowMenu)
-        NSApp.mainMenu = main
-        NSApp.windowsMenu = windowMenu.submenu
-    }
-
-    private func submenu(_ title: String, _ fill: (NSMenu) -> Void) -> NSMenuItem {
-        let item = NSMenuItem()
-        let menu = NSMenu(title: title)
-        fill(menu)
-        item.submenu = menu
-        return item
     }
 }
 
+/// The content view: accepts files dropped anywhere on the window, in every state, and shows a thin
+/// amber outline while a drag is over it.
+final class DropView: NSView {
+    var onDrop: (([URL]) -> Void)?
+    private let outline = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.background.cgColor
+        outline.borderColor = Theme.warm.faded(0.5).cgColor
+        outline.borderWidth = 2
+        outline.cornerRadius = 12
+        outline.opacity = 0
+        layer?.addSublayer(outline)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        withoutActions { outline.frame = bounds.insetBy(dx: 8, dy: 8) }
+    }
+
+    private func files(_ info: NSDraggingInfo) -> [URL] {
+        (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+
+    private func highlight(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Theme.hoverAnim)
+        outline.opacity = on ? 1 : 0
+        CATransaction.commit()
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard VideoFiles.pick(from: files(sender)) != nil else { return [] }
+        highlight(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { highlight(false) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { highlight(false) }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        highlight(false)
+        let urls = files(sender)
+        guard VideoFiles.pick(from: urls) != nil else { return false }
+        onDrop?(urls)
+        return true
+    }
+}

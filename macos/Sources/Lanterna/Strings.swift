@@ -1,8 +1,40 @@
+import Foundation
+
 /// All interface text (Italian for now; a String Catalog replaces this later).
 enum Strings {
     static let appName = "Lanterna"
     static let about = "Informazioni su Lanterna"
+    static let settings = "Impostazioni…"
     static let hide = "Nascondi Lanterna"
+    static let hideOthers = "Nascondi altre"
+    static let showAll = "Mostra tutte"
+    static let playbackMenu = "Riproduzione"
+    static let audioMenu = "Audio"
+    static let audioTracks = "Traccia audio"
+    static let subtitlesMenu = "Sottotitoli"
+    static let videoMenu = "Video"
+    static let helpMenu = "Aiuto"
+    static let bringAllToFront = "Porta tutto in primo piano"
+    static let nextChapter = "Capitolo successivo"
+    static let previousChapter = "Capitolo precedente"
+    static let speedUp = "Aumenta velocità"
+    static let speedDown = "Riduci velocità"
+    static let speedNormal = "Velocità normale"
+    static let volumeUp = "Alza il volume"
+    static let volumeDown = "Abbassa il volume"
+    static let muteItem = "Muto"
+    static let loadSubtitles = "Carica sottotitoli…"
+    static let loadSubtitlesMessage = "Scegli un file di sottotitoli"
+    static let subtitlesLoaded = "Sottotitoli caricati"
+    static let subtitlesFailed = "Impossibile caricare i sottotitoli"
+    static let screenshot = "Istantanea"
+    static let screenshotSaved = "Schermata salvata"
+    static let screenshotFailed = "Impossibile salvare la schermata"
+    static func seekForward(_ secs: Int) -> String { "Avanti di \(secs) s" }
+    static func seekBack(_ secs: Int) -> String { "Indietro di \(secs) s" }
+    static func seekOffset(_ secs: Double) -> String { "\(secs < 0 ? "−" : "+")\(Int(abs(secs).rounded())) s" }
+    static func speed(_ value: Double) -> String { "Velocità \(value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "it_IT"))))×" }
+    static func audioTrack(_ label: String) -> String { "Audio: \(label)" }
     static let quit = "Esci da Lanterna"
     static let fileMenu = "File"
     static let open = "Apri…"
@@ -12,6 +44,8 @@ enum Strings {
     static let zoom = "Ingrandisci"
     static let openPanelMessage = "Scegli un video da riprodurre"
     static let cannotOpen = "Impossibile aprire il file"
+    static let openFile = "Apri file"
+    static let emptyHint = "Trascina qui un video o premi ⌘O"
 
     // On-screen messages (OSD)
     static let muted = "Audio disattivato"

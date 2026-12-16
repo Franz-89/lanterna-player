@@ -41,6 +41,8 @@ enum Theme {
     static let warmGlow = rgba(1.0, 0.62, 0.20, 0.30)
     static let buttonBg = white(0.10)
     static let buttonBorder = white(0.16)
+    /// The cream flame of the lantern.
+    static let flame = rgba(1.0, 0.95, 0.80, 0.95)
 
     // MARK: Bottom bar
 
@@ -169,6 +171,8 @@ enum Theme {
     static var bodyFont: NSFont { .monospacedDigitSystemFont(ofSize: fontBody, weight: .regular) }
     static var titleFont: NSFont { .systemFont(ofSize: fontTitle, weight: .semibold) }
     static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .regular) }
+    static var emptyNameFont: NSFont { .systemFont(ofSize: fontEmptyName, weight: .light) }
+    static var emptyHintFont: NSFont { .systemFont(ofSize: fontEmptyHint, weight: .regular) }
 
     // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
 
