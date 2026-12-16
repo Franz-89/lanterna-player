@@ -25,6 +25,33 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     fileprivate(set) var context: CGLContextObj?
     /// Set and read on the main thread only.
     fileprivate weak var layer: CALayer?
+    /// The pass that projects 360 video; created on first use, on the GL thread.
+    fileprivate let sphere = SpherePass()
+    /// Size of the current video, from the main thread.
+    fileprivate var videoSize = CGSize.zero
+    private let frameLock = NSLock()
+    private var frameReady = true
+    private var sphereObserver: Any?
+
+    override init() {
+        super.init()
+        sphereObserver = NotificationCenter.default.addObserver(forName: .lanternaSphereChanged, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            if let size = note.userInfo?["videoSize"] as? CGSize { videoSize = size }
+            layer?.setNeedsDisplay()
+        }
+    }
+
+    deinit { if let sphereObserver { NotificationCenter.default.removeObserver(sphereObserver) } }
+
+    /// Whether mpv announced a frame since the last time it was rendered; clears the flag. A redraw caused
+    /// by the 360 view alone reuses the picture already in the offscreen texture.
+    fileprivate func takeFrameReady() -> Bool {
+        frameLock.withLock {
+            defer { frameReady = false }
+            return frameReady
+        }
+    }
 
     func makeLayer() -> any VideoLayer { GLVideoLayer(renderer: self) }
 
@@ -41,6 +68,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     func detach() {
         guard let player, let context else { return }
         CGLSetCurrentContext(context)
+        sphere.free()
         player.detachRenderer()
         CGLSetCurrentContext(nil)
         self.player = nil
@@ -78,6 +106,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     }
 
     func onFrameReady() {
+        frameLock.withLock { frameReady = true }
         DispatchQueue.main.async { [weak self] in self?.layer?.setNeedsDisplay() }
     }
 }
@@ -134,14 +163,36 @@ final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
         if let player = renderer.player, width > 0, height > 0 {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame
-            // when there is no new one. This layer's framebuffer is not 0 and arrives upside down, so ask
-            // the core to flip. The result tells whether the frame is new.
-            let result = try? player.renderFrame(fbo: framebuffer, width: width, height: height, flipY: true)
-            drewFrame = result ?? false
-            if result == nil {
-                glClearColor(0, 0, 0, 1)
-                glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+            let projection = player.projection()
+            if projection.kind == .equirectangular, renderer.sphere.prepare(video: renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize) {
+                // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
+                // frame), then the layer shows the perspective view of it.
+                let pass = renderer.sphere
+                if renderer.takeFrameReady() || pass.isEmpty {
+                    let result = try? player.renderFrame(fbo: GLint(pass.framebuffer), width: pass.size.width, height: pass.size.height, flipY: false)
+                    drewFrame = result ?? false
+                    if result != nil { pass.filled() }
+                }
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                if pass.isEmpty {
+                    glClearColor(0, 0, 0, 1)
+                    glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                } else {
+                    pass.draw(
+                        .init(view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV),
+                        width: width, height: height)
+                }
+            } else {
+                // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame
+                // when there is no new one. This layer's framebuffer is not 0 and arrives upside down, so ask
+                // the core to flip. The result tells whether the frame is new.
+                _ = renderer.takeFrameReady()
+                let result = try? player.renderFrame(fbo: framebuffer, width: width, height: height, flipY: true)
+                drewFrame = result ?? false
+                if result == nil {
+                    glClearColor(0, 0, 0, 1)
+                    glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                }
             }
             // mpv may leave another framebuffer bound.
             glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))

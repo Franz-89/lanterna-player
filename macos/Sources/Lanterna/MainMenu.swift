@@ -9,6 +9,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         var command: MenuCommand?
     }
 
+    /// A radio item of the 360 submenu: the mode it selects (`nil`: automatic).
+    private final class ProjectionItem: NSMenuItem {
+        var choice: ProjectionOverride?
+    }
+
     private unowned let window: PlayerWindow
     private let controls: ControlsController
     private let player: () -> PlayerController?
@@ -81,6 +86,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             full.keyEquivalentModifierMask = [.command, .control]
             let shot = add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), "s", command: .screenshot)
             shot.keyEquivalentModifierMask = [.command, .shift]
+            menu.addItem(.separator())
+            add360(to: menu)
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in
             menu.addItem(withTitle: Strings.minimize, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -94,6 +101,36 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         NSApp.mainMenu = main
         NSApp.windowsMenu = windowMenu.submenu
         NSApp.helpMenu = help.submenu
+    }
+
+    /// "Video a 360°": the mode for the current file (radio items) and "Ripristina vista".
+    private func add360(to menu: NSMenu) {
+        let parent = CommandItem(title: Strings.menu360, action: #selector(openSubmenu(_:)), keyEquivalent: "")
+        parent.command = .projectionMenu
+        parent.target = self
+        let sub = NSMenu(title: Strings.menu360)
+        sub.autoenablesItems = true
+        let mono = StereoLayout.mono
+        let modes: [(String, ProjectionOverride?)] = [
+            (Strings.projectionAuto, nil),
+            (Strings.projectionOn, .equirectangular(stereo: mono)),
+            (Strings.projectionOn180, .equirectangular180(stereo: mono)),
+            (Strings.projectionOff, .flat),
+        ]
+        for (title, choice) in modes {
+            let item = ProjectionItem(title: title, action: #selector(pickProjection(_:)), keyEquivalent: "")
+            item.choice = choice
+            item.target = self
+            sub.addItem(item)
+        }
+        sub.addItem(.separator())
+        let reset = CommandItem(title: Strings.resetView, action: #selector(resetView(_:)), keyEquivalent: "r")
+        reset.command = .resetView
+        reset.target = self
+        reset.keyEquivalentModifierMask = []
+        sub.addItem(reset)
+        parent.submenu = sub
+        menu.addItem(parent)
     }
 
     private func submenu(_ title: String, _ fill: (NSMenu) -> Void) -> NSMenuItem {
@@ -131,10 +168,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             chapterCount: info?.chapters.count ?? 0,
             audioTrackCount: info?.tracks.filter { $0.kind == .audio }.count ?? 0,
             speed: controls.state.speed,
+            is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let item = item as? ProjectionItem {
+            item.state = controls.look.choice == item.choice ? .on : .off
+            return MenuRules.isEnabled(.projectionMode, context)
+        }
         guard let item = item as? CommandItem, let command = item.command else { return true }
         let context = context
         switch command {
@@ -190,6 +232,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // MARK: Actions
 
     @objc private func showAbout(_ sender: Any?) { NSApp.orderFrontStandardAboutPanel(nil) }
+    /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
+    @objc private func openSubmenu(_ sender: Any?) {}
+    @objc private func pickProjection(_ sender: NSMenuItem) {
+        guard let item = sender as? ProjectionItem else { return }
+        controls.look.choose(item.choice)
+    }
+    @objc private func resetView(_ sender: Any?) { controls.look.resetView() }
     @objc private func showSettings(_ sender: Any?) {}
     @objc private func openDocument(_ sender: Any?) { openFile() }
     @objc private func closeWindow(_ sender: Any?) { window.performClose(nil) }

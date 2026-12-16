@@ -26,6 +26,7 @@ struct Events {
     ends: Vec<EndReason>,
     errors: Vec<String>,
     states: Vec<PlaybackState>,
+    projections: Vec<Projection>,
 }
 
 #[derive(Default)]
@@ -64,6 +65,10 @@ impl PlayerListener for Recorder {
         self.cv.notify_all();
     }
     fn on_playback_restarted(&self) {}
+    fn on_projection_changed(&self, projection: Projection) {
+        self.ev.lock().unwrap().projections.push(projection);
+        self.cv.notify_all();
+    }
 }
 
 fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
@@ -227,4 +232,64 @@ fn settings_round_trip_through_mirror_types() {
     assert_eq!(load_settings(d).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
     assert!(!os_language().is_empty());
+}
+
+#[test]
+fn initial_view_comes_from_the_projection() {
+    let flat = Projection {
+        kind: ProjectionKind::Flat,
+        stereo: StereoLayout::Mono,
+        yaw: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        coverage_h: 360.0,
+        coverage_v: 180.0,
+        source: ProjectionSource::None,
+    };
+    assert_eq!(initial_view(flat), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+    let turned = Projection { kind: ProjectionKind::Equirectangular, yaw: 270.0, pitch: 10.0, ..flat };
+    let v = initial_view(turned);
+    assert_eq!((v.yaw, v.pitch, v.fov), (-90.0, 10.0, 90.0), "yaw wrapped to -180..180");
+}
+
+#[test]
+fn view_and_projection_api_on_a_360_file() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.open(sample("360-equirect-mono.mp4")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    {
+        let e = rec.ev.lock().unwrap();
+        let p = e.loaded[0].projection;
+        assert_eq!(p.kind, ProjectionKind::Equirectangular);
+        assert_eq!(p.source, ProjectionSource::Metadata);
+        assert_eq!(p.stereo, StereoLayout::Mono);
+    }
+    assert_eq!(player.projection().kind, ProjectionKind::Equirectangular);
+    assert_eq!(player.view().fov, 90.0);
+
+    player.set_view(30.0, 10.0, 60.0).unwrap();
+    let v = player.view();
+    assert_eq!((v.yaw, v.pitch, v.fov), (30.0, 10.0, 60.0));
+    player.rotate_view(200.0, 100.0).unwrap();
+    let v = player.view();
+    assert_eq!((v.yaw, v.pitch), (-130.0, 90.0), "yaw wraps, pitch stops at the pole");
+    player.zoom_view(2.0).unwrap();
+    assert_eq!(player.view().fov, 30.0, "clamped to the narrowest field");
+    assert!(player.zoom_view(0.0).is_err());
+    assert!(player.set_view(f64::NAN, 0.0, 90.0).is_err());
+    player.reset_view().unwrap();
+    assert_eq!(player.view(), initial_view(player.projection()));
+
+    // A manual choice is reported to the listener, and `None` goes back to the file.
+    player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
+    rec.wait("projection change", |e| !e.projections.is_empty());
+    assert_eq!(rec.ev.lock().unwrap().projections[0].kind, ProjectionKind::Flat);
+    assert_eq!(player.projection().source, ProjectionSource::Override);
+    player.set_projection(None).unwrap();
+    rec.wait("projection back", |e| e.projections.len() >= 2);
+    assert_eq!(player.projection().kind, ProjectionKind::Equirectangular);
+    player.shutdown();
 }

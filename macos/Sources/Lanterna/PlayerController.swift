@@ -17,6 +17,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onState: ((PlaybackState) -> Void)?
     var onEndOfFile: ((EndReason) -> Void)?
     var onError: ((String) -> Void)?
+    /// The 360 mode of the current file changed after loading (see `setProjection`).
+    var onProjection: ((Projection) -> Void)?
 
     private(set) var player: Player?
     private(set) var settings: Settings?
@@ -134,4 +136,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onPlaybackRestarted() {}
+
+    func onProjectionChanged(projection: Projection) {
+        DispatchQueue.main.async { [self] in onProjection?(projection) }
+    }
 }

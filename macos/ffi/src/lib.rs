@@ -6,14 +6,17 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
-//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowGeometry`, `Dirs`, `MpvOption`.
+//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
+//!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
+//!   `ViewState`.
 //! - Error: `LanternaError` (thrown by every fallible call).
 //! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
-//! - Free functions: `loadSettings(dir:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`.
+//! - Free functions: `loadSettings(dir:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
+//!   `initialView(projection:)`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -121,6 +124,169 @@ impl From<lc::Chapter> for Chapter {
     }
 }
 
+// ---------------------------------------------------------------- 360 video
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ProjectionKind {
+    Flat,
+    Equirectangular,
+    Cubemap,
+    Mesh,
+}
+
+impl From<lc::ProjectionKind> for ProjectionKind {
+    fn from(k: lc::ProjectionKind) -> Self {
+        match k {
+            lc::ProjectionKind::Flat => ProjectionKind::Flat,
+            lc::ProjectionKind::Equirectangular => ProjectionKind::Equirectangular,
+            lc::ProjectionKind::Cubemap => ProjectionKind::Cubemap,
+            lc::ProjectionKind::Mesh => ProjectionKind::Mesh,
+        }
+    }
+}
+
+impl From<ProjectionKind> for lc::ProjectionKind {
+    fn from(k: ProjectionKind) -> Self {
+        match k {
+            ProjectionKind::Flat => lc::ProjectionKind::Flat,
+            ProjectionKind::Equirectangular => lc::ProjectionKind::Equirectangular,
+            ProjectionKind::Cubemap => lc::ProjectionKind::Cubemap,
+            ProjectionKind::Mesh => lc::ProjectionKind::Mesh,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StereoLayout {
+    Mono,
+    TopBottom,
+    LeftRight,
+}
+
+impl From<lc::StereoLayout> for StereoLayout {
+    fn from(l: lc::StereoLayout) -> Self {
+        match l {
+            lc::StereoLayout::Mono => StereoLayout::Mono,
+            lc::StereoLayout::TopBottom => StereoLayout::TopBottom,
+            lc::StereoLayout::LeftRight => StereoLayout::LeftRight,
+        }
+    }
+}
+
+impl From<StereoLayout> for lc::StereoLayout {
+    fn from(l: StereoLayout) -> Self {
+        match l {
+            StereoLayout::Mono => lc::StereoLayout::Mono,
+            StereoLayout::TopBottom => lc::StereoLayout::TopBottom,
+            StereoLayout::LeftRight => lc::StereoLayout::LeftRight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ProjectionSource {
+    None,
+    Metadata,
+    Override,
+}
+
+impl From<lc::ProjectionSource> for ProjectionSource {
+    fn from(s: lc::ProjectionSource) -> Self {
+        match s {
+            lc::ProjectionSource::None => ProjectionSource::None,
+            lc::ProjectionSource::Metadata => ProjectionSource::Metadata,
+            lc::ProjectionSource::Override => ProjectionSource::Override,
+        }
+    }
+}
+
+impl From<ProjectionSource> for lc::ProjectionSource {
+    fn from(s: ProjectionSource) -> Self {
+        match s {
+            ProjectionSource::None => lc::ProjectionSource::None,
+            ProjectionSource::Metadata => lc::ProjectionSource::Metadata,
+            ProjectionSource::Override => lc::ProjectionSource::Override,
+        }
+    }
+}
+
+/// Projection of the current video. Angles are degrees.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Projection {
+    pub kind: ProjectionKind,
+    pub stereo: StereoLayout,
+    pub yaw: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    pub coverage_h: f64,
+    pub coverage_v: f64,
+    pub source: ProjectionSource,
+}
+
+impl From<lc::Projection> for Projection {
+    fn from(p: lc::Projection) -> Self {
+        Projection {
+            kind: p.kind.into(),
+            stereo: p.stereo.into(),
+            yaw: p.yaw,
+            pitch: p.pitch,
+            roll: p.roll,
+            coverage_h: p.coverage_h,
+            coverage_v: p.coverage_v,
+            source: p.source.into(),
+        }
+    }
+}
+
+impl From<Projection> for lc::Projection {
+    fn from(p: Projection) -> Self {
+        lc::Projection {
+            kind: p.kind.into(),
+            stereo: p.stereo.into(),
+            yaw: p.yaw,
+            pitch: p.pitch,
+            roll: p.roll,
+            coverage_h: p.coverage_h,
+            coverage_v: p.coverage_v,
+            source: p.source.into(),
+        }
+    }
+}
+
+/// A manual 360 choice for the current file (`None` in `set_projection` follows the file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ProjectionOverride {
+    Flat,
+    Equirectangular { stereo: StereoLayout },
+    Equirectangular180 { stereo: StereoLayout },
+}
+
+impl From<ProjectionOverride> for lc::ProjectionOverride {
+    fn from(o: ProjectionOverride) -> Self {
+        match o {
+            ProjectionOverride::Flat => lc::ProjectionOverride::Flat,
+            ProjectionOverride::Equirectangular { stereo } => lc::ProjectionOverride::Equirectangular { stereo: stereo.into() },
+            ProjectionOverride::Equirectangular180 { stereo } => {
+                lc::ProjectionOverride::Equirectangular180 { stereo: stereo.into() }
+            }
+        }
+    }
+}
+
+/// Where the 360 view is looking. Degrees; `fov` is the horizontal field of view (30 to 120).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ViewState {
+    pub yaw: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    pub fov: f64,
+}
+
+impl From<lc::ViewState> for ViewState {
+    fn from(v: lc::ViewState) -> Self {
+        ViewState { yaw: v.yaw, pitch: v.pitch, roll: v.roll, fov: v.fov }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MediaInfo {
     pub path: String,
@@ -133,6 +299,8 @@ pub struct MediaInfo {
     pub chapters: Vec<Chapter>,
     /// Stored position (seconds) playback is resuming from, if any.
     pub resume_position: Option<f64>,
+    /// How the picture maps onto the world (`Flat` for an ordinary video).
+    pub projection: Projection,
 }
 
 impl From<lc::MediaInfo> for MediaInfo {
@@ -146,6 +314,7 @@ impl From<lc::MediaInfo> for MediaInfo {
             tracks: m.tracks.into_iter().map(Into::into).collect(),
             chapters: m.chapters.into_iter().map(Into::into).collect(),
             resume_position: m.resume_position,
+            projection: m.projection.into(),
         }
     }
 }
@@ -347,6 +516,8 @@ pub trait PlayerListener: Send + Sync {
     fn on_error(&self, message: String);
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded` means the first frame is on screen.
     fn on_playback_restarted(&self);
+    /// The 360 mode of the current file changed after loading (a manual choice, see `Player::set_projection`).
+    fn on_projection_changed(&self, projection: Projection);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -375,6 +546,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_playback_restarted(&self) {
         self.0.on_playback_restarted();
+    }
+    fn on_projection_changed(&self, projection: lc::Projection) {
+        self.0.on_projection_changed(projection.into());
     }
 }
 
@@ -528,6 +702,43 @@ impl Player {
         Ok(self.inner.render_frame(fbo, width, height, flip_y)?)
     }
 
+    /// The projection in effect for the current file (the manual choice, else the file's metadata).
+    pub fn projection(&self) -> Projection {
+        self.inner.projection().into()
+    }
+
+    /// Forces 360 on or off for the current file; `None` follows the file again. The listener's
+    /// `on_projection_changed` reports the result.
+    pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Res<()> {
+        Ok(self.inner.set_projection(choice.map(Into::into))?)
+    }
+
+    /// The current 360 view. Cheap, safe to call from the main thread.
+    pub fn view(&self) -> ViewState {
+        self.inner.view().into()
+    }
+
+    /// Looks at `yaw`, `pitch` with a horizontal field of view `fov` (all degrees; clamped by the core).
+    /// Cheap and non-blocking, meant to be called every frame of a drag. No effect on flat video.
+    pub fn set_view(&self, yaw: f64, pitch: f64, fov: f64) -> Res<()> {
+        Ok(self.inner.set_view(yaw, pitch, fov)?)
+    }
+
+    /// Turns the view by `dyaw` (right +) and `dpitch` (up +) degrees.
+    pub fn rotate_view(&self, dyaw: f64, dpitch: f64) -> Res<()> {
+        Ok(self.inner.rotate_view(dyaw, dpitch)?)
+    }
+
+    /// Zooms by `factor` (> 1 zooms in).
+    pub fn zoom_view(&self, factor: f64) -> Res<()> {
+        Ok(self.inner.zoom_view(factor)?)
+    }
+
+    /// Back to the initial direction and a 90 degree field of view.
+    pub fn reset_view(&self) -> Res<()> {
+        Ok(self.inner.reset_view()?)
+    }
+
     pub fn report_swap(&self) {
         self.inner.report_swap();
     }
@@ -588,6 +799,12 @@ pub fn save_settings(settings: Settings, dir: String) -> Res<()> {
 #[uniffi::export]
 pub fn default_dirs() -> Dirs {
     lc::default_dirs().into()
+}
+
+/// The view a video with this projection starts with (its metadata direction, a 90 degree field).
+#[uniffi::export]
+pub fn initial_view(projection: Projection) -> ViewState {
+    lc::ViewState::initial(&projection.into()).into()
 }
 
 /// Two-letter language code of the operating system.

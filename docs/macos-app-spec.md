@@ -103,7 +103,12 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 | J / L | Seek −10 / +10 s |
 | ↑ / ↓, mouse wheel | Volume ± `settings.volume_step` |
 | Trackpad two-finger horizontal scroll | Seek proportionally to the scroll distance (OSD shows the offset); vertical scroll changes volume |
-| Trackpad pinch | Pinch out enters fullscreen, pinch in leaves it |
+| Trackpad pinch | Pinch out enters fullscreen, pinch in leaves it (on 360 video it zooms instead) |
+| Drag on a 360 video | Look around, with inertia (see "360 video"); the window is not dragged |
+| ⌘ + scroll / trackpad pinch (360 video) | Narrower / wider field of view (×1.1 per notch, 30–120°); OSD "Campo visivo N°". The plain wheel stays the volume |
+| ⌘+ / ⌘− (360 video) | Narrower / wider field of view |
+| ⌥ + arrows (360 video) | Turn the view 15° (left/right = heading, up/down = pitch). Not ⌃ + arrows: Mission Control uses them for spaces |
+| R (360 video), compass click, Video > Video a 360° > Ripristina vista | Reset the view (animated, 250 ms) |
 | M | Mute |
 | [ / ] | Speed −/+ 0.25 (0.25–4); ⌫ resets to 1 |
 | PgUp / PgDn (fn↑ / fn↓) | Previous / next chapter |
@@ -115,6 +120,16 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 
 - Bare Q does not quit (Mac convention; Windows keeps it).
 - Dragging the video area (not controls) moves the window when not fullscreen (`performDrag(with:)` after a small threshold, so clicks still toggle pause).
+
+## 360 video
+
+Same behaviour as Windows (`docs/windows-app-spec.md`, "360 video"); only the way the picture is projected and the shortcuts differ.
+
+- **Projection**: the core detects the projection and keeps the view (`Player.projection()`, `view()`, `rotateView`, `zoomView`, `setView`, `resetView`, `initialView(projection:)`; `PlayerListener.onProjectionChanged` after a menu choice; `MediaInfo.projection` at load). With `render_api = true` the core sets no shader: the libmpv OpenGL render API uses mpv's old renderer, which rejects the shader's `//!TYPE DYNAMIC float` parameters. Instead `SpherePass.swift` projects: while the projection is 360, mpv renders the flat picture into an offscreen texture at the video's size (capped at the GL maximum), and the layer draws it through a GLSL 150 port of `core/shaders/equirect.glsl` (same parameters and maths; first eye of stereo files). The texture is recreated only when its size changes, mpv renders only when it announced a new frame (a view change alone reuses the texture), and view changes redraw the layer also while paused. Flat video keeps the single pass. The offscreen texture is 8-bit, so HDR 360 video is shown in SDR.
+- **Compass**: 56 pt glass circle, 16 pt from the top right of the video, hidden for flat video, fading and sliding with the controls; wedge for the field of view, ticks every 30°, N/E/S/O turning with −yaw (N amber), centre dot, hover fill, click resets the view. Accessibility label "Ripristina vista", value "Direzione N°, campo visivo N°". Redrawn only on view or hover changes (`Controls/CompassView.swift`, geometry in `View360.swift`).
+- **Drag**: the press that passes the drag threshold looks around instead of moving the window (also in fullscreen); the maths and the inertia (τ 0.35 s, stop below 3°/s, cap 600°/s, none if the pointer rested 60 ms) are those of `windows/src/look360.rs` (`Look360`). Inertia and the reset run on a display link that exists only while they move.
+- **Menu**: Video > "Video a 360°": Automatico / Attivo / Attivo (180°) / Disattivato (radio, for the current file), separator, "Ripristina vista" (R, enabled while 360 is active). OSD "Video a 360°" / "Video normale" when the mode changes; "Proiezione a 360° non supportata" once at load for cube maps and meshes.
+- **Window**: as on Windows, only the first size follows the video's aspect ratio; for a 360 video the window does not keep that ratio afterwards (`PlayerWindow.setAspectLocked`), because the perspective view fills any shape.
 
 ## Persistence
 

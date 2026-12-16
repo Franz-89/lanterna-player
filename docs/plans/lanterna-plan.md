@@ -208,7 +208,7 @@
 - [x] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
 - [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
 - [x] Aspetto "vetro" di Windows su barra, messaggi, simbolo centrale e titolo
-- [ ] Video a 360°: bussola, trascinamento per guardarsi intorno, zoom e menu "Video a 360°" come su Windows
+- [x] Video a 360°: bussola, trascinamento per guardarsi intorno, zoom e menu "Video a 360°" come su Windows
 - [x] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
 - [x] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
 - [x] Barra dei menu di base con le scorciatoie

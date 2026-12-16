@@ -18,11 +18,25 @@ enum KeyAction: Equatable {
     case cycleAudio
     case nextFile
     case previousFile
+    /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
+    case look(yaw: Int, pitch: Int)
+    /// ⌘+ / ⌘− (360 video only): narrower (+1) or wider (−1) field of view.
+    case zoomView(steps: Int)
+    /// R (360 video only): back to the initial view.
+    case resetView
+
+    /// Whether the action belongs to 360 video: elsewhere the key is left alone.
+    var needs360: Bool {
+        switch self {
+        case .look, .zoomView, .resetView: true
+        default: false
+        }
+    }
 
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView: true
         default: false
         }
     }
@@ -34,9 +48,11 @@ enum KeyMap {
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 
     /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
-    /// and system ones); ⇧ only changes the arrows.
+    /// and system ones) except the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
+    /// Control's spaces); ⇧ only changes the arrows.
     static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
         let mods = modifiers.intersection([.command, .control, .option, .shift])
+        if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
         let shift = mods == [.shift]
         guard mods.isEmpty || shift else { return nil }
         switch keyCode {
@@ -59,6 +75,28 @@ enum KeyMap {
         case "p": return .previousFile
         case "s": return .cycleSubtitles
         case "a": return .cycleAudio
+        case "r": return .resetView
+        default: return nil
+        }
+    }
+
+    /// The keys with modifiers that only 360 video uses. ⌘+ may arrive as ⌘⇧= on some layouts.
+    private static func view360Action(
+        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
+    ) -> KeyAction? {
+        if mods == [.option] {
+            switch keyCode {
+            case left: return .look(yaw: -1, pitch: 0)
+            case right: return .look(yaw: 1, pitch: 0)
+            case up: return .look(yaw: 0, pitch: 1)
+            case down: return .look(yaw: 0, pitch: -1)
+            default: return nil
+            }
+        }
+        guard mods == [.command] || mods == [.command, .shift], let key = characters else { return nil }
+        switch key {
+        case "+", "=": return .zoomView(steps: 1)
+        case "-", "_": return .zoomView(steps: -1)
         default: return nil
         }
     }

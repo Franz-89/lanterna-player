@@ -42,7 +42,8 @@ final class PlayerWindow: NSWindow {
     /// resized the window, resizes it to ~70 % of the screen's visible frame, keeping the centre.
     func fit(toVideo size: NSSize) {
         guard size.width > 0, size.height > 0 else { return }
-        contentAspectRatio = size
+        videoSize = size
+        applyAspect()
         guard !sizedForVideo else { return }
         sizedForVideo = true
         guard !userResized, !styleMask.contains(.fullScreen), let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
@@ -61,6 +62,25 @@ final class PlayerWindow: NSWindow {
         frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
         guard frame != self.frame else { return }
         setFrame(frame, display: true)
+    }
+
+    private var videoSize: NSSize?
+    private var aspectLocked = true
+
+    /// Whether the window keeps the video's aspect ratio. A 360 video does not: its picture is shown
+    /// through a perspective view that fills any window shape (Windows only fits the first size).
+    func setAspectLocked(_ locked: Bool) {
+        aspectLocked = locked
+        applyAspect()
+    }
+
+    private func applyAspect() {
+        if aspectLocked, let videoSize {
+            contentAspectRatio = videoSize
+        } else {
+            // Setting the resize increments replaces any aspect ratio.
+            contentResizeIncrements = NSSize(width: 1, height: 1)
+        }
     }
 
     /// Called by the delegate when the user starts dragging a window edge.
