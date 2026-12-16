@@ -75,6 +75,8 @@ impl App {
             subtitle_current: self.st.subtitle_track,
             speed: self.st.speed,
             aspect: self.aspect,
+            projection: self.proj_choice,
+            is_360: self.is_360(),
             topmost: self.topmost,
             pip: self.win.is_pip(),
         }
@@ -128,6 +130,8 @@ impl App {
                 }
                 self.osd(&strings::aspect_ratio(a.label()));
             }
+            Action::Projection(choice) => self.set_projection_choice(choice),
+            Action::ResetView => self.execute(Command::ResetView),
             Action::ToggleTopmost => {
                 self.topmost = !self.topmost;
                 window::set_topmost(self.hwnd, self.topmost);

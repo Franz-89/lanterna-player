@@ -36,6 +36,7 @@ pub mod glyph {
     pub const SUBTITLES: char = '\u{E7F0}';
     pub const FULLSCREEN: char = '\u{E740}';
     pub const WINDOWED: char = '\u{E73F}';
+    pub const FOLDER: char = '\u{ED25}';
     pub const CLOSE: char = '\u{E711}';
     pub const CHEVRON_LEFT: char = '\u{E76B}';
     pub const CHEVRON_RIGHT: char = '\u{E76C}';
@@ -97,6 +98,14 @@ impl Widget {
             active: false,
             clickable: false,
         }
+    }
+
+    /// Hover lives on its own visual. Only compare pixels in the base layer.
+    pub fn same_paint(&self, other: &Self) -> bool {
+        self.id == other.id && self.visible == other.visible && (!self.visible || (
+            self.rect == other.rect && self.kind == other.kind && self.enabled == other.enabled
+            && self.pressed == other.pressed && self.focused == other.focused && self.active == other.active
+        ))
     }
 
     /// Area that reacts to the pointer; sliders get a taller target than their track.

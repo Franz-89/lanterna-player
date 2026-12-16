@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::mpv::MpvLib;
 use lanterna_core::{
-    CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules,
-    RenderHost, ResumeStore, SeekPrecision, Settings, SubtitleMode, ThumbnailGenerator, Track, TrackKind,
+    CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, ProjectionKind,
+    ProjectionOverride, ProjectionSource, RenderHost, ResumeRules, ResumeStore, SeekPrecision, Settings, StereoLayout, SubtitleMode,
+    ThumbnailGenerator, Track, TrackKind, ViewState,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -92,6 +93,7 @@ struct Recorder {
     /// Everything the listener saw, in order, with the time of the call.
     log: Mutex<Vec<(Instant, Ev)>>,
     tracks_changed: Mutex<Vec<Vec<Track>>>,
+    projections: Mutex<Vec<Projection>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,9 @@ impl PlayerListener for Recorder {
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
         self.log.lock().unwrap().push((Instant::now(), Ev::TracksChanged));
         self.tracks_changed.lock().unwrap().push(tracks);
+    }
+    fn on_projection_changed(&self, projection: Projection) {
+        self.projections.lock().unwrap().push(projection);
     }
 }
 
@@ -765,6 +770,319 @@ fn sidecar_subtitle_is_visible_to_the_track_choice() {
         let info = f.rec.loaded.lock().unwrap()[0].clone();
         let ext = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.external).expect("sidecar in MediaInfo").id;
         wait_for(10, "sidecar selected", || f.player.state().subtitle_track == Some(ext));
+        f.player.shutdown();
+    });
+}
+
+// --- 360 degree video ---------------------------------------------------------------------------
+
+fn sample_or_skip(name: &str) -> bool {
+    let ok = sample(name).is_file();
+    if !ok {
+        eprintln!("SKIPPED: sample {name} missing (run tools/make-samples.sh)");
+    }
+    ok
+}
+
+#[test]
+fn detection_reads_every_sample_flavour() {
+    if !sample_or_skip("360-equirect-mono.mp4") {
+        return;
+    }
+    let d = |n: &str| lanterna_core::projection::detect(&sample(n));
+    let mono = d("360-equirect-mono.mp4").expect("V2 mono");
+    assert_eq!((mono.kind, mono.stereo), (ProjectionKind::Equirectangular, StereoLayout::Mono));
+    assert_eq!((mono.yaw, mono.pitch, mono.roll, mono.coverage_h, mono.coverage_v), (0.0, 0.0, 0.0, 360.0, 180.0));
+    assert_eq!(mono.source, ProjectionSource::Metadata);
+    let mkv = d("360-equirect-mono.mkv").expect("MKV");
+    assert_eq!((mkv.kind, mkv.stereo), (ProjectionKind::Equirectangular, StereoLayout::Mono));
+    let v1 = d("360-equirect-v1.mp4").expect("Google V1");
+    assert_eq!((v1.kind, v1.yaw), (ProjectionKind::Equirectangular, 90.0));
+    let tb = d("360-equirect-stereo-tb.mp4").expect("top-bottom");
+    assert_eq!(tb.stereo, StereoLayout::TopBottom);
+    for flat in ["360-equirect-nometa.mp4", "h264-1080p.mp4", "hevc10-hdr10-2160p.mp4", "multi-audio-subs.mkv", "truncated.mp4", "subs.ass"] {
+        assert_eq!(d(flat), None, "{flat}");
+    }
+}
+
+#[test]
+fn media_info_and_state_report_the_projection() {
+    if !sample_or_skip("360-equirect-mono.mp4") {
+        return;
+    }
+    run(90, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(info.projection, Projection::flat());
+        assert_eq!(f.player.projection(), Projection::flat());
+        assert_eq!(f.player.view(), ViewState::default());
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+
+        let info = open_and_wait(&f, "360-equirect-mono.mp4");
+        assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
+        assert!(info.projection.is_360());
+        assert_eq!(f.player.projection(), info.projection);
+        // Shader on, output stretched to the window for the shader.
+        assert!(f.player.mpv_property("glsl-shaders").unwrap().contains("equirect.glsl"));
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
+
+        // Back to a flat file: everything restored.
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(info.projection, Projection::flat());
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
+
+        // MKV, V1 (initial heading 90) and top-bottom stereo.
+        assert_eq!(open_and_wait(&f, "360-equirect-mono.mkv").projection.kind, ProjectionKind::Equirectangular);
+        let v1 = open_and_wait(&f, "360-equirect-v1.mp4");
+        assert_eq!(v1.projection.yaw, 90.0);
+        assert_eq!(f.player.view().yaw, 90.0, "the view starts at the metadata direction");
+        let tb = open_and_wait(&f, "360-equirect-stereo-tb.mp4");
+        assert_eq!(tb.projection.stereo, StereoLayout::TopBottom);
+        assert!(f.player.mpv_property("glsl-shader-opts").unwrap().contains("eq_stereo=1"));
+        // A file without metadata stays flat.
+        assert_eq!(open_and_wait(&f, "360-equirect-nometa.mp4").projection, Projection::flat());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn view_setters_clamp_wrap_and_reach_mpv() {
+    if !sample_or_skip("360-equirect-mono.mp4") {
+        return;
+    }
+    run(90, |dll| {
+        let f = start(&dll, |_| {});
+        // Not a 360 video: calls are accepted and change nothing.
+        open_and_wait(&f, "h264-1080p.mp4");
+        f.player.set_view(10.0, 10.0, 60.0).unwrap();
+        assert_eq!(f.player.view(), ViewState::default());
+
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        assert_eq!(f.player.view(), ViewState::default());
+        f.player.set_view(190.0, 120.0, 10.0).unwrap();
+        let v = f.player.view();
+        assert_eq!((v.yaw, v.pitch, v.fov), (-170.0, 90.0, 30.0));
+        f.player.set_view(10.0, -20.0, 200.0).unwrap();
+        assert_eq!((f.player.view().yaw, f.player.view().pitch, f.player.view().fov), (10.0, -20.0, 120.0));
+        f.player.set_view(0.0, 0.0, 90.0).unwrap();
+        f.player.rotate_view(175.0, 100.0).unwrap();
+        f.player.rotate_view(10.0, 0.0).unwrap();
+        let v = f.player.view();
+        assert_eq!((v.yaw, v.pitch), (-175.0, 90.0));
+        f.player.zoom_view(2.0).unwrap();
+        assert_eq!(f.player.view().fov, 45.0);
+        f.player.zoom_view(100.0).unwrap();
+        assert_eq!(f.player.view().fov, 30.0);
+        f.player.zoom_view(0.01).unwrap();
+        assert_eq!(f.player.view().fov, 120.0);
+        assert!(matches!(f.player.zoom_view(0.0), Err(CoreError::InvalidArgument(_))));
+        assert!(f.player.set_view(f64::NAN, 0.0, 90.0).is_err());
+        // The latest value reaches mpv through the view thread.
+        f.player.set_view(33.0, 22.0, 70.0).unwrap();
+        wait_for(5, "view pushed to mpv", || {
+            let o = f.player.mpv_property("glsl-shader-opts").unwrap_or_default();
+            o.contains("eq_yaw=33.0000") && o.contains("eq_pitch=22.0000") && o.contains("eq_fov=70.0000")
+        });
+        f.player.reset_view().unwrap();
+        assert_eq!(f.player.view(), ViewState::default());
+        wait_for(5, "reset pushed", || f.player.mpv_property("glsl-shader-opts").unwrap_or_default().contains("eq_yaw=0.0000"));
+
+        // A burst of updates (a fast drag) returns at once and the last one wins.
+        let t = Instant::now();
+        for i in 0..2000 {
+            f.player.rotate_view(0.05, 0.0).unwrap();
+            let _ = i;
+        }
+        assert!(t.elapsed() < Duration::from_millis(100), "2000 view updates took {:?}", t.elapsed());
+        let want = f.player.view();
+        wait_for(5, "last value pushed", || {
+            f.player.mpv_property("glsl-shader-opts").unwrap_or_default().contains(&format!("eq_yaw={:.4}", want.yaw))
+        });
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn projection_override_on_a_flat_file_and_back() {
+    if !sample_or_skip("360-equirect-nometa.mp4") {
+        return;
+    }
+    run(90, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "360-equirect-nometa.mp4");
+        assert_eq!(info.projection, Projection::flat());
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+
+        f.player.set_projection(Some(ProjectionOverride::Equirectangular { stereo: StereoLayout::Mono })).unwrap();
+        let p = f.player.projection();
+        assert!(p.is_360() && p.source == ProjectionSource::Override);
+        assert!(f.player.mpv_property("glsl-shaders").unwrap().contains("equirect.glsl"));
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        f.player.set_view(40.0, 0.0, 60.0).unwrap();
+        assert_eq!(f.player.view().yaw, 40.0);
+
+        // Switching between overrides keeps the shader, restarts the view and tells the listener.
+        f.player.set_projection(Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::TopBottom })).unwrap();
+        assert_eq!(f.player.view(), ViewState::default());
+        let o = f.player.mpv_property("glsl-shader-opts").unwrap();
+        assert!(o.contains("eq_cov_h=180.0000") && o.contains("eq_stereo=1"), "{o}");
+
+        f.player.set_projection(None).unwrap();
+        assert_eq!(f.player.projection(), Projection::flat());
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
+        wait_for(5, "listener told", || f.rec.projections.lock().unwrap().len() >= 3);
+        let seen = f.rec.projections.lock().unwrap().clone();
+        assert!(seen[0].is_360() && seen[1].coverage_h == 180.0 && seen[2] == Projection::flat(), "{seen:?}");
+
+        // Forcing flat on a real 360 file, then automatic again; an override does not survive another file.
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        assert!(f.player.projection().is_360());
+        f.player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
+        assert!(!f.player.projection().is_360());
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        f.player.set_projection(None).unwrap();
+        assert!(f.player.projection().is_360());
+        f.player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
+        let info = open_and_wait(&f, "360-equirect-mono.mkv");
+        assert!(info.projection.is_360(), "the override was for the previous file");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn screenshot_of_a_360_video_does_not_break_headless() {
+    if !sample_or_skip("360-equirect-mono.mp4") {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        // Headless (vo=null): must be an error or a file, never a hang or panic.
+        let out = f.data.path().join("shot.png");
+        let _ = f.player.screenshot(&out);
+        f.player.shutdown();
+    });
+}
+
+fn median(mut v: Vec<Duration>) -> Duration {
+    v.sort();
+    v[v.len() / 2]
+}
+
+#[test]
+fn normal_files_pay_nothing_for_360_detection() {
+    run(120, |dll| {
+        // The detector alone: a few small reads on every normal file, nothing for other extensions.
+        for name in ["h264-1080p.mp4", "hevc10-hdr10-2160p.mp4", "multi-audio-subs.mkv"] {
+            let path = sample(name);
+            if !path.is_file() {
+                continue;
+            }
+            let runs: Vec<Duration> = (0..30)
+                .map(|_| {
+                    let t = Instant::now();
+                    assert_eq!(lanterna_core::projection::detect(&path), None);
+                    t.elapsed()
+                })
+                .collect();
+            let m = median(runs);
+            eprintln!("detect({name}) median {m:?}");
+            assert!(m < Duration::from_millis(5), "detection of {name} took {m:?}");
+        }
+        // Whole load: the same file with and without an extension the detector looks at.
+        let src = sample("h264-1080p.mp4");
+        if !src.is_file() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let with = dir.path().join("a.mp4");
+        let without = dir.path().join("a.mpeg4");
+        std::fs::copy(&src, &with).unwrap();
+        std::fs::copy(&src, &without).unwrap();
+        let f = start(&dll, |_| {});
+        let load_time = |p: &Path| {
+            let before = f.rec.loaded.lock().unwrap().len();
+            let t = Instant::now();
+            f.player.open(p).unwrap();
+            wait_for(20, "loaded", || f.rec.loaded.lock().unwrap().len() > before);
+            t.elapsed()
+        };
+        let _ = load_time(&with); // warm the shader cache and the file cache
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for _ in 0..7 {
+            a.push(load_time(&with));
+            b.push(load_time(&without));
+        }
+        let (ma, mb) = (median(a), median(b));
+        eprintln!("load: with detection {ma:?}, without {mb:?}");
+        assert!(ma < mb + Duration::from_millis(25), "detection added {:?}", ma.saturating_sub(mb));
+        f.player.shutdown();
+    });
+}
+
+/// Renders the 360 view to images in `core/target-360-check/` through a real (minimised) mpv window.
+/// Run by hand: `cargo test -p lanterna-core --test integration -- --ignored --test-threads=1 render_360`.
+#[test]
+#[ignore = "opens an mpv window and writes images; run by hand"]
+fn render_360_check_images() {
+    if !sample_or_skip("360-equirect-mono.mp4") {
+        return;
+    }
+    run(180, |dll| {
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target-360-check");
+        std::fs::create_dir_all(&out).unwrap();
+        let f = start(&dll, |c| {
+            for (k, v) in [("vo", "gpu-next"), ("force-window", "yes"), ("geometry", "1280x720"), ("window-minimized", "yes"), ("hwdec", "auto-safe")] {
+                c.mpv_options.push((k.into(), v.into()));
+            }
+        });
+        let shot = |f: &Fixture, name: &str, yaw: f64, pitch: f64, fov: f64| {
+            f.player.set_view(yaw, pitch, fov).unwrap();
+            let want = format!("eq_fov={:.4}", f.player.view().fov);
+            wait_for(5, "view pushed", || f.player.mpv_property("glsl-shader-opts").unwrap_or_default().contains(&want));
+            std::thread::sleep(Duration::from_millis(400));
+            f.player.screenshot(&out.join(name)).unwrap();
+        };
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        f.player.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        for (name, yaw, pitch, fov) in [
+            ("mono-yaw000-pitch00-fov90.png", 0.0, 0.0, 90.0),
+            ("mono-yaw090-pitch00-fov90.png", 90.0, 0.0, 90.0),
+            ("mono-yaw180-pitch00-fov90.png", 180.0, 0.0, 90.0),
+            ("mono-yaw-090-pitch00-fov90.png", -90.0, 0.0, 90.0),
+            ("mono-yaw000-pitch45-fov60.png", 0.0, 45.0, 60.0),
+            ("mono-yaw000-pitch-45-fov100.png", 0.0, -45.0, 100.0),
+            ("mono-yaw000-pitch90-fov100.png", 0.0, 90.0, 100.0),
+            ("mono-yaw000-pitch-90-fov100.png", 0.0, -90.0, 100.0),
+            ("mono-yaw180-pitch00-fov120-seam.png", 180.0, 0.0, 120.0),
+            ("mono-yaw045-pitch20-fov30-zoomed.png", 45.0, 20.0, 30.0),
+            ("mono-yaw000-pitch00-fov120-wide.png", 0.0, 0.0, 120.0),
+        ] {
+            shot(&f, name, yaw, pitch, fov);
+        }
+        // Roll from a forced override is not exposed by the setters; stereo and the MKV/V1 files:
+        open_and_wait(&f, "360-equirect-stereo-tb.mp4");
+        f.player.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        shot(&f, "stereo-tb-yaw000-pitch00-fov90.png", 0.0, 0.0, 90.0);
+        open_and_wait(&f, "360-equirect-v1.mp4");
+        f.player.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        f.player.reset_view().unwrap();
+        shot(&f, "v1-initial-heading90.png", f.player.view().yaw, 0.0, 90.0);
+        // A flat file with metadata missing, forced to 360 and back.
+        open_and_wait(&f, "360-equirect-nometa.mp4");
+        f.player.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        f.player.screenshot(&out.join("nometa-flat-before-override.png")).unwrap();
+        f.player.set_projection(Some(ProjectionOverride::Equirectangular { stereo: StereoLayout::Mono })).unwrap();
+        shot(&f, "nometa-forced-360-yaw000.png", 0.0, 0.0, 90.0);
+        f.player.set_projection(None).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        f.player.screenshot(&out.join("nometa-flat-after-override.png")).unwrap();
         f.player.shutdown();
     });
 }

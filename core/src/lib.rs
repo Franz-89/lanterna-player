@@ -8,10 +8,12 @@ pub mod error;
 pub mod mpv;
 pub mod player;
 pub mod playlist;
+pub mod projection;
 pub mod resume;
 pub mod settings;
 pub mod thumbnails;
 pub mod tracks;
+pub mod view360;
 mod util;
 
 pub use error::{CoreError, Result};
@@ -19,7 +21,9 @@ pub use player::{
     Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
 };
 pub use playlist::FolderPlaylist;
+pub use projection::{Projection, ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout};
 pub use resume::{ResumeRules, ResumeStore};
 pub use settings::{Dirs, Settings, SubtitleMode, WindowGeometry, default_dirs, os_language};
 pub use thumbnails::ThumbnailGenerator;
 pub use tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks};
+pub use view360::{FOV_DEFAULT, FOV_MAX, FOV_MIN, PITCH_LIMIT, ViewState};

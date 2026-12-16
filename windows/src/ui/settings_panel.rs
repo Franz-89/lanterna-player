@@ -4,7 +4,7 @@
 
 use lanterna_core::{Settings, SubtitleMode};
 
-use super::gfx::{Align, Canvas};
+use super::gfx::{Align, Canvas, Result};
 use super::widgets::glyph;
 use crate::strings;
 use crate::theme;
@@ -224,7 +224,7 @@ pub struct SettingsPanel {
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
-    /// Height of the visible panel in dip (the client height).
+    /// Height inside the floating panel in dip.
     pub height: f32,
     pub hot: Option<Part>,
     pub pressed: Option<Part>,
@@ -244,7 +244,7 @@ impl SettingsPanel {
 
     /// Total height of the rows and the footnote, in dip.
     pub fn content_height(&self) -> f32 {
-        self.row_top(self.rows.len()) + 64.0
+        self.row_top(self.rows.len()) + 52.0
     }
 
     pub fn max_scroll(&self) -> f32 {
@@ -265,7 +265,7 @@ impl SettingsPanel {
     }
 
     pub fn close_rect() -> Rect {
-        Rect::new(theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0, 16.0, 36.0, 36.0)
+        Rect::new(theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
     }
 
     /// Rectangle of the control of row `i` (scrolled), panel-local dip.
@@ -273,12 +273,12 @@ impl SettingsPanel {
         let top = self.row_top(i) - self.scroll;
         match self.rows[i].control {
             Control::Switch { .. } => Rect::new(theme::SETTINGS_PAD, top, Self::inner_w(), theme::SETTINGS_SWITCH_ROW_H - 6.0),
-            _ => Rect::new(theme::SETTINGS_PAD, top + 22.0, Self::inner_w(), theme::SETTINGS_CONTROL_H),
+            _ => Rect::new(theme::SETTINGS_PAD, top + 25.0, Self::inner_w(), theme::SETTINGS_CONTROL_H),
         }
     }
 
     fn stepper_arrow_w() -> f32 {
-        36.0
+        theme::SETTINGS_CONTROL_H
     }
 
     /// Every clickable part with its rectangle, scrolled; the close button is fixed.
@@ -306,7 +306,8 @@ impl SettingsPanel {
     /// The part under a panel-local point. Rows scrolled under the header are not clickable there.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
         let parts = self.parts();
-        parts.iter().find(|(p, r)| r.contains(x, y) && (*p == Part::Close || y >= theme::SETTINGS_HEADER_H)).map(|(p, _)| *p)
+        let in_rows = y >= theme::SETTINGS_HEADER_H && y < self.height - 8.0;
+        parts.iter().find(|(p, r)| r.contains(x, y) && (*p == Part::Close || in_rows)).map(|(p, _)| *p)
     }
 
     pub fn stops(&self) -> Vec<Stop> {
@@ -414,36 +415,46 @@ impl SettingsPanel {
 
     // ------------------------------------------------------------------ drawing
 
-    pub fn draw(&self, c: &Canvas) {
+    pub fn draw(&self, c: &Canvas) -> Result<()> {
         let w = theme::SETTINGS_W;
-        c.fill_rrect(Rect::new(0.0, 0.0, w, self.height), 0.0, theme::SETTINGS_BG);
-        c.fill_rrect(Rect::new(0.0, 0.0, c.hairline(), self.height), 0.0, theme::BAR_BORDER);
-
-        // Rows scroll underneath the header.
-        c.push_clip(Rect::new(0.0, theme::SETTINGS_HEADER_H, w, (self.height - theme::SETTINGS_HEADER_H).max(0.0)));
-        for (i, row) in self.rows.iter().enumerate() {
-            self.draw_row(c, i, row);
-        }
-        let foot_top = self.row_top(self.rows.len()) - self.scroll;
-        c.text(strings::SETTINGS_FOOTNOTE, Rect::new(theme::SETTINGS_PAD, foot_top + 8.0, Self::inner_w(), 40.0), &c.fonts.note_wrap, theme::TEXT_DIM);
-        c.pop_clip();
-
-        // Header on top of the scrolled rows.
-        c.fill_rrect(Rect::new(c.hairline(), 0.0, w, theme::SETTINGS_HEADER_H), 0.0, theme::SETTINGS_BG);
-        c.text(strings::SETTINGS_TITLE, Rect::new(theme::SETTINGS_PAD, 16.0, 220.0, 36.0), &c.fonts.title, theme::TEXT);
+        let x = theme::SETTINGS_PAD;
+        let head = theme::SETTINGS_HEADER_H;
+        c.text(strings::SETTINGS_TITLE, Rect::new(x, 18.0, 220.0, 36.0), &c.fonts.title, theme::TEXT);
         let close = Self::close_rect();
-        if self.pressed == Some(Part::Close) {
-            c.fill_rrect(close, 8.0, theme::PRESSED_BG);
-        } else if self.hot == Some(Part::Close) {
-            c.fill_rrect(close, 8.0, theme::HOVER_BG);
-        }
-        c.icon(glyph::CLOSE, close, theme::ICON_SIZE, theme::ICON);
+        c.fill_rrect(close, close.h / 2.0, self.highlight(Part::Close).unwrap_or(theme::BUTTON_BG));
+        c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
+        c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
         if self.focus_visible && self.focus == Stop::Close {
-            c.stroke_rrect(close.inflate(1.0, 1.0), 9.0, 2.0, theme::FOCUS_RING);
+            c.focus(close, close.h / 2.0);
         }
+        c.fill_rrect(Rect::new(x, head - 10.0, Self::inner_w(), c.hairline()), 0.0, theme::BUTTON_BORDER);
+
+        // Always balance the clip, including on a failed brush allocation.
+        let viewport = (self.height - head - 8.0).max(0.0);
+        c.push_clip(Rect::new(0.0, head, w, viewport));
+        let result = self.draw_rows(c);
+        c.pop_clip();
+        if self.max_scroll() > 0.0 {
+            let h = viewport * viewport / (viewport + self.max_scroll());
+            let y = head + (viewport - h) * self.scroll / self.max_scroll();
+            c.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
+        }
+        result
     }
 
-    fn highlight(&self, part: Part) -> Option<crate::theme::Color> {
+    fn draw_rows(&self, c: &Canvas) -> Result<()> {
+        for (i, row) in self.rows.iter().enumerate() {
+            let top = self.row_top(i) - self.scroll;
+            if top < self.height && top + row.height() > theme::SETTINGS_HEADER_H {
+                self.draw_row(c, i, row)?;
+            }
+        }
+        let foot_top = self.row_top(self.rows.len()) - self.scroll;
+        c.text(strings::SETTINGS_FOOTNOTE, Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, Self::inner_w(), 40.0), &c.fonts.note_wrap, theme::TEXT_DIM);
+        Ok(())
+    }
+
+    fn highlight(&self, part: Part) -> Option<theme::Color> {
         if self.pressed == Some(part) {
             Some(theme::PRESSED_BG)
         } else if self.hot == Some(part) {
@@ -453,67 +464,77 @@ impl SettingsPanel {
         }
     }
 
-    fn draw_row(&self, c: &Canvas, i: usize, row: &Row) {
+    fn draw_row(&self, c: &Canvas, i: usize, row: &Row) -> Result<()> {
         let r = self.control_rect(i);
         let top = self.row_top(i) - self.scroll;
         let focused = self.focus_visible && self.focus == Stop::Row(i);
+        let radius = theme::CONTROL_RADIUS;
+        if !matches!(row.control, Control::Switch { .. }) {
+            c.text(row.label, Rect::new(r.x, top, r.w, 21.0), &c.fonts.body, theme::TEXT);
+            c.fill_rrect(r, radius, theme::BUTTON_BG);
+            c.stroke_rrect(r, radius, c.hairline(), theme::BUTTON_BORDER);
+            c.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, theme::Color::black(0.15));
+            if focused {
+                c.focus(r, radius);
+            }
+        }
         match &row.control {
             Control::Switch { on } => {
-                c.text(row.label, Rect::new(r.x, top + 6.0, r.w - 64.0, 22.0), &c.fonts.body, theme::TEXT);
-                if let Some(h) = row.hint {
-                    c.text(h, Rect::new(r.x, top + 28.0, r.w - 64.0, 20.0), &c.fonts.note, theme::TEXT_DIM);
-                }
                 if let Some(bg) = self.highlight(Part::Toggle(i)) {
-                    c.fill_rrect(r.inflate(8.0, 0.0), 8.0, bg.faded(0.5));
+                    c.fill_rrect(r.inflate(8.0, 0.0), radius, bg.faded(0.55));
                 }
-                let pill = Rect::new(r.right() - theme::SWITCH_W, top + (r.h - theme::SWITCH_H) / 2.0, theme::SWITCH_W, theme::SWITCH_H);
-                c.fill_rrect(pill, pill.h / 2.0, if *on { theme::WARM } else { theme::SLIDER_BUFFERED });
-                let knob = pill.h - 6.0;
-                let kx = if *on { pill.right() - 3.0 - knob } else { pill.x + 3.0 };
-                c.fill_rrect(Rect::new(kx, pill.y + 3.0, knob, knob), knob / 2.0, if *on { theme::Color::black(0.85) } else { theme::Color::white(0.95) });
+                c.text(row.label, Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0), &c.fonts.body, theme::TEXT);
+                if let Some(h) = row.hint {
+                    c.text(h, Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0), &c.fonts.note, theme::TEXT_DIM);
+                }
+                let pill = Rect::new(r.right() - theme::SWITCH_W, r.center().1 - theme::SWITCH_H / 2.0, theme::SWITCH_W, theme::SWITCH_H);
+                let rad = pill.h / 2.0;
+                if *on {
+                    c.wash(pill, rad, [theme::CREAM, theme::WARM, theme::WARM, theme::HONEY])?;
+                } else {
+                    c.fill_rrect(pill, rad, theme::SELECTED_BG);
+                }
+                c.rim(pill, rad)?;
+                let kx = if *on { pill.right() - rad } else { pill.x + rad };
+                let ky = pill.center().1;
+                c.fill_circle(kx, ky + 1.0, rad - 2.0, theme::Color::black(0.22));
+                c.fill_circle(kx, ky, rad - 3.0, if *on { theme::INK } else { theme::TEXT });
                 if focused {
-                    c.stroke_rrect(r.inflate(8.0, 0.0), 10.0, 2.0, theme::FOCUS_RING);
+                    c.focus(pill, rad);
                 }
             }
             Control::Stepper { options, selected } => {
-                c.text(row.label, Rect::new(r.x, top + 2.0, r.w, 18.0), &c.fonts.note, theme::TEXT_DIM);
-                c.fill_rrect(r, 8.0, theme::BUTTON_BG);
-                c.stroke_rrect(r, 8.0, c.hairline(), theme::BUTTON_BORDER);
-                let left = Rect::new(r.x, r.y, Self::stepper_arrow_w(), r.h);
-                let right = Rect::new(r.right() - Self::stepper_arrow_w(), r.y, Self::stepper_arrow_w(), r.h);
-                if let Some(bg) = self.highlight(Part::Previous(i)) {
-                    c.fill_rrect(left, 8.0, bg);
+                let arrow = Self::stepper_arrow_w();
+                for (part, x, icon) in [
+                    (Part::Previous(i), r.x, glyph::CHEVRON_LEFT),
+                    (Part::Next(i), r.right() - arrow, glyph::CHEVRON_RIGHT),
+                ] {
+                    let button = Rect::new(x, r.y, arrow, r.h);
+                    c.fill_rrect(button.inflate(-4.0, -4.0), radius - 4.0, self.highlight(part).unwrap_or(theme::BUTTON_BG));
+                    c.icon(icon, button, theme::CHEVRON_SIZE, theme::ICON);
                 }
-                if let Some(bg) = self.highlight(Part::Next(i)) {
-                    c.fill_rrect(right, 8.0, bg);
-                }
-                c.icon(glyph::CHEVRON_LEFT, left, 12.0, theme::ICON);
-                c.icon(glyph::CHEVRON_RIGHT, right, 12.0, theme::ICON);
                 let value = options.get(*selected).map_or("", String::as_str);
-                c.label(value, Rect::new(r.x + 36.0, r.y, r.w - 72.0, r.h), Align::Center, theme::TEXT);
-                if focused {
-                    c.stroke_rrect(r.inflate(2.0, 2.0), 10.0, 2.0, theme::FOCUS_RING);
-                }
+                c.label(value, r.inflate(-arrow, 0.0), Align::Center, theme::TEXT);
             }
             Control::Segmented { options, selected } => {
-                c.text(row.label, Rect::new(r.x, top + 2.0, r.w, 18.0), &c.fonts.note, theme::TEXT_DIM);
-                c.fill_rrect(r, 8.0, theme::BUTTON_BG);
-                c.stroke_rrect(r, 8.0, c.hairline(), theme::BUTTON_BORDER);
                 let w = r.w / options.len().max(1) as f32;
                 for (j, label) in options.iter().enumerate() {
                     let seg = Rect::new(r.x + w * j as f32, r.y, w, r.h);
+                    let face = seg.inflate(-3.0, -3.0);
                     if j == *selected {
-                        c.fill_rrect(seg.inflate(-3.0, -3.0), 6.0, theme::SELECTED_BG);
-                    } else if let Some(bg) = self.highlight(Part::Segment(i, j)) {
-                        c.fill_rrect(seg.inflate(-3.0, -3.0), 6.0, bg);
+                        c.fill_rrect(Rect { y: face.y + 1.5, ..face }, radius - 3.0, theme::Color::black(0.30));
+                        c.fill_rrect(face, radius - 3.0, theme::SELECTED_BG);
+                        c.wash(face, radius - 3.0, theme::GLASS_LIGHT)?;
+                        c.rim(face, radius - 3.0)?;
+                    }
+                    if let Some(bg) = self.highlight(Part::Segment(i, j)) {
+                        c.fill_rrect(face, radius - 3.0, bg);
                     }
                     c.label(label, seg, Align::Center, if j == *selected { theme::TEXT } else { theme::TEXT_DIM });
                 }
-                if focused {
-                    c.stroke_rrect(r.inflate(2.0, 2.0), 10.0, 2.0, theme::FOCUS_RING);
-                }
             }
         }
+        Ok(())
     }
 }
 
@@ -623,8 +644,11 @@ mod tests {
         let (cx, cy) = seg.center();
         assert_eq!(p.hit(cx, cy), Some(Part::Segment(2, 1)));
         assert!(p.max_scroll() > 100.0, "300 dip cannot hold all rows");
-        p.scroll_by(200.0);
-        assert_eq!(p.hit(cx, cy), None, "the row moved up under the header");
+        p.scroll_by(30.0);
+        assert_eq!(p.hit(cx, cy - p.scroll), Some(Part::Segment(2, 1)));
+        assert_eq!(p.hit(cx, cy), None, "the previous centre is now between controls");
+        p.scroll_by(cy - p.scroll - theme::SETTINGS_HEADER_H + 4.0);
+        assert_eq!(p.hit(cx, cy - p.scroll), None, "the header obscures the scrolled segment");
         let close = SettingsPanel::close_rect();
         assert_eq!(p.hit(close.x + 4.0, close.y + 4.0), Some(Part::Close));
         p.scroll_by(-1000.0);
