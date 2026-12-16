@@ -164,6 +164,7 @@ Same behaviour as Windows (`docs/windows-app-spec.md`, "360 video"); only the wa
 
 - Window frame (core `WindowGeometry`, in AppKit global screen coordinates in points, rounded; `maximized` means zoomed) and volume restored on the next launch; resume, track choice and folder playlist come from the core.
 - The settings file lives in `~/Library/Application Support/Lanterna` and is never shared with Windows. A saved frame that is no longer at least half visible on a connected screen, or is smaller than the minimum size, is ignored and the default size is used.
+- First-run audio and subtitle languages come from the macOS language: the app passes `Locale.preferredLanguages.first` (e.g. "it-IT") to `loadSettings(dir:language:)` (core `Settings::load_with_language`), because an app started from Finder or the Dock usually has no `LANG`. An existing `settings.toml` is never changed by it.
 - 4.A uses the settings defaults; there is no settings window until 4.B (the TOML file can be edited by hand).
 - All interface text is Italian, including menu items AppKit would otherwise name (Nascondi Lanterna, Esci da Lanterna, Finestra…), defined in `Strings.swift`; the move to a String Catalog and to the system language comes with the i18n step shared with Windows.
 

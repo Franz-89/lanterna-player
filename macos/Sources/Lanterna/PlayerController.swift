@@ -30,7 +30,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
         let dirs = defaultDirs()
-        let loaded = try loadSettings(dir: dirs.configDir)
+        let loaded = try loadSettings(dir: dirs.configDir, language: SystemLanguage.current)
         settings = loaded
         player = try Player(
             libmpvPath: LibMpv.path, dataDir: dirs.dataDir, renderApi: true,

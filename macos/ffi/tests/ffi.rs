@@ -72,7 +72,7 @@ impl PlayerListener for Recorder {
 }
 
 fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
-    let mut settings = load_settings(dir.to_string_lossy().into_owned()).unwrap();
+    let mut settings = load_settings(dir.to_string_lossy().into_owned(), None).unwrap();
     settings.remember_position = false;
     Player::new(
         mpv.to_string(),
@@ -160,7 +160,7 @@ fn update_settings_applies_live() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    let mut s = load_settings(dir.path().to_string_lossy().into_owned()).unwrap();
+    let mut s = load_settings(dir.path().to_string_lossy().into_owned(), None).unwrap();
     s.hardware_decoding = false;
     s.subtitle_mode = SubtitleMode::Always;
     s.volume = 35;
@@ -179,7 +179,7 @@ fn errors_are_mapped() {
         dir.path().to_string_lossy().into_owned(),
         false,
         vec![],
-        load_settings(dir.path().to_string_lossy().into_owned()).unwrap(),
+        load_settings(dir.path().to_string_lossy().into_owned(), None).unwrap(),
         rec,
     );
     assert!(matches!(err, Err(LanternaError::LibraryLoad { .. })));
@@ -222,14 +222,14 @@ fn thumbnail_generator_produces_a_file() {
 fn settings_round_trip_through_mirror_types() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path().to_string_lossy().into_owned();
-    let mut s = load_settings(d.clone()).unwrap();
+    let mut s = load_settings(d.clone(), None).unwrap();
     s.audio_languages = vec!["it".into(), "en".into()];
     s.subtitle_mode = SubtitleMode::Always;
     s.volume = 42;
     s.seek_step_secs = 10;
     s.window = Some(WindowGeometry { x: 10, y: 20, width: 800, height: 600, maximized: true });
     save_settings(s.clone(), d.clone()).unwrap();
-    assert_eq!(load_settings(d).unwrap(), s);
+    assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
     assert!(!os_language().is_empty());
 }
@@ -292,4 +292,16 @@ fn view_and_projection_api_on_a_360_file() {
     rec.wait("projection back", |e| e.projections.len() >= 2);
     assert_eq!(player.projection().kind, ProjectionKind::Equirectangular);
     player.shutdown();
+}
+
+#[test]
+fn first_run_languages_follow_the_given_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let s = load_settings(d.clone(), Some("it-IT".into())).unwrap();
+    assert_eq!(s.audio_languages, vec!["it".to_string(), "en".to_string()]);
+    assert_eq!(s.subtitle_languages, vec!["it".to_string(), "en".to_string()]);
+    // The file now exists: a later load with another language keeps what was saved.
+    let again = load_settings(d, Some("fr-FR".into())).unwrap();
+    assert_eq!(again.audio_languages, s.audio_languages);
 }

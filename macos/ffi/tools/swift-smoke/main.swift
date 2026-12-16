@@ -13,7 +13,7 @@ final class Listener: PlayerListener, @unchecked Sendable {
 
 let args = CommandLine.arguments
 let listener = Listener()
-let settings = try loadSettings(dir: args[3])
+let settings = try loadSettings(dir: args[3], language: nil)
 let player = try Player(libmpvPath: args[1], dataDir: args[3], renderApi: false,
                         mpvOptions: [MpvOption(key: "ao", value: "null")], settings: settings, listener: listener)
 try player.open(path: args[2])
