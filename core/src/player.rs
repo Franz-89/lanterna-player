@@ -834,6 +834,13 @@ impl Shared {
             v.projection = projection;
             (projection, v.view, v.active)
         };
+        if self.render_api {
+            // The libmpv OpenGL render API uses mpv's old renderer, which rejects the shader's
+            // `//!TYPE DYNAMIC float` parameters: the host projects the picture itself from
+            // `Player::view`. Only the state is kept here (`active` lets the view setters work).
+            lock(&self.v360).active = projection.is_360();
+            return projection;
+        }
         let opts = shader_opts(&view, &projection);
         match (projection.is_360(), was_active) {
             (true, false) => self.activate_360(&opts),
@@ -921,6 +928,9 @@ impl Shared {
             }
             if self.stop.load(Ordering::SeqCst) {
                 break;
+            }
+            if self.render_api {
+                continue; // the host projects; nothing to push to mpv
             }
             let _serial = lock(&self.v360_apply);
             let opts = {
