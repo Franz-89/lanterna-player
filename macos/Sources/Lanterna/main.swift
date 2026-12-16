@@ -1,11 +1,18 @@
 import AppKit
 
 Timing.initOrigin()
-LibMpv.warmUp()
 
 let arguments = Geometry.parseArguments(CommandLine.arguments)
+Timing.detailed = arguments.measure
+Timing.mark("main")
+Prewarm.start()
+let startup = Startup()
+startup.begin(file: arguments.file)
+
 let app = NSApplication.shared
-let delegate = AppDelegate(initialFile: arguments.file, measure: arguments.measure)
+Timing.mark("appShared")
+let delegate = AppDelegate(initialFile: arguments.file, measure: arguments.measure, startup: startup)
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+delegate.prepare()
 app.run()

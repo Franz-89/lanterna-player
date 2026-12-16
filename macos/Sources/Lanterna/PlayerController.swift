@@ -5,7 +5,15 @@ import LanternaCore
 /// State updates are coalesced: at most one delivery is pending, and it carries the latest state.
 final class PlayerController: PlayerListener, @unchecked Sendable {
     /// All delivered on the main thread.
-    var onFileLoaded: ((MediaInfo) -> Void)?
+    /// Setting it delivers a file that finished loading before the handler existed (the player starts
+    /// before the window does).
+    var onFileLoaded: ((MediaInfo) -> Void)? {
+        didSet {
+            guard let handler = onFileLoaded, let info = lock.withLock({ missedFileInfo }) else { return }
+            lock.withLock { missedFileInfo = nil }
+            handler(info)
+        }
+    }
     var onState: ((PlaybackState) -> Void)?
     var onEndOfFile: ((EndReason) -> Void)?
     var onError: ((String) -> Void)?
@@ -15,6 +23,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     private let lock = NSLock()
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
+    private var missedFileInfo: MediaInfo?
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -57,7 +66,14 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onFileLoaded(info: MediaInfo) {
         Timing.markLoaded()
-        DispatchQueue.main.async { [self] in onFileLoaded?(info) }
+        Timing.mark("fileLoaded")
+        DispatchQueue.main.async { [self] in
+            if let handler = onFileLoaded {
+                handler(info)
+            } else {
+                lock.withLock { missedFileInfo = info }
+            }
+        }
     }
 
     func onEndOfFile(reason: EndReason) {

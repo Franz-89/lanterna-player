@@ -43,7 +43,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 ## Startup (must match Windows)
 
 - `--measure` flag prints a `LANTERNA_TIMING` line (window visible, file loaded, first frame, in ms from process start) to stdout and `timings.log`, same format as Windows.
-- Start loading libmpv (`dlopen` through the core's loader) on a background thread at the first line of `main`, before AppKit finishes launching.
+- At the start of `main`, on background threads and in parallel with AppKit: create the player (the core loads libmpv), attach the renderer and open the first file (`Startup`); open a CoreAudio output unit and a VideoToolbox session once, to pay their one-time costs early (`Prewarm`). The window is ordered front before the run loop starts.
 - Window background black from the first frame, dark appearance forced on the player window (`NSAppearance.darkAqua`), no white flash, no title text drawn by the system.
 - Never block the main thread on mpv. Core listener callbacks arrive on the core's event thread; hop to the main thread (`DispatchQueue.main.async`, coalescing state updates so at most one is pending).
 

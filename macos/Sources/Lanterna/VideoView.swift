@@ -4,44 +4,49 @@ import OpenGL.GL3
 
 private let openGLLibrary = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY)
 
-/// `CAOpenGLLayer` that draws mpv's frames: it owns the OpenGL context, hands the player the
-/// functions it needs through `RenderHost`, and asks the player to render into the layer's framebuffer.
-/// OpenGL is deprecated by Apple but is the render API mpv supports on macOS; the deprecation is
-/// acknowledged on this type so that the build stays free of warnings.
+/// What the rest of the app needs from the renderer (kept as a protocol so that the deprecated OpenGL
+/// classes are named in this file only).
+protocol VideoRenderer: AnyObject, Sendable {
+    /// Attaches the player's renderer. Safe to call off the main thread; call before `Player.open`.
+    func attach(player: Player) throws
+    /// Frees the player's renderer with the OpenGL context current. Call before `Player.shutdown`.
+    func detach()
+    /// The layer that draws this renderer's frames. Call on the main thread.
+    func makeLayer() -> any VideoLayer
+}
+
+/// Creates the OpenGL pixel format and context and the player's renderer on them. None of it needs
+/// the main thread, so startup does it in the background, in parallel with AppKit's own start.
 @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
-final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
-    /// Called on the main thread after each draw with whether a new video frame was drawn.
-    var onDraw: ((Bool) -> Void)?
+@objc(LanternaGLRenderer)
+final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable {
+    fileprivate(set) var player: Player?
+    fileprivate(set) var pixelFormat: CGLPixelFormatObj?
+    fileprivate(set) var context: CGLContextObj?
+    /// Set and read on the main thread only.
+    fileprivate weak var layer: CALayer?
 
-    private var player: Player?
-    private var pixelFormat: CGLPixelFormatObj?
-    private var context: CGLContextObj?
+    func makeLayer() -> any VideoLayer { GLVideoLayer(renderer: self) }
 
-    override init() {
-        super.init()
-        isAsynchronous = false
-        isOpaque = true
-        // A fresh buffer is handed out for every draw, so a resize must redraw (also while paused).
-        needsDisplayOnBoundsChange = true
-        autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        backgroundColor = Theme.background.cgColor
+    func attach(player: Player) throws {
+        guard let format = makePixelFormat(), let ctx = makeContext(format) else {
+            throw GLError.noContext
+        }
+        CGLSetCurrentContext(ctx)
+        defer { CGLSetCurrentContext(nil) }
+        try player.attachGlRenderer(host: self)
+        self.player = player
     }
 
-    override init(layer: Any) { super.init(layer: layer) }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    // MARK: Context
-
-    override func copyCGLPixelFormat(forDisplayMask mask: UInt32) -> CGLPixelFormatObj {
-        let format = makePixelFormat() ?? super.copyCGLPixelFormat(forDisplayMask: mask)
-        return CGLRetainPixelFormat(format)
+    func detach() {
+        guard let player, let context else { return }
+        CGLSetCurrentContext(context)
+        player.detachRenderer()
+        CGLSetCurrentContext(nil)
+        self.player = nil
     }
 
-    override func copyCGLContext(forPixelFormat pf: CGLPixelFormatObj) -> CGLContextObj {
-        let ctx = ensureContext(pf) ?? super.copyCGLContext(forPixelFormat: pf)
-        return CGLRetainContext(ctx)
-    }
+    enum GLError: Error { case noContext }
 
     private func makePixelFormat() -> CGLPixelFormatObj? {
         if let pixelFormat { return pixelFormat }
@@ -57,38 +62,13 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
         return format
     }
 
-    private func ensureContext(_ format: CGLPixelFormatObj) -> CGLContextObj? {
+    private func makeContext(_ format: CGLPixelFormatObj) -> CGLContextObj? {
         if let context { return context }
         var created: CGLContextObj?
         CGLCreateContext(format, nil, &created)
         context = created
         return created
     }
-
-    // MARK: Renderer lifetime
-
-    /// Creates the OpenGL context and attaches the player's renderer with that context current.
-    /// Call before `Player.open`.
-    func attach(player: Player) throws {
-        guard let format = makePixelFormat(), let ctx = ensureContext(format) else {
-            throw GLError.noContext
-        }
-        CGLSetCurrentContext(ctx)
-        defer { CGLSetCurrentContext(nil) }
-        try player.attachGlRenderer(host: self)
-        self.player = player
-    }
-
-    /// Frees the player's renderer with the OpenGL context current. Call before `Player.shutdown`.
-    func detach() {
-        guard let player, let context else { return }
-        CGLSetCurrentContext(context)
-        player.detachRenderer()
-        CGLSetCurrentContext(nil)
-        self.player = nil
-    }
-
-    enum GLError: Error { case noContext }
 
     // MARK: RenderHost
 
@@ -98,7 +78,47 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
     }
 
     func onFrameReady() {
-        DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
+        DispatchQueue.main.async { [weak self] in self?.layer?.setNeedsDisplay() }
+    }
+}
+
+/// `CAOpenGLLayer` that draws mpv's frames into the renderer's OpenGL context: it asks the player to
+/// render into the layer's framebuffer.
+@available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
+final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
+    /// Called on the main thread after each draw with whether a new video frame was drawn.
+    var onDraw: ((Bool) -> Void)?
+
+    private let renderer: GLRenderer
+
+    init(renderer: GLRenderer) {
+        self.renderer = renderer
+        super.init()
+        isAsynchronous = false
+        isOpaque = true
+        // A fresh buffer is handed out for every draw, so a resize must redraw (also while paused).
+        needsDisplayOnBoundsChange = true
+        autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        backgroundColor = Theme.background.cgColor
+        renderer.layer = self
+    }
+
+    override init(layer: Any) {
+        guard let other = layer as? GLVideoLayer else { fatalError("unexpected layer copy") }
+        renderer = other.renderer
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: Context
+
+    override func copyCGLPixelFormat(forDisplayMask mask: UInt32) -> CGLPixelFormatObj {
+        CGLRetainPixelFormat(renderer.pixelFormat ?? super.copyCGLPixelFormat(forDisplayMask: mask))
+    }
+
+    override func copyCGLContext(forPixelFormat pf: CGLPixelFormatObj) -> CGLContextObj {
+        CGLRetainContext(renderer.context ?? super.copyCGLContext(forPixelFormat: pf))
     }
 
     // MARK: Drawing
@@ -111,7 +131,7 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
         let width = Int32(bounds.width * contentsScale)
         let height = Int32(bounds.height * contentsScale)
         var drewFrame = false
-        if let player, width > 0, height > 0 {
+        if let player = renderer.player, width > 0, height > 0 {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
             // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame
@@ -131,28 +151,38 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
         }
         glFlush()
         super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
-        if drewFrame { player?.reportSwap() }
+        if drewFrame { renderer.player?.reportSwap() }
+        if drewFrame { Timing.mark("frameDrawn") }
         onDraw?(drewFrame)
     }
 }
 
-/// What `VideoView` needs from its layer (kept as a protocol so the deprecated layer class is named in one place).
+/// What `VideoView` needs from its layer.
 protocol VideoLayer: CALayer {
     var onDraw: ((Bool) -> Void)? { get set }
-    func attach(player: Player) throws
-    func detach()
 }
 
 @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
 extension GLVideoLayer: VideoLayer {}
 
+/// Creates the renderer; may run on any thread. The class is found by name so that the callers
+/// do not have to carry the OpenGL deprecation: it is acknowledged in this file only.
+func makeVideoRenderer() -> any VideoRenderer {
+    guard let type = NSClassFromString("LanternaGLRenderer") as? NSObject.Type,
+          let renderer = type.init() as? any VideoRenderer
+    else { fatalError("LanternaGLRenderer is missing") }
+    return renderer
+}
+
 /// Hosts the video layer. It never draws controls and lets every mouse event through.
 final class VideoView: NSView {
     private var videoLayer: (any VideoLayer)?
 
+    private var pendingOnDraw: ((Bool) -> Void)?
+
     var onDraw: ((Bool) -> Void)? {
-        get { videoLayer?.onDraw }
-        set { videoLayer?.onDraw = newValue }
+        get { pendingOnDraw }
+        set { pendingOnDraw = newValue; videoLayer?.onDraw = newValue }
     }
 
     override init(frame: NSRect) {
@@ -163,14 +193,9 @@ final class VideoView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
     override func makeBackingLayer() -> CALayer {
         let container = CALayer()
         container.backgroundColor = Theme.background.cgColor
-        let layer = GLVideoLayer()
-        layer.frame = container.bounds
-        container.addSublayer(layer)
-        videoLayer = layer
         return container
     }
 
@@ -191,10 +216,15 @@ final class VideoView: NSView {
         videoLayer?.contentsScale = window?.backingScaleFactor ?? 2
     }
 
-    func attach(player: Player) throws {
-        videoLayer?.contentsScale = window?.backingScaleFactor ?? 2
-        try videoLayer?.attach(player: player)
+    /// Starts showing the renderer's frames. Until then the view is just black.
+    func show(renderer: any VideoRenderer) {
+        guard videoLayer == nil, let container = layer else { return }
+        let video = renderer.makeLayer()
+        video.contentsScale = window?.backingScaleFactor ?? 2
+        video.frame = container.bounds
+        video.onDraw = pendingOnDraw
+        container.addSublayer(video)
+        videoLayer = video
+        video.setNeedsDisplay()
     }
-
-    func detach() { videoLayer?.detach() }
 }
