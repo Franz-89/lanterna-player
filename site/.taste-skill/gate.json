@@ -1,8 +1,8 @@
 {
  "start": "2026-12-16T16:21:37.371Z",
- "round": 0,
+ "round": 1,
  "idle": 0,
- "errors": 1,
+ "errors": 3,
  "status": "error",
  "history": [
   {
@@ -12,6 +12,33 @@
    "fails": 0,
    "round": 0,
    "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-16T19:53:18.625Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 1,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-16T19:54:13.614Z",
+   "mode": "manual",
+   "status": "error",
+   "fails": 0,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-16T19:57:31.045Z",
+   "mode": "manual",
+   "status": "error",
+   "fails": 0,
+   "round": 1,
+   "reused": true,
    "stopHookActive": false
   }
  ],
@@ -28,7 +55,7 @@
   "by": "gate.mjs --start"
  },
  "manual": true,
- "fp": "716fdc775b1f6e5a",
+ "fp": "c6db59e10e6a4771",
  "page": "index.html",
  "found": {
   "fails": [],
@@ -55,5 +82,9 @@
  "waived": [],
  "warnCount": 1,
  "note": "consistency.mjs gave no report (exit 1: Error: Chrome exited early (0))",
- "at": "2026-12-16T16:42:44.255Z"
+ "at": "2026-12-16T19:57:31.046Z",
+ "roundKey": "bb9bbf50b6b98220:da39a3ee",
+ "roundFree": false,
+ "idleFree": false,
+ "blockKey": null
 }

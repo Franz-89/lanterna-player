@@ -1,5 +1,5 @@
 /* Lanterna site interactions: real hero tour video player, chapters, seek thumbnail sprite, WebVTT subtitles, keyboard shortcuts, VLC percentage comparison race, mobile nav/actionbar helpers, and GitHub latest release fetch */
-const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 /* ------------------------------------------------ 1. GitHub latest release download */
 (function initDownload() {
@@ -44,8 +44,8 @@ const CHAPTERS = [
   { time: 10.4, code: 'CH 03', name: 'Audio & Subtitles' },
   { time: 16.0, code: 'CH 04', name: 'Resume' },
   { time: 20.4, code: 'CH 05', name: 'Folder Playlist' },
-  { time: 25.5, code: 'CH 06', name: 'Seek Previews' },
-  { time: 30.5, code: 'CH 07', name: 'Keys & PiP' },
+  { time: 764 / 30, code: 'CH 06', name: 'Seek Previews' },
+  { time: 914 / 30, code: 'CH 07', name: 'Keys & PiP' },
   { time: 36.0, code: 'CH 08', name: 'Free for Windows' },
 ];
 
@@ -65,7 +65,6 @@ function chapterIndexAt(sec) {
 }
 
 const winEl = document.getElementById('hero-player');
-const screenEl = document.getElementById('lp-screen');
 const videoEl = document.getElementById('lp-video');
 const chChipEl = document.getElementById('lp-ch-chip');
 const osdEl = document.getElementById('lp-osd');
@@ -121,11 +120,11 @@ function showOSD(msg) {
     clearTimeout(osdTimer);
     osdTimer = setTimeout(() => osdEl.classList.remove('is-show'), 1150);
   }
-  if (deckOsdText) deckOsdText.textContent = msg;
+  if (deckOsdText) { deckOsdText.dataset.action = "true"; deckOsdText.textContent = msg; }
 }
 
 function flashGlyph(playing) {
-  if (!glyphEl || REDUCED) return;
+  if (!glyphEl || motionPreference.matches) return;
   glyphEl.innerHTML = playing ? ICON_PLAY : ICON_PAUSE;
   glyphEl.classList.add('is-flash');
   clearTimeout(glyphTimer);
@@ -200,16 +199,23 @@ function renderPlayer() {
     seekEl.setAttribute('aria-valuetext', `${fmtTime(cur)} of ${fmtTime(dur)}, ${ch.name}`);
   }
   if (playBtn) {
-    playBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
+    if (playBtn.getAttribute('aria-pressed') !== String(isPlaying)) {
+      playBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
+    }
     playBtn.setAttribute('aria-label', isPlaying ? 'Pause video' : 'Play video');
     playBtn.setAttribute('aria-pressed', String(isPlaying));
   }
   if (posterPlayBtn) {
-    posterPlayBtn.hidden = isPlaying;
+    posterPlayBtn.hidden = isPlaying || cur > 0;
+    if (deckOsdText && !deckOsdText.dataset.action) deckOsdText.textContent = isPlaying ? 'Playing · Space to pause' : 'Paused · Space to play';
   }
   if (muteBtn) {
     const isSilent = state.muted || state.volume === 0;
-    muteBtn.innerHTML = isSilent ? ICON_VOL_MUTE : state.volume < 45 ? ICON_VOL_LOW : ICON_VOL_HIGH;
+    const level = isSilent ? 'mute' : state.volume < 45 ? 'low' : 'high';
+    if (muteBtn.dataset.level !== level) {
+      muteBtn.dataset.level = level;
+      muteBtn.innerHTML = isSilent ? ICON_VOL_MUTE : state.volume < 45 ? ICON_VOL_LOW : ICON_VOL_HIGH;
+    }
     muteBtn.setAttribute('aria-label', isSilent ? 'Unmute audio' : 'Mute audio');
     muteBtn.setAttribute('aria-pressed', String(isSilent));
   }
@@ -219,7 +225,7 @@ function renderPlayer() {
   if (subBtn) subBtn.setAttribute('aria-pressed', String(state.subsOn));
   const fs = isFullscreenActive();
   if (fsBtn) {
-    fsBtn.innerHTML = fs ? ICON_FS_EXIT : ICON_FS_ENTER;
+    if (fsBtn.getAttribute('aria-pressed') !== String(fs)) fsBtn.innerHTML = fs ? ICON_FS_EXIT : ICON_FS_ENTER;
     fsBtn.setAttribute('aria-label', fs ? 'Exit fullscreen' : 'Enter fullscreen');
     fsBtn.setAttribute('aria-pressed', String(fs));
   }
@@ -309,9 +315,10 @@ function toggleFullscreen() {
   if (!winEl) return;
   if (isFullscreenActive()) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
-    if (exit) exit.call(document).catch?.(() => {});
+    if (exit) exit.call(document)?.catch?.(() => {});
   } else {
     const req = winEl.requestFullscreen || winEl.webkitRequestFullscreen;
+    if (!req && videoEl.webkitEnterFullscreen) { videoEl.webkitEnterFullscreen(); return; }
     if (req) {
       const res = req.call(winEl);
       if (res && typeof res.catch === 'function') res.catch(() => {});
@@ -322,7 +329,7 @@ function toggleFullscreen() {
 function togglePip() {
   state.pip = !state.pip;
   renderPlayer();
-  showOSD(state.pip ? 'Picture-in-Picture on (400px)' : 'Picture-in-Picture off');
+  showOSD(state.pip ? 'Picture-in-Picture preview' : 'Picture-in-Picture off');
 }
 
 function frameStep(dir) {
@@ -336,12 +343,23 @@ function frameStep(dir) {
 if (videoEl) {
   videoEl.muted = true;
   videoEl.volume = state.volume / 100;
-  if (REDUCED) {
-    videoEl.removeAttribute('autoplay');
-    videoEl.autoplay = false;
+  // Paint the poster before starting the MP4. A play gesture can start it sooner.
+  let loaded = false;
+  function loadTour() {
+    if (loaded) return;
+    loaded = true;
+    videoEl.autoplay = !motionPreference.matches;
+    videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
+    if (videoEl.autoplay) videoEl.play().catch(renderPlayer);
   }
-  const src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
-  videoEl.src = src;
+  requestAnimationFrame(() => requestAnimationFrame(loadTour));
+  winEl.addEventListener('pointerdown', loadTour, { once: true });
+  motionPreference.addEventListener('change', () => {
+    if (motionPreference.matches) {
+      videoEl.autoplay = false;
+      videoEl.pause();
+    }
+  });
 
   const track = videoEl.textTracks && videoEl.textTracks[0];
   if (track) {
@@ -349,33 +367,11 @@ if (videoEl) {
     track.addEventListener('cuechange', updateSubtitleOverlay);
   }
 
-  if (!REDUCED) {
-    const playPromise = videoEl.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => renderPlayer());
-    }
-  } else {
-    videoEl.pause();
-    renderPlayer();
-  }
-
-  let rafTick = 0;
-  const tick = () => {
-    if (!videoEl.paused && !videoEl.ended && !document.hidden) {
-      renderPlayer();
-      rafTick = requestAnimationFrame(tick);
-    } else {
-      rafTick = 0;
-    }
-  };
-  videoEl.addEventListener('play', () => {
-    renderPlayer();
-    if (!rafTick) rafTick = requestAnimationFrame(tick);
-  });
-  videoEl.addEventListener('pause', () => {
-    if (rafTick) { cancelAnimationFrame(rafTick); rafTick = 0; }
-    renderPlayer();
-  });
+  // Media events keep the slider and accessibility values current, even after tab changes.
+  videoEl.addEventListener('play', renderPlayer);
+  videoEl.addEventListener('pause', renderPlayer);
+  videoEl.addEventListener('seeked', updateSubtitleOverlay);
+  videoEl.addEventListener('error', () => showOSD('The tour could not load.'));
   videoEl.addEventListener('loadedmetadata', renderPlayer);
   videoEl.addEventListener('progress', renderPlayer);
   videoEl.addEventListener('timeupdate', () => {
@@ -395,8 +391,8 @@ document.addEventListener('fullscreenchange', () => {
 });
 document.addEventListener('webkitfullscreenchange', renderPlayer);
 
-if (screenEl) {
-  screenEl.addEventListener('click', () => togglePlay(true));
+if (videoEl) {
+  videoEl.addEventListener('click', () => togglePlay(true));
 }
 if (posterPlayBtn) {
   posterPlayBtn.addEventListener('click', () => togglePlay(true));
@@ -433,7 +429,9 @@ if (seekEl) {
     const row = Math.floor(tileIdx / THUMB_COLS);
 
     if (tipEl) {
-      tipEl.style.left = `${Math.min(86, Math.max(14, frac * 100))}%`;
+      const bounds = winEl.getBoundingClientRect();
+      const edge = tipEl.offsetWidth / 2 + 8;
+      tipEl.style.left = `${Math.min(bounds.right - edge, Math.max(bounds.left + edge, clientX)) - r.left}px`;
       if (tipThumbEl) tipThumbEl.style.backgroundPosition = `${-col * THUMB_W}px ${-row * THUMB_H}px`;
       if (tipChEl) tipChEl.textContent = ch.name;
       if (tipTimeEl) tipTimeEl.textContent = fmtTime(sec);
@@ -450,8 +448,12 @@ if (seekEl) {
     seekEl.setPointerCapture(e.pointerId);
     updateFromClientX(e.clientX, true);
   });
-  seekEl.addEventListener('pointerup', () => { dragging = false; });
-  seekEl.addEventListener('pointercancel', () => { dragging = false; });
+  const endDrag = e => {
+    dragging = false;
+    if (e.pointerType !== 'mouse' || e.type === 'pointercancel') tipEl.classList.remove('is-show');
+  };
+  seekEl.addEventListener('pointerup', endDrag);
+  seekEl.addEventListener('pointercancel', endDrag);
   seekEl.addEventListener('pointerleave', () => { if (!dragging && tipEl) tipEl.classList.remove('is-show'); });
   seekEl.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight') { e.preventDefault(); seekBy(5); }
@@ -512,7 +514,7 @@ function triggerAction(code, detail) {
   switch (code) {
     case 'Space': togglePlay(true); break;
     case 'ArrowLeft': seekBy(-5); break;
-    case 'ArrowRight': seekBy(5); break;
+    case 'ArrowRight': hitKeycap('ArrowLeft'); seekBy(5); break;
     case 'VolumeUp': hitKeycap('KeyM'); setVolume((state.muted ? 0 : state.volume) + 5, true); break;
     case 'VolumeDown': hitKeycap('KeyM'); setVolume((state.muted ? 0 : state.volume) - 5, true); break;
     case 'KeyM': toggleMute(); break;
@@ -521,9 +523,9 @@ function triggerAction(code, detail) {
     case 'KeyN': jumpChapter(1); break;
     case 'KeyP': hitKeycap('KeyN'); jumpChapter(-1); break;
     case 'Frame': frameStep(detail === -1 ? -1 : 1); break;
-    case 'CtrlO': showOSD('Open file dialog (Ctrl+O)'); break;
-    case 'CtrlS': showOSD(`Screenshot saved · ${fmtTime(getCurrentTime())}`); break;
-    case 'CtrlComma': showOSD('Settings panel (Ctrl+,)'); break;
+    case 'CtrlO': showOSD('Open file preview (Ctrl+O)'); break;
+    case 'CtrlS': showOSD(`Screenshot preview · ${fmtTime(getCurrentTime())}`); break;
+    case 'CtrlComma': showOSD('Settings preview (Ctrl+,)'); break;
   }
 }
 
@@ -542,12 +544,11 @@ speedBtns.forEach(btn => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.metaKey || e.altKey) return;
+  if (e.defaultPrevented || e.metaKey || e.altKey || e.shiftKey || !isPlayerContextActive() || document.querySelector('.nav.is-open')) return;
   const tag = (e.target && e.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
 
   if (e.ctrlKey) {
-    if (!isPlayerContextActive()) return;
     const k = e.key.toLowerCase();
     if (k === ',') { e.preventDefault(); triggerAction('CtrlComma'); }
     else if (k === 'o') { e.preventDefault(); triggerAction('CtrlO'); }
@@ -564,20 +565,42 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'KeyP') triggerAction('KeyP');
   else if (e.key === '.') { e.preventDefault(); triggerAction('Frame', 1); }
   else if (e.key === ',') { e.preventDefault(); triggerAction('Frame', -1); }
-  else if (e.code === 'ArrowRight' && !onInteractive) { e.preventDefault(); triggerAction('ArrowRight'); }
-  else if (e.code === 'ArrowLeft' && !onInteractive) { e.preventDefault(); triggerAction('ArrowLeft'); }
-  else if (e.code === 'ArrowUp' && !onInteractive && isPlayerContextActive()) { e.preventDefault(); triggerAction('VolumeUp'); }
-  else if (e.code === 'ArrowDown' && !onInteractive && isPlayerContextActive()) { e.preventDefault(); triggerAction('VolumeDown'); }
+  else if (e.code === 'ArrowRight' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowRight'); }
+  else if (e.code === 'ArrowLeft' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowLeft'); }
+  else if (e.code === 'ArrowUp' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('VolumeUp'); }
+  else if (e.code === 'ArrowDown' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('VolumeDown'); }
 });
 
 /* ------------------------------------------------ 4. App-frame playlist & settings switches */
 const playlistRows = [...document.querySelectorAll('#playlist-rows .ui-win__row')];
 playlistRows.forEach((row, idx) => {
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.setAttribute('aria-pressed', String(row.classList.contains('is-active')));
+  row.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
+  });
   row.addEventListener('click', () => {
-    playlistRows.forEach(r => r.classList.remove('is-active'));
+    playlistRows.forEach(r => {
+      r.classList.remove('is-active');
+      r.setAttribute('aria-pressed', 'false');
+      r.querySelector('[data-st]').textContent = 'Queued';
+    });
+    row.setAttribute('aria-pressed', 'true');
+    row.querySelector('[data-st]').textContent = 'Selected';
     row.classList.add('is-active');
     const ch = CHAPTERS[idx % CHAPTERS.length];
     if (ch) seekTo(ch.time, `${ch.code} · ${ch.name}`);
+  });
+});
+
+document.querySelectorAll('.ui-switch').forEach(sw => {
+  sw.addEventListener('click', () => {
+    const checked = sw.classList.toggle('is-on');
+    sw.setAttribute('aria-checked', String(checked));
+    const list = sw.closest('.ui-toggles');
+    const count = list.querySelector('[data-tg-count]');
+    count.textContent = `${list.querySelectorAll('.ui-switch.is-on').length} of ${list.querySelectorAll('.ui-switch').length} on`;
   });
 });
 
@@ -606,16 +629,16 @@ const bar4kLt = document.getElementById('race-4k-lt');
 const bar4kVlc = document.getElementById('race-4k-vlc');
 
 if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
-  /* Exact relative finish times from bench-results.md (normalized to max; never printed as ms) */
-  const R_1080_LT = 518 / 953;
-  const R_1080_VLC = 674 / 953;
-  const R_4K_LT = 722 / 953;
+  /* Relative bar lengths from the measured medians in bench-results.md */
+  const R_1080_LT = 0.544;
+  const R_1080_VLC = 0.707;
+  const R_4K_LT = 0.758;
   const R_4K_VLC = 1.0;
   let rafId = 0;
 
   raceBtn.addEventListener('click', () => {
     cancelAnimationFrame(rafId);
-    if (REDUCED) {
+    if (motionPreference.matches) {
       if (raceStatus) raceStatus.textContent = '1080p: 30% faster · 4K HDR10: 32% faster';
       return;
     }
@@ -641,28 +664,17 @@ if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
 
 /* ------------------------------------------------ 6. Mobile nav sub-links & Escape focus + sticky actionbar hide on Download (QA #3, #6, #9) */
 (function initMobileHelpers() {
+  // The kit handles closing the menu and restoring focus on Escape.
   const nav = document.querySelector('.nav');
-  const toggle = nav && nav.querySelector('.nav__toggle');
-  if (nav && toggle) {
-    const expandMobileSubmenus = () => {
-      if (!window.matchMedia('(max-width: 1023px)').matches) return;
+  nav?.querySelector('.nav__toggle')?.addEventListener('click', () => {
+    requestAnimationFrame(() => {
       if (!nav.classList.contains('is-open')) return;
-      nav.querySelectorAll('.nav__item').forEach(item => {
-        if (!item.querySelector('.nav__menu')) return;
+      nav.querySelectorAll('.nav__item:has(.nav__menu)').forEach(item => {
         item.classList.add('is-expanded');
-        const btn = item.querySelector('.nav__expand');
-        if (btn) btn.setAttribute('aria-expanded', 'true');
+        item.querySelector('.nav__expand')?.setAttribute('aria-expanded', 'true');
       });
-    };
-    toggle.addEventListener('click', () => {
-      requestAnimationFrame(expandMobileSubmenus);
     });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && nav.classList.contains('is-open')) {
-        requestAnimationFrame(() => toggle.focus());
-      }
-    });
-  }
+  });
 
   const bar = document.querySelector('body > nav.actionbar');
   const dlSection = document.getElementById('download');
@@ -681,7 +693,7 @@ if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
         else visible.delete(entry.target);
       }
       syncBar();
-    }, { threshold: 0.02 });
+    }, { threshold: 0 });
     if (dlSection) io.observe(dlSection);
     if (footerSection) io.observe(footerSection);
   }
