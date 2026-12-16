@@ -1,5 +1,8 @@
 //! Taskbar thumbnail toolbar: previous, play/pause and next buttons. Their icons are glyphs of the
-//! interface icon font rendered to white `HICON`s with a proper alpha channel.
+//! interface icon font rendered to white `HICON`s with a proper alpha channel. It also drives the
+//! progress shown on the taskbar button.
+
+use std::time::{Duration, Instant};
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -11,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    ITaskbarList3, TaskbarList, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THUMBBUTTON, THUMBBUTTONFLAGS,
+    ITaskbarList3, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THUMBBUTTON, THUMBBUTTONFLAGS,
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, RegisterWindowMessageW, SM_CXSMICON};
@@ -49,6 +52,56 @@ pub struct ThumbState {
     pub can_next: bool,
 }
 
+/// What the taskbar button's progress bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// No bar: nothing loaded, unknown duration (live streams), ended or failed.
+    None,
+    /// Green bar while playing; per-mille (0..=1000) of the duration.
+    Normal(u32),
+    /// Yellow bar while paused.
+    Paused(u32),
+}
+
+/// Maps the playback state to the progress to show.
+pub fn progress_for(has_media: bool, paused: bool, ended: bool, position: f64, duration: f64) -> Progress {
+    if !has_media || ended || !duration.is_finite() || duration <= 0.0 || !position.is_finite() {
+        return Progress::None;
+    }
+    let permille = (position / duration * 1000.0).round().clamp(0.0, 1000.0) as u32;
+    if paused { Progress::Paused(permille) } else { Progress::Normal(permille) }
+}
+
+/// Minimum time between two value-only progress updates.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Decides which progress changes are worth sending to the shell.
+#[derive(Debug, Default)]
+pub struct ProgressGate {
+    sent: Option<(Progress, Instant)>,
+}
+
+impl ProgressGate {
+    /// `Some(p)` when `p` must be sent now: any change of state at once, a changed per-mille value
+    /// at most every [`PROGRESS_INTERVAL`].
+    pub fn next(&mut self, p: Progress, now: Instant) -> Option<Progress> {
+        let due = match self.sent {
+            None => true,
+            Some((last, _)) if last == p => false,
+            Some((last, at)) => std::mem::discriminant(&last) != std::mem::discriminant(&p) || now.duration_since(at) >= PROGRESS_INTERVAL,
+        };
+        due.then(|| {
+            self.sent = Some((p, now));
+            p
+        })
+    }
+
+    /// Forgets what was sent (the taskbar button was recreated).
+    pub fn reset(&mut self) {
+        self.sent = None;
+    }
+}
+
 pub struct Taskbar {
     hwnd: HWND,
     list: ITaskbarList3,
@@ -57,6 +110,7 @@ pub struct Taskbar {
     play: HICON,
     pause: HICON,
     last: Option<ThumbState>,
+    gate: ProgressGate,
 }
 
 fn tip(text: &str) -> [u16; 260] {
@@ -81,7 +135,7 @@ impl Taskbar {
         // SAFETY: plain query.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
         let icon = |g: char| render_icon(g, size).ok_or_else(windows::core::Error::from_thread);
-        let t = Taskbar { hwnd, list, previous: icon(glyph::PREVIOUS)?, next: icon(glyph::NEXT)?, play: icon(glyph::PLAY)?, pause: icon(glyph::PAUSE)?, last: None };
+        let t = Taskbar { hwnd, list, previous: icon(glyph::PREVIOUS)?, next: icon(glyph::NEXT)?, play: icon(glyph::PLAY)?, pause: icon(glyph::PAUSE)?, last: None, gate: ProgressGate::default() };
         let button = |id: u32, icon: HICON, text: &str| THUMBBUTTON {
             dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
             iId: id,
@@ -98,6 +152,31 @@ impl Taskbar {
         // SAFETY: the array outlives the call.
         unsafe { t.list.ThumbBarAddButtons(hwnd, &buttons)? };
         Ok(t)
+    }
+
+    /// Shows `progress` on the taskbar button, throttled (see [`ProgressGate`]).
+    pub fn set_progress(&mut self, progress: Progress) {
+        let Some(p) = self.gate.next(progress, Instant::now()) else { return };
+        log::debug!("taskbar progress: {p:?}");
+        // SAFETY: plain COM calls on the UI thread.
+        let result = unsafe {
+            match p {
+                Progress::None => self.list.SetProgressState(self.hwnd, TBPF_NOPROGRESS),
+                Progress::Normal(v) | Progress::Paused(v) => {
+                    let flag = if matches!(p, Progress::Paused(_)) { TBPF_PAUSED } else { TBPF_NORMAL };
+                    self.list.SetProgressState(self.hwnd, flag).and_then(|()| self.list.SetProgressValue(self.hwnd, u64::from(v), 1000))
+                }
+            }
+        };
+        if let Err(e) = result {
+            log::debug!("cannot update the taskbar progress: {e}");
+            self.gate.reset();
+        }
+    }
+
+    /// The shell recreated the taskbar button: the progress must be sent again.
+    pub fn invalidate_progress(&mut self) {
+        self.gate.reset();
     }
 
     /// Brings the buttons in line with `state` (only when something changed).
@@ -261,6 +340,34 @@ mod tests {
             assert!(covered > 20 && covered < 24 * 24 / 2, "glyph {g:?} covers {covered} pixels");
             assert!(px.iter().all(|p| p & 0x00FF_FFFF == 0x00FF_FFFF), "colour is white");
         }
+    }
+
+    #[test]
+    fn progress_mapping() {
+        assert_eq!(progress_for(true, false, false, 30.0, 120.0), Progress::Normal(250));
+        assert_eq!(progress_for(true, true, false, 30.0, 120.0), Progress::Paused(250));
+        assert_eq!(progress_for(true, false, false, 500.0, 120.0), Progress::Normal(1000));
+        assert_eq!(progress_for(true, false, false, -5.0, 120.0), Progress::Normal(0));
+        assert_eq!(progress_for(false, false, false, 30.0, 120.0), Progress::None);
+        assert_eq!(progress_for(true, false, true, 120.0, 120.0), Progress::None);
+        assert_eq!(progress_for(true, false, false, 30.0, 0.0), Progress::None);
+        assert_eq!(progress_for(true, false, false, 30.0, f64::NAN), Progress::None);
+    }
+
+    #[test]
+    fn progress_gate_throttles_values_not_states() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut g = ProgressGate::default();
+        assert_eq!(g.next(Progress::Normal(10), t0), Some(Progress::Normal(10)));
+        assert_eq!(g.next(Progress::Normal(10), ms(100)), None, "same value");
+        assert_eq!(g.next(Progress::Normal(11), ms(200)), None, "too soon");
+        assert_eq!(g.next(Progress::Paused(11), ms(210)), Some(Progress::Paused(11)), "state change is immediate");
+        assert_eq!(g.next(Progress::Paused(12), ms(600)), None, "too soon after the last send");
+        assert_eq!(g.next(Progress::Paused(12), ms(710)), Some(Progress::Paused(12)));
+        assert_eq!(g.next(Progress::None, ms(720)), Some(Progress::None));
+        g.reset();
+        assert_eq!(g.next(Progress::None, ms(730)), Some(Progress::None), "resent after reset");
     }
 
     #[test]

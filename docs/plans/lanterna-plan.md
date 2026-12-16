@@ -33,13 +33,14 @@
 - [x] Finestra WinUI 3 con mpv in finestra figlia (in fondo allo z-order, XAML sopra con backdrop trasparente personalizzato)
 - [x] Stessa barra dei controlli sovrapposta, tastiera e doppio clic funzionanti
 - [x] Apertura da riga di comando e schermo intero (z-order da riaffermare a ogni `WM_SIZE`)
-- [ ] Ridimensionamento dal vivo senza tremolii (non catturato)
+- [x] Ridimensionamento dal vivo senza tremolii (`windows/tools/check-resize.ps1`: catture a ~50 fps della sola finestra, nessun fotogramma bianco, nero o rovinato; in riproduzione il video segue il bordo con circa un fotogramma di ritardo, al massimo 24 px a 1000 px/s)
 
 ### 1.3 Misure e scelta
 
 - [x] Misurare il tempo dal lancio al primo fotogramma per entrambi i prototipi (2026-12-16, esecuzioni alternate e in sequenza)
 - [x] Verificare file danneggiato e uso di memoria
-- [ ] Verificare l'uscita HDR su uno schermo HDR
+- Schermo di sviluppo: HDR supportato (fino a 1499 nit) ma HDR di Windows disattivato. In SDR il video HDR10 viene convertito correttamente (curva PQ e tone mapping di libplacebo, uscita P709 a 8 bit).
+- [ ] Verificare l'uscita HDR con l'HDR di Windows attivo (catena di uscita in BT.2020/PQ)
 - [x] Scegliere la tecnologia Windows e annotare qui la decisione con i numeri
 
 - Misure (ms dalla creazione del processo, mediana di 7 esecuzioni dopo la prima):
@@ -74,8 +75,9 @@
 - [x] Playlist automatica dei file della cartella
 - [x] Caricamento automatico dei sottotitoli esterni
 - [x] Impostazioni (file TOML nella cartella utente)
+- [x] Lingue predefinite di audio e sottotitoli prese dalla lingua di Windows al primo avvio (`["it", "en"]` su Windows in italiano)
 - [x] Miniature di anteprima per la barra di avanzamento (seconda istanza mpv con `vo=image`, 0,15–0,5 s per miniatura)
-- [ ] Provare il nucleo con il rendering vero (`wid` + `gpu-next`): finora testato solo senza video (`vo=null`)
+- [x] Provare il nucleo con il rendering vero (`wid` + `gpu-next` + d3d11): `core/tests/rendering.rs` (1080p e 4K HDR10 con d3d11va, 0–1 fotogrammi persi, pausa/salti/fotogramma per fotogramma, 360° con lo shader, rilascio della finestra in ~0,2 s)
 - [ ] Binding UniFFI per Swift (Windows usa il nucleo direttamente in Rust)
 - [x] Test automatici del nucleo (28 unitari + 17 di integrazione con libmpv vera, clippy senza avvisi)
 
@@ -97,7 +99,9 @@
 - [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [x] Verifica con input reale, catture e misure di avvio
 - Misure 2026-12-16 (mediana di 7, cache calda): app 226 ms (1080p) e 290 ms (4K HDR) al primo fotogramma, prototipo 235 e 252 ms. Il 4K è ~40 ms più lento: da indagare in 3.B.
-- Non provati: scala DPI diversa da 150% e cambio di monitor; trascinamento reale da Esplora file (simulato con `WM_DROPFILES`).
+- Scale DPI e cambio di monitor verificati più sotto.
+
+- [x] Trascinamento reale di un file (OLE, CF_HDROP, `windows/tools/check-drop.ps1`): funziona nella schermata vuota e sopra un video in riproduzione
 
 ### 3.B Integrazioni Windows e menu
 
@@ -105,7 +109,8 @@
 - [x] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
 - [x] Tasti multimediali e pannello "in riproduzione" di Windows (SMTC)
 - [x] Pulsanti nell'anteprima della barra delle applicazioni (funzionano; aspetto delle icone non verificato a occhio)
-- [ ] Guardare le icone dei pulsanti nell'anteprima (su questo PC la barra delle applicazioni è nascosta; script pronto: `windows/tools/check-taskbar.ps1`)
+- [x] Progresso della riproduzione sul pulsante della barra delle applicazioni (verde in riproduzione, giallo in pausa, niente senza durata; aggiornato al massimo ogni 500 ms)
+- [ ] Guardare le icone dei pulsanti nell'anteprima e il progresso sul pulsante (su questo PC la barra delle applicazioni è nascosta; script pronto: `windows/tools/check-taskbar.ps1`)
 - [x] Picture-in-Picture (finestra sempre in primo piano, tasto I)
 - [x] Pannello delle impostazioni essenziali (Ctrl+,)
 - [x] Accessibilità dei controlli disegnati a mano (UI Automation, verificata con `windows/tools/verify-uia.ps1`)
@@ -129,7 +134,7 @@
 - [x] Video di prova a 360° (equirettangolare, mono e sopra-sotto) generati da `tools/make-samples.sh`, con metadati
 - [x] Windows: trascinamento per guardarsi intorno con inerzia, Ctrl+rotella e Ctrl+più/meno per lo zoom (la rotella resta il volume), Ctrl+frecce, R per ripristinare, bussola, voce di menu, accessibilità
 - [x] Verifica: fluidità del trascinamento a 4K (0 fotogrammi persi in 3 s di trascinamento), tempi di avvio invariati per i video normali (197 contro 196 ms)
-- [ ] Indagare il blocco del lettore quando un client di accessibilità legge il menu contestuale (visto in `verify-360.ps1`)
+- [x] Indagare il blocco del lettore quando un client di accessibilità legge il menu contestuale: non si riproduce (lettore sempre reattivo, anche con eventi UIA sottoscritti); il menu nativo è letto correttamente via MSAA (11 voci), il client UIA gestito di .NET lo vede solo come riquadro vuoto
 
 ### 3.C Distribuzione
 

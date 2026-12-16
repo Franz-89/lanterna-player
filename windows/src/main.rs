@@ -114,9 +114,10 @@ fn main() {
         None => default_dirs(),
     };
     logging::init(dirs.data_dir.clone(), args.verbose);
-    let settings = Settings::load(&dirs.config_dir).unwrap_or_else(|e| {
+    let language = util::os_language();
+    let settings = Settings::load_with_language(&dirs.config_dir, language.as_deref()).unwrap_or_else(|e| {
         log::warn!("cannot load settings: {e}");
-        Settings::default()
+        Settings::for_language(language.as_deref())
     });
 
     if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
