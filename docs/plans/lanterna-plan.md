@@ -127,8 +127,9 @@
 - [x] Nucleo: riconoscere i metadati sferici (MP4 `sv3d`/`st3d`, MKV Projection/StereoMode, Google XMP) e la disposizione stereo
 - [x] Nucleo: shader di proiezione, stato della vista (direzione, inclinazione, campo visivo) e API per cambiarla; attivazione manuale per i file senza metadati
 - [x] Video di prova a 360° (equirettangolare, mono e sopra-sotto) generati da `tools/make-samples.sh`, con metadati
-- [ ] Windows: trascinamento per guardarsi intorno con inerzia, rotella per lo zoom, Ctrl+frecce, R per ripristinare, bussola, voce di menu, accessibilità
-- [ ] Verifica: fluidità del trascinamento a 4K, tempi di avvio invariati per i video normali
+- [x] Windows: trascinamento per guardarsi intorno con inerzia, Ctrl+rotella e Ctrl+più/meno per lo zoom (la rotella resta il volume), Ctrl+frecce, R per ripristinare, bussola, voce di menu, accessibilità
+- [x] Verifica: fluidità del trascinamento a 4K (0 fotogrammi persi in 3 s di trascinamento), tempi di avvio invariati per i video normali (197 contro 196 ms)
+- [ ] Indagare il blocco del lettore quando un client di accessibilità legge il menu contestuale (visto in `verify-360.ps1`)
 
 ### 3.C Distribuzione
 

@@ -27,6 +27,15 @@ pub const MENU_AUDIO: &str = "Traccia audio";
 pub const MENU_SUBTITLES: &str = "Sottotitoli";
 pub const MENU_SPEED: &str = "Velocit\u{e0}";
 pub const MENU_ASPECT: &str = "Rapporto d\u{2019}aspetto";
+pub const MENU_360: &str = "Video a 360\u{b0}";
+pub const PROJECTION_AUTO: &str = "Automatico";
+pub const PROJECTION_ON: &str = "Attivo";
+pub const PROJECTION_ON_180: &str = "Attivo (180\u{b0})";
+pub const PROJECTION_OFF: &str = "Disattivato";
+pub const RESET_VIEW: &str = "Ripristina vista";
+pub const OSD_360_ON: &str = "Video a 360\u{b0}";
+pub const OSD_360_OFF: &str = "Video normale";
+pub const OSD_360_UNSUPPORTED: &str = "Proiezione a 360\u{b0} non supportata";
 pub const MENU_NO_TRACKS: &str = "Nessuna traccia";
 pub const SUBTITLES_NONE: &str = "Disattivati";
 pub const LOAD_SUBTITLES: &str = "Carica sottotitoli\u{2026}";
@@ -82,6 +91,21 @@ pub fn window_title(title: Option<&str>) -> String {
         Some(t) if !t.is_empty() => format!("{t} \u{2014} {APP_NAME}"),
         _ => APP_NAME.to_string(),
     }
+}
+
+/// OSD text for the field of view of a 360 video.
+pub fn field_of_view(degrees: u32) -> String {
+    format!("Campo visivo {degrees}\u{b0}")
+}
+
+/// Accessibility value of the compass: where the view points.
+pub fn heading(degrees: u32) -> String {
+    format!("Direzione {degrees}\u{b0}")
+}
+
+/// Help text of the compass: heading and field of view.
+pub fn compass_help(heading: u32, fov: u32) -> String {
+    format!("Direzione {heading}\u{b0}, campo visivo {fov}\u{b0}")
 }
 
 pub fn volume(percent: f64) -> String {
@@ -174,6 +198,9 @@ mod tests {
     fn titles_and_numbers() {
         assert_eq!(window_title(None), "Lanterna");
         assert_eq!(window_title(Some("Film")), "Film \u{2014} Lanterna");
+        assert_eq!(field_of_view(75), "Campo visivo 75\u{b0}");
+        assert_eq!(heading(90), "Direzione 90\u{b0}");
+        assert_eq!(compass_help(90, 75), "Direzione 90\u{b0}, campo visivo 75\u{b0}");
         assert_eq!(volume(79.6), "Volume 80 %");
         assert_eq!(seek_offset(5.0), "+5 s");
         assert_eq!(seek_offset(-10.0), "\u{2212}10 s");

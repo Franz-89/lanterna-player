@@ -12,6 +12,7 @@ mod dialogs;
 mod engine;
 mod input;
 mod logging;
+mod look360;
 mod menu;
 mod single;
 mod smtc;

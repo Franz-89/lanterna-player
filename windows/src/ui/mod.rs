@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod bottom_bar;
+pub mod compass;
 pub mod empty;
 pub mod gfx;
 mod scene;
@@ -19,6 +20,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
+use self::compass::CompassView;
 use self::gfx::Result;
 use self::scene::Scene;
 use self::settings_panel::{Part, Row, SettingsPanel};
@@ -69,11 +71,15 @@ pub struct Ui {
     thumb_aspect: f32,
     tooltip_view: Option<TooltipView>,
     pub settings: Option<SettingsUi>,
+    /// The 360 compass while the video is a sphere (and not in Picture-in-Picture).
+    compass: Option<CompassView>,
+    compass_hot: bool,
     // App::flush holds a shared reference while it batches these invalidations.
     bar_dirty: Cell<bool>,
     empty_dirty: Cell<bool>,
     settings_dirty: Cell<bool>,
     tooltip_dirty: Cell<bool>,
+    compass_dirty: Cell<bool>,
 }
 
 impl Ui {
@@ -84,6 +90,7 @@ impl Ui {
             controls_t: 0.0, empty_visible: false, title: String::new(),
             osd_text: String::new(), osd_alpha: 0.0, playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
+            compass: None, compass_hot: false, compass_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
             settings_dirty: Cell::new(true), tooltip_dirty: Cell::new(true),
         };
@@ -171,6 +178,45 @@ impl Ui {
             self.layout();
         }
         Ok(())
+    }
+
+    /// Shows the compass at this view, or hides it (`None`). True when the picture changed.
+    pub fn set_compass(&mut self, view: Option<CompassView>) -> bool {
+        if self.compass == view {
+            return false;
+        }
+        self.compass = view;
+        if view.is_none() {
+            self.compass_hot = false;
+        }
+        self.compass_dirty.set(true);
+        true
+    }
+
+    pub fn compass_view(&self) -> Option<CompassView> {
+        self.compass
+    }
+
+    pub fn set_compass_hot(&mut self, hot: bool) -> bool {
+        let hot = hot && self.compass.is_some();
+        if self.compass_hot == hot {
+            return false;
+        }
+        self.compass_hot = hot;
+        self.compass_dirty.set(true);
+        true
+    }
+
+    /// Where the compass sits, in client pixels: the top right of the video area.
+    pub fn compass_rect_px(&self) -> Rect {
+        let s = self.scale;
+        let d = theme::COMPASS_SIZE * s;
+        Rect::new((self.content_width_px() - d - theme::COMPASS_MARGIN * s).round(), (theme::COMPASS_MARGIN * s).round(), d, d)
+    }
+
+    /// True when the pixel lies on the compass (which exists only while a 360 video is shown).
+    pub fn over_compass(&self, x_px: i32, y_px: i32) -> bool {
+        self.compass.is_some() && self.compass_rect_px().contains(x_px as f32, y_px as f32)
     }
 
     pub fn set_controls(&mut self, t: f32) -> Result<()> {

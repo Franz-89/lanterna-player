@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Result as CoreResult, Settings, Track,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -34,6 +34,8 @@ pub enum CoreEvent {
     Error(String),
     /// The first frame after loading was displayed.
     FirstFrame,
+    /// The 360 mode of the current file changed (a manual choice).
+    Projection(Projection),
     /// The player exists and has been given the first file.
     Ready,
     /// The player could not be created.
@@ -117,6 +119,9 @@ impl PlayerListener for UiListener {
     }
     fn on_error(&self, message: String) {
         self.0.push(CoreEvent::Error(message));
+    }
+    fn on_projection_changed(&self, projection: Projection) {
+        self.0.push(CoreEvent::Projection(projection));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
@@ -317,6 +322,12 @@ impl Engine {
                 }
             }),
         );
+    }
+
+    /// The player once it exists, for the calls that are cheap and never block (the 360 view
+    /// setters): the UI thread makes them directly so a drag is not queued behind slow commands.
+    pub fn player(&self) -> Option<Arc<Player>> {
+        lock(&self.shared.player).clone()
     }
 
     /// `(index, count)` of the current file in its folder, read without going through the queue.

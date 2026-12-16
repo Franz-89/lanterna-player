@@ -5,7 +5,8 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
@@ -68,6 +69,8 @@ pub struct Fonts {
     pub title: IDWriteTextFormat,
     pub osd: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
+    /// Cardinal letters of the 360 compass.
+    pub compass: IDWriteTextFormat,
     pub empty_name: IDWriteTextFormat,
     pub empty_hint: IDWriteTextFormat,
     pub chevron: IDWriteTextFormat,
@@ -157,6 +160,7 @@ impl Fonts {
             title: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
             osd: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_OSD, Align::Center, true)?,
             button: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_BODY, Align::Center, true)?,
+            compass: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_COMPASS, Align::Center, false)?,
             empty_name: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_LIGHT, theme::FONT_EMPTY_NAME, Align::Center, false)?,
             empty_hint: make_format(&dwrite, &ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
             chevron: make_format(&dwrite, &icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
@@ -308,6 +312,31 @@ impl Canvas<'_> {
         let e = D2D1_ELLIPSE { point: Vector2 { x: cx, y: cy }, radiusX: radius, radiusY: radius };
         // SAFETY: as above.
         unsafe { self.dc.FillEllipse(&e, self.solid(c)) };
+    }
+
+    /// Straight line from `a` to `b`.
+    pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
+        // SAFETY: as above.
+        unsafe { self.dc.DrawLine(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, self.solid(c), width, None) };
+    }
+
+    /// Filled polygon through `points` (at least three).
+    pub fn fill_polygon(&self, points: &[(f32, f32)], c: Color) -> Result<()> {
+        let Some((first, rest)) = points.split_first().filter(|(_, rest)| rest.len() >= 2) else { return Ok(()) };
+        // SAFETY: the geometry and its sink are used and closed within this call.
+        unsafe {
+            let factory = self.dc.GetFactory()?;
+            let geometry = factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(Vector2 { x: first.0, y: first.1 }, D2D1_FIGURE_BEGIN_FILLED);
+            for p in rest {
+                sink.AddLine(Vector2 { x: p.0, y: p.1 });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            self.dc.FillGeometry(&geometry, self.solid(c), None);
+        }
+        Ok(())
     }
 
     pub fn push_clip(&self, r: Rect) {

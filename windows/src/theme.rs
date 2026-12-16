@@ -125,6 +125,10 @@ pub const EMPTY_H: f32 = 320.0;
 pub const EMPTY_BUTTON_W: f32 = 154.0;
 pub const EMPTY_BUTTON_H: f32 = 44.0;
 
+// ---- 360 compass
+pub const COMPASS_SIZE: f32 = 56.0;
+pub const COMPASS_MARGIN: f32 = 16.0;
+
 // ---- Picture-in-Picture
 pub const PIP_W: f32 = 400.0;
 pub const PIP_MIN_W: f32 = 240.0;
@@ -172,6 +176,8 @@ pub const OSD_HOLD: Duration = Duration::from_millis(1000);
 /// Error messages stay long enough to be read.
 pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
+/// Animated return of a 360 view to its initial direction.
+pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 pub const GLYPH_ANIM: Duration = Duration::from_millis(260);
 pub const THUMB_DEBOUNCE: Duration = Duration::from_millis(80);
 /// How long a scrubbed position is shown while the player catches up.
@@ -184,4 +190,5 @@ pub const FONT_BODY: f32 = 13.0;
 pub const FONT_SMALL: f32 = 12.0;
 pub const FONT_TITLE: f32 = 16.0;
 pub const FONT_OSD: f32 = 16.0;
+pub const FONT_COMPASS: f32 = 11.0;
 pub const FONT_EMPTY_NAME: f32 = 36.0;

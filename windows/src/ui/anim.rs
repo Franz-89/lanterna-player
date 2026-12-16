@@ -18,6 +18,8 @@ pub enum Target {
     Settings,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
+    /// Progress 0..1 of the return of a 360 view to its initial direction.
+    ViewReset,
 }
 
 /// Cubic ease-out: fast start, gentle stop.
@@ -69,6 +71,11 @@ impl Animator {
         }
         let dur = if from == to { Duration::ZERO } else { dur };
         self.items.push(Item { target, from, to, start: now, dur });
+    }
+
+    /// Stops the animation of `target` where it is, without reporting a final value.
+    pub fn cancel(&mut self, target: Target) {
+        self.items.retain(|i| i.target != target);
     }
 
     pub fn is_active(&self) -> bool {
@@ -146,6 +153,8 @@ mod tests {
         a.start(Target::Osd, 0.4, 0.0, Duration::from_millis(100), t0);
         assert_eq!(a.tick(t0).len(), 1);
         a.start(Target::Glyph, 0.0, 1.0, Duration::ZERO, t0);
+        a.start(Target::ViewReset, 0.0, 1.0, Duration::from_millis(250), t0);
+        a.cancel(Target::ViewReset);
         let values = a.tick(t0);
         assert!(values.contains(&(Target::Glyph, 1.0)));
         assert!(values.iter().any(|(t, v)| *t == Target::Osd && (*v - 0.4).abs() < 1e-6));

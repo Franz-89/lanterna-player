@@ -7,7 +7,7 @@ use super::anim::settle;
 use super::bottom_bar::{self, BarMode};
 use super::gfx::{Canvas, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
-use super::{Ui, empty};
+use super::{Ui, compass, empty};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::util::Rect;
 
@@ -101,6 +101,7 @@ pub(super) struct Scene {
     tooltip: Glass,
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
+    compass: Glass,
 }
 
 impl Scene {
@@ -124,6 +125,7 @@ impl Scene {
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
             settings: None,
+            compass: Glass::new(&gfx)?,
             gfx,
         })
     }
@@ -131,6 +133,7 @@ impl Scene {
     pub fn present(&mut self, ui: &Ui) -> Result<()> {
         self.empty_state(ui)?;
         self.controls(ui)?;
+        self.compass(ui)?;
         self.feedback(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
@@ -205,6 +208,27 @@ impl Scene {
             self.bar_widgets.sync(&self.gfx, &self.bar.front, s, widgets)?;
             ui.bar_dirty.set(false);
         }
+        Ok(())
+    }
+
+    /// The 360 compass fades and slides with the controls; its content is redrawn only when the
+    /// view (or the hover) changed.
+    fn compass(&mut self, ui: &Ui) -> Result<()> {
+        let Some(view) = ui.compass else { return self.compass.back.set_opacity(0.0) };
+        let t = ui.controls_t;
+        self.compass.back.set_opacity(t)?;
+        if t <= 0.0 {
+            return Ok(());
+        }
+        let s = ui.scale;
+        let d = theme::COMPASS_SIZE;
+        let r = ui.compass_rect_px();
+        let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
+        let body = Rect::new(r.x / s, r.y / s - slide, d, d);
+        self.compass.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
+        let hot = ui.compass_hot;
+        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| compass::draw(c, d, view, hot))?;
+        ui.compass_dirty.set(false);
         Ok(())
     }
 
