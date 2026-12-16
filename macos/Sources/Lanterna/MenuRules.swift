@@ -7,6 +7,8 @@ enum MenuCommand: CaseIterable {
     case speedUp, speedDown, speedReset
     case audioTracks, volumeUp, volumeDown, mute
     case loadSubtitles
+    /// The "Velocità" and "Rapporto d'aspetto" submenus, "Sempre in primo piano" and File > "Apri recenti".
+    case speedMenu, aspectMenu, alwaysOnTop, recentMenu
     case fullscreen, screenshot
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
@@ -42,10 +44,10 @@ enum MenuRules {
     static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
-        case .about, .open, .close, .fullscreen: return true
+        case .about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu: return true
         case .settings: return false  // until the settings panel exists
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .screenshot, .projectionMenu, .projectionMode:
+             .screenshot, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
             return c.hasMedia
         case .resetView: return c.hasMedia && c.is360
         case .nextFile: return c.hasMedia && c.hasNextFile

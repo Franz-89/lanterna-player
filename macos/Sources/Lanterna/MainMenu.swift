@@ -9,23 +9,37 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         var command: MenuCommand?
     }
 
-    /// A radio item of the 360 submenu: the mode it selects (`nil`: automatic).
-    private final class ProjectionItem: NSMenuItem {
-        var choice: ProjectionOverride?
+    /// An item built from the shared menu model (`MenuModel`): it carries what choosing it does.
+    private final class ActionItem: NSMenuItem {
+        var menuAction: MenuAction?
     }
 
     private unowned let window: PlayerWindow
     private let controls: ControlsController
     private let player: () -> PlayerController?
     private let openFile: () -> Void
+    private let openPath: (String) -> Void
+    private let recents: RecentStore
+    // The submenus below are filled when they open (`menuNeedsUpdate`), so start-up builds none of them.
     private let audioMenu = NSMenu(title: Strings.audioTracks)
     private let subtitleMenu = NSMenu(title: Strings.subtitlesMenu)
+    private let speedMenu = NSMenu(title: Strings.speedMenu)
+    private let aspectMenu = NSMenu(title: Strings.aspectMenu)
+    private let projectionMenu = NSMenu(title: Strings.menu360)
+    private let recentMenu = NSMenu(title: Strings.openRecent)
+    /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
+    private var aspect = AspectChoice.auto
 
-    init(window: PlayerWindow, controls: ControlsController, player: @escaping () -> PlayerController?, openFile: @escaping () -> Void) {
+    init(
+        window: PlayerWindow, controls: ControlsController, player: @escaping () -> PlayerController?,
+        openFile: @escaping () -> Void, openPath: @escaping (String) -> Void, recents: RecentStore = SystemRecentStore()
+    ) {
         self.window = window
         self.controls = controls
         self.player = player
         self.openFile = openFile
+        self.openPath = openPath
+        self.recents = recents
         super.init()
     }
 
@@ -48,6 +62,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         })
         main.addItem(submenu(Strings.fileMenu) { menu in
             add(menu, Strings.open, #selector(openDocument(_:)), "o", command: .open)
+            menu.addItem(lazySubmenu(Strings.openRecent, recentMenu, command: .recentMenu))
             menu.addItem(.separator())
             add(menu, Strings.close, #selector(closeWindow(_:)), "w", command: .close)
         })
@@ -66,20 +81,19 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.speedUp, #selector(speedUp(_:)), "]", command: .speedUp, bare: true)
             add(menu, Strings.speedDown, #selector(speedDown(_:)), "[", command: .speedDown, bare: true)
             add(menu, Strings.speedNormal, #selector(speedReset(_:)), "\u{8}", command: .speedReset, bare: true)
+            menu.addItem(lazySubmenu(Strings.speedMenu, speedMenu, command: .speedMenu))
         })
-        let audio = NSMenuItem(title: Strings.audioTracks, action: nil, keyEquivalent: "")
-        audio.submenu = audioMenu
-        audioMenu.delegate = self
         main.addItem(submenu(Strings.audioMenu) { menu in
-            menu.addItem(audio)
+            menu.addItem(lazySubmenu(Strings.audioTracks, audioMenu, command: .audioTracks))
             menu.addItem(.separator())
             add(menu, Strings.volumeUp, #selector(volumeUp(_:)), arrow(NSUpArrowFunctionKey), command: .volumeUp, bare: true)
             add(menu, Strings.volumeDown, #selector(volumeDown(_:)), arrow(NSDownArrowFunctionKey), command: .volumeDown, bare: true)
             add(menu, Strings.muteItem, #selector(toggleMute(_:)), command: .mute)
         })
-        let subtitles = submenu(Strings.subtitlesMenu) { _ in }
-        subtitles.submenu = subtitleMenu
+        let subtitles = NSMenuItem(title: Strings.subtitlesMenu, action: nil, keyEquivalent: "")
         subtitleMenu.delegate = self
+        subtitleMenu.autoenablesItems = false
+        subtitles.submenu = subtitleMenu
         main.addItem(subtitles)
         main.addItem(submenu(Strings.videoMenu) { menu in
             let full = add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), "f", command: .fullscreen)
@@ -87,13 +101,16 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             let shot = add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), "s", command: .screenshot)
             shot.keyEquivalentModifierMask = [.command, .shift]
             menu.addItem(.separator())
-            add360(to: menu)
+            menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
+            menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in
             menu.addItem(withTitle: Strings.minimize, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
             menu.addItem(withTitle: Strings.zoom, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
             menu.addItem(.separator())
             menu.addItem(withTitle: Strings.bringAllToFront, action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+            menu.addItem(.separator())
+            add(menu, Strings.alwaysOnTop, #selector(toggleTopmost(_:)), command: .alwaysOnTop)
         }
         main.addItem(windowMenu)
         let help = submenu(Strings.helpMenu) { _ in }
@@ -103,34 +120,16 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         NSApp.helpMenu = help.submenu
     }
 
-    /// "Video a 360°": the mode for the current file (radio items) and "Ripristina vista".
-    private func add360(to menu: NSMenu) {
-        let parent = CommandItem(title: Strings.menu360, action: #selector(openSubmenu(_:)), keyEquivalent: "")
-        parent.command = .projectionMenu
+    /// A submenu whose items are built when it opens; its parent item is enabled by `MenuRules`.
+    private func lazySubmenu(_ title: String, _ menu: NSMenu, command: MenuCommand) -> NSMenuItem {
+        // The parent needs an action to be enabled by validation; it does nothing.
+        let parent = CommandItem(title: title, action: #selector(openSubmenu(_:)), keyEquivalent: "")
+        parent.command = command
         parent.target = self
-        let sub = NSMenu(title: Strings.menu360)
-        sub.autoenablesItems = true
-        let mono = StereoLayout.mono
-        let modes: [(String, ProjectionOverride?)] = [
-            (Strings.projectionAuto, nil),
-            (Strings.projectionOn, .equirectangular(stereo: mono)),
-            (Strings.projectionOn180, .equirectangular180(stereo: mono)),
-            (Strings.projectionOff, .flat),
-        ]
-        for (title, choice) in modes {
-            let item = ProjectionItem(title: title, action: #selector(pickProjection(_:)), keyEquivalent: "")
-            item.choice = choice
-            item.target = self
-            sub.addItem(item)
-        }
-        sub.addItem(.separator())
-        let reset = CommandItem(title: Strings.resetView, action: #selector(resetView(_:)), keyEquivalent: "r")
-        reset.command = .resetView
-        reset.target = self
-        reset.keyEquivalentModifierMask = []
-        sub.addItem(reset)
-        parent.submenu = sub
-        menu.addItem(parent)
+        menu.delegate = self
+        menu.autoenablesItems = false
+        parent.submenu = menu
+        return parent
     }
 
     private func submenu(_ title: String, _ fill: (NSMenu) -> Void) -> NSMenuItem {
@@ -173,10 +172,6 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if let item = item as? ProjectionItem {
-            item.state = controls.look.choice == item.choice ? .on : .off
-            return MenuRules.isEnabled(.projectionMode, context)
-        }
         guard let item = item as? CommandItem, let command = item.command else { return true }
         let context = context
         switch command {
@@ -185,41 +180,87 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .seekBack: item.title = Strings.seekBack(seekStep)
         case .fullscreen: item.title = window.styleMask.contains(.fullScreen) ? Strings.windowed : Strings.fullscreen
         case .mute: item.state = controls.state.muted ? .on : .off
+        case .alwaysOnTop: item.state = isTopmost ? .on : .off
         default: break
         }
         return MenuRules.isEnabled(command, context)
     }
 
+    /// What the dynamic menus show now. Recent files are read only for the menu that lists them.
+    private func menuState(withRecents: Bool = false) -> MenuState {
+        let tracks = controls.info?.tracks ?? []
+        func items(_ kind: TrackKind) -> [TrackItem] {
+            tracks.filter { $0.kind == kind }.map { TrackItem(id: $0.id, label: label($0)) }
+        }
+        var state = MenuState()
+        state.hasMedia = controls.hasMedia
+        state.audio = items(.audio)
+        state.audioCurrent = controls.state.audioTrack
+        state.subtitles = items(.subtitle)
+        state.subtitleCurrent = controls.state.subtitleTrack
+        state.speed = controls.state.speed
+        state.aspect = aspect
+        state.projection = controls.look.choice
+        state.is360 = controls.look.is360
+        state.topmost = isTopmost
+        state.settingsEnabled = MenuRules.isEnabled(.settings, context)
+        if withRecents { state.recents = RecentFiles.list(recents) }
+        return state
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === audioMenu { fillAudio() } else if menu === subtitleMenu { fillSubtitles() }
+        let entries: [MenuEntry]
+        if menu === audioMenu {
+            entries = MenuModel.audio(menuState())
+        } else if menu === subtitleMenu {
+            entries = MenuModel.subtitles(menuState())
+        } else if menu === speedMenu {
+            entries = MenuModel.speed(menuState())
+        } else if menu === aspectMenu {
+            entries = MenuModel.aspect(menuState())
+        } else if menu === projectionMenu {
+            entries = MenuModel.projection(menuState())
+        } else if menu === recentMenu {
+            entries = MenuModel.recents(menuState(withRecents: true))
+        } else {
+            return
+        }
+        fill(menu, entries)
     }
 
-    private func fillAudio() {
-        audioMenu.removeAllItems()
-        let tracks = controls.info?.tracks.filter { $0.kind == .audio } ?? []
-        for track in tracks {
-            let item = audioMenu.addItem(withTitle: label(track), action: #selector(pickAudio(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = NSNumber(value: track.id)
-            item.state = controls.state.audioTrack == track.id ? .on : .off
-        }
+    /// The right-click menu on the video, built from the same model as the submenus above.
+    func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        fill(menu, MenuModel.contextMenu(menuState()))
+        return menu
     }
 
-    private func fillSubtitles() {
-        subtitleMenu.removeAllItems()
-        let hasMedia = controls.hasMedia
-        let off = subtitleMenu.addItem(withTitle: Strings.subtitlesNone, action: #selector(pickSubtitle(_:)), keyEquivalent: "")
-        off.target = self
-        off.isEnabled = hasMedia
-        off.state = hasMedia && controls.state.subtitleTrack == nil ? .on : .off
-        for track in controls.info?.tracks.filter({ $0.kind == .subtitle }) ?? [] {
-            let item = subtitleMenu.addItem(withTitle: label(track), action: #selector(pickSubtitle(_:)), keyEquivalent: "")
+    private func fill(_ menu: NSMenu, _ entries: [MenuEntry]) {
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        for entry in entries { menu.addItem(item(for: entry)) }
+    }
+
+    private func item(for entry: MenuEntry) -> NSMenuItem {
+        switch entry {
+        case .separator:
+            return .separator()
+        case .item(let action, let title, let checked, let enabled, let key):
+            let item = ActionItem(title: title, action: #selector(runMenuAction(_:)), keyEquivalent: key?.key ?? "")
+            item.menuAction = action
             item.target = self
-            item.representedObject = NSNumber(value: track.id)
-            item.state = controls.state.subtitleTrack == track.id ? .on : .off
+            item.state = checked ? .on : .off
+            item.isEnabled = enabled
+            if key?.bare == true { item.keyEquivalentModifierMask = [] }
+            return item
+        case .submenu(let title, let enabled, let items):
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            fill(sub, items)
+            item.submenu = sub
+            item.isEnabled = enabled
+            return item
         }
-        subtitleMenu.addItem(.separator())
-        add(subtitleMenu, Strings.loadSubtitles, #selector(loadSubtitles(_:)), command: .loadSubtitles)
     }
 
     private func label(_ track: Track) -> String {
@@ -234,11 +275,24 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func showAbout(_ sender: Any?) { NSApp.orderFrontStandardAboutPanel(nil) }
     /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
     @objc private func openSubmenu(_ sender: Any?) {}
-    @objc private func pickProjection(_ sender: NSMenuItem) {
-        guard let item = sender as? ProjectionItem else { return }
-        controls.look.choose(item.choice)
+    @objc private func runMenuAction(_ sender: NSMenuItem) {
+        guard let action = (sender as? ActionItem)?.menuAction else { return }
+        switch action {
+        case .audio(let id): pickAudio(id)
+        case .subtitle(let id): pickSubtitle(id)
+        case .loadSubtitles: loadSubtitles(nil)
+        case .speed(let value): setSpeed(value)
+        case .aspect(let choice): setAspect(choice)
+        case .projection(let choice): controls.look.choose(choice)
+        case .resetView: controls.look.resetView()
+        case .toggleTopmost: toggleTopmost(nil)
+        case .openFile: openFile()
+        case .openSettings: showSettings(nil)
+        case .openRecent(let url): openPath(url.path)
+        case .clearRecents: recents.clear()
+        }
     }
-    @objc private func resetView(_ sender: Any?) { controls.look.resetView() }
+
     @objc private func showSettings(_ sender: Any?) {}
     @objc private func openDocument(_ sender: Any?) { openFile() }
     @objc private func closeWindow(_ sender: Any?) { window.performClose(nil) }
@@ -263,20 +317,31 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         controls.osd(muted ? Strings.muted : Strings.unmuted)
     }
 
-    @objc private func pickAudio(_ sender: NSMenuItem) {
-        guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
+    private func pickAudio(_ id: Int64) {
         player()?.selectAudio(id)
         if let track = controls.info?.tracks.first(where: { $0.id == id }) { controls.osd(Strings.audioTrack(label(track))) }
     }
 
-    @objc private func pickSubtitle(_ sender: NSMenuItem) {
-        let id = (sender.representedObject as? NSNumber)?.int64Value
+    private func pickSubtitle(_ id: Int64?) {
         player()?.selectSubtitle(id)
         if let id, let track = controls.info?.tracks.first(where: { $0.id == id }) {
             controls.osd(Strings.subtitleTrack(label(track)))
         } else {
             controls.osd(Strings.subtitlesOff)
         }
+    }
+
+    private func setAspect(_ choice: AspectChoice) {
+        aspect = choice
+        let ratio = choice.ratio
+        player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
+        controls.osd(Strings.aspectRatio(choice.label))
+    }
+
+    private var isTopmost: Bool { window.level == .floating }
+
+    @objc private func toggleTopmost(_ sender: Any?) {
+        window.level = isTopmost ? .normal : .floating
     }
 
     @objc private func loadSubtitles(_ sender: Any?) {
