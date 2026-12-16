@@ -9,7 +9,7 @@ powershell -File installer\build.ps1            # version from windows\Cargo.tom
 powershell -File installer\build.ps1 -Version 0.1.1
 ```
 
-The script builds `lanterna.exe` in release mode, checks that `libmpv-2.dll` is next to it and compiles `lanterna.iss` with `ISCC.exe`. Output: `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned).
+The script builds `lanterna.exe` in release mode, checks that `libmpv-2.dll` is next to it (and that `vendor\libmpv\licenses\README.txt` exists, otherwise it fails early) and compiles `lanterna.iss` with `ISCC.exe`. Output: `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned).
 
 ## What it registers
 
@@ -23,6 +23,15 @@ It never changes the user's default apps (`UserChoice`): the user chooses Lanter
 
 The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app sets the same ID at startup, so the taskbar and the "now playing" panel show "Lanterna".
 
+## Licences
+
+libmpv is an LGPL build made by `windows/tools/build-libmpv.sh`. The installer ships:
+
+- `{app}\licenses\` with the licence texts from `vendor\libmpv\licenses\` (`README.txt` lists every component, its version, licence and source URL);
+- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. It contains a placeholder for the project's public URL: fill it in before the first public release.
+
+Both are removed on uninstall. Never ship a GPL libmpv build.
+
 ## Upgrade and uninstall
 
 - Installing a newer version over an existing one closes a running Lanterna and keeps the user's settings.
@@ -30,7 +39,7 @@ The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app se
 
 ## Test
 
-`installer\test-install.ps1` runs a silent install, launches the installed app with the registered command, upgrades over the running app and uninstalls. It checks files, shortcut, registry entries and that `UserChoice` stays unchanged, then leaves the machine clean.
+`installer\test-install.ps1` runs a silent install, launches the installed app with the registered command, upgrades over the running app and uninstalls. It checks files, shortcut, registry entries and that `UserChoice` stays unchanged, that the licence files are installed and removed again, then leaves the machine clean.
 
 ## TODO
 

@@ -166,5 +166,6 @@
 ## Fase 5 — Rilascio
 
 - [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- Windows (fatto): libmpv LGPL compilata dai sorgenti con `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versioni fissate e verificate con SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). DLL da 51,6 MB invece di 123, avvio più rapido (1080p 191 contro 205 ms, 4K HDR 194 contro 229) e meno memoria; installer da 17,8 MB invece di 34,7, con i testi delle licenze e `THIRD-PARTY-NOTICES.txt`. Mancano, come sul Mac: sorgenti o offerta scritta con i binari, URL pubblico del progetto nelle note, crediti nella finestra Informazioni.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS

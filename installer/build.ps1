@@ -24,6 +24,7 @@ if (-not (Test-Path $Iscc)) {
     if ($cmd) { $Iscc = $cmd.Source } else { throw "ISCC.exe not found (Inno Setup 6). Looked at: $Iscc" }
 }
 
+if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
 cargo build --release -p lanterna
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 foreach ($f in 'target\release\lanterna.exe', 'target\release\libmpv-2.dll') {

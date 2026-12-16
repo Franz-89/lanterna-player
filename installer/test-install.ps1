@@ -57,6 +57,9 @@ try {
     Check 'silent install exit code 0' ((Install $setup0 "$tmp\install.log") -eq 0)
     Check 'lanterna.exe installed' (Test-Path "$installDir\lanterna.exe")
     Check 'libmpv-2.dll installed' (Test-Path "$installDir\libmpv-2.dll")
+    Check 'licenses\README.txt installed' (Test-Path "$installDir\licenses\README.txt")
+    Check 'licenses folder has all licence files' ((Get-ChildItem "$installDir\licenses" -Recurse -File).Count -eq (Get-ChildItem (Join-Path $root 'vendor\libmpv\licenses') -Recurse -File).Count)
+    Check 'THIRD-PARTY-NOTICES.txt installed' (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt")
     Check 'uninstaller installed' ((Get-ChildItem $installDir -Filter 'unins*.exe').Count -ge 1)
     Check 'installed exe version is current' ((Get-Item "$installDir\lanterna.exe").VersionInfo.ProductVersion -eq $v0)
     Check 'Start menu shortcut exists' (Test-Path $lnk)
@@ -106,6 +109,8 @@ try {
     Check 'silent uninstall exit code 0' ($u.ExitCode -eq 0)
     for ($i = 0; $i -lt 20 -and (Test-Path $installDir); $i++) { Start-Sleep -Milliseconds 500 }  # uninstaller removes itself last
     Check 'install folder gone' (-not (Test-Path "$installDir\lanterna.exe"))
+    Check 'licenses folder gone' (-not (Test-Path "$installDir\licenses"))
+    Check 'THIRD-PARTY-NOTICES.txt gone' (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt"))
     Check 'Start menu shortcut gone' (-not (Test-Path $lnk))
     Check 'ProgID key gone' (-not (HkcuKey 'Software\Classes\Lanterna.VideoFile'))
     Check 'Applications key gone' (-not (HkcuKey 'Software\Classes\Applications\lanterna.exe'))
