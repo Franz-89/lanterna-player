@@ -70,6 +70,8 @@ pub const TOP_SHADE: [Color; 4] = [
 pub const BAR_MAX_W: f32 = 960.0;
 pub const BAR_H: f32 = 60.0;
 pub const BAR_MARGIN: f32 = 16.0;
+/// Space kept between subtitles and the top edge of the bar while it is shown.
+pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 pub const MEDALLION: Color = Color::white(0.16);
 pub const BAR_PAD: f32 = 12.0;
 pub const BAR_GAP: f32 = 4.0;

@@ -171,6 +171,18 @@ impl Ui {
         )
     }
 
+    pub fn client_px(&self) -> (i32, i32) {
+        self.client_px
+    }
+
+    /// Distance in pixels from the bottom of the window to a little above the bar's top edge: the
+    /// strip subtitles must stay out of while the bar is shown.
+    pub fn bar_top_inset_px(&self) -> u32 {
+        let top = self.bar_rect_px().y;
+        let gap = theme::SUBTITLE_BAR_GAP * self.scale;
+        (self.client_px.1 as f32 - top + gap).round().max(0.0) as u32
+    }
+
     pub fn set_pip(&mut self, on: bool) -> Result<()> {
         let mode = if on { BarMode::Pip } else { BarMode::Full };
         if self.bar.mode != mode {

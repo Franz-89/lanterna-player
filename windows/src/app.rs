@@ -150,6 +150,8 @@ pub struct App {
 
     // controls and pointer
     controls_visible: bool,
+    /// Last subtitle inset sent to mpv: (inset px, window height px).
+    sub_inset: (Option<u32>, u32),
     last_activity: Instant,
     mouse: (i32, i32),
     mouse_inside: bool,
@@ -294,6 +296,7 @@ impl App {
             show_remaining: false,
             title: String::new(),
             controls_visible: false,
+            sub_inset: (None, 0),
             last_activity: Instant::now(),
             mouse: (-1, -1),
             mouse_inside: false,
@@ -459,6 +462,20 @@ impl App {
         self.dirty_bar = true;
         self.dirty_empty = true;
         self.dirty_settings = true;
+        self.sync_sub_inset();
+    }
+
+    /// Keeps subtitles above the control bar while it is shown (including its fade-out) and puts
+    /// them back once it is gone. Only talks to mpv when the wanted inset changes.
+    fn sync_sub_inset(&mut self) {
+        let Some(ui) = self.ui.as_ref() else { return };
+        let height = ui.client_px().1.max(0) as u32;
+        let inset = (self.controls_visible || ui.controls_t() > 0.0).then(|| ui.bar_top_inset_px());
+        if self.sub_inset == (inset, height) {
+            return;
+        }
+        self.sub_inset = (inset, height);
+        self.engine.run_keyed("subtitle inset", move |p| p.set_subtitle_bottom_inset(inset, height));
     }
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
@@ -641,6 +658,9 @@ impl App {
             }
         }
         self.tick_inertia();
+        if !self.controls_visible {
+            self.sync_sub_inset();
+        }
         if !self.anim.is_active() && self.inertia.is_none() {
             self.anim_timer = false;
             // SAFETY: plain timer call.
@@ -705,6 +725,7 @@ impl App {
         if !self.controls_visible {
             self.controls_visible = true;
             self.dirty_bar = true;
+            self.sync_sub_inset();
             self.animate(Target::Controls, 1.0, theme::FADE_IN);
         }
         self.schedule_idle();

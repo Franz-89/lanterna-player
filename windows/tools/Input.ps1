@@ -201,11 +201,10 @@ function White-Count($h, $x, $y, $w, $ht) {
   for ($yy = 0; $yy -lt $ht; $yy += 2) { for ($xx = 0; $xx -lt $w; $xx += 2) { $px = $bmp.GetPixel($xx, $yy); if ($px.R -gt 225 -and $px.G -gt 225 -and $px.B -gt 225) { $n++ } } }
   $bmp.Dispose(); $n
 }
-# True when the control bar is drawn: white glyph/slider pixels in the bottom-centre strip of the client area.
+# True when the control bar is drawn: white glyph/slider pixels inside the bar's own rect (DPI-aware, see Bar-Geom).
 function Bar-Visible($h) {
-  $c = Get-Client $h
-  $x = [int]($c.W / 2 - 300); $y = $c.H - 140
-  (White-Count $h $x $y 600 120) -gt 40
+  $g = Bar-Geom $h
+  (White-Count $h $g.BarX $g.BarY $g.BarW ([int](56 * $g.S))) -gt 40
 }
 
 # Geometry of the bottom bar in client pixels, mirroring theme.rs / bottom_bar.rs (dip x scale).
