@@ -5,7 +5,7 @@ import AppKit
 /// `SettingsPanel::draw` in `windows/src/ui/settings_panel.rs`. Built on first open, never at launch.
 final class SettingsPanelView: NSView {
     private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
-    private let content: SettingsContentView
+    let content: SettingsContentView
 
     /// What the user did: a changed value or a request to close.
     var onOutcome: ((SettingsOutcome) -> Void)? {
@@ -166,7 +166,7 @@ final class SettingsContentView: NSView {
             let element = PartElement()
             let part = entry.part
             element.setAccessibilityParent(self)
-            element.setAccessibilityFrameInParentSpace(entry.rect)
+            element.setAccessibilityFrame(screenFrame(of: entry.rect))
             element.setAccessibilityRole(role(of: part))
             element.setAccessibilityLabel(label(of: part))
             element.setAccessibilityValue(value(of: part))
@@ -178,6 +178,13 @@ final class SettingsContentView: NSView {
             return element
         }
         return elements
+    }
+
+    /// A rectangle of this (flipped) view in screen coordinates. The accessibility frame in parent space does not
+    /// know about flipped views and would put every element mirrored top to bottom.
+    func screenFrame(of rect: CGRect) -> CGRect {
+        let inWindow = convert(rect, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
     }
 
     private func role(of part: SettingsPart) -> NSAccessibility.Role {

@@ -135,3 +135,42 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(SettingsLayout.slide(progress: 0), 30, accuracy: 1e-9)
     }
 }
+
+/// The painted view in a real (offscreen) window: points and accessibility frames agree with the model.
+@MainActor
+final class SettingsGeometryTests: XCTestCase {
+    private func makeWindow() -> (NSWindow, SettingsPanelView) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
+        let rows = SettingsRows.rows(for: Settings(
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, window: nil))
+        let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
+        // The window's content view is not flipped: the panel sits 12 from the top and the right.
+        panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
+        window.contentView!.addSubview(panel)
+        panel.layoutSubtreeIfNeeded()
+        return (window, panel)
+    }
+
+    func testAPointInTheTopRowIsThatRowInPanelSpace() throws {
+        let (window, panel) = makeWindow()
+        // The next chevron of the first row: 132 from the top of the window, 313 from the left of the panel.
+        let inWindow = NSPoint(x: panel.frame.minX + 313, y: window.contentView!.bounds.height - 132)
+        let local = panel.content.convert(inWindow, from: nil)
+        XCTAssertEqual(local.x, 313, accuracy: 0.5)
+        XCTAssertEqual(local.y, 120, accuracy: 0.5)
+        XCTAssertEqual(panel.model.hit(local.x, local.y), .next(0))
+    }
+
+    func testAccessibilityFramesAreNotMirrored() throws {
+        let (window, panel) = makeWindow()
+        let children = try XCTUnwrap(panel.content.accessibilityChildren() as? [NSAccessibilityElement])
+        let top = window.frame.maxY - window.frame.height + window.contentView!.bounds.height  // top edge of the content, screen
+        let close = try XCTUnwrap(children.first { $0.accessibilityLabel() == Strings.settingsClose })
+        // The close button is drawn 18 below the top of the panel, which is 12 below the window's top.
+        XCTAssertEqual(top - close.accessibilityFrame().maxY, 12 + 18, accuracy: 1)
+        let volume = try XCTUnwrap(children.first { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.settingVolumeStep) })
+        XCTAssertGreaterThan(close.accessibilityFrame().minY, volume.accessibilityFrame().maxY, "title row above the last row")
+    }
+}

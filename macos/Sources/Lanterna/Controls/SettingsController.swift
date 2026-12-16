@@ -87,12 +87,21 @@ final class SettingsController: NSObject {
         return true
     }
 
-    /// A click anywhere but on the panel closes it and does nothing else.
+    /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
     func handleOutsideClick(_ event: NSEvent) -> Bool {
         guard isOpen, let panel else { return false }
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
+        // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
+        if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
         close()
         return true
+    }
+
+    private static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
+        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
+            guard let button = window.standardWindowButton(kind) else { return false }
+            return button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(point)
+        }
     }
 
     private func apply(_ outcome: SettingsOutcome) {
