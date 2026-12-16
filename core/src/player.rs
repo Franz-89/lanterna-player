@@ -4,6 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
@@ -13,14 +14,19 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, Result};
 use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::FolderPlaylist;
+use crate::projection::{self, Projection, ProjectionOverride};
 use crate::resume::{ResumeRules, ResumeStore};
 use crate::settings::Settings;
 use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks};
+use crate::view360::ViewState;
+use crate::view360::{self, FORCED_OPTIONS, shader_opts};
 pub use crate::tracks::{Track, TrackKind};
 use crate::util::file_key;
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
+/// Longest the `on_preloaded` hook waits for the projection detection of a file (normally done long before).
+const DETECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Seconds between periodic resume saves while playing.
 const SAVE_INTERVAL: Duration = Duration::from_secs(15);
@@ -108,6 +114,9 @@ pub struct MediaInfo {
     pub chapters: Vec<Chapter>,
     /// Set when playback is resuming from a stored position (seconds).
     pub resume_position: Option<f64>,
+    /// How the video is drawn: [`Projection::flat`] for ordinary videos, the spherical metadata of
+    /// the file for 360 ones (`kind` tells the shell whether the player renders it).
+    pub projection: Projection,
     /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
     /// the time the callback runs on a UI thread) as the real load point.
     pub loaded_at: Instant,
@@ -159,6 +168,8 @@ pub trait PlayerListener: Send + Sync {
     /// The track list of the loaded file changed (for example after `add_subtitle_file`). Never
     /// called before `on_file_loaded` for the same file. Optional.
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
+    /// The projection in use changed after loading (`Player::set_projection`). Optional.
+    fn on_projection_changed(&self, _projection: Projection) {}
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -191,6 +202,23 @@ struct FileCtx {
     tracks: Vec<Track>,
     /// Latest `track-list` seen from mpv for the current file (`None` until the first update).
     observed_tracks: Option<Vec<Track>>,
+    /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
+    detect: Option<Receiver<Option<Projection>>>,
+}
+
+/// State of the 360 degree mode (see [`crate::view360`]).
+struct V360 {
+    /// Manual choice for the current file (cleared when another file is loaded).
+    override_: Option<ProjectionOverride>,
+    /// Spherical metadata of the current file.
+    detected: Option<Projection>,
+    /// What is in effect: the override, else the metadata, else flat.
+    projection: Projection,
+    view: ViewState,
+    /// The shader is on and the video options are overridden.
+    active: bool,
+    /// mpv options replaced by the 360 mode, restored when it ends.
+    saved: Vec<(&'static str, String)>,
 }
 
 struct Shared {
@@ -208,12 +236,23 @@ struct Shared {
     wake: Mutex<bool>,
     wake_cv: Condvar,
     stop: AtomicBool,
+    v360: Mutex<V360>,
+    /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
+    v360_apply: Mutex<()>,
+    /// Path of the installed shader, in the form mpv takes.
+    shader_path: String,
+    /// The view changed: the view thread must push it to mpv.
+    view_dirty: Mutex<bool>,
+    view_cv: Condvar,
+    /// A projection change to report to the listener from the event thread.
+    projection_notice: Mutex<Option<Projection>>,
 }
 
 /// The player. Create with [`Player::new`]; always call [`Player::shutdown`] (also done on drop).
 pub struct Player {
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    view_thread: Mutex<Option<JoinHandle<()>>>,
     thread_id: ThreadId,
 }
 
@@ -225,6 +264,7 @@ impl Player {
         // nothing is cached and warm starts lose ~190 ms.
         let shader_cache = config.data_dir.join("shader-cache");
         std::fs::create_dir_all(&shader_cache)?;
+        let shader_path = view360::install_shader(&config.data_dir)?;
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
@@ -294,6 +334,19 @@ impl Player {
             wake: Mutex::new(false),
             wake_cv: Condvar::new(),
             stop: AtomicBool::new(false),
+            v360: Mutex::new(V360 {
+                override_: None,
+                detected: None,
+                projection: Projection::flat(),
+                view: ViewState::default(),
+                active: false,
+                saved: Vec::new(),
+            }),
+            v360_apply: Mutex::new(()),
+            shader_path,
+            view_dirty: Mutex::new(false),
+            view_cv: Condvar::new(),
+            projection_notice: Mutex::new(None),
         });
 
         let weak = Arc::downgrade(&shared);
@@ -310,7 +363,17 @@ impl Player {
             .spawn(move || worker.run())
             .map_err(|e| CoreError::Io(e.to_string()))?;
         let thread_id = handle.thread().id();
-        Ok(Arc::new(Player { shared, thread: Mutex::new(Some(handle)), thread_id }))
+        let view_worker = Arc::clone(&shared);
+        let view_handle = std::thread::Builder::new()
+            .name("lanterna-view".into())
+            .spawn(move || view_worker.run_view())
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(Arc::new(Player {
+            shared,
+            thread: Mutex::new(Some(handle)),
+            view_thread: Mutex::new(Some(view_handle)),
+            thread_id,
+        }))
     }
 
     fn alive(&self) -> Result<&Shared> {
@@ -509,6 +572,78 @@ impl Player {
         result
     }
 
+    /// Reads an mpv property as text, for diagnostics and tests.
+    #[doc(hidden)]
+    pub fn mpv_property(&self, name: &str) -> Result<String> {
+        self.alive()?.mpv.get_property_string(name)
+    }
+
+    /// The projection in effect for the current file: the manual choice, else the file's spherical
+    /// metadata, else flat. Also in [`MediaInfo::projection`] when a file loads.
+    pub fn projection(&self) -> Projection {
+        lock(&self.shared.v360).projection
+    }
+
+    /// Forces 360 on or off for the current file (for videos whose metadata is missing or wrong);
+    /// `None` goes back to what the file says. The choice lasts until another file is loaded, the
+    /// view restarts from the straight-ahead direction, and the listener's `on_projection_changed`
+    /// is called (on the event thread) when the result differs.
+    pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Result<()> {
+        let s = self.alive()?;
+        let before = lock(&s.v360).projection;
+        lock(&s.v360).override_ = choice;
+        let now = s.apply_projection(true);
+        if now != before {
+            *lock(&s.projection_notice) = Some(now);
+            *lock(&s.wake) = true;
+            s.wake_cv.notify_one();
+        }
+        Ok(())
+    }
+
+    /// The current 360 view ([`ViewState::default`] when the video is not 360).
+    pub fn view(&self) -> ViewState {
+        lock(&self.shared.v360).view
+    }
+
+    /// Looks at `yaw` (to the right, wrapped to -180..=180) and `pitch` (up, clamped to +-90) with a
+    /// horizontal field of view of `fov` degrees (clamped to 30..=120). Cheap and non-blocking: it
+    /// only stores the value; a worker thread pushes the latest one to mpv, so calls at 60-120 Hz
+    /// coalesce. Does nothing (and returns `Ok`) when the video is not 360.
+    pub fn set_view(&self, yaw: f64, pitch: f64, fov: f64) -> Result<()> {
+        check_finite(yaw)?;
+        check_finite(pitch)?;
+        check_finite(fov)?;
+        self.alive()?.update_view(|v| ViewState { yaw, pitch, fov, ..v });
+        Ok(())
+    }
+
+    /// Turns the view by `dyaw` (right +) and `dpitch` (up +) degrees; pitch stops at +-90.
+    pub fn rotate_view(&self, dyaw: f64, dpitch: f64) -> Result<()> {
+        check_finite(dyaw)?;
+        check_finite(dpitch)?;
+        self.alive()?.update_view(|v| ViewState { yaw: v.yaw + dyaw, pitch: v.pitch + dpitch, ..v });
+        Ok(())
+    }
+
+    /// Zooms by `factor` (> 1 zooms in: the field of view is divided by it), within 30..=120 degrees.
+    pub fn zoom_view(&self, factor: f64) -> Result<()> {
+        check_finite(factor)?;
+        if factor <= 0.0 {
+            return Err(CoreError::InvalidArgument("zoom factor must be positive".into()));
+        }
+        self.alive()?.update_view(|v| ViewState { fov: v.fov / factor, ..v });
+        Ok(())
+    }
+
+    /// Back to the direction in the file's metadata (straight ahead without) and a 90 degree field.
+    pub fn reset_view(&self) -> Result<()> {
+        let s = self.alive()?;
+        let initial = ViewState::initial(&lock(&s.v360).projection);
+        s.update_view(|_| initial);
+        Ok(())
+    }
+
     /// Creates the OpenGL render context so mpv can draw into the host's framebuffer. Only for
     /// players created with `render_api = true`. Call it on the thread that owns the current OpenGL
     /// context, with that context current, before [`Player::open`]: until a renderer is attached mpv
@@ -581,8 +716,15 @@ impl Player {
         self.shared.stop.store(true, Ordering::SeqCst);
         *lock(&self.shared.wake) = true;
         self.shared.wake_cv.notify_all();
+        *lock(&self.shared.view_dirty) = true;
+        self.shared.view_cv.notify_all();
         if std::thread::current().id() != self.thread_id
             && let Some(h) = lock(&self.thread).take()
+        {
+            let _ = h.join();
+        }
+        if let Some(h) = lock(&self.view_thread).take()
+            && h.thread().id() != std::thread::current().id()
         {
             let _ = h.join();
         }
@@ -618,11 +760,18 @@ impl Shared {
             f.resume_start = start;
             f.pending = None;
             f.chosen = None;
+            f.detect = spawn_detection(path);
             f.seek_flag = false;
             f.eof_notified = false;
             if playlist.is_some() {
                 f.playlist = playlist;
             }
+        }
+        {
+            // A manual projection choice applies to one file only.
+            let mut v = lock(&self.v360);
+            v.override_ = None;
+            v.detected = None;
         }
         let result = match start {
             // The position goes in as a per-file option: no seek after loading.
@@ -635,6 +784,133 @@ impl Shared {
             f.resume_start = None;
         }
         result
+    }
+
+    /// Waits for the detection started by `load`, makes the result the file's metadata and puts mpv
+    /// in the matching mode. Runs inside the `on_preloaded` hook, before the first frame.
+    fn prepare_projection(&self) -> Projection {
+        let rx = lock(&self.file).detect.take();
+        let detected = rx.and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok()).flatten();
+        lock(&self.v360).detected = detected;
+        self.apply_projection(true)
+    }
+
+    /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
+    /// returns it. `reset_view` (always true when the projection changed) restarts the view from the
+    /// metadata direction.
+    fn apply_projection(&self, reset_view: bool) -> Projection {
+        let _serial = lock(&self.v360_apply);
+        let (projection, view, was_active) = {
+            let mut v = lock(&self.v360);
+            let projection = match v.override_ {
+                Some(o) => o.to_projection(),
+                None => v.detected.unwrap_or_else(Projection::flat),
+            };
+            if reset_view || projection != v.projection {
+                v.view = ViewState::initial(&projection);
+            }
+            v.projection = projection;
+            (projection, v.view, v.active)
+        };
+        let opts = shader_opts(&view, &projection);
+        match (projection.is_360(), was_active) {
+            (true, false) => self.activate_360(&opts),
+            (true, true) => {
+                if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts) {
+                    log::warn!("cannot set the 360 view: {e}");
+                }
+            }
+            (false, true) => self.deactivate_360(),
+            (false, false) => {}
+        }
+        if projection.is_unsupported() {
+            log::info!("{:?} projection is not supported; playing the picture as it is", projection.kind);
+        }
+        projection
+    }
+
+    fn activate_360(&self, opts: &str) {
+        let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
+            .iter()
+            .filter_map(|(name, _)| self.mpv.get_property_string(name).ok().map(|v| (*name, v)))
+            .collect();
+        for (name, value) in FORCED_OPTIONS {
+            if let Err(e) = self.mpv.set_property_string(name, value) {
+                log::warn!("cannot set {name}={value} for 360 video: {e}");
+            }
+        }
+        // Parameters first, so the very first frame already has the right view.
+        let result = self
+            .mpv
+            .set_property_string("glsl-shader-opts", opts)
+            .and_then(|()| self.mpv.command(&["change-list", "glsl-shaders", "append", &self.shader_path]));
+        match result {
+            Ok(()) => {
+                let mut v = lock(&self.v360);
+                v.active = true;
+                v.saved = saved;
+            }
+            Err(e) => {
+                log::error!("cannot enable the 360 shader: {e}");
+                restore_options(&self.mpv, &saved);
+            }
+        }
+    }
+
+    fn deactivate_360(&self) {
+        if let Err(e) = self.mpv.command(&["change-list", "glsl-shaders", "remove", &self.shader_path]) {
+            log::warn!("cannot remove the 360 shader: {e}");
+        }
+        let saved = {
+            let mut v = lock(&self.v360);
+            v.active = false;
+            std::mem::take(&mut v.saved)
+        };
+        restore_options(&self.mpv, &saved);
+    }
+
+    /// Applies `f` to the view of a 360 video (clamped) and wakes the view thread. No-op otherwise.
+    fn update_view(&self, f: impl FnOnce(ViewState) -> ViewState) {
+        {
+            let mut v = lock(&self.v360);
+            if !v.active {
+                return;
+            }
+            let new = f(v.view).clamped();
+            if new == v.view {
+                return;
+            }
+            v.view = new;
+        }
+        *lock(&self.view_dirty) = true;
+        self.view_cv.notify_one();
+    }
+
+    /// The view thread: pushes the latest view to mpv. mpv calls may wait for the video output, which
+    /// is why they are not made by the callers; updates that arrive meanwhile coalesce into one.
+    fn run_view(self: Arc<Self>) {
+        while !self.stop.load(Ordering::SeqCst) {
+            {
+                let mut d = lock(&self.view_dirty);
+                while !*d && !self.stop.load(Ordering::SeqCst) {
+                    d = self.view_cv.wait_timeout(d, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                *d = false;
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let _serial = lock(&self.v360_apply);
+            let opts = {
+                let v = lock(&self.v360);
+                v.active.then(|| shader_opts(&v.view, &v.projection))
+            };
+            if let Some(opts) = opts
+                && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
+            {
+                log::warn!("cannot update the 360 view: {e}");
+            }
+        }
     }
 
     /// Stored position to start from, if resuming is on and the entry passes the rules.
@@ -695,7 +971,8 @@ impl Shared {
         let tracks = parse_tracks(&list);
         let choice = self.apply_choice(&tracks);
         let path = self.mpv.get_property_string("path").unwrap_or_default();
-        let info = read_media_info(&self.mpv, path, tracks, &list);
+        let projection = self.prepare_projection();
+        let info = read_media_info(&self.mpv, path, tracks, &list, projection);
         let mut f = lock(&self.file);
         f.pending = Some(info);
         f.chosen = Some(choice);
@@ -770,6 +1047,9 @@ impl Shared {
             }
             if dirty {
                 self.notify_state();
+            }
+            if let Some(p) = lock(&self.projection_notice).take() {
+                self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
             self.expire_guard();
             if last_save.elapsed() >= SAVE_INTERVAL {
@@ -951,7 +1231,8 @@ impl Shared {
             let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
             let tracks = parse_tracks(&list);
             chosen = Some(self.apply_choice(&tracks));
-            read_media_info(&self.mpv, path, tracks, &list)
+            let projection = self.prepare_projection();
+            read_media_info(&self.mpv, path, tracks, &list, projection)
         });
         info.loaded_at = loaded_at;
         // Tracks added between the hook and now (sub-auto) are already in the observed list.
@@ -1012,6 +1293,29 @@ impl Shared {
     }
 }
 
+fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
+    if !projection::applies_to(path) {
+        return None;
+    }
+    let (tx, rx) = channel();
+    let p = path.to_path_buf();
+    std::thread::Builder::new()
+        .name("lanterna-detect".into())
+        .spawn(move || {
+            let _ = tx.send(catch_unwind(|| projection::detect(&p)).unwrap_or(None));
+        })
+        .ok()?;
+    Some(rx)
+}
+
+fn restore_options(mpv: &Mpv, saved: &[(&'static str, String)]) {
+    for (name, value) in saved {
+        if let Err(e) = mpv.set_property_string(name, value) {
+            log::warn!("cannot restore {name}={value}: {e}");
+        }
+    }
+}
+
 fn log_level(level: &str) -> log::Level {
     match level {
         "fatal" | "error" => log::Level::Error,
@@ -1031,7 +1335,7 @@ fn track_id(v: &MpvNode) -> Option<i64> {
     }
 }
 
-fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode) -> MediaInfo {
+fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, projection: Projection) -> MediaInfo {
     let chapters = mpv.get_property_node("chapter-list").map(|n| parse_chapters(&n)).unwrap_or_default();
     let (w, h) = video_size_from_tracks(list);
     MediaInfo {
@@ -1043,6 +1347,7 @@ fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode) 
         tracks,
         chapters,
         resume_position: None,
+        projection,
         loaded_at: Instant::now(),
     }
 }

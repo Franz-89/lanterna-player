@@ -45,4 +45,43 @@ ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=fre
 # Damaged file: the first 1.5 MB of the H.264 sample.
 head -c 1500000 h264-1080p.mp4 > truncated.mp4
 
+# --- 360-degree samples -------------------------------------------------------------------------
+# A labelled cube (N, E, S, W, UP, DOWN faces with grid and timecode) becomes an equirectangular
+# 3840x1920 video through ffmpeg's v360 (used only here, to build the test pattern; the player never
+# uses it). N is the centre of the picture, E a quarter turn to its right, S the left/right seam.
+# ffmpeg's command line cannot write spherical metadata, so tools/inject-spherical.py adds it to the
+# MP4 files; the MKV is remuxed from the MP4 and ffmpeg writes its Projection/StereoMode elements.
+case "$(uname -s)" in
+  Darwin) font=/System/Library/Fonts/Supplemental/Arial.ttf ;;
+  MINGW*|MSYS*|CYGWIN*) font='C\:/Windows/Fonts/arial.ttf' ;;
+  *) font=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ;;
+esac
+py=python3
+"$py" -c "" 2>/dev/null || py=python
+
+face() { # colour label -> a labelled 1280x1280 cube face
+  echo "color=c=$1:s=1280x1280:r=24:d=10,drawgrid=w=160:h=160:t=3:c=white@0.5,drawtext=fontfile='$font':text='$2':fontsize=450:fontcolor=white:borderw=10:bordercolor=black:x=(w-tw)/2:y=(h-th)/2-60,drawtext=fontfile='$font':text='%{pts\:hms}':fontsize=70:fontcolor=white:borderw=4:bordercolor=black:x=(w-tw)/2:y=h-170"
+}
+enc360=(-c:v libx264 -preset veryfast -crf 24 -g 24 -pix_fmt yuv420p)
+
+# c3x2 face order: right, left, up, down, front, back.
+ffmpeg "${q[@]}" \
+  -f lavfi -i "$(face 0x2e7d32 E)" -f lavfi -i "$(face 0xf9a825 W)" -f lavfi -i "$(face 0x6a1b9a UP)" \
+  -f lavfi -i "$(face 0x455a64 DOWN)" -f lavfi -i "$(face 0xc62828 N)" -f lavfi -i "$(face 0x1565c0 S)" \
+  -filter_complex "[0][1][2]hstack=3[t];[3][4][5]hstack=3[b];[t][b]vstack,v360=input=c3x2:output=e:w=3840:h=1920:interp=lanczos,format=yuv420p[v]" \
+  -map "[v]" "${enc360[@]}" 360-equirect-nometa.mp4
+
+# Spherical V2 (sv3d/st3d), mono; the same file as Matroska (Projection + StereoMode); Google V1 (XMP)
+# with an initial heading of 90 degrees.
+"$py" "$root/tools/inject-spherical.py" 360-equirect-nometa.mp4 360-equirect-mono.mp4
+ffmpeg "${q[@]}" -i 360-equirect-mono.mp4 -c copy 360-equirect-mono.mkv
+"$py" "$root/tools/inject-spherical.py" --v1 --yaw 90 360-equirect-nometa.mp4 360-equirect-v1.mp4
+
+# Top-bottom stereo, 2560x2560: the top half is the pattern, the bottom half the same pattern
+# negated, so a viewer showing the wrong eye is obvious.
+ffmpeg "${q[@]}" -i 360-equirect-nometa.mp4 \
+  -filter_complex "[0]scale=2560:1280,split[a][b];[b]negate[n];[a][n]vstack[v]" -map "[v]" "${enc360[@]}" 360-stereo-tb-raw.mp4
+"$py" "$root/tools/inject-spherical.py" --stereo top-bottom 360-stereo-tb-raw.mp4 360-equirect-stereo-tb.mp4
+rm -f 360-stereo-tb-raw.mp4
+
 ls -la "$out"

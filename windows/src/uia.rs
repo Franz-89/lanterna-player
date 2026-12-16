@@ -38,6 +38,8 @@ pub enum ElemId {
     Root,
     /// A control of the bar (or the empty state's "open file" button).
     Bar(WidgetId),
+    /// The 360 compass (a "reset view" button).
+    Compass,
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`.
@@ -52,6 +54,7 @@ impl ElemId {
         match self {
             ElemId::Root => 0,
             ElemId::Bar(w) => 100 + w as i32,
+            ElemId::Compass => 150,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::Row(i) => 300 + i as i32,
