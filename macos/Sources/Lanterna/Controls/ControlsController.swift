@@ -28,6 +28,7 @@ final class ControlsController: NSObject {
     private var lastActivity = Date()
     private var idleTimer: Timer?
     private var monitor: Any?
+    private lazy var preview = SeekPreview(tooltip: view.tooltip)
 
     init(window: PlayerWindow) {
         self.window = window
@@ -62,6 +63,7 @@ final class ControlsController: NSObject {
         info = loaded
         hasMedia = true
         folder = player?.folderPosition()
+        preview.fileChanged(loaded)
         scrub = nil
         settling = nil
         let name = URL(fileURLWithPath: loaded.path).lastPathComponent
@@ -135,8 +137,8 @@ final class ControlsController: NSObject {
         bar.seek.onBegin = { [weak self] f in self?.scrub(to: f, release: false) }
         bar.seek.onChange = { [weak self] f in self?.scrub(to: f, release: false) }
         bar.seek.onEnd = { [weak self] f in self?.scrub(to: f, release: true) }
-        // The seek tooltip and the thumbnails attach here: `bar.seek.onHover` gives the pointer's
-        // fraction along the track while the pointer is over it, and `nil` when it leaves.
+        // The seek tooltip follows the pointer over the track and a scrub; it goes when the pointer leaves.
+        bar.seek.onHover = { [weak self] f in self?.previewSeek(f) }
 
         bar.volume.onBegin = { [weak self] f in
             self?.volumeDragging = true
@@ -166,6 +168,12 @@ final class ControlsController: NSObject {
         osd(Strings.volume(volume))
     }
 
+    private func previewSeek(_ fraction: Double?) {
+        guard let fraction, view.isShown else { return preview.hide() }
+        let anchor = view.seekAnchor(fraction: fraction)
+        preview.hover(fraction: fraction, anchorX: anchor.x, barTop: anchor.barTop, containerWidth: view.bounds.width)
+    }
+
     /// Click or drag on the seek bar: keyframe seeks while dragging (fast), an exact one on release.
     private func scrub(to fraction: Double, release: Bool) {
         let duration = state.duration
@@ -178,6 +186,7 @@ final class ControlsController: NSObject {
             activity()
         } else {
             scrub = target
+            previewSeek(fraction)
         }
         syncBar()
     }

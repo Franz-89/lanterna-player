@@ -161,7 +161,6 @@ final class SliderView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        onHover?(nil)
         begin(at: fraction(event))
     }
 
@@ -201,6 +200,8 @@ final class SliderView: NSView {
         if !hovered { animateGrow(to: 0) }
         value = fraction
         onEnd?(fraction)
+        // The scrub is over: the tooltip stays only while the pointer is still on the slider.
+        if !hovered { onHover?(nil) }
     }
 
     /// Eases the hover growth of the track and the knob over `Theme.hoverAnim`.
