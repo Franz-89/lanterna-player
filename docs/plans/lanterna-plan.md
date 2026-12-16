@@ -237,6 +237,8 @@
 - [x] Menu del Dock
 - [x] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR
 - HDR (passo 19): video HDR (PQ o HLG) su schermo EDR -> layer a 16 bit in virgola mobile, spazio colore Display P3 PQ, mpv con `target-trc=pq`, `target-prim=display-p3`, `target-peak` = margine x 100 nit; stesso contesto OpenGL. Decisione al primo fotogramma (mpv conosce i colori solo allora), senza lampo SDR. Primo fotogramma a cache calda: 4K HDR ~207 -> ~240 ms, 1080p SDR invariato (~217 ms). Aggiunto `Player::set_mpv_property` nel nucleo (le opzioni dipendono dallo schermo, note solo a runtime). Non verificato: spostamento tra due schermi (uno solo disponibile).
+- [x] Sottotitoli sopra la barra dei controlli mentre è visibile, che salgono e scendono con la sua animazione
+- Sottotitoli sopra la barra (passo 25): `Controls/SubtitleLift.swift` passa al nucleo `set_subtitle_bottom_reserve` con riserva = barra 60 + margine 16 + spazio 8 pt (PiP: 48 + 8 + 8) moltiplicata per l'avanzamento della dissolvenza (stessa curva ease-out, 220 / 240 ms, display link solo durante l'animazione) e l'altezza della vista in punti; di nuovo a ogni ridimensionamento, schermo intero e cambio PiP. Con il pannello impostazioni la barra resta e la riserva pure. Primo fotogramma h264 1080p mediana 208 ms.
 
 ### 4.C Distribuzione
 
