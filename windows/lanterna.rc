@@ -1,0 +1,3 @@
+// Resources of lanterna.exe: application manifest (type 24, id 1) and icon (id 1).
+1 24 "lanterna.manifest"
+1 ICON "assets/lanterna.ico"

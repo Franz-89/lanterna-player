@@ -1,0 +1,162 @@
+//! Lanterna for Windows: a native video player built on `lanterna-core` (libmpv), with an
+//! interface drawn on DirectComposition / Direct2D / DirectWrite.
+//!
+//! Usage: `lanterna.exe [file]`. Developer switches: `--measure` (print startup timings and
+//! quit), `--profile-dir <dir>` (keep settings, resume data and caches there), `--verbose`
+//! (log everything), `--mpv-opt key=value`, `--dpi <n>` (draw at another scale).
+
+#![windows_subsystem = "windows"]
+
+mod app;
+mod dialogs;
+mod engine;
+mod input;
+mod logging;
+mod strings;
+mod theme;
+mod timing;
+mod ui;
+mod util;
+mod window;
+mod wndproc;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use lanterna_core::{Dirs, Settings, default_dirs};
+use windows::Win32::Foundation::HINSTANCE;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Shell::DragAcceptFiles;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, MSG, SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage,
+};
+use windows::Win32::Graphics::Gdi::UpdateWindow;
+
+use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
+use crate::engine::{BootParams, Engine, Events};
+
+#[derive(Default)]
+struct Args {
+    file: Option<PathBuf>,
+    measure: bool,
+    verbose: bool,
+    profile_dir: Option<PathBuf>,
+    mpv_options: Vec<(String, String)>,
+    dpi: Option<u32>,
+}
+
+impl Args {
+    fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Args {
+        let mut out = Args::default();
+        let mut it = args;
+        while let Some(a) = it.next() {
+            match a.to_string_lossy().as_ref() {
+                "--measure" => out.measure = true,
+                "--verbose" => out.verbose = true,
+                "--profile-dir" => out.profile_dir = it.next().map(PathBuf::from),
+                "--dpi" => out.dpi = it.next().and_then(|v| v.to_string_lossy().parse().ok()).filter(|d| (48..=480).contains(d)),
+                "--mpv-opt" => {
+                    if let Some(kv) = it.next().and_then(|v| v.into_string().ok())
+                        && let Some((k, v)) = kv.split_once('=')
+                    {
+                        out.mpv_options.push((k.to_string(), v.to_string()));
+                    }
+                }
+                s if s.starts_with("--") => {}
+                _ => {
+                    if out.file.is_none() {
+                        out.file = Some(PathBuf::from(a));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+fn main() {
+    timing::init();
+    // Start loading libmpv on a background thread before anything else; the window is created
+    // meanwhile and the player is built from the same thread once the window exists.
+    let libmpv = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("libmpv-2.dll")))
+        .unwrap_or_else(|| PathBuf::from("libmpv-2.dll"));
+    let events = Events::new();
+    let (engine, boot_tx) = engine::start(libmpv.clone(), Arc::clone(&events));
+
+    let args = Args::parse(std::env::args_os().skip(1));
+    let dirs = match &args.profile_dir {
+        Some(d) => Dirs { config_dir: d.clone(), data_dir: d.clone() },
+        None => default_dirs(),
+    };
+    logging::init(dirs.data_dir.clone(), args.verbose);
+    let settings = Settings::load(&dirs.config_dir).unwrap_or_else(|e| {
+        log::warn!("cannot load settings: {e}");
+        Settings::default()
+    });
+
+    if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
+        log::error!("fatal: {e}");
+    }
+}
+
+fn run(
+    args: Args,
+    dirs: Dirs,
+    settings: Settings,
+    libmpv: PathBuf,
+    engine: Engine,
+    events: Arc<Events>,
+    boot_tx: std::sync::mpsc::Sender<BootParams>,
+) -> windows::core::Result<()> {
+    // SAFETY: standard Win32 start-up on the main thread; all handles are owned by this thread.
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
+        window::register_classes(hinst, Some(wndproc::wndproc))?;
+        let placement = window::initial_placement(settings.window.as_ref(), GetDpiForSystem());
+        let (hwnd, container) = window::create_windows(hinst, &placement)?;
+        events.set_hwnd(hwnd);
+        let _ = boot_tx.send(BootParams {
+            wid: container.0 as i64,
+            settings: settings.clone(),
+            data_dir: dirs.data_dir.clone(),
+            file: args.file.clone(),
+            mpv_options: args.mpv_options.clone(),
+        });
+
+        let measure = args.measure;
+        let win = window::WindowState::new(settings.window.is_some());
+        app::install(App::new(AppInit {
+            hwnd,
+            container,
+            opts: Options { file: args.file, measure, dpi_override: args.dpi },
+            settings,
+            config_dir: dirs.config_dir,
+            data_dir: dirs.data_dir,
+            libmpv,
+            engine,
+            events,
+            win,
+        }));
+
+        let _ = ShowWindow(hwnd, if placement.maximized { SW_SHOWMAXIMIZED } else { SW_SHOW });
+        let _ = UpdateWindow(hwnd);
+        timing::mark_window();
+        DragAcceptFiles(hwnd, true);
+        let _ = app::with_app(App::init_ui);
+        if measure {
+            SetTimer(Some(hwnd), TIMER_MEASURE_LIMIT, 25_000, None);
+        }
+        let _ = SetForegroundWindow(hwnd);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        drop(app::take());
+    }
+    Ok(())
+}

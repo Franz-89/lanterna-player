@@ -1,0 +1,185 @@
+# Real-input test helpers for lanterna.exe: SendInput mouse/keyboard, window lookup and DPI-aware captures.
+# Dot-source this file:  . "$PSScriptRoot\Input.ps1"
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class NI {
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx, dy; public int mouseData; public uint dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct U { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public U u; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public int x, y; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] i, int size);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO c);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out int x, out int y);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+
+  static INPUT Mouse(int dx, int dy, int data, uint flags) {
+    var i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.mouseData = data; i.u.mi.dwFlags = flags; return i;
+  }
+  public static void Move(int px, int py) {
+    int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+    var i = new INPUT[1];
+    i[0] = Mouse((int)Math.Round(px * 65535.0 / (w - 1)), (int)Math.Round(py * 65535.0 / (h - 1)), 0, 0x0001 | 0x8000);
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static void Button(bool down) {
+    var i = new INPUT[1]; i[0] = Mouse(0, 0, 0, down ? 0x0002u : 0x0004u);
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static void Wheel(int delta) {
+    var i = new INPUT[1]; i[0] = Mouse(0, 0, delta, 0x0800u);
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static void KeyEvent(ushort vk, bool down) {
+    var i = new INPUT[1]; i[0].type = 1; i[0].u.ki.vk = vk; i[0].u.ki.flags = down ? 0u : 2u;
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static IntPtr FindMain(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) { var sb = new StringBuilder(64); GetClassName(h, sb, 64); if (sb.ToString() == "LanternaMain" && IsWindowVisible(h)) { found = h; return false; } }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static string Title(IntPtr h) { var sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }
+  public static bool CursorVisible() { var c = new CURSORINFO(); c.cbSize = Marshal.SizeOf(typeof(CURSORINFO)); GetCursorInfo(ref c); return (c.flags & 1) != 0; }
+  public static void Raise(IntPtr h) {
+    ShowWindow(h, 9);
+    SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x43); SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x43);
+    SetForegroundWindow(h);
+  }
+}
+"@
+[void][NI]::SetProcessDPIAware()
+
+$script:Fails = 0
+function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:Fails++ } }
+
+function Start-Lanterna([string]$Exe, [string[]]$AppArgs, [int]$WaitMs = 4000) {
+  $p = Start-Process $Exe -ArgumentList $AppArgs -PassThru
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $h = [IntPtr]::Zero
+  while ($sw.ElapsedMilliseconds -lt $WaitMs -and $h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 50; $h = [NI]::FindMain([uint32]$p.Id) }
+  [pscustomobject]@{ Proc = $p; Hwnd = $h }
+}
+function Stop-Lanterna($app) { if ($app -and -not $app.Proc.HasExited) { Stop-Process -Id $app.Proc.Id -Force } }
+
+function Focus-Win($h) {
+  foreach ($i in 1..5) { [NI]::Raise([IntPtr]$h); Start-Sleep -Milliseconds 150; if ([NI]::GetForegroundWindow() -eq [IntPtr]$h) { return $true } }
+  Write-Host "WARN: player is not foreground"; return $false
+}
+function Get-WinRect($h) { $r = New-Object NI+RECT; [void][NI]::GetWindowRect([IntPtr]$h, [ref]$r); $r }
+# Client area in screen pixels (left, top, width, height).
+function Get-Client($h) {
+  $c = New-Object NI+RECT; [void][NI]::GetClientRect([IntPtr]$h, [ref]$c)
+  $p = New-Object NI+POINT; [void][NI]::ClientToScreen([IntPtr]$h, [ref]$p)
+  [pscustomobject]@{ L = $p.X; T = $p.Y; W = $c.R - $c.L; H = $c.B - $c.T }
+}
+function Move-Mouse($x, $y) { [NI]::Move([int]$x, [int]$y) }
+# Move to client coordinates (in physical pixels) of the window.
+function Move-Client($h, $x, $y) { $c = Get-Client $h; [NI]::Move([int]($c.L + $x), [int]($c.T + $y)) }
+function Wiggle($h, $x = 300, $y = 300) {
+  Move-Client $h $x $y; Start-Sleep -Milliseconds 30
+  Move-Client $h ($x + 37) ($y + 11); Start-Sleep -Milliseconds 30
+  Move-Client $h ($x + 90) ($y + 25)
+}
+function Click-Client($h, $x, $y) {
+  Move-Client $h $x $y; Start-Sleep -Milliseconds 60
+  [NI]::Button($true); Start-Sleep -Milliseconds 40; [NI]::Button($false)
+}
+function Drag-Client($h, $x0, $y0, $x1, $y1, [int]$steps = 12) {
+  Move-Client $h $x0 $y0; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
+  foreach ($i in 1..$steps) { Move-Client $h ($x0 + ($x1 - $x0) * $i / $steps) ($y0 + ($y1 - $y0) * $i / $steps); Start-Sleep -Milliseconds 25 }
+  Start-Sleep -Milliseconds 80; [NI]::Button($false)
+}
+function Wheel($delta) { [NI]::Wheel([int]$delta) }
+function Press($vk) { [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 90 }
+function Press-With($mod, $vk) {
+  [NI]::KeyEvent([uint16]$mod, $true); Start-Sleep -Milliseconds 30
+  [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 30
+  [NI]::KeyEvent([uint16]$mod, $false); Start-Sleep -Milliseconds 90
+}
+function Letter($c) { Press ([int][char]$c.ToString().ToUpper()) }
+
+# Captures the client area of the window to a PNG (physical pixels).
+function Shot($h, $path) {
+  $c = Get-Client $h
+  $bmp = New-Object System.Drawing.Bitmap $c.W, $c.H
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($c.L, $c.T, 0, 0, (New-Object System.Drawing.Size $c.W, $c.H))
+  $g.Dispose(); New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+  $bmp.Save($path); $bmp.Dispose()
+}
+# Captures the whole outer window (title bar included).
+function Shot-Window($h, $path) {
+  $r = Get-WinRect $h; $w = $r.R - $r.L; $ht = $r.B - $r.T
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
+  $g.Dispose(); New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+  $bmp.Save($path); $bmp.Dispose()
+}
+# Counts near-white pixels of a client sub-rectangle (x, y, w, h in physical client pixels): the controls draw white glyphs.
+function White-Count($h, $x, $y, $w, $ht) {
+  $c = Get-Client $h
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose()
+  $n = 0
+  for ($yy = 0; $yy -lt $ht; $yy += 2) { for ($xx = 0; $xx -lt $w; $xx += 2) { $px = $bmp.GetPixel($xx, $yy); if ($px.R -gt 225 -and $px.G -gt 225 -and $px.B -gt 225) { $n++ } } }
+  $bmp.Dispose(); $n
+}
+# True when the control bar is drawn: white glyph/slider pixels in the bottom-centre strip of the client area.
+function Bar-Visible($h) {
+  $c = Get-Client $h
+  $x = [int]($c.W / 2 - 300); $y = $c.H - 140
+  (White-Count $h $x $y 600 120) -gt 40
+}
+
+# Geometry of the bottom bar in client pixels, mirroring theme.rs / bottom_bar.rs (dip x scale).
+function Bar-Geom($h) {
+  $c = Get-Client $h; $s = [NI]::GetDpiForWindow([IntPtr]$h) / 96.0
+  $wd = $c.W / $s; $hd = $c.H / $s
+  $bw = [Math]::Min(960.0, $wd - 32); $bx = ($wd - $bw) / 2; $by = $hd - 72; $cy = $by + 28
+  [pscustomobject]@{
+    S = $s; Cy = [int]($cy * $s); BarX = [int]($bx * $s); BarW = [int]($bw * $s); BarY = [int]($by * $s)
+    Play = [int](($bx + 70) * $s); Next = [int](($bx + 112) * $s); Prev = [int](($bx + 28) * $s)
+    SeekX0 = [int](($bx + 196) * $s); SeekX1 = [int](($bx + $bw - 286) * $s)
+    VolX0 = [int](($bx + $bw - 174) * $s); VolX1 = [int](($bx + $bw - 90) * $s)
+    Mute = [int](($bx + $bw - 196) * $s); Subs = [int](($bx + $bw - 68) * $s); Full = [int](($bx + $bw - 28) * $s)
+    Total = [int](($bx + $bw - 316) * $s)
+  }
+}
+# Saves a crop (client coordinates, physical px) of the window.
+function Shot-Crop($h, $x, $y, $w, $ht, $path) {
+  $c = Get-Client $h
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose()
+  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+}
+function Shot-Bar($h, $path) { $g = Bar-Geom $h; $c = Get-Client $h; Shot-Crop $h ($g.BarX - 20) ($g.BarY - 300) ($g.BarW + 40) 420 $path }

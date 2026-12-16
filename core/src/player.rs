@@ -75,6 +75,9 @@ pub struct PlaybackState {
     pub subtitle_track: Option<i64>,
     pub eof_reached: bool,
     pub buffering: bool,
+    /// Absolute time (seconds) up to which the demuxer has the file buffered. Changes smaller than
+    /// half a second are not reported, so a UI is not woken up for every packet read.
+    pub buffered: f64,
 }
 
 /// A chapter of the current file.
@@ -95,6 +98,29 @@ pub struct MediaInfo {
     pub video_height: u32,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
+    /// Set when playback is resuming from a stored position (seconds).
+    pub resume_position: Option<f64>,
+}
+
+/// How exact a seek has to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekPrecision {
+    /// mpv's default for absolute seeks (exact whenever it is cheap).
+    Default,
+    /// Nearest keyframe: fast, for scrubbing.
+    Keyframes,
+    /// Frame-exact: slower, for the final position of a scrub.
+    Exact,
+}
+
+impl SeekPrecision {
+    fn flags(self) -> &'static str {
+        match self {
+            SeekPrecision::Default => "absolute",
+            SeekPrecision::Keyframes => "absolute+keyframes",
+            SeekPrecision::Exact => "absolute+exact",
+        }
+    }
 }
 
 /// Receives player events. Methods run on the player's event thread: keep them short and
@@ -104,6 +130,9 @@ pub trait PlayerListener: Send + Sync {
     fn on_file_loaded(&self, info: MediaInfo);
     fn on_end_of_file(&self, reason: EndReason);
     fn on_error(&self, message: String);
+    /// Playback (re)started after loading or seeking; the first call after `on_file_loaded`
+    /// means the first frame is on screen. Optional.
+    fn on_playback_restarted(&self) {}
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -193,6 +222,7 @@ impl Player {
             ("eof-reached", MpvFormat::Flag),
             ("paused-for-cache", MpvFormat::Flag),
             ("path", MpvFormat::String),
+            ("demuxer-cache-time", MpvFormat::Double),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -268,10 +298,35 @@ impl Player {
     }
 
     pub fn seek_absolute(&self, secs: f64) -> Result<()> {
+        self.seek_absolute_with(secs, SeekPrecision::Default)
+    }
+
+    /// Seeks to an absolute position with the given precision (keyframe-only while scrubbing,
+    /// exact on release).
+    pub fn seek_absolute_with(&self, secs: f64, precision: SeekPrecision) -> Result<()> {
         let s = self.alive()?;
         check_finite(secs)?;
         lock(&s.file).seek_flag = true;
-        s.mpv.command(&["seek", &format!("{:.3}", secs.max(0.0)), "absolute"])
+        s.mpv.command(&["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()])
+    }
+
+    /// Steps one frame forward (pauses playback).
+    pub fn frame_step(&self) -> Result<()> {
+        let s = self.alive()?;
+        lock(&s.file).seek_flag = true;
+        s.mpv.command(&["frame-step"])
+    }
+
+    /// Steps one frame back (pauses playback).
+    pub fn frame_back_step(&self) -> Result<()> {
+        let s = self.alive()?;
+        lock(&s.file).seek_flag = true;
+        s.mpv.command(&["frame-back-step"])
+    }
+
+    /// `(index, count)` of the current file in its folder playlist (`None` before any file).
+    pub fn folder_position(&self) -> Option<(usize, usize)> {
+        lock(&self.shared.file).playlist.as_ref().map(|p| (p.index(), p.items().len()))
     }
 
     pub fn seek_relative(&self, secs: f64) -> Result<()> {
@@ -515,6 +570,7 @@ impl Shared {
                 st.eof_reached = false;
                 st.audio_track = None;
                 st.subtitle_track = None;
+                st.buffered = 0.0;
                 *dirty = true;
             }
             MpvEvent::FileLoaded => {
@@ -538,6 +594,7 @@ impl Shared {
                 if seeked {
                     self.save_resume();
                 }
+                self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
             }
             MpvEvent::PropertyChange { name, value, .. } => {
                 if self.on_property(&name, &value) {
@@ -584,6 +641,12 @@ impl Shared {
                     notify_eof = *v;
                 }
                 ("paused-for-cache", MpvNode::Flag(v)) => st.buffering = *v,
+                ("demuxer-cache-time", MpvNode::Double(v)) => {
+                    if (*v - st.buffered).abs() < 0.5 {
+                        return false;
+                    }
+                    st.buffered = *v;
+                }
                 ("path", MpvNode::String(v)) => st.path = Some(v.clone()),
                 ("path", MpvNode::None) => st.path = None,
                 _ => return false,
@@ -662,6 +725,7 @@ impl Shared {
         }
 
         // Resume.
+        let mut resumed_from = None;
         if self.settings.remember_position
             && let Some(key) = key
         {
@@ -671,7 +735,10 @@ impl Shared {
             {
                 lock(&self.file).guard = Some((entry.position, Instant::now()));
                 match self.mpv.command(&["seek", &format!("{:.3}", entry.position), "absolute"]) {
-                    Ok(()) => lock(&self.state).position = entry.position,
+                    Ok(()) => {
+                        lock(&self.state).position = entry.position;
+                        resumed_from = Some(entry.position);
+                    }
                     Err(e) => {
                         log::warn!("cannot resume at {}: {e}", entry.position);
                         lock(&self.file).guard = None;
@@ -679,6 +746,7 @@ impl Shared {
                 }
             }
         }
+        info.resume_position = resumed_from;
         if info.path.is_empty() {
             info.path = path.unwrap_or_default();
         }
@@ -721,6 +789,7 @@ fn read_media_info(mpv: &Mpv, path: String) -> MediaInfo {
         video_height: h,
         tracks,
         chapters,
+        resume_position: None,
     }
 }
 

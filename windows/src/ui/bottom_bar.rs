@@ -1,0 +1,368 @@
+//! The floating control bar: layout, model synchronisation and drawing.
+
+use super::gfx::{Align, Canvas, Result};
+use super::widgets::{Kind, Slider, Widget, WidgetId, glyph, hit_test, track_segments};
+use crate::theme;
+use crate::util::{Rect, fmt_time};
+
+/// What the bar shows; built by the app from the playback state.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BarView {
+    pub has_media: bool,
+    pub position: f64,
+    pub duration: f64,
+    pub buffered: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    pub has_previous: bool,
+    pub has_next: bool,
+    pub has_subtitle_tracks: bool,
+    pub subtitles_on: bool,
+    pub fullscreen: bool,
+    pub show_remaining: bool,
+    /// Chapter start times in seconds.
+    pub chapters: Vec<f64>,
+}
+
+/// Panel-local rectangles for a bar `width` dip wide.
+pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
+    use theme::*;
+    let cy = BAR_H / 2.0;
+    let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
+    let mut out = Vec::new();
+    let mut x = BAR_PAD;
+    out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+    x += BUTTON_SIZE + BAR_GAP;
+    out.push((WidgetId::PlayPause, btn(x, PLAY_SIZE, PLAY_SIZE)));
+    x += PLAY_SIZE + BAR_GAP;
+    out.push((WidgetId::Next, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+    x += BUTTON_SIZE + 8.0;
+    out.push((WidgetId::Elapsed, btn(x, TIME_W, 24.0)));
+    let seek_x = x + TIME_W + 8.0;
+
+    let compact = width < BAR_COMPACT_W;
+    let mut rx = width - BAR_PAD;
+    rx -= BUTTON_SIZE;
+    out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    rx -= BAR_GAP + BUTTON_SIZE;
+    out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    if !compact {
+        rx -= BAR_GAP + VOLUME_W;
+        out.push((WidgetId::Volume, Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H)));
+    }
+    rx -= BAR_GAP + BUTTON_SIZE;
+    out.push((WidgetId::Mute, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    rx -= 8.0 + TOTAL_W;
+    out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
+    let seek_w = (rx - 8.0 - seek_x).max(20.0);
+    out.push((WidgetId::Seek, Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H)));
+    out
+}
+
+/// Width of the bar in dip for a client area `client_w` dip wide.
+pub fn bar_width(client_w: f32) -> f32 {
+    (client_w - 2.0 * theme::BAR_MARGIN).clamp(0.0, theme::BAR_MAX_W)
+}
+
+pub struct BottomBar {
+    pub widgets: Vec<Widget>,
+    pub width: f32,
+}
+
+fn slider(track_h: f32, hover_h: f32) -> Kind {
+    Kind::Slider(Slider { value: 0.0, buffered: 0.0, ticks: Vec::new(), track_h, track_hover_h: hover_h })
+}
+
+impl BottomBar {
+    pub fn new() -> BottomBar {
+        let icon = |g: char, size: f32| Kind::IconButton { glyph: g, size };
+        let label = |right_aligned: bool| Kind::Label { text: String::new(), right_aligned };
+        let widgets = vec![
+            Widget::new(WidgetId::Previous, icon(glyph::PREVIOUS, theme::ICON_SIZE)),
+            Widget::new(WidgetId::PlayPause, icon(glyph::PLAY, theme::PLAY_ICON_SIZE)),
+            Widget::new(WidgetId::Next, icon(glyph::NEXT, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Elapsed, label(true)),
+            Widget::new(WidgetId::Seek, slider(theme::SEEK_TRACK_H, theme::SEEK_TRACK_HOVER_H)),
+            Widget { clickable: true, ..Widget::new(WidgetId::Total, label(false)) },
+            Widget::new(WidgetId::Mute, icon(glyph::VOLUME_HIGH, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Volume, slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0)),
+            Widget::new(WidgetId::Subtitles, icon(glyph::SUBTITLES, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Fullscreen, icon(glyph::FULLSCREEN, theme::ICON_SIZE)),
+        ];
+        let mut bar = BottomBar { widgets, width: 0.0 };
+        bar.set_width(theme::BAR_MAX_W);
+        bar
+    }
+
+    pub fn widget(&self, id: WidgetId) -> Option<&Widget> {
+        self.widgets.iter().find(|w| w.id == id)
+    }
+
+    pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
+        self.widgets.iter_mut().find(|w| w.id == id)
+    }
+
+    /// Re-lays out the widgets for a bar `width` dip wide.
+    pub fn set_width(&mut self, width: f32) {
+        self.width = width;
+        let layout = compute_layout(width);
+        for w in &mut self.widgets {
+            match layout.iter().find(|(id, _)| *id == w.id) {
+                Some((_, r)) => {
+                    w.rect = *r;
+                    w.visible = true;
+                }
+                None => w.visible = false,
+            }
+        }
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        hit_test(&self.widgets, x, y, theme::SLIDER_HIT_H)
+    }
+
+    /// Ids of the widgets Tab can reach, in order.
+    pub fn focus_order(&self) -> Vec<WidgetId> {
+        self.widgets.iter().filter(|w| w.is_interactive()).map(|w| w.id).collect()
+    }
+
+    /// Copies the playback view into the widgets. Returns true when anything visible changed.
+    pub fn apply_view(&mut self, v: &BarView) -> bool {
+        let before = self.widgets.clone();
+        let dur = v.duration.max(0.0);
+        let frac = |t: f64| if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let set = |bar: &mut BottomBar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
+            if let Some(w) = bar.widget_mut(id) {
+                f(w);
+            }
+        };
+        set(self, WidgetId::PlayPause, &|w| {
+            w.enabled = v.has_media;
+            w.kind = Kind::IconButton { glyph: if v.paused { glyph::PLAY } else { glyph::PAUSE }, size: theme::PLAY_ICON_SIZE };
+        });
+        set(self, WidgetId::Previous, &|w| w.enabled = v.has_previous);
+        set(self, WidgetId::Next, &|w| w.enabled = v.has_next);
+        set(self, WidgetId::Elapsed, &|w| {
+            w.kind = Kind::Label { text: fmt_time(v.position), right_aligned: true };
+        });
+        set(self, WidgetId::Total, &|w| {
+            let text = if v.show_remaining { format!("\u{2212}{}", fmt_time(dur - v.position)) } else { fmt_time(dur) };
+            w.enabled = v.has_media;
+            w.kind = Kind::Label { text, right_aligned: false };
+        });
+        set(self, WidgetId::Seek, &|w| {
+            w.enabled = v.has_media && dur > 0.0;
+            if let Some(s) = w.slider_mut() {
+                s.value = frac(v.position);
+                s.buffered = frac(v.buffered).max(s.value);
+                s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+            }
+        });
+        let silent = v.muted || v.volume <= 0.5;
+        set(self, WidgetId::Mute, &|w| {
+            let g = if silent {
+                glyph::MUTE
+            } else if v.volume < 34.0 {
+                glyph::VOLUME_LOW
+            } else if v.volume < 67.0 {
+                glyph::VOLUME_MID
+            } else {
+                glyph::VOLUME_HIGH
+            };
+            w.kind = Kind::IconButton { glyph: g, size: theme::ICON_SIZE };
+        });
+        set(self, WidgetId::Volume, &|w| {
+            if let Some(s) = w.slider_mut() {
+                s.value = if v.muted { 0.0 } else { (v.volume / 100.0).clamp(0.0, 1.0) as f32 };
+            }
+        });
+        set(self, WidgetId::Subtitles, &|w| {
+            w.enabled = v.has_subtitle_tracks;
+            w.active = v.subtitles_on;
+        });
+        set(self, WidgetId::Fullscreen, &|w| {
+            w.kind = Kind::IconButton {
+                glyph: if v.fullscreen { glyph::WINDOWED } else { glyph::FULLSCREEN },
+                size: theme::ICON_SIZE,
+            };
+        });
+        before != self.widgets
+    }
+
+    pub fn draw(&self, c: &Canvas) -> Result<()> {
+        let full = Rect::new(0.0, 0.0, self.width, theme::BAR_H);
+        c.fill_rrect(full, theme::BAR_RADIUS, theme::BAR_BG);
+        c.stroke_rrect(full, theme::BAR_RADIUS, c.hairline(), theme::BAR_BORDER);
+        for w in self.widgets.iter().filter(|w| w.visible) {
+            draw_widget(c, w);
+        }
+        Ok(())
+    }
+}
+
+/// Draws one widget; shared with the empty-state button.
+pub fn draw_widget(c: &Canvas, w: &Widget) {
+    let hover = if w.enabled { w.hover_t } else { 0.0 };
+    match &w.kind {
+        Kind::IconButton { glyph, size } => {
+            if w.pressed && w.enabled {
+                c.fill_rrect(w.rect, 8.0, theme::PRESSED_BG);
+            } else if hover > 0.0 {
+                c.fill_rrect(w.rect, 8.0, theme::HOVER_BG.faded(hover));
+            }
+            let color = if !w.enabled {
+                theme::ICON_DISABLED
+            } else if w.active || !matches!(w.id, WidgetId::Subtitles) {
+                theme::ICON
+            } else {
+                theme::ICON.faded(0.55)
+            };
+            c.icon(*glyph, w.rect, *size, color);
+            if w.focused {
+                c.stroke_rrect(w.rect.inflate(1.0, 1.0), 9.0, 2.0, theme::FOCUS_RING);
+            }
+        }
+        Kind::TextButton { label } => {
+            let bg = if w.pressed { theme::PRESSED_BG } else { theme::BUTTON_BG.faded(1.0 + hover * 0.8) };
+            c.fill_rrect(w.rect, 8.0, bg);
+            c.stroke_rrect(w.rect, 8.0, c.hairline(), theme::BUTTON_BORDER);
+            c.text(label, w.rect, &c.fonts.button, theme::TEXT);
+            if w.focused {
+                c.stroke_rrect(w.rect.inflate(2.0, 2.0), 10.0, 2.0, theme::FOCUS_RING);
+            }
+        }
+        Kind::Label { text, right_aligned } => {
+            if hover > 0.0 && w.clickable {
+                c.fill_rrect(w.rect, 6.0, theme::HOVER_BG.faded(hover));
+            }
+            let color = if w.enabled { theme::TEXT } else { theme::TEXT_DIM };
+            c.label(text, w.rect, if *right_aligned { Align::Right } else { Align::Left }, color);
+        }
+        Kind::Slider(s) => draw_slider(c, w, s),
+    }
+}
+
+fn draw_slider(c: &Canvas, w: &Widget, s: &Slider) {
+    let grow = if w.pressed { 1.0 } else { w.hover_t };
+    let th = s.track_h + (s.track_hover_h - s.track_h) * grow;
+    let (_, cy) = w.rect.center();
+    let track = Rect::new(w.rect.x, cy - th / 2.0, w.rect.w, th);
+    let dim = if w.enabled { 1.0 } else { 0.5 };
+    let played_x = track.x + track.w * s.value;
+    let buffered_x = track.x + track.w * s.buffered;
+    for (a, b) in track_segments(&s.ticks) {
+        let gap = theme::CHAPTER_GAP / 2.0;
+        let x0 = track.x + track.w * a + if a > 0.0 { gap } else { 0.0 };
+        let x1 = track.x + track.w * b - if b < 1.0 { gap } else { 0.0 };
+        if x1 <= x0 {
+            continue;
+        }
+        let seg = Rect::new(x0, track.y, x1 - x0, track.h);
+        c.push_clip(seg);
+        c.fill_rrect(track, th / 2.0, theme::SLIDER_REST.faded(dim));
+        if buffered_x > x0 {
+            c.fill_rrect(Rect::new(track.x, track.y, buffered_x - track.x, track.h), th / 2.0, theme::SLIDER_BUFFERED.faded(dim));
+        }
+        if played_x > x0 {
+            c.fill_rrect(Rect::new(track.x, track.y, played_x - track.x, track.h), th / 2.0, theme::SLIDER_PLAYED.faded(dim));
+        }
+        c.pop_clip();
+    }
+    let knob = theme::KNOB_R * grow;
+    if knob > 0.5 && w.enabled {
+        c.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
+    }
+    if w.focused {
+        c.stroke_rrect(w.rect.inflate(4.0, 6.0), 6.0, 2.0, theme::FOCUS_RING);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect_of(l: &[(WidgetId, Rect)], id: WidgetId) -> Option<Rect> {
+        l.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+    }
+
+    #[test]
+    fn layout_fits_and_does_not_overlap() {
+        for width in [960.0f32, 800.0, 640.0, 560.0, 448.0] {
+            let l = compute_layout(width);
+            let mut prev_right = 0.0f32;
+            let mut ordered: Vec<_> = l.iter().filter(|(id, _)| *id != WidgetId::Seek).collect();
+            ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+            for (id, r) in &ordered {
+                assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+                assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
+                prev_right = r.right();
+            }
+            let seek = rect_of(&l, WidgetId::Seek).unwrap();
+            assert!(seek.w >= 20.0 && seek.right() <= rect_of(&l, WidgetId::Total).unwrap().x);
+        }
+    }
+
+    #[test]
+    fn compact_bar_drops_the_volume_slider() {
+        assert!(rect_of(&compute_layout(900.0), WidgetId::Volume).is_some());
+        assert!(rect_of(&compute_layout(600.0), WidgetId::Volume).is_none());
+        let mut bar = BottomBar::new();
+        bar.set_width(600.0);
+        assert!(!bar.widget(WidgetId::Volume).unwrap().visible);
+        bar.set_width(900.0);
+        assert!(bar.widget(WidgetId::Volume).unwrap().visible);
+    }
+
+    #[test]
+    fn width_is_capped_and_margined() {
+        assert_eq!(bar_width(2000.0), 960.0);
+        assert_eq!(bar_width(500.0), 468.0);
+        assert_eq!(bar_width(10.0), 0.0);
+    }
+
+    #[test]
+    fn view_drives_widgets_and_reports_changes() {
+        let mut bar = BottomBar::new();
+        let mut v = BarView {
+            has_media: true,
+            position: 30.0,
+            duration: 120.0,
+            buffered: 60.0,
+            paused: false,
+            volume: 100.0,
+            has_previous: false,
+            has_next: true,
+            chapters: vec![0.0, 60.0],
+            ..BarView::default()
+        };
+        assert!(bar.apply_view(&v));
+        assert!(!bar.apply_view(&v), "same view changes nothing");
+        let seek = bar.widget(WidgetId::Seek).unwrap().slider().unwrap();
+        assert_eq!((seek.value, seek.buffered), (0.25, 0.5));
+        assert_eq!(seek.ticks, vec![0.0, 0.5]);
+        assert!(!bar.widget(WidgetId::Previous).unwrap().enabled);
+        assert!(bar.widget(WidgetId::Next).unwrap().enabled);
+        assert!(matches!(bar.widget(WidgetId::PlayPause).unwrap().kind, Kind::IconButton { glyph: glyph::PAUSE, .. }));
+        v.paused = true;
+        v.show_remaining = true;
+        assert!(bar.apply_view(&v));
+        assert!(matches!(bar.widget(WidgetId::PlayPause).unwrap().kind, Kind::IconButton { glyph: glyph::PLAY, .. }));
+        match &bar.widget(WidgetId::Total).unwrap().kind {
+            Kind::Label { text, .. } => assert_eq!(text, "\u{2212}01:30"),
+            k => panic!("unexpected {k:?}"),
+        }
+        v.muted = true;
+        bar.apply_view(&v);
+        assert!(matches!(bar.widget(WidgetId::Mute).unwrap().kind, Kind::IconButton { glyph: glyph::MUTE, .. }));
+        assert_eq!(bar.widget(WidgetId::Volume).unwrap().slider().unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn no_duration_disables_seeking() {
+        let mut bar = BottomBar::new();
+        bar.apply_view(&BarView { has_media: true, duration: 0.0, ..BarView::default() });
+        assert!(!bar.widget(WidgetId::Seek).unwrap().enabled);
+        assert_eq!(bar.hit(300.0, 28.0), None);
+    }
+}

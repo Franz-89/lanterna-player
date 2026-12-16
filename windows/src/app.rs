@@ -1,0 +1,1458 @@
+//! Application state and behaviour. The window procedure (`wndproc.rs`) translates Win32
+//! messages into calls on [`App`]; everything here runs on the UI thread.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, SeekPrecision, Settings, TrackKind};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::ExitProcess;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY,
+    VK_CONTROL, VK_MENU, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, IsIconic, IsZoomed, KillTimer, MoveWindow, PostMessageW, SM_CXDRAG, SM_CYDRAG, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_APP, WM_CLOSE,
+};
+use windows::core::PCWSTR;
+
+use crate::dialogs;
+use crate::engine::{CoreEvent, Engine, Events};
+use crate::input::{self, Command, Mods};
+use crate::strings;
+use crate::theme;
+use crate::timing;
+use crate::ui::anim::{Animator, Target};
+use crate::ui::bottom_bar::BarView;
+use crate::ui::thumb::{ThumbRequest, ThumbWorker};
+use crate::ui::widgets::WidgetId;
+use crate::ui::{TooltipView, Ui};
+use crate::util::{fmt_time, wide};
+use crate::window::{self, WindowState};
+
+/// A file was chosen in the open dialog.
+pub const WM_FILE_PICKED: u32 = WM_APP + 2;
+/// A thumbnail is ready.
+pub const WM_THUMB: u32 = WM_APP + 3;
+
+pub const TIMER_ANIM: usize = 1;
+pub const TIMER_IDLE: usize = 2;
+pub const TIMER_CLICK: usize = 3;
+pub const TIMER_OSD: usize = 4;
+pub const TIMER_THUMB: usize = 5;
+pub const TIMER_MEASURE: usize = 6;
+pub const TIMER_MEASURE_LIMIT: usize = 7;
+
+/// Frame interval while something animates.
+const ANIM_INTERVAL_MS: u32 = 16;
+
+pub struct Options {
+    pub file: Option<PathBuf>,
+    pub measure: bool,
+    pub dpi_override: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    None,
+    Seek,
+    Volume,
+}
+
+/// Left button pressed on the video, not yet a click or a window drag.
+#[derive(Debug, Clone, Copy)]
+struct VideoPress {
+    x: i32,
+    y: i32,
+}
+
+/// Everything `App::new` needs from `main`.
+pub struct AppInit {
+    pub hwnd: HWND,
+    pub container: HWND,
+    pub opts: Options,
+    pub settings: Settings,
+    pub config_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub libmpv: PathBuf,
+    pub engine: Engine,
+    pub events: Arc<Events>,
+    pub win: WindowState,
+}
+
+pub struct App {
+    pub hwnd: HWND,
+    container: HWND,
+    opts: Options,
+    settings: Settings,
+    config_dir: PathBuf,
+    libmpv: PathBuf,
+    thumb_dir: PathBuf,
+    engine: Engine,
+    events: Arc<Events>,
+    ui: Option<Ui>,
+    rebuild_pending: bool,
+    needs_commit: bool,
+    dirty_bar: bool,
+    dirty_empty: bool,
+    scale: f32,
+    anim: Animator,
+    anim_timer: bool,
+    win: WindowState,
+
+    // playback model
+    st: PlaybackState,
+    info: Option<MediaInfo>,
+    has_media: bool,
+    loading: bool,
+    engine_ready: bool,
+    folder: Option<(usize, usize)>,
+    show_remaining: bool,
+    title: String,
+
+    // controls and pointer
+    controls_visible: bool,
+    last_activity: Instant,
+    mouse: (i32, i32),
+    mouse_inside: bool,
+    leave_tracked: bool,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    drag: Drag,
+    press: Option<VideoPress>,
+    ignore_next_up: bool,
+    focus: Option<WidgetId>,
+    scrub: Option<f64>,
+    seek_shown: Option<(f64, Instant)>,
+    osd_alpha: f32,
+    glyph_progress: f32,
+
+    // thumbnails
+    thumbs: Option<ThumbWorker>,
+    thumb_wanted: Option<f64>,
+    thumb_shown_for: Option<f64>,
+    last_tooltip: Option<TooltipView>,
+
+    shutting_down: bool,
+    /// Set by input handling; the window procedure starts the (modal) window drag after the handler returns.
+    pub pending_window_drag: Option<(i32, i32)>,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static DEFERRED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Work that arrived while the application state was borrowed and runs right after.
+pub const DEFER_SIZE: u32 = 1;
+
+/// Why [`with_app`] could not run its closure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    NotInstalled,
+    /// A handler is running further up the stack (a message sent to ourselves).
+    Busy,
+}
+
+pub fn install(app: App) {
+    APP.with(|a| *a.borrow_mut() = Some(app));
+}
+
+pub fn take() -> Option<App> {
+    APP.with(|a| a.borrow_mut().take())
+}
+
+pub fn defer(flag: u32) {
+    DEFERRED.with(|d| d.set(d.get() | flag));
+}
+
+/// Runs `f` on the application state. Re-entrant calls are refused instead of aliasing the state.
+pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
+    APP.with(|cell| {
+        let mut guard = cell.try_borrow_mut().map_err(|_| Unavailable::Busy)?;
+        let app = guard.as_mut().ok_or(Unavailable::NotInstalled)?;
+        let result = f(app);
+        loop {
+            let flags = DEFERRED.with(|d| d.replace(0));
+            if flags == 0 {
+                break;
+            }
+            if flags & DEFER_SIZE != 0 {
+                app.on_size();
+            }
+        }
+        Ok(result)
+    })
+}
+
+fn is_device_lost(code: windows::core::HRESULT) -> bool {
+    // DXGI_ERROR_DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET and D2DERR_RECREATE_TARGET.
+    matches!(code.0 as u32, 0x887A0005 | 0x887A0006 | 0x887A0007 | 0x8899000C)
+}
+
+fn local_timestamp() -> String {
+    // SAFETY: no arguments; returns a plain struct.
+    let t = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+fn sanitize_file_name(s: &str) -> String {
+    let cleaned: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let trimmed = cleaned.trim().trim_end_matches('.').to_string();
+    trimmed.chars().take(60).collect::<String>().trim().to_string()
+}
+
+impl App {
+    pub fn new(init: AppInit) -> App {
+        let AppInit { hwnd, container, opts, settings, config_dir, data_dir, libmpv, engine, events, win } = init;
+        let loading = opts.file.is_some();
+        let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
+        App {
+            hwnd,
+            container,
+            opts,
+            settings,
+            config_dir,
+            libmpv,
+            thumb_dir: data_dir.join("thumbnails"),
+            engine,
+            events,
+            ui: None,
+            rebuild_pending: false,
+            needs_commit: false,
+            dirty_bar: true,
+            dirty_empty: true,
+            scale: dpi as f32 / 96.0,
+            anim: Animator::default(),
+            anim_timer: false,
+            win,
+            st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
+            info: None,
+            has_media: false,
+            loading,
+            engine_ready: false,
+            folder: None,
+            show_remaining: false,
+            title: String::new(),
+            controls_visible: false,
+            last_activity: Instant::now(),
+            mouse: (-1, -1),
+            mouse_inside: false,
+            leave_tracked: false,
+            hover: None,
+            pressed: None,
+            drag: Drag::None,
+            press: None,
+            ignore_next_up: false,
+            focus: None,
+            scrub: None,
+            seek_shown: None,
+            osd_alpha: 0.0,
+            glyph_progress: 1.0,
+            thumbs: None,
+            thumb_wanted: None,
+            thumb_shown_for: None,
+            last_tooltip: None,
+            shutting_down: false,
+            pending_window_drag: None,
+        }
+    }
+
+    // ------------------------------------------------------------------ startup and teardown
+
+    /// Creates the UI layer. Called once the window is visible.
+    pub fn init_ui(&mut self) {
+        let client = window::client_size(self.hwnd);
+        match Ui::new(self.hwnd, self.scale, client) {
+            Ok(ui) => self.ui = Some(ui),
+            Err(e) => {
+                log::error!("cannot create the UI layer: {e}");
+                return;
+            }
+        }
+        self.after_geometry_change();
+        if self.loading {
+            self.show_controls();
+        }
+        self.redraw_all();
+    }
+
+    fn client(&self) -> (i32, i32) {
+        window::client_size(self.hwnd)
+    }
+
+    fn rebuild_ui(&mut self) {
+        log::warn!("graphics device lost, rebuilding the UI layer");
+        self.rebuild_pending = false;
+        self.ui = None;
+        let client = self.client();
+        match Ui::new(self.hwnd, self.scale, client) {
+            Ok(ui) => self.ui = Some(ui),
+            Err(e) => {
+                log::error!("cannot rebuild the UI layer: {e}");
+                return;
+            }
+        }
+        self.after_geometry_change();
+        self.redraw_all();
+    }
+
+    fn gfx_failed(&mut self, e: windows::core::Error) {
+        log::warn!("graphics error: {e}");
+        if is_device_lost(e.code()) {
+            self.rebuild_pending = true;
+        }
+    }
+
+    fn with_ui(&mut self, f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
+        if let Some(ui) = self.ui.as_mut() {
+            self.needs_commit = true;
+            if let Err(e) = f(ui) {
+                self.gfx_failed(e);
+            }
+        }
+    }
+
+    pub fn close_requested(&mut self) {
+        if self.shutting_down {
+            return;
+        }
+        self.shutting_down = true;
+        self.save_settings();
+        // SAFETY: plain window calls on our own window.
+        unsafe {
+            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT] {
+                let _ = KillTimer(Some(self.hwnd), id);
+            }
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        self.thumbs = None;
+        if self.engine_ready {
+            self.engine.shutdown();
+            // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(5));
+                log::error!("shutdown watchdog fired");
+                // SAFETY: terminating our own process.
+                unsafe { ExitProcess(0) };
+            });
+        } else {
+            self.destroy_window();
+        }
+    }
+
+    fn destroy_window(&self) {
+        // SAFETY: destroying our own window; WM_DESTROY posts the quit message.
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+
+    fn save_settings(&mut self) {
+        if self.opts.measure {
+            return;
+        }
+        self.settings.volume = self.st.volume.round().clamp(0.0, 130.0) as u32;
+        if let Some(g) = window::capture_geometry(self.hwnd, &self.win) {
+            self.settings.window = Some(g);
+        }
+        if let Err(e) = self.settings.save(&self.config_dir) {
+            log::warn!("cannot save settings: {e}");
+        }
+    }
+
+    // ------------------------------------------------------------------ geometry
+
+    pub fn on_size(&mut self) {
+        // SAFETY: IsIconic is a plain query.
+        if unsafe { IsIconic(self.hwnd) }.as_bool() {
+            return;
+        }
+        let (w, h) = self.client();
+        // SAFETY: moving our own child window.
+        unsafe {
+            let _ = MoveWindow(self.container, 0, 0, w, h, true);
+        }
+        self.after_geometry_change();
+        self.redraw_all();
+    }
+
+    fn after_geometry_change(&mut self) {
+        let (scale, client) = (self.scale, self.client());
+        if let Some(ui) = self.ui.as_mut() {
+            self.needs_commit = true;
+            if let Err(e) = ui.set_geometry(scale, client) {
+                self.gfx_failed(e);
+            }
+        }
+        self.dirty_bar = true;
+        self.dirty_empty = true;
+    }
+
+    pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
+        self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
+        // SAFETY: repositioning our own window to the rectangle Windows suggested.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        // The resize above defers on_size; run it now so the scale applies even if the size did not change.
+        self.on_size();
+    }
+
+    pub fn on_enter_size_move(&mut self) {
+        self.win.user_shaped = true;
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        window::toggle_fullscreen(self.hwnd, &mut self.win);
+        self.sync_bar();
+        self.activity();
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    fn bar_view(&self) -> BarView {
+        let pos = self.scrub.or_else(|| self.seek_shown.map(|(t, _)| t)).unwrap_or(self.st.position);
+        let (subs, subs_on) = self.info.as_ref().map_or((false, false), |i| {
+            (i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle), self.st.subtitle_track.is_some())
+        });
+        BarView {
+            has_media: self.has_media,
+            position: pos,
+            duration: self.st.duration,
+            buffered: self.st.buffered,
+            paused: self.st.paused,
+            volume: self.st.volume,
+            muted: self.st.muted,
+            has_previous: self.folder.is_some_and(|(i, _)| i > 0),
+            has_next: self.folder.is_some_and(|(i, n)| i + 1 < n),
+            has_subtitle_tracks: subs,
+            subtitles_on: subs_on,
+            fullscreen: self.win.fullscreen,
+            show_remaining: self.show_remaining,
+            chapters: self.info.as_ref().map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
+        }
+    }
+
+    fn sync_bar(&mut self) {
+        let view = self.bar_view();
+        if self.ui.as_mut().is_some_and(|ui| ui.apply_bar_view(&view)) {
+            self.dirty_bar = true;
+        }
+    }
+
+    fn empty_visible(&self) -> bool {
+        !self.has_media && !self.loading && !self.shutting_down
+    }
+
+    fn controls_wanted(&self) -> bool {
+        (self.has_media || self.loading) && !self.shutting_down
+    }
+
+    fn redraw_all(&mut self) {
+        self.sync_bar();
+        let (title, empty) = (self.title.clone(), self.empty_visible());
+        let t = if self.controls_visible { 1.0 } else { self.ui.as_ref().map_or(0.0, Ui::controls_t) };
+        self.with_ui(|ui| {
+            ui.set_title(&title)?;
+            ui.set_empty_visible(empty)?;
+            ui.set_controls(t)
+        });
+        self.dirty_bar = true;
+        self.dirty_empty = true;
+        self.flush();
+    }
+
+    /// Draws what changed and commits the composition once.
+    pub fn flush(&mut self) {
+        if self.rebuild_pending {
+            self.rebuild_ui();
+        }
+        let Some(ui) = self.ui.as_ref() else { return };
+        let mut result = Ok(());
+        let bar_visible = self.controls_visible || ui.controls_t() > 0.0;
+        if self.dirty_bar && bar_visible {
+            self.dirty_bar = false;
+            result = result.and(ui.draw_bar());
+            self.needs_commit = true;
+        }
+        if self.dirty_empty && self.empty_visible() {
+            self.dirty_empty = false;
+            result = result.and(ui.draw_empty());
+            self.needs_commit = true;
+        }
+        if self.needs_commit {
+            self.needs_commit = false;
+            result = result.and(ui.commit());
+        }
+        if let Err(e) = result {
+            self.gfx_failed(e);
+        }
+    }
+
+    // ------------------------------------------------------------------ animation
+
+    fn current_value(&self, target: Target) -> f32 {
+        match target {
+            Target::Controls => self.ui.as_ref().map_or(0.0, Ui::controls_t),
+            Target::Osd => self.osd_alpha,
+            Target::Glyph => self.glyph_progress,
+            Target::Hover(id) => self
+                .ui
+                .as_ref()
+                .and_then(|u| u.bar.widget(id).or_else(|| u.empty_widgets.iter().find(|w| w.id == id)))
+                .map_or(0.0, |w| w.hover_t),
+        }
+    }
+
+    fn animate(&mut self, target: Target, to: f32, dur: Duration) {
+        let from = self.current_value(target);
+        self.anim.start(target, from, to, dur, Instant::now());
+        self.arm_anim_timer();
+    }
+
+    fn arm_anim_timer(&mut self) {
+        if self.anim.is_active() && !self.anim_timer {
+            self.anim_timer = true;
+            // SAFETY: plain timer call on our own window.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_ANIM, ANIM_INTERVAL_MS, None);
+            }
+        }
+    }
+
+    pub fn on_anim_timer(&mut self) {
+        let values = self.anim.tick(Instant::now());
+        for (target, v) in values {
+            match target {
+                Target::Controls => self.with_ui(|ui| ui.set_controls(v)),
+                Target::Osd => {
+                    self.osd_alpha = v;
+                    self.with_ui(|ui| ui.set_osd_opacity(v));
+                }
+                Target::Glyph => {
+                    self.glyph_progress = v;
+                    self.with_ui(|ui| if v >= 1.0 { ui.hide_glyph() } else { ui.set_glyph_progress(v) });
+                }
+                Target::Hover(id) => {
+                    if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
+                        w.hover_t = v;
+                    }
+                    if id == WidgetId::OpenFile {
+                        self.dirty_empty = true;
+                    } else {
+                        self.dirty_bar = true;
+                    }
+                }
+            }
+        }
+        if !self.anim.is_active() {
+            self.anim_timer = false;
+            // SAFETY: plain timer call.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_ANIM);
+            }
+        }
+        self.flush();
+    }
+
+    // ------------------------------------------------------------------ OSD
+
+    pub fn osd(&mut self, text: &str) {
+        self.with_ui(|ui| ui.set_osd_text(text));
+        self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
+        let hold = (theme::OSD_FADE_IN + theme::OSD_HOLD).as_millis() as u32;
+        // SAFETY: plain timer call; re-arming restarts the hold.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_OSD, hold, None);
+        }
+        self.flush();
+    }
+
+    pub fn on_osd_timer(&mut self) {
+        // SAFETY: plain timer call.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_OSD);
+        }
+        self.animate(Target::Osd, 0.0, theme::OSD_FADE_OUT);
+    }
+
+    fn pop_glyph(&mut self, playing: bool) {
+        self.with_ui(|ui| ui.draw_glyph(playing));
+        self.glyph_progress = 0.0;
+        self.with_ui(|ui| ui.set_glyph_progress(0.0));
+        self.animate(Target::Glyph, 1.0, theme::GLYPH_ANIM);
+    }
+
+    // ------------------------------------------------------------------ controls visibility
+
+    fn show_cursor(&mut self) {
+        if crate::wndproc::cursor_hidden() {
+            crate::wndproc::set_cursor_hidden(self.hwnd, false);
+        }
+    }
+
+    fn hide_cursor(&mut self) {
+        if self.mouse_inside && !crate::wndproc::cursor_hidden() {
+            crate::wndproc::set_cursor_hidden(self.hwnd, true);
+        }
+    }
+
+    fn show_controls(&mut self) {
+        if !self.controls_wanted() {
+            return;
+        }
+        if !self.controls_visible {
+            self.controls_visible = true;
+            self.dirty_bar = true;
+            self.animate(Target::Controls, 1.0, theme::FADE_IN);
+        }
+        self.schedule_idle();
+    }
+
+    fn hide_controls(&mut self) {
+        if self.controls_visible {
+            self.controls_visible = false;
+            self.set_hover(None);
+            self.update_tooltip();
+            self.animate(Target::Controls, 0.0, theme::FADE_OUT);
+        }
+    }
+
+    /// Any user activity: bring back the cursor and the controls and restart the idle countdown.
+    pub fn activity(&mut self) {
+        self.last_activity = Instant::now();
+        self.show_cursor();
+        self.show_controls();
+        self.schedule_idle();
+    }
+
+    fn can_auto_hide(&self) -> bool {
+        self.controls_visible && self.has_media && !self.st.paused && !self.st.eof_reached
+    }
+
+    fn pointer_on_controls(&self) -> bool {
+        self.mouse_inside && self.controls_visible && self.ui.as_ref().is_some_and(|u| u.over_bar(self.mouse.0, self.mouse.1))
+    }
+
+    fn schedule_idle(&mut self) {
+        // SAFETY: plain timer calls on our own window.
+        unsafe {
+            if self.can_auto_hide() {
+                let remaining = theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).max(Duration::from_millis(30));
+                SetTimer(Some(self.hwnd), TIMER_IDLE, remaining.as_millis() as u32, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
+            }
+        }
+    }
+
+    pub fn on_idle_timer(&mut self) {
+        if !self.can_auto_hide() {
+            self.schedule_idle();
+            return;
+        }
+        let busy = self.pointer_on_controls() || self.drag != Drag::None || self.pressed.is_some() || self.focus.is_some();
+        if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
+            // Check again later; a pointer resting on the controls keeps them.
+            let wait = if busy { 500 } else { theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).as_millis().max(30) as u32 };
+            // SAFETY: plain timer call.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_IDLE, wait, None);
+            }
+            return;
+        }
+        self.hide_controls();
+        self.hide_cursor();
+        self.flush();
+    }
+
+    // ------------------------------------------------------------------ core events
+
+    pub fn on_core_events(&mut self) {
+        for ev in self.events.drain() {
+            match ev {
+                CoreEvent::State(s) => self.on_state(s),
+                CoreEvent::Loaded(info) => self.on_loaded(info),
+                CoreEvent::Ended(reason) => self.on_ended(reason),
+                CoreEvent::Error(msg) => self.on_error(&msg),
+                CoreEvent::FirstFrame => {
+                    if self.opts.measure {
+                        // SAFETY: plain timer call.
+                        unsafe {
+                            SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
+                        }
+                    }
+                }
+                CoreEvent::Ready => self.engine_ready = true,
+                CoreEvent::Failed(msg) => {
+                    log::error!("engine failed: {msg}");
+                    self.loading = false;
+                    self.osd(strings::ERROR_ENGINE);
+                    self.after_media_change();
+                }
+                CoreEvent::Notice(text) => self.osd(&text),
+                CoreEvent::ShutdownDone => self.destroy_window(),
+            }
+        }
+        self.flush();
+    }
+
+    fn on_state(&mut self, mut s: PlaybackState) {
+        // While the volume slider is dragged it shows the pointer, not the player.
+        if self.drag == Drag::Volume {
+            s.volume = self.st.volume;
+        }
+        let old = std::mem::replace(&mut self.st, s);
+        if self.has_media && old.paused != self.st.paused {
+            if !self.st.eof_reached {
+                self.pop_glyph(!self.st.paused);
+            }
+            if self.st.paused {
+                self.show_cursor();
+                self.show_controls();
+            } else {
+                self.last_activity = Instant::now();
+            }
+            self.schedule_idle();
+        }
+        if self.st.eof_reached && !old.eof_reached {
+            self.show_cursor();
+            self.show_controls();
+        }
+        if let Some((target, until)) = self.seek_shown
+            && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
+        {
+            self.seek_shown = None;
+        }
+        self.sync_bar();
+    }
+
+    fn on_loaded(&mut self, info: MediaInfo) {
+        self.has_media = true;
+        self.loading = false;
+        let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
+        self.title = info.title.clone().filter(|t| !t.is_empty()).or(name).unwrap_or_default();
+        self.folder = self.engine.folder_position();
+        self.seek_shown = None;
+        self.scrub = None;
+        self.thumb_wanted = None;
+        self.thumb_shown_for = None;
+        if let Some(w) = &self.thumbs {
+            w.cancel();
+        }
+        let (vw, vh) = (info.video_width, info.video_height);
+        let resumed = info.resume_position;
+        self.info = Some(info);
+        self.set_window_title();
+        self.with_ui(|ui| {
+            ui.set_thumb_aspect(vw, vh);
+            ui.set_thumb(None)
+        });
+        if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 {
+            // SAFETY: plain queries.
+            let normal = unsafe { !IsZoomed(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() };
+            if normal {
+                window::fit_to_video(self.hwnd, (vw, vh));
+            }
+        }
+        if let Some(pos) = resumed {
+            self.osd(&strings::resume(pos));
+        }
+        self.after_media_change();
+        self.activity();
+    }
+
+    fn on_ended(&mut self, reason: EndReason) {
+        if reason == EndReason::Eof {
+            self.show_cursor();
+            self.show_controls();
+        }
+    }
+
+    fn on_error(&mut self, msg: &str) {
+        log::warn!("playback error: {msg}");
+        self.has_media = false;
+        self.loading = false;
+        self.info = None;
+        self.folder = self.engine.folder_position();
+        self.title.clear();
+        self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
+        self.set_window_title();
+        self.osd(strings::ERROR_OPEN);
+        self.after_media_change();
+    }
+
+    /// Re-evaluates everything that depends on whether a file is loaded.
+    fn after_media_change(&mut self) {
+        let empty = self.empty_visible();
+        if !self.controls_wanted() {
+            self.hide_controls();
+            self.show_cursor();
+        }
+        let title = self.title.clone();
+        self.with_ui(|ui| {
+            ui.set_empty_visible(empty)?;
+            ui.set_title(&title)
+        });
+        self.dirty_empty = true;
+        self.sync_bar();
+    }
+
+    fn set_window_title(&self) {
+        let text = wide(&strings::window_title(Some(&self.title)));
+        // SAFETY: NUL-terminated string outliving the call.
+        unsafe {
+            let _ = SetWindowTextW(self.hwnd, PCWSTR(text.as_ptr()));
+        }
+    }
+
+    // ------------------------------------------------------------------ opening files
+
+    pub fn open_path(&mut self, path: PathBuf) {
+        self.loading = true;
+        self.dirty_empty = true;
+        self.with_ui(|ui| ui.set_empty_visible(false));
+        self.engine.open(path);
+        self.show_controls();
+        self.flush();
+    }
+
+    pub fn on_file_picked(&mut self) {
+        if let Some(p) = dialogs::take_picked() {
+            self.open_path(p);
+        }
+    }
+
+    // ------------------------------------------------------------------ timers
+
+    pub fn on_measure_timer(&mut self) {
+        timing::emit();
+        self.request_close();
+    }
+
+    pub fn request_close(&self) {
+        // SAFETY: posting to our own window.
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    pub fn on_click_timer(&mut self) {
+        // SAFETY: plain timer call.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
+        }
+        if self.has_media {
+            self.engine.run("toggle pause", |p| p.toggle_pause());
+        }
+    }
+
+    // ------------------------------------------------------------------ pointer
+
+    fn track_leave(&mut self) {
+        if !self.leave_tracked {
+            let mut t = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            // SAFETY: valid structure for the call.
+            self.leave_tracked = unsafe { TrackMouseEvent(&mut t) }.is_ok();
+        }
+    }
+
+    pub fn on_mouse_leave(&mut self) {
+        self.leave_tracked = false;
+        self.mouse_inside = false;
+        if self.drag == Drag::None {
+            self.set_hover(None);
+            self.update_tooltip();
+        }
+        self.flush();
+    }
+
+    fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
+        self.ui.as_ref().and_then(|u| u.hit(x, y, self.controls_visible && self.has_media, self.empty_visible()))
+    }
+
+    fn set_hover(&mut self, id: Option<WidgetId>) {
+        if self.hover == id {
+            return;
+        }
+        if let Some(old) = self.hover.take() {
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(old)) {
+                w.hot = false;
+            }
+            self.animate(Target::Hover(old), 0.0, theme::HOVER_ANIM);
+        }
+        if let Some(new) = id {
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(new)) {
+                w.hot = true;
+            }
+            self.animate(Target::Hover(new), 1.0, theme::HOVER_ANIM);
+        }
+        self.hover = id;
+        self.dirty_bar = true;
+        self.dirty_empty = true;
+    }
+
+    pub fn on_mouse_move(&mut self, x: i32, y: i32) {
+        if (x, y) == self.mouse && self.mouse_inside {
+            return;
+        }
+        self.mouse = (x, y);
+        self.mouse_inside = true;
+        self.track_leave();
+        self.activity();
+        match self.drag {
+            Drag::Seek => self.scrub_to(x, false),
+            Drag::Volume => self.volume_to(x),
+            Drag::None => {
+                if let Some(p) = self.press {
+                    let (tx, ty) = (window::metric(self.hwnd, SM_CXDRAG).max(4), window::metric(self.hwnd, SM_CYDRAG).max(4));
+                    if (x - p.x).abs() > tx || (y - p.y).abs() > ty {
+                        self.press = None;
+                        if !self.win.fullscreen {
+                            let mut pt = POINT { x, y };
+                            // SAFETY: valid point for the conversion; releasing our own capture.
+                            unsafe {
+                                let _ = ClientToScreen(self.hwnd, &mut pt);
+                                let _ = ReleaseCapture();
+                            }
+                            self.pending_window_drag = Some((pt.x, pt.y));
+                        }
+                    }
+                }
+                if self.pressed.is_none() {
+                    let hit = self.hit(x, y);
+                    self.set_hover(hit);
+                }
+            }
+        }
+        self.update_tooltip();
+        self.flush();
+    }
+
+    pub fn on_button_down(&mut self, x: i32, y: i32, double_click: bool) {
+        self.mouse = (x, y);
+        self.mouse_inside = true;
+        self.focus_clear();
+        self.activity();
+        if let Some(id) = self.hit(x, y) {
+            // SAFETY: capturing the mouse for our own window.
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.pressed = Some(id);
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
+                w.pressed = true;
+            }
+            self.dirty_bar = true;
+            self.dirty_empty = true;
+            match id {
+                WidgetId::Seek => {
+                    self.drag = Drag::Seek;
+                    self.scrub_to(x, false);
+                }
+                WidgetId::Volume => {
+                    self.drag = Drag::Volume;
+                    self.volume_to(x);
+                }
+                _ => {}
+            }
+        } else if self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
+            // Padding of the bar: swallow the click.
+        } else if double_click {
+            // SAFETY: plain timer call.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
+            }
+            self.ignore_next_up = true;
+            self.toggle_fullscreen();
+        } else {
+            // SAFETY: capturing the mouse for our own window.
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.press = Some(VideoPress { x, y });
+        }
+        self.update_tooltip();
+        self.flush();
+    }
+
+    pub fn on_button_up(&mut self, x: i32, y: i32) {
+        // SAFETY: releasing our own capture.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        let drag = std::mem::replace(&mut self.drag, Drag::None);
+        let pressed = self.pressed.take();
+        if let Some(id) = pressed {
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
+                w.pressed = false;
+            }
+            self.dirty_bar = true;
+            self.dirty_empty = true;
+        }
+        match drag {
+            Drag::Seek => self.scrub_to(x, true),
+            Drag::Volume => {}
+            Drag::None => {
+                if let Some(id) = pressed
+                    && self.hit(x, y) == Some(id)
+                {
+                    self.activate(id);
+                }
+            }
+        }
+        if self.ignore_next_up {
+            self.ignore_next_up = false;
+            self.press = None;
+        } else if self.press.take().is_some() && self.has_media {
+            // A click on the video: toggle pause once the double-click time has passed without a second click.
+            // SAFETY: plain timer call.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_CLICK, GetDoubleClickTime(), None);
+            }
+        }
+        let hit = self.hit(x, y);
+        self.set_hover(hit);
+        self.update_tooltip();
+        self.flush();
+    }
+
+    pub fn on_capture_lost(&mut self) {
+        self.drag = Drag::None;
+        self.press = None;
+        if let Some(id) = self.pressed.take()
+            && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
+        {
+            w.pressed = false;
+        }
+        self.scrub = None;
+        self.dirty_bar = true;
+        self.dirty_empty = true;
+        self.update_tooltip();
+        self.flush();
+    }
+
+    pub fn on_wheel(&mut self, delta: i32) {
+        self.activity();
+        self.execute(Command::VolumeStep(delta.signum()));
+        self.flush();
+    }
+
+    fn activate(&mut self, id: WidgetId) {
+        match id {
+            WidgetId::PlayPause => self.execute(Command::TogglePause),
+            WidgetId::Previous => self.execute(Command::PreviousFile),
+            WidgetId::Next => self.execute(Command::NextFile),
+            WidgetId::Mute => self.execute(Command::ToggleMute),
+            WidgetId::Subtitles => self.execute(Command::CycleSubtitles),
+            WidgetId::Fullscreen => self.execute(Command::ToggleFullscreen),
+            WidgetId::OpenFile => self.execute(Command::OpenFile),
+            WidgetId::Total => {
+                self.show_remaining = !self.show_remaining;
+                self.sync_bar();
+            }
+            WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ sliders and tooltip
+
+    fn slider_fraction(&self, id: WidgetId, x_px: i32) -> f32 {
+        let Some(ui) = self.ui.as_ref() else { return 0.0 };
+        ui.bar.widget(id).map_or(0.0, |w| w.fraction_at(ui.bar_local_x(x_px)))
+    }
+
+    fn scrub_to(&mut self, x_px: i32, release: bool) {
+        let dur = self.st.duration;
+        if dur <= 0.0 {
+            return;
+        }
+        let target = f64::from(self.slider_fraction(WidgetId::Seek, x_px)) * dur;
+        let precision = if release { SeekPrecision::Exact } else { SeekPrecision::Keyframes };
+        self.engine.run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
+        if release {
+            self.scrub = None;
+            self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
+        } else {
+            self.scrub = Some(target);
+        }
+        self.sync_bar();
+    }
+
+    fn volume_to(&mut self, x_px: i32) {
+        let v = (f64::from(self.slider_fraction(WidgetId::Volume, x_px)) * 100.0).round();
+        self.set_volume(v, false);
+    }
+
+    fn set_volume(&mut self, v: f64, unmute: bool) {
+        let v = v.clamp(0.0, 130.0);
+        self.st.volume = v;
+        self.engine.run_keyed("volume", move |p| p.set_volume(v));
+        if unmute && self.st.muted && v > 0.0 {
+            self.st.muted = false;
+            self.engine.run("unmute", |p| p.set_muted(false));
+        }
+        self.sync_bar();
+        self.osd(&strings::volume(v));
+    }
+
+    /// Shows or hides the seek tooltip according to the pointer.
+    fn update_tooltip(&mut self) {
+        let over_seek = self.controls_visible
+            && self.mouse_inside
+            && (self.drag == Drag::Seek || (self.drag == Drag::None && self.pressed.is_none() && self.hover == Some(WidgetId::Seek)));
+        let dur = self.st.duration;
+        if !over_seek || dur <= 0.0 {
+            if self.last_tooltip.take().is_some() {
+                self.with_ui(|ui| {
+                    ui.set_tooltip(None)?;
+                    ui.set_thumb(None)
+                });
+                self.thumb_wanted = None;
+                self.thumb_shown_for = None;
+                if let Some(w) = &self.thumbs {
+                    w.cancel();
+                }
+                // SAFETY: plain timer call.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
+                }
+            }
+            return;
+        }
+        let secs = f64::from(self.slider_fraction(WidgetId::Seek, self.mouse.0)) * dur;
+        let mut text = fmt_time(secs);
+        if let Some(info) = &self.info
+            && let Some((i, c)) = info.chapters.iter().enumerate().rev().find(|(_, c)| c.start <= secs + 0.001)
+            && !c.title.is_empty()
+        {
+            text = format!("{text}  \u{b7}  {}", strings::chapter(i, &c.title));
+        }
+        let with_thumb = self.info.as_ref().is_some_and(|i| i.video_width > 0)
+            && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
+            && self.engine_ready;
+        let view = TooltipView { text, anchor_px: self.mouse.0 as f32, with_thumb };
+        if self.last_tooltip.as_ref() != Some(&view) {
+            let v = view.clone();
+            self.with_ui(|ui| ui.set_tooltip(Some(v)));
+            self.last_tooltip = Some(view);
+        }
+        if with_thumb && self.thumb_wanted.is_none_or(|t| (t - secs).abs() > 0.2) {
+            self.thumb_wanted = Some(secs);
+            // SAFETY: plain timer call; each move restarts the debounce.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_THUMB, theme::THUMB_DEBOUNCE.as_millis() as u32, None);
+            }
+        }
+    }
+
+    pub fn on_thumb_timer(&mut self) {
+        // SAFETY: plain timer call.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
+        }
+        let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else { return };
+        if self.thumb_shown_for.is_some_and(|t| (t - secs).abs() < 0.2) {
+            return;
+        }
+        let path = PathBuf::from(&info.path);
+        let worker = self.thumbs.get_or_insert_with(|| {
+            ThumbWorker::spawn(self.libmpv.clone(), self.thumb_dir.clone(), self.hwnd, WM_THUMB)
+        });
+        worker.request(ThumbRequest { path, secs });
+    }
+
+    pub fn on_thumb_ready(&mut self) {
+        let Some(img) = self.thumbs.as_ref().and_then(ThumbWorker::take_result) else { return };
+        if self.last_tooltip.is_none() {
+            return;
+        }
+        self.thumb_shown_for = Some(img.secs);
+        let view = self.last_tooltip.clone();
+        self.with_ui(|ui| {
+            ui.set_thumb(Some((img.width, img.height, &img.bgra)))?;
+            ui.set_tooltip(view)
+        });
+        self.flush();
+    }
+
+    // ------------------------------------------------------------------ keyboard
+
+    fn mods() -> Mods {
+        // SAFETY: plain key state queries.
+        unsafe {
+            let down = |vk: VIRTUAL_KEY| GetKeyState(i32::from(vk.0)) < 0;
+            Mods { ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), alt: down(VK_MENU) }
+        }
+    }
+
+    pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
+        let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), Self::mods(), self.focus.is_some()) else {
+            return;
+        };
+        self.activity();
+        if repeat && !matches!(cmd, Command::SeekStep(_) | Command::SeekSecs(_) | Command::VolumeStep(_) | Command::FrameOrMinute(_)) {
+            return;
+        }
+        self.execute(cmd);
+        self.flush();
+    }
+
+    pub fn on_char(&mut self, c: char) {
+        if let Some(cmd) = input::map_char(c) {
+            self.activity();
+            self.execute(cmd);
+            self.flush();
+        }
+    }
+
+    fn focus_clear(&mut self) {
+        if let Some(id) = self.focus.take()
+            && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
+        {
+            w.focused = false;
+            self.dirty_bar = true;
+        }
+    }
+
+    fn move_focus(&mut self, backwards: bool) {
+        if !self.controls_visible || !self.has_media {
+            return;
+        }
+        let Some(order) = self.ui.as_ref().map(|u| u.bar.focus_order()) else { return };
+        if order.is_empty() {
+            return;
+        }
+        let current = self.focus.and_then(|f| order.iter().position(|id| *id == f));
+        let next = match (current, backwards) {
+            (None, false) => 0,
+            (None, true) => order.len() - 1,
+            (Some(i), false) => (i + 1) % order.len(),
+            (Some(i), true) => (i + order.len() - 1) % order.len(),
+        };
+        self.focus_clear();
+        self.focus = Some(order[next]);
+        if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(order[next])) {
+            w.focused = true;
+        }
+        self.dirty_bar = true;
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    pub fn execute(&mut self, cmd: Command) {
+        let works_without_media = matches!(
+            cmd,
+            Command::ToggleFullscreen
+                | Command::LeaveFullscreen
+                | Command::OpenFile
+                | Command::Quit
+                | Command::VolumeStep(_)
+                | Command::ToggleMute
+        );
+        if !works_without_media && !self.has_media {
+            return;
+        }
+        match cmd {
+            Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
+            Command::ToggleFullscreen => self.toggle_fullscreen(),
+            Command::LeaveFullscreen => {
+                if self.focus.is_some() {
+                    self.focus_clear();
+                } else if self.win.fullscreen {
+                    self.toggle_fullscreen();
+                }
+            }
+            Command::SeekSecs(s) => self.seek_relative(s),
+            Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
+            Command::FrameOrMinute(d) => {
+                if self.st.paused {
+                    if d > 0 {
+                        self.engine.run("frame step", |p| p.frame_step());
+                        self.osd(strings::FRAME_FORWARD);
+                    } else {
+                        self.engine.run("frame back step", |p| p.frame_back_step());
+                        self.osd(strings::FRAME_BACK);
+                    }
+                } else {
+                    self.seek_relative(f64::from(d) * 60.0);
+                }
+            }
+            Command::VolumeStep(d) => {
+                let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
+                self.set_volume(v, d > 0);
+            }
+            Command::ToggleMute => {
+                let muted = !self.st.muted;
+                self.st.muted = muted;
+                self.engine.run("mute", move |p| p.set_muted(muted));
+                self.sync_bar();
+                self.osd(if muted { strings::MUTED } else { strings::UNMUTED });
+            }
+            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
+            Command::SpeedReset => self.set_speed(1.0),
+            Command::NextChapter => self.step_chapter(1),
+            Command::PreviousChapter => self.step_chapter(-1),
+            Command::NextFile => self.step_file(true),
+            Command::PreviousFile => self.step_file(false),
+            Command::CycleSubtitles => self.cycle_subtitles(),
+            Command::CycleAudio => self.cycle_audio(),
+            Command::OpenFile => dialogs::open_file_dialog(self.hwnd, WM_FILE_PICKED),
+            Command::Screenshot => self.screenshot(),
+            Command::Quit => self.request_close(),
+            Command::MoveFocus { backwards } => self.move_focus(backwards),
+            Command::ActivateFocused => {
+                if let Some(id) = self.focus {
+                    self.activate(id);
+                }
+            }
+        }
+    }
+
+    fn seek_relative(&mut self, secs: f64) {
+        self.engine.run("seek", move |p| p.seek_relative(secs));
+        self.osd(&strings::seek_offset(secs));
+    }
+
+    fn set_speed(&mut self, v: f64) {
+        self.st.speed = v;
+        self.engine.run("speed", move |p| p.set_speed(v));
+        self.osd(&strings::speed(v));
+    }
+
+    fn step_chapter(&mut self, delta: i32) {
+        let Some(info) = self.info.as_ref() else { return };
+        if info.chapters.is_empty() {
+            return;
+        }
+        let pos = self.st.position;
+        // Chapter playing now; going back more than 3 s into it restarts it instead of going to the previous one.
+        let current = info.chapters.iter().rposition(|c| c.start <= pos + 0.05).unwrap_or(0);
+        let target = if delta > 0 {
+            if current + 1 >= info.chapters.len() {
+                return;
+            }
+            current + 1
+        } else if pos - info.chapters[current].start > 3.0 {
+            current
+        } else {
+            current.saturating_sub(1)
+        };
+        let text = strings::chapter(target, &info.chapters[target].title);
+        if delta > 0 {
+            self.engine.run("next chapter", |p| p.next_chapter());
+        } else {
+            self.engine.run("previous chapter", |p| p.previous_chapter());
+        }
+        self.osd(&text);
+    }
+
+    fn step_file(&mut self, forward: bool) {
+        let at_edge = match self.folder {
+            Some((i, n)) => (forward && i + 1 >= n) || (!forward && i == 0),
+            None => true,
+        };
+        if at_edge {
+            self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE });
+            return;
+        }
+        self.engine.run("change file", move |p| {
+            if forward { p.next_in_folder() } else { p.previous_in_folder() }.map(|_| ())
+        });
+    }
+
+    fn cycle_subtitles(&mut self) {
+        let Some(info) = self.info.as_ref() else { return };
+        let subs: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        if subs.is_empty() {
+            self.osd(strings::NO_SUBTITLES);
+            return;
+        }
+        let current = self.st.subtitle_track.and_then(|id| subs.iter().position(|t| t.id == id));
+        // off -> first -> ... -> last -> off
+        let next = match current {
+            None => Some(0),
+            Some(i) if i + 1 < subs.len() => Some(i + 1),
+            Some(_) => None,
+        };
+        let (target, text) = match next {
+            Some(i) => {
+                let t = subs[i];
+                (Some(t.id), strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)))
+            }
+            None => (None, strings::SUBTITLES_OFF.to_string()),
+        };
+        self.st.subtitle_track = target;
+        self.engine.run("subtitle track", move |p| p.select_subtitle(target));
+        self.sync_bar();
+        self.osd(&text);
+    }
+
+    fn cycle_audio(&mut self) {
+        let Some(info) = self.info.as_ref() else { return };
+        let audio: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        if audio.is_empty() {
+            self.osd(strings::NO_AUDIO_TRACKS);
+            return;
+        }
+        let current = self.st.audio_track.and_then(|id| audio.iter().position(|t| t.id == id));
+        let t = audio[current.map_or(0, |i| (i + 1) % audio.len())];
+        let (id, text) = (t.id, strings::audio_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)));
+        self.st.audio_track = Some(id);
+        self.engine.run("audio track", move |p| p.select_audio(id));
+        self.osd(&text);
+    }
+
+    fn screenshot(&mut self) {
+        let Some(dir) = dialogs::screenshots_dir() else {
+            self.osd(strings::SCREENSHOT_FAILED);
+            return;
+        };
+        let base = sanitize_file_name(&self.title);
+        let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
+        let path = dir.join(format!("{base} {}.png", local_timestamp()));
+        self.engine.run_notify("screenshot", strings::SCREENSHOT_SAVED.to_string(), strings::SCREENSHOT_FAILED, move |p| {
+            std::fs::create_dir_all(&dir)?;
+            p.screenshot(&path)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_are_sanitised() {
+        assert_eq!(sanitize_file_name("a:b/c*d?"), "a_b_c_d_");
+        assert_eq!(sanitize_file_name("  film.  "), "film");
+        assert_eq!(sanitize_file_name(&"x".repeat(100)).len(), 60);
+        assert_eq!(sanitize_file_name(""), "");
+    }
+
+    #[test]
+    fn device_loss_codes_are_recognised() {
+        assert!(is_device_lost(windows::core::HRESULT(0x887A0005u32 as i32)));
+        assert!(is_device_lost(windows::core::HRESULT(0x8899000Cu32 as i32)));
+        assert!(!is_device_lost(windows::core::HRESULT(0x80004005u32 as i32)));
+    }
+}

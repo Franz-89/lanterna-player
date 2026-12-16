@@ -1,0 +1,341 @@
+//! Top-level window and video container: creation, dark frame, DPI, geometry, fullscreen.
+
+use std::ffi::c_void;
+
+use lanterna_core::WindowGeometry;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+    MonitorFromRect, MonitorFromWindow,
+};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowPlacement, HWND_TOP, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW,
+    RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
+    WINDOWPLACEMENT, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_OVERLAPPEDWINDOW,
+    WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED,
+};
+use windows::core::{PCWSTR, w};
+
+use crate::theme;
+use crate::util::wide;
+
+const MAIN_CLASS: PCWSTR = w!("LanternaMain");
+const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");
+
+/// Fullscreen and "has the user shaped the window" bookkeeping.
+pub struct WindowState {
+    pub fullscreen: bool,
+    saved_style: isize,
+    saved_place: WINDOWPLACEMENT,
+    /// The user moved, resized, maximised or restored geometry: do not auto-fit to the video.
+    pub user_shaped: bool,
+}
+
+impl WindowState {
+    pub fn new(user_shaped: bool) -> WindowState {
+        WindowState { fullscreen: false, saved_style: 0, saved_place: WINDOWPLACEMENT::default(), user_shaped }
+    }
+}
+
+fn load_icon(hinst: HINSTANCE, cx: i32, cy: i32) -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    // SAFETY: resource id 1 is the icon embedded by build.rs.
+    unsafe {
+        LoadImageW(Some(hinst), PCWSTR(std::ptr::without_provenance::<u16>(1)), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)
+            .map(|h| windows::Win32::UI::WindowsAndMessaging::HICON(h.0))
+            .unwrap_or_default()
+    }
+}
+
+/// Registers the window classes. Both paint black so no frame is ever white.
+pub fn register_classes(hinst: HINSTANCE, main_proc: WNDPROC) -> windows::core::Result<()> {
+    // SAFETY: class structures are fully initialised and the stock objects are never freed.
+    unsafe {
+        let black = HBRUSH(GetStockObject(BLACK_BRUSH).0);
+        let arrow = LoadCursorW(None, IDC_ARROW)?;
+        let main = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: main_proc,
+            hInstance: hinst,
+            hIcon: load_icon(hinst, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
+            hIconSm: load_icon(hinst, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
+            hCursor: arrow,
+            hbrBackground: black,
+            lpszClassName: MAIN_CLASS,
+            ..Default::default()
+        };
+        if RegisterClassExW(&main) == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        let video = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(container_proc),
+            hInstance: hinst,
+            hbrBackground: black,
+            lpszClassName: VIDEO_CLASS,
+            ..Default::default()
+        };
+        if RegisterClassExW(&video) == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(())
+    }
+}
+
+unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: forwarding to the default procedure with the message's own arguments.
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+const MAIN_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
+    windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
+
+/// Requested placement of the main window in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// `None` lets Windows choose the position.
+    pub pos: Option<(i32, i32)>,
+    pub size: (i32, i32),
+    pub maximized: bool,
+}
+
+/// Work area of the monitor nearest to `rect`.
+fn work_area(rect: &RECT) -> RECT {
+    // SAFETY: MONITORINFO is initialised with its size and filled by the call.
+    unsafe {
+        let mon = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        mi.rcWork
+    }
+}
+
+/// Where to open: the saved geometry when it is still on a monitor, otherwise a default size.
+pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement {
+    let scale = dpi as f32 / 96.0;
+    if let Some(g) = saved {
+        let rect = RECT { left: g.x, top: g.y, right: g.x + g.width as i32, bottom: g.y + g.height as i32 };
+        // SAFETY: plain query.
+        let on_screen = unsafe { !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() };
+        let work = work_area(&rect);
+        let (ww, wh) = (work.right - work.left, work.bottom - work.top);
+        let size = ((g.width as i32).clamp(1, ww.max(1)), (g.height as i32).clamp(1, wh.max(1)));
+        if on_screen && g.width >= 200 && g.height >= 150 {
+            return Placement { pos: Some((g.x, g.y)), size, maximized: g.maximized };
+        }
+    }
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: (theme::DEFAULT_CLIENT_W as f32 * scale) as i32,
+        bottom: (theme::DEFAULT_CLIENT_H as f32 * scale) as i32,
+    };
+    // SAFETY: valid RECT and constant style.
+    unsafe {
+        let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
+    }
+    Placement { pos: None, size: (r.right - r.left, r.bottom - r.top), maximized: false }
+}
+
+/// Creates the (hidden) main window and its disabled video container child.
+pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<(HWND, HWND)> {
+    let title = wide(crate::strings::APP_NAME);
+    // SAFETY: classes are registered; all pointers outlive the calls.
+    unsafe {
+        let (x, y) = p.pos.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), MAIN_CLASS, PCWSTR(title.as_ptr()), MAIN_STYLE, x, y, p.size.0, p.size.1, None, None, Some(hinst), None)?;
+        style_frame(hwnd);
+        let (w, h) = client_size(hwnd);
+        // Hit-testing skips disabled windows, so mouse input reaches the main window instead of
+        // mpv's own child window (which lives on mpv's VO thread).
+        let container = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            VIDEO_CLASS,
+            w!(""),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_DISABLED,
+            0,
+            0,
+            w,
+            h,
+            Some(hwnd),
+            None,
+            Some(hinst),
+            None,
+        )?;
+        Ok((hwnd, container))
+    }
+}
+
+/// Dark title bar from creation; Mica backdrop where the system has it (ignored elsewhere).
+pub fn style_frame(hwnd: HWND) {
+    let set = |attr: i32, value: i32| {
+        // SAFETY: the value pointer is valid for the stated size.
+        unsafe {
+            let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(attr), (&raw const value).cast::<c_void>(), std::mem::size_of::<i32>() as u32);
+        }
+    };
+    set(19, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE before Windows 10 2004
+    set(20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica), Windows 11 22621+
+}
+
+pub fn client_size(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    // SAFETY: valid out pointer.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut r);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+
+pub fn dpi_of(hwnd: HWND) -> u32 {
+    // SAFETY: plain queries.
+    let d = unsafe { GetDpiForWindow(hwnd) };
+    if d == 0 { unsafe { GetDpiForSystem() } } else { d }
+}
+
+/// Smallest outer window size for the minimum client size at `dpi`.
+pub fn min_outer_size(dpi: u32) -> (i32, i32) {
+    let s = dpi as f32 / 96.0;
+    let mut r = RECT { left: 0, top: 0, right: (theme::MIN_CLIENT_W as f32 * s) as i32, bottom: (theme::MIN_CLIENT_H as f32 * s) as i32 };
+    // SAFETY: valid RECT and constant style.
+    unsafe {
+        let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+
+/// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
+/// its aspect ratio. `available` is the largest client size the screen allows.
+pub fn fit_client_size(video: (u32, u32), available: (i32, i32), fraction: f32, min: (i32, i32)) -> (i32, i32) {
+    let (vw, vh) = (video.0.max(1) as f32, video.1.max(1) as f32);
+    let k = ((available.0 as f32 * fraction) / vw).min((available.1 as f32 * fraction) / vh);
+    let mut w = (vw * k).round() as i32;
+    let mut h = (vh * k).round() as i32;
+    // Very small windows: raise to the minimum on the limiting side while keeping the aspect.
+    if w < min.0 || h < min.1 {
+        let up = (min.0 as f32 / vw).max(min.1 as f32 / vh);
+        w = (vw * up).round() as i32;
+        h = (vh * up).round() as i32;
+    }
+    (w.min(available.0.max(1)), h.min(available.1.max(1)))
+}
+
+/// Resizes and centres the window so the video fills about 70 % of the work area.
+pub fn fit_to_video(hwnd: HWND, video: (u32, u32)) {
+    let dpi = dpi_of(hwnd);
+    // SAFETY: plain Win32 queries with valid pointers.
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return;
+        }
+        let work = mi.rcWork;
+        let mut frame = RECT::default();
+        let _ = AdjustWindowRectExForDpi(&mut frame, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
+        let (fw, fh) = (frame.right - frame.left, frame.bottom - frame.top);
+        let avail = ((work.right - work.left) - fw, (work.bottom - work.top) - fh);
+        let min = (
+            (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,
+            (theme::MIN_CLIENT_H as f32 * dpi as f32 / 96.0) as i32,
+        );
+        let (cw, ch) = fit_client_size(video, avail, theme::FIT_FRACTION, min);
+        let (ow, oh) = (cw + fw, ch + fh);
+        let x = work.left + ((work.right - work.left) - ow) / 2;
+        let y = work.top + ((work.bottom - work.top) - oh) / 2;
+        let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+/// Position and size to remember: the normal (restored) rectangle, in screen pixels.
+pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometry> {
+    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: valid out pointers; the placement of a fullscreen window was saved when entering.
+    unsafe {
+        if state.fullscreen {
+            wp = state.saved_place;
+        } else if GetWindowPlacement(hwnd, &mut wp).is_err() {
+            return None;
+        }
+        let normal = wp.rcNormalPosition;
+        // rcNormalPosition is relative to the work area for windows with a taskbar button.
+        let mon = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+        let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
+        let (w, h) = (normal.right - normal.left, normal.bottom - normal.top);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        Some(WindowGeometry { x: normal.left + dx, y: normal.top + dy, width: w as u32, height: h as u32, maximized })
+    }
+}
+
+/// Switches between fullscreen (borderless, covering the monitor) and the previous placement.
+pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
+    // SAFETY: standard window style/placement manipulation on our own window.
+    unsafe {
+        if !state.fullscreen {
+            state.saved_place.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+            let _ = GetWindowPlacement(hwnd, &mut state.saved_place);
+            state.saved_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(mon, &mut mi);
+            let r = mi.rcMonitor;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+            state.fullscreen = true;
+        } else {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, state.saved_style);
+            let _ = SetWindowPlacement(hwnd, &state.saved_place);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            );
+            state.fullscreen = false;
+        }
+        state.user_shaped = true;
+    }
+}
+
+/// System metric at the DPI of `hwnd` (drag threshold and similar).
+pub fn metric(hwnd: HWND, index: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX) -> i32 {
+    // SAFETY: plain query.
+    unsafe { GetSystemMetricsForDpi(index, dpi_of(hwnd)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fits_video_into_seventy_percent_of_the_screen() {
+        // 4K work area, 1080p video: width-limited by height 2080*0.7/1080.
+        let (w, h) = fit_client_size((1920, 1080), (3840, 2000), 0.7, (720, 405));
+        assert_eq!((w, h), (2489, 1400));
+        assert!((w as f32 / h as f32 - 16.0 / 9.0).abs() < 0.01);
+        // Portrait video is limited by height.
+        let (w, h) = fit_client_size((1080, 1920), (3840, 2000), 0.7, (720, 405));
+        assert!(h <= 1400 && w < h);
+    }
+
+    #[test]
+    fn small_screens_and_tiny_videos_respect_the_minimum() {
+        let (w, h) = fit_client_size((160, 90), (3840, 2000), 0.7, (720, 405));
+        assert!(w >= 720 && h >= 405);
+        let (w, h) = fit_client_size((1920, 1080), (800, 500), 0.7, (720, 405));
+        assert!(w <= 800 && h <= 500);
+    }
+}

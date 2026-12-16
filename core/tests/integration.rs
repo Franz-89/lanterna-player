@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::mpv::MpvLib;
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules,
-    ResumeStore, SubtitleMode, ThumbnailGenerator, TrackKind,
+    ResumeStore, SeekPrecision, SubtitleMode, ThumbnailGenerator, TrackKind,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -66,6 +66,7 @@ struct Recorder {
     eof: Mutex<Vec<EndReason>>,
     errors: Mutex<Vec<String>>,
     states: AtomicUsize,
+    restarts: AtomicUsize,
 }
 
 impl PlayerListener for Recorder {
@@ -80,6 +81,9 @@ impl PlayerListener for Recorder {
     }
     fn on_error(&self, message: String) {
         self.errors.lock().unwrap().push(message);
+    }
+    fn on_playback_restarted(&self) {
+        self.restarts.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -475,5 +479,75 @@ fn thumbnails_are_produced_cached_and_cancelled() {
         }
         gen_.shutdown();
         assert!(matches!(gen_.thumbnail_at(&video, 40.0), Err(CoreError::Shutdown)));
+    });
+}
+
+#[test]
+fn seek_precision_frame_step_and_restart_notification() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        wait_for(10, "first restart", || f.rec.restarts.load(Ordering::SeqCst) > 0);
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+
+        p.seek_absolute_with(10.0, SeekPrecision::Keyframes).unwrap();
+        wait_for(10, "keyframe seek", || (p.state().position - 10.0).abs() < 3.0);
+        p.seek_absolute_with(12.0, SeekPrecision::Exact).unwrap();
+        wait_for(10, "exact seek", || (p.state().position - 12.0).abs() < 0.1);
+
+        // Headless (vo=null) mpv does not reliably report the new time-pos after a frame step, so only
+        // the commands and the paused state are checked here; the real position change is verified
+        // by the Windows app tests with a real video output.
+        p.frame_step().unwrap();
+        p.frame_back_step().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(p.state().paused);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn folder_position_and_resume_position_are_reported() {
+    run(90, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let config = |dll: &Path| {
+            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+            cfg.settings.audio_languages = vec!["en".into()];
+            cfg.resume_rules = ResumeRules { min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+            cfg
+        };
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        assert_eq!(p.folder_position(), None);
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        let (idx, count) = p.folder_position().expect("playlist after open");
+        assert!(count >= 1 && idx < count);
+        assert_eq!(rec.loaded.lock().unwrap().last().unwrap().resume_position, None);
+        p.seek_absolute(20.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 20.0).abs() < 1.5);
+        p.shutdown();
+        drop(p);
+
+        // A second player sharing the data dir resumes and says so.
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        let r = rec.loaded.lock().unwrap().last().unwrap().resume_position.expect("resume position");
+        assert!((r - 20.0).abs() < 2.5, "{r}");
+        p.shutdown();
+    });
+}
+
+#[test]
+fn buffered_position_is_reported_while_playing() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(15, "buffered > 0", || f.player.state().buffered > 0.5);
+        f.player.shutdown();
     });
 }

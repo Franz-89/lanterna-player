@@ -16,10 +16,10 @@ mod util;
 
 pub use error::{CoreError, Result};
 pub use player::{
-    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener,
+    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
 };
 pub use playlist::FolderPlaylist;
 pub use resume::{ResumeRules, ResumeStore};
-pub use settings::{Dirs, Settings, SubtitleMode, default_dirs, os_language};
+pub use settings::{Dirs, Settings, SubtitleMode, WindowGeometry, default_dirs, os_language};
 pub use thumbnails::ThumbnailGenerator;
 pub use tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks};

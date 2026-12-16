@@ -1,0 +1,226 @@
+//! Window procedure of the main window: translates Win32 messages into [`App`] calls.
+//!
+//! Handlers never hold `&mut App` across a call that can send messages to this window; messages
+//! that arrive while the state is borrowed are either deferred (size changes) or answered by the
+//! default procedure.
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
+use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, DestroyWindow, GetClientRect, HTCAPTION, HTCLIENT, IDC_ARROW, LoadCursorW, MINMAXINFO, PostQuitMessage,
+    SIZE_MINIMIZED, SendMessageW, SetCursor, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+    WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_SETCURSOR,
+    WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
+};
+
+use crate::app::{
+    self, DEFER_SIZE, TIMER_ANIM, TIMER_CLICK, TIMER_IDLE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, Unavailable,
+    WM_FILE_PICKED, WM_THUMB, with_app,
+};
+use crate::engine::WM_CORE;
+use crate::util::{point_of, wheel_delta};
+use crate::window;
+
+/// `WM_MOUSELEAVE` (not exported by the enabled feature set).
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// True while the pointer is hidden after idling; `WM_SETCURSOR` consults it without touching `App`.
+static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+pub fn cursor_hidden() -> bool {
+    CURSOR_HIDDEN.load(Ordering::Relaxed)
+}
+
+/// Hides or shows the pointer over the client area. `WM_SETCURSOR` is sent to ourselves (rather
+/// than moving the pointer, which would fake input) so the change takes effect at once.
+pub fn set_cursor_hidden(hwnd: HWND, hidden: bool) {
+    CURSOR_HIDDEN.store(hidden, Ordering::Relaxed);
+    // SAFETY: plain calls on our own window.
+    unsafe {
+        let lparam = LPARAM((HTCLIENT as isize) | ((WM_MOUSEMOVE as isize) << 16));
+        if hidden {
+            SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(lparam));
+        } else {
+            SetCursor(LoadCursorW(None, IDC_ARROW).ok());
+        }
+    }
+}
+
+fn make_lparam(x: i32, y: i32) -> LPARAM {
+    LPARAM(((y as isize & 0xFFFF) << 16) | (x as isize & 0xFFFF))
+}
+
+/// Starts the title-bar style window drag requested by a handler, after its borrow has ended.
+fn run_pending_drag(hwnd: HWND) {
+    if let Ok(Some((x, y))) = with_app(|a| a.pending_window_drag.take()) {
+        // SAFETY: enters the system move loop for our own window.
+        unsafe {
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(make_lparam(x, y)));
+        }
+    }
+}
+
+/// Runs `f`; messages sent while the state is busy are not an error.
+fn call(f: impl FnOnce(&mut app::App)) {
+    let _ = with_app(f);
+}
+
+pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: every unsafe call below operates on this window with arguments taken from the message.
+    unsafe {
+        match msg {
+            WM_ERASEBKGND => {
+                let mut r = RECT::default();
+                let _ = GetClientRect(hwnd, &mut r);
+                FillRect(HDC(wp.0 as *mut c_void), &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+                LRESULT(1)
+            }
+            WM_GETMINMAXINFO => {
+                let info = &mut *(lp.0 as *mut MINMAXINFO);
+                let (w, h) = window::min_outer_size(window::dpi_of(hwnd));
+                info.ptMinTrackSize.x = w;
+                info.ptMinTrackSize.y = h;
+                LRESULT(0)
+            }
+            WM_SIZE => {
+                if wp.0 as u32 != SIZE_MINIMIZED
+                    && let Err(Unavailable::Busy) = with_app(app::App::on_size)
+                {
+                    app::defer(DEFER_SIZE);
+                }
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let dpi = (wp.0 & 0xFFFF) as u32;
+                let r = *(lp.0 as *const RECT);
+                if with_app(|a| a.on_dpi_changed(dpi, r)).is_err() {
+                    let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                LRESULT(0)
+            }
+            WM_ENTERSIZEMOVE => {
+                call(app::App::on_enter_size_move);
+                LRESULT(0)
+            }
+            WM_CORE => {
+                call(app::App::on_core_events);
+                LRESULT(0)
+            }
+            WM_FILE_PICKED => {
+                call(app::App::on_file_picked);
+                LRESULT(0)
+            }
+            WM_THUMB => {
+                call(app::App::on_thumb_ready);
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                match wp.0 {
+                    TIMER_ANIM => call(app::App::on_anim_timer),
+                    TIMER_IDLE => call(app::App::on_idle_timer),
+                    TIMER_CLICK => call(app::App::on_click_timer),
+                    TIMER_OSD => call(app::App::on_osd_timer),
+                    TIMER_THUMB => call(app::App::on_thumb_timer),
+                    TIMER_MEASURE | TIMER_MEASURE_LIMIT => call(app::App::on_measure_timer),
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                if cursor_hidden() && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+                    SetCursor(None);
+                    return LRESULT(1);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = point_of(lp);
+                call(|a| a.on_mouse_move(x, y));
+                run_pending_drag(hwnd);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                call(app::App::on_mouse_leave);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let (x, y) = point_of(lp);
+                call(|a| a.on_button_down(x, y, msg == WM_LBUTTONDBLCLK));
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = point_of(lp);
+                call(|a| a.on_button_up(x, y));
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                if lp.0 != hwnd.0 as isize {
+                    call(app::App::on_capture_lost);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let d = wheel_delta(wp);
+                call(|a| a.on_wheel(d));
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let vk = wp.0 as u16;
+                if vk != VK_SNAPSHOT.0 {
+                    let repeat = (lp.0 >> 30) & 1 == 1;
+                    call(|a| a.on_key_down(vk, repeat));
+                }
+                LRESULT(0)
+            }
+            WM_KEYUP => {
+                // Print Screen is only reported on key release.
+                if wp.0 as u16 == VK_SNAPSHOT.0 {
+                    call(|a| a.on_key_down(VK_SNAPSHOT.0, false));
+                }
+                LRESULT(0)
+            }
+            WM_SYSKEYDOWN => {
+                if wp.0 as u16 == VK_RETURN.0 && (lp.0 >> 30) & 1 == 0 {
+                    call(|a| a.on_key_down(VK_RETURN.0, false));
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_CHAR => {
+                if let Some(c) = char::from_u32(wp.0 as u32) {
+                    call(|a| a.on_char(c));
+                }
+                LRESULT(0)
+            }
+            WM_DROPFILES => {
+                let drop = HDROP(wp.0 as *mut c_void);
+                let len = DragQueryFileW(drop, 0, None) as usize;
+                let mut buf = vec![0u16; len + 1];
+                let n = DragQueryFileW(drop, 0, Some(&mut buf)) as usize;
+                DragFinish(drop);
+                if n > 0 {
+                    let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n.min(len)]));
+                    call(|a| a.open_path(path));
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                if with_app(app::App::close_requested).is_err() {
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}

@@ -23,6 +23,18 @@ pub enum SubtitleMode {
     Off,
 }
 
+/// Last position and size of the main window, in physical pixels of the virtual screen.
+/// Stored by the shell on exit and restored on the next launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
 /// Application settings. Missing keys take their defaults, unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,6 +47,10 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Restored window placement; `None` until the shell has saved one. Keep this the last
+    /// field: TOML tables must follow plain values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowGeometry>,
 }
 
 impl Default for Settings {
@@ -49,6 +65,7 @@ impl Default for Settings {
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
+            window: None,
         }
     }
 }
@@ -165,6 +182,24 @@ mod tests {
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
         let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn window_geometry_roundtrips_and_old_files_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = WindowGeometry { x: -20, y: 40, width: 1280, height: 720, maximized: true };
+        let s = Settings { window: Some(g), volume: 70, ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("[window]"));
+        assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        // A file written before the field existed has no window.
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().window, None);
+        // Default settings do not write an empty table.
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("window"));
     }
 
     #[test]
