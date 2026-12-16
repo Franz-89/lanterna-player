@@ -1,0 +1,105 @@
+# Lanterna — piano di lavoro
+
+- Obiettivo: lettore video desktop veloce e curato, sopra libmpv, con le funzioni che servono alla maggior parte delle persone.
+- Architettura (opzione B): nucleo comune in Rust + interfaccia nativa per ogni sistema (Windows, poi macOS in Swift + AppKit). Linux rimandato (eventuale GTK4).
+- Priorità: qualità del programma (avvio, primo fotogramma, fluidità, HDR) prima della comodità di sviluppo.
+- Ambiente Windows verificato il 2026-12-16: Rust 1.100 (MSVC), Visual Studio Build Tools 2026, Windows SDK 10.0.26100. Mancano: .NET SDK, libmpv, uno strumento per estrarre archivi `.7z`.
+
+## Fase 0 — Preparazione
+
+- [x] Scegliere il nome: Lanterna
+- [x] Creare cartella, repository git, README e `.gitignore`
+- [x] Scaricare la build di sviluppo di libmpv per Windows x86_64 in `vendor/` (shinchiro 2026-12-10; solo import lib MinGW, quindi la DLL si carica a runtime)
+- [x] Installare il .NET SDK (serve solo al prototipo WinUI 3) e 7-Zip
+- [x] Preparare i file di prova in `samples/` (generati con ffmpeg): H.264 1080p, HEVC 10 bit HDR10 4K, MKV con sottotitoli ASS e due tracce audio, file troncato
+
+## Fase 1 — Prototipi Windows
+
+- Scopo: scegliere la tecnologia dell'interfaccia Windows misurando, non a intuito.
+- In entrambi i prototipi mpv disegna in una finestra nativa sua (Direct3D 11, `vo=gpu-next`) e i controlli stanno in un livello trasparente sopra.
+
+### 1.1 Prototipo Win32 + DirectComposition (Rust)
+
+- [x] Finestra Win32 con mpv in finestra figlia (contenitore `WS_DISABLED`, così mouse e tastiera arrivano alla finestra principale)
+- [x] Barra dei controlli sovrapposta con DirectComposition (`CreateTargetForHwnd` topmost + Direct2D) e dissolvenza
+- [x] Apertura del file passato da riga di comando (doppio clic)
+- [x] Schermo intero senza tremolii visibili
+- [ ] Ridimensionamento dal vivo senza tremolii (non provato)
+- [ ] Clic sulla barra e scorciatoie da tastiera (scritti, non provati)
+
+### 1.2 Prototipo WinUI 3 (C#)
+
+- [x] Finestra WinUI 3 con mpv in finestra figlia (in fondo allo z-order, XAML sopra con backdrop trasparente personalizzato)
+- [x] Stessa barra dei controlli sovrapposta, tastiera e doppio clic funzionanti
+- [x] Apertura da riga di comando e schermo intero (z-order da riaffermare a ogni `WM_SIZE`)
+- [ ] Ridimensionamento dal vivo senza tremolii (non catturato)
+
+### 1.3 Misure e scelta
+
+- [x] Misurare il tempo dal lancio al primo fotogramma per entrambi i prototipi (2026-12-16, esecuzioni alternate e in sequenza)
+- [x] Verificare file danneggiato e uso di memoria
+- [ ] Verificare l'uscita HDR su uno schermo HDR
+- [x] Scegliere la tecnologia Windows e annotare qui la decisione con i numeri
+
+- Misure (ms dalla creazione del processo, mediana di 7 esecuzioni dopo la prima):
+
+| Prototipo | File | Finestra | File caricato | Primo fotogramma |
+|---|---|---|---|---|
+| Win32 + DComp (Rust) | H.264 1080p | 50 | 161 | 433 |
+| WinUI 3 AOT (C#) | H.264 1080p | 100 | 193 | 522 |
+| Win32 + DComp (Rust) | HEVC 10 bit HDR 4K | 66 | 156 | 590 |
+| WinUI 3 AOT (C#) | HEVC 10 bit HDR 4K | 102 | 168 | 606 |
+
+- Dimensioni: Win32 exe 236 KB; WinUI 3 cartella di pubblicazione 265 MB (exe 4,9 MB, runtime WinAppSDK incluso). libmpv da sola pesa 123 MB in entrambi.
+- Tra file caricato e primo fotogramma passano 250–450 ms spesi da mpv (inizializzazione di gpu-next e compilazione degli shader): è lì il margine maggiore, per entrambe le tecnologie.
+- Decisione: interfaccia Windows in **Rust con Win32 + DirectComposition**. È più veloce (finestra in metà tempo, primo fotogramma ~90 ms prima sul 1080p), molto più leggera e usa lo stesso linguaggio del nucleo. WinUI 3 funziona ma richiede trucchi fragili (backdrop trasparente, z-order, cursore). Il prezzo: i controlli vanno disegnati a mano, compresi DPI e accessibilità (UI Automation).
+- Prototipi in `prototypes/` (da non riusare come codice di produzione).
+
+### 1.4 Ottimizzazioni da provare subito
+
+- [ ] Cache degli shader di mpv (`gpu-shader-cache-dir`) e misura del primo fotogramma con la cache calda
+- [ ] Confronto `vo=gpu` / `vo=gpu-next` sul tempo di avvio e sulla qualità
+- [ ] Criterio di scelta dei sottotitoli (con le opzioni del prototipo le tracce senza flag "default" restano spente)
+
+## Fase 2 — Nucleo Rust (`core/`)
+
+- [ ] Crate libreria con il controllo di libmpv (apertura, riproduzione, eventi, proprietà)
+- [ ] Tracce audio e sottotitoli, velocità, capitoli, screenshot
+- [ ] Ripresa dal punto in cui si era rimasti
+- [ ] Playlist automatica dei file della cartella
+- [ ] Caricamento automatico dei sottotitoli esterni
+- [ ] Impostazioni (file TOML nella cartella utente)
+- [ ] Miniature di anteprima per la barra di avanzamento
+- [ ] Binding UniFFI per Swift (Windows usa il nucleo direttamente in Rust)
+- [ ] Test automatici del nucleo
+
+## Fase 3 — Interfaccia Windows completa (`windows/`)
+
+- [ ] Finestra principale e controlli definitivi (Win32 + DirectComposition + Direct2D)
+- [ ] Scala DPI per monitor e più monitor con DPI diversi
+- [ ] Accessibilità dei controlli disegnati a mano (UI Automation)
+- [ ] Scorciatoie da tastiera e rotella del mouse
+- [ ] Menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto)
+- [ ] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
+- [ ] Tasti multimediali e pannello "in riproduzione" di Windows
+- [ ] Anteprima e pulsanti nella barra delle applicazioni
+- [ ] Picture-in-Picture (finestra sempre in primo piano)
+- [ ] Finestra delle impostazioni essenziali
+- [ ] Associazione dei formati video
+- [ ] Installer e firma del codice
+
+## Fase 4 — Interfaccia macOS (`macos/`)
+
+- Richiede il Mac per compilare e provare.
+
+- [ ] Progetto Swift + AppKit che usa il nucleo tramite UniFFI
+- [ ] Video di mpv in un livello grafico nativo
+- [ ] Controlli sovrapposti, barra dei menu, schermo intero nativo
+- [ ] Now Playing, Picture-in-Picture, gesti del trackpad
+- [ ] Associazione dei formati, firma e notarizzazione
+
+## Fase 5 — Rilascio
+
+- [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- [ ] Prima versione pubblica Windows
+- [ ] Prima versione pubblica macOS

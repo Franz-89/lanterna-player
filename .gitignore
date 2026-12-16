@@ -1,0 +1,12 @@
+/vendor/
+/samples/
+target/
+bin/
+obj/
+*.user
+.vs/
+.DS_Store
+publish-aot/
+screenshots/
+timings.log
+debug.log
