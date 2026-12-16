@@ -183,7 +183,7 @@ fn log_line(s: &str) {
 
 /// Runs on its own thread: loads the (large) DLL and creates the mpv context while the UI thread
 /// builds the window, then waits for the container HWND, configures, initializes and loads the file.
-fn mpv_thread(rx: Receiver<(isize, isize)>, file: Option<String>) {
+fn mpv_thread(rx: Receiver<(isize, isize)>, file: Option<String>, extra: Vec<(String, String)>) {
     unsafe {
         match load_api() {
             Ok(a) => {
@@ -218,6 +218,17 @@ fn mpv_thread(rx: Receiver<(isize, isize)>, file: Option<String>) {
         opt("input-vo-keyboard", "no");
         opt("keep-open", "yes");
         opt("idle", "yes");
+        // Persistent shader cache: mpv does not create the directory itself, and without it every start
+        // recompiles the gpu-next shaders (about 200 ms between FILE_LOADED and the first frame).
+        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+            let dir = std::path::Path::new(&base).join("Lanterna").join("shader-cache");
+            if std::fs::create_dir_all(&dir).is_ok() {
+                opt("gpu-shader-cache-dir", &dir.to_string_lossy());
+            }
+        }
+        for (k, v) in &extra {
+            opt(k, v); // --mpv-opt overrides, applied after the defaults
+        }
         (a.set_wakeup_callback)(ctx, Some(wakeup_cb), main_hwnd as *mut c_void);
         let r = (a.initialize)(ctx);
         if r < 0 {
@@ -494,6 +505,7 @@ struct App {
     saved_place: WINDOWPLACEMENT,
     last_move: Instant,
     last_pos: (i32, i32),
+    last_screen_pos: (i32, i32),
     cursor_hidden: bool,
     drag: Drag,
     overlay: Option<Overlay>,
@@ -574,6 +586,48 @@ impl App {
             self.cursor_hidden = false;
             unsafe {
                 SetCursor(LoadCursorW(None, IDC_ARROW).ok());
+            }
+        }
+    }
+    /// Any user activity (mouse move, key): restart the idle countdown, bring back cursor and bar.
+    fn activity(&mut self) {
+        self.last_move = Instant::now();
+        self.show_cursor();
+        if !self.bar_target_visible() {
+            self.fade_to(1.0, 0.15);
+        }
+    }
+    /// Idle: mark the cursor hidden; WM_SETCURSOR returns the NULL cursor for HTCLIENT while the flag is set.
+    /// WM_SETCURSOR is sent to ourselves (not SetCursorPos, which fakes input) so the new cursor takes effect at once.
+    fn hide_cursor(&mut self) {
+        self.cursor_hidden = true;
+        unsafe {
+            let mut pt = POINT::default();
+            let mut r = RECT::default();
+            if GetCursorPos(&mut pt).is_ok() && GetClientRect(self.hwnd, &mut r).is_ok() {
+                let _ = ScreenToClient(self.hwnd, &mut pt);
+                if PtInRect(&r, pt).as_bool() {
+                    SendMessageW(self.hwnd, WM_SETCURSOR, Some(WPARAM(self.hwnd.0 as usize)), Some(LPARAM((HTCLIENT as isize) | ((WM_MOUSEMOVE as isize) << 16))));
+                }
+            }
+        }
+    }
+    /// Safety net for the idle logic: if the pointer moved over our window but WM_MOUSEMOVE never reached us
+    /// (e.g. another window of the process tree got the hit-test), treat the screen-position change as activity.
+    fn poll_cursor(&mut self) {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_err() {
+                return;
+            }
+            let moved = (pt.x, pt.y) != self.last_screen_pos;
+            self.last_screen_pos = (pt.x, pt.y);
+            if !moved {
+                return;
+            }
+            let under = WindowFromPoint(pt);
+            if !under.0.is_null() && GetAncestor(under, GA_ROOT) == self.hwnd {
+                self.activity();
             }
         }
     }
@@ -765,17 +819,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER => {
             match wp.0 {
                 1 => {
+                    a.poll_cursor();
                     a.apply_opacity();
                     if a.bar_target_visible() && a.drag == Drag::None && a.last_move.elapsed().as_millis() >= 2000 {
                         a.fade_to(0.0, 0.3);
-                        {
-                            a.cursor_hidden = true;
-                            // nudge Windows into sending WM_SETCURSOR, which then installs the NULL cursor
-                            let mut pt = POINT::default();
-                            if GetCursorPos(&mut pt).is_ok() {
-                                let _ = SetCursorPos(pt.x, pt.y);
-                            }
-                        }
+                        a.hide_cursor();
                     }
                     if a.dirty {
                         a.redraw();
@@ -807,11 +855,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
             a.last_pos = (x, y);
-            a.last_move = Instant::now();
-            a.show_cursor();
-            if !a.bar_target_visible() {
-                a.fade_to(1.0, 0.15);
-            }
+            a.activity();
             match a.drag {
                 Drag::Seek => a.seek_to_x(x as f32, false),
                 Drag::Volume => a.set_volume_x(x as f32),
@@ -875,11 +919,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 _ => {}
             }
-            a.last_move = Instant::now();
-            a.show_cursor();
-            if !a.bar_target_visible() {
-                a.fade_to(1.0, 0.15);
-            }
+            a.activity();
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -912,11 +952,22 @@ fn main() {
         init_t0();
         let args: Vec<String> = std::env::args().skip(1).collect();
         let measure = args.iter().any(|a| a == "--measure");
-        let file = args.iter().find(|a| !a.starts_with("--")).cloned();
+        let mut file = None;
+        let mut extra: Vec<(String, String)> = Vec::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if a == "--mpv-opt" {
+                if let Some((k, v)) = it.next().and_then(|kv| kv.split_once('=')) {
+                    extra.push((k.to_string(), v.to_string()));
+                }
+            } else if !a.starts_with("--") && file.is_none() {
+                file = Some(a.clone());
+            }
+        }
 
         // Start loading libmpv and creating the mpv context immediately, in parallel with window creation.
         let (tx, rx) = channel::<(isize, isize)>();
-        std::thread::spawn(move || mpv_thread(rx, file));
+        std::thread::spawn(move || mpv_thread(rx, file, extra));
 
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
@@ -969,6 +1020,7 @@ fn main() {
             saved_place: WINDOWPLACEMENT::default(),
             last_move: Instant::now(),
             last_pos: (-1, -1),
+            last_screen_pos: (i32::MIN, i32::MIN),
             cursor_hidden: false,
             drag: Drag::None,
             overlay: None,

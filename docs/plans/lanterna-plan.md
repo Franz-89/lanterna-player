@@ -24,8 +24,9 @@
 - [x] Barra dei controlli sovrapposta con DirectComposition (`CreateTargetForHwnd` topmost + Direct2D) e dissolvenza
 - [x] Apertura del file passato da riga di comando (doppio clic)
 - [x] Schermo intero senza tremolii visibili
-- [ ] Ridimensionamento dal vivo senza tremolii (non provato)
-- [ ] Clic sulla barra e scorciatoie da tastiera (scritti, non provati)
+- [x] Ridimensionamento della finestra (provato con trascinamento reale; i fotogrammi intermedi non sono stati catturati)
+- [x] Clic sulla barra (avanzamento, play) e scorciatoie da tastiera, provati con input reale
+- [x] Corretto: la barra a volte non ricompariva dopo essersi nascosta (rimosso il trucco `SetCursorPos`, cursore nascosto via `WM_SETCURSOR`, controllo di sicurezza sulla posizione del mouse); test di regressione in `prototypes/win32-rs/tools/verify.ps1`
 
 ### 1.2 Prototipo WinUI 3 (C#)
 
@@ -57,9 +58,10 @@
 
 ### 1.4 Ottimizzazioni da provare subito
 
-- [ ] Cache degli shader di mpv (`gpu-shader-cache-dir`) e misura del primo fotogramma con la cache calda
-- [ ] Confronto `vo=gpu` / `vo=gpu-next` sul tempo di avvio e sulla qualità
-- [ ] Criterio di scelta dei sottotitoli (con le opzioni del prototipo le tracce senza flag "default" restano spente)
+- [x] Cache degli shader di mpv: primo fotogramma da ~385 a ~208 ms (1080p) e da ~533 a ~190 ms (4K HDR) con la cache calda. mpv non crea la cartella da solo: la crea il programma. Attiva di default nel prototipo e nel nucleo
+- [x] Confronto `vo=gpu` / `vo=gpu-next`: nessuna differenza con la cache attiva, resta `gpu-next`. `hwdec=d3d11va`, `d3d11-flip=no` e `video-sync` non cambiano oltre il rumore di misura; `hwdec=no` è nettamente peggiore sul 4K
+- [x] Criterio di scelta dei sottotitoli: spostato nel nucleo (modulo `tracks`, lingue preferite)
+- Primo avvio a cache vuota resta ~420–490 ms: è il costo di compilazione degli shader, una sola volta per scheda video/driver.
 
 ## Fase 2 — Nucleo Rust (`core/`)
 
