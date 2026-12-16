@@ -1,0 +1,590 @@
+//! Swift bridge for `lanterna-core`, generated with UniFFI (proc-macro style, no UDL).
+//!
+//! The types below are *mirror types*: plain copies of the core's data with `From` conversions
+//! in both directions, so the core stays free of UniFFI. Paths cross the boundary as `String`.
+//!
+//! Swift-facing API (names are the Swift names):
+//!
+//! - Records and enums: `PlaybackState`, `MediaInfo`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowGeometry`, `Dirs`, `MpvOption`.
+//! - Error: `LanternaError` (thrown by every fallible call).
+//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
+//!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
+//!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
+//! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`.
+//! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
+//! - Free functions: `loadSettings(dir:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lanterna_core as lc;
+
+uniffi::setup_scaffolding!();
+
+// ---------------------------------------------------------------- errors
+
+/// Every failure the core can report.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum LanternaError {
+    #[error("cannot load libmpv: {message}")]
+    LibraryLoad { message: String },
+    #[error("mpv error {code}: {message}")]
+    Mpv { code: i32, message: String },
+    #[error("i/o error: {message}")]
+    Io { message: String },
+    #[error("settings error: {message}")]
+    Settings { message: String },
+    #[error("invalid argument: {message}")]
+    InvalidArgument { message: String },
+    #[error("unsupported: {message}")]
+    Unsupported { message: String },
+    #[error("request cancelled")]
+    Cancelled,
+    #[error("already shut down")]
+    Shutdown,
+}
+
+impl From<lc::CoreError> for LanternaError {
+    fn from(e: lc::CoreError) -> Self {
+        use lc::CoreError as C;
+        match e {
+            C::LibraryLoad(message) => LanternaError::LibraryLoad { message },
+            C::Mpv { code, message } => LanternaError::Mpv { code, message },
+            C::Io(message) => LanternaError::Io { message },
+            C::Settings(message) => LanternaError::Settings { message },
+            C::InvalidArgument(message) => LanternaError::InvalidArgument { message },
+            C::Unsupported(message) => LanternaError::Unsupported { message },
+            C::Cancelled => LanternaError::Cancelled,
+            C::Shutdown => LanternaError::Shutdown,
+        }
+    }
+}
+
+type Res<T> = Result<T, LanternaError>;
+
+// ---------------------------------------------------------------- data mirrors
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+impl From<lc::TrackKind> for TrackKind {
+    fn from(k: lc::TrackKind) -> Self {
+        match k {
+            lc::TrackKind::Video => TrackKind::Video,
+            lc::TrackKind::Audio => TrackKind::Audio,
+            lc::TrackKind::Subtitle => TrackKind::Subtitle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Track {
+    pub id: i64,
+    pub kind: TrackKind,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub codec: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    pub external: bool,
+}
+
+impl From<lc::Track> for Track {
+    fn from(t: lc::Track) -> Self {
+        Track {
+            id: t.id,
+            kind: t.kind.into(),
+            title: t.title,
+            lang: t.lang,
+            codec: t.codec,
+            default: t.default,
+            forced: t.forced,
+            external: t.external,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+impl From<lc::Chapter> for Chapter {
+    fn from(c: lc::Chapter) -> Self {
+        Chapter { title: c.title, start: c.start }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MediaInfo {
+    pub path: String,
+    pub duration: f64,
+    pub title: Option<String>,
+    /// 0 when the file has no video.
+    pub video_width: u32,
+    pub video_height: u32,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    /// Stored position (seconds) playback is resuming from, if any.
+    pub resume_position: Option<f64>,
+}
+
+impl From<lc::MediaInfo> for MediaInfo {
+    fn from(m: lc::MediaInfo) -> Self {
+        MediaInfo {
+            path: m.path,
+            duration: m.duration,
+            title: m.title,
+            video_width: m.video_width,
+            video_height: m.video_height,
+            tracks: m.tracks.into_iter().map(Into::into).collect(),
+            chapters: m.chapters.into_iter().map(Into::into).collect(),
+            resume_position: m.resume_position,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PlaybackState {
+    pub path: Option<String>,
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    pub speed: f64,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub eof_reached: bool,
+    pub buffering: bool,
+    pub buffered: f64,
+}
+
+impl From<lc::PlaybackState> for PlaybackState {
+    fn from(s: lc::PlaybackState) -> Self {
+        PlaybackState {
+            path: s.path,
+            position: s.position,
+            duration: s.duration,
+            paused: s.paused,
+            volume: s.volume,
+            muted: s.muted,
+            speed: s.speed,
+            audio_track: s.audio_track,
+            subtitle_track: s.subtitle_track,
+            eof_reached: s.eof_reached,
+            buffering: s.buffering,
+            buffered: s.buffered,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum EndReason {
+    Eof,
+    Error,
+    Quit,
+}
+
+impl From<lc::EndReason> for EndReason {
+    fn from(r: lc::EndReason) -> Self {
+        match r {
+            lc::EndReason::Eof => EndReason::Eof,
+            lc::EndReason::Error => EndReason::Error,
+            lc::EndReason::Quit => EndReason::Quit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SeekPrecision {
+    Default,
+    Keyframes,
+    Exact,
+}
+
+impl From<SeekPrecision> for lc::SeekPrecision {
+    fn from(p: SeekPrecision) -> Self {
+        match p {
+            SeekPrecision::Default => lc::SeekPrecision::Default,
+            SeekPrecision::Keyframes => lc::SeekPrecision::Keyframes,
+            SeekPrecision::Exact => lc::SeekPrecision::Exact,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleMode {
+    Auto,
+    Always,
+    Off,
+}
+
+impl From<lc::SubtitleMode> for SubtitleMode {
+    fn from(m: lc::SubtitleMode) -> Self {
+        match m {
+            lc::SubtitleMode::Auto => SubtitleMode::Auto,
+            lc::SubtitleMode::Always => SubtitleMode::Always,
+            lc::SubtitleMode::Off => SubtitleMode::Off,
+        }
+    }
+}
+
+impl From<SubtitleMode> for lc::SubtitleMode {
+    fn from(m: SubtitleMode) -> Self {
+        match m {
+            SubtitleMode::Auto => lc::SubtitleMode::Auto,
+            SubtitleMode::Always => lc::SubtitleMode::Always,
+            SubtitleMode::Off => lc::SubtitleMode::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+impl From<lc::WindowGeometry> for WindowGeometry {
+    fn from(g: lc::WindowGeometry) -> Self {
+        WindowGeometry { x: g.x, y: g.y, width: g.width, height: g.height, maximized: g.maximized }
+    }
+}
+
+impl From<WindowGeometry> for lc::WindowGeometry {
+    fn from(g: WindowGeometry) -> Self {
+        lc::WindowGeometry { x: g.x, y: g.y, width: g.width, height: g.height, maximized: g.maximized }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Settings {
+    pub audio_languages: Vec<String>,
+    pub subtitle_languages: Vec<String>,
+    pub subtitle_mode: SubtitleMode,
+    pub volume: u32,
+    pub remember_position: bool,
+    pub hardware_decoding: bool,
+    pub seek_step_secs: u32,
+    pub volume_step: u32,
+    pub window: Option<WindowGeometry>,
+}
+
+impl From<lc::Settings> for Settings {
+    fn from(s: lc::Settings) -> Self {
+        Settings {
+            audio_languages: s.audio_languages,
+            subtitle_languages: s.subtitle_languages,
+            subtitle_mode: s.subtitle_mode.into(),
+            volume: s.volume,
+            remember_position: s.remember_position,
+            hardware_decoding: s.hardware_decoding,
+            seek_step_secs: s.seek_step_secs,
+            volume_step: s.volume_step,
+            window: s.window.map(Into::into),
+        }
+    }
+}
+
+impl From<Settings> for lc::Settings {
+    fn from(s: Settings) -> Self {
+        lc::Settings {
+            audio_languages: s.audio_languages,
+            subtitle_languages: s.subtitle_languages,
+            subtitle_mode: s.subtitle_mode.into(),
+            volume: s.volume,
+            remember_position: s.remember_position,
+            hardware_decoding: s.hardware_decoding,
+            seek_step_secs: s.seek_step_secs,
+            volume_step: s.volume_step,
+            window: s.window.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Dirs {
+    pub config_dir: String,
+    pub data_dir: String,
+}
+
+fn path_string(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+impl From<lc::Dirs> for Dirs {
+    fn from(d: lc::Dirs) -> Self {
+        Dirs { config_dir: path_string(&d.config_dir), data_dir: path_string(&d.data_dir) }
+    }
+}
+
+/// One extra mpv option (`key=value`), applied after the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MpvOption {
+    pub key: String,
+    pub value: String,
+}
+
+// ---------------------------------------------------------------- foreign traits
+
+/// Receives player events. Implemented in Swift. Methods run on the player's event thread: keep
+/// them short and hop to the main thread.
+#[uniffi::export(with_foreign)]
+pub trait PlayerListener: Send + Sync {
+    fn on_state_changed(&self, state: PlaybackState);
+    fn on_file_loaded(&self, info: MediaInfo);
+    fn on_end_of_file(&self, reason: EndReason);
+    fn on_error(&self, message: String);
+    /// Playback (re)started after loading or seeking; the first call after `on_file_loaded` means the first frame is on screen.
+    fn on_playback_restarted(&self);
+}
+
+/// What the app provides to the OpenGL render API. Implemented in Swift.
+#[uniffi::export(with_foreign)]
+pub trait RenderHost: Send + Sync {
+    /// Address of the OpenGL function `name` (for example via `dlsym`), or 0.
+    fn get_proc_address(&self, name: String) -> u64;
+    /// A new frame is ready: schedule a redraw. Returns quickly, from an arbitrary thread.
+    fn on_frame_ready(&self);
+}
+
+struct ListenerAdapter(Arc<dyn PlayerListener>);
+
+impl lc::PlayerListener for ListenerAdapter {
+    fn on_state_changed(&self, state: lc::PlaybackState) {
+        self.0.on_state_changed(state.into());
+    }
+    fn on_file_loaded(&self, info: lc::MediaInfo) {
+        self.0.on_file_loaded(info.into());
+    }
+    fn on_end_of_file(&self, reason: lc::EndReason) {
+        self.0.on_end_of_file(reason.into());
+    }
+    fn on_error(&self, message: String) {
+        self.0.on_error(message);
+    }
+    fn on_playback_restarted(&self) {
+        self.0.on_playback_restarted();
+    }
+}
+
+struct HostAdapter(Arc<dyn RenderHost>);
+
+impl lc::RenderHost for HostAdapter {
+    fn get_proc_address(&self, name: String) -> u64 {
+        self.0.get_proc_address(name)
+    }
+    fn on_frame_ready(&self) {
+        self.0.on_frame_ready();
+    }
+}
+
+// ---------------------------------------------------------------- Player
+
+/// The player. Create one per window; call `shutdown()` before dropping the last reference.
+#[derive(uniffi::Object)]
+pub struct Player {
+    inner: Arc<lc::Player>,
+}
+
+#[uniffi::export]
+impl Player {
+    /// `render_api` draws through libmpv's OpenGL render API (needed on macOS); the app then calls
+    /// `attach_gl_renderer` before `open`.
+    #[uniffi::constructor]
+    pub fn new(
+        libmpv_path: String,
+        data_dir: String,
+        render_api: bool,
+        mpv_options: Vec<MpvOption>,
+        settings: Settings,
+        listener: Arc<dyn PlayerListener>,
+    ) -> Res<Arc<Player>> {
+        let mut config = lc::PlayerConfig::new(PathBuf::from(libmpv_path), PathBuf::from(data_dir));
+        config.render_api = render_api;
+        config.mpv_options = mpv_options.into_iter().map(|o| (o.key, o.value)).collect();
+        config.settings = settings.into();
+        let inner = lc::Player::new(config, Arc::new(ListenerAdapter(listener)))?;
+        Ok(Arc::new(Player { inner }))
+    }
+
+    pub fn state(&self) -> PlaybackState {
+        self.inner.state().into()
+    }
+
+    pub fn open(&self, path: String) -> Res<()> {
+        Ok(self.inner.open(Path::new(&path))?)
+    }
+
+    pub fn toggle_pause(&self) -> Res<()> {
+        Ok(self.inner.toggle_pause()?)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Res<()> {
+        Ok(self.inner.set_paused(paused)?)
+    }
+
+    pub fn seek_absolute(&self, secs: f64) -> Res<()> {
+        Ok(self.inner.seek_absolute(secs)?)
+    }
+
+    pub fn seek_absolute_with(&self, secs: f64, precision: SeekPrecision) -> Res<()> {
+        Ok(self.inner.seek_absolute_with(secs, precision.into())?)
+    }
+
+    pub fn seek_relative(&self, secs: f64) -> Res<()> {
+        Ok(self.inner.seek_relative(secs)?)
+    }
+
+    pub fn frame_step(&self) -> Res<()> {
+        Ok(self.inner.frame_step()?)
+    }
+
+    pub fn frame_back_step(&self) -> Res<()> {
+        Ok(self.inner.frame_back_step()?)
+    }
+
+    pub fn set_volume(&self, volume: f64) -> Res<()> {
+        Ok(self.inner.set_volume(volume)?)
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Res<()> {
+        Ok(self.inner.set_muted(muted)?)
+    }
+
+    pub fn set_speed(&self, speed: f64) -> Res<()> {
+        Ok(self.inner.set_speed(speed)?)
+    }
+
+    /// `None` restores the video's own aspect ratio.
+    pub fn set_aspect_override(&self, ratio: Option<f64>) -> Res<()> {
+        Ok(self.inner.set_aspect_override(ratio)?)
+    }
+
+    pub fn select_audio(&self, id: i64) -> Res<()> {
+        Ok(self.inner.select_audio(id)?)
+    }
+
+    /// `None` turns subtitles off.
+    pub fn select_subtitle(&self, id: Option<i64>) -> Res<()> {
+        Ok(self.inner.select_subtitle(id)?)
+    }
+
+    pub fn add_subtitle_file(&self, path: String) -> Res<()> {
+        Ok(self.inner.add_subtitle_file(Path::new(&path))?)
+    }
+
+    pub fn next_chapter(&self) -> Res<()> {
+        Ok(self.inner.next_chapter()?)
+    }
+
+    pub fn previous_chapter(&self) -> Res<()> {
+        Ok(self.inner.previous_chapter()?)
+    }
+
+    pub fn screenshot(&self, path: String) -> Res<()> {
+        Ok(self.inner.screenshot(Path::new(&path))?)
+    }
+
+    /// Returns whether a next file existed.
+    pub fn next_in_folder(&self) -> Res<bool> {
+        Ok(self.inner.next_in_folder()?)
+    }
+
+    pub fn previous_in_folder(&self) -> Res<bool> {
+        Ok(self.inner.previous_in_folder()?)
+    }
+
+    /// `[index, count]` (1-based index) of the current file in its folder, or empty when unknown.
+    pub fn folder_position(&self) -> Vec<u64> {
+        self.inner.folder_position().map(|(i, n)| vec![i as u64, n as u64]).unwrap_or_default()
+    }
+
+    // Render API. Call these on the thread that owns the current OpenGL context.
+
+    pub fn attach_gl_renderer(&self, host: Arc<dyn RenderHost>) -> Res<()> {
+        Ok(self.inner.attach_gl_renderer(Arc::new(HostAdapter(host)))?)
+    }
+
+    /// Returns whether a frame was drawn; swap buffers and call `report_swap` only then.
+    pub fn render_frame(&self, fbo: i32, width: i32, height: i32) -> Res<bool> {
+        Ok(self.inner.render_frame(fbo, width, height)?)
+    }
+
+    pub fn report_swap(&self) {
+        self.inner.report_swap();
+    }
+
+    pub fn detach_renderer(&self) {
+        self.inner.detach_renderer();
+    }
+
+    /// Saves the resume position and stops the event thread. Safe to call more than once.
+    pub fn shutdown(&self) {
+        self.inner.shutdown();
+    }
+}
+
+// ---------------------------------------------------------------- ThumbnailGenerator
+
+/// Produces and caches JPEG thumbnails on its own libmpv instance.
+#[derive(uniffi::Object)]
+pub struct ThumbnailGenerator {
+    inner: lc::ThumbnailGenerator,
+}
+
+#[uniffi::export]
+impl ThumbnailGenerator {
+    #[uniffi::constructor]
+    pub fn new(libmpv_path: String, cache_dir: String) -> Res<Arc<ThumbnailGenerator>> {
+        // dlopen is reference counted: this shares the library with any Player.
+        let lib = lc::mpv::MpvLib::load(Path::new(&libmpv_path))?;
+        let inner = lc::ThumbnailGenerator::new(lib, Path::new(&cache_dir))?;
+        Ok(Arc::new(ThumbnailGenerator { inner }))
+    }
+
+    /// Path of the JPEG for the frame at `secs`, generating it when it is not cached.
+    pub fn thumbnail_at(&self, path: String, secs: f64) -> Res<String> {
+        Ok(path_string(&self.inner.thumbnail_at(Path::new(&path), secs)?))
+    }
+
+    pub fn shutdown(&self) {
+        self.inner.shutdown();
+    }
+}
+
+// ---------------------------------------------------------------- free functions
+
+/// Loads `<dir>/settings.toml`, creating it with defaults when missing.
+#[uniffi::export]
+pub fn load_settings(dir: String) -> Res<Settings> {
+    Ok(lc::Settings::load(Path::new(&dir))?.into())
+}
+
+#[uniffi::export]
+pub fn save_settings(settings: Settings, dir: String) -> Res<()> {
+    let settings: lc::Settings = settings.into();
+    Ok(settings.save(Path::new(&dir))?)
+}
+
+/// Config and data directories (`~/Library/Application Support/Lanterna` on macOS).
+#[uniffi::export]
+pub fn default_dirs() -> Dirs {
+    lc::default_dirs().into()
+}
+
+/// Two-letter language code of the operating system.
+#[uniffi::export]
+pub fn os_language() -> String {
+    lc::os_language()
+}
