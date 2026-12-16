@@ -145,14 +145,19 @@ enum Theme {
     static let emptyButtonW: CGFloat = 154
     static let emptyButtonH: CGFloat = 44
 
-    // MARK: Picture-in-Picture
+    // MARK: Picture-in-Picture (the same numbers as Windows)
 
     static let pipW: CGFloat = 400
     static let pipMinW: CGFloat = 240
     static let pipMargin: CGFloat = 16
-    static let pipBarH: CGFloat = 44
+    /// The compact bar (restore, play/pause, close): height, gap to the bottom, widest, and the padding
+    /// before the outer buttons.
+    static let pipBarH: CGFloat = 48
     static let pipBarMargin: CGFloat = 8
     static let pipBarMaxW: CGFloat = 240
+    static let pipBarPad: CGFloat = 6
+    /// Top of the message in the compact window.
+    static let pipOsdTop: CGFloat = 8
     /// Width of the resize zone along the edges of the borderless window.
     static let pipEdge: CGFloat = 8
     static let pipCorner: CGFloat = 16
@@ -235,6 +240,7 @@ enum Theme {
     static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
     static let symbolFolder = "folder"
     static let symbolClose = "xmark"
+    static let symbolPipExit = "pip.exit"
     static let symbolChevronLeft = "chevron.left"
     static let symbolChevronRight = "chevron.right"
     static let chevronSize: CGFloat = 12

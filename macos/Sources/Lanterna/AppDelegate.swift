@@ -211,6 +211,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.noteWillEnterFullScreen()
     }
 
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window.noteDidExitFullScreen()
+    }
+
     func windowWillStartLiveResize(_ notification: Notification) {
         window.noteUserResize()
     }
@@ -250,6 +254,10 @@ final class DropView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Compact, the window floats over other apps: the click that would only bring Lanterna forward
+    /// pauses, drags or presses a button at once.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { (window as? PlayerWindow)?.isPip ?? false }
 
     override func layout() {
         super.layout()

@@ -90,7 +90,7 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Errors**: unplayable file → the same OSD pill with "Impossibile aprire il file" (held 4 s, no red), plus the empty state; no modal alerts.
 - **Window title** (used by Mission Control and the Window menu): "<title>", "Lanterna" when empty.
 - **Menu bar** (4.A: the base; 4.B: complete): Lanterna (About, Impostazioni… ⌘,, Hide, Quit ⌘Q); File (Open… ⌘O, Open Recent from 4.B, Close ⌘W); Riproduzione (play/pause, skip, chapters, speed, next/previous file); Audio (tracks, volume, mute); Sottotitoli (tracks, Add subtitle file…); Video (fullscreen ⌃⌘F, screenshot, aspect ratio from 4.B); Finestra; Aiuto. Menu items show the shortcuts below.
-- **Menus, 4.B (step 17)**: one model (`MenuModel.swift`) describes the submenus as plain data; the menu bar and the right-click menu are both built from it (`MainMenu.fill`), and `MenuModelTests` check its structure. Submenus are filled when they open (`menuNeedsUpdate`), so start-up builds none. Audio > "Traccia audio" and Sottotitoli (checkmark on the current track, "Disattivati", "Carica sottotitoli…"); Riproduzione > "Velocità" (0,5× 0,75× Normale 1,25× 1,5× 2×, check on the current one; the bracket keys still step by 0,25); Video > "Rapporto d’aspetto" (Automatico, 16:9, 4:3, 21:9, 1:1, via `set_aspect_override`, kept across files) and "Video a 360°"; Finestra > "Sempre in primo piano" (window level `.floating`; like Windows it is not remembered across launches); File > "Apri recenti" (the system recent list, `NSDocumentController`: up to 10 existing files, newest first, "Cancella menu"; also shown by the Dock and Finder; a file is added once it has loaded, one second later, never in a `--measure` run). Subtitle delay and size are not in the menus (Windows has none). Right-click or control-click on the video opens the context menu: Traccia audio, Sottotitoli, Velocità, Rapporto d’aspetto, Video a 360°, separator, Sempre in primo piano, separator, Apri…, Impostazioni… (the Windows order, without Picture-in-Picture until it exists); it does not open during a 360 drag.
+- **Menus, 4.B (step 17)**: one model (`MenuModel.swift`) describes the submenus as plain data; the menu bar and the right-click menu are both built from it (`MainMenu.fill`), and `MenuModelTests` check its structure. Submenus are filled when they open (`menuNeedsUpdate`), so start-up builds none. Audio > "Traccia audio" and Sottotitoli (checkmark on the current track, "Disattivati", "Carica sottotitoli…"); Riproduzione > "Velocità" (0,5× 0,75× Normale 1,25× 1,5× 2×, check on the current one; the bracket keys still step by 0,25); Video > "Rapporto d’aspetto" (Automatico, 16:9, 4:3, 21:9, 1:1, via `set_aspect_override`, kept across files) and "Video a 360°"; Finestra > "Sempre in primo piano" (window level `.floating`; like Windows it is not remembered across launches); File > "Apri recenti" (the system recent list, `NSDocumentController`: up to 10 existing files, newest first, "Cancella menu"; also shown by the Dock and Finder; a file is added once it has loaded, one second later, never in a `--measure` run). Subtitle delay and size are not in the menus (Windows has none). Right-click or control-click on the video opens the context menu: Traccia audio, Sottotitoli, Velocità, Rapporto d’aspetto, Video a 360°, separator, Sempre in primo piano, Picture-in-Picture, separator, Apri…, Impostazioni… (the Windows order); it does not open during a 360 drag.
 
 ### Accessibility (VoiceOver)
 
@@ -107,8 +107,9 @@ Done in step 18 (the Windows equivalent is `windows/src/uia.rs` and `app/uia_bri
 | Input | Action |
 |---|---|
 | Space, K, click on video | Play/pause (single click acts after the double-click interval passes without a second click) |
-| Double click on video, F, Return, ⌃⌘F, green button | Fullscreen toggle |
-| Esc | Leave fullscreen |
+| Double click on video, F, Return, ⌃⌘F, green button | Fullscreen toggle (in Picture-in-Picture: back to the window) |
+| Esc | Leave fullscreen, or Picture-in-Picture |
+| I, Video > Picture-in-Picture | Picture-in-Picture on / off |
 | ← / → | Seek −5 / +5 s (`settings.seek_step_secs`) |
 | ⇧← / ⇧→ | One frame back / forward when paused, else −60 / +60 s |
 | J / L | Seek −10 / +10 s |
@@ -131,6 +132,14 @@ Done in step 18 (the Windows equivalent is `windows/src/uia.rs` and `app/uia_bri
 
 - Bare Q does not quit (Mac convention; Windows keeps it).
 - Dragging the video area (not controls) moves the window when not fullscreen (`performDrag(with:)` after a small threshold, so clicks still toggle pause).
+
+## Picture-in-Picture (4.B, step 20)
+
+- **Choice**: a compact always-on-top window, as on Windows, not the system's native Picture-in-Picture. Native PiP (`AVPictureInPictureController` with `ContentSource(sampleBufferDisplayLayer:playbackDelegate:)`, macOS 12+; Apple, AVKit documentation) plays only what an `AVSampleBufferDisplayLayer` shows, so every decoded frame would have to leave mpv's OpenGL render API (a GPU read-back and copy into `CMSampleBuffer`s), the HDR/EDR and the 360 passes would have to be redone on that path, and the PiP window would be the system's, with its own controls instead of the Windows glass bar. The small window reuses the layer, the renderer and the controls as they are: no second render context, no copy.
+- **Same window, restyled** (`PlayerWindow.enterPip` / `leavePip`): the one `PlayerWindow` becomes compact instead of moving the video to a second window. It keeps the title bar style but loses close / minimise / zoom (buttons hidden, mask `[.titled, .resizable, .fullSizeContentView]`), gets level `.floating` and `collectionBehavior` `[.canJoinAllSpaces, .fullScreenAuxiliary]` (visible on every Space and over fullscreen apps), and is placed by `PipGeometry`: 400 pt wide with the video's shape, 16 pt from the bottom right corner of the usable area on the first opening; later openings in the same session reuse the last place if it is still on a screen. Resizing is the system's own edge and corner drag, locked to the video's shape (`contentAspectRatio`, minimum 240 pt wide). A 360 video is not locked (shown as 16:9 at first). Another file while compact keeps the width and the bottom right corner and follows the new shape.
+- **Controls**: `BarMode.pip`, the Windows PiP bar: 48 pt tall, at most 240 wide, 8 pt from the bottom, with Restore (`pip.exit`), play/pause and Close (`xmark`); no title, no times, no compass; the message sits 8 pt from the top. The bar shows while the pointer is inside the window (also when another app is active: a tracking area with `.activeAlways`; the first click is not lost either) and hides a moment after the pointer leaves, or after the usual idle time while a pause is not holding it. The settings panel closes when PiP starts and does not open while compact. "Sempre in primo piano" is shown checked and disabled while compact.
+- **Leaving**: Restore, I, Esc, F / Return / double click on the video, the fullscreen menu entry or ⌃⌘F, and the Picture-in-Picture menu entry all return to the window as it was (frame, level, buttons). Starting from fullscreen first leaves fullscreen, and Restore goes back into it. Close closes the window, which quits the app, as on Windows. The window frame remembered at quit is the one before PiP.
+- **Tests**: `PipGeometryTests` (placement, aspect, clamping, refit, reopening), `PipBarLayoutTests`, the menu and key tests.
 
 ## 360 video
 
@@ -160,7 +169,7 @@ Same behaviour as Windows (`docs/windows-app-spec.md`, "360 video"); only the wa
 
 ## Phase 4.B (later)
 
-Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture with the I key (native PiP needs `AVSampleBufferDisplayLayer`, which mpv does not draw into: research first; fallback, as on Windows, a borderless 400 pt window floating on all Spaces with a compact bar: back to the window, play/pause, close), Dock menu.
+Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture with the I key (built, see above), Dock menu.
 
 ## Phase 4.C (later)
 

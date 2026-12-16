@@ -12,6 +12,9 @@ final class BottomBarView: NSView {
     var onMute: (() -> Void)?
     var onSubtitles: ((NSView) -> Void)?
     var onFullscreen: (() -> Void)?
+    /// The compact bar's own buttons.
+    var onRestore: (() -> Void)?
+    var onClose: (() -> Void)?
     /// Assistive technology moved its focus onto a control: the owner shows the bar.
     var onAccessibilityFocus: (() -> Void)? {
         didSet {
@@ -33,6 +36,13 @@ final class BottomBarView: NSView {
         trackHeight: Theme.volumeTrackH, trackHoverHeight: Theme.volumeTrackH + 2, label: Strings.volumeName)
     let subtitles = IconButton(symbol: Theme.symbolSubtitles, pointSize: Theme.iconSize, label: Strings.subtitles)
     let fullscreen = IconButton(symbol: Theme.symbolFullscreen, pointSize: Theme.iconSize, label: Strings.fullscreen)
+
+    /// Only built when Picture-in-Picture first opens.
+    private lazy var restore = IconButton(symbol: Theme.symbolPipExit, pointSize: Theme.iconSize, label: Strings.pipRestore)
+    private lazy var close = IconButton(symbol: Theme.symbolClose, pointSize: Theme.iconSize, label: Strings.pipClose)
+
+    /// The full bar, or the compact one of Picture-in-Picture (restore, play/pause, close).
+    private(set) var mode = BarMode.full
 
     /// The capsule behind the controls: tint, wash, rim and shadow, painted once per size.
     private let glass = GlassLayer(tint: Theme.glass)
@@ -77,7 +87,20 @@ final class BottomBarView: NSView {
         withoutActions { glass.frame = bounds }
         guard newSize.width != laidOutWidth else { return }
         laidOutWidth = newSize.width
-        let frames = BarLayout.frames(width: newSize.width)
+        layoutControls()
+    }
+
+    private func layoutControls() {
+        if mode == .pip {
+            let frames = BarLayout.pipFrames(width: bounds.width)
+            for (_, view) in controls { view.isHidden = true }
+            for (item, view) in [(PipBarItem.restore, restore), (.playPause, playPause), (.close, close)] as [(PipBarItem, NSView)] {
+                view.isHidden = false
+                view.frame = frames[item] ?? .zero
+            }
+            return
+        }
+        let frames = BarLayout.frames(width: bounds.width)
         for (item, view) in controls {
             if let frame = frames[item] {
                 view.isHidden = false
@@ -86,6 +109,26 @@ final class BottomBarView: NSView {
                 view.isHidden = true
             }
         }
+        if restore.superview != nil {
+            restore.isHidden = true
+            close.isHidden = true
+        }
+    }
+
+    /// Switches between the full bar and the compact one. The owner then gives the bar its new frame.
+    func setMode(_ new: BarMode) {
+        guard new != mode else { return }
+        mode = new
+        if new == .pip, restore.superview == nil {
+            addSubview(restore)
+            addSubview(close)
+            restore.onClick = { [weak self] in self?.onRestore?() }
+            close.onClick = { [weak self] in self?.onClose?() }
+            for view in [restore, close] { view.onAccessibilityFocus = onAccessibilityFocus }
+        }
+        laidOutWidth = -1
+        layoutControls()
+        laidOutWidth = bounds.width
     }
 
     private var controls: [(BarItem, NSView)] {

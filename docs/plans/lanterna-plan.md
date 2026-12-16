@@ -224,7 +224,7 @@
 
 - [x] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
 - [x] Now Playing e tasti multimediali
-- [ ] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
+- [x] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
 - [x] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
 - [x] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
 - [x] Menu del Dock

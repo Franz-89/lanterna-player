@@ -62,6 +62,9 @@ enum Strings {
     static func aspectRatio(_ label: String) -> String { "Rapporto d’aspetto: \(label)" }
     static let noTracks = "Nessuna traccia"
     static let alwaysOnTop = "Sempre in primo piano"
+    static let pictureInPicture = "Picture-in-Picture"
+    static let pipRestore = "Torna alla finestra"
+    static let pipClose = "Chiudi"
     static let openRecent = "Apri recenti"
     static let clearRecents = "Cancella menu"
     static let loadSubtitles = "Carica sottotitoli…"

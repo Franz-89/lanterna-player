@@ -27,8 +27,23 @@ import Testing
         let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
         #expect(titles == [
             "Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
-            "Sempre in primo piano", "-", "Apri…", "Impostazioni…",
+            "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…",
         ])
+    }
+
+    @Test func pictureInPictureNeedsAFileAndLocksTheTopmostEntry() {
+        func item(_ s: MenuState, _ action: MenuAction) -> (checked: Bool, enabled: Bool)? {
+            for case .item(let a, _, let checked, let enabled, _) in MenuModel.contextMenu(s) where a == action { return (checked, enabled) }
+            return nil
+        }
+        #expect(item(MenuState(), .togglePip)?.enabled == false)
+        #expect(item(playing(), .togglePip)?.enabled == true)
+        #expect(item(playing(), .togglePip)?.checked == false)
+        // Compact, the window is always on top by itself: the entry shows it, and cannot be changed.
+        let compact = playing { $0.pip = true }
+        #expect(item(compact, .togglePip)?.checked == true)
+        #expect(item(compact, .toggleTopmost)?.checked == true)
+        #expect(item(compact, .toggleTopmost)?.enabled == false)
     }
 
     @Test func withoutAFileTheTrackSubmenusAreOff() {

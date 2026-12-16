@@ -49,6 +49,13 @@ import Testing
         #expect(Set(on) == [.about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings])
     }
 
+    @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
+        #expect(!enabled(.pictureInPicture, MenuContext()))
+        #expect(enabled(.pictureInPicture, MenuContext(hasMedia: true)))
+        #expect(enabled(.alwaysOnTop, MenuContext()))
+        #expect(!enabled(.alwaysOnTop, MenuContext(hasMedia: true, pip: true)))
+    }
+
     @Test func playbackItemsFollowTheMedia() {
         var ctx = MenuContext(hasMedia: true)
         #expect(enabled(.playPause, ctx) && enabled(.screenshot, ctx) && enabled(.mute, ctx))

@@ -100,6 +100,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             full.keyEquivalentModifierMask = [.command, .control]
             let shot = add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), "s", command: .screenshot)
             shot.keyEquivalentModifierMask = [.command, .shift]
+            add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), "i", command: .pictureInPicture, bare: true)
             menu.addItem(.separator())
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
@@ -168,7 +169,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             audioTrackCount: info?.tracks.filter { $0.kind == .audio }.count ?? 0,
             speed: controls.state.speed,
             is360: controls.look.is360,
-            playerWindowIsKey: NSApp.keyWindow === window)
+            playerWindowIsKey: NSApp.keyWindow === window,
+            pip: window.isPip)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -181,6 +183,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .fullscreen: item.title = window.styleMask.contains(.fullScreen) ? Strings.windowed : Strings.fullscreen
         case .mute: item.state = controls.state.muted ? .on : .off
         case .alwaysOnTop: item.state = isTopmost ? .on : .off
+        case .pictureInPicture: item.state = window.isPip ? .on : .off
         default: break
         }
         return MenuRules.isEnabled(command, context)
@@ -203,6 +206,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.projection = controls.look.choice
         state.is360 = controls.look.is360
         state.topmost = isTopmost
+        state.pip = window.isPip
         state.settingsEnabled = MenuRules.isEnabled(.settings, context)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
@@ -286,6 +290,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .projection(let choice): controls.look.choose(choice)
         case .resetView: controls.look.resetView()
         case .toggleTopmost: toggleTopmost(nil)
+        case .togglePip: togglePip(nil)
         case .openFile: openFile()
         case .openSettings: showSettings(nil)
         case .openRecent(let url): openPath(url.path)
@@ -337,6 +342,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
         controls.osd(Strings.aspectRatio(choice.label))
     }
+
+    @objc private func togglePip(_ sender: Any?) { controls.togglePip() }
 
     private var isTopmost: Bool { window.level == .floating }
 

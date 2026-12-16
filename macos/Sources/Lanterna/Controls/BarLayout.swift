@@ -5,12 +5,42 @@ enum BarItem: CaseIterable {
     case previous, playPause, next, elapsed, seek, total, mute, volume, subtitles, fullscreen
 }
 
+/// The controls of the compact bar of Picture-in-Picture, left to right.
+enum PipBarItem: CaseIterable {
+    case restore, playPause, close
+}
+
+/// Which bar is shown: the full one, or the compact one of Picture-in-Picture.
+enum BarMode: Equatable {
+    case full, pip
+
+    var height: CGFloat { self == .pip ? Theme.pipBarH : Theme.barH }
+    var margin: CGFloat { self == .pip ? Theme.pipBarMargin : Theme.barMargin }
+    var maxWidth: CGFloat { self == .pip ? Theme.pipBarMaxW : Theme.barMaxW }
+}
+
 /// Where the controls sit in the bottom bar. Pure geometry, shared by the view and the tests.
 /// Coordinates are bar-local with the origin at the top left (y grows downwards), like the Windows bar.
 enum BarLayout {
     /// Width of the bar for a window `clientWidth` wide: full width minus the margins, capped.
     static func barWidth(clientWidth: CGFloat) -> CGFloat {
         min(max(clientWidth - 2 * Theme.barMargin, 0), Theme.barMaxW)
+    }
+
+    /// Width of the compact bar for a window `clientWidth` wide.
+    static func pipBarWidth(clientWidth: CGFloat) -> CGFloat {
+        min(max(clientWidth - 2 * Theme.pipBarMargin, 0), Theme.pipBarMaxW)
+    }
+
+    /// The compact bar: restore on the left, play/pause in the middle, close on the right.
+    static func pipFrames(width: CGFloat) -> [PipBarItem: CGRect] {
+        let cy = Theme.pipBarH / 2
+        func box(_ x: CGFloat, _ size: CGFloat) -> CGRect { CGRect(x: x, y: cy - size / 2, width: size, height: size) }
+        return [
+            .restore: box(Theme.pipBarPad, Theme.buttonSize),
+            .playPause: box(((width - Theme.playSize) / 2).rounded(), Theme.playSize),
+            .close: box(width - Theme.pipBarPad - Theme.buttonSize, Theme.buttonSize),
+        ]
     }
 
     /// Rectangle of every control in a bar `width` wide. The least important controls go first as the bar

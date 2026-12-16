@@ -9,6 +9,9 @@ final class KeyMapTests: XCTestCase {
     func testLetters() {
         XCTAssertEqual(action(40, "k"), .togglePause)
         XCTAssertEqual(action(3, "f"), .toggleFullscreen)
+        XCTAssertEqual(action(34, "i"), .togglePip)
+        XCTAssertEqual(action(34, "I"), .togglePip)
+        XCTAssertNil(action(34, "i", [.command]))
         XCTAssertEqual(action(38, "j"), .seekSeconds(-10))
         XCTAssertEqual(action(37, "l"), .seekSeconds(10))
         XCTAssertEqual(action(46, "m"), .toggleMute)
