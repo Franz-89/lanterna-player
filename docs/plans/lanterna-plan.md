@@ -127,7 +127,7 @@
 - Si sviluppa in parallelo su un ramo dedicato, partendo da `initial-development`; il lavoro Windows continua sul suo ramo. Il nucleo `core/` è condiviso: le modifiche al nucleo fatte su un ramo vanno portate sull'altro.
 - Prima di iniziare: setup macOS nel README (Rust, ffmpeg, `brew install mpv`, `bash tools/make-samples.sh`, `cargo test -p lanterna-core`).
 - Prerequisito dalla fase 2: binding UniFFI per Swift. Si fanno in 4.A dentro `macos/ffi/`, una crate separata che avvolge il nucleo senza modificarlo.
-- Specifica in [docs/macos-app-spec.md](../macos-app-spec.md). Stessa disposizione e stesse funzioni di Windows, con l'aspetto nativo del Mac (scelto il 2026-12-16).
+- Specifica in [docs/macos-app-spec.md](../macos-app-spec.md). Stessa disposizione e stesse funzioni di Windows. Cornice e integrazione di sistema da Mac (semafori, barra dei menu, schermo intero nativo); dentro la finestra la stessa grafica di Windows (colori, forme, misure, animazioni, lanterna ambra), per riconoscere l'app su entrambi i sistemi (scelto il 2026-12-16).
 - Ramo `macos-development`; ogni passo ha un suo ramo `macos-development-stepN-…` e una PR verso `macos-development`. Gli aggiornamenti di `initial-development` vengono uniti con un merge (mai rebase).
 - Ambiente Mac verificato il 2026-12-16: macOS 27.2 su Apple Silicon, Xcode con Swift 6.4, Rust 1.100 (rustup di Homebrew, `/opt/homebrew/opt/rustup/bin` nel PATH), mpv 0.42 di Homebrew con `macvk`. Il nucleo passa tutti i test sul Mac (29 unitari + 20 di integrazione).
 - Tutto il codice Mac sta in `macos/`: niente modifiche a `core/`, al `Cargo.toml` o al `Cargo.lock` della radice, salvo necessità (da segnalare nella PR).
@@ -175,10 +175,11 @@
 - Tempi misurati con il passo 4.A (release, mediana di 7 a cache calda; finestra / file caricato / primo fotogramma): H.264 1080p 177 / 182 / 360 ms, HEVC 4K HDR 172 / 177 / 291 ms (Windows: primo fotogramma 226 / 290 ms). Da ridurre nel passo di avvio rapido: il tempo tra file caricato e primo fotogramma (~170 ms con H.264).
 - Note per i passi seguenti: il nucleo capovolge l'immagine solo con `fbo == 0`, mentre il framebuffer del `CAOpenGLLayer` non lo è: `VideoView` mette il `GLVideoLayer` come sotto-livello con trasformazione di scala (1, -1). `render_frame` restituisce `false` senza nuovo fotogramma, quindi un ridisegno da ridimensionamento in pausa non ridisegna: il livello tiene l'ultima immagine (serve nel nucleo un modo per forzare il ridisegno, es. un parametro). `swift test` richiede `macos/ffi/generate-swift.sh --debug` (libreria debug). Il pacchetto usa la modalità linguaggio Swift 5 e `unsafeFlags` per collegare la libreria statica.
 - [ ] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
-- [ ] Controlli: barra inferiore sfocata, titolo in alto, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
+- [ ] `Theme.swift` allineato a `windows/src/theme.rs` e controlli con la grafica di Windows: barra inferiore, titolo in alto accanto ai semafori, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
+- [ ] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
 - [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
 - [ ] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
-- [ ] Schermata vuota, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
+- [ ] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
 - [ ] Barra dei menu di base con le scorciatoie
 - [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [ ] Verifica con input reale, catture e misure di avvio
@@ -190,7 +191,7 @@
 - [ ] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
 - [ ] Now Playing e tasti multimediali
 - [ ] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
-- [ ] Finestra delle impostazioni essenziali (⌘,)
+- [ ] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
 - [ ] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
 - [ ] Menu del Dock
 - [ ] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR

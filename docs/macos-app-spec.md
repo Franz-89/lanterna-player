@@ -1,16 +1,16 @@
 # Lanterna for macOS — specification (phase 4)
 
-The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached through UniFFI bindings. Same product as the Windows app ([windows-app-spec.md](windows-app-spec.md)): same layout, behaviour, shortcuts and startup goals, but every element uses the materials and components a Mac user expects (blurred materials, SF Symbols, system font, traffic-light buttons, native fullscreen, standard menus). This is production code: structure it in modules, no debug leftovers.
+The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached through UniFFI bindings. Same product as the Windows app ([windows-app-spec.md](windows-app-spec.md)): same layout, behaviour, shortcuts, startup goals and the same in-window visual identity (colours, shapes, sizes, animations, the amber lantern), so Lanterna is recognisable on both systems. What belongs to the system follows macOS: traffic-light buttons at the top left, the menu bar, native fullscreen, standard menus, Mac shortcuts and the system font. This is production code: structure it in modules, no debug leftovers.
 
 ## Goals and limits
 
 - Same functions as the Windows app, and the same startup speed: warm-cache first frame in the same range as Windows (~230 ms for 1080p).
-- It must feel like a Mac app, not a Windows port: native window chrome, menu bar, Mac shortcuts, trackpad gestures.
+- Two layers: the window frame and the system integration are pure Mac (traffic lights, menu bar, native fullscreen, `NSMenu` menus, Mac shortcuts, trackpad gestures); everything Lanterna draws over the video (bars, seek bar, OSD, centre glyph, empty state, settings panel, PiP bar) reproduces the Windows design from `windows/src/theme.rs` and `windows/src/ui/` (chosen 2026-12-16).
 - When speed and look conflict, speed wins, but the look is never neglected: prefer the cheaper effect that still looks finished (for example a static tint instead of a live blur if the blur costs frames or startup time).
-- Visual changes made on the Windows app (layout, sizes, colours, animations, new controls) are reviewed as they arrive and brought to the Mac where they fit, translated to native materials rather than copied pixel for pixel.
+- Visual changes made on the Windows app (layout, sizes, colours, animations, new controls) are reviewed as they arrive and brought to the Mac with the same values; only the parts listed under "Mac differences" below are adapted.
 - macOS 14 or later, Apple Silicon first. Intel and a universal build are decided in 4.C (distribution).
 - Do not change `core/` for macOS needs unless unavoidable (the render context chosen in 4.0 is such a case): the Windows side edits it in parallel and every core change must be carried to the other branch. When a core change is unavoidable, keep it small, platform-neutral and covered by core tests, and say so in the PR.
-- Anti-goals: an app that imitates Windows visuals; a startup slower than the Windows app; a binary Xcode project that cannot be merged or built from the command line.
+- Anti-goals: a Windows-style window frame or Windows controls on the Mac; an in-window look that drifts from the Windows app; a startup slower than the Windows app; a binary Xcode project that cannot be merged or built from the command line.
 
 ## Approaches considered for video output
 
@@ -59,17 +59,36 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 
 ## Interface
 
-Dark, minimal, quiet. The video is the interface; controls appear only when needed. Same structure as Windows, native materials:
+Dark, minimal, quiet. The video is the interface; controls appear only when needed. In-window elements use the Windows values below (dips on Windows = points on macOS), drawn with Core Animation layers / AppKit views; `Theme.swift` mirrors `windows/src/theme.rs` constant by constant, with the same names in camelCase, so later Windows changes can be ported line by line.
 
-- **Bottom bar**: floating, rounded 12 pt, 16 pt from the edges, max width 960 pt, centred; `NSVisualEffectView` with the HUD material (dark, blurred, tinted by the video beneath) and a subtle 1 px border. Contents: play/pause, previous/next in folder (disabled when there is none), current time, seek bar, total time (click toggles remaining time), volume button (click mutes) + volume slider, subtitles button (menu with the tracks), fullscreen button. Icons are SF Symbols; times use the system font with monospaced digits.
-- **Seek bar**: custom view (the system slider has no chapters or previews). 4 pt track growing to 6 pt on hover; played part white, buffered white 35 %, rest white 18 %; chapter ticks; hover shows a time tooltip and a thumbnail from the core's thumbnail generator (request debounced ~80 ms, keep the previous thumbnail until the new one arrives, cancel on exit); click seeks; drag scrubs with keyframe seeks and an exact seek on release.
-- **Top area**: gradient from black 60 % to transparent with the traffic-light buttons and the title (media title or file name) next to them. Shown and hidden together with the bottom bar.
-- **Auto-hide**: show on mouse move, key press or pause; hide after 2 s without activity while playing, never while paused, while the pointer is over a control, while dragging, or while a menu is open. The cursor hides with the controls (`NSCursor.setHiddenUntilMouseMoves`).
-- **OSD**: centred pill near the top (same blurred material): volume, seek offset ("+5 s"), speed, track changes, "Ripresa da 12:34"; fades out after 1 s. Large centre play/pause glyph that scales and fades on toggle (200 ms).
-- **Empty state**: app name or lantern glyph in a light weight, "Trascina qui un video o premi ⌘O", and an "Apri file…" button. `NSOpenPanel` filtered to video types. Drag and drop of files onto the window in every state (first file opens).
-- **Errors**: unplayable file → OSD "Impossibile aprire il file" (held 4 s, like Windows, so it can be read) plus the empty state; no modal alerts.
+### Visual identity (shared with Windows)
+
+- **Palette**: dark translucent black and white with one warm accent, no blur and no shadows. Text white .95, dim text white .62, icons white .92 (disabled .30; subtitles icon at .55 alpha when subtitles are off), bar background black .55, hairline border white .08 (1 physical pixel), hover white .12, pressed white .20, focus ring amber (1, .78, .35, .95) 2 pt, slider rest white .18 / buffered .35 / played .96, top gradient black .60 → 0, tooltip (.07, .07, .08, .92), thumbnail placeholder white .08, OSD black .62, centre glyph black .55, accent amber `WARM` (1, .78, .38) and its glow (1, .62, .20, .30), button white .10 with border .16, selected segment white .20, settings panel (.055, .055, .065, .90). Video background black.
+- **Type**: the system font (SF Pro) in the Windows sizes: body 13, small 12, title 15 semibold, OSD 16, empty-state name 34 light, hint 14; times with monospaced digits.
+- **Icons**: SF Symbols in the Windows sizes (bar 16, play/pause 20, centre 30, chevrons 12): `play.fill`, `pause.fill`, `backward.end.fill`, `forward.end.fill`, `speaker.wave.3.fill` / `.2` / `.1` / `speaker.slash.fill` (same thresholds: ≥ 67, 34–66, < 34, muted or ≤ 0.5), `captions.bubble`, `arrow.up.left.and.arrow.down.right` / `arrow.down.right.and.arrow.up.left`, `xmark`, `chevron.left` / `chevron.right`, weight medium so their stroke matches Segoe Fluent.
+- **Motion**: ease-out cubic everywhere; controls fade in 150 ms / out 300 ms with an 8 pt slide, hide after 2 s idle; hover 120 ms; OSD in 100 / hold 1000 (errors 4000) / out 250 ms; centre glyph 200 ms; settings panel 180 ms with a 24 pt slide; a scrubbed position is held 1200 ms while the player catches up. Animations run only while something moves.
+- **App icon**: the Windows icon design (dark rounded square, amber lantern with cream flame and radial glow), redrawn at 1024 px on the macOS icon grid for `Lanterna.icns`; the Windows `.ico` stops at 256 px, so it is not upscaled.
+
+### Mac differences
+
+- Window frame: standard macOS window with traffic lights, `fullSizeContentView` and a transparent title bar (Windows: dark title bar with Mica).
+- Menus: the menu bar plus a native `NSMenu` context menu with the Windows entries (Windows also uses its native menu).
+- Fullscreen: native, in its own Space. Keyboard focus ring drawn only for keyboard navigation, as on Windows.
+- Shortcuts use ⌘ where Windows uses Ctrl (table below).
+
+### Elements
+
+- **Bottom bar**: floating, max width 960, height 56, 16 from the window edges, radius 12, black .55 with the hairline, padding 10, gap 4. Left: previous (36), play/pause (40), next (36), 8 gap, elapsed time (50 × 24, right-aligned). Centre: seek bar with 8 gap on each side. Right: total time (56 × 24; click toggles remaining time shown as "−m:ss", hover background radius 6), 8 gap, mute (36), volume slider (84 wide), subtitles (36, menu of the tracks), fullscreen (36). Icon buttons radius 8 with animated hover/pressed fills; previous/next disabled without a folder neighbour. Below 640 pt of bar width the volume slider is dropped.
+- **Seek bar**: custom view; track 4 pt growing to 6 on hover/press, fully rounded, rest → buffered → played; knob a circle of radius 6 in the played colour, scaling in on hover, hidden at rest; hit height 28; chapters split the track into segments with a 2 pt gap; disabled at 50 % alpha without a duration. Tooltip 12 pt above the bar, centred on the cursor, kept 8 pt inside the window: with a thumbnail a card (padding 8, image 208 wide aspect-fit, max height 118, radius 6, time row 22 high, max 232 × 168, radius 10, tooltip colour, hairline), otherwise a 30 pt pill with the time; placeholder until the thumbnail arrives (request debounced 80 ms, previous thumbnail kept, cancelled on exit); click seeks, drag scrubs (keyframe seeks while dragging, exact on release).
+- **Volume slider**: 84 × 4, grows to 6 on hover, same colours and knob, no buffered part; empty when muted.
+- **Top area**: 76 pt gradient black .60 → 0, fading with the controls. The traffic-light buttons sit in it at their standard position (they fade with the controls while playing); the title (15 semibold, white .95, ellipsis) starts after them instead of at x 24.
+- **Auto-hide**: show on mouse move, key press or pause; hide after 2 s without activity while playing, never while paused, while the pointer is over a control, while dragging, or while a menu or the settings panel is open. The cursor hides with the controls (`NSCursor.setHiddenUntilMouseMoves`).
+- **OSD**: pill 24 pt below the top, height 40, radius 20, padding 20 per side, max width 520, black .62 with hairline, 16 pt text; volume, seek offset ("+5 s"), speed, track changes, "Ripresa da 12:34". Centre play/pause glyph: circle of 72 black .55 with a 30 pt icon, popping over 200 ms from scale 0.8 to 1.3 while fading out.
+- **Empty state**: the lantern drawn like Windows (centred 560 × 360 panel; handle, caps, body in amber .32 with a 2 pt amber stroke, cream flame, two radial amber glows), "Lanterna" 34 light, the hint "Trascina qui un video o premi ⌘O" in dim 14, and the "Apri file" button (140 × 40, radius 8, button colours, hover ×1.8). `NSOpenPanel` filtered to video types. Drag and drop of files onto the window in every state (first file opens).
+- **Settings panel**: the same in-window panel as Windows, opened with ⌘, (menu "Impostazioni…") and from the context menu: docked right, full height, 360 wide, settings colour with a hairline on its left edge, padding 24, slides in 24 pt while fading (180 ms); header 68 with the 15 semibold title and a 36 pt close button; rows: preferred audio language, preferred subtitle language, subtitle mode (Auto / Sempre / Mai, segmented), remember position and hardware decoding (amber switches 44 × 24), seek step and volume step (steppers); changes apply live through the core's `update_settings`.
+- **Errors**: unplayable file → the same OSD pill with "Impossibile aprire il file" (held 4 s, no red), plus the empty state; no modal alerts.
 - **Window title** (used by Mission Control and the Window menu): "<title>", "Lanterna" when empty.
-- **Menu bar** (4.A: the base; 4.B: complete): Lanterna (About, Settings… ⌘, from 4.B, Hide, Quit ⌘Q); File (Open… ⌘O, Open Recent from 4.B, Close ⌘W); Riproduzione (play/pause, skip, chapters, speed, next/previous file); Audio (tracks, volume, mute); Sottotitoli (tracks, Add subtitle file…); Video (fullscreen ⌃⌘F, screenshot, aspect ratio from 4.B); Finestra; Aiuto. Menu items show the shortcuts below.
+- **Menu bar** (4.A: the base; 4.B: complete): Lanterna (About, Impostazioni… ⌘,, Hide, Quit ⌘Q); File (Open… ⌘O, Open Recent from 4.B, Close ⌘W); Riproduzione (play/pause, skip, chapters, speed, next/previous file); Audio (tracks, volume, mute); Sottotitoli (tracks, Add subtitle file…); Video (fullscreen ⌃⌘F, screenshot, aspect ratio from 4.B); Finestra; Aiuto. Menu items show the shortcuts below.
 
 ## Input
 
@@ -105,7 +124,7 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 
 ## Phase 4.B (later)
 
-Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture with the I key (native PiP needs `AVSampleBufferDisplayLayer`, which mpv does not draw into: research first; fallback, as on Windows, a borderless 400 pt window floating on all Spaces with a compact bar: back to the window, play/pause, close), settings window (native Settings window opened with ⌘,; same contents as the Windows settings panel), Dock menu, VoiceOver labels and an accessible seek bar (`NSAccessibilitySlider`).
+Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture with the I key (native PiP needs `AVSampleBufferDisplayLayer`, which mpv does not draw into: research first; fallback, as on Windows, a borderless 400 pt window floating on all Spaces with a compact bar: back to the window, play/pause, close), Dock menu, VoiceOver labels and an accessible seek bar (`NSAccessibilitySlider`).
 
 ## Phase 4.C (later)
 
