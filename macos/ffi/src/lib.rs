@@ -510,6 +510,12 @@ impl Player {
         self.inner.folder_position().map(|(i, n)| vec![i as u64, n as u64]).unwrap_or_default()
     }
 
+    /// Applies new settings at runtime (language preferences and subtitle mode for the next file,
+    /// hardware decoding and position memory immediately).
+    pub fn update_settings(&self, settings: Settings) -> Res<()> {
+        Ok(self.inner.update_settings(settings.into())?)
+    }
+
     // Render API. Call these on the thread that owns the current OpenGL context.
 
     pub fn attach_gl_renderer(&self, host: Arc<dyn RenderHost>) -> Res<()> {
