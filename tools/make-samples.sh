@@ -76,6 +76,10 @@ ffmpeg "${q[@]}" \
 "$py" "$root/tools/inject-spherical.py" 360-equirect-nometa.mp4 360-equirect-mono.mp4
 ffmpeg "${q[@]}" -i 360-equirect-mono.mp4 -c copy 360-equirect-mono.mkv
 "$py" "$root/tools/inject-spherical.py" --v1 --yaw 90 360-equirect-nometa.mp4 360-equirect-v1.mp4
+# The same with a silent audio track: render API mode loads a file without a renderer only when it has audio.
+ffmpeg "${q[@]}" -i 360-equirect-nometa.mp4 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v copy -c:a aac 360-audio-raw.mp4
+"$py" "$root/tools/inject-spherical.py" 360-audio-raw.mp4 360-equirect-mono-audio.mp4
+rm -f 360-audio-raw.mp4
 
 # Top-bottom stereo, 2560x2560: the top half is the pattern, the bottom half the same pattern
 # negated, so a viewer showing the wrong eye is obvious.

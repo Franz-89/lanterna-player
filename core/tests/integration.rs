@@ -1103,6 +1103,34 @@ fn render_mode_loads_file_without_renderer() {
     });
 }
 
+/// In render API mode the host projects 360 video: the core detects and reports the projection and keeps
+/// the view, but sets no shader and no output option in mpv. The sample has a (silent) audio track because
+/// without a renderer mpv only gets as far as loading when there is audio to play.
+#[test]
+fn render_mode_reports_projection_without_shader() {
+    if !sample_or_skip("360-equirect-mono-audio.mp4") {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |c| c.render_api = true);
+        let info = open_and_wait(&f, "360-equirect-mono-audio.mp4");
+        assert!(info.projection.is_360());
+        assert_eq!(f.player.projection(), info.projection);
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        assert_ne!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        f.player.set_view(40.0, 10.0, 60.0).unwrap();
+        assert_eq!(f.player.view(), ViewState { yaw: 40.0, pitch: 10.0, roll: 0.0, fov: 60.0 });
+        f.player.rotate_view(10.0, 0.0).unwrap();
+        assert_eq!(f.player.view().yaw, 50.0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        f.player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
+        wait_for(10, "projection notice", || !f.rec.projections.lock().unwrap().is_empty());
+        assert!(!f.player.projection().is_360());
+        f.player.shutdown();
+    });
+}
+
 struct NoopHost;
 impl RenderHost for NoopHost {
     fn get_proc_address(&self, _name: String) -> u64 {
