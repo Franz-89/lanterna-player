@@ -15,9 +15,12 @@ use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEven
 use crate::playlist::FolderPlaylist;
 use crate::resume::{ResumeRules, ResumeStore};
 use crate::settings::Settings;
-use crate::tracks::{TrackPrefs, choose_tracks};
+use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks};
 pub use crate::tracks::{Track, TrackKind};
 use crate::util::file_key;
+
+const HOOK_PRELOADED: &str = "on_preloaded";
+const HOOK_ID: u64 = 1000;
 
 /// Seconds between periodic resume saves while playing.
 const SAVE_INTERVAL: Duration = Duration::from_secs(15);
@@ -105,6 +108,9 @@ pub struct MediaInfo {
     pub chapters: Vec<Chapter>,
     /// Set when playback is resuming from a stored position (seconds).
     pub resume_position: Option<f64>,
+    /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
+    /// the time the callback runs on a UI thread) as the real load point.
+    pub loaded_at: Instant,
 }
 
 /// How exact a seek has to be.
@@ -150,6 +156,9 @@ pub trait PlayerListener: Send + Sync {
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded`
     /// means the first frame is on screen. Optional.
     fn on_playback_restarted(&self) {}
+    /// The track list of the loaded file changed (for example after `add_subtitle_file`). Never
+    /// called before `on_file_loaded` for the same file. Optional.
+    fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -171,6 +180,17 @@ struct FileCtx {
     guard: Option<(f64, Instant)>,
     seek_flag: bool,
     eof_notified: bool,
+    /// Resume position passed to `loadfile` as `start=`.
+    resume_start: Option<f64>,
+    /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
+    pending: Option<MediaInfo>,
+    /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
+    /// previous file's, so the state is set from this at FILE_LOADED.
+    chosen: Option<TrackChoice>,
+    /// Last track list known to the listener.
+    tracks: Vec<Track>,
+    /// Latest `track-list` seen from mpv for the current file (`None` until the first update).
+    observed_tracks: Option<Vec<Track>>,
 }
 
 struct Shared {
@@ -180,7 +200,7 @@ struct Shared {
     render_api: bool,
     mpv: Mpv,
     listener: Arc<dyn PlayerListener>,
-    settings: Settings,
+    settings: Mutex<Settings>,
     rules: ResumeRules,
     state: Mutex<PlaybackState>,
     file: Mutex<FileCtx>,
@@ -245,10 +265,13 @@ impl Player {
             ("paused-for-cache", MpvFormat::Flag),
             ("path", MpvFormat::String),
             ("demuxer-cache-time", MpvFormat::Double),
+            ("track-list", MpvFormat::Node),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
         }
+        // Track choice runs inside this hook, before decoders are created.
+        mpv.hook_add(HOOK_PRELOADED, HOOK_ID)?;
         if let Err(e) = mpv.request_log_messages("warn") {
             log::debug!("cannot request mpv log messages: {e}");
         }
@@ -263,7 +286,7 @@ impl Player {
             render_api: config.render_api,
             mpv,
             listener,
-            settings: config.settings,
+            settings: Mutex::new(config.settings),
             rules: config.resume_rules,
             state: Mutex::new(state),
             file: Mutex::new(FileCtx::default()),
@@ -462,6 +485,30 @@ impl Player {
         }
     }
 
+    /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next
+    /// file, and also re-run the subtitle choice for the current file when the subtitle mode or
+    /// the subtitle languages changed (the current audio track is kept). `remember_position`
+    /// applies immediately and `hardware_decoding` switches mpv's `hwdec` live.
+    pub fn update_settings(&self, new: Settings) -> Result<()> {
+        let s = self.alive()?;
+        let old = std::mem::replace(&mut *lock(&s.settings), new.clone());
+        let mut result = Ok(());
+        if old.hardware_decoding != new.hardware_decoding {
+            let value = if new.hardware_decoding { "auto-safe" } else { "no" };
+            if let Err(e) = s.mpv.set_property_string("hwdec", value) {
+                result = Err(e);
+            }
+        }
+        if (old.subtitle_mode != new.subtitle_mode || old.subtitle_languages != new.subtitle_languages)
+            && lock(&s.file).loaded
+            && let Err(e) = s.rechoose_subtitle()
+            && result.is_ok()
+        {
+            result = Err(e);
+        }
+        result
+    }
+
     /// Creates the OpenGL render context so mpv can draw into the host's framebuffer. Only for
     /// players created with `render_api = true`. Call it on the thread that owns the current OpenGL
     /// context, with that context current, before [`Player::open`]: until a renderer is attached mpv
@@ -561,18 +608,97 @@ impl Shared {
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let p = path_str(path)?;
         self.save_resume();
+        let key = file_key(path).ok();
+        let start = self.resume_start(key.as_deref());
         {
             let mut f = lock(&self.file);
             f.loaded = false;
-            f.key = None;
-            f.guard = None;
+            f.key = key;
+            f.guard = start.map(|s| (s, Instant::now()));
+            f.resume_start = start;
+            f.pending = None;
+            f.chosen = None;
             f.seek_flag = false;
             f.eof_notified = false;
             if playlist.is_some() {
                 f.playlist = playlist;
             }
         }
-        self.mpv.command(&["loadfile", p, "replace"])
+        let result = match start {
+            // The position goes in as a per-file option: no seek after loading.
+            Some(secs) => self.mpv.command(&["loadfile", p, "replace", "-1", &format!("start={secs:.3}")]),
+            None => self.mpv.command(&["loadfile", p, "replace"]),
+        };
+        if result.is_err() {
+            let mut f = lock(&self.file);
+            f.guard = None;
+            f.resume_start = None;
+        }
+        result
+    }
+
+    /// Stored position to start from, if resuming is on and the entry passes the rules.
+    fn resume_start(&self, key: Option<&str>) -> Option<f64> {
+        if !lock(&self.settings).remember_position {
+            return None;
+        }
+        let entry = lock(&self.resume).get(key?).cloned()?;
+        self.rules.should_resume(entry.position, entry.duration).then_some(entry.position)
+    }
+
+    fn track_prefs(&self) -> TrackPrefs {
+        let s = lock(&self.settings);
+        TrackPrefs {
+            audio_languages: s.audio_languages.clone(),
+            subtitle_languages: s.subtitle_languages.clone(),
+            subtitle_mode: s.subtitle_mode,
+        }
+    }
+
+    /// Chooses and applies the audio and subtitle track. Runs inside the `on_preloaded` hook, so
+    /// mpv has not created any decoder yet and the choice costs nothing.
+    fn apply_choice(&self, tracks: &[Track]) -> TrackChoice {
+        let choice = choose_tracks(tracks, &self.track_prefs());
+        if let Some(a) = choice.audio
+            && let Err(e) = self.mpv.set_property_i64("aid", a)
+        {
+            log::warn!("cannot select audio track {a}: {e}");
+        }
+        self.apply_subtitle(choice.subtitle);
+        choice
+    }
+
+    fn apply_subtitle(&self, id: Option<i64>) {
+        let result = match id {
+            Some(s) => self.mpv.set_property_i64("sid", s),
+            None => self.mpv.set_property_string("sid", "no"),
+        };
+        if let Err(e) = result {
+            log::warn!("cannot select subtitle track: {e}");
+        }
+    }
+
+    /// Re-runs the subtitle choice for the loaded file. The audio track in use stays: the choice
+    /// is made as if it were the only audio track.
+    fn rechoose_subtitle(&self) -> Result<()> {
+        let mut tracks = parse_tracks(&self.mpv.get_property_node("track-list")?);
+        let current_audio = self.mpv.get_property_string("aid").ok().and_then(|v| v.parse::<i64>().ok());
+        tracks.retain(|t| t.kind != TrackKind::Audio || Some(t.id) == current_audio);
+        let choice = choose_tracks(&tracks, &self.track_prefs());
+        self.apply_subtitle(choice.subtitle);
+        Ok(())
+    }
+
+    /// `on_preloaded` hook: pick the tracks and collect what the listener will be told.
+    fn on_preloaded(&self) {
+        let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        let tracks = parse_tracks(&list);
+        let choice = self.apply_choice(&tracks);
+        let path = self.mpv.get_property_string("path").unwrap_or_default();
+        let info = read_media_info(&self.mpv, path, tracks, &list);
+        let mut f = lock(&self.file);
+        f.pending = Some(info);
+        f.chosen = Some(choice);
     }
 
     fn call_listener<F: FnOnce(&dyn PlayerListener)>(&self, what: &str, f: F) {
@@ -586,7 +712,7 @@ impl Shared {
 
     /// Writes the current position of the loaded file to the resume store.
     fn save_resume(&self) {
-        if !self.settings.remember_position {
+        if !lock(&self.settings).remember_position {
             return;
         }
         let (key, position, duration) = {
@@ -672,7 +798,20 @@ impl Shared {
                 st.audio_track = None;
                 st.subtitle_track = None;
                 st.buffered = 0.0;
+                drop(st);
+                lock(&self.file).observed_tracks = None;
                 *dirty = true;
+            }
+            MpvEvent::Hook { name, id } => {
+                if name == HOOK_PRELOADED
+                    && catch_unwind(AssertUnwindSafe(|| self.on_preloaded())).is_err()
+                {
+                    log::error!("panic in the {name} hook");
+                }
+                // Always release mpv, whatever happened above.
+                if let Err(e) = self.mpv.hook_continue(id) {
+                    log::warn!("cannot continue hook {name}: {e}");
+                }
             }
             MpvEvent::FileLoaded => {
                 self.on_file_loaded();
@@ -680,6 +819,9 @@ impl Shared {
             }
             MpvEvent::EndFile { reason, error } => self.on_end_file(reason, error, dirty),
             MpvEvent::PlaybackRestart => {
+                // Tell the listener first: it marks the first frame, and the property read below
+                // is a round trip to mpv's busy playloop.
+                self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
                 // Every restart is a completed seek (or the start of playback): refresh the position
                 // even when a seek flag was already consumed by an earlier restart, because mpv does
                 // not reliably emit a time-pos change after a seek while paused and back-to-back
@@ -695,10 +837,11 @@ impl Shared {
                 if seeked {
                     self.save_resume();
                 }
-                self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
             }
             MpvEvent::PropertyChange { name, value, .. } => {
-                if self.on_property(&name, &value) {
+                if name == "track-list" {
+                    self.on_track_list(&value);
+                } else if self.on_property(&name, &value) {
                     *dirty = true;
                 }
             }
@@ -793,65 +936,79 @@ impl Shared {
         *dirty = true;
     }
 
+    /// FILE_LOADED: everything was gathered in the `on_preloaded` hook, so the listener is told
+    /// at once, without a single call into mpv that could wait for the video output.
     fn on_file_loaded(&self) {
-        let path = self.mpv.get_property_string("path").ok().or_else(|| lock(&self.state).path.clone());
-        let mut info = read_media_info(&self.mpv, path.clone().unwrap_or_default());
-        let key = path.as_deref().and_then(|p| file_key(Path::new(p)).ok());
+        let loaded_at = Instant::now();
+        let (pending, resume_start, key, observed, mut chosen) = {
+            let mut f = lock(&self.file);
+            (f.pending.take(), f.resume_start, f.key.clone(), f.observed_tracks.clone(), f.chosen.take())
+        };
+        let mut info = pending.unwrap_or_else(|| {
+            // The hook did not run (it always should): read what is needed now and choose the tracks late.
+            log::warn!("on_preloaded did not run; choosing tracks at file load");
+            let path = self.mpv.get_property_string("path").unwrap_or_default();
+            let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+            let tracks = parse_tracks(&list);
+            chosen = Some(self.apply_choice(&tracks));
+            read_media_info(&self.mpv, path, tracks, &list)
+        });
+        info.loaded_at = loaded_at;
+        // Tracks added between the hook and now (sub-auto) are already in the observed list.
+        if let Some(t) = observed
+            && !t.is_empty()
+        {
+            info.tracks = t;
+        }
+        if info.path.is_empty() {
+            info.path = lock(&self.state).path.clone().unwrap_or_default();
+        }
+        if info.video_width == 0 && info.tracks.iter().any(|t| t.kind == TrackKind::Video) {
+            // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
+            info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
+            info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
+        }
+        let key = key.or_else(|| file_key(Path::new(&info.path)).ok());
         {
             let mut f = lock(&self.file);
             f.loaded = true;
-            f.key = key.clone();
+            f.key = key;
             f.eof_notified = false;
+            f.tracks = info.tracks.clone();
         }
-        lock(&self.state).duration = info.duration;
-
-        // Track choice.
-        let prefs = TrackPrefs {
-            audio_languages: self.settings.audio_languages.clone(),
-            subtitle_languages: self.settings.subtitle_languages.clone(),
-            subtitle_mode: self.settings.subtitle_mode,
-        };
-        let choice = choose_tracks(&info.tracks, &prefs);
-        if let Some(a) = choice.audio
-            && let Err(e) = self.mpv.set_property_i64("aid", a)
         {
-            log::warn!("cannot select audio track {a}: {e}");
-        }
-        let sub_result = match choice.subtitle {
-            Some(s) => self.mpv.set_property_i64("sid", s),
-            None => self.mpv.set_property_string("sid", "no"),
-        };
-        if let Err(e) = sub_result {
-            log::warn!("cannot select subtitle track: {e}");
-        }
-
-        // Resume.
-        let mut resumed_from = None;
-        if self.settings.remember_position
-            && let Some(key) = key
-        {
-            let target = lock(&self.resume).get(&key).cloned();
-            if let Some(entry) = target
-                && self.rules.should_resume(entry.position, info.duration.max(entry.duration))
-            {
-                lock(&self.file).guard = Some((entry.position, Instant::now()));
-                match self.mpv.command(&["seek", &format!("{:.3}", entry.position), "absolute"]) {
-                    Ok(()) => {
-                        lock(&self.state).position = entry.position;
-                        resumed_from = Some(entry.position);
-                    }
-                    Err(e) => {
-                        log::warn!("cannot resume at {}: {e}", entry.position);
-                        lock(&self.file).guard = None;
-                    }
-                }
+            let mut st = lock(&self.state);
+            if info.duration > 0.0 {
+                st.duration = info.duration;
+            }
+            if let Some(start) = resume_start {
+                st.position = start;
+            }
+            if let Some(c) = chosen {
+                st.audio_track = c.audio;
+                st.subtitle_track = c.subtitle;
             }
         }
-        info.resume_position = resumed_from;
-        if info.path.is_empty() {
-            info.path = path.unwrap_or_default();
-        }
+        info.resume_position = resume_start;
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+    }
+
+    /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
+    /// from what it knows.
+    fn on_track_list(&self, value: &MpvNode) {
+        let tracks = parse_tracks(value);
+        let changed = {
+            let mut f = lock(&self.file);
+            f.observed_tracks = Some(tracks.clone());
+            let changed = f.loaded && f.tracks != tracks;
+            if changed {
+                f.tracks = tracks.clone();
+            }
+            changed
+        };
+        if changed {
+            self.call_listener("on_tracks_changed", |l| l.on_tracks_changed(tracks));
+        }
     }
 }
 
@@ -874,14 +1031,9 @@ fn track_id(v: &MpvNode) -> Option<i64> {
     }
 }
 
-fn read_media_info(mpv: &Mpv, path: String) -> MediaInfo {
-    let tracks = mpv.get_property_node("track-list").map(|n| parse_tracks(&n)).unwrap_or_default();
+fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode) -> MediaInfo {
     let chapters = mpv.get_property_node("chapter-list").map(|n| parse_chapters(&n)).unwrap_or_default();
-    let (mut w, mut h) = video_size_from_tracks(&mpv.get_property_node("track-list").unwrap_or(MpvNode::None));
-    if w == 0 || h == 0 {
-        w = mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
-        h = mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
-    }
+    let (w, h) = video_size_from_tracks(list);
     MediaInfo {
         path,
         duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
@@ -891,6 +1043,7 @@ fn read_media_info(mpv: &Mpv, path: String) -> MediaInfo {
         tracks,
         chapters,
         resume_position: None,
+        loaded_at: Instant::now(),
     }
 }
 

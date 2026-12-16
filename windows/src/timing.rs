@@ -44,9 +44,10 @@ pub fn mark_window() {
     WINDOW_MS.store(now_ms(), Ordering::Relaxed);
 }
 
-/// The file is loaded (first call only).
-pub fn mark_loaded() {
-    let _ = LOADED_MS.compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed);
+/// The file is loaded, given the instant the core received mpv's FILE_LOADED (first call only).
+pub fn mark_loaded_at(at: std::time::Instant) {
+    let ago = i64::try_from(at.elapsed().as_millis()).unwrap_or(0);
+    let _ = LOADED_MS.compare_exchange(-1, now_ms() - ago, Ordering::Relaxed, Ordering::Relaxed);
 }
 
 /// The first frame after loading is on screen (first call only, and only after `mark_loaded`).

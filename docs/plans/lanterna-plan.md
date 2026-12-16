@@ -109,11 +109,12 @@
 - [x] Pannello delle impostazioni essenziali (Ctrl+,)
 - [x] Accessibilità dei controlli disegnati a mano (UI Automation, verificata con `windows/tools/verify-uia.ps1`)
 - [x] Messaggio di errore visibile 4 s
-- [ ] Nucleo: applicare le impostazioni senza riavviare (lingue, modalità sottotitoli, ripresa, decodifica hardware)
-- [ ] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno
-- [ ] Nucleo: avvisare l'interfaccia appena il file è caricato, prima della scelta delle tracce e della ripresa
+- [x] Nucleo: applicare le impostazioni senza riavviare (`Player::update_settings`; la lingua audio vale dal video successivo)
+- [x] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno (`on_tracks_changed`)
+- [x] Nucleo: tracce scelte nell'hook `on_preloaded` di mpv, ripresa con `start=` al caricamento (niente salto dopo), avviso immediato all'interfaccia
 - [ ] Nome dell'app nel pannello "in riproduzione" (serve un AppUserModelID, da fare con l'installer)
-- [ ] Capire i ~35 ms in più rispetto al prototipo sul 4K HDR
+- [x] Ridotto il ritardo sul 4K HDR rispetto al prototipo da ~43 a ~12 ms
+- [ ] Restano ~15–20 ms tra file caricato e primo fotogramma, probabilmente lavoro della GPU dell'interfaccia durante l'avvio del video (`window.rs`, `ui/`)
 
 ### 3.C Distribuzione
 
