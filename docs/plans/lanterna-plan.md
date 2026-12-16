@@ -167,8 +167,8 @@
 
 ### 4.A Base dell'app
 
-- [ ] Nucleo: contesto di rendering OpenGL di mpv (`mpv_render_context`) in `core/src/mpv.rs` e modalità "render" del `Player` (`vo=libmpv`), indipendente dalla piattaforma e coperta da test; PR separata, da unire anche in `initial-development`
-- [ ] Crate `macos/ffi` (`lanterna-ffi`) con i binding UniFFI del nucleo, test Rust e generazione del codice Swift
+- [x] Nucleo: contesto di rendering OpenGL di mpv (`mpv_render_context`) in `core/src/mpv.rs` e modalità "render" del `Player` (`vo=libmpv`), indipendente dalla piattaforma e coperta da test; PR separata, da unire anche in `initial-development`
+- [x] Crate `macos/ffi` (`lanterna-ffi`) con i binding UniFFI del nucleo, test Rust e generazione del codice Swift
 - [ ] Pacchetto Swift e `macos/build.sh` che produce `Lanterna.app`; una prova Swift apre un campione tramite il ponte
 - [ ] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, `--measure`; tempi nella stessa fascia di Windows
 - [ ] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
@@ -179,6 +179,8 @@
 - [ ] Barra dei menu di base con le scorciatoie
 - [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [ ] Verifica con input reale, catture e misure di avvio
+
+- Binding Swift (4.A): UniFFI `=0.33.0`, tipi specchio con `From` nei due versi (non `uniffi::remote`), errore `LanternaError`. `macos/ffi/generate-swift.sh [--debug]` scrive in `macos/Generated/` (`lanterna_ffi.swift`, `lanterna_ffiFFI.h`, `module.modulemap`); il bindgen va con `--no-format` perché `swift-format` si blocca sul file generato. Si collega `liblanterna_ffi.a` con `-framework CoreFoundation -framework Security -framework SystemConfiguration`; `tools/swift-smoke.sh` ne è l'esempio funzionante (durata del campione 1080p letta da Swift). Il `RenderHost` e l'`fbo` di `render_frame` vanno chiamati sul thread del contesto GL; nelle app AppKit l'`fbo` del `CAOpenGLLayer` va letto dal framebuffer legato (non è 0).
 
 ### 4.B Integrazioni macOS e menu
 

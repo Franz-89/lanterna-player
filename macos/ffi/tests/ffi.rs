@@ -1,0 +1,214 @@
+//! Exercises the Swift-facing API from Rust, with a Rust implementation of the foreign listener.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use lanterna_ffi::*;
+
+fn mpv_path() -> Option<String> {
+    let p = std::env::var("LANTERNA_MPV_DLL").unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
+    if Path::new(&p).exists() {
+        Some(p)
+    } else {
+        eprintln!("skipping: libmpv not found at {p} (set LANTERNA_MPV_DLL)");
+        None
+    }
+}
+
+fn sample(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name).to_string_lossy().into_owned()
+}
+
+#[derive(Default)]
+struct Events {
+    loaded: Vec<MediaInfo>,
+    ends: Vec<EndReason>,
+    errors: Vec<String>,
+    states: Vec<PlaybackState>,
+}
+
+#[derive(Default)]
+struct Recorder {
+    ev: Mutex<Events>,
+    cv: Condvar,
+}
+
+impl Recorder {
+    fn wait<F: Fn(&Events) -> bool>(&self, what: &str, f: F) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut g = self.ev.lock().unwrap();
+        while !f(&g) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "timed out waiting for {what}");
+            g = self.cv.wait_timeout(g, left).unwrap().0;
+        }
+    }
+}
+
+impl PlayerListener for Recorder {
+    fn on_state_changed(&self, state: PlaybackState) {
+        self.ev.lock().unwrap().states.push(state);
+        self.cv.notify_all();
+    }
+    fn on_file_loaded(&self, info: MediaInfo) {
+        self.ev.lock().unwrap().loaded.push(info);
+        self.cv.notify_all();
+    }
+    fn on_end_of_file(&self, reason: EndReason) {
+        self.ev.lock().unwrap().ends.push(reason);
+        self.cv.notify_all();
+    }
+    fn on_error(&self, message: String) {
+        self.ev.lock().unwrap().errors.push(message);
+        self.cv.notify_all();
+    }
+    fn on_playback_restarted(&self) {}
+}
+
+fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
+    let mut settings = load_settings(dir.to_string_lossy().into_owned()).unwrap();
+    settings.remember_position = false;
+    Player::new(
+        mpv.to_string(),
+        dir.to_string_lossy().into_owned(),
+        false,
+        vec![MpvOption { key: "ao".into(), value: "null".into() }],
+        settings,
+        rec.clone(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn opens_file_and_converts_media_info() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.open(sample("h264-1080p.mp4")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    {
+        let e = rec.ev.lock().unwrap();
+        let info = &e.loaded[0];
+        assert!(info.duration > 1.0, "duration {}", info.duration);
+        assert_eq!((info.video_width, info.video_height), (1920, 1080));
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Video));
+    }
+    player.shutdown();
+    player.shutdown();
+}
+
+#[test]
+fn multi_track_file_reports_tracks() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.open(sample("multi-audio-subs.mkv")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    {
+        let e = rec.ev.lock().unwrap();
+        let tracks = &e.loaded[0].tracks;
+        let count = |k: TrackKind| tracks.iter().filter(|t| t.kind == k).count();
+        assert!(count(TrackKind::Audio) >= 2, "{tracks:?}");
+        assert!(count(TrackKind::Subtitle) >= 1, "{tracks:?}");
+    }
+    player.shutdown();
+}
+
+#[test]
+fn pause_and_seek_are_reflected_in_state() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.open(sample("h264-1080p.mp4")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    player.set_paused(true).unwrap();
+    rec.wait("paused", |e| e.states.last().is_some_and(|s| s.paused));
+    assert!(player.state().paused);
+    player.seek_absolute_with(1.0, SeekPrecision::Exact).unwrap();
+    rec.wait("seek", |e| e.states.last().is_some_and(|s| (s.position - 1.0).abs() < 0.2));
+    player.set_paused(false).unwrap();
+    rec.wait("resumed", |e| e.states.last().is_some_and(|s| !s.paused));
+    player.shutdown();
+}
+
+#[test]
+fn truncated_file_does_not_load_cleanly() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    // Either open() fails with a mapped error, or the failure arrives through the listener.
+    match player.open(sample("truncated.mp4")) {
+        Err(e) => assert!(!e.to_string().is_empty()),
+        Ok(()) => rec.wait("error or end", |e| !e.errors.is_empty() || e.ends.contains(&EndReason::Error)),
+    }
+    player.shutdown();
+}
+
+#[test]
+fn errors_are_mapped() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let err = Player::new(
+        "/nonexistent/libmpv.dylib".into(),
+        dir.path().to_string_lossy().into_owned(),
+        false,
+        vec![],
+        load_settings(dir.path().to_string_lossy().into_owned()).unwrap(),
+        rec,
+    );
+    assert!(matches!(err, Err(LanternaError::LibraryLoad { .. })));
+
+    let Some(mpv) = mpv_path() else { return };
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.shutdown();
+    assert!(matches!(player.toggle_pause(), Err(LanternaError::Shutdown)));
+}
+
+#[test]
+fn render_api_requires_a_player_with_render_api() {
+    let Some(mpv) = mpv_path() else { return };
+    struct NoHost;
+    impl RenderHost for NoHost {
+        fn get_proc_address(&self, _: String) -> u64 {
+            0
+        }
+        fn on_frame_ready(&self) {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    assert!(matches!(player.attach_gl_renderer(Arc::new(NoHost)), Err(LanternaError::InvalidArgument { .. })));
+    player.shutdown();
+}
+
+#[test]
+fn thumbnail_generator_produces_a_file() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let generator = ThumbnailGenerator::new(mpv, dir.path().to_string_lossy().into_owned()).unwrap();
+    let thumb = generator.thumbnail_at(sample("h264-1080p.mp4"), 1.0).unwrap();
+    assert!(Path::new(&thumb).exists(), "{thumb}");
+    generator.shutdown();
+}
+
+#[test]
+fn settings_round_trip_through_mirror_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s = load_settings(d.clone()).unwrap();
+    s.audio_languages = vec!["it".into(), "en".into()];
+    s.subtitle_mode = SubtitleMode::Always;
+    s.volume = 42;
+    s.seek_step_secs = 10;
+    s.window = Some(WindowGeometry { x: 10, y: 20, width: 800, height: 600, maximized: true });
+    save_settings(s.clone(), d.clone()).unwrap();
+    assert_eq!(load_settings(d).unwrap(), s);
+    assert!(!default_dirs().config_dir.is_empty());
+    assert!(!os_language().is_empty());
+}

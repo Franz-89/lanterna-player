@@ -1,0 +1,30 @@
+[package]
+name = "lanterna-ffi"
+version = "0.1.0"
+edition = "2024"
+description = "UniFFI bridge exposing lanterna-core to the macOS app (Swift)"
+publish = false
+
+# Not part of the root workspace: the macOS build has its own lockfile and target dir.
+[workspace]
+
+[lib]
+name = "lanterna_ffi"
+crate-type = ["staticlib", "cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "bindgen/main.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only needed to run the binding generator; the app library does not pull the CLI.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+lanterna-core = { path = "../../core" }
+uniffi = "=0.33.0"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
