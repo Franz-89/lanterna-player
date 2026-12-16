@@ -161,23 +161,46 @@ final class SliderView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        isDragging = true
-        animateGrow(to: 1)
         onHover?(nil)
-        onBegin?(fraction(event))
+        begin(at: fraction(event))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard isDragging else { return }
-        onChange?(fraction(event))
+        move(to: fraction(event))
     }
 
     override func mouseUp(with event: NSEvent) {
         guard isDragging else { return }
-        isDragging = false
         hovered = bounds.contains(convert(event.locationInWindow, from: nil))
+        end(at: fraction(event))
+    }
+
+    // MARK: Interaction steps (the mouse handlers call these; tests call them directly)
+
+    /// A press: the slider follows the pointer by itself. While it is dragged the owner does not push
+    /// the player's value back (that would make the knob lag behind), so the drawn value has to come
+    /// from here; it is also what stays drawn once the drag ends.
+    func begin(at fraction: Double) {
+        guard isEnabled else { return }
+        isDragging = true
+        animateGrow(to: 1)
+        value = fraction
+        onBegin?(fraction)
+    }
+
+    func move(to fraction: Double) {
+        guard isDragging else { return }
+        value = fraction
+        onChange?(fraction)
+    }
+
+    func end(at fraction: Double) {
+        guard isDragging else { return }
+        isDragging = false
         if !hovered { animateGrow(to: 0) }
-        onEnd?(fraction(event))
+        value = fraction
+        onEnd?(fraction)
     }
 
     /// Eases the hover growth of the track and the knob over `Theme.hoverAnim`.
