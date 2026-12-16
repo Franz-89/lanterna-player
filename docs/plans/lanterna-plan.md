@@ -208,8 +208,8 @@
 - [x] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
 - [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
 - [ ] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
-- [ ] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
-- [ ] Barra dei menu di base con le scorciatoie
+- [x] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
+- [x] Barra dei menu di base con le scorciatoie
 - [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [ ] Verifica con input reale, catture e misure di avvio
 
