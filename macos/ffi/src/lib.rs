@@ -739,6 +739,16 @@ impl Player {
         Ok(self.inner.reset_view()?)
     }
 
+    /// Reads an mpv property as text (for example `video-params/gamma`); an error when it is unavailable.
+    pub fn mpv_property(&self, name: String) -> Res<String> {
+        Ok(self.inner.mpv_property(&name)?)
+    }
+
+    /// Sets an mpv property or option at runtime (the output colour options for HDR on an EDR screen).
+    pub fn set_mpv_property(&self, name: String, value: String) -> Res<()> {
+        Ok(self.inner.set_mpv_property(&name, &value)?)
+    }
+
     pub fn report_swap(&self) {
         self.inner.report_swap();
     }

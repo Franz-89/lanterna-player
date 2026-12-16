@@ -27,6 +27,8 @@ final class SpherePass {
     private(set) var size = (width: Int32(0), height: Int32(0))
     /// True right after the texture was (re)created: it holds no picture yet.
     private(set) var isEmpty = true
+    /// Whether the texture is 16-bit float.
+    private(set) var isFloat = false
 
     /// The texture size for a video of `video` pixels: the video's size, shrunk to fit `limit`.
     static func textureSize(video: CGSize, limit: Int32) -> (width: Int32, height: Int32) {
@@ -37,15 +39,16 @@ final class SpherePass {
         return (max(Int32((Double(w) * k).rounded()), 1), max(Int32((Double(h) * k).rounded()), 1))
     }
 
-    /// Makes the offscreen target ready for a video of `video` pixels (recreated only when its size changes).
+    /// Makes the offscreen target ready for a video of `video` pixels, 16-bit float per channel when `float`
+    /// (the HDR picture on an EDR layer), else 8-bit. Recreated only when its size or format changes.
     /// False when the pass cannot work (the caller draws the picture flat).
-    func prepare(video: CGSize) -> Bool {
+    func prepare(video: CGSize, float: Bool = false) -> Bool {
         guard !broken else { return false }
         if program == 0, !build() { broken = true; return false }
         var limit: GLint = 4096
         glGetIntegerv(GLenum(GL_MAX_TEXTURE_SIZE), &limit)
         let wanted = Self.textureSize(video: video, limit: limit)
-        if wanted != size || texture == 0 { return resize(wanted) }
+        if wanted != size || texture == 0 || float != isFloat { return resize(wanted, float: float) }
         return true
     }
 
@@ -89,15 +92,20 @@ final class SpherePass {
         if program != 0 { glDeleteProgram(program) }
         framebuffer = 0; texture = 0; vao = 0; program = 0
         size = (0, 0)
+        isFloat = false
     }
 
     // MARK: GL objects
 
-    private func resize(_ wanted: (width: Int32, height: Int32)) -> Bool {
+    private func resize(_ wanted: (width: Int32, height: Int32), float: Bool) -> Bool {
         if framebuffer == 0 { glGenFramebuffers(1, &framebuffer) }
         if texture == 0 { glGenTextures(1, &texture) }
         glBindTexture(GLenum(GL_TEXTURE_2D), texture)
-        glTexImage2D(GLenum(GL_TEXTURE_2D), 0, GL_RGBA8, wanted.width, wanted.height, 0, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil)
+        if float {
+            glTexImage2D(GLenum(GL_TEXTURE_2D), 0, GL_RGBA16F, wanted.width, wanted.height, 0, GLenum(GL_RGBA), GLenum(GL_HALF_FLOAT), nil)
+        } else {
+            glTexImage2D(GLenum(GL_TEXTURE_2D), 0, GL_RGBA8, wanted.width, wanted.height, 0, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil)
+        }
         glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MIN_FILTER), GL_LINEAR)
         glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MAG_FILTER), GL_LINEAR)
         glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_S), GL_CLAMP_TO_EDGE)
@@ -110,6 +118,7 @@ final class SpherePass {
         let ok = glCheckFramebufferStatus(GLenum(GL_FRAMEBUFFER)) == GLenum(GL_FRAMEBUFFER_COMPLETE)
         glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(previous))
         size = wanted
+        isFloat = float
         isEmpty = true
         if !ok { Log.error("360: the offscreen framebuffer is incomplete"); broken = true }
         return ok
