@@ -10,9 +10,9 @@
 - [x] Creare il repo pubblico e il brief
 
 ## Fase 2: costruzione
-- [ ] Gemini costruisce `site/index.html` con la taste-skill fino al gate
-- [ ] Workflow GitHub Pages che pubblica `site/`
-- [ ] Release 0.1.0 in bozza con l'installer allegato
+- [x] Gemini costruisce `site/index.html` con la taste-skill fino al gate
+- [x] Workflow GitHub Pages che pubblica `site/`
+- [x] Release 0.1.0 in bozza con l'installer allegato
 
 ## Fase 3: rifinitura e verifica
 - [ ] Codex `gpt-6.3-astra` rifinisce l'aspetto
