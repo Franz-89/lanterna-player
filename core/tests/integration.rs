@@ -1,0 +1,479 @@
+//! Integration tests against the real libmpv. Skipped (with a message) when the DLL is missing.
+//! Every test runs under a timeout and tests are serialised so timing stays predictable.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lanterna_core::mpv::MpvLib;
+use lanterna_core::{
+    CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules,
+    ResumeStore, SubtitleMode, ThumbnailGenerator, TrackKind,
+};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn dll() -> Option<PathBuf> {
+    let p = std::env::var_os("LANTERNA_MPV_DLL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\WebDev\lanterna\vendor\libmpv\libmpv-2.dll"));
+    if p.is_file() {
+        Some(p)
+    } else {
+        eprintln!("SKIPPED: libmpv not found at {}", p.display());
+        None
+    }
+}
+
+fn sample(name: &str) -> PathBuf {
+    let dir = std::env::var_os("LANTERNA_SAMPLES").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\lanterna\samples"));
+    dir.join(name)
+}
+
+/// Runs `f` on a thread and fails the test if it does not finish within `secs`.
+fn run<F: FnOnce(PathBuf) + Send + 'static>(secs: u64, f: F) {
+    let Some(dll) = dll() else { return };
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        f(dll);
+        let _ = tx.send(());
+    });
+    match rx.recv_timeout(Duration::from_secs(secs)) {
+        Ok(()) => handle.join().expect("test body panicked"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            handle.join().expect("test body panicked");
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("test timed out after {secs}s (hang?)"),
+    }
+}
+
+fn wait_for(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+#[derive(Default)]
+struct Recorder {
+    loaded: Mutex<Vec<MediaInfo>>,
+    eof: Mutex<Vec<EndReason>>,
+    errors: Mutex<Vec<String>>,
+    states: AtomicUsize,
+}
+
+impl PlayerListener for Recorder {
+    fn on_state_changed(&self, _state: PlaybackState) {
+        self.states.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_file_loaded(&self, info: MediaInfo) {
+        self.loaded.lock().unwrap().push(info);
+    }
+    fn on_end_of_file(&self, reason: EndReason) {
+        self.eof.lock().unwrap().push(reason);
+    }
+    fn on_error(&self, message: String) {
+        self.errors.lock().unwrap().push(message);
+    }
+}
+
+struct Fixture {
+    player: Arc<Player>,
+    rec: Arc<Recorder>,
+    data: tempfile::TempDir,
+}
+
+fn start(dll: &Path, tweak: impl FnOnce(&mut PlayerConfig)) -> Fixture {
+    let data = tempfile::tempdir().unwrap();
+    let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+    cfg.settings.audio_languages = vec!["en".into()];
+    cfg.settings.subtitle_languages = vec!["it".into()];
+    tweak(&mut cfg);
+    let rec = Arc::new(Recorder::default());
+    let player = Player::new(cfg, rec.clone()).expect("player");
+    Fixture { player, rec, data }
+}
+
+fn open_and_wait(f: &Fixture, name: &str) -> MediaInfo {
+    let before = f.rec.loaded.lock().unwrap().len();
+    f.player.open(&sample(name)).unwrap();
+    wait_for(20, "file loaded", || f.rec.loaded.lock().unwrap().len() > before);
+    f.rec.loaded.lock().unwrap().last().unwrap().clone()
+}
+
+#[test]
+fn lib_loads_and_reports_version() {
+    run(30, |dll| {
+        let lib = MpvLib::load(&dll).unwrap();
+        assert!(lib.client_api_version() >> 16 >= 2);
+        assert!(!lib.error_string(-4).is_empty());
+        assert!(matches!(MpvLib::load(Path::new("Z:/nope/libmpv.dll")), Err(CoreError::LibraryLoad(_))));
+    });
+}
+
+#[test]
+fn open_reports_file_loaded_and_duration() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        assert!((info.duration - 30.0).abs() < 1.0, "duration {}", info.duration);
+        assert_eq!((info.video_width, info.video_height), (1920, 1080));
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Video));
+        wait_for(10, "state duration", || f.player.state().duration > 29.0);
+        wait_for(10, "playback advances", || f.player.state().position > 0.3);
+        assert!(f.rec.states.load(Ordering::SeqCst) > 0);
+        assert!(f.player.state().path.is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn hevc_hdr_sample_opens() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
+        assert!((info.duration - 15.0).abs() < 1.0);
+        assert_eq!(info.video_width, 3840);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn pause_seek_volume_speed_mute_reflected_in_state() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        p.toggle_pause().unwrap();
+        wait_for(10, "unpaused", || !p.state().paused);
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused again", || p.state().paused);
+
+        p.seek_absolute(20.0).unwrap();
+        wait_for(10, "seek absolute", || (p.state().position - 20.0).abs() < 1.5);
+        p.seek_relative(-10.0).unwrap();
+        wait_for(10, "seek relative", || (p.state().position - 10.0).abs() < 1.5);
+
+        p.set_volume(55.0).unwrap();
+        wait_for(10, "volume", || (p.state().volume - 55.0).abs() < 0.01);
+        p.set_volume(500.0).unwrap();
+        wait_for(10, "volume clamped", || (p.state().volume - 130.0).abs() < 0.01);
+        p.set_muted(true).unwrap();
+        wait_for(10, "muted", || p.state().muted);
+
+        p.set_speed(2.0).unwrap();
+        wait_for(10, "speed", || (p.state().speed - 2.0).abs() < 0.01);
+        p.set_speed(100.0).unwrap();
+        wait_for(10, "speed clamped", || (p.state().speed - 4.0).abs() < 0.01);
+
+        assert!(matches!(p.set_volume(f64::NAN), Err(CoreError::InvalidArgument(_))));
+        p.shutdown();
+    });
+}
+
+#[test]
+fn mkv_media_info_lists_tracks() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let audio: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        let subs: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        assert_eq!(audio.len(), 2, "{:?}", info.tracks);
+        assert_eq!(subs.len(), 1);
+        let langs: Vec<_> = audio.iter().filter_map(|t| t.lang.as_deref()).collect();
+        assert!(langs.contains(&"ita") && langs.contains(&"eng"), "{langs:?}");
+        assert_eq!(subs[0].lang.as_deref(), Some("ita"));
+        assert!(!subs[0].external);
+        assert!((info.duration - 20.0).abs() < 1.0);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn track_choice_is_applied_on_file_loaded() {
+    run(90, |dll| {
+        // English audio preferred, Italian subtitles wanted: the audio is not Italian, so auto shows them.
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let id_of = |lang: &str| info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some(lang)).unwrap().id;
+        let sub_id = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle).unwrap().id;
+        wait_for(10, "eng audio + ita sub", || {
+            let s = f.player.state();
+            s.audio_track == Some(id_of("eng")) && s.subtitle_track == Some(sub_id)
+        });
+        f.player.shutdown();
+
+        // Italian audio preferred: the auto mode shows no subtitle.
+        let f = start(&dll, |c| c.settings.audio_languages = vec!["it".into()]);
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        wait_for(10, "ita audio", || f.player.state().audio_track == Some(ita));
+        wait_for(10, "no subtitle", || f.player.state().subtitle_track.is_none());
+        f.player.shutdown();
+
+        // Always: subtitle shown whatever the audio.
+        let f = start(&dll, |c| {
+            c.settings.audio_languages = vec!["it".into()];
+            c.settings.subtitle_mode = SubtitleMode::Always;
+        });
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        wait_for(10, "subtitle on", || f.player.state().subtitle_track.is_some());
+        f.player.select_subtitle(None).unwrap();
+        wait_for(10, "subtitle off", || f.player.state().subtitle_track.is_none());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn external_subtitle_can_be_added() {
+    run(60, |dll| {
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(f.player.state().subtitle_track.is_none());
+        f.player.add_subtitle_file(&sample("subs.ass")).unwrap();
+        wait_for(10, "external subtitle selected", || f.player.state().subtitle_track.is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn resume_is_written_and_applied_on_reopen() {
+    run(120, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let rules = ResumeRules { min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+        let make = |dll: &Path| {
+            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+            cfg.resume_rules = rules;
+            let rec = Arc::new(Recorder::default());
+            (Player::new(cfg, rec.clone()).unwrap(), rec)
+        };
+
+        let (p, rec) = make(&dll);
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.seek_absolute(20.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 20.0).abs() < 1.5);
+        wait_for(10, "resume.json written", || {
+            let store = ResumeStore::load(data.path());
+            store.len() == 1 && std::fs::read_to_string(data.path().join("resume.json")).unwrap().contains("\"position\":")
+        });
+        p.set_paused(true).unwrap();
+        p.shutdown();
+        drop(p);
+
+        let (p, rec) = make(&dll);
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded again", || !rec.loaded.lock().unwrap().is_empty());
+        wait_for(10, "resumed near 20s", || {
+            let pos = p.state().position;
+            (18.0..26.0).contains(&pos)
+        });
+        p.shutdown();
+    });
+}
+
+#[test]
+fn reaching_the_end_clears_the_resume_entry() {
+    run(120, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let mut cfg = PlayerConfig::new(dll.clone(), data.path().to_path_buf());
+        cfg.resume_rules = ResumeRules { min_position: 2.0, end_margin: 1.0, max_fraction: 0.95 };
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        p.open(&sample("multi-audio-subs.mkv")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.seek_absolute(10.0).unwrap();
+        wait_for(10, "entry stored", || ResumeStore::load(data.path()).len() == 1);
+        p.set_speed(4.0).unwrap();
+        p.seek_absolute(18.0).unwrap();
+        wait_for(30, "end of file", || rec.eof.lock().unwrap().contains(&EndReason::Eof));
+        assert!(p.state().eof_reached);
+        wait_for(10, "entry cleared", || ResumeStore::load(data.path()).is_empty());
+        p.shutdown();
+    });
+}
+
+#[test]
+fn truncated_file_does_not_panic() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.open(&sample("truncated.mp4")).unwrap();
+        wait_for(30, "error or end of playback", || {
+            !f.rec.errors.lock().unwrap().is_empty() || !f.rec.eof.lock().unwrap().is_empty()
+        });
+        let errors = f.rec.errors.lock().unwrap().clone();
+        assert!(!errors.is_empty(), "no error reported for a damaged file");
+        assert!(f.rec.eof.lock().unwrap().contains(&EndReason::Error));
+        // The player stays usable.
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn bad_input_is_an_error_not_a_panic() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        assert!(f.player.open(Path::new("Z:/missing/none.mkv")).is_err());
+        assert!(f.player.seek_absolute(f64::INFINITY).is_err());
+        // No file loaded: commands that need one must fail or no-op, never panic.
+        let _ = f.player.next_chapter();
+        let _ = f.player.previous_chapter();
+        let _ = f.player.select_audio(99);
+        let _ = f.player.seek_absolute(5.0);
+        assert!(!f.player.next_in_folder().unwrap());
+        assert!(!f.player.previous_in_folder().unwrap());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn folder_navigation_walks_natural_order() {
+    run(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["ep2.mkv", "ep10.mkv"] {
+            std::fs::copy(sample("multi-audio-subs.mkv"), dir.path().join(n)).unwrap();
+        }
+        let f = start(&dll, |_| {});
+        f.player.open(&dir.path().join("ep2.mkv")).unwrap();
+        wait_for(20, "ep2 loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(!f.player.previous_in_folder().unwrap());
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "ep10 loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].path.ends_with("ep10.mkv"));
+        assert!(!f.player.next_in_folder().unwrap());
+        assert!(f.player.previous_in_folder().unwrap());
+        wait_for(20, "back to ep2", || f.rec.loaded.lock().unwrap().len() == 3);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn chapter_commands_are_safe_without_chapters() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        f.player.next_chapter().unwrap();
+        f.player.previous_chapter().unwrap();
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn screenshot_works_or_fails_cleanly_headless() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        let out = f.data.path().join("shot.png");
+        match f.player.screenshot(&out) {
+            Ok(()) => assert!(out.is_file()),
+            Err(e) => eprintln!("screenshot unavailable with vo=null (expected): {e}"),
+        }
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn shutdown_is_clean_idempotent_and_blocks_further_use() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "h264-1080p.mp4");
+        let t = Instant::now();
+        f.player.shutdown();
+        f.player.shutdown();
+        assert!(t.elapsed() < Duration::from_secs(10), "shutdown took {:?}", t.elapsed());
+        assert!(matches!(f.player.toggle_pause(), Err(CoreError::Shutdown)));
+        assert!(matches!(f.player.open(&sample("h264-1080p.mp4")), Err(CoreError::Shutdown)));
+
+        // Dropping without an explicit shutdown must not hang either.
+        let g = start(&dll, |_| {});
+        open_and_wait(&g, "multi-audio-subs.mkv");
+        drop(g);
+    });
+}
+
+#[test]
+fn listener_panic_does_not_kill_the_player() {
+    struct Bad(AtomicUsize);
+    impl PlayerListener for Bad {
+        fn on_state_changed(&self, _: PlaybackState) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            panic!("boom");
+        }
+        fn on_file_loaded(&self, _: MediaInfo) {
+            panic!("boom");
+        }
+        fn on_end_of_file(&self, _: EndReason) {}
+        fn on_error(&self, _: String) {}
+    }
+    run(60, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let bad = Arc::new(Bad(AtomicUsize::new(0)));
+        let p = Player::new(PlayerConfig::new(dll, data.path().to_path_buf()), bad.clone()).unwrap();
+        p.open(&sample("multi-audio-subs.mkv")).unwrap();
+        wait_for(20, "events keep flowing", || bad.0.load(Ordering::SeqCst) > 5);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn thumbnails_are_produced_cached_and_cancelled() {
+    run(120, |dll| {
+        let lib = MpvLib::load(&dll).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let gen_ = Arc::new(ThumbnailGenerator::new(lib, cache.path()).unwrap());
+        let video = sample("h264-1080p.mp4");
+
+        let p1 = gen_.thumbnail_at(&video, 12.3).unwrap();
+        let bytes = std::fs::read(&p1).unwrap();
+        assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF], "not a JPEG");
+        assert!(bytes.len() > 500);
+        // Same 5 s bucket -> same cached file, no new work.
+        let t = Instant::now();
+        assert_eq!(gen_.thumbnail_at(&video, 14.9).unwrap(), p1);
+        assert!(t.elapsed() < Duration::from_millis(200));
+        // Different bucket -> different file.
+        let p2 = gen_.thumbnail_at(&video, 25.0).unwrap();
+        assert_ne!(p1, p2);
+        assert!(p2.is_file());
+
+        // A burst of requests for one file: the last one succeeds, superseded ones are cancelled or done.
+        let handles: Vec<_> = [1.0, 6.0, 11.0, 16.0, 21.0]
+            .into_iter()
+            .map(|s| {
+                let (g, v) = (gen_.clone(), video.clone());
+                std::thread::spawn(move || {
+                    let r = g.thumbnail_at(&v, s);
+                    (s, r)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        for (s, r) in &results {
+            match r {
+                Ok(p) => assert!(p.is_file(), "{s}"),
+                Err(CoreError::Cancelled) => {}
+                Err(e) => panic!("unexpected error for {s}: {e}"),
+            }
+        }
+        assert!(results.iter().any(|(_, r)| r.is_ok()));
+
+        assert!(matches!(gen_.thumbnail_at(&video, -1.0), Err(CoreError::InvalidArgument(_))));
+        assert!(gen_.thumbnail_at(Path::new("Z:/missing.mp4"), 1.0).is_err());
+        // A time past the end is clamped by mpv to the last frame; either outcome is acceptable, no panic.
+        if let Ok(p) = gen_.thumbnail_at(&video, 5000.0) {
+            assert!(p.is_file());
+        }
+        gen_.shutdown();
+        assert!(matches!(gen_.thumbnail_at(&video, 40.0), Err(CoreError::Shutdown)));
+    });
+}

@@ -1,0 +1,41 @@
+//! The single error type of the crate.
+
+use thiserror::Error;
+
+/// Result alias used across the crate.
+pub type Result<T> = std::result::Result<T, CoreError>;
+
+/// Every failure the core can report. Plain data only, so it can cross an FFI boundary later.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum CoreError {
+    /// The libmpv DLL or one of its symbols could not be loaded.
+    #[error("cannot load libmpv: {0}")]
+    LibraryLoad(String),
+    /// libmpv returned a negative error code.
+    #[error("mpv error {code}: {message}")]
+    Mpv { code: i32, message: String },
+    /// File system problem.
+    #[error("i/o error: {0}")]
+    Io(String),
+    /// Settings or resume data could not be read or written.
+    #[error("settings error: {0}")]
+    Settings(String),
+    /// A caller supplied a value that cannot be used.
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
+    /// The feature does not work with this libmpv build.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    /// The request was superseded by a newer one.
+    #[error("request cancelled")]
+    Cancelled,
+    /// The player or generator was already shut down.
+    #[error("already shut down")]
+    Shutdown,
+}
+
+impl From<std::io::Error> for CoreError {
+    fn from(e: std::io::Error) -> Self {
+        CoreError::Io(e.to_string())
+    }
+}

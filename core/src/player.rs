@@ -1,0 +1,816 @@
+//! High-level player: owns an `Mpv`, an event thread, playback state, track choice,
+//! resume positions and the folder playlist.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{JoinHandle, ThreadId};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
+use crate::playlist::FolderPlaylist;
+use crate::resume::{ResumeRules, ResumeStore};
+use crate::settings::Settings;
+use crate::tracks::{TrackPrefs, choose_tracks};
+pub use crate::tracks::{Track, TrackKind};
+use crate::util::file_key;
+
+/// Seconds between periodic resume saves while playing.
+const SAVE_INTERVAL: Duration = Duration::from_secs(15);
+/// How long a just-applied resume seek protects the stored position from being overwritten.
+const RESUME_GUARD: Duration = Duration::from_secs(3);
+
+/// Everything needed to start a player.
+#[derive(Debug, Clone)]
+pub struct PlayerConfig {
+    /// Path of `libmpv-2.dll` (or the platform equivalent).
+    pub libmpv_path: PathBuf,
+    /// Native window to render into. `None` runs headless (`vo=null`, `ao=null`).
+    pub wid: Option<i64>,
+    /// Extra mpv options, applied last (they override the defaults).
+    pub mpv_options: Vec<(String, String)>,
+    pub settings: Settings,
+    /// Where `resume.json` and the shader cache live.
+    pub data_dir: PathBuf,
+    /// Thresholds for resuming a stored position.
+    pub resume_rules: ResumeRules,
+}
+
+impl PlayerConfig {
+    pub fn new(libmpv_path: PathBuf, data_dir: PathBuf) -> PlayerConfig {
+        PlayerConfig {
+            libmpv_path,
+            wid: None,
+            mpv_options: Vec::new(),
+            settings: Settings::default(),
+            data_dir,
+            resume_rules: ResumeRules::default(),
+        }
+    }
+}
+
+/// Why playback of a file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndReason {
+    Eof,
+    Error,
+    Quit,
+}
+
+/// Snapshot of the player, delivered to the listener whenever something changes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlaybackState {
+    pub path: Option<String>,
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    pub speed: f64,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub eof_reached: bool,
+    pub buffering: bool,
+}
+
+/// A chapter of the current file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+/// Facts about the file that was just loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaInfo {
+    pub path: String,
+    pub duration: f64,
+    pub title: Option<String>,
+    /// 0 when the file has no video.
+    pub video_width: u32,
+    pub video_height: u32,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+}
+
+/// Receives player events. Methods run on the player's event thread: keep them short and
+/// marshal to the UI thread. A panic inside a method is caught and logged.
+pub trait PlayerListener: Send + Sync {
+    fn on_state_changed(&self, state: PlaybackState);
+    fn on_file_loaded(&self, info: MediaInfo);
+    fn on_end_of_file(&self, reason: EndReason);
+    fn on_error(&self, message: String);
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn guarded<F: FnOnce()>(what: &str, f: F) {
+    if catch_unwind(AssertUnwindSafe(f)).is_err() {
+        log::error!("listener panicked in {what}");
+    }
+}
+
+#[derive(Default)]
+struct FileCtx {
+    playlist: Option<FolderPlaylist>,
+    key: Option<String>,
+    loaded: bool,
+    /// Resume target just applied; saves are skipped until the position gets there.
+    guard: Option<(f64, Instant)>,
+    seek_flag: bool,
+    eof_notified: bool,
+}
+
+struct Shared {
+    mpv: Mpv,
+    listener: Arc<dyn PlayerListener>,
+    settings: Settings,
+    rules: ResumeRules,
+    state: Mutex<PlaybackState>,
+    file: Mutex<FileCtx>,
+    resume: Mutex<ResumeStore>,
+    wake: Mutex<bool>,
+    wake_cv: Condvar,
+    stop: AtomicBool,
+}
+
+/// The player. Create with [`Player::new`]; always call [`Player::shutdown`] (also done on drop).
+pub struct Player {
+    shared: Arc<Shared>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    thread_id: ThreadId,
+}
+
+impl Player {
+    pub fn new(config: PlayerConfig, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>> {
+        let lib = MpvLib::load(&config.libmpv_path)?;
+        std::fs::create_dir_all(&config.data_dir)?;
+        let shader_cache = config.data_dir.join("shader-cache");
+        let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut options = vec![
+            opt("vo", "gpu-next"),
+            opt("hwdec", if config.settings.hardware_decoding { "auto-safe" } else { "no" }),
+            opt("osc", "no"),
+            opt("osd-level", "0"),
+            opt("input-default-bindings", "no"),
+            opt("input-vo-keyboard", "no"),
+            opt("keep-open", "yes"),
+            opt("idle", "yes"),
+            opt("sub-auto", "fuzzy"),
+            opt("sub-file-paths", "subs:Subs:sub:Subtitles"),
+            opt("gpu-shader-cache-dir", &shader_cache.to_string_lossy()),
+            opt("volume", &config.settings.volume.to_string()),
+            opt("terminal", "no"),
+        ];
+        match config.wid {
+            Some(wid) => options.push(opt("wid", &wid.to_string())),
+            None => {
+                options.push(opt("vo", "null"));
+                options.push(opt("ao", "null"));
+            }
+        }
+        options.extend(config.mpv_options.iter().cloned());
+
+        let mpv = Mpv::new(lib, &options)?;
+        let observed = [
+            ("time-pos", MpvFormat::Double),
+            ("duration", MpvFormat::Double),
+            ("pause", MpvFormat::Flag),
+            ("volume", MpvFormat::Double),
+            ("mute", MpvFormat::Flag),
+            ("speed", MpvFormat::Double),
+            ("aid", MpvFormat::String),
+            ("sid", MpvFormat::String),
+            ("eof-reached", MpvFormat::Flag),
+            ("paused-for-cache", MpvFormat::Flag),
+            ("path", MpvFormat::String),
+        ];
+        for (i, (name, fmt)) in observed.iter().enumerate() {
+            mpv.observe(name, *fmt, i as u64 + 1)?;
+        }
+        if let Err(e) = mpv.request_log_messages("warn") {
+            log::debug!("cannot request mpv log messages: {e}");
+        }
+
+        let state = PlaybackState {
+            volume: f64::from(config.settings.volume),
+            speed: 1.0,
+            ..PlaybackState::default()
+        };
+        let shared = Arc::new(Shared {
+            mpv,
+            listener,
+            settings: config.settings,
+            rules: config.resume_rules,
+            state: Mutex::new(state),
+            file: Mutex::new(FileCtx::default()),
+            resume: Mutex::new(ResumeStore::load(&config.data_dir)),
+            wake: Mutex::new(false),
+            wake_cv: Condvar::new(),
+            stop: AtomicBool::new(false),
+        });
+
+        let weak = Arc::downgrade(&shared);
+        shared.mpv.set_wakeup_callback(Box::new(move || {
+            if let Some(s) = weak.upgrade() {
+                *lock(&s.wake) = true;
+                s.wake_cv.notify_one();
+            }
+        }));
+
+        let worker = Arc::clone(&shared);
+        let handle = std::thread::Builder::new()
+            .name("lanterna-events".into())
+            .spawn(move || worker.run())
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        let thread_id = handle.thread().id();
+        Ok(Arc::new(Player { shared, thread: Mutex::new(Some(handle)), thread_id }))
+    }
+
+    fn alive(&self) -> Result<&Shared> {
+        if self.shared.stop.load(Ordering::SeqCst) {
+            Err(CoreError::Shutdown)
+        } else {
+            Ok(&self.shared)
+        }
+    }
+
+    /// Latest state snapshot.
+    pub fn state(&self) -> PlaybackState {
+        lock(&self.shared.state).clone()
+    }
+
+    /// Loads a file (replacing the current one) and builds its folder playlist.
+    pub fn open(&self, path: &Path) -> Result<()> {
+        let s = self.alive()?;
+        if !path.is_file() {
+            return Err(CoreError::Io(format!("not a file: {}", path.display())));
+        }
+        let playlist = FolderPlaylist::for_file(path);
+        s.load(path, Some(playlist))
+    }
+
+    pub fn toggle_pause(&self) -> Result<()> {
+        self.alive()?.mpv.command(&["cycle", "pause"])
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        self.alive()?.mpv.set_property_bool("pause", paused)
+    }
+
+    pub fn seek_absolute(&self, secs: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(secs)?;
+        lock(&s.file).seek_flag = true;
+        s.mpv.command(&["seek", &format!("{:.3}", secs.max(0.0)), "absolute"])
+    }
+
+    pub fn seek_relative(&self, secs: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(secs)?;
+        lock(&s.file).seek_flag = true;
+        s.mpv.command(&["seek", &format!("{secs:.3}"), "relative"])
+    }
+
+    /// Volume in percent, clamped to 0..=130.
+    pub fn set_volume(&self, volume: f64) -> Result<()> {
+        check_finite(volume)?;
+        self.alive()?.mpv.set_property_f64("volume", volume.clamp(0.0, 130.0))
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        self.alive()?.mpv.set_property_bool("mute", muted)
+    }
+
+    /// Speed factor, clamped to 0.25..=4.0.
+    pub fn set_speed(&self, speed: f64) -> Result<()> {
+        check_finite(speed)?;
+        self.alive()?.mpv.set_property_f64("speed", speed.clamp(0.25, 4.0))
+    }
+
+    pub fn select_audio(&self, id: i64) -> Result<()> {
+        self.alive()?.mpv.set_property_i64("aid", id)
+    }
+
+    /// `None` turns subtitles off.
+    pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
+        let s = self.alive()?;
+        match id {
+            Some(id) => s.mpv.set_property_i64("sid", id),
+            None => s.mpv.set_property_string("sid", "no"),
+        }
+    }
+
+    /// Loads an external subtitle file and selects it.
+    pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
+        let p = path_str(path)?;
+        self.alive()?.mpv.command(&["sub-add", p, "select"])
+    }
+
+    pub fn next_chapter(&self) -> Result<()> {
+        self.step_chapter(1)
+    }
+
+    pub fn previous_chapter(&self) -> Result<()> {
+        self.step_chapter(-1)
+    }
+
+    fn step_chapter(&self, delta: i64) -> Result<()> {
+        let s = self.alive()?;
+        let count = s.mpv.get_property_i64("chapters").unwrap_or(0);
+        if count == 0 {
+            return Ok(());
+        }
+        let current = s.mpv.get_property_i64("chapter").unwrap_or(0);
+        if delta > 0 && current + 1 >= count {
+            return Ok(());
+        }
+        lock(&s.file).seek_flag = true;
+        s.mpv.command(&["add", "chapter", &delta.to_string()])
+    }
+
+    /// Saves the current video frame (without subtitles) to `path`.
+    pub fn screenshot(&self, path: &Path) -> Result<()> {
+        let p = path_str(path)?;
+        self.alive()?.mpv.command(&["screenshot-to-file", p, "video"])
+    }
+
+    /// Plays the next video of the folder. `Ok(false)` at the end of the list.
+    pub fn next_in_folder(&self) -> Result<bool> {
+        self.step_folder(true)
+    }
+
+    /// Plays the previous video of the folder. `Ok(false)` at the start of the list.
+    pub fn previous_in_folder(&self) -> Result<bool> {
+        self.step_folder(false)
+    }
+
+    fn step_folder(&self, forward: bool) -> Result<bool> {
+        let s = self.alive()?;
+        let target = {
+            let mut f = lock(&s.file);
+            let Some(pl) = f.playlist.as_mut() else { return Ok(false) };
+            let next = if forward { pl.next() } else { pl.previous() };
+            next.map(Path::to_path_buf)
+        };
+        match target {
+            Some(p) => {
+                s.load(&p, None)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Saves the position and stops the event thread. Safe to call more than once.
+    pub fn shutdown(&self) {
+        if !self.shared.stop.load(Ordering::SeqCst) {
+            self.shared.save_resume();
+        }
+        self.shared.stop.store(true, Ordering::SeqCst);
+        *lock(&self.shared.wake) = true;
+        self.shared.wake_cv.notify_all();
+        if std::thread::current().id() != self.thread_id
+            && let Some(h) = lock(&self.thread).take()
+        {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn check_finite(v: f64) -> Result<()> {
+    if v.is_finite() { Ok(()) } else { Err(CoreError::InvalidArgument(format!("not a finite number: {v}"))) }
+}
+
+fn path_str(p: &Path) -> Result<&str> {
+    p.to_str().ok_or_else(|| CoreError::InvalidArgument(format!("path is not valid UTF-8: {}", p.display())))
+}
+
+impl Shared {
+    fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
+        let p = path_str(path)?;
+        self.save_resume();
+        {
+            let mut f = lock(&self.file);
+            f.loaded = false;
+            f.key = None;
+            f.guard = None;
+            f.seek_flag = false;
+            f.eof_notified = false;
+            if playlist.is_some() {
+                f.playlist = playlist;
+            }
+        }
+        self.mpv.command(&["loadfile", p, "replace"])
+    }
+
+    fn call_listener<F: FnOnce(&dyn PlayerListener)>(&self, what: &str, f: F) {
+        guarded(what, || f(self.listener.as_ref()));
+    }
+
+    fn notify_state(&self) {
+        let snapshot = lock(&self.state).clone();
+        self.call_listener("on_state_changed", |l| l.on_state_changed(snapshot));
+    }
+
+    /// Writes the current position of the loaded file to the resume store.
+    fn save_resume(&self) {
+        if !self.settings.remember_position {
+            return;
+        }
+        let (key, position, duration) = {
+            let f = lock(&self.file);
+            if !f.loaded || f.eof_notified || f.guard.is_some() {
+                return;
+            }
+            let Some(key) = f.key.clone() else { return };
+            let st = lock(&self.state);
+            (key, st.position, st.duration)
+        };
+        if !(duration > 0.0 && position.is_finite() && position >= 0.0) {
+            return;
+        }
+        let mut r = lock(&self.resume);
+        r.set(&key, position, duration);
+        if let Err(e) = r.save() {
+            log::warn!("cannot save resume data: {e}");
+        }
+    }
+
+    fn clear_resume(&self) {
+        let Some(key) = lock(&self.file).key.clone() else { return };
+        let mut r = lock(&self.resume);
+        if r.clear(&key)
+            && let Err(e) = r.save()
+        {
+            log::warn!("cannot save resume data: {e}");
+        }
+    }
+
+    fn run(self: Arc<Self>) {
+        let mut last_save = Instant::now();
+        while !self.stop.load(Ordering::SeqCst) {
+            {
+                let mut w = lock(&self.wake);
+                if !*w {
+                    w = self.wake_cv.wait_timeout(w, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                *w = false;
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut dirty = false;
+            loop {
+                match self.mpv.wait_event(Duration::ZERO) {
+                    MpvEvent::None => break,
+                    MpvEvent::Shutdown => {
+                        self.stop.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    ev => self.handle(ev, &mut dirty),
+                }
+            }
+            if dirty {
+                self.notify_state();
+            }
+            self.expire_guard();
+            if last_save.elapsed() >= SAVE_INTERVAL {
+                last_save = Instant::now();
+                if !lock(&self.state).paused {
+                    self.save_resume();
+                }
+            }
+        }
+    }
+
+    fn expire_guard(&self) {
+        let mut f = lock(&self.file);
+        if f.guard.is_some_and(|(_, at)| at.elapsed() > RESUME_GUARD) {
+            f.guard = None;
+        }
+    }
+
+    fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        match ev {
+            MpvEvent::StartFile => {
+                let mut st = lock(&self.state);
+                st.position = 0.0;
+                st.duration = 0.0;
+                st.eof_reached = false;
+                st.audio_track = None;
+                st.subtitle_track = None;
+                *dirty = true;
+            }
+            MpvEvent::FileLoaded => {
+                self.on_file_loaded();
+                *dirty = true;
+            }
+            MpvEvent::EndFile { reason, error } => self.on_end_file(reason, error, dirty),
+            MpvEvent::PlaybackRestart => {
+                let seeked = std::mem::take(&mut lock(&self.file).seek_flag);
+                if seeked {
+                    if let Ok(pos) = self.mpv.get_property_f64("time-pos") {
+                        lock(&self.state).position = pos;
+                        *dirty = true;
+                    }
+                    self.save_resume();
+                }
+            }
+            MpvEvent::PropertyChange { name, value, .. } => {
+                if self.on_property(&name, &value) {
+                    *dirty = true;
+                }
+            }
+            MpvEvent::LogMessage { prefix, level, text } => {
+                log::log!(target: "mpv", log_level(&level), "[{prefix}] {}", text.trim_end());
+            }
+            MpvEvent::CommandReply { reply_id, error: Some(e) } => {
+                log::warn!("async mpv command {reply_id} failed: {e}");
+            }
+            _ => {}
+        }
+    }
+
+    fn on_property(&self, name: &str, value: &MpvNode) -> bool {
+        let mut notify_eof = false;
+        let mut save_now = false;
+        {
+            let mut st = lock(&self.state);
+            match (name, value) {
+                ("time-pos", MpvNode::Double(v)) => {
+                    st.position = *v;
+                    drop(st);
+                    let mut f = lock(&self.file);
+                    if f.guard.is_some_and(|(target, _)| (*v - target).abs() < 5.0) {
+                        f.guard = None;
+                    }
+                    return true;
+                }
+                ("duration", MpvNode::Double(v)) => st.duration = *v,
+                ("pause", MpvNode::Flag(v)) => {
+                    save_now = *v && !st.paused;
+                    st.paused = *v;
+                }
+                ("volume", MpvNode::Double(v)) => st.volume = *v,
+                ("mute", MpvNode::Flag(v)) => st.muted = *v,
+                ("speed", MpvNode::Double(v)) => st.speed = *v,
+                ("aid", v) => st.audio_track = track_id(v),
+                ("sid", v) => st.subtitle_track = track_id(v),
+                ("eof-reached", MpvNode::Flag(v)) => {
+                    st.eof_reached = *v;
+                    notify_eof = *v;
+                }
+                ("paused-for-cache", MpvNode::Flag(v)) => st.buffering = *v,
+                ("path", MpvNode::String(v)) => st.path = Some(v.clone()),
+                ("path", MpvNode::None) => st.path = None,
+                _ => return false,
+            }
+        }
+        if save_now {
+            self.save_resume();
+        }
+        if notify_eof {
+            self.on_eof();
+        }
+        true
+    }
+
+    /// Playback reached the end of the file (`keep-open` keeps the player alive on the last frame).
+    fn on_eof(&self) {
+        {
+            let mut f = lock(&self.file);
+            if !f.loaded || f.eof_notified {
+                return;
+            }
+            f.eof_notified = true;
+        }
+        self.clear_resume();
+        self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
+    }
+
+    fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        match reason {
+            EndFileReason::Eof => self.on_eof(),
+            EndFileReason::Error => {
+                lock(&self.file).loaded = false;
+                let msg = error.unwrap_or_else(|| "unknown error".to_string());
+                self.call_listener("on_error", |l| l.on_error(format!("cannot play file: {msg}")));
+                self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
+            }
+            EndFileReason::Quit => {
+                self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Quit));
+            }
+            // Stop is caused by our own loadfile/replace; nothing to report.
+            EndFileReason::Stop | EndFileReason::Redirect | EndFileReason::Unknown(_) => {}
+        }
+        *dirty = true;
+    }
+
+    fn on_file_loaded(&self) {
+        let path = self.mpv.get_property_string("path").ok().or_else(|| lock(&self.state).path.clone());
+        let mut info = read_media_info(&self.mpv, path.clone().unwrap_or_default());
+        let key = path.as_deref().and_then(|p| file_key(Path::new(p)).ok());
+        {
+            let mut f = lock(&self.file);
+            f.loaded = true;
+            f.key = key.clone();
+            f.eof_notified = false;
+        }
+        lock(&self.state).duration = info.duration;
+
+        // Track choice.
+        let prefs = TrackPrefs {
+            audio_languages: self.settings.audio_languages.clone(),
+            subtitle_languages: self.settings.subtitle_languages.clone(),
+            subtitle_mode: self.settings.subtitle_mode,
+        };
+        let choice = choose_tracks(&info.tracks, &prefs);
+        if let Some(a) = choice.audio
+            && let Err(e) = self.mpv.set_property_i64("aid", a)
+        {
+            log::warn!("cannot select audio track {a}: {e}");
+        }
+        let sub_result = match choice.subtitle {
+            Some(s) => self.mpv.set_property_i64("sid", s),
+            None => self.mpv.set_property_string("sid", "no"),
+        };
+        if let Err(e) = sub_result {
+            log::warn!("cannot select subtitle track: {e}");
+        }
+
+        // Resume.
+        if self.settings.remember_position
+            && let Some(key) = key
+        {
+            let target = lock(&self.resume).get(&key).cloned();
+            if let Some(entry) = target
+                && self.rules.should_resume(entry.position, info.duration.max(entry.duration))
+            {
+                lock(&self.file).guard = Some((entry.position, Instant::now()));
+                match self.mpv.command(&["seek", &format!("{:.3}", entry.position), "absolute"]) {
+                    Ok(()) => lock(&self.state).position = entry.position,
+                    Err(e) => {
+                        log::warn!("cannot resume at {}: {e}", entry.position);
+                        lock(&self.file).guard = None;
+                    }
+                }
+            }
+        }
+        if info.path.is_empty() {
+            info.path = path.unwrap_or_default();
+        }
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+    }
+}
+
+fn log_level(level: &str) -> log::Level {
+    match level {
+        "fatal" | "error" => log::Level::Error,
+        "warn" => log::Level::Warn,
+        "info" => log::Level::Info,
+        "v" | "debug" => log::Level::Debug,
+        _ => log::Level::Trace,
+    }
+}
+
+/// `aid`/`sid` arrive as `"no"`, `"auto"` or a number string.
+fn track_id(v: &MpvNode) -> Option<i64> {
+    match v {
+        MpvNode::String(s) => s.parse().ok(),
+        MpvNode::Int(i) => Some(*i),
+        _ => None,
+    }
+}
+
+fn read_media_info(mpv: &Mpv, path: String) -> MediaInfo {
+    let tracks = mpv.get_property_node("track-list").map(|n| parse_tracks(&n)).unwrap_or_default();
+    let chapters = mpv.get_property_node("chapter-list").map(|n| parse_chapters(&n)).unwrap_or_default();
+    let (mut w, mut h) = video_size_from_tracks(&mpv.get_property_node("track-list").unwrap_or(MpvNode::None));
+    if w == 0 || h == 0 {
+        w = mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
+        h = mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
+    }
+    MediaInfo {
+        path,
+        duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
+        title: mpv.get_property_string("media-title").ok().filter(|t| !t.is_empty()),
+        video_width: w,
+        video_height: h,
+        tracks,
+        chapters,
+    }
+}
+
+fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
+    for t in list.as_array().unwrap_or(&[]) {
+        if t.get("type").and_then(MpvNode::as_str) == Some("video") && t.get("albumart").and_then(MpvNode::as_bool) != Some(true) {
+            let w = t.get("demux-w").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32;
+            let h = t.get("demux-h").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32;
+            if w > 0 && h > 0 {
+                return (w, h);
+            }
+        }
+    }
+    (0, 0)
+}
+
+/// Converts mpv's `track-list` into tracks, skipping unknown kinds and malformed entries.
+pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| {
+            let kind = match t.get("type")?.as_str()? {
+                "video" => TrackKind::Video,
+                "audio" => TrackKind::Audio,
+                "sub" => TrackKind::Subtitle,
+                _ => return None,
+            };
+            let text = |k: &str| t.get(k).and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            let flag = |k: &str| t.get(k).and_then(MpvNode::as_bool).unwrap_or(false);
+            Some(Track {
+                id: t.get("id")?.as_i64()?,
+                kind,
+                title: text("title"),
+                lang: text("lang"),
+                codec: text("codec"),
+                default: flag("default"),
+                forced: flag("forced"),
+                external: flag("external"),
+            })
+        })
+        .collect()
+}
+
+/// Converts mpv's `chapter-list`.
+pub(crate) fn parse_chapters(list: &MpvNode) -> Vec<Chapter> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|c| {
+            Some(Chapter {
+                title: c.get("title").and_then(MpvNode::as_str).unwrap_or("").to_string(),
+                start: c.get("time")?.as_f64()?,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(items: Vec<(&str, MpvNode)>) -> MpvNode {
+        MpvNode::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    #[test]
+    fn parses_track_list_and_ignores_garbage() {
+        let list = MpvNode::Array(vec![
+            map(vec![("type", MpvNode::String("audio".into())), ("id", MpvNode::Int(2)), ("lang", MpvNode::String("ita".into())), ("default", MpvNode::Flag(true))]),
+            map(vec![("type", MpvNode::String("sub".into())), ("id", MpvNode::Int(1)), ("forced", MpvNode::Flag(true)), ("external", MpvNode::Flag(true))]),
+            map(vec![("type", MpvNode::String("weird".into())), ("id", MpvNode::Int(9))]),
+            map(vec![("type", MpvNode::String("audio".into()))]),
+            MpvNode::None,
+        ]);
+        let t = parse_tracks(&list);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].kind, TrackKind::Audio);
+        assert_eq!(t[0].lang.as_deref(), Some("ita"));
+        assert!(t[0].default);
+        assert!(t[1].forced && t[1].external);
+        assert_eq!(parse_tracks(&MpvNode::None), vec![]);
+    }
+
+    #[test]
+    fn parses_chapters() {
+        let list = MpvNode::Array(vec![
+            map(vec![("title", MpvNode::String("Intro".into())), ("time", MpvNode::Double(0.0))]),
+            map(vec![("time", MpvNode::Int(60))]),
+        ]);
+        let c = parse_chapters(&list);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].title, "Intro");
+        assert_eq!(c[1].start, 60.0);
+    }
+
+    #[test]
+    fn aid_values() {
+        assert_eq!(track_id(&MpvNode::String("no".into())), None);
+        assert_eq!(track_id(&MpvNode::String("3".into())), Some(3));
+        assert_eq!(track_id(&MpvNode::None), None);
+    }
+}

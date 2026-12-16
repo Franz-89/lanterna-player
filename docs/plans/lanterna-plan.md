@@ -63,15 +63,19 @@
 
 ## Fase 2 — Nucleo Rust (`core/`)
 
-- [ ] Crate libreria con il controllo di libmpv (apertura, riproduzione, eventi, proprietà)
-- [ ] Tracce audio e sottotitoli, velocità, capitoli, screenshot
-- [ ] Ripresa dal punto in cui si era rimasti
-- [ ] Playlist automatica dei file della cartella
-- [ ] Caricamento automatico dei sottotitoli esterni
-- [ ] Impostazioni (file TOML nella cartella utente)
-- [ ] Miniature di anteprima per la barra di avanzamento
+- Specifica completa in [docs/core-spec.md](../core-spec.md). Dipendenze in `core/.cargo-home/vendor` (non versionate): per compilare offline usare `CARGO_HOME=core/.cargo-home`.
+
+- [x] Crate libreria con il controllo di libmpv (apertura, riproduzione, eventi, proprietà)
+- [x] Tracce audio e sottotitoli, velocità, capitoli, screenshot
+- [x] Scelta automatica delle tracce in base alle lingue preferite (risolve il problema dei sottotitoli senza flag "default")
+- [x] Ripresa dal punto in cui si era rimasti
+- [x] Playlist automatica dei file della cartella
+- [x] Caricamento automatico dei sottotitoli esterni
+- [x] Impostazioni (file TOML nella cartella utente)
+- [x] Miniature di anteprima per la barra di avanzamento (seconda istanza mpv con `vo=image`, 0,15–0,5 s per miniatura)
+- [ ] Provare il nucleo con il rendering vero (`wid` + `gpu-next`): finora testato solo senza video (`vo=null`)
 - [ ] Binding UniFFI per Swift (Windows usa il nucleo direttamente in Rust)
-- [ ] Test automatici del nucleo
+- [x] Test automatici del nucleo (28 unitari + 17 di integrazione con libmpv vera, clippy senza avvisi)
 
 ## Fase 3 — Interfaccia Windows completa (`windows/`)
 
