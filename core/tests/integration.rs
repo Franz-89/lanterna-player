@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::mpv::MpvLib;
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules,
-    ResumeStore, SeekPrecision, SubtitleMode, ThumbnailGenerator, TrackKind,
+    RenderHost, ResumeStore, SeekPrecision, SubtitleMode, ThumbnailGenerator, TrackKind,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -572,4 +572,164 @@ fn buffered_position_is_reported_while_playing() {
         wait_for(15, "buffered > 0", || f.player.state().buffered > 0.5);
         f.player.shutdown();
     });
+}
+
+/// Render API mode without a renderer attached: mpv holds the video output back but the demuxer
+/// still opens the file, so `FileLoaded` (with duration and tracks) is reported.
+#[test]
+fn render_mode_loads_file_without_renderer() {
+    run(60, |dll| {
+        let f = start(&dll, |c| c.render_api = true);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        assert!((info.duration - 30.0).abs() < 1.0, "duration {}", info.duration);
+        // Drawing and attaching need a renderer / the right config.
+        assert!(matches!(f.player.render_frame(0, 64, 64), Err(CoreError::InvalidArgument(_))));
+        f.player.detach_renderer();
+        f.player.report_swap();
+        f.player.shutdown();
+    });
+}
+
+struct NoopHost;
+impl RenderHost for NoopHost {
+    fn get_proc_address(&self, _name: String) -> u64 {
+        0
+    }
+    fn on_frame_ready(&self) {}
+}
+
+#[test]
+fn renderer_needs_render_api_mode() {
+    run(30, |dll| {
+        let f = start(&dll, |_| {});
+        assert!(matches!(f.player.attach_gl_renderer(Arc::new(NoopHost)), Err(CoreError::InvalidArgument(_))));
+        f.player.shutdown();
+    });
+}
+
+#[cfg(target_os = "macos")]
+mod gl {
+    //! Offscreen OpenGL context through CGL (test-only FFI), used to drive the real render API.
+    use super::*;
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::sync::atomic::AtomicBool;
+
+    #[link(name = "OpenGL", kind = "framework")]
+    unsafe extern "C" {
+        fn CGLChoosePixelFormat(attribs: *const c_int, pix: *mut *mut c_void, npix: *mut c_int) -> c_int;
+        fn CGLCreateContext(pix: *mut c_void, share: *mut c_void, ctx: *mut *mut c_void) -> c_int;
+        fn CGLSetCurrentContext(ctx: *mut c_void) -> c_int;
+        fn CGLDestroyContext(ctx: *mut c_void) -> c_int;
+        fn CGLDestroyPixelFormat(pix: *mut c_void) -> c_int;
+        fn glGenFramebuffers(n: i32, ids: *mut u32);
+        fn glBindFramebuffer(target: u32, id: u32);
+        fn glGenTextures(n: i32, ids: *mut u32);
+        fn glBindTexture(target: u32, id: u32);
+        fn glTexImage2D(t: u32, level: i32, internal: i32, w: i32, h: i32, border: i32, fmt: u32, ty: u32, data: *const c_void);
+        fn glFramebufferTexture2D(target: u32, attachment: u32, textarget: u32, tex: u32, level: i32);
+        fn glCheckFramebufferStatus(target: u32) -> u32;
+        fn glReadPixels(x: i32, y: i32, w: i32, h: i32, fmt: u32, ty: u32, data: *mut c_void);
+        fn glFinish();
+    }
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    const GL_FRAMEBUFFER: u32 = 0x8D40;
+    const GL_TEXTURE_2D: u32 = 0x0DE1;
+    const GL_RGBA: u32 = 0x1908;
+    const GL_UNSIGNED_BYTE: u32 = 0x1401;
+    const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+    const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+
+    struct Host {
+        ready: AtomicBool,
+        calls: AtomicUsize,
+    }
+    impl RenderHost for Host {
+        fn get_proc_address(&self, name: String) -> u64 {
+            let Ok(c) = CString::new(name) else { return 0 };
+            // SAFETY: `c` is a valid C string; RTLD_DEFAULT searches the loaded images.
+            unsafe { dlsym(RTLD_DEFAULT, c.as_ptr()) as u64 }
+        }
+        fn on_frame_ready(&self) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.ready.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn renders_a_frame_into_an_offscreen_fbo_and_detaches_cleanly() {
+        run(90, |dll| {
+            // kCGLPFAOpenGLProfile (99) = kCGLOGLPVersion_3_2_Core, kCGLPFAAccelerated (73), end.
+            let attribs: [c_int; 5] = [99, 0x3200, 73, 0, 0];
+            let (mut pix, mut n, mut ctx) = (std::ptr::null_mut(), 0, std::ptr::null_mut());
+            // SAFETY: plain CGL calls with valid out-pointers; the context is made current on this
+            // thread only and destroyed at the end.
+            unsafe {
+                if CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut n) != 0 || pix.is_null() {
+                    eprintln!("SKIPPED: no OpenGL pixel format (headless machine?)");
+                    return;
+                }
+                assert_eq!(CGLCreateContext(pix, std::ptr::null_mut(), &mut ctx), 0, "CGLCreateContext");
+                CGLDestroyPixelFormat(pix);
+                assert_eq!(CGLSetCurrentContext(ctx), 0);
+            }
+            let (w, h) = (640, 360);
+            let (mut fbo, mut tex) = (0u32, 0u32);
+            // SAFETY: GL context is current; out-pointers are valid; null texture data is allowed.
+            unsafe {
+                glGenTextures(1, &mut tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA as i32, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, std::ptr::null());
+                glGenFramebuffers(1, &mut fbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+                assert_eq!(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
+            }
+
+            let f = start(&dll, |c| c.render_api = true);
+            let host = Arc::new(Host { ready: AtomicBool::new(false), calls: AtomicUsize::new(0) });
+            f.player.attach_gl_renderer(host.clone()).expect("attach");
+            assert!(f.player.attach_gl_renderer(host.clone()).is_err(), "second attach must fail");
+            open_and_wait(&f, "h264-1080p.mp4");
+
+            let mut drawn = false;
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end && !drawn {
+                if host.ready.swap(false, Ordering::SeqCst) {
+                    drawn = f.player.render_frame(fbo as i32, w, h).expect("render");
+                    if drawn {
+                        f.player.report_swap();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(drawn, "no frame was drawn");
+            assert!(host.calls.load(Ordering::SeqCst) > 0);
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            // SAFETY: `px` holds w*h RGBA bytes; the FBO is bound and complete.
+            unsafe {
+                glFinish();
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.as_mut_ptr().cast());
+            }
+            assert!(px.iter().any(|b| *b != 0), "framebuffer is still empty");
+
+            f.player.detach_renderer();
+            let calls = host.calls.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(host.calls.load(Ordering::SeqCst), calls, "host called after detach");
+            assert!(matches!(f.player.render_frame(fbo as i32, w, h), Err(CoreError::InvalidArgument(_))));
+            let t = Instant::now();
+            f.player.shutdown();
+            assert!(t.elapsed() < Duration::from_secs(10), "shutdown took {:?}", t.elapsed());
+            // SAFETY: the context was created above and nothing uses it any more.
+            unsafe {
+                CGLSetCurrentContext(std::ptr::null_mut());
+                CGLDestroyContext(ctx);
+            }
+        });
+    }
 }
