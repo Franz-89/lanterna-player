@@ -10,9 +10,9 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 
 | Part | Technology | Folder |
 |---|---|---|
-| Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv, bindings generated with UniFFI | `core/` |
+| Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI planned for macOS | `core/` |
 | Windows interface | Native, chosen after the prototypes (WinUI 3 or Win32 + DirectComposition) | `windows/` |
-| macOS interface | Swift + AppKit | `macos/` |
+| macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
 | Prototypes | Throwaway experiments | `prototypes/` |
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.

@@ -74,6 +74,7 @@
 - [x] Playlist automatica dei file della cartella
 - [x] Caricamento automatico dei sottotitoli esterni
 - [x] Impostazioni (file TOML nella cartella utente)
+- [x] Lingue predefinite di audio e sottotitoli prese dalla lingua di Windows al primo avvio (`["it", "en"]` su Windows in italiano)
 - [x] Miniature di anteprima per la barra di avanzamento (seconda istanza mpv con `vo=image`, 0,15–0,5 s per miniatura)
 - [ ] Provare il nucleo con il rendering vero (`wid` + `gpu-next`): finora testato solo senza video (`vo=null`)
 - [ ] Binding UniFFI per Swift (Windows usa il nucleo direttamente in Rust)
@@ -97,7 +98,9 @@
 - [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [x] Verifica con input reale, catture e misure di avvio
 - Misure 2026-12-16 (mediana di 7, cache calda): app 226 ms (1080p) e 290 ms (4K HDR) al primo fotogramma, prototipo 235 e 252 ms. Il 4K è ~40 ms più lento: da indagare in 3.B.
-- Non provati: scala DPI diversa da 150% e cambio di monitor; trascinamento reale da Esplora file (simulato con `WM_DROPFILES`).
+- Scale DPI e cambio di monitor verificati più sotto.
+
+- [ ] Provare a mano il trascinamento di un file da Esplora file (finora simulato con `WM_DROPFILES`; la prova automatica con un trascinamento OLE non è riuscita per limiti dello script)
 
 ### 3.B Integrazioni Windows e menu
 
@@ -105,7 +108,8 @@
 - [x] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
 - [x] Tasti multimediali e pannello "in riproduzione" di Windows (SMTC)
 - [x] Pulsanti nell'anteprima della barra delle applicazioni (funzionano; aspetto delle icone non verificato a occhio)
-- [ ] Guardare le icone dei pulsanti nell'anteprima (su questo PC la barra delle applicazioni è nascosta; script pronto: `windows/tools/check-taskbar.ps1`)
+- [x] Progresso della riproduzione sul pulsante della barra delle applicazioni (verde in riproduzione, giallo in pausa, niente senza durata; aggiornato al massimo ogni 500 ms)
+- [ ] Guardare le icone dei pulsanti nell'anteprima e il progresso sul pulsante (su questo PC la barra delle applicazioni è nascosta; script pronto: `windows/tools/check-taskbar.ps1`)
 - [x] Picture-in-Picture (finestra sempre in primo piano, tasto I)
 - [x] Pannello delle impostazioni essenziali (Ctrl+,)
 - [x] Accessibilità dei controlli disegnati a mano (UI Automation, verificata con `windows/tools/verify-uia.ps1`)

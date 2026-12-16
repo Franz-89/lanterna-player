@@ -82,6 +82,11 @@ fn canonical(tag: &str) -> String {
     t
 }
 
+/// ISO 639-1 form of a language tag (`ita`, `it-IT` → `it`), or the lowercase input when unknown.
+pub fn canonical_language(tag: &str) -> String {
+    canonical(tag)
+}
+
 /// True when both tags denote the same language (ISO 639-1/-2 and English names are equivalent).
 pub fn lang_matches(a: &str, b: &str) -> bool {
     let (ca, cb) = (canonical(a), canonical(b));
@@ -174,6 +179,13 @@ mod tests {
         assert!(!lang_matches("it", "en"));
         assert!(!lang_matches("", ""));
         assert!(lang_matches("xx", "XX"));
+    }
+
+    #[test]
+    fn two_letter_preference_picks_three_letter_track() {
+        let tracks = [a(1, "eng", true), a(2, "ita", false)];
+        let c = choose_tracks(&tracks, &prefs(&["it", "en"], &["it", "en"], SubtitleMode::Auto));
+        assert_eq!(c.audio, Some(2));
     }
 
     #[test]

@@ -86,7 +86,7 @@ Active when the core reports `projection().is_360()` (metadata, or a manual choi
 
 ## Phase B (later, separate brief)
 
-Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail buttons and progress, Picture-in-Picture, context menu (tracks, subtitles, speed, aspect ratio, always on top), settings panel, file associations, UI Automation, installer.
+Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail buttons and progress (green while playing, yellow when paused, none when idle, ended, failed or of unknown duration; per-mille value, updated at most every 500 ms), Picture-in-Picture, context menu (tracks, subtitles, speed, aspect ratio, always on top), settings panel, file associations, UI Automation, installer.
 
 ## Verification required
 

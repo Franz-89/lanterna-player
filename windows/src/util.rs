@@ -16,6 +16,29 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// The user's first preferred UI language (`it-IT`), falling back to the regional format locale.
+/// `None` when Windows reports nothing.
+pub fn os_language() -> Option<String> {
+    use windows::Win32::Globalization::{GetUserDefaultLocaleName, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let mut count = 0u32;
+    let mut len = 0u32;
+    // SAFETY: the first call only asks for the buffer size.
+    let sized = unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len) }.is_ok();
+    if sized && len > 1 {
+        let mut buf = vec![0u16; len as usize];
+        // SAFETY: `buf` holds `len` units as reported by the first call.
+        if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut len) }.is_ok()
+            && let Some(first) = buf.split(|u| *u == 0).next().filter(|f| !f.is_empty())
+        {
+            return Some(String::from_utf16_lossy(first));
+        }
+    }
+    let mut name = [0u16; 85];
+    // SAFETY: plain call into a buffer of LOCALE_NAME_MAX_LENGTH units.
+    let n = unsafe { GetUserDefaultLocaleName(&mut name) };
+    (n > 1).then(|| String::from_utf16_lossy(&name[..n as usize - 1]))
+}
+
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
 pub fn fmt_time(secs: f64) -> String {
     let t = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
