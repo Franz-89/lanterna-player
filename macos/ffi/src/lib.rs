@@ -15,7 +15,7 @@
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
-//! - Free functions: `loadSettings(dir:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
+//! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`.
 
 use std::path::{Path, PathBuf};
@@ -793,10 +793,12 @@ impl ThumbnailGenerator {
 
 // ---------------------------------------------------------------- free functions
 
-/// Loads `<dir>/settings.toml`, creating it with defaults when missing.
+/// Loads `<dir>/settings.toml`, creating it with defaults when missing. `language` is the user's
+/// interface language (a BCP-47 tag such as "it-IT"); it only picks the first-run audio and
+/// subtitle languages, an existing file is left as it is. `None` falls back to the environment.
 #[uniffi::export]
-pub fn load_settings(dir: String) -> Res<Settings> {
-    Ok(lc::Settings::load(Path::new(&dir))?.into())
+pub fn load_settings(dir: String, language: Option<String>) -> Res<Settings> {
+    Ok(lc::Settings::load_with_language(Path::new(&dir), language.as_deref())?.into())
 }
 
 #[uniffi::export]
