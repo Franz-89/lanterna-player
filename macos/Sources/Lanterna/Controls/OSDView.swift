@@ -26,6 +26,9 @@ final class OSDView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Messages are announced (`Announcer`), not read from the pill.
+    override func accessibilityChildren() -> [Any]? { [] }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidChangeBackingProperties() {

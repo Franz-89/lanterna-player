@@ -78,6 +78,8 @@ final class SeekTooltipView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func accessibilityChildren() -> [Any]? { [] }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidChangeBackingProperties() {

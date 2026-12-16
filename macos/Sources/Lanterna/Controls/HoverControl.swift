@@ -16,6 +16,8 @@ class HoverControl: NSView {
     }
     /// Whether the control reacts at all (a plain label does not).
     var isClickable = true
+    /// Called when assistive technology puts its focus on this control, so the owner can show the controls.
+    var onAccessibilityFocus: (() -> Void)?
     private(set) var hovered = false
     private(set) var pressed = false
     private let fill = CALayer()
@@ -33,6 +35,24 @@ class HoverControl: NSView {
 
     /// Called when `isEnabled` changes so the content can be redrawn in the right colour.
     func needsContentUpdate() {}
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+    /// One element per control: the symbol or the text drawn inside it is not a separate thing to read.
+    override func accessibilityChildren() -> [Any]? { [] }
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, isClickable else { return false }
+        onClick?()
+        return true
+    }
+
+    override func setAccessibilityFocused(_ focused: Bool) {
+        super.setAccessibilityFocused(focused)
+        if focused { onAccessibilityFocus?() }
+    }
 
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

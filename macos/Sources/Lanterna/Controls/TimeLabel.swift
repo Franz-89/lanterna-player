@@ -15,14 +15,20 @@ final class TimeLabel: HoverControl {
         field.lineBreakMode = .byClipping
         field.textColor = rightAligned ? Theme.text : Theme.textDim
         addSubview(field)
+        field.setAccessibilityElement(false)  // the label itself speaks for it
         setAccessibilityLabel(label)
+        setAccessibilityRole(clickable ? .button : .staticText)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     var text: String {
         get { field.stringValue }
-        set { if newValue != field.stringValue { field.stringValue = newValue } }
+        set {
+            guard newValue != field.stringValue else { return }
+            field.stringValue = newValue
+            setAccessibilityValue(newValue)
+        }
     }
 
     /// The elapsed time is bright while there is media; the total is always the dimmer colour.

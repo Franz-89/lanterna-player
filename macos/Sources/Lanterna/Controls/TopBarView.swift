@@ -29,11 +29,15 @@ final class TopBarView: NSView {
             field.textColor = color
             field.lineBreakMode = .byTruncatingTail
             field.cell?.truncatesLastVisibleLine = true
+            field.setAccessibilityElement(false)  // the video area carries the title
             addSubview(field)
         }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The title is spoken once, as the label of the video area; neither it nor its drop shadow is read here.
+    override func accessibilityChildren() -> [Any]? { [] }
 
     var title: String {
         get { titleField.stringValue }

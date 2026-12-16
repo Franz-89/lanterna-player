@@ -79,7 +79,11 @@ final class ControlsController: NSObject {
         scrub = nil
         settling = nil
         let name = URL(fileURLWithPath: loaded.path).lastPathComponent
-        view.topBar.title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
+        let title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
+        view.topBar.title = title
+        view.videoArea.title = title
+        view.videoArea.hasMedia = true
+        NSAccessibility.post(element: view, notification: .layoutChanged)
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         syncBar()
@@ -94,6 +98,9 @@ final class ControlsController: NSObject {
         scrub = nil
         settling = nil
         view.topBar.title = ""
+        view.videoArea.title = ""
+        view.videoArea.hasMedia = false
+        NSAccessibility.post(element: view, notification: .layoutChanged)
         look.mediaFailed()
         view.setShown(false, animated: false)
         fadeTrafficLights(to: 1)
@@ -102,8 +109,9 @@ final class ControlsController: NSObject {
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).
-    func osd(_ text: String, hold: TimeInterval = Theme.osdHold) {
+    func osd(_ text: String, hold: TimeInterval = Theme.osdHold, announce: Bool = true) {
         view.showOSD(text, hold: hold)
+        if announce { Announcer.say(text, from: view) }
     }
 
     func showError(_ text: String) {
@@ -176,7 +184,18 @@ final class ControlsController: NSObject {
             self?.setVolume(f)
             self?.volumeDragging = false
             self?.activity()
+            // Only the value the drag ends on is spoken, not every step on the way.
+            Announcer.say(Strings.volume((f * 100).rounded()), from: self?.view)
         }
+
+        // Assistive technology: increment/decrement and "set value" on the sliders, and the bar waking up
+        // when it is reached (see `AutoHide.Situation.assistiveTechnology`).
+        bar.seek.onAccessibilityStep = { [weak self] direction in self?.accessibilitySeek(direction) }
+        bar.seek.onAccessibilitySet = { [weak self] f in self?.scrub(to: f, release: true) }
+        bar.volume.onAccessibilityStep = { [weak self] direction in self?.accessibilityVolume(direction) }
+        bar.volume.onAccessibilitySet = { [weak self] f in self?.setVolume(f) }
+        bar.onAccessibilityFocus = { [weak self] in self?.activity() }
+        view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
     }
 
     private func toggleMute() {
@@ -192,7 +211,22 @@ final class ControlsController: NSObject {
         state.volume = volume
         player?.setVolume(volume)
         syncBar()
-        osd(Strings.volume(volume))
+        osd(Strings.volume(volume), announce: !volumeDragging)
+    }
+
+    /// VoiceOver's increment/decrement on the seek bar: the same step as the arrow keys.
+    private func accessibilitySeek(_ direction: Int) {
+        let step = Double(player?.settings?.seekStepSecs ?? 5) * Double(direction)
+        player?.seekRelative(step)
+        osd(Strings.seekOffset(step))
+        activity()
+    }
+
+    /// VoiceOver's increment/decrement on the volume slider: the volume step of the settings.
+    private func accessibilityVolume(_ direction: Int) {
+        let step = Double(player?.settings?.volumeStep ?? 5) * Double(direction)
+        setVolume(min(max(state.volume + step, 0), 100) / 100)
+        activity()
     }
 
     private func previewSeek(_ fraction: Double?) {
@@ -343,6 +377,7 @@ final class ControlsController: NSObject {
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (view.isOverBar(pointer) || view.isOverCompass(pointer)),
+            assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
             dragging: bar.seek.isDragging || bar.volume.isDragging,
             idle: Date().timeIntervalSince(lastActivity))
     }

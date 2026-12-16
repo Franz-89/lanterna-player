@@ -117,6 +117,16 @@ enum Strings {
     static let subtitles = "Sottotitoli"
     static let fullscreen = "Schermo intero"
     static let windowed = "Esci dallo schermo intero"
+    static let remaining = "Tempo rimanente"
+    static let subtitlesActive = "attivi"
+    static let subtitlesInactive = "disattivati"
+    static let videoArea = "Video"
+    /// Spoken value of the seek bar: "1:23 di 4:56".
+    static func seekValue(position: Double, duration: Double) -> String {
+        "\(TimeFormat.clock(position)) di \(TimeFormat.clock(duration))"
+    }
+    static func percent(_ value: Double) -> String { "\(Int(value.rounded())) per cento" }
+    static func videoArea(title: String) -> String { title.isEmpty ? videoArea : "\(videoArea): \(title)" }
 
     /// Label of a track: its language name (with the title when it adds something), else the title,
     /// else "Traccia N".

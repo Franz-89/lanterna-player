@@ -12,6 +12,15 @@ final class BottomBarView: NSView {
     var onMute: (() -> Void)?
     var onSubtitles: ((NSView) -> Void)?
     var onFullscreen: (() -> Void)?
+    /// Assistive technology moved its focus onto a control: the owner shows the bar.
+    var onAccessibilityFocus: (() -> Void)? {
+        didSet {
+            for (_, view) in controls {
+                (view as? HoverControl)?.onAccessibilityFocus = onAccessibilityFocus
+                (view as? SliderView)?.onAccessibilityFocus = onAccessibilityFocus
+            }
+        }
+    }
 
     let previous = IconButton(symbol: Theme.symbolPrevious, pointSize: Theme.iconSize, label: Strings.previousFile)
     let playPause = IconButton(symbol: Theme.symbolPlay, pointSize: Theme.playIconSize, label: Strings.play, hasMedallion: true)
@@ -103,10 +112,13 @@ final class BottomBarView: NSView {
         next.isEnabled = new.hasNext
         elapsed.text = TimeFormat.clock(new.position)
         total.isEnabled = new.hasMedia
+        total.setAccessibilityLabel(new.showRemaining ? Strings.remaining : Strings.total)
         total.text = new.showRemaining
             ? TimeFormat.remaining(duration: duration, position: new.position) : TimeFormat.clock(duration)
 
         seek.isEnabled = new.hasMedia && duration > 0
+        seek.accessibilityMaximum = duration
+        seek.accessibilityValueText = Strings.seekValue(position: new.position, duration: duration)
         seek.value = fraction(new.position)
         seek.buffered = max(fraction(new.buffered), seek.value)
         seek.ticks = SliderMath.tickFractions(chapterStarts: new.chapters, duration: duration)
@@ -114,9 +126,12 @@ final class BottomBarView: NSView {
         let silent = new.muted || new.volume <= 0.5
         mute.setSymbol(VolumeIcon.symbol(volume: new.volume, muted: new.muted))
         mute.setAccessibilityLabel(silent ? Strings.unmute : Strings.mute)
+        volume.accessibilityMaximum = 100
+        volume.accessibilityValueText = Strings.percent(new.muted ? 0 : new.volume)
         if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / 100, 0), 1) }
         subtitles.isEnabled = new.hasMedia
         subtitles.isActive = new.subtitlesOn
+        subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
         fullscreen.setSymbol(new.fullscreen ? Theme.symbolWindowed : Theme.symbolFullscreen)
         fullscreen.setAccessibilityLabel(new.fullscreen ? Strings.windowed : Strings.fullscreen)
     }

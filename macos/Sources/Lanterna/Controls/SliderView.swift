@@ -78,6 +78,17 @@ final class SliderView: NSView {
     /// tooltip and the thumbnails hang on this.
     var onHover: ((Double?) -> Void)?
 
+    /// Assistive technology moves the slider one step up (+1) or down (-1), or sets it to a fraction (0...1).
+    var onAccessibilityStep: ((Int) -> Void)?
+    var onAccessibilitySet: ((Double) -> Void)?
+    /// Called when assistive technology puts its focus here, so the owner can show the controls.
+    var onAccessibilityFocus: (() -> Void)?
+    /// What the full track stands for in the value assistive technology sees: seconds for the seek bar,
+    /// a percentage for the volume. The slider itself works in fractions.
+    var accessibilityMaximum: Double = 1
+    /// Spoken form of the value ("1:23 di 4:56"); the number is used when `nil`.
+    var accessibilityValueText: String?
+
     private let sliderLayer = SliderLayer()
     private(set) var isDragging = false
     private var hovered = false
@@ -106,6 +117,34 @@ final class SliderView: NSView {
         layer?.addSublayer(sliderLayer)
         setAccessibilityLabel(label)
         setAccessibilityRole(.slider)
+    }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    override func accessibilityValue() -> Any? { NSNumber(value: value * accessibilityMaximum) }
+    override func accessibilityMinValue() -> Any? { NSNumber(value: 0) }
+    override func accessibilityMaxValue() -> Any? { NSNumber(value: accessibilityMaximum) }
+    override func accessibilityValueDescription() -> String? { accessibilityValueText }
+
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {
+        guard isEnabled, accessibilityMaximum > 0, let number = (accessibilityValue as? NSNumber)?.doubleValue else { return }
+        onAccessibilitySet?(min(max(number / accessibilityMaximum, 0), 1))
+    }
+
+    override func accessibilityPerformIncrement() -> Bool { accessibilityStep(1) }
+    override func accessibilityPerformDecrement() -> Bool { accessibilityStep(-1) }
+
+    private func accessibilityStep(_ direction: Int) -> Bool {
+        guard isEnabled, let onAccessibilityStep else { return false }
+        onAccessibilityStep(direction)
+        return true
+    }
+
+    override func setAccessibilityFocused(_ focused: Bool) {
+        super.setAccessibilityFocused(focused)
+        if focused { onAccessibilityFocus?() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -95,6 +95,16 @@ final class CompassView: NSView {
         if CompassGeometry.contains(convert(event.locationInWindow, from: nil), diameter: bounds.width) { onClick?() }
     }
 
+    override func accessibilityChildren() -> [Any]? { [] }
+
+    /// Called when assistive technology puts its focus here, so the owner can show the controls.
+    var onAccessibilityFocus: (() -> Void)?
+
+    override func setAccessibilityFocused(_ focused: Bool) {
+        super.setAccessibilityFocused(focused)
+        if focused { onAccessibilityFocus?() }
+    }
+
     override func accessibilityPerformPress() -> Bool {
         onClick?()
         return true

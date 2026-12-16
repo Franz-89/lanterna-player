@@ -137,6 +137,7 @@ final class EmptyButton: NSView {
         icon.contentTintColor = Theme.ink
         addSubview(icon)
         addSubview(label)
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(Strings.openFile)
     }
