@@ -39,7 +39,7 @@ final class OSDView: NSView {
     func show(_ text: String, hold: TimeInterval = Theme.osdHold) {
         field.stringValue = text
         let textWidth = ceil(field.attributedStringValue.size().width)
-        let width = min(textWidth + 2 * Theme.osdPadX + 4, Theme.osdW)
+        let width = min(textWidth + 2 * Theme.osdPadX + 12, Theme.osdW)
         pill.frame = CGRect(x: (Theme.osdW - width) / 2, y: (Theme.osdH - Theme.osdPillH) / 2, width: width, height: Theme.osdPillH)
         let h = ceil(field.intrinsicContentSize.height)
         field.frame = CGRect(x: Theme.osdPadX, y: (Theme.osdPillH - h) / 2, width: width - 2 * Theme.osdPadX, height: h)

@@ -1,0 +1,53 @@
+import Foundation
+
+/// The commands of the menu bar that depend on what is loaded.
+enum MenuCommand: CaseIterable {
+    case about, settings, open, close
+    case playPause, seekForward, seekBack, nextFile, previousFile, nextChapter, previousChapter
+    case speedUp, speedDown, speedReset
+    case audioTracks, volumeUp, volumeDown, mute
+    case loadSubtitles
+    case fullscreen, screenshot
+
+    /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
+    /// another window's field, so they only work while the player window is the key window.
+    var usesBareKey: Bool {
+        switch self {
+        case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
+             .volumeUp, .volumeDown:
+            true
+        default:
+            false
+        }
+    }
+}
+
+/// What the menu needs to know to enable or disable its items.
+struct MenuContext: Equatable {
+    var hasMedia = false
+    var hasPreviousFile = false
+    var hasNextFile = false
+    var chapterCount = 0
+    var audioTrackCount = 0
+    var speed = 1.0
+    /// Whether the player window is the key window.
+    var playerWindowIsKey = true
+}
+
+enum MenuRules {
+    static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
+        if command.usesBareKey && !c.playerWindowIsKey { return false }
+        switch command {
+        case .about, .open, .close, .fullscreen: return true
+        case .settings: return false  // until the settings panel exists
+        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
+             .screenshot:
+            return c.hasMedia
+        case .nextFile: return c.hasMedia && c.hasNextFile
+        case .previousFile: return c.hasMedia && c.hasPreviousFile
+        case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0
+        case .speedReset: return c.hasMedia && abs(c.speed - 1) > 0.001
+        case .audioTracks: return c.hasMedia && c.audioTrackCount > 0
+        }
+    }
+}

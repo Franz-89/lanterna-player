@@ -21,7 +21,7 @@ enum Theme {
 
     static let text = white(0.95)
     static let tooltipText = white(0.98)
-    static let textDim = white(0.62)
+    static let textDim = white(0.76)
     static let icon = white(0.92)
     static let iconDisabled = white(0.30)
     static let barBg = black(0.55)
@@ -35,12 +35,18 @@ enum Theme {
     static let topGradientStart = black(0.60)
     static let tooltipBg = rgba(0.047, 0.055, 0.079, 0.78)
     static let thumbPlaceholder = black(0.32)
-    static let osdBg = black(0.62)
+    static let osdBg = rgba(0.047, 0.055, 0.079, 0.78)
     static let glyphBg = black(0.55)
     /// The warm lantern light of the empty state and accents.
-    static let warm = rgba(1.0, 0.78, 0.38, 1.0)
-    static let warmGlow = rgba(1.0, 0.62, 0.20, 0.30)
-    static let buttonBg = white(0.10)
+    static let warm = rgba(1.0, 0.76, 0.39, 1.0)
+    static let honey = rgba(0.98, 0.59, 0.19, 1.0)
+    static let cream = rgba(1.0, 0.92, 0.74, 1.0)
+    /// Dark text on the amber button.
+    static let ink = rgba(0.16, 0.09, 0.035, 1.0)
+    /// Top-to-bottom stops of the bright rim of amber shapes.
+    static let rim = [white(0.61), white(0.26), white(0.11), white(0.30)]
+    static let warmGlow = rgba(1.0, 0.53, 0.12, 0.24)
+    static let buttonBg = white(0.085)
     static let buttonBorder = white(0.16)
 
     // MARK: Bottom bar
@@ -85,9 +91,9 @@ enum Theme {
     // MARK: OSD, glyph, tooltip, empty state
 
     static let osdW: CGFloat = 520
-    static let osdH: CGFloat = 56
-    static let osdTop: CGFloat = 24
-    static let osdPillH: CGFloat = 40
+    static let osdH: CGFloat = 44
+    static let osdTop: CGFloat = 20
+    static let osdPillH: CGFloat = 44
     static let osdPadX: CGFloat = 20
     static let glyphSurface: CGFloat = 128
     static let glyphDiameter: CGFloat = 72
@@ -108,10 +114,13 @@ enum Theme {
     static let glassWash: [CGFloat] = [0.16, 0.045, 0, 0.055]
     static let glassRim: [CGFloat] = [0.61, 0.26, 0.11, 0.30]
     static let glassInnerStroke = black(0.15)
-    static let emptyW: CGFloat = 560
-    static let emptyH: CGFloat = 360
-    static let emptyButtonW: CGFloat = 140
-    static let emptyButtonH: CGFloat = 40
+    static let lanternSize: CGFloat = 224
+    static let lanternTop: CGFloat = 49
+    static let lanternBase: CGFloat = 130
+    static let emptyW: CGFloat = 448
+    static let emptyH: CGFloat = 320
+    static let emptyButtonW: CGFloat = 154
+    static let emptyButtonH: CGFloat = 44
 
     // MARK: Picture-in-Picture
 
@@ -155,7 +164,7 @@ enum Theme {
     static let fadeIn: TimeInterval = 0.150
     static let fadeOut: TimeInterval = 0.300
     static let hoverAnim: TimeInterval = 0.120
-    static let osdFadeIn: TimeInterval = 0.100
+    static let osdFadeIn: TimeInterval = 0.150
     static let osdHold: TimeInterval = 1.000
     /// Error messages stay long enough to be read.
     static let osdHoldError: TimeInterval = 4.000
@@ -173,14 +182,16 @@ enum Theme {
     static let fontSmall: CGFloat = 12
     static let fontTitle: CGFloat = 15
     static let fontOsd: CGFloat = 16
-    static let fontEmptyName: CGFloat = 34
+    static let fontEmptyName: CGFloat = 36
     static let fontEmptyHint: CGFloat = 14
 
     /// Body text for the times: the digits have a fixed width so the label does not jitter.
     static var bodyFont: NSFont { .monospacedDigitSystemFont(ofSize: fontBody, weight: .regular) }
     static var titleFont: NSFont { .systemFont(ofSize: fontTitle, weight: .semibold) }
     static var tooltipFont: NSFont { .systemFont(ofSize: fontBody, weight: .semibold) }
-    static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .regular) }
+    static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .semibold) }
+    static var emptyNameFont: NSFont { .systemFont(ofSize: fontEmptyName, weight: .light) }
+    static var emptyHintFont: NSFont { .systemFont(ofSize: fontEmptyHint, weight: .regular) }
 
     // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
 
@@ -195,6 +206,7 @@ enum Theme {
     static let symbolSubtitles = "captions.bubble"
     static let symbolFullscreen = "arrow.up.left.and.arrow.down.right"
     static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
+    static let symbolFolder = "folder"
     static let symbolClose = "xmark"
     static let symbolChevronLeft = "chevron.left"
     static let symbolChevronRight = "chevron.right"

@@ -1,0 +1,234 @@
+import AppKit
+
+/// What the window shows while no file is playing: the lantern, the name, a hint and the "Apri file"
+/// button, in a 448 × 320 block centred in the window. Same geometry and colours as
+/// `windows/src/ui/empty.rs`. Only the button takes the pointer.
+///
+/// The lantern (a 224 × 224 area) shrinks down to .55 in short windows so the error pill always fits
+/// above the lens, as on Windows (`windows/src/ui/scene.rs`, `empty_state`).
+final class EmptyStateView: NSView {
+    private let lantern = LanternView()
+    private let block = FlippedView()
+    private let name = NSTextField(labelWithString: Strings.appName)
+    private let hint = NSTextField(labelWithString: Strings.emptyHint)
+    private let button = EmptyButton()
+
+    /// Called when the "Apri file" button is clicked.
+    var onOpen: (() -> Void)? {
+        get { button.onClick }
+        set { button.onClick = newValue }
+    }
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        autoresizingMask = [.width, .height]
+        block.frame = CGRect(x: 0, y: 0, width: Theme.emptyW, height: Theme.emptyH)
+        for (field, font) in [(name, Theme.emptyNameFont), (hint, Theme.emptyHintFont)] {
+            field.font = font
+            field.alignment = .center
+            field.lineBreakMode = .byTruncatingTail
+            block.addSubview(field)
+        }
+        name.textColor = Theme.text
+        hint.textColor = Theme.textDim
+        // Windows rects: name (0, 142, W, 48), hint (16, 190, W - 32, 26), text centred in each.
+        name.frame = centred(CGRect(x: 0, y: 142, width: Theme.emptyW, height: 48), name)
+        hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
+        button.frame = CGRect(
+            x: (Theme.emptyW - Theme.emptyButtonW) / 2, y: Theme.emptyH - Theme.emptyButtonH - 40,
+            width: Theme.emptyButtonW, height: Theme.emptyButtonH)
+        block.addSubview(button)
+        addSubview(lantern)
+        addSubview(block)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func centred(_ rect: CGRect, _ field: NSTextField) -> CGRect {
+        let h = ceil(field.intrinsicContentSize.height)
+        return CGRect(x: rect.minX, y: rect.midY - h / 2, width: rect.width, height: h)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let y = ((newSize.height - Theme.emptyH) / 2).rounded()
+        block.frame = CGRect(x: ((newSize.width - Theme.emptyW) / 2).rounded(), y: y, width: Theme.emptyW, height: Theme.emptyH)
+        let g = Theme.lanternSize
+        let k = Self.lanternScale(blockTop: y)
+        lantern.scale = k
+        lantern.frame = CGRect(
+            x: ((newSize.width - g) / 2).rounded(), y: (y + (Theme.lanternBase - g / 2) * (1 - k)).rounded(), width: g, height: g)
+    }
+
+    /// Scale of the lantern for a block whose top is at `blockTop`: 1 when there is room, down to .55 so
+    /// the lens stays below the error pill.
+    static func lanternScale(blockTop: CGFloat) -> CGFloat {
+        let k = (blockTop + Theme.lanternBase - Theme.osdPillH - 16) / (Theme.lanternBase - Theme.lanternTop)
+        return min(max(k, 0.55), 1)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === button ? button : nil
+    }
+}
+
+/// A plain view with the origin at the top left, like the Windows coordinates the layout is written in.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// The lantern: bow, amber lens with a hot core, two caps and two radial glows (`empty::lantern`).
+private final class LanternView: NSView {
+    var scale: CGFloat = 1 { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        // Scale about the centre of the 224 area.
+        g.translateBy(x: bounds.midX, y: bounds.midY)
+        g.scaleBy(x: scale, y: scale)
+        g.translateBy(x: -bounds.midX, y: -bounds.midY)
+        let cx = Theme.lanternSize / 2
+        let warm = Theme.warm, honey = Theme.honey, cream = Theme.cream
+        Draw.glow(g, cx, 111, 110, Theme.warmGlow)
+        Draw.glow(g, cx, 99, 50, warm.withAlphaComponent(0.26))
+
+        Draw.stroke(CGRect(x: cx - 11, y: Theme.lanternTop, width: 22, height: 26), 11, 2.6, warm)
+        let lens = CGRect(x: cx - 21, y: 73, width: 42, height: 53)
+        Draw.wash(g, lens, 10, [honey.faded(0.50), warm.faded(0.15), warm.faded(0.40), honey.faded(0.80)])
+        Draw.stroke(lens, 10, 2, warm)
+        Draw.fill(CGRect(x: cx - 16, y: 82, width: 2, height: 23), 1, cream.faded(0.60))
+        Draw.glow(g, cx, 101, 31, warm.faded(0.85))
+        Draw.fill(CGRect(x: cx - 5.5, y: 87, width: 11, height: 25), 5.5, cream)
+        Draw.fill(CGRect(x: cx - 2.5, y: 92, width: 5, height: 18), 2.5, Theme.text)
+        for y in [67, Theme.lanternBase - 9] {
+            let cap = CGRect(x: cx - 25, y: y, width: 50, height: 9)
+            Draw.wash(g, cap, 4.5, [cream, warm, warm, honey])
+            Draw.rim(g, cap, 4.5)
+        }
+    }
+}
+
+/// The "Apri file" button: 154 × 44 amber capsule with a 1 px rim, a folder symbol and the label in ink
+/// colour; pressed, it shrinks by 2 × 1.
+final class EmptyButton: NSView {
+    var onClick: (() -> Void)?
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: Strings.openFile)
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The icon and label are drawn parts of the button: a click on them belongs to the button.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
+    init() {
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: Theme.fontBody, weight: .semibold)
+        label.textColor = Theme.ink
+        icon.image = SymbolCache.image(Theme.symbolFolder, pointSize: Theme.iconSize)
+        icon.contentTintColor = Theme.ink
+        addSubview(icon)
+        addSubview(label)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(Strings.openFile)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let textW = ceil(label.intrinsicContentSize.width), h = ceil(label.intrinsicContentSize.height)
+        let x = (newSize.width - (textW + 26)) / 2
+        icon.frame = CGRect(x: x, y: 0, width: 18, height: newSize.height)
+        label.frame = CGRect(x: x + 24, y: (newSize.height - h) / 2, width: textW + 4, height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        let face = pressed ? bounds.insetBy(dx: 2, dy: 1) : bounds
+        Draw.wash(g, face, face.height / 2, [Theme.cream, Theme.warm, Theme.warm, Theme.honey])
+        Draw.rim(g, face, face.height / 2)
+    }
+
+    override func mouseDown(with event: NSEvent) { pressed = true }
+
+    override func mouseDragged(with event: NSEvent) {
+        pressed = bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
+        pressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+}
+
+/// Drawing helpers shared by the lantern and the button (Windows `Canvas`).
+private enum Draw {
+    /// The gradient stops of every wash and rim (`ui/gfx.rs`, `gradient`).
+    private static let locations: [CGFloat] = [0, 0.24, 0.68, 1]
+
+    static func fill(_ rect: CGRect, _ radius: CGFloat, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+    }
+
+    static func stroke(_ rect: CGRect, _ radius: CGFloat, _ width: CGFloat, _ color: NSColor) {
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        path.lineWidth = width
+        color.setStroke()
+        path.stroke()
+    }
+
+    /// A radial glow: `inner` at the centre fading linearly to transparent at `radius`.
+    static func glow(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ inner: NSColor) {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let colors = [inner.cgColor, inner.withAlphaComponent(0).cgColor] as CFArray
+        guard let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) else { return }
+        g.drawRadialGradient(
+            gradient, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: radius, options: [])
+    }
+
+    private static func vertical(_ g: CGContext, _ rect: CGRect, _ colors: [NSColor]) {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let gradient = CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: locations) else { return }
+        g.drawLinearGradient(
+            gradient, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY), options: [])
+    }
+
+    /// A rounded rectangle filled with a top-to-bottom gradient.
+    static func wash(_ g: CGContext, _ rect: CGRect, _ radius: CGFloat, _ colors: [NSColor]) {
+        g.saveGState()
+        g.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        g.clip()
+        vertical(g, rect, colors)
+        g.restoreGState()
+    }
+
+    /// A thin bright edge, brighter at the top, drawn just inside the rectangle.
+    static func rim(_ g: CGContext, _ rect: CGRect, _ radius: CGFloat) {
+        let w: CGFloat = 0.75
+        let inner = rect.insetBy(dx: w / 2, dy: w / 2)
+        let r = max(radius - w / 2, 0)
+        g.saveGState()
+        g.addPath(CGPath(roundedRect: inner, cornerWidth: r, cornerHeight: r, transform: nil))
+        g.setLineWidth(w)
+        g.replacePathWithStrokedPath()
+        g.clip()
+        vertical(g, rect, Theme.rim)
+        g.restoreGState()
+    }
+}

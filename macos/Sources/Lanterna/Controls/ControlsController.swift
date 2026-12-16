@@ -12,12 +12,12 @@ final class ControlsController: NSObject {
     private unowned let window: PlayerWindow
     private var player: PlayerController?
 
-    private var state = PlaybackState(
+    private(set) var state = PlaybackState(
         path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
         audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
-    private var info: MediaInfo?
-    private var folder: (index: Int, count: Int)?
-    private var hasMedia = false
+    private(set) var info: MediaInfo?
+    private(set) var folder: (index: Int, count: Int)?
+    private(set) var hasMedia = false
     private var showRemaining = false
     private var menuOpen = false
     /// The position being dragged to, shown on the bar while the player is still catching up.
@@ -72,6 +72,20 @@ final class ControlsController: NSObject {
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         syncBar()
         activity()
+    }
+
+    /// The file could not be played: back to a state without media (the empty state shows instead).
+    func mediaFailed() {
+        hasMedia = false
+        info = nil
+        folder = nil
+        scrub = nil
+        settling = nil
+        view.topBar.title = ""
+        view.setShown(false, animated: false)
+        fadeTrafficLights(to: 1)
+        syncBar()
+        reschedule()
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).
