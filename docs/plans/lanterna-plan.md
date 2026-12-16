@@ -118,6 +118,8 @@
 - [x] Nucleo: applicare le impostazioni senza riavviare (`Player::update_settings`; la lingua audio vale dal video successivo)
 - [x] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno (`on_tracks_changed`)
 - [x] Nucleo: tracce scelte nell'hook `on_preloaded` di mpv, ripresa con `start=` al caricamento (niente salto dopo), avviso immediato all'interfaccia
+- [x] Nucleo: sottotitoli sopra la barra dei controlli (`Player::set_subtitle_bottom_reserve`, sposta `sub-pos` di mpv; i cartelli ASS in alto o posizionati restano fermi)
+- [ ] Sottotitoli sopra la barra: chiamare `Player::set_subtitle_bottom_reserve(riserva, altezza_vista)` quando la barra appare o scompare (seguendo la sua animazione) e al ridimensionamento; riserva = altezza della barra + margine inferiore + un piccolo spazio, 0 quando è nascosta
 - [x] Nome dell'app nel pannello "in riproduzione" (AppUserModelID `Lanterna.Player` nel programma e nel collegamento)
 - [x] Ridotto il ritardo sul 4K HDR rispetto al prototipo da ~43 a ~12 ms
 - [ ] Restano ~15–20 ms tra file caricato e primo fotogramma, probabilmente lavoro della GPU dell'interfaccia durante l'avvio del video (`window.rs`, `ui/`)

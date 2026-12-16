@@ -17,6 +17,7 @@ use crate::playlist::FolderPlaylist;
 use crate::projection::{self, Projection, ProjectionOverride};
 use crate::resume::{ResumeRules, ResumeStore};
 use crate::settings::Settings;
+use crate::sub_reserve::{OsdDims, SubAnchor, SubReserve, lifted_sub_pos, reserve_fraction};
 use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks};
 use crate::view360::ViewState;
 use crate::view360::{self, FORCED_OPTIONS, shader_opts};
@@ -246,6 +247,8 @@ struct Shared {
     view_cv: Condvar,
     /// A projection change to report to the listener from the event thread.
     projection_notice: Mutex<Option<Projection>>,
+    /// Room kept free under the subtitles; written to mpv by the event thread.
+    sub_reserve: Mutex<SubReserve>,
 }
 
 /// The player. Create with [`Player::new`]; always call [`Player::shutdown`] (also done on drop).
@@ -306,6 +309,7 @@ impl Player {
             ("path", MpvFormat::String),
             ("demuxer-cache-time", MpvFormat::Double),
             ("track-list", MpvFormat::Node),
+            ("osd-dimensions", MpvFormat::Node),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -347,6 +351,7 @@ impl Player {
             view_dirty: Mutex::new(false),
             view_cv: Condvar::new(),
             projection_notice: Mutex::new(None),
+            sub_reserve: Mutex::new(SubReserve::default()),
         });
 
         let weak = Arc::downgrade(&shared);
@@ -513,6 +518,27 @@ impl Player {
     pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
         self.alive()?.mpv.command(&["sub-add", p, "select"])
+    }
+
+    /// Keeps the bottom `reserve` of a view `view_height` tall free of subtitles, for a control bar
+    /// drawn over the video: bottom-aligned subtitle lines are raised so they end above it. Both
+    /// values are in the caller's units (points, DIPs); 0 puts the subtitles back where mpv's own
+    /// options place them. Lines aligned to the top or placed by ASS tags do not move.
+    ///
+    /// Meant to follow an animation: cheap and non-blocking (it only stores the value, the event
+    /// thread writes `sub-pos`), repeated values do nothing, and nothing reaches mpv until the first
+    /// non-zero reserve. The reserve stays across files and is recomputed when the subtitle track or
+    /// the video output's size changes; call again when `view_height` changes.
+    pub fn set_subtitle_bottom_reserve(&self, reserve: f64, view_height: f64) -> Result<()> {
+        check_finite(reserve)?;
+        check_finite(view_height)?;
+        let fraction = reserve_fraction(reserve, view_height)
+            .ok_or_else(|| CoreError::InvalidArgument("view height must be positive".into()))?;
+        let s = self.alive()?;
+        if lock(&s.sub_reserve).set(fraction) {
+            s.wake_event_thread();
+        }
+        Ok(())
     }
 
     pub fn next_chapter(&self) -> Result<()> {
@@ -1093,6 +1119,7 @@ impl Shared {
             if dirty {
                 self.notify_state();
             }
+            self.apply_sub_reserve();
             if let Some(p) = lock(&self.projection_notice).take() {
                 self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
@@ -1103,6 +1130,50 @@ impl Shared {
                     self.save_resume();
                 }
             }
+        }
+    }
+
+    fn wake_event_thread(&self) {
+        *lock(&self.wake) = true;
+        self.wake_cv.notify_one();
+    }
+
+    /// Writes the `sub-pos` for the current subtitle reserve, if it changed. Event thread only.
+    fn apply_sub_reserve(&self) {
+        let (fraction, base) = {
+            let mut r = lock(&self.sub_reserve);
+            if !r.dirty {
+                return;
+            }
+            r.dirty = false;
+            if r.fraction <= 0.0 && r.applied.is_none() {
+                return;
+            }
+            (r.fraction, r.base)
+        };
+        let (base_pos, margin_y) = base.unwrap_or_else(|| {
+            let b = (
+                self.mpv.get_property_f64("sub-pos").unwrap_or(100.0),
+                self.mpv.get_property_f64("sub-margin-y").unwrap_or(22.0),
+            );
+            lock(&self.sub_reserve).base = Some(b);
+            b
+        });
+        let target = if fraction <= 0.0 {
+            base_pos
+        } else {
+            let codec = self.mpv.get_property_string("current-tracks/sub/codec").ok();
+            let osd = self.mpv.get_property_node("osd-dimensions").unwrap_or(MpvNode::None);
+            let dim = |k: &str| osd.get(k).and_then(MpvNode::as_f64).unwrap_or(0.0);
+            let dims = OsdDims { h: dim("h"), mt: dim("mt"), mb: dim("mb") };
+            lifted_sub_pos(base_pos, margin_y, fraction, SubAnchor::for_codec(codec.as_deref()), dims)
+        };
+        if lock(&self.sub_reserve).applied.is_some_and(|a| (a - target).abs() < 0.01) {
+            return;
+        }
+        match self.mpv.set_property_string("sub-pos", &format!("{target:.3}")) {
+            Ok(()) => lock(&self.sub_reserve).applied = Some(target),
+            Err(e) => log::warn!("cannot move the subtitles: {e}"),
         }
     }
 
@@ -1140,6 +1211,8 @@ impl Shared {
             }
             MpvEvent::FileLoaded => {
                 self.on_file_loaded();
+                // The new file's subtitle may be of another kind even when `sid` keeps its value.
+                lock(&self.sub_reserve).invalidate();
                 *dirty = true;
             }
             MpvEvent::EndFile { reason, error } => self.on_end_file(reason, error, dirty),
@@ -1164,6 +1237,9 @@ impl Shared {
                 }
             }
             MpvEvent::PropertyChange { name, value, .. } => {
+                if name == "sid" || name == "osd-dimensions" {
+                    lock(&self.sub_reserve).invalidate();
+                }
                 if name == "track-list" {
                     self.on_track_list(&value);
                 } else if self.on_property(&name, &value) {
