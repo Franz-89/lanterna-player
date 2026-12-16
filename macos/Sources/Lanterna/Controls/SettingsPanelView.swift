@@ -162,22 +162,40 @@ final class SettingsContentView: NSView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        elements = model.parts().map { entry in
-            let element = PartElement()
+        var out: [PartElement] = []
+        for entry in model.parts() {
             let part = entry.part
-            element.setAccessibilityParent(self)
-            element.setAccessibilityFrame(screenFrame(of: entry.rect))
-            element.setAccessibilityRole(role(of: part))
-            element.setAccessibilityLabel(label(of: part))
-            element.setAccessibilityValue(value(of: part))
+            var rect = entry.rect
+            // The pointer treats the value and the next chevron as one target (a click there steps forward, as on
+            // Windows); for accessibility the chevron is its own 40 pt button and the value is plain text.
+            if case .next(let i) = part, case .stepper = model.rows[i].control {
+                let arrow = model.stepperArrowW
+                let value = CGRect(x: rect.minX, y: rect.minY, width: rect.width - arrow, height: rect.height)
+                out.append(element(role: .staticText, label: model.rows[i].label, value: model.rows[i].selectedLabel, rect: value, part: nil))
+                rect = CGRect(x: rect.maxX - arrow, y: rect.minY, width: arrow, height: rect.height)
+            }
+            out.append(element(role: role(of: part), label: label(of: part), value: value(of: part), rect: rect, part: part))
+        }
+        elements = out
+        return out
+    }
+
+    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: SettingsPart?) -> PartElement {
+        let element = PartElement()
+        element.setAccessibilityParent(self)
+        element.setAccessibilityFrame(screenFrame(of: rect))
+        element.setAccessibilityRole(role)
+        element.setAccessibilityLabel(label)
+        element.setAccessibilityValue(value)
+        element.setAccessibilityEnabled(true)
+        if let part {
             element.press = { [weak self] in
                 guard let self else { return }
                 self.apply(self.model.click(part))
                 self.needsDisplay = true
             }
-            return element
         }
-        return elements
+        return element
     }
 
     /// A rectangle of this (flipped) view in screen coordinates. The accessibility frame in parent space does not

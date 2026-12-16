@@ -174,3 +174,61 @@ final class SettingsGeometryTests: XCTestCase {
         XCTAssertGreaterThan(close.accessibilityFrame().minY, volume.accessibilityFrame().maxY, "title row above the last row")
     }
 }
+
+@MainActor
+final class SettingsAccessibilityAndClickTests: XCTestCase {
+    private func makePanel() -> (NSWindow, SettingsPanelView, () -> [SettingsOutcome]) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
+        let rows = SettingsRows.rows(for: Settings(
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, window: nil))
+        let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
+        panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
+        window.contentView!.addSubview(panel)
+        panel.layoutSubtreeIfNeeded()
+        var seen: [SettingsOutcome] = []
+        panel.onOutcome = { seen.append($0) }
+        return (window, panel, { seen })
+    }
+
+    private func event(_ type: NSEvent.EventType, _ window: NSWindow, at point: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    func testChevronsAreOwnEnabledButtonsAndTheValueIsText() throws {
+        let (_, panel, _) = makePanel()
+        let children = try XCTUnwrap(panel.content.accessibilityChildren() as? [NSAccessibilityElement])
+        let audio = children.filter { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.settingAudioLanguage) }
+        XCTAssertEqual(audio.count, 3)
+        let previous = try XCTUnwrap(audio.first { $0.accessibilityLabel()!.hasSuffix(Strings.previousValue) })
+        let next = try XCTUnwrap(audio.first { $0.accessibilityLabel()!.hasSuffix(Strings.nextValue) })
+        let value = try XCTUnwrap(audio.first { $0.accessibilityRole() == .staticText })
+        XCTAssertEqual(previous.accessibilityFrame().width, 40, accuracy: 0.5)
+        XCTAssertEqual(next.accessibilityFrame().width, 40, accuracy: 0.5)
+        XCTAssertEqual(next.accessibilityFrame().minX - value.accessibilityFrame().maxX, 0, accuracy: 0.5)
+        XCTAssertEqual(next.accessibilityRole(), .button)
+        XCTAssertTrue(previous.isAccessibilityEnabled() && next.isAccessibilityEnabled())
+        XCTAssertEqual(value.accessibilityValue() as? String, "Italiano")
+        // Pressing through accessibility steps the value, like the pointer does.
+        XCTAssertTrue(next.accessibilityPerformPress())
+        XCTAssertEqual(panel.model.rows[0].selectedLabel, "Inglese")
+    }
+
+    func testClickingAChevronChangesTheValueAndNeverClosesThePanel() throws {
+        let (window, panel, outcomes) = makePanel()
+        // The next chevron of the first row: 132 from the top of the window, 313 from the left of the panel.
+        let point = NSPoint(x: panel.frame.minX + 313, y: window.contentView!.bounds.height - 132)
+        for expected in ["Inglese", "Francese"] {
+            panel.content.mouseDown(with: event(.leftMouseDown, window, at: point))
+            panel.content.mouseUp(with: event(.leftMouseUp, window, at: point))
+            XCTAssertEqual(panel.model.rows[0].selectedLabel, expected)
+        }
+        XCTAssertEqual(outcomes().count, 2)
+        XCTAssertFalse(outcomes().contains(.close))
+        XCTAssertNotNil(panel.superview)
+        XCTAssertFalse(panel.isHidden)
+    }
+}
