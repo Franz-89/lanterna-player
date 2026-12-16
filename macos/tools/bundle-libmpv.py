@@ -3,14 +3,19 @@
 
 Usage: bundle-libmpv.py <Lanterna.app> [--source /opt/homebrew/lib/libmpv.2.dylib]
 
-- Walks `otool -L` recursively; /usr/lib and /System are system libraries and stay as they are.
+A release build passes the universal libmpv that tools/build-deps.sh builds (arm64 + x86_64, LGPL); the Homebrew
+copy (arm64 only, GPL) is the default for local debug bundles only.
+
+- Walks `otool -L` recursively, for every architecture in the file; /usr/lib and /System are system libraries and
+  stay as they are. @rpath references are resolved next to the library that makes them, then in the source's folder
+  (and in /opt/homebrew/lib only when the source itself is Homebrew's).
 - Each library is copied once (by real path) under its real file name; every other name used to
   reference it (symlinks such as libavcodec.62.dylib) becomes a symlink next to it.
 - Install names and dependency paths are rewritten to @rpath/<name>; the executable gets
   @executable_path/../Frameworks as an rpath.
 - Every dylib and then the app are re-signed ad hoc (Developer ID is a later step).
-- Fails loudly on a missing dependency, two different libraries with the same name, or any
-  leftover path outside the system after the rewrite.
+- Fails loudly on a missing dependency, two different libraries with the same name, a library that
+  lacks one of the executable's architectures, or any leftover path outside the system after the rewrite.
 """
 import os
 import re
@@ -19,7 +24,8 @@ import subprocess
 import sys
 
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/")
-FALLBACK_DIRS = ["/opt/homebrew/lib"]
+HOMEBREW_LIB = "/opt/homebrew/lib"
+FALLBACK_DIRS = []
 
 
 def run(*cmd):
@@ -31,25 +37,35 @@ def die(msg):
     sys.exit(1)
 
 
+def archs_of(path):
+    return run("lipo", "-archs", path).split()
+
+
 def deps_of(path):
-    """Dependency paths as written in the file (the first line is the library's own name)."""
-    lines = run("otool", "-L", path).splitlines()[1:]
-    own_id = None
+    """Dependency paths as written in the file, all architectures together (in order, without repeats)."""
     out = []
-    for line in lines:
-        dep = line.strip().split(" (")[0]
-        out.append(dep)
+    for arch in archs_of(path):
+        # The first line is the file name; the library's own name, if any, is among the rest.
+        for line in run("otool", "-arch", arch, "-L", path).splitlines()[1:]:
+            dep = line.strip().split(" (")[0]
+            if dep not in out:
+                out.append(dep)
     return out
 
 
 def own_id(path):
-    lines = run("otool", "-D", path).splitlines()
+    lines = run("otool", "-arch", archs_of(path)[0], "-D", path).splitlines()
     return lines[1].strip() if len(lines) > 1 else None
 
 
 def rpaths_of(path):
-    out = run("otool", "-l", path)
-    return re.findall(r"cmd LC_RPATH\n\s+cmdsize \d+\n\s+path (.+?) \(offset", out)
+    out = []
+    for arch in archs_of(path):
+        text = run("otool", "-arch", arch, "-l", path)
+        for rp in re.findall(r"cmd LC_RPATH\n\s+cmdsize \d+\n\s+path (.+?) \(offset", text):
+            if rp not in out:
+                out.append(rp)
+    return out
 
 
 def resolve(dep, referrer):
@@ -91,6 +107,10 @@ def main():
         die(f"{exe} not found")
     if not os.path.exists(source):
         die(f"{source} not found")
+    FALLBACK_DIRS.append(os.path.dirname(os.path.abspath(source)))
+    if os.path.realpath(source).startswith("/opt/homebrew/"):
+        FALLBACK_DIRS.append(HOMEBREW_LIB)
+    exe_archs = archs_of(exe)
 
     # Phase 1: collect the closure. real path -> real file name; alias name -> real path.
     root = os.path.realpath(source)
@@ -108,6 +128,9 @@ def main():
             die(f"two different libraries named {name}: {by_name[name]} and {p}")
         libs[p] = name
         by_name[name] = p
+        missing = [a for a in exe_archs if a not in archs_of(p)]
+        if missing:
+            die(f"{p} lacks {', '.join(missing)}, which the app is built for")
         me = own_id(p)
         entries = []
         for dep in deps_of(p):
@@ -177,7 +200,7 @@ def main():
     run("codesign", "--force", "--sign", "-", app)
 
     size = sum(os.path.getsize(os.path.join(frameworks, n)) for n in libs.values())
-    print(f"Bundled {len(libs)} dylibs ({size / 1e6:.1f} MB) into {frameworks}")
+    print(f"Bundled {len(libs)} dylibs ({size / 1e6:.1f} MB, {' '.join(exe_archs)}) into {frameworks}")
 
 
 if __name__ == "__main__":

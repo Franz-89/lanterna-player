@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds Lanterna.app: the Rust FFI library, the generated Swift bindings, the Swift package and the app bundle.
-# Usage: build.sh [debug|release] [--no-bundle]   (default: release)
-# A release build copies libmpv and its dylibs into Contents/Frameworks (tools/bundle-libmpv.py), so the app runs without
-# Homebrew. A debug build skips that (the app then loads the Homebrew libmpv); `--bundle` forces it, `--no-bundle` skips it.
+# Usage: build.sh [debug|release] [--bundle|--no-bundle]   (default: release)
+# A release build is universal (arm64 + x86_64): the Rust library, the Swift executable and the bundled libmpv. It builds
+# libmpv and its libraries from source the first time (tools/build-deps.sh, cached in ~/Library/Caches/lanterna-deps, about
+# 4 minutes once, then a second) and copies them into Contents/Frameworks (tools/bundle-libmpv.py), so the app runs without
+# Homebrew. A debug build is for this Mac's architecture only and skips the copy (the app then loads the Homebrew libmpv);
+# `--bundle` forces it (the universal libmpv when it has been built, else Homebrew's), `--no-bundle` skips it.
 set -euo pipefail
 
 profile="${1:-release}"
@@ -25,10 +28,18 @@ esac
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
 
-bash ffi/generate-swift.sh "--$profile"
-swift build -c "$profile"
+deps_lib="${LANTERNA_DEPS_DIR:-$HOME/Library/Caches/lanterna-deps}/universal/lib"
+if [ "$profile" = release ]; then
+  arch_flags=(--arch arm64 --arch x86_64)
+  bash ffi/generate-swift.sh --release --universal
+  [ "$bundle" = yes ] && bash tools/build-deps.sh
+else
+  arch_flags=()
+  bash ffi/generate-swift.sh --debug
+fi
+swift build -c "$profile" ${arch_flags[@]+"${arch_flags[@]}"}
 
-bin_dir="$(swift build -c "$profile" --show-bin-path)"
+bin_dir="$(swift build -c "$profile" ${arch_flags[@]+"${arch_flags[@]}"} --show-bin-path)"
 app="$here/build/Lanterna.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
@@ -37,8 +48,16 @@ cp "$here/Info.plist" "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
 cp "$here/Assets/Lanterna.icns" "$app/Contents/Resources/Lanterna.icns"
 if [ "$bundle" = yes ]; then
+  if [ -f "$deps_lib/libmpv.2.dylib" ]; then
+    source=(--source "$deps_lib/libmpv.2.dylib")
+    # The licences of the bundled libraries (LGPL and permissive) travel with them.
+    cp -R "$deps_lib/../licenses" "$app/Contents/Resources/Licenses"
+  else
+    echo "warning: no universal libmpv in $deps_lib, bundling Homebrew's (arm64 only, GPL): for local use only" >&2
+    source=()
+  fi
   # Also signs every dylib and the app.
-  python3 "$here/tools/bundle-libmpv.py" "$app"
+  python3 "$here/tools/bundle-libmpv.py" "$app" ${source[@]+"${source[@]}"}
 else
   codesign --force --sign - "$app"
 fi
