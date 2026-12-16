@@ -46,6 +46,16 @@ const EV_SEEK: c_int = 20;
 const EV_PLAYBACK_RESTART: c_int = 21;
 const EV_PROPERTY_CHANGE: c_int = 22;
 
+const ERROR_OPTION_NOT_FOUND: c_int = -5;
+/// Options that exist only when libmpv is built with the feature they configure: `osc` needs Lua, which the macOS
+/// build of libmpv leaves out. Switching off a feature that is not there is not an error.
+const OPTIONAL_OPTIONS: &[&str] = &["osc"];
+
+/// True when setting `key` failed only because this libmpv lacks the feature behind it.
+fn missing_optional_option(key: &str, code: c_int) -> bool {
+    code == ERROR_OPTION_NOT_FOUND && OPTIONAL_OPTIONS.contains(&key)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 union RawNodeData {
@@ -382,6 +392,9 @@ impl Mpv {
             let (ck, cv) = (cstring(k)?, cstring(v)?);
             // SAFETY: valid handle and C strings.
             let code = unsafe { (mpv.lib.f.set_option_string)(mpv.handle, ck.as_ptr(), cv.as_ptr()) };
+            if missing_optional_option(k, code) {
+                continue;
+            }
             mpv.lib.check(code).map_err(|e| match e {
                 CoreError::Mpv { code, message } => {
                     CoreError::Mpv { code, message: format!("option {k}={v}: {message}") }
@@ -706,5 +719,17 @@ impl Drop for Mpv {
             (self.lib.f.set_wakeup_callback)(self.handle, None, std::ptr::null_mut());
             (self.lib.f.terminate_destroy)(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_options_may_be_missing() {
+        assert!(missing_optional_option("osc", ERROR_OPTION_NOT_FOUND));
+        assert!(!missing_optional_option("osc", -7));
+        assert!(!missing_optional_option("hwdec", ERROR_OPTION_NOT_FOUND));
     }
 }
