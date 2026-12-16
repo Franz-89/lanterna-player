@@ -60,6 +60,10 @@ pub struct Fonts {
     pub body: IDWriteTextFormat,
     pub body_right: IDWriteTextFormat,
     pub small_center: IDWriteTextFormat,
+    /// Small left-aligned text, one line.
+    pub note: IDWriteTextFormat,
+    /// Small left-aligned text that wraps, anchored at the top.
+    pub note_wrap: IDWriteTextFormat,
     pub title: IDWriteTextFormat,
     pub osd: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
@@ -139,6 +143,16 @@ impl Fonts {
             body: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Left, false)?,
             body_right: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Right, false)?,
             small_center: make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Center, false)?,
+            note: make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, true)?,
+            note_wrap: {
+                let f = make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, false)?;
+                // SAFETY: plain property setters on a format we own.
+                unsafe {
+                    f.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+                    f.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)?;
+                }
+                f
+            },
             title: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
             osd: make_format(&dwrite, &ui, n, theme::FONT_OSD, Align::Center, true)?,
             button: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Center, false)?,
@@ -425,6 +439,12 @@ impl Panel {
             gfx.root.AddVisual(&visual, true, None::<&IDCompositionVisual>)?;
             Ok(Panel { visual, effect, surface, size_px: (w, h), scale })
         }
+    }
+
+    /// Removes the panel from the visual tree (the surface is released when the panel is dropped).
+    pub fn detach(&self, gfx: &Gfx) -> Result<()> {
+        // SAFETY: plain COM call on a visual that was added by `new`.
+        unsafe { gfx.root.RemoveVisual(&self.visual) }
     }
 
     /// Opacity 0..1 (takes effect on the next commit).

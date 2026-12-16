@@ -1,0 +1,169 @@
+//! Windows shell integrations driven by the playback state: the media transport controls (media
+//! keys, "now playing"), the taskbar thumbnail buttons, and requests from other instances. They
+//! start after the first frame so they never delay the start-up.
+
+use std::time::{Duration, Instant};
+
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow};
+
+use super::{App, TIMER_INTEGRATE};
+use crate::input::Command;
+use crate::single;
+use crate::smtc::{MediaKey, Smtc, Status};
+use crate::taskbar::{self, Taskbar, ThumbState};
+use crate::window;
+
+/// The timeline is re-sent at least this often while playing (the system extrapolates between).
+const TIMELINE_HEARTBEAT: Duration = Duration::from_secs(5);
+/// A position this far from where playback should be counts as a seek.
+const SEEK_TOLERANCE: f64 = 1.5;
+
+#[derive(Default)]
+pub struct Integrations {
+    smtc: Option<Smtc>,
+    taskbar: Option<Taskbar>,
+    started: bool,
+    button_created: bool,
+    title_sent: Option<String>,
+    /// When, where (seconds) and whether playing the last timeline update was sent.
+    timeline_sent: Option<(Instant, f64, bool)>,
+}
+
+impl App {
+    pub(super) fn schedule_integrations(&mut self, delay_ms: u32) {
+        if self.integrations.started {
+            return;
+        }
+        // SAFETY: plain timer call on our own window.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_INTEGRATE, delay_ms, None);
+        }
+    }
+
+    pub fn on_integrate_timer(&mut self) {
+        // SAFETY: plain timer call.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(self.hwnd), TIMER_INTEGRATE);
+        }
+        if self.integrations.started || self.shutting_down {
+            return;
+        }
+        self.integrations.started = true;
+        match Smtc::new(self.hwnd) {
+            Ok(s) => self.integrations.smtc = Some(s),
+            Err(e) => log::warn!("media transport controls unavailable: {e}"),
+        }
+        self.create_taskbar();
+        self.sync_integrations();
+    }
+
+    /// The shell created the taskbar button of our window.
+    pub fn on_taskbar_button_created(&mut self) {
+        self.integrations.button_created = true;
+        if self.integrations.started {
+            self.create_taskbar();
+            self.sync_integrations();
+        }
+    }
+
+    fn create_taskbar(&mut self) {
+        if self.integrations.taskbar.is_some() || !self.integrations.button_created {
+            return;
+        }
+        match Taskbar::new(self.hwnd, window::dpi_of(self.hwnd)) {
+            Ok(t) => self.integrations.taskbar = Some(t),
+            Err(e) => log::warn!("taskbar buttons unavailable: {e}"),
+        }
+    }
+
+    /// Mirrors the playback state to the shell. Cheap when nothing changed.
+    pub(super) fn sync_integrations(&mut self) {
+        if !self.integrations.started {
+            return;
+        }
+        let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
+        let (can_previous, can_next) = (self.folder.is_some_and(|(i, _)| i > 0), self.folder.is_some_and(|(i, n)| i + 1 < n));
+        if let Some(t) = self.integrations.taskbar.as_mut() {
+            t.update(ThumbState { playing, has_media: self.has_media, can_previous, can_next });
+        }
+        let Some(smtc) = self.integrations.smtc.as_mut() else { return };
+        smtc.set_status(if !self.has_media {
+            Status::Stopped
+        } else if playing {
+            Status::Playing
+        } else {
+            Status::Paused
+        });
+        smtc.set_neighbours(can_previous, can_next);
+        if self.has_media && self.integrations.title_sent.as_deref() != Some(self.title.as_str()) {
+            smtc.set_title(&self.title);
+            self.integrations.title_sent = Some(self.title.clone());
+        }
+        if !self.has_media {
+            self.integrations.timeline_sent = None;
+            return;
+        }
+        let now = Instant::now();
+        let position = self.st.position;
+        let due = match self.integrations.timeline_sent {
+            None => true,
+            Some((at, pos, was_playing)) => {
+                let expected = if was_playing { pos + at.elapsed().as_secs_f64() * self.st.speed } else { pos };
+                was_playing != playing || (position - expected).abs() > SEEK_TOLERANCE || (playing && at.elapsed() > TIMELINE_HEARTBEAT)
+            }
+        };
+        if due && self.st.duration > 0.0 {
+            smtc.set_timeline(position, self.st.duration);
+            self.integrations.timeline_sent = Some((now, position, playing));
+        }
+    }
+
+    /// A button of the taskbar thumbnail toolbar was clicked.
+    pub fn on_thumb_button(&mut self, id: u32) {
+        match id {
+            taskbar::BUTTON_PREVIOUS => self.execute(Command::PreviousFile),
+            taskbar::BUTTON_PLAY_PAUSE => self.execute(Command::TogglePause),
+            taskbar::BUTTON_NEXT => self.execute(Command::NextFile),
+            _ => {}
+        }
+        self.flush();
+    }
+
+    /// A media key or the "now playing" flyout asked for something.
+    pub fn on_media_key(&mut self, key: MediaKey) {
+        if !self.has_media {
+            return;
+        }
+        match key {
+            MediaKey::Play => self.engine.run("play", |p| p.set_paused(false)),
+            MediaKey::Pause => self.engine.run("pause", |p| p.set_paused(true)),
+            MediaKey::Stop => self.engine.run("stop", |p| p.set_paused(true)),
+            MediaKey::Next => self.execute(Command::NextFile),
+            MediaKey::Previous => self.execute(Command::PreviousFile),
+            MediaKey::Seek(secs) => {
+                self.engine.run_keyed("seek", move |p| p.seek_absolute(secs));
+            }
+        }
+        self.flush();
+    }
+
+    /// Another instance handed over a file (or only asked us to come forward).
+    pub fn on_external_requests(&mut self) {
+        let requests = single::take_pending();
+        if requests.is_empty() {
+            return;
+        }
+        // SAFETY: plain window calls on our own window; the other process allowed the foreground change.
+        unsafe {
+            if IsIconic(self.hwnd).as_bool() {
+                let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+        if let Some(path) = requests.into_iter().rev().find_map(|r| r.file) {
+            self.open_path(path);
+        }
+        self.activity();
+        self.flush();
+    }
+}

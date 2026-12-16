@@ -17,6 +17,10 @@ pub enum WidgetId {
     Subtitles,
     Fullscreen,
     OpenFile,
+    /// Picture-in-Picture only: back to the normal window.
+    Restore,
+    /// Picture-in-Picture only: close the player.
+    Close,
 }
 
 /// Icon-font code points (Segoe Fluent Icons / Segoe MDL2 Assets share them).
@@ -32,6 +36,9 @@ pub mod glyph {
     pub const SUBTITLES: char = '\u{E7F0}';
     pub const FULLSCREEN: char = '\u{E740}';
     pub const WINDOWED: char = '\u{E73F}';
+    pub const CLOSE: char = '\u{E711}';
+    pub const CHEVRON_LEFT: char = '\u{E76B}';
+    pub const CHEVRON_RIGHT: char = '\u{E76C}';
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -21,9 +21,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::dialogs;
+use crate::dialogs::{self, PickKind};
 use crate::engine::{CoreEvent, Engine, Events};
 use crate::input::{self, Command, Mods};
+use crate::menu::{self, Aspect};
 use crate::strings;
 use crate::theme;
 use crate::timing;
@@ -35,10 +36,20 @@ use crate::ui::{TooltipView, Ui};
 use crate::util::{fmt_time, wide};
 use crate::window::{self, WindowState};
 
+mod integrations;
+mod menu_ui;
+mod pip;
+mod settings_ui;
+mod uia_bridge;
+
 /// A file was chosen in the open dialog.
 pub const WM_FILE_PICKED: u32 = WM_APP + 2;
 /// A thumbnail is ready.
 pub const WM_THUMB: u32 = WM_APP + 3;
+/// Another instance asked this one to open a file or come forward.
+pub const WM_EXTERNAL_REQUEST: u32 = WM_APP + 4;
+/// The context menu was requested; it is shown from the message loop, outside any state borrow.
+pub const WM_MENU_REQUEST: u32 = WM_APP + 6;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;
@@ -47,6 +58,7 @@ pub const TIMER_OSD: usize = 4;
 pub const TIMER_THUMB: usize = 5;
 pub const TIMER_MEASURE: usize = 6;
 pub const TIMER_MEASURE_LIMIT: usize = 7;
+pub const TIMER_INTEGRATE: usize = 8;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -104,6 +116,17 @@ pub struct App {
     anim: Animator,
     anim_timer: bool,
     win: WindowState,
+    integrations: integrations::Integrations,
+
+    // context menu, overlays and window modes
+    pending_menu: Option<menu::Anchor>,
+    menu_open: bool,
+    aspect: Aspect,
+    topmost: bool,
+    settings_open: bool,
+    dirty_settings: bool,
+    /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
+    external_subtitles: Option<String>,
 
     // playback model
     st: PlaybackState,
@@ -231,6 +254,14 @@ impl App {
             anim: Animator::default(),
             anim_timer: false,
             win,
+            integrations: integrations::Integrations::default(),
+            pending_menu: None,
+            menu_open: false,
+            aspect: Aspect::Auto,
+            topmost: false,
+            settings_open: false,
+            dirty_settings: false,
+            external_subtitles: None,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
             info: None,
             has_media: false,
@@ -326,12 +357,13 @@ impl App {
         self.save_settings();
         // SAFETY: plain window calls on our own window.
         unsafe {
-            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT] {
+            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.thumbs = None;
+        self.integrations = integrations::Integrations::default();
         if self.engine_ready {
             self.engine.shutdown();
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
@@ -390,8 +422,12 @@ impl App {
                 self.gfx_failed(e);
             }
         }
+        if let Some(ui) = self.ui.as_mut() {
+            ui.sync_settings_height();
+        }
         self.dirty_bar = true;
         self.dirty_empty = true;
+        self.dirty_settings = true;
     }
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
@@ -426,9 +462,6 @@ impl App {
 
     fn bar_view(&self) -> BarView {
         let pos = self.scrub.or_else(|| self.seek_shown.map(|(t, _)| t)).unwrap_or(self.st.position);
-        let (subs, subs_on) = self.info.as_ref().map_or((false, false), |i| {
-            (i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle), self.st.subtitle_track.is_some())
-        });
         BarView {
             has_media: self.has_media,
             position: pos,
@@ -439,8 +472,7 @@ impl App {
             muted: self.st.muted,
             has_previous: self.folder.is_some_and(|(i, _)| i > 0),
             has_next: self.folder.is_some_and(|(i, n)| i + 1 < n),
-            has_subtitle_tracks: subs,
-            subtitles_on: subs_on,
+            subtitles_on: self.st.subtitle_track.is_some(),
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
             chapters: self.info.as_ref().map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
@@ -473,6 +505,7 @@ impl App {
         });
         self.dirty_bar = true;
         self.dirty_empty = true;
+        self.dirty_settings = true;
         self.flush();
     }
 
@@ -488,6 +521,13 @@ impl App {
             self.dirty_bar = false;
             result = result.and(ui.draw_bar());
             self.needs_commit = true;
+        }
+        if self.dirty_settings {
+            self.dirty_settings = false;
+            if ui.settings_open() {
+                result = result.and(ui.draw_settings());
+                self.needs_commit = true;
+            }
         }
         if self.dirty_empty && self.empty_visible() {
             self.dirty_empty = false;
@@ -510,6 +550,7 @@ impl App {
             Target::Controls => self.ui.as_ref().map_or(0.0, Ui::controls_t),
             Target::Osd => self.osd_alpha,
             Target::Glyph => self.glyph_progress,
+            Target::Settings => self.ui.as_ref().map_or(0.0, Ui::settings_t),
             Target::Hover(id) => self
                 .ui
                 .as_ref()
@@ -547,6 +588,12 @@ impl App {
                     self.glyph_progress = v;
                     self.with_ui(|ui| if v >= 1.0 { ui.hide_glyph() } else { ui.set_glyph_progress(v) });
                 }
+                Target::Settings => {
+                    self.with_ui(|ui| ui.set_settings_t(v));
+                    if v <= 0.0 && !self.settings_open {
+                        self.with_ui(Ui::close_settings);
+                    }
+                }
                 Target::Hover(id) => {
                     if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
                         w.hover_t = v;
@@ -572,9 +619,14 @@ impl App {
     // ------------------------------------------------------------------ OSD
 
     pub fn osd(&mut self, text: &str) {
+        self.osd_for(text, theme::OSD_HOLD);
+    }
+
+    /// Like [`App::osd`], staying visible for `hold` before fading out.
+    fn osd_for(&mut self, text: &str, hold: Duration) {
         self.with_ui(|ui| ui.set_osd_text(text));
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
-        let hold = (theme::OSD_FADE_IN + theme::OSD_HOLD).as_millis() as u32;
+        let hold = (theme::OSD_FADE_IN + hold).as_millis() as u32;
         // SAFETY: plain timer call; re-arming restarts the hold.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_OSD, hold, None);
@@ -641,7 +693,12 @@ impl App {
     }
 
     fn can_auto_hide(&self) -> bool {
-        self.controls_visible && self.has_media && !self.st.paused && !self.st.eof_reached
+        self.controls_visible
+            && self.has_media
+            && !self.st.paused
+            && !self.st.eof_reached
+            && !self.settings_open
+            && !self.menu_open
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -695,13 +752,20 @@ impl App {
                         unsafe {
                             SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
                         }
+                    } else {
+                        self.schedule_integrations(150);
                     }
                 }
-                CoreEvent::Ready => self.engine_ready = true,
+                CoreEvent::Ready => {
+                    self.engine_ready = true;
+                    if self.opts.file.is_none() && !self.opts.measure {
+                        self.schedule_integrations(400);
+                    }
+                }
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
                     self.loading = false;
-                    self.osd(strings::ERROR_ENGINE);
+                    self.osd_for(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
                     self.after_media_change();
                 }
                 CoreEvent::Notice(text) => self.osd(&text),
@@ -733,6 +797,7 @@ impl App {
             self.show_cursor();
             self.show_controls();
         }
+        self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
         {
@@ -757,12 +822,20 @@ impl App {
         let (vw, vh) = (info.video_width, info.video_height);
         let resumed = info.resume_position;
         self.info = Some(info);
+        self.external_subtitles = None;
+        if self.aspect != Aspect::Auto {
+            // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
+            self.aspect = Aspect::Auto;
+            self.engine.run("aspect ratio", |p| p.set_aspect_override(None));
+        }
         self.set_window_title();
         self.with_ui(|ui| {
             ui.set_thumb_aspect(vw, vh);
             ui.set_thumb(None)
         });
-        if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 {
+        if self.win.is_pip() {
+            window::refit_pip(self.hwnd, self.display_aspect());
+        } else if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 {
             // SAFETY: plain queries.
             let normal = unsafe { !IsZoomed(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() };
             if normal {
@@ -792,7 +865,7 @@ impl App {
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
         self.set_window_title();
-        self.osd(strings::ERROR_OPEN);
+        self.osd_for(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
         self.after_media_change();
     }
 
@@ -810,6 +883,7 @@ impl App {
         });
         self.dirty_empty = true;
         self.sync_bar();
+        self.sync_integrations();
     }
 
     fn set_window_title(&self) {
@@ -832,9 +906,21 @@ impl App {
     }
 
     pub fn on_file_picked(&mut self) {
-        if let Some(p) = dialogs::take_picked() {
-            self.open_path(p);
+        match dialogs::take_picked() {
+            Some((PickKind::Video, p)) => self.open_path(p),
+            Some((PickKind::Subtitles, p)) => self.load_subtitles(p),
+            None => {}
         }
+    }
+
+    fn load_subtitles(&mut self, path: PathBuf) {
+        self.external_subtitles = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        self.engine.run_notify(
+            "load subtitles",
+            strings::SUBTITLES_LOADED.to_string(),
+            strings::SUBTITLES_FAILED,
+            move |p| p.add_subtitle_file(&path),
+        );
     }
 
     // ------------------------------------------------------------------ timers
@@ -919,6 +1005,11 @@ impl App {
         self.mouse_inside = true;
         self.track_leave();
         self.activity();
+        if self.settings_open {
+            self.settings_hover(x, y);
+            self.flush();
+            return;
+        }
         match self.drag {
             Drag::Seek => self.scrub_to(x, false),
             Drag::Volume => self.volume_to(x),
@@ -953,6 +1044,10 @@ impl App {
         self.mouse_inside = true;
         self.focus_clear();
         self.activity();
+        if self.settings_open && self.settings_button_down(x, y) {
+            self.flush();
+            return;
+        }
         if let Some(id) = self.hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -983,7 +1078,11 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
             }
             self.ignore_next_up = true;
-            self.toggle_fullscreen();
+            if self.win.is_pip() {
+                self.leave_pip();
+            } else {
+                self.toggle_fullscreen();
+            }
         } else {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -999,6 +1098,10 @@ impl App {
         // SAFETY: releasing our own capture.
         unsafe {
             let _ = ReleaseCapture();
+        }
+        if self.settings_button_up(x, y) {
+            self.flush();
+            return;
         }
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let pressed = self.pressed.take();
@@ -1037,6 +1140,7 @@ impl App {
     }
 
     pub fn on_capture_lost(&mut self) {
+        self.settings_capture_lost();
         self.drag = Drag::None;
         self.press = None;
         if let Some(id) = self.pressed.take()
@@ -1053,6 +1157,10 @@ impl App {
 
     pub fn on_wheel(&mut self, delta: i32) {
         self.activity();
+        if self.settings_open && self.settings_wheel(delta) {
+            self.flush();
+            return;
+        }
         self.execute(Command::VolumeStep(delta.signum()));
         self.flush();
     }
@@ -1063,8 +1171,10 @@ impl App {
             WidgetId::Previous => self.execute(Command::PreviousFile),
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
-            WidgetId::Subtitles => self.execute(Command::CycleSubtitles),
+            WidgetId::Subtitles => self.request_menu_from_button(WidgetId::Subtitles),
             WidgetId::Fullscreen => self.execute(Command::ToggleFullscreen),
+            WidgetId::Restore => self.leave_pip(),
+            WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
             WidgetId::Total => {
                 self.show_remaining = !self.show_remaining;
@@ -1206,6 +1316,11 @@ impl App {
     }
 
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
+        if self.settings_open && self.settings_key(vk, Self::mods()) {
+            self.activity();
+            self.flush();
+            return;
+        }
         let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), Self::mods(), self.focus.is_some()) else {
             return;
         };
@@ -1255,6 +1370,7 @@ impl App {
             w.focused = true;
         }
         self.dirty_bar = true;
+        self.notify_focus_changed();
     }
 
     // ------------------------------------------------------------------ commands
@@ -1268,20 +1384,35 @@ impl App {
                 | Command::Quit
                 | Command::VolumeStep(_)
                 | Command::ToggleMute
+                | Command::OpenSettings
+                | Command::ShowMenu
         );
         if !works_without_media && !self.has_media {
             return;
         }
         match cmd {
             Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
-            Command::ToggleFullscreen => self.toggle_fullscreen(),
+            Command::ToggleFullscreen => {
+                if self.win.is_pip() {
+                    self.leave_pip();
+                } else {
+                    self.toggle_fullscreen();
+                }
+            }
             Command::LeaveFullscreen => {
-                if self.focus.is_some() {
+                if self.settings_open {
+                    self.close_settings();
+                } else if self.win.is_pip() {
+                    self.leave_pip();
+                } else if self.focus.is_some() {
                     self.focus_clear();
                 } else if self.win.fullscreen {
                     self.toggle_fullscreen();
                 }
             }
+            Command::ShowMenu => self.request_menu_at_keyboard_spot(),
+            Command::OpenSettings => self.toggle_settings(),
+            Command::TogglePip => self.toggle_pip(),
             Command::SeekSecs(s) => self.seek_relative(s),
             Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
             Command::FrameOrMinute(d) => {
@@ -1316,7 +1447,7 @@ impl App {
             Command::PreviousFile => self.step_file(false),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
-            Command::OpenFile => dialogs::open_file_dialog(self.hwnd, WM_FILE_PICKED),
+            Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Video),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),

@@ -1,7 +1,7 @@
 //! Keyboard mapping: virtual keys to application commands (the table of the specification).
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F11, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE,
+    VIRTUAL_KEY, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F10, VK_F11, VK_LEFT, VK_OEM_COMMA, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE,
     VK_TAB, VK_UP,
 };
 
@@ -32,6 +32,12 @@ pub enum Command {
     OpenFile,
     Screenshot,
     Quit,
+    /// Context menu at the keyboard-friendly spot (menu key, Shift+F10).
+    ShowMenu,
+    /// Ctrl+, : the settings panel.
+    OpenSettings,
+    /// I: compact always-on-top window.
+    TogglePip,
     /// Tab / Shift+Tab: move the keyboard focus ring.
     MoveFocus { backwards: bool },
     /// Space / Enter on a focused control.
@@ -60,6 +66,7 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
             c if c == letter('O') => Some(Command::OpenFile),
             c if c == letter('S') => Some(Command::Screenshot),
             c if c == letter('W') => Some(Command::Quit),
+            _ if vk == VK_OEM_COMMA => Some(Command::OpenSettings),
             _ => None,
         };
     }
@@ -77,6 +84,8 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
         VK_PRIOR => Some(Command::PreviousChapter),
         VK_NEXT => Some(Command::NextChapter),
         VK_SNAPSHOT => Some(Command::Screenshot),
+        VK_APPS => Some(Command::ShowMenu),
+        VK_F10 if m.shift => Some(Command::ShowMenu),
         VK_TAB => Some(Command::MoveFocus { backwards: m.shift }),
         _ => match code {
             c if c == letter('K') => Some(Command::TogglePause),
@@ -88,6 +97,7 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
             c if c == letter('P') => Some(Command::PreviousFile),
             c if c == letter('S') => Some(Command::CycleSubtitles),
             c if c == letter('A') => Some(Command::CycleAudio),
+            c if c == letter('I') => Some(Command::TogglePip),
             c if c == letter('Q') => Some(Command::Quit),
             _ => None,
         },
@@ -153,6 +163,10 @@ mod tests {
         assert_eq!(map_key(VK_SNAPSHOT, NONE, false), Some(Command::Screenshot));
         assert_eq!(map_key(key('Q'), NONE, false), Some(Command::Quit));
         assert_eq!(map_key(key('W'), CTRL, false), Some(Command::Quit));
+        assert_eq!(map_key(key('I'), NONE, false), Some(Command::TogglePip));
+        assert_eq!(map_key(VK_OEM_COMMA, CTRL, false), Some(Command::OpenSettings));
+        assert_eq!(map_key(VK_APPS, NONE, false), Some(Command::ShowMenu));
+        assert_eq!(map_key(VK_F10, SHIFT, false), Some(Command::ShowMenu));
     }
 
     #[test]

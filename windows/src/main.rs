@@ -12,10 +12,15 @@ mod dialogs;
 mod engine;
 mod input;
 mod logging;
+mod menu;
+mod single;
+mod smtc;
 mod strings;
+mod taskbar;
 mod theme;
 mod timing;
 mod ui;
+mod uia;
 mod util;
 mod window;
 mod wndproc;
@@ -25,6 +30,7 @@ use std::sync::Arc;
 
 use lanterna_core::{Dirs, Settings, default_dirs};
 use windows::Win32::Foundation::HINSTANCE;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::DragAcceptFiles;
@@ -77,6 +83,17 @@ impl Args {
 
 fn main() {
     timing::init();
+    let args = Args::parse(std::env::args_os().skip(1));
+    // A second launch hands its file to the running window and leaves before loading anything.
+    let instance_key = single::instance_key(args.profile_dir.as_deref());
+    let _instance = if args.measure {
+        None
+    } else {
+        match single::claim(instance_key, args.file.as_deref()) {
+            single::Role::HandedOff => return,
+            single::Role::Primary(guard) => guard,
+        }
+    };
     // Start loading libmpv on a background thread before anything else; the window is created
     // meanwhile and the player is built from the same thread once the window exists.
     let libmpv = std::env::current_exe()
@@ -86,7 +103,6 @@ fn main() {
     let events = Events::new();
     let (engine, boot_tx) = engine::start(libmpv.clone(), Arc::clone(&events));
 
-    let args = Args::parse(std::env::args_os().skip(1));
     let dirs = match &args.profile_dir {
         Some(d) => Dirs { config_dir: d.clone(), data_dir: d.clone() },
         None => default_dirs(),
@@ -114,9 +130,13 @@ fn run(
     // SAFETY: standard Win32 start-up on the main thread; all handles are owned by this thread.
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
+        // UI Automation providers and the shell integrations expect an apartment on the UI thread.
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        taskbar::register_messages();
         window::register_classes(hinst, Some(wndproc::wndproc))?;
         let placement = window::initial_placement(settings.window.as_ref(), GetDpiForSystem());
         let (hwnd, container) = window::create_windows(hinst, &placement)?;
+        single::tag_window(hwnd, single::instance_key(args.profile_dir.as_deref()));
         events.set_hwnd(hwnd);
         let _ = boot_tx.send(BootParams {
             wid: container.0 as i64,
@@ -157,6 +177,9 @@ fn run(
             DispatchMessageW(&msg);
         }
         drop(app::take());
+        if com {
+            CoUninitialize();
+        }
     }
     Ok(())
 }

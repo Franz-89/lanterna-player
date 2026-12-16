@@ -8,15 +8,17 @@ pub mod anim;
 pub mod bottom_bar;
 pub mod empty;
 pub mod gfx;
+pub mod settings_panel;
 pub mod thumb;
 pub mod widgets;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN};
 
-use self::bottom_bar::{BarView, BottomBar, bar_width};
+use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
 use self::gfx::{Canvas, Gfx, Panel, Result};
+use self::settings_panel::{Part, Row, SettingsPanel};
 use self::widgets::{Widget, WidgetId};
 use crate::theme;
 use crate::util::Rect;
@@ -35,6 +37,14 @@ struct ThumbBitmap {
     bitmap: ID2D1Bitmap,
     w: u32,
     h: u32,
+}
+
+/// The settings overlay while it is open or fading out.
+pub struct SettingsUi {
+    panel: Panel,
+    pub model: SettingsPanel,
+    /// 0 hidden, 1 fully shown.
+    t: f32,
 }
 
 pub struct Ui {
@@ -56,6 +66,7 @@ pub struct Ui {
     /// Width / height of the video, used to reserve the thumbnail area.
     thumb_aspect: f32,
     tooltip_view: Option<TooltipView>,
+    pub settings: Option<SettingsUi>,
 }
 
 impl Ui {
@@ -80,6 +91,7 @@ impl Ui {
             thumb: None,
             thumb_aspect: 16.0 / 9.0,
             tooltip_view: None,
+            settings: None,
         };
         ui.layout()?;
         Ok(ui)
@@ -124,7 +136,12 @@ impl Ui {
     fn recreate_panels(&mut self) -> Result<()> {
         // SAFETY: removing every child visual before creating the replacements.
         unsafe { self.gfx.root.RemoveAllVisuals()? };
+        let settings = self.settings.take();
         let (empty, top, bottom, glyph, osd, tooltip) = Self::create_panels(&self.gfx, self.scale, self.client_px)?;
+        if let Some(old) = settings {
+            let panel = self.create_settings_panel()?;
+            self.settings = Some(SettingsUi { panel, ..old });
+        }
         self.empty = empty;
         self.top = top;
         self.bottom = bottom;
@@ -142,9 +159,9 @@ impl Ui {
         let (cw, ch) = (self.client_px.0 as f32, self.client_px.1 as f32);
         let (cw_dip, _) = self.client_dip();
 
-        let bw = bar_width(cw_dip);
+        let bw = bar_width(cw_dip, self.bar.mode);
         self.bar.set_width(bw);
-        self.bottom.set_clip(bw * s, theme::BAR_H * s)?;
+        self.bottom.set_clip(bw * s, self.bar.mode.height() * s)?;
         self.top.set_clip(cw, theme::TOP_H * s)?;
         self.top.set_offset(0.0, 0.0)?;
 
@@ -154,6 +171,7 @@ impl Ui {
         self.glyph.set_offset((cw - g) / 2.0, (ch - g) / 2.0)?;
         self.place_controls()?;
         self.place_osd()?;
+        self.place_settings()?;
         self.draw_top_internal()?;
         Ok(())
     }
@@ -168,9 +186,9 @@ impl Ui {
         let w = self.bar_width_px();
         Rect::new(
             ((self.client_px.0 as f32 - w) / 2.0).round(),
-            self.client_px.1 as f32 - (theme::BAR_MARGIN + theme::BAR_H) * s,
+            self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s,
             w,
-            theme::BAR_H * s,
+            self.bar.mode.height() * s,
         )
     }
 
@@ -179,7 +197,17 @@ impl Ui {
         let slide = (1.0 - self.controls_t) * theme::BAR_SLIDE * self.scale;
         self.bottom.set_offset(r.x, r.y + slide)?;
         self.bottom.set_opacity(self.controls_t)?;
-        self.top.set_opacity(self.controls_t)?;
+        // The compact window has no title bar.
+        self.top.set_opacity(if self.bar.mode == BarMode::Pip { 0.0 } else { self.controls_t })
+    }
+
+    /// Switches the bar between the full controls and the Picture-in-Picture ones.
+    pub fn set_pip(&mut self, on: bool) -> Result<()> {
+        let mode = if on { BarMode::Pip } else { BarMode::Full };
+        if self.bar.mode != mode {
+            self.bar.set_mode(mode);
+            self.layout()?;
+        }
         Ok(())
     }
 
@@ -336,6 +364,101 @@ impl Ui {
         self.tooltip.set_opacity(1.0)?;
         self.tooltip_view = Some(v);
         Ok(())
+    }
+
+    // ---- settings panel
+
+    fn create_settings_panel(&self) -> Result<Panel> {
+        // SAFETY: GetSystemMetrics has no preconditions.
+        let tallest = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(self.client_px.1) as f32 / self.scale;
+        Panel::new(&self.gfx, theme::SETTINGS_W, tallest, self.scale)
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+
+    /// Creates the overlay (hidden) for the given rows; the caller animates it in.
+    pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
+        let height = self.client_dip().1;
+        if let Some(s) = self.settings.as_mut() {
+            s.model = SettingsPanel::new(rows, height);
+        } else {
+            let panel = self.create_settings_panel()?;
+            self.settings = Some(SettingsUi { panel, model: SettingsPanel::new(rows, height), t: 0.0 });
+        }
+        self.place_settings()?;
+        self.draw_settings()
+    }
+
+    pub fn close_settings(&mut self) -> Result<()> {
+        if let Some(s) = self.settings.take() {
+            s.panel.detach(&self.gfx)?;
+        }
+        Ok(())
+    }
+
+    pub fn settings_t(&self) -> f32 {
+        self.settings.as_ref().map_or(0.0, |s| s.t)
+    }
+
+    /// Fades and slides the overlay in (`t` towards 1) or out.
+    pub fn set_settings_t(&mut self, t: f32) -> Result<()> {
+        if let Some(s) = self.settings.as_mut() {
+            s.t = t.clamp(0.0, 1.0);
+        }
+        self.place_settings()
+    }
+
+    fn place_settings(&self) -> Result<()> {
+        let Some(s) = self.settings.as_ref() else { return Ok(()) };
+        let sc = self.scale;
+        let w = theme::SETTINGS_W * sc;
+        let slide = (1.0 - s.t) * theme::SETTINGS_SLIDE * sc;
+        s.panel.set_clip(w, self.client_px.1 as f32)?;
+        s.panel.set_offset(self.client_px.0 as f32 - w + slide, 0.0)?;
+        s.panel.set_opacity(s.t)
+    }
+
+    pub fn draw_settings(&self) -> Result<()> {
+        let Some(s) = self.settings.as_ref() else { return Ok(()) };
+        s.panel.draw(&self.gfx, |c| {
+            s.model.draw(c);
+            Ok(())
+        })
+    }
+
+    /// Keeps the overlay's viewport in step with the window height.
+    pub fn sync_settings_height(&mut self) {
+        let h = self.client_dip().1;
+        if let Some(s) = self.settings.as_mut() {
+            s.model.set_height(h);
+        }
+    }
+
+    /// Where the overlay sits when fully shown, in client pixels.
+    pub fn settings_rect_px(&self) -> Rect {
+        let w = theme::SETTINGS_W * self.scale;
+        Rect::new(self.client_px.0 as f32 - w, 0.0, w, self.client_px.1 as f32)
+    }
+
+    /// What lies under a client-pixel point while the overlay is open: `None` outside the panel.
+    pub fn settings_hit(&self, x_px: i32, y_px: i32) -> Option<Option<Part>> {
+        let s = self.settings.as_ref()?;
+        let r = self.settings_rect_px();
+        if !r.contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        Some(s.model.hit((x_px as f32 - r.x) / self.scale, y_px as f32 / self.scale))
+    }
+
+    /// Panel-local rectangle of a part, converted to client pixels.
+    pub fn settings_part_rect_px(&self, part: Part) -> Option<Rect> {
+        let s = self.settings.as_ref()?;
+        let origin = self.settings_rect_px();
+        let r = s.model.parts().into_iter().find(|(p, _)| *p == part)?.1;
+        let k = self.scale;
+        Some(Rect::new(origin.x + r.x * k, r.y * k, r.w * k, r.h * k))
     }
 
     // ---- widget helpers

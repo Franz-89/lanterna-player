@@ -17,7 +17,6 @@ pub struct BarView {
     pub muted: bool,
     pub has_previous: bool,
     pub has_next: bool,
-    pub has_subtitle_tracks: bool,
     pub subtitles_on: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
@@ -25,11 +24,43 @@ pub struct BarView {
     pub chapters: Vec<f64>,
 }
 
+/// Which set of controls the bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BarMode {
+    #[default]
+    Full,
+    /// Picture-in-Picture: restore, play/pause and close only.
+    Pip,
+}
+
+impl BarMode {
+    pub fn height(self) -> f32 {
+        match self {
+            BarMode::Full => theme::BAR_H,
+            BarMode::Pip => theme::PIP_BAR_H,
+        }
+    }
+
+    pub fn margin(self) -> f32 {
+        match self {
+            BarMode::Full => theme::BAR_MARGIN,
+            BarMode::Pip => theme::PIP_BAR_MARGIN,
+        }
+    }
+}
+
 /// Panel-local rectangles for a bar `width` dip wide.
-pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
+pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
     use theme::*;
-    let cy = BAR_H / 2.0;
+    let cy = mode.height() / 2.0;
     let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
+    if mode == BarMode::Pip {
+        return vec![
+            (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
+            (WidgetId::PlayPause, btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE)),
+            (WidgetId::Close, btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE)),
+        ];
+    }
     let mut out = Vec::new();
     let mut x = BAR_PAD;
     out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
@@ -61,13 +92,15 @@ pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
 }
 
 /// Width of the bar in dip for a client area `client_w` dip wide.
-pub fn bar_width(client_w: f32) -> f32 {
-    (client_w - 2.0 * theme::BAR_MARGIN).clamp(0.0, theme::BAR_MAX_W)
+pub fn bar_width(client_w: f32, mode: BarMode) -> f32 {
+    let max = if mode == BarMode::Pip { theme::PIP_BAR_MAX_W } else { theme::BAR_MAX_W };
+    (client_w - 2.0 * mode.margin()).clamp(0.0, max)
 }
 
 pub struct BottomBar {
     pub widgets: Vec<Widget>,
     pub width: f32,
+    pub mode: BarMode,
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
@@ -89,10 +122,16 @@ impl BottomBar {
             Widget::new(WidgetId::Volume, slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0)),
             Widget::new(WidgetId::Subtitles, icon(glyph::SUBTITLES, theme::ICON_SIZE)),
             Widget::new(WidgetId::Fullscreen, icon(glyph::FULLSCREEN, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Restore, icon(glyph::WINDOWED, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Close, icon(glyph::CLOSE, theme::ICON_SIZE)),
         ];
-        let mut bar = BottomBar { widgets, width: 0.0 };
+        let mut bar = BottomBar { widgets, width: 0.0, mode: BarMode::Full };
         bar.set_width(theme::BAR_MAX_W);
         bar
+    }
+
+    pub fn set_mode(&mut self, mode: BarMode) {
+        self.mode = mode;
     }
 
     pub fn widget(&self, id: WidgetId) -> Option<&Widget> {
@@ -106,7 +145,7 @@ impl BottomBar {
     /// Re-lays out the widgets for a bar `width` dip wide.
     pub fn set_width(&mut self, width: f32) {
         self.width = width;
-        let layout = compute_layout(width);
+        let layout = compute_layout(width, self.mode);
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
@@ -178,7 +217,7 @@ impl BottomBar {
             }
         });
         set(self, WidgetId::Subtitles, &|w| {
-            w.enabled = v.has_subtitle_tracks;
+            w.enabled = v.has_media;
             w.active = v.subtitles_on;
         });
         set(self, WidgetId::Fullscreen, &|w| {
@@ -191,7 +230,7 @@ impl BottomBar {
     }
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {
-        let full = Rect::new(0.0, 0.0, self.width, theme::BAR_H);
+        let full = Rect::new(0.0, 0.0, self.width, self.mode.height());
         c.fill_rrect(full, theme::BAR_RADIUS, theme::BAR_BG);
         c.stroke_rrect(full, theme::BAR_RADIUS, c.hairline(), theme::BAR_BORDER);
         for w in self.widgets.iter().filter(|w| w.visible) {
@@ -289,7 +328,7 @@ mod tests {
     #[test]
     fn layout_fits_and_does_not_overlap() {
         for width in [960.0f32, 800.0, 640.0, 560.0, 448.0] {
-            let l = compute_layout(width);
+            let l = compute_layout(width, BarMode::Full);
             let mut prev_right = 0.0f32;
             let mut ordered: Vec<_> = l.iter().filter(|(id, _)| *id != WidgetId::Seek).collect();
             ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
@@ -305,8 +344,8 @@ mod tests {
 
     #[test]
     fn compact_bar_drops_the_volume_slider() {
-        assert!(rect_of(&compute_layout(900.0), WidgetId::Volume).is_some());
-        assert!(rect_of(&compute_layout(600.0), WidgetId::Volume).is_none());
+        assert!(rect_of(&compute_layout(900.0, BarMode::Full), WidgetId::Volume).is_some());
+        assert!(rect_of(&compute_layout(600.0, BarMode::Full), WidgetId::Volume).is_none());
         let mut bar = BottomBar::new();
         bar.set_width(600.0);
         assert!(!bar.widget(WidgetId::Volume).unwrap().visible);
@@ -316,9 +355,11 @@ mod tests {
 
     #[test]
     fn width_is_capped_and_margined() {
-        assert_eq!(bar_width(2000.0), 960.0);
-        assert_eq!(bar_width(500.0), 468.0);
-        assert_eq!(bar_width(10.0), 0.0);
+        assert_eq!(bar_width(2000.0, BarMode::Full), 960.0);
+        assert_eq!(bar_width(500.0, BarMode::Full), 468.0);
+        assert_eq!(bar_width(10.0, BarMode::Full), 0.0);
+        assert_eq!(bar_width(400.0, BarMode::Pip), 240.0);
+        assert_eq!(bar_width(200.0, BarMode::Pip), 184.0);
     }
 
     #[test]
@@ -356,6 +397,22 @@ mod tests {
         bar.apply_view(&v);
         assert!(matches!(bar.widget(WidgetId::Mute).unwrap().kind, Kind::IconButton { glyph: glyph::MUTE, .. }));
         assert_eq!(bar.widget(WidgetId::Volume).unwrap().slider().unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn picture_in_picture_bar_shows_three_controls() {
+        let mut bar = BottomBar::new();
+        bar.set_mode(BarMode::Pip);
+        bar.set_width(184.0);
+        let visible: Vec<_> = bar.widgets.iter().filter(|w| w.visible).map(|w| w.id).collect();
+        assert_eq!(visible, vec![WidgetId::PlayPause, WidgetId::Restore, WidgetId::Close]);
+        let layout = compute_layout(184.0, BarMode::Pip);
+        for (id, r) in &layout {
+            assert!(r.x >= 0.0 && r.right() <= 184.0, "{id:?} fits");
+        }
+        bar.set_mode(BarMode::Full);
+        bar.set_width(900.0);
+        assert!(!bar.widget(WidgetId::Close).unwrap().visible);
     }
 
     #[test]

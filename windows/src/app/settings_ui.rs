@@ -1,0 +1,167 @@
+//! The settings overlay on the application side: opening and closing, pointer and keyboard
+//! routing, and persisting what the user changes.
+
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_OEM_COMMA, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
+};
+
+use super::App;
+use crate::input::Mods;
+use crate::theme;
+use crate::ui::anim::Target;
+use crate::ui::settings_panel::{self, Outcome, PanelKey};
+
+/// Dip scrolled per wheel notch.
+const WHEEL_STEP: f32 = 48.0;
+
+impl App {
+    pub(super) fn toggle_settings(&mut self) {
+        if self.settings_open {
+            self.close_settings();
+        } else {
+            self.open_settings();
+        }
+    }
+
+    pub(super) fn open_settings(&mut self) {
+        if self.settings_open || self.win.is_pip() || self.ui.is_none() {
+            return;
+        }
+        self.settings_open = true;
+        self.focus_clear();
+        let rows = settings_panel::rows_for(&self.settings);
+        self.with_ui(|ui| ui.open_settings(rows));
+        self.set_hover(None);
+        self.update_tooltip();
+        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
+        self.dirty_settings = true;
+        self.show_controls();
+        self.flush();
+    }
+
+    pub(super) fn close_settings(&mut self) {
+        if !self.settings_open {
+            return;
+        }
+        self.settings_open = false;
+        self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
+        self.schedule_idle();
+        self.flush();
+    }
+
+    pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
+        self.ui.as_mut().and_then(|u| u.settings.as_mut()).map(|s| &mut s.model)
+    }
+
+    /// Applies what the panel reported: persists a change, closes on request.
+    pub(super) fn settings_outcome(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::None => {}
+            Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) => {
+                if settings_panel::apply_change(&mut self.settings, change)
+                    && !self.opts.measure
+                    && let Err(e) = self.settings.save(&self.config_dir)
+                {
+                    log::warn!("cannot save settings: {e}");
+                }
+            }
+        }
+        self.dirty_settings = true;
+    }
+
+    pub(super) fn settings_hover(&mut self, x: i32, y: i32) {
+        let hit = self.ui.as_ref().and_then(|u| u.settings_hit(x, y)).flatten();
+        let pressed = self.settings_model().is_some_and(|m| m.pressed.is_some());
+        if let Some(m) = self.settings_model()
+            && m.hot != hit
+            && !pressed
+        {
+            m.hot = hit;
+            self.dirty_settings = true;
+        }
+    }
+
+    /// Returns true when the click belongs to the overlay (or closes it).
+    pub(super) fn settings_button_down(&mut self, x: i32, y: i32) -> bool {
+        match self.ui.as_ref().and_then(|u| u.settings_hit(x, y)) {
+            None => {
+                // A click outside dismisses the panel and does nothing else.
+                self.ignore_next_up = true;
+                self.close_settings();
+            }
+            Some(None) => self.ignore_next_up = true,
+            Some(Some(part)) => {
+                if let Some(m) = self.settings_model() {
+                    m.pressed = Some(part);
+                }
+                self.dirty_settings = true;
+                // SAFETY: capturing the mouse for our own window.
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+            }
+        }
+        true
+    }
+
+    /// Completes a click that started on a control of the overlay.
+    pub(super) fn settings_button_up(&mut self, x: i32, y: i32) -> bool {
+        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else { return false };
+        // SAFETY: releasing our own capture.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        let still_over = self.ui.as_ref().and_then(|u| u.settings_hit(x, y)).flatten() == Some(part);
+        self.dirty_settings = true;
+        if still_over && let Some(outcome) = self.settings_model().map(|m| m.click(part)) {
+            self.settings_outcome(outcome);
+        }
+        true
+    }
+
+    pub(super) fn settings_capture_lost(&mut self) {
+        if let Some(m) = self.settings_model() {
+            m.pressed = None;
+            self.dirty_settings = true;
+        }
+    }
+
+    pub(super) fn settings_wheel(&mut self, delta: i32) -> bool {
+        let over = self.ui.as_ref().is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
+        if over && let Some(m) = self.settings_model() {
+            m.scroll_by(-(delta.signum() as f32) * WHEEL_STEP);
+            self.dirty_settings = true;
+        }
+        over
+    }
+
+    /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
+    pub(super) fn settings_key(&mut self, vk: u16, mods: Mods) -> bool {
+        let key = match vk {
+            v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },
+            v if v == VK_LEFT.0 => PanelKey::Left,
+            v if v == VK_RIGHT.0 => PanelKey::Right,
+            v if v == VK_UP.0 => PanelKey::Up,
+            v if v == VK_DOWN.0 => PanelKey::Down,
+            v if v == VK_SPACE.0 || v == VK_RETURN.0 => PanelKey::Activate,
+            v if v == VK_ESCAPE.0 => {
+                self.close_settings();
+                return true;
+            }
+            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+                self.close_settings();
+                return true;
+            }
+            _ => return false,
+        };
+        if mods.ctrl || mods.alt {
+            return false;
+        }
+        if let Some(outcome) = self.settings_model().map(|m| m.key(key)) {
+            self.settings_outcome(outcome);
+        }
+        self.notify_focus_changed();
+        true
+    }
+}

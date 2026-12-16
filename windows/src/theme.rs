@@ -104,6 +104,31 @@ pub const EMPTY_H: f32 = 360.0;
 pub const EMPTY_BUTTON_W: f32 = 140.0;
 pub const EMPTY_BUTTON_H: f32 = 40.0;
 
+// ---- Picture-in-Picture
+pub const PIP_W: f32 = 400.0;
+pub const PIP_MIN_W: f32 = 240.0;
+pub const PIP_MARGIN: f32 = 16.0;
+pub const PIP_BAR_H: f32 = 44.0;
+pub const PIP_BAR_MARGIN: f32 = 8.0;
+pub const PIP_BAR_MAX_W: f32 = 240.0;
+/// Width of the resize zone along the edges of the borderless window.
+pub const PIP_EDGE: f32 = 8.0;
+pub const PIP_CORNER: f32 = 16.0;
+
+// ---- settings panel
+pub const SETTINGS_W: f32 = 360.0;
+pub const SETTINGS_BG: Color = Color::rgba(0.055, 0.055, 0.065, 0.90);
+pub const SETTINGS_PAD: f32 = 24.0;
+pub const SETTINGS_HEADER_H: f32 = 68.0;
+pub const SETTINGS_ROW_H: f32 = 64.0;
+pub const SETTINGS_SWITCH_ROW_H: f32 = 58.0;
+pub const SETTINGS_CONTROL_H: f32 = 36.0;
+pub const SETTINGS_SLIDE: f32 = 24.0;
+pub const SETTINGS_FADE: Duration = Duration::from_millis(180);
+pub const SELECTED_BG: Color = Color::white(0.20);
+pub const SWITCH_W: f32 = 44.0;
+pub const SWITCH_H: f32 = 24.0;
+
 // ---- window
 pub const MIN_CLIENT_W: i32 = 480;
 pub const MIN_CLIENT_H: i32 = 270;
@@ -119,6 +144,8 @@ pub const FADE_OUT: Duration = Duration::from_millis(300);
 pub const HOVER_ANIM: Duration = Duration::from_millis(120);
 pub const OSD_FADE_IN: Duration = Duration::from_millis(100);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
+/// Error messages stay long enough to be read.
+pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
 pub const GLYPH_ANIM: Duration = Duration::from_millis(200);
 pub const THUMB_DEBOUNCE: Duration = Duration::from_millis(80);
