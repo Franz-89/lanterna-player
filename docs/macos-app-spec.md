@@ -9,7 +9,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 - When speed and look conflict, speed wins, but the look is never neglected: prefer the cheaper effect that still looks finished (for example a static tint instead of a live blur if the blur costs frames or startup time).
 - Visual changes made on the Windows app (layout, sizes, colours, animations, new controls) are reviewed as they arrive and brought to the Mac where they fit, translated to native materials rather than copied pixel for pixel.
 - macOS 14 or later, Apple Silicon first. Intel and a universal build are decided in 4.C (distribution).
-- Do not change `core/` for macOS needs unless unavoidable: the Windows side edits it in parallel and every core change must be carried to the other branch. When a core change is unavoidable, keep it small, platform-neutral and covered by core tests, and say so in the PR.
+- Do not change `core/` for macOS needs unless unavoidable (the render context chosen in 4.0 is such a case): the Windows side edits it in parallel and every core change must be carried to the other branch. When a core change is unavoidable, keep it small, platform-neutral and covered by core tests, and say so in the PR.
 - Anti-goals: an app that imitates Windows visuals; a startup slower than the Windows app; a binary Xcode project that cannot be merged or built from the command line.
 
 ## Approaches considered for video output
@@ -21,7 +21,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 | HDR | Possible (Metal, EDR) | No (OpenGL is deprecated on macOS, 8-bit) |
 | Risk | Newer path in mpv; overlay blur over a Metal layer to be checked | Proven, but deprecated API and more code |
 
-- Expected choice: `wid` + `gpu-next` + `macvk`. Homebrew's mpv 0.42 lists `macvk` among its GPU contexts. The decision is made in step 4.0 with measurements, as Windows did in phase 1, and recorded in the plan.
+- **Decision (step 4.0, 2026-12-16): the render API.** mpv handles `wid` only on X11, Windows and Android; on macOS 0.42 ignores it and opens its own window. The render API passed blur, live resize, native fullscreen and input; measurements are in the plan. HDR through an EDR `CAOpenGLLayer` is tried in 4.B. The `wid` rows of the table below are kept for the record.
 - Pass criteria for `wid`: warm first frame within ~15 % of the Windows app (226 ms 1080p, 290 ms 4K HDR); a blurred overlay renders correctly above the video; live resize and native fullscreen without black frames or crashes; mouse and keys can be kept away from mpv (below). If it fails any of these and the render API passes, the render API is chosen: it needs an `mpv_render_context` wrapper in `core/src/mpv.rs`, which is then an unavoidable core change (platform-neutral, tested, called out in the PR and brought to the Windows branch).
 - Input stays with the app, as on Windows (`WS_DISABLED` container): `VideoView` and any subview mpv adds return `nil` from `hitTest(_:)`, so the window and the overlay views receive every mouse, key and gesture event. The core already sets `input-default-bindings=no` and `input-vo-keyboard=no`; the prototype also confirms mpv does not move, resize or retitle the window.
 
@@ -52,7 +52,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 - `main.swift` / `AppDelegate.swift`: arguments (`Lanterna [file] [--measure]`), `application(_:open:)` for files opened from Finder or `open -a`, menu bar, app lifecycle. One window; opening a file while running reuses it.
 - `PlayerController.swift`: owns the FFI `Player`, receives listener callbacks, publishes state to the views.
 - `PlayerWindow.swift`: `NSWindow` with `fullSizeContentView`, transparent title bar, hidden title, traffic lights that fade with the controls, `contentAspectRatio` set from the video size, minimum size, initial size fitting the video to ~70 % of the screen's visible frame (once known; no jump if the user already resized), native fullscreen (`toggleFullScreen`, its own Space).
-- `VideoView.swift`: the layer-backed `NSView` whose pointer is passed to mpv as `wid` (or the render-API view if 4.0 chooses it). It never draws controls.
+- `VideoView.swift`: a layer-backed `NSView` hosting a `CAOpenGLLayer` subclass that asks the core's render context to draw each frame (mpv's update callback marks the layer for display). It never draws controls and returns `nil` from `hitTest(_:)`.
 - `Controls/`: overlay views above the video view: bottom bar, top title area, OSD, center play/pause glyph, empty state, seek bar.
 - `Input.swift`: key, mouse, scroll and gesture mapping to commands (table below), activity tracking for auto-hide.
 - `Theme.swift`: sizes, radii, durations, fonts, colours in one place. `Strings.swift`: all interface text (Italian for now, String Catalog later).

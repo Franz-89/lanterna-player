@@ -137,7 +137,7 @@
 - [x] Misurare finestra visibile, file caricato e primo fotogramma (H.264 1080p e HEVC 4K HDR, prima esecuzione e mediana di 7 a cache calda)
 - [x] Verificare una barra sfocata (`NSVisualEffectView`) sopra il video, il ridimensionamento e lo schermo intero nativo
 - [x] Verificare l'uscita HDR sullo schermo del Mac
-- [ ] Scegliere la strada e annotare qui la decisione con i numeri
+- [x] Scegliere la strada e annotare qui la decisione con i numeri
 
 - Misure (2026-12-16, ms dall'avvio del processo, `tools/measure.sh`; prima esecuzione a cache vuota, poi mediana di 7 a cache calda; modalità alternate). Riferimento Windows (app): primo fotogramma a cache calda 226 ms (1080p) e 290 ms (4K HDR).
 
@@ -159,10 +159,15 @@
 - Input: `hitTest` al centro della finestra restituisce la vista radice e sulla barra il pulsante; con eventi iniettati in `NSWindow.sendEvent` clic e tasto arrivano alla vista radice e alla finestra, mai a mpv (il primo clic su finestra non attiva può essere assorbito). I clic reali con CGEvent non sono stati provati: manca il permesso Accessibilità.
 - HDR: schermo con `maximumPotentialExtendedDynamicRangeColorComponentValue` = 16 (`maximumExtendedDynamicRangeColorComponentValue` = 1,2 a riposo). In `wid` il campione 4K è PQ/BT.2020 e con `target-colorspace-hint=yes` mpv emette PQ/BT.2020 (EDR) nella sua finestra; senza, tone mapping a SDR (gamma 2.2/BT.709). Non verificato a occhio che l'EDR si accenda. In `render` (OpenGL 8 bit) l'uscita è solo SDR con tone mapping.
 - File troncato (`truncated.mp4`): nessun arresto, evento `END_FILE` con errore -17 (formato non riconosciuto) in entrambe le modalità.
-- Proposta: scegliere l'API di rendering (`render`, OpenGL in `CAOpenGLLayer`). `wid` non supera il criterio di base perché non incorpora il video; resta da dimostrare solo se si accetta di agganciare la finestra di mpv come finestra figlia, soluzione fragile (ordine, ridimensionamento, input) e comunque non confrontabile. `render` supera ridimensionamento, schermo intero, barra sfocata e input, ma il primo fotogramma 1080p (338 ms) è ~50 % oltre il riferimento Windows (226 ms; ~50 ms sono audio) mentre il 4K (275 ms) è entro il 15 %; manca l'HDR (OpenGL, 8 bit). Il costo è una modifica inevitabile del nucleo: contesto di rendering in `core/src/mpv.rs`.
+- Proposta del prototipo: API di rendering, per i motivi sopra.
+- **Decisione (2026-12-16): API di rendering OpenGL in un `CAOpenGLLayer`** (la stessa strada di IINA). Nel sorgente di mpv (`mpv-player/mpv`) `wid` è gestito solo su X11, Windows e Android: su macOS non esiste un altro modo per mettere il video dentro la nostra finestra.
+- Tempi: il prototipo collega libmpv al lancio, quindi il sistema carica libmpv e tutte le sue librerie prima di `main`; per questo la finestra compare a ~140 ms (Windows ~50 ms). Nell'app libmpv si carica in parallelo, dopo che la finestra è partita: l'obiettivo di 4.A resta il primo fotogramma nella fascia di Windows, da misurare lì, provando anche ad aprire l'audio senza bloccare il primo fotogramma.
+- HDR: con OpenGL a 8 bit no; da provare in 4.B un `CAOpenGLLayer` con pixel a 16 bit in virgola mobile e contenuto EDR (`wantsExtendedDynamicRangeContent`), come fa IINA.
+- Conseguenza: serve una modifica del nucleo (contesto di rendering di mpv), primo passo di 4.A, in una PR a sé da portare anche sul ramo Windows.
 
 ### 4.A Base dell'app
 
+- [ ] Nucleo: contesto di rendering OpenGL di mpv (`mpv_render_context`) in `core/src/mpv.rs` e modalità "render" del `Player` (`vo=libmpv`), indipendente dalla piattaforma e coperta da test; PR separata, da unire anche in `initial-development`
 - [ ] Crate `macos/ffi` (`lanterna-ffi`) con i binding UniFFI del nucleo, test Rust e generazione del codice Swift
 - [ ] Pacchetto Swift e `macos/build.sh` che produce `Lanterna.app`; una prova Swift apre un campione tramite il ponte
 - [ ] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, `--measure`; tempi nella stessa fascia di Windows
@@ -183,6 +188,7 @@
 - [ ] Finestra delle impostazioni essenziali (⌘,)
 - [ ] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
 - [ ] Menu del Dock
+- [ ] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR
 
 ### 4.C Distribuzione
 
