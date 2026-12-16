@@ -126,7 +126,6 @@ pub struct App {
     settings_open: bool,
     dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
-    external_subtitles: Option<String>,
 
     // playback model
     st: PlaybackState,
@@ -261,7 +260,6 @@ impl App {
             topmost: false,
             settings_open: false,
             dirty_settings: false,
-            external_subtitles: None,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
             info: None,
             has_media: false,
@@ -744,6 +742,12 @@ impl App {
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
                 CoreEvent::Loaded(info) => self.on_loaded(info),
+                CoreEvent::TracksChanged(tracks) => {
+                    log::debug!("track list changed: {} entries", tracks.len());
+                    if let Some(info) = self.info.as_mut() {
+                        info.tracks = tracks;
+                    }
+                }
                 CoreEvent::Ended(reason) => self.on_ended(reason),
                 CoreEvent::Error(msg) => self.on_error(&msg),
                 CoreEvent::FirstFrame => {
@@ -781,6 +785,9 @@ impl App {
             s.volume = self.st.volume;
         }
         let old = std::mem::replace(&mut self.st, s);
+        if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
+            log::debug!("selected tracks: audio {:?}, subtitle {:?}", self.st.audio_track, self.st.subtitle_track);
+        }
         if self.has_media && old.paused != self.st.paused {
             if !self.st.eof_reached {
                 self.pop_glyph(!self.st.paused);
@@ -822,7 +829,6 @@ impl App {
         let (vw, vh) = (info.video_width, info.video_height);
         let resumed = info.resume_position;
         self.info = Some(info);
-        self.external_subtitles = None;
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
             self.aspect = Aspect::Auto;
@@ -914,7 +920,6 @@ impl App {
     }
 
     fn load_subtitles(&mut self, path: PathBuf) {
-        self.external_subtitles = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.engine.run_notify(
             "load subtitles",
             strings::SUBTITLES_LOADED.to_string(),

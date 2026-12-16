@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::mpv::MpvLib;
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules,
-    RenderHost, ResumeStore, SeekPrecision, SubtitleMode, ThumbnailGenerator, TrackKind,
+    RenderHost, ResumeStore, SeekPrecision, Settings, SubtitleMode, ThumbnailGenerator, Track, TrackKind,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -89,6 +89,16 @@ struct Recorder {
     errors: Mutex<Vec<String>>,
     states: AtomicUsize,
     restarts: AtomicUsize,
+    /// Everything the listener saw, in order, with the time of the call.
+    log: Mutex<Vec<(Instant, Ev)>>,
+    tracks_changed: Mutex<Vec<Vec<Track>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ev {
+    Loaded,
+    Restarted,
+    TracksChanged,
 }
 
 impl PlayerListener for Recorder {
@@ -96,6 +106,7 @@ impl PlayerListener for Recorder {
         self.states.fetch_add(1, Ordering::SeqCst);
     }
     fn on_file_loaded(&self, info: MediaInfo) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::Loaded));
         self.loaded.lock().unwrap().push(info);
     }
     fn on_end_of_file(&self, reason: EndReason) {
@@ -105,7 +116,12 @@ impl PlayerListener for Recorder {
         self.errors.lock().unwrap().push(message);
     }
     fn on_playback_restarted(&self) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::Restarted));
         self.restarts.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_tracks_changed(&self, tracks: Vec<Track>) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::TracksChanged));
+        self.tracks_changed.lock().unwrap().push(tracks);
     }
 }
 
@@ -570,6 +586,185 @@ fn buffered_position_is_reported_while_playing() {
         let f = start(&dll, |_| {});
         open_and_wait(&f, "h264-1080p.mp4");
         wait_for(15, "buffered > 0", || f.player.state().buffered > 0.5);
+        f.player.shutdown();
+    });
+}
+
+fn settings_of(_f: &Fixture, tweak: impl FnOnce(&mut Settings)) -> Settings {
+    let mut s = Settings { audio_languages: vec!["en".into()], subtitle_languages: vec!["it".into()], ..Settings::default() };
+    tweak(&mut s);
+    s
+}
+
+#[test]
+fn load_notification_is_prompt_and_ordered() {
+    run(90, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
+        wait_for(20, "first restart", || f.rec.restarts.load(Ordering::SeqCst) > 0);
+        let log = f.rec.log.lock().unwrap().clone();
+        let loaded_at = log.iter().find(|(_, e)| *e == Ev::Loaded).unwrap().0;
+        let restart_at = log.iter().find(|(_, e)| *e == Ev::Restarted).unwrap().0;
+        assert!(loaded_at <= restart_at, "loaded must come before the first restart: {log:?}");
+        // The listener is called right after the core received FILE_LOADED: no mpv call in between.
+        let lag = loaded_at.saturating_duration_since(info.loaded_at);
+        assert!(lag < Duration::from_millis(50), "listener called {lag:?} after FILE_LOADED");
+        assert!(info.duration > 14.0 && info.video_width == 3840 && !info.tracks.is_empty());
+        // Track changes are never reported before the file is loaded.
+        assert!(log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged), "{log:?}");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn resume_uses_start_option_without_a_seek() {
+    run(120, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let config = |dll: &Path| {
+            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+            cfg.resume_rules = ResumeRules { min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+            cfg
+        };
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.seek_absolute(20.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 20.0).abs() < 1.5);
+        p.set_paused(true).unwrap();
+        p.shutdown();
+        drop(p);
+
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        let info = rec.loaded.lock().unwrap()[0].clone();
+        let r = info.resume_position.expect("resume position");
+        assert!((r - 20.0).abs() < 2.5, "{r}");
+        // The position is known at load time, before any time-pos update.
+        assert!((p.state().position - r).abs() < 3.0, "state {}", p.state().position);
+        // `start=` gives one playback start; a post-load seek would add a second restart.
+        wait_for(10, "restart", || rec.restarts.load(Ordering::SeqCst) >= 1);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(rec.restarts.load(Ordering::SeqCst), 1, "a seek happened after loading");
+        wait_for(10, "playing from the resume point", || p.state().position > r - 1.0);
+        // The stored position survived the start-up (the guard protected it).
+        assert!(ResumeStore::load(data.path()).len() == 1);
+        p.shutdown();
+
+        // With remember_position off the file starts from the beginning.
+        let rec = Arc::new(Recorder::default());
+        let mut cfg = config(&dll);
+        cfg.settings.remember_position = false;
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        assert_eq!(rec.loaded.lock().unwrap()[0].resume_position, None);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn update_settings_reapplies_subtitle_choice_on_current_file() {
+    run(120, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let sub = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle).unwrap().id;
+        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        // English audio, Italian wanted, auto: subtitle on.
+        wait_for(10, "ita sub on", || f.player.state().subtitle_track == Some(sub));
+
+        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Off)).unwrap();
+        wait_for(10, "sub off", || f.player.state().subtitle_track.is_none());
+        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Always)).unwrap();
+        wait_for(10, "sub on again", || f.player.state().subtitle_track == Some(sub));
+
+        // A manually chosen audio track is kept, and the choice follows it: Italian audio, auto -> no subtitle.
+        f.player.select_audio(ita).unwrap();
+        wait_for(10, "ita audio", || f.player.state().audio_track == Some(ita));
+        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Auto)).unwrap();
+        wait_for(10, "no sub for ita audio", || f.player.state().subtitle_track.is_none());
+        assert_eq!(f.player.state().audio_track, Some(ita));
+
+        // hwdec is switched live and playback goes on.
+        f.player.update_settings(settings_of(&f, |s| s.hardware_decoding = false)).unwrap();
+        let before = f.player.state().position;
+        wait_for(10, "still playing", || f.player.state().position > before + 0.3);
+        f.player.update_settings(settings_of(&f, |s| s.hardware_decoding = true)).unwrap();
+
+        // The new preferences apply to the next file.
+        f.player.update_settings(settings_of(&f, |s| s.audio_languages = vec!["it".into()])).unwrap();
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        wait_for(10, "next file uses the new audio language", || f.player.state().audio_track == Some(ita));
+        f.player.shutdown();
+        assert!(matches!(f.player.update_settings(Settings::default()), Err(CoreError::Shutdown)));
+    });
+}
+
+#[test]
+fn update_settings_remember_position_applies_immediately() {
+    run(90, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let mut cfg = PlayerConfig::new(dll.clone(), data.path().to_path_buf());
+        cfg.resume_rules = ResumeRules { min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        let s = Settings { remember_position: false, ..Settings::default() };
+        p.update_settings(s).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.seek_absolute(20.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 20.0).abs() < 1.5);
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(ResumeStore::load(data.path()).is_empty(), "saved although remember_position is off");
+        // Turning it on is effective at once: the next pause saves.
+        p.update_settings(Settings::default()).unwrap();
+        p.set_paused(false).unwrap();
+        wait_for(10, "unpaused", || !p.state().paused);
+        p.set_paused(true).unwrap();
+        wait_for(10, "position stored", || ResumeStore::load(data.path()).len() == 1);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn track_list_refresh_after_external_subtitle() {
+    run(90, |dll| {
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        assert!(info.tracks.iter().all(|t| t.kind != TrackKind::Subtitle));
+        f.player.add_subtitle_file(&sample("subs.ass")).unwrap();
+        wait_for(10, "tracks changed", || {
+            f.rec.tracks_changed.lock().unwrap().iter().any(|l| l.iter().any(|t| t.kind == TrackKind::Subtitle && t.external))
+        });
+        let list = f.rec.tracks_changed.lock().unwrap().iter().find(|l| l.iter().any(|t| t.external)).unwrap().clone();
+        let ext = list.iter().find(|t| t.external).unwrap();
+        wait_for(10, "the new track is selected", || f.player.state().subtitle_track == Some(ext.id));
+        // The notification came after the load one.
+        let log = f.rec.log.lock().unwrap().clone();
+        let loaded = log.iter().position(|(_, e)| *e == Ev::Loaded).unwrap();
+        let changed = log.iter().position(|(_, e)| *e == Ev::TracksChanged).unwrap();
+        assert!(loaded < changed, "{log:?}");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn sidecar_subtitle_is_visible_to_the_track_choice() {
+    run(90, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(sample("h264-1080p.mp4"), dir.path().join("movie.mp4")).unwrap();
+        std::fs::copy(sample("subs.ass"), dir.path().join("movie.ass")).unwrap();
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Always);
+        f.player.open(&dir.path().join("movie.mp4")).unwrap();
+        wait_for(20, "loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        let ext = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.external).expect("sidecar in MediaInfo").id;
+        wait_for(10, "sidecar selected", || f.player.state().subtitle_track == Some(ext));
         f.player.shutdown();
     });
 }

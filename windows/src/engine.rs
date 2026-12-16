@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Result as CoreResult, Settings,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -28,6 +28,8 @@ pub const WM_CORE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 pub enum CoreEvent {
     State(PlaybackState),
     Loaded(MediaInfo),
+    /// The loaded file's track list changed (an external subtitle was added, ...).
+    TracksChanged(Vec<Track>),
     Ended(EndReason),
     Error(String),
     /// The first frame after loading was displayed.
@@ -104,8 +106,11 @@ impl PlayerListener for UiListener {
         self.0.push(CoreEvent::State(state));
     }
     fn on_file_loaded(&self, info: MediaInfo) {
-        timing::mark_loaded();
+        timing::mark_loaded_at(info.loaded_at);
         self.0.push(CoreEvent::Loaded(info));
+    }
+    fn on_tracks_changed(&self, tracks: Vec<Track>) {
+        self.0.push(CoreEvent::TracksChanged(tracks));
     }
     fn on_end_of_file(&self, reason: EndReason) {
         self.0.push(CoreEvent::Ended(reason));
