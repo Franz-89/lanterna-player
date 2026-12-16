@@ -176,3 +176,9 @@ enum CompassGeometry {
         CGPoint(x: width - margin - size, y: margin)
     }
 }
+
+extension Notification.Name {
+    /// The 360 view, the projection or the video's size changed: the video layer must draw again, also
+    /// while paused. `userInfo["videoSize"]` (a `CGSize`) comes with a new file.
+    static let lanternaSphereChanged = Notification.Name("lanterna.sphereChanged")
+}

@@ -16,6 +16,10 @@ final class LookController: NSObject {
     private let contentSize: () -> CGSize
     private let link: (Any, Selector) -> CADisplayLink?
 
+    /// Called when the video becomes (or stops being) a sphere: the window stops (or resumes) keeping the
+    /// video's aspect ratio, as on Windows where only the first size follows the video.
+    var on360Changed: ((Bool) -> Void)?
+
     /// The projection the player reported for the current file.
     private(set) var projection = Look360Defaults.flat
     /// The manual choice from the menu for the current file (`nil`: the file decides).
@@ -58,6 +62,9 @@ final class LookController: NSObject {
     /// A file finished loading: its projection decides, the menu choice is forgotten.
     func fileLoaded(_ info: MediaInfo) {
         choice = nil
+        NotificationCenter.default.post(
+            name: .lanternaSphereChanged, object: nil,
+            userInfo: ["videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))])
         apply(info.projection)
         if info.projection.kind == .cubemap || info.projection.kind == .mesh { osd(Strings.osd360Unsupported) }
     }
@@ -76,7 +83,9 @@ final class LookController: NSObject {
     }
 
     private func apply(_ new: Projection) {
+        let was360 = projection.kind == .equirectangular
         projection = new
+        if (new.kind == .equirectangular) != was360 { on360Changed?(new.kind == .equirectangular) }
         endDrag(coast: false)
         cancelMotion()
         syncCompass()
@@ -93,6 +102,7 @@ final class LookController: NSObject {
     /// Pushes the current view to the compass. It only costs a redraw when the compass is showing a
     /// different heading or field of view.
     func syncCompass() {
+        NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil)
         let state = is360 ? player()?.currentView().map { (yaw: $0.yaw, fov: $0.fov) } : nil
         compass.update(state)
     }

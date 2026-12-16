@@ -39,6 +39,7 @@ final class ControlsController: NSObject {
         self.window = window
         super.init()
         window.acceptsMouseMovedEvents = true
+        look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         wireBar()
         let center = NotificationCenter.default
         for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
