@@ -35,8 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         input = InputController(window: window, controls: controls, player: { [weak self] in self?.controller })
         window.input = input
         menu = MainMenu(
-            window: window, controls: controls, player: { [weak self] in self?.controller }, openFile: { [weak self] in self?.chooseFile() })
+            window: window, controls: controls, player: { [weak self] in self?.controller },
+            openFile: { [weak self] in self?.chooseFile() }, openPath: { [weak self] in self?.open($0) })
         menu.install()
+        input.contextMenu = { [weak menu] in menu?.makeContextMenu() ?? NSMenu() }
         if measure, initialFile == nil {
             // Nothing will play: the measure is the time to the empty window.
             DispatchQueue.main.async {
@@ -117,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.window.title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             self?.showEmptyState(false)
             self?.controls.fileLoaded(info)
+            self?.noteRecent(info.path)
         }
         ready.controller.onEndOfFile = { [weak self] reason in
             if case .error = reason { self?.openFailed(Strings.cannotOpen) }
@@ -148,6 +151,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch {
             openFailed("\(Strings.cannotOpen): \(error)")
         }
+    }
+
+    /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
+    /// frame: start-up does not wait for it. A `--measure` run leaves the list alone.
+    private func noteRecent(_ path: String) {
+        guard !measure else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.

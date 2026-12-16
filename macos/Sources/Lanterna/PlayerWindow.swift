@@ -113,6 +113,10 @@ final class PlayerWindow: NSWindow {
         if let input { input.mouseDown(event) } else { super.mouseDown(with: event) }
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if let input { input.rightMouseDown(event) } else { super.rightMouseDown(with: event) }
+    }
+
     override func mouseDragged(with event: NSEvent) {
         if let input { input.mouseDragged(event) } else { super.mouseDragged(with: event) }
     }

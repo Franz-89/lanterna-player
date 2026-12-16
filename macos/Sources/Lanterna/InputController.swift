@@ -8,6 +8,8 @@ final class InputController {
     private unowned let window: PlayerWindow
     private let controls: ControlsController
     private let player: () -> PlayerController?
+    /// Builds the right-click menu (set once the menu bar exists).
+    var contextMenu: (() -> NSMenu)?
 
     // Clicks and drags
     private var pressEvent: NSEvent?
@@ -133,6 +135,11 @@ final class InputController {
     /// A click on the video pauses once the double-click interval has passed without a second click; a
     /// double click is fullscreen; a press that moves drags the window (not in fullscreen).
     func mouseDown(_ event: NSEvent) {
+        // Control-click is the right click of a one-button mouse or a trackpad.
+        if event.modifierFlags.contains(.control) {
+            showContextMenu(event)
+            return
+        }
         pressEvent = event
         dragged = false
         controls.look.cancelMotion()
@@ -140,6 +147,15 @@ final class InputController {
             cancelPendingPause()
             window.toggleFullScreen(nil)
         }
+    }
+
+    func rightMouseDown(_ event: NSEvent) { showContextMenu(event) }
+
+    /// The menu of the video. Not while a 360 drag is looking around, which a stray click must not interrupt.
+    private func showContextMenu(_ event: NSEvent) {
+        guard !controls.look.isDragging, let menu = contextMenu?(), let view = window.contentView else { return }
+        controls.look.cancelMotion()
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
 
     func mouseDragged(_ event: NSEvent) {
