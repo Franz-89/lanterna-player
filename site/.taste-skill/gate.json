@@ -1,0 +1,59 @@
+{
+ "start": "2026-12-16T16:21:37.371Z",
+ "round": 0,
+ "idle": 0,
+ "errors": 1,
+ "status": "error",
+ "history": [
+  {
+   "at": "2026-12-16T16:42:44.254Z",
+   "mode": "manual",
+   "status": "error",
+   "fails": 0,
+   "round": 0,
+   "reused": false,
+   "stopHookActive": false
+  }
+ ],
+ "max": 3,
+ "marker": {
+  "page": "index.html",
+  "url": null,
+  "root": null,
+  "kind": "software",
+  "category": "free desktop video player for Windows",
+  "primary": "Download for Windows",
+  "rounds": 3,
+  "start": "2026-12-16T16:21:37.371Z",
+  "by": "gate.mjs --start"
+ },
+ "manual": true,
+ "fp": "716fdc775b1f6e5a",
+ "page": "index.html",
+ "found": {
+  "fails": [],
+  "warns": [
+   {
+    "check": "copy-footer-signoff",
+    "msg": "a sign-off line in the footer",
+    "fix": "the footer holds facts: the brand, the year, Privacy, Terms, the credits line (references/copy-tells.md)",
+    "widths": [],
+    "from": "copy",
+    "where": "copy x1: \"Built on libmpv\"",
+    "exact": false
+   }
+  ],
+  "crashed": [
+   "consistency.mjs gave no report (exit 1: Error: Chrome exited early (0))"
+  ],
+  "seconds": {
+   "consistency": 0,
+   "layout": 12
+  }
+ },
+ "open": [],
+ "waived": [],
+ "warnCount": 1,
+ "note": "consistency.mjs gave no report (exit 1: Error: Chrome exited early (0))",
+ "at": "2026-12-16T16:42:44.255Z"
+}

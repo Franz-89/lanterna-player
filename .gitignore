@@ -1,0 +1,5 @@
+shots/
+site/shots/
+site/.taste-skill/chrome-*/
+node_modules/
+docs/brief/
