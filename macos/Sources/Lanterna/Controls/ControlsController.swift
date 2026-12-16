@@ -41,6 +41,17 @@ final class ControlsController: NSObject {
         compass: view.compass, player: { [weak self] in self?.player }, hasMedia: { [weak self] in self?.hasMedia ?? false },
         osd: { [weak self] in self?.osd($0) }, contentSize: { [weak self] in self?.window.contentView?.bounds.size ?? .zero },
         link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
+    /// Keeps the subtitles above the bar while it is shown.
+    private lazy var subtitleLift = SubtitleLift(
+        send: { [weak self] reserve, height in
+            do {
+                try self?.player?.player?.setSubtitleBottomReserve(reserve: reserve, viewHeight: height)
+            } catch {
+                Log.error("cannot move the subtitles: \(error)")
+            }
+        },
+        viewHeight: { [weak self] in self?.window.contentView?.bounds.height ?? 0 },
+        link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
 
     init(window: PlayerWindow) {
         self.window = window
@@ -107,6 +118,7 @@ final class ControlsController: NSObject {
         NSAccessibility.post(element: view, notification: .layoutChanged)
         look.mediaFailed()
         view.setShown(false, animated: false)
+        subtitleLift.setShown(false, animated: false)
         fadeTrafficLights(to: 1)
         syncBar()
         reschedule()
@@ -364,12 +376,14 @@ final class ControlsController: NSObject {
     private func showControls() {
         guard hasMedia, !view.isShown else { return }
         view.setShown(true)
+        subtitleLift.setShown(true)
         fadeTrafficLights(to: 1)
     }
 
     private func hideControls() {
         guard view.isShown else { return }
         view.setShown(false)
+        subtitleLift.setShown(false)
         fadeTrafficLights(to: 0)
         if pointerInsideWindow { NSCursor.setHiddenUntilMouseMoves(true) }
     }
@@ -415,6 +429,7 @@ final class ControlsController: NSObject {
     /// The window turned compact or came back: the controls take the matching layout.
     @objc private func pipChanged(_ notification: Notification) {
         view.setPip(window.isPip)
+        subtitleLift.setPip(window.isPip)
         if let tracking = pipTracking {
             window.contentView?.removeTrackingArea(tracking)
             pipTracking = nil
@@ -448,6 +463,7 @@ final class ControlsController: NSObject {
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
+        subtitleLift.viewResized()
     }
 
     /// The traffic lights fade with the controls while playing.

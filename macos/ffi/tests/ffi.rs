@@ -253,6 +253,31 @@ fn initial_view_comes_from_the_projection() {
 }
 
 #[test]
+fn subtitle_bottom_reserve_moves_sub_pos() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    player.open(sample("multi-audio-subs.mkv")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    let sub_pos = || player.mpv_property("sub-pos".into()).unwrap().parse::<f64>().unwrap();
+    player.set_subtitle_bottom_reserve(84.0, 600.0).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sub_pos() >= 99.0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(sub_pos() < 99.0, "sub-pos {}", sub_pos());
+    player.set_subtitle_bottom_reserve(0.0, 600.0).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sub_pos() != 100.0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(sub_pos(), 100.0);
+    assert!(player.set_subtitle_bottom_reserve(10.0, 0.0).is_err());
+    player.shutdown();
+}
+
+#[test]
 fn view_and_projection_api_on_a_360_file() {
     let Some(mpv) = mpv_path() else { return };
     let dir = tempfile::tempdir().unwrap();
