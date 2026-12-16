@@ -1,0 +1,367 @@
+//! The context menu: a plain-data model of its entries (so it can be tested) and the native popup
+//! built from it. A native menu gives keyboard navigation, mnemonics and accessibility for free;
+//! it is switched to the dark theme through the documented-in-practice `uxtheme` ordinals.
+
+use std::sync::Once;
+
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED, MFT_RADIOCHECK, MFT_SEPARATOR,
+    MFT_STRING, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, TPMPARAMS, TrackPopupMenuEx, WM_NULL,
+};
+use windows::core::{PCSTR, PWSTR, w};
+
+use crate::strings;
+use crate::util::wide;
+
+/// Display aspect ratios the menu offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Aspect {
+    #[default]
+    Auto,
+    Wide16x9,
+    Standard4x3,
+    Cinema21x9,
+    Square,
+}
+
+impl Aspect {
+    pub const ALL: [Aspect; 5] = [Aspect::Auto, Aspect::Wide16x9, Aspect::Standard4x3, Aspect::Cinema21x9, Aspect::Square];
+
+    /// Width / height to force, `None` for the file's own.
+    pub fn ratio(self) -> Option<f64> {
+        match self {
+            Aspect::Auto => None,
+            Aspect::Wide16x9 => Some(16.0 / 9.0),
+            Aspect::Standard4x3 => Some(4.0 / 3.0),
+            Aspect::Cinema21x9 => Some(21.0 / 9.0),
+            Aspect::Square => Some(1.0),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Aspect::Auto => strings::ASPECT_AUTO,
+            Aspect::Wide16x9 => "16:9",
+            Aspect::Standard4x3 => "4:3",
+            Aspect::Cinema21x9 => "21:9",
+            Aspect::Square => "1:1",
+        }
+    }
+}
+
+/// Speeds offered by the menu.
+pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// What choosing an entry does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Audio(i64),
+    /// `None` turns subtitles off.
+    Subtitle(Option<i64>),
+    LoadSubtitles,
+    Speed(f64),
+    Aspect(Aspect),
+    ToggleTopmost,
+    TogglePip,
+    OpenFile,
+    OpenSettings,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackItem {
+    pub id: i64,
+    pub label: String,
+}
+
+/// Everything the menu needs to know about the player.
+#[derive(Debug, Clone, Default)]
+pub struct MenuState {
+    pub has_media: bool,
+    pub audio: Vec<TrackItem>,
+    pub audio_current: Option<i64>,
+    pub subtitles: Vec<TrackItem>,
+    pub subtitle_current: Option<i64>,
+    pub speed: f64,
+    pub aspect: Aspect,
+    pub topmost: bool,
+    pub pip: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Item { action: Action, label: String, checked: bool, radio: bool, enabled: bool },
+    Submenu { label: String, enabled: bool, items: Vec<Entry> },
+    Separator,
+}
+
+fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
+    Entry::Item { action, label: label.into(), checked, radio: true, enabled: true }
+}
+
+fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool) -> Entry {
+    Entry::Item { action, label: label.into(), checked, radio: false, enabled }
+}
+
+fn speed_label(v: f64) -> String {
+    if (v - 1.0).abs() < 1e-9 {
+        return strings::SPEED_NORMAL.to_string();
+    }
+    let mut t = format!("{v:.2}");
+    while t.ends_with('0') {
+        t.pop();
+    }
+    if t.ends_with('.') {
+        t.pop();
+    }
+    format!("{}\u{d7}", t.replace('.', ","))
+}
+
+/// The entries of the menu for `s`, in display order.
+pub fn build(s: &MenuState) -> Vec<Entry> {
+    let audio: Vec<Entry> = if s.audio.is_empty() {
+        vec![plain(Action::Audio(0), strings::MENU_NO_TRACKS, false, false)]
+    } else {
+        s.audio.iter().map(|t| radio(Action::Audio(t.id), t.label.clone(), s.audio_current == Some(t.id))).collect()
+    };
+    let mut subtitles = vec![radio(Action::Subtitle(None), strings::SUBTITLES_NONE, s.subtitle_current.is_none())];
+    subtitles.extend(s.subtitles.iter().map(|t| radio(Action::Subtitle(Some(t.id)), t.label.clone(), s.subtitle_current == Some(t.id))));
+    subtitles.push(Entry::Separator);
+    subtitles.push(plain(Action::LoadSubtitles, strings::LOAD_SUBTITLES, false, s.has_media));
+    let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
+    let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
+    vec![
+        Entry::Submenu { label: strings::MENU_AUDIO.into(), enabled: !s.audio.is_empty(), items: audio },
+        Entry::Submenu { label: strings::MENU_SUBTITLES.into(), enabled: s.has_media, items: subtitles },
+        Entry::Submenu { label: strings::MENU_SPEED.into(), enabled: s.has_media, items: speeds },
+        Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: s.has_media, items: aspects },
+        Entry::Separator,
+        plain(Action::ToggleTopmost, strings::ALWAYS_ON_TOP, s.topmost || s.pip, !s.pip),
+        plain(Action::TogglePip, format!("{}\tI", strings::PICTURE_IN_PICTURE), s.pip, s.has_media),
+        Entry::Separator,
+        plain(Action::OpenFile, format!("{}\tCtrl+O", strings::MENU_OPEN_FILE), false, true),
+        plain(Action::OpenSettings, format!("{}\tCtrl+,", strings::MENU_SETTINGS), false, true),
+    ]
+}
+
+// ---------------------------------------------------------------------------- native popup
+
+/// Where the menu opens.
+#[derive(Debug, Clone, Copy)]
+pub struct Anchor {
+    /// Screen position of the pointer or of the corner the menu grows from.
+    pub x: i32,
+    pub y: i32,
+    /// When set, the menu opens above and to the left of `(x, y)` and avoids this screen rectangle.
+    pub avoid: Option<RECT>,
+}
+
+/// `&` starts a mnemonic in menu strings: double it so track titles show literally.
+fn menu_text(label: &str) -> String {
+    label.replace('&', "&&")
+}
+
+fn insert(menu: HMENU, position: u32, info: &MENUITEMINFOW) {
+    // SAFETY: `info` is fully initialised and its string outlives the call.
+    unsafe {
+        let _ = InsertMenuItemW(menu, position, true, info);
+    }
+}
+
+fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
+    for (position, entry) in entries.iter().enumerate() {
+        let size = std::mem::size_of::<MENUITEMINFOW>() as u32;
+        match entry {
+            Entry::Separator => {
+                let info = MENUITEMINFOW { cbSize: size, fMask: MIIM_FTYPE, fType: MFT_SEPARATOR, ..Default::default() };
+                insert(menu, position as u32, &info);
+            }
+            Entry::Item { action, label, checked, radio, enabled } => {
+                actions.push(*action);
+                let mut text = wide(&menu_text(label));
+                let mut state = windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0);
+                if *checked {
+                    state |= MFS_CHECKED;
+                }
+                if !*enabled {
+                    state |= MFS_DISABLED;
+                }
+                let info = MENUITEMINFOW {
+                    cbSize: size,
+                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING,
+                    fType: if *radio { MFT_STRING | MFT_RADIOCHECK } else { MFT_STRING },
+                    fState: state,
+                    wID: actions.len() as u32,
+                    dwTypeData: PWSTR(text.as_mut_ptr()),
+                    ..Default::default()
+                };
+                insert(menu, position as u32, &info);
+            }
+            Entry::Submenu { label, enabled, items } => {
+                // SAFETY: creating a popup menu that the parent owns from now on.
+                let Ok(sub) = (unsafe { CreatePopupMenu() }) else { continue };
+                fill(sub, items, actions);
+                let mut text = wide(&menu_text(label));
+                let info = MENUITEMINFOW {
+                    cbSize: size,
+                    fMask: MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU,
+                    fType: MFT_STRING,
+                    fState: if *enabled { windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0) } else { MFS_DISABLED },
+                    hSubMenu: sub,
+                    dwTypeData: PWSTR(text.as_mut_ptr()),
+                    ..Default::default()
+                };
+                insert(menu, position as u32, &info);
+            }
+        }
+    }
+}
+
+/// Windows build number, 0 when it cannot be read.
+fn windows_build() -> u32 {
+    type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+    // SAFETY: ntdll is always loaded; the function has the documented signature.
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else { return 0 };
+        let Some(f) = GetProcAddress(ntdll, PCSTR(c"RtlGetVersion".as_ptr().cast())) else { return 0 };
+        let f: RtlGetVersion = std::mem::transmute(f);
+        let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+        if f(&mut v) == 0 { v.dwBuildNumber } else { 0 }
+    }
+}
+
+/// Switches the process's popup menus to the dark theme (`SetPreferredAppMode(ForceDark)` and
+/// `FlushMenuThemes`, ordinals 135 and 136 of `uxtheme.dll`, Windows 10 1903 and later). Any
+/// failure leaves the menus light.
+fn enable_dark_menus() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if windows_build() < 18362 {
+            return;
+        }
+        // SAFETY: both ordinals have been stable since 1903; the signatures are `int(int)` and `void()`.
+        unsafe {
+            let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+            let set = GetProcAddress(ux, PCSTR(135usize as *const u8));
+            let flush = GetProcAddress(ux, PCSTR(136usize as *const u8));
+            if let (Some(set), Some(flush)) = (set, flush) {
+                let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+                let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+                set(2); // ForceDark
+                flush();
+            }
+        }
+    });
+}
+
+/// Shows the menu and returns the chosen action. Runs the menu's modal loop: call it without
+/// holding the application state.
+pub fn show(hwnd: HWND, entries: &[Entry], anchor: Anchor) -> Option<Action> {
+    enable_dark_menus();
+    // SAFETY: the menu is created, shown and destroyed here; every pointer outlives the calls.
+    unsafe {
+        let root = CreatePopupMenu().ok()?;
+        let mut actions = Vec::new();
+        fill(root, entries, &mut actions);
+        let _ = SetForegroundWindow(hwnd);
+        let mut flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        let mut params = TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, ..Default::default() };
+        let exclude = match anchor.avoid {
+            Some(r) => {
+                flags |= TPM_RIGHTALIGN | TPM_BOTTOMALIGN;
+                params.rcExclude = r;
+                Some(&raw const params)
+            }
+            None => {
+                flags |= TPM_LEFTALIGN | TPM_TOPALIGN;
+                None
+            }
+        };
+        let id = TrackPopupMenuEx(root, flags.0, anchor.x, anchor.y, hwnd, exclude).0;
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(root);
+        let _ = SetFocus(Some(hwnd));
+        usize::try_from(id).ok().and_then(|i| i.checked_sub(1)).and_then(|i| actions.get(i).copied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> MenuState {
+        MenuState {
+            has_media: true,
+            audio: vec![TrackItem { id: 1, label: "Italiano".into() }, TrackItem { id: 2, label: "Inglese".into() }],
+            audio_current: Some(2),
+            subtitles: vec![TrackItem { id: 1, label: "Italiano".into() }],
+            subtitle_current: None,
+            speed: 1.0,
+            aspect: Aspect::Wide16x9,
+            ..MenuState::default()
+        }
+    }
+
+    fn checked_labels(e: &Entry) -> Vec<String> {
+        match e {
+            Entry::Submenu { items, .. } => items
+                .iter()
+                .filter_map(|i| match i {
+                    Entry::Item { label, checked: true, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn current_choices_are_checked() {
+        let entries = build(&state());
+        assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
+        assert_eq!(checked_labels(&entries[1]), vec![strings::SUBTITLES_NONE]);
+        assert_eq!(checked_labels(&entries[2]), vec![strings::SPEED_NORMAL]);
+        assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
+    }
+
+    #[test]
+    fn subtitle_track_replaces_the_off_choice() {
+        let mut s = state();
+        s.subtitle_current = Some(1);
+        assert_eq!(checked_labels(&build(&s)[1]), vec!["Italiano"]);
+    }
+
+    #[test]
+    fn menu_without_media_disables_what_needs_a_file() {
+        let entries = build(&MenuState { speed: 1.0, ..MenuState::default() });
+        for e in &entries[..4] {
+            assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
+        }
+        assert!(matches!(&entries[6], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
+        assert!(matches!(&entries[9], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
+    }
+
+    #[test]
+    fn picture_in_picture_forces_always_on_top() {
+        let mut s = state();
+        s.pip = true;
+        let entries = build(&s);
+        assert!(matches!(&entries[5], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
+        assert!(matches!(&entries[6], Entry::Item { action: Action::TogglePip, checked: true, .. }));
+    }
+
+    #[test]
+    fn speed_labels_and_mnemonics() {
+        assert_eq!(speed_label(1.0), strings::SPEED_NORMAL);
+        assert_eq!(speed_label(0.75), "0,75\u{d7}");
+        assert_eq!(speed_label(1.5), "1,5\u{d7}");
+        assert_eq!(speed_label(2.0), "2\u{d7}");
+        assert_eq!(menu_text("Rock & Roll"), "Rock && Roll");
+        assert_eq!(Aspect::Cinema21x9.ratio(), Some(21.0 / 9.0));
+        assert_eq!(Aspect::Auto.ratio(), None);
+    }
+}

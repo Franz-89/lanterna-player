@@ -22,6 +22,61 @@ pub const FRAME_BACK: &str = "Fotogramma precedente";
 pub const LAST_FILE: &str = "Ultimo file della cartella";
 pub const FIRST_FILE: &str = "Primo file della cartella";
 
+// Context menu
+pub const MENU_AUDIO: &str = "Traccia audio";
+pub const MENU_SUBTITLES: &str = "Sottotitoli";
+pub const MENU_SPEED: &str = "Velocit\u{e0}";
+pub const MENU_ASPECT: &str = "Rapporto d\u{2019}aspetto";
+pub const MENU_NO_TRACKS: &str = "Nessuna traccia";
+pub const SUBTITLES_NONE: &str = "Disattivati";
+pub const LOAD_SUBTITLES: &str = "Carica sottotitoli\u{2026}";
+pub const SPEED_NORMAL: &str = "Normale";
+pub const ASPECT_AUTO: &str = "Automatico";
+pub const ALWAYS_ON_TOP: &str = "Sempre in primo piano";
+pub const PICTURE_IN_PICTURE: &str = "Picture-in-Picture";
+pub const MENU_OPEN_FILE: &str = "Apri file\u{2026}";
+pub const MENU_SETTINGS: &str = "Impostazioni\u{2026}";
+pub const EXTERNAL_SUBTITLES: &str = "Sottotitoli esterni";
+pub const SUBTITLE_FILES: &str = "File di sottotitoli";
+pub const LOAD_SUBTITLES_TITLE: &str = "Carica sottotitoli";
+pub const SUBTITLES_LOADED: &str = "Sottotitoli caricati";
+pub const SUBTITLES_FAILED: &str = "Impossibile caricare i sottotitoli";
+
+// Settings panel
+pub const SETTINGS_TITLE: &str = "Impostazioni";
+pub const SETTINGS_CLOSE: &str = "Chiudi impostazioni";
+pub const SETTING_AUDIO_LANGUAGE: &str = "Lingua audio preferita";
+pub const SETTING_SUBTITLE_LANGUAGE: &str = "Lingua sottotitoli preferita";
+pub const SETTING_SUBTITLE_MODE: &str = "Sottotitoli";
+pub const SETTING_REMEMBER: &str = "Ricorda la posizione";
+pub const SETTING_REMEMBER_HINT: &str = "Riprende da dove eri rimasto";
+pub const SETTING_HWDEC: &str = "Decodifica hardware";
+pub const SETTING_HWDEC_HINT: &str = "Si applica al prossimo avvio";
+pub const SETTING_SEEK_STEP: &str = "Salto con le frecce";
+pub const SETTING_VOLUME_STEP: &str = "Passo del volume";
+pub const SETTINGS_FOOTNOTE: &str = "Le lingue, i sottotitoli e la memoria della posizione si applicano al prossimo avvio.";
+pub const NO_LANGUAGE: &str = "Nessuna";
+pub const MODE_AUTO: &str = "Automatico";
+pub const MODE_ALWAYS: &str = "Sempre";
+pub const MODE_NEVER: &str = "Mai";
+
+// Picture-in-Picture and accessibility names
+pub const PIP_RESTORE: &str = "Torna alla finestra";
+pub const PIP_CLOSE: &str = "Chiudi";
+pub const ACC_PLAY: &str = "Riproduci";
+pub const ACC_PAUSE: &str = "Pausa";
+pub const ACC_PREVIOUS: &str = "File precedente";
+pub const ACC_NEXT: &str = "File successivo";
+pub const ACC_ELAPSED: &str = "Tempo trascorso";
+pub const ACC_TOTAL: &str = "Durata";
+pub const ACC_SEEK: &str = "Posizione";
+pub const ACC_MUTE: &str = "Disattiva audio";
+pub const ACC_UNMUTE: &str = "Riattiva audio";
+pub const ACC_VOLUME: &str = "Volume";
+pub const ACC_SUBTITLES: &str = "Sottotitoli";
+pub const ACC_FULLSCREEN: &str = "Schermo intero";
+pub const ACC_WINDOWED: &str = "Esci dallo schermo intero";
+
 /// "Titolo — Lanterna", or just "Lanterna" without a title.
 pub fn window_title(title: Option<&str>) -> String {
     match title {
@@ -60,6 +115,10 @@ pub fn chapter(index: usize, title: &str) -> String {
 
 pub fn subtitle_track(label: &str) -> String {
     format!("Sottotitoli: {label}")
+}
+
+pub fn aspect_ratio(label: &str) -> String {
+    format!("Rapporto d\u{2019}aspetto: {label}")
 }
 
 pub fn audio_track(label: &str) -> String {

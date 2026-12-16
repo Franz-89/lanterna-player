@@ -1,0 +1,198 @@
+//! System Media Transport Controls: hardware media keys, the "now playing" flyout and the lock
+//! screen. The system calls back on a thread-pool thread, so button presses are only posted to the
+//! UI thread as a window message.
+
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use windows::Foundation::{TimeSpan, TypedEventHandler};
+use windows::Media::{
+    MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
+    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+    SystemMediaTransportControlsTimelineProperties,
+};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::core::HSTRING;
+
+/// Posted to the main window when a media key or the flyout asks for something.
+pub const WM_SMTC: u32 = WM_APP + 5;
+
+/// `wParam` of [`WM_SMTC`] for a seek request; the position (milliseconds) is in [`SEEK_MS`].
+const KEY_SEEK: usize = 100;
+static SEEK_MS: AtomicI64 = AtomicI64::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MediaKey {
+    Play,
+    Pause,
+    Stop,
+    Next,
+    Previous,
+    /// Absolute position in seconds.
+    Seek(f64),
+}
+
+/// Decodes the `wParam` of a [`WM_SMTC`] message.
+pub fn key_of(wparam: WPARAM) -> Option<MediaKey> {
+    match wparam.0 {
+        0 => Some(MediaKey::Play),
+        1 => Some(MediaKey::Pause),
+        2 => Some(MediaKey::Stop),
+        6 => Some(MediaKey::Next),
+        7 => Some(MediaKey::Previous),
+        KEY_SEEK => Some(MediaKey::Seek(SEEK_MS.load(Ordering::Relaxed) as f64 / 1000.0)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Playing,
+    Paused,
+    Stopped,
+}
+
+pub struct Smtc {
+    controls: SystemMediaTransportControls,
+    buttons: Option<(bool, bool)>,
+    status: Option<Status>,
+    button_token: i64,
+    seek_token: i64,
+}
+
+fn ticks(secs: f64) -> TimeSpan {
+    TimeSpan::from_ticks((secs.max(0.0) * 10_000_000.0) as i64)
+}
+
+impl Drop for Smtc {
+    fn drop(&mut self) {
+        // Stop the callbacks (they post to a window that is going away) and leave the flyout.
+        let _ = self.controls.RemoveButtonPressed(self.button_token);
+        let _ = self.controls.RemovePlaybackPositionChangeRequested(self.seek_token);
+        let _ = self.controls.SetIsEnabled(false);
+    }
+}
+
+impl Smtc {
+    /// Registers the window with the system's media controls. Must run on the UI thread.
+    pub fn new(hwnd: HWND) -> windows::core::Result<Smtc> {
+        let interop = windows::core::factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
+        // SAFETY: `hwnd` is our live top-level window.
+        let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
+        controls.SetIsEnabled(true)?;
+        controls.SetIsPlayEnabled(true)?;
+        controls.SetIsPauseEnabled(true)?;
+        controls.SetIsStopEnabled(false)?;
+        controls.SetIsNextEnabled(false)?;
+        controls.SetIsPreviousEnabled(false)?;
+        let raw = hwnd.0 as isize;
+        let post = move |key: usize| {
+            // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_SMTC, WPARAM(key), LPARAM(0));
+            }
+        };
+        let button_token = controls.ButtonPressed(&TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(
+            move |_, args| {
+                if let Some(args) = args.as_ref() {
+                    let b = args.Button()?;
+                    if b == SystemMediaTransportControlsButton::Play
+                        || b == SystemMediaTransportControlsButton::Pause
+                        || b == SystemMediaTransportControlsButton::Stop
+                        || b == SystemMediaTransportControlsButton::Next
+                        || b == SystemMediaTransportControlsButton::Previous
+                    {
+                        post(b.0 as usize);
+                    }
+                }
+                Ok(())
+            },
+        ))?;
+        let post_seek = post;
+        let seek_token = controls.PlaybackPositionChangeRequested(&TypedEventHandler::<
+            SystemMediaTransportControls,
+            PlaybackPositionChangeRequestedEventArgs,
+        >::new(move |_, args| {
+            if let Some(args) = args.as_ref() {
+                SEEK_MS.store(args.RequestedPlaybackPosition()?.whole_millis(), Ordering::Relaxed);
+                post_seek(KEY_SEEK);
+            }
+            Ok(())
+        }))?;
+        Ok(Smtc { controls, buttons: None, status: None, button_token, seek_token })
+    }
+
+    /// Title shown in the flyout; the file name when the media has none.
+    pub fn set_title(&self, title: &str) {
+        let result = (|| {
+            let updater = self.controls.DisplayUpdater()?;
+            updater.SetType(MediaPlaybackType::Video)?;
+            updater.VideoProperties()?.SetTitle(&HSTRING::from(title))?;
+            updater.Update()
+        })();
+        if let Err(e) = result {
+            log::debug!("cannot update the now-playing title: {e}");
+        }
+    }
+
+    pub fn set_status(&mut self, status: Status) {
+        if self.status == Some(status) {
+            return;
+        }
+        self.status = Some(status);
+        let value = match status {
+            Status::Playing => MediaPlaybackStatus::Playing,
+            Status::Paused => MediaPlaybackStatus::Paused,
+            Status::Stopped => MediaPlaybackStatus::Stopped,
+        };
+        if let Err(e) = self.controls.SetPlaybackStatus(value) {
+            log::debug!("cannot update the playback status: {e}");
+        }
+    }
+
+    pub fn set_neighbours(&mut self, previous: bool, next: bool) {
+        if self.buttons == Some((previous, next)) {
+            return;
+        }
+        self.buttons = Some((previous, next));
+        let result = self.controls.SetIsPreviousEnabled(previous).and_then(|()| self.controls.SetIsNextEnabled(next));
+        if let Err(e) = result {
+            log::debug!("cannot update the media buttons: {e}");
+        }
+    }
+
+    /// Position and length of the media, in seconds. The system extrapolates between updates.
+    pub fn set_timeline(&self, position: f64, duration: f64) {
+        let result = (|| {
+            let t = SystemMediaTransportControlsTimelineProperties::new()?;
+            t.SetStartTime(ticks(0.0))?;
+            t.SetMinSeekTime(ticks(0.0))?;
+            t.SetEndTime(ticks(duration))?;
+            t.SetMaxSeekTime(ticks(duration))?;
+            t.SetPosition(ticks(position.min(duration.max(0.0))))?;
+            self.controls.UpdateTimelineProperties(&t)
+        })();
+        if let Err(e) = result {
+            log::debug!("cannot update the timeline: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn button_codes_map_to_keys() {
+        assert_eq!(key_of(WPARAM(0)), Some(MediaKey::Play));
+        assert_eq!(key_of(WPARAM(1)), Some(MediaKey::Pause));
+        assert_eq!(key_of(WPARAM(6)), Some(MediaKey::Next));
+        assert_eq!(key_of(WPARAM(7)), Some(MediaKey::Previous));
+        assert_eq!(key_of(WPARAM(3)), None);
+        SEEK_MS.store(12_500, Ordering::Relaxed);
+        assert_eq!(key_of(WPARAM(KEY_SEEK)), Some(MediaKey::Seek(12.5)));
+        assert_eq!(ticks(1.5).duration, 15_000_000);
+        assert_eq!(ticks(-3.0).duration, 0);
+    }
+}

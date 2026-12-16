@@ -56,6 +56,9 @@ impl Rect {
     pub fn bottom(&self) -> f32 {
         self.y + self.h
     }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
@@ -64,13 +67,6 @@ impl Rect {
     }
     pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
         Rect::new(self.x - dx, self.y - dy, self.w + 2.0 * dx, self.h + 2.0 * dy)
-    }
-}
-
-#[cfg(test)]
-impl Rect {
-    pub fn right(&self) -> f32 {
-        self.x + self.w
     }
 }
 

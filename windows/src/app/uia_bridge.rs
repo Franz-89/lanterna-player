@@ -1,0 +1,316 @@
+//! The application's side of UI Automation: snapshots of the custom-drawn controls and the
+//! operations clients may perform on them. The provider objects live in `uia.rs`.
+
+use std::time::Instant;
+
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+
+use super::App;
+use crate::strings;
+use crate::theme;
+use crate::uia::{self, ElemId, Info, Range, Role};
+use crate::ui::settings_panel::{Control, Part, Stop};
+use crate::ui::widgets::{Kind, Widget, WidgetId};
+use crate::util::Rect;
+
+impl App {
+    /// Converts a rectangle in client pixels to a screen rectangle (left, top, width, height).
+    fn screen_rect(&self, r: Rect) -> [f64; 4] {
+        let mut p = POINT { x: r.x.round() as i32, y: r.y.round() as i32 };
+        // SAFETY: valid point for the conversion.
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut p);
+        }
+        [f64::from(p.x), f64::from(p.y), f64::from(r.w), f64::from(r.h)]
+    }
+
+    pub fn uia_children(&self, id: ElemId) -> Vec<ElemId> {
+        match id {
+            ElemId::Root => {
+                let mut out = Vec::new();
+                if self.has_media
+                    && let Some(ui) = self.ui.as_ref()
+                {
+                    out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
+                }
+                if self.empty_visible() {
+                    out.push(ElemId::Bar(WidgetId::OpenFile));
+                }
+                if self.settings_open {
+                    out.push(ElemId::SettingsPane);
+                }
+                out
+            }
+            ElemId::SettingsPane => {
+                let rows = self.ui.as_ref().and_then(|u| u.settings.as_ref()).map_or(0, |s| s.model.rows.len());
+                std::iter::once(ElemId::SettingsClose).chain((0..rows).map(ElemId::Row)).collect()
+            }
+            ElemId::Row(i) => match self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| &s.model.rows[i].control) {
+                Some(Control::Segmented { options, .. }) => (0..options.len()).map(|j| ElemId::Segment(i, j)).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
+        match id {
+            ElemId::Root => None,
+            ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
+            ElemId::Segment(i, _) => Some(ElemId::Row(i)),
+            ElemId::Bar(_) | ElemId::SettingsPane => Some(ElemId::Root),
+        }
+    }
+
+    fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
+        let Some(ui) = self.ui.as_ref() else { return w.rect };
+        let s = self.scale;
+        if w.id == WidgetId::OpenFile {
+            let (cw, ch) = self.client();
+            let (ox, oy) = ((cw as f32 - theme::EMPTY_W * s) / 2.0, (ch as f32 - theme::EMPTY_H * s) / 2.0);
+            return Rect::new(ox + w.rect.x * s, oy + w.rect.y * s, w.rect.w * s, w.rect.h * s);
+        }
+        let bar = ui.bar_rect_px();
+        Rect::new(bar.x + w.rect.x * s, bar.y + w.rect.y * s, w.rect.w * s, w.rect.h * s)
+    }
+
+    fn bar_name(&self, w: &Widget) -> String {
+        match w.id {
+            WidgetId::PlayPause => if self.st.paused { strings::ACC_PLAY } else { strings::ACC_PAUSE }.to_string(),
+            WidgetId::Previous => strings::ACC_PREVIOUS.to_string(),
+            WidgetId::Next => strings::ACC_NEXT.to_string(),
+            WidgetId::Elapsed | WidgetId::Total => {
+                let text = match &w.kind {
+                    Kind::Label { text, .. } => text.as_str(),
+                    _ => "",
+                };
+                format!("{}: {text}", if w.id == WidgetId::Elapsed { strings::ACC_ELAPSED } else { strings::ACC_TOTAL })
+            }
+            WidgetId::Seek => strings::ACC_SEEK.to_string(),
+            WidgetId::Mute => if self.st.muted { strings::ACC_UNMUTE } else { strings::ACC_MUTE }.to_string(),
+            WidgetId::Volume => strings::ACC_VOLUME.to_string(),
+            WidgetId::Subtitles => strings::ACC_SUBTITLES.to_string(),
+            WidgetId::Fullscreen => if self.win.fullscreen { strings::ACC_WINDOWED } else { strings::ACC_FULLSCREEN }.to_string(),
+            WidgetId::OpenFile => strings::OPEN_FILE.to_string(),
+            WidgetId::Restore => strings::PIP_RESTORE.to_string(),
+            WidgetId::Close => strings::PIP_CLOSE.to_string(),
+        }
+    }
+
+    fn bar_info(&self, id: WidgetId) -> Option<Info> {
+        let ui = self.ui.as_ref()?;
+        let w = if id == WidgetId::OpenFile { ui.empty_widgets.iter().find(|w| w.id == id)? } else { ui.bar.widget(id)? };
+        if !w.visible {
+            return None;
+        }
+        let role = match &w.kind {
+            Kind::Slider(_) => Role::Slider,
+            Kind::Label { .. } if !w.clickable => Role::Text,
+            _ => Role::Button,
+        };
+        let mut info = Info::new(self.bar_name(w), role, format!("{id:?}"));
+        info.rect = self.screen_rect(self.bar_widget_rect_px(w));
+        info.enabled = w.enabled;
+        info.focusable = w.is_interactive();
+        info.focused = self.focus == Some(id);
+        info.offscreen = id != WidgetId::OpenFile && !self.controls_visible;
+        info.invoke = role == Role::Button;
+        info.range = match id {
+            WidgetId::Seek => Some(Range {
+                value: self.scrub.unwrap_or(self.st.position).clamp(0.0, self.st.duration.max(0.0)),
+                min: 0.0,
+                max: self.st.duration.max(0.0),
+                small: f64::from(self.settings.seek_step_secs),
+                large: 60.0,
+            }),
+            WidgetId::Volume => Some(Range {
+                value: if self.st.muted { 0.0 } else { self.st.volume.clamp(0.0, 100.0) },
+                min: 0.0,
+                max: 100.0,
+                small: f64::from(self.settings.volume_step),
+                large: 10.0,
+            }),
+            _ => None,
+        };
+        Some(info)
+    }
+
+    fn settings_info(&mut self, id: ElemId) -> Option<Info> {
+        let (panel_rect, part_rect) = {
+            let ui = self.ui.as_ref()?;
+            let part = match id {
+                ElemId::SettingsClose => Some(Part::Close),
+                ElemId::Row(i) => Some(match ui.settings.as_ref()?.model.rows.get(i)?.control {
+                    Control::Switch { .. } => Part::Toggle(i),
+                    _ => Part::Next(i),
+                }),
+                ElemId::Segment(i, j) => Some(Part::Segment(i, j)),
+                _ => None,
+            };
+            (ui.settings_rect_px(), part.and_then(|p| ui.settings_part_rect_px(p)))
+        };
+        let model = &self.ui.as_ref()?.settings.as_ref()?.model;
+        let focus = model.focus;
+        let rows = model.rows.clone();
+        let row_control = match id {
+            ElemId::Row(i) if i < rows.len() => Some(model.control_rect(i)),
+            _ => None,
+        };
+        let focus_row = |i: usize| focus == Stop::Row(i);
+        let mut info = match id {
+            ElemId::SettingsPane => {
+                let mut i = Info::new(strings::SETTINGS_TITLE, Role::Pane, "SettingsPanel");
+                i.rect = self.screen_rect(panel_rect);
+                return Some(i);
+            }
+            ElemId::SettingsClose => {
+                let mut i = Info::new(strings::SETTINGS_CLOSE, Role::Button, "SettingsClose");
+                i.invoke = true;
+                i.focused = focus == Stop::Close;
+                i
+            }
+            ElemId::Row(i) => {
+                let row = rows.get(i)?;
+                let mut info = Info::new(row.label, Role::Group, format!("Setting{i}"));
+                match &row.control {
+                    Control::Switch { on } => {
+                        info.role = Role::CheckBox;
+                        info.toggle = Some(*on);
+                        info.help = row.hint.map(str::to_string);
+                    }
+                    Control::Stepper { .. } => {
+                        info.role = Role::Button;
+                        info.invoke = true;
+                        info.value = Some(row.selected_label());
+                        info.help = Some(row.selected_label());
+                    }
+                    Control::Segmented { .. } => {}
+                }
+                info.focused = focus_row(i);
+                info
+            }
+            ElemId::Segment(i, j) => {
+                let row = rows.get(i)?;
+                let Control::Segmented { options, selected } = &row.control else { return None };
+                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{i}Choice{j}"));
+                info.selected = Some(*selected == j);
+                info.focused = focus_row(i) && *selected == j;
+                info
+            }
+            _ => return None,
+        };
+        info.focusable = true;
+        info.rect = self.screen_rect(part_rect.unwrap_or(panel_rect));
+        if let (Some(r), Some(ui)) = (row_control, self.ui.as_ref()) {
+            // The row element covers its whole control, not just the part that reacts first.
+            let origin = ui.settings_rect_px();
+            let k = self.scale;
+            info.rect = self.screen_rect(Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k));
+        }
+        Some(info)
+    }
+
+    pub fn uia_info(&mut self, id: ElemId) -> Option<Info> {
+        match id {
+            ElemId::Root => None,
+            ElemId::Bar(w) => self.bar_info(w),
+            _ if self.settings_open => self.settings_info(id),
+            _ => None,
+        }
+    }
+
+    /// Element under a screen point.
+    pub fn uia_hit(&mut self, x: f64, y: f64) -> Option<ElemId> {
+        let mut p = POINT { x: x.round() as i32, y: y.round() as i32 };
+        // SAFETY: valid point for the conversion.
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut p);
+        }
+        if self.settings_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
+        {
+            return Some(match hit {
+                Some(Part::Close) => ElemId::SettingsClose,
+                Some(Part::Segment(i, j)) => ElemId::Segment(i, j),
+                Some(Part::Previous(i) | Part::Next(i) | Part::Toggle(i)) => ElemId::Row(i),
+                None => ElemId::SettingsPane,
+            });
+        }
+        self.hit(p.x, p.y).map(ElemId::Bar)
+    }
+
+    pub fn uia_focus(&mut self) -> Option<ElemId> {
+        if self.settings_open {
+            return self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| match s.model.focus {
+                Stop::Close => ElemId::SettingsClose,
+                Stop::Row(i) => ElemId::Row(i),
+            });
+        }
+        self.focus.map(ElemId::Bar)
+    }
+
+    /// Tells assistive technology where the keyboard focus went.
+    pub(super) fn notify_focus_changed(&mut self) {
+        if let Some(id) = self.uia_focus() {
+            uia::raise_focus_changed(self.hwnd, id);
+        }
+    }
+
+    pub fn uia_invoke(&mut self, id: ElemId) -> bool {
+        let done = match id {
+            ElemId::Bar(w) => {
+                let usable = self.bar_info(w).is_some_and(|i| i.invoke && i.enabled);
+                if usable {
+                    self.activate(w);
+                }
+                usable
+            }
+            ElemId::SettingsClose => self.settings_click(Part::Close),
+            ElemId::Row(i) => self.settings_click(Part::Next(i)),
+            _ => false,
+        };
+        self.flush();
+        done
+    }
+
+    pub fn uia_toggle(&mut self, id: ElemId) -> bool {
+        let done = matches!(id, ElemId::Row(i) if self.settings_click(Part::Toggle(i)));
+        self.flush();
+        done
+    }
+
+    pub fn uia_select(&mut self, id: ElemId) -> bool {
+        let done = matches!(id, ElemId::Segment(i, j) if self.settings_click(Part::Segment(i, j)));
+        self.flush();
+        done
+    }
+
+    pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
+        let done = match id {
+            ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
+                let target = value.clamp(0.0, self.st.duration);
+                self.engine.run_keyed("seek", move |p| p.seek_absolute(target));
+                self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
+                self.sync_bar();
+                true
+            }
+            ElemId::Bar(WidgetId::Volume) => {
+                self.set_volume(value, false);
+                true
+            }
+            _ => false,
+        };
+        self.flush();
+        done
+    }
+
+    fn settings_click(&mut self, part: Part) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        let Some(outcome) = self.settings_model().map(|m| m.click(part)) else { return false };
+        self.settings_outcome(outcome);
+        true
+    }
+}

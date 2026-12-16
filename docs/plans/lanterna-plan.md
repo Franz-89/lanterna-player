@@ -101,13 +101,19 @@
 
 ### 3.B Integrazioni Windows e menu
 
-- [ ] Menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano)
-- [ ] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
-- [ ] Tasti multimediali e pannello "in riproduzione" di Windows
-- [ ] Anteprima e pulsanti nella barra delle applicazioni
-- [ ] Picture-in-Picture (finestra sempre in primo piano)
-- [ ] Pannello delle impostazioni essenziali
-- [ ] Accessibilità dei controlli disegnati a mano (UI Automation)
+- [x] Menu contestuale nativo scuro (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano)
+- [x] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
+- [x] Tasti multimediali e pannello "in riproduzione" di Windows (SMTC)
+- [x] Pulsanti nell'anteprima della barra delle applicazioni (funzionano; aspetto delle icone non verificato a occhio)
+- [x] Picture-in-Picture (finestra sempre in primo piano, tasto I)
+- [x] Pannello delle impostazioni essenziali (Ctrl+,)
+- [x] Accessibilità dei controlli disegnati a mano (UI Automation, verificata con `windows/tools/verify-uia.ps1`)
+- [x] Messaggio di errore visibile 4 s
+- [ ] Nucleo: applicare le impostazioni senza riavviare (lingue, modalità sottotitoli, ripresa, decodifica hardware)
+- [ ] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno
+- [ ] Nucleo: avvisare l'interfaccia appena il file è caricato, prima della scelta delle tracce e della ripresa
+- [ ] Nome dell'app nel pannello "in riproduzione" (serve un AppUserModelID, da fare con l'installer)
+- [ ] Capire i ~35 ms in più rispetto al prototipo sul 4K HDR
 
 ### 3.C Distribuzione
 

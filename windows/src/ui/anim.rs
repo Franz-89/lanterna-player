@@ -14,6 +14,8 @@ pub enum Target {
     Osd,
     /// Progress 0..1 of the centre play/pause glyph (scale up and fade out).
     Glyph,
+    /// Opacity and slide of the settings overlay: 0 hidden, 1 shown.
+    Settings,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
 }

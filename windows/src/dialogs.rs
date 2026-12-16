@@ -20,21 +20,31 @@ use windows::core::PCWSTR;
 use crate::strings;
 use crate::util::wide;
 
-/// Path picked in the dialog, waiting for the UI thread to collect it.
-static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// What the open dialog is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKind {
+    Video,
+    Subtitles,
+}
 
-pub fn take_picked() -> Option<PathBuf> {
+/// Subtitle formats mpv reads.
+const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
+
+/// Path picked in the dialog, waiting for the UI thread to collect it.
+static PICKED: Mutex<Option<(PickKind, PathBuf)>> = Mutex::new(None);
+
+pub fn take_picked() -> Option<(PickKind, PathBuf)> {
     PICKED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Opens the file dialog on a worker thread; posts `message` to `hwnd` when a file was chosen.
-pub fn open_file_dialog(hwnd: HWND, message: u32) {
+pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
     let raw = hwnd.0 as isize;
     let spawned = std::thread::Builder::new().name("lanterna-open-dialog".into()).spawn(move || {
         let owner = HWND(raw as *mut _);
-        match show(owner) {
+        match show(owner, kind) {
             Ok(Some(path)) => {
-                *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+                *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, path));
                 // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
                 unsafe {
                     let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
@@ -49,15 +59,16 @@ pub fn open_file_dialog(hwnd: HWND, message: u32) {
     }
 }
 
-fn show(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
+fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
     // SAFETY: COM is initialised for this thread and released before returning; all strings
     // handed to the dialog outlive the calls that use them.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let patterns: Vec<String> = VIDEO_EXTENSIONS.iter().map(|e| format!("*.{e}")).collect();
-            let video_name = wide(strings::VIDEO_FILES);
+            let extensions: &[&str] = if kind == PickKind::Video { VIDEO_EXTENSIONS } else { SUBTITLE_EXTENSIONS };
+            let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
+            let video_name = wide(if kind == PickKind::Video { strings::VIDEO_FILES } else { strings::SUBTITLE_FILES });
             let video_spec = wide(&patterns.join(";"));
             let all_name = wide(strings::ALL_FILES);
             let all_spec = wide("*.*");
@@ -67,7 +78,7 @@ fn show(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
             ];
             dialog.SetFileTypes(&filters)?;
             dialog.SetFileTypeIndex(1)?;
-            let title = wide(strings::OPEN_DIALOG_TITLE);
+            let title = wide(if kind == PickKind::Video { strings::OPEN_DIALOG_TITLE } else { strings::LOAD_SUBTITLES_TITLE });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;

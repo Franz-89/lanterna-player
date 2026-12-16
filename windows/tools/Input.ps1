@@ -49,6 +49,10 @@ public static class NI {
     var i = new INPUT[1]; i[0] = Mouse(0, 0, 0, down ? 0x0002u : 0x0004u);
     SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
   }
+  public static void RightButton(bool down) {
+    var i = new INPUT[1]; i[0] = Mouse(0, 0, 0, down ? 0x0008u : 0x0010u);
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
   public static void Wheel(int delta) {
     var i = new INPUT[1]; i[0] = Mouse(0, 0, delta, 0x0800u);
     SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
@@ -82,6 +86,7 @@ function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $scr
 
 function Start-Lanterna([string]$Exe, [string[]]$AppArgs, [int]$WaitMs = 4000) {
   $p = Start-Process $Exe -ArgumentList $AppArgs -PassThru
+  $script:OwnerPid = [uint32]$p.Id
   $sw = [Diagnostics.Stopwatch]::StartNew(); $h = [IntPtr]::Zero
   while ($sw.ElapsedMilliseconds -lt $WaitMs -and $h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 50; $h = [NI]::FindMain([uint32]$p.Id) }
   [pscustomobject]@{ Proc = $p; Hwnd = $h }
@@ -92,6 +97,48 @@ function Focus-Win($h) {
   foreach ($i in 1..5) { [NI]::Raise([IntPtr]$h); Start-Sleep -Milliseconds 150; if ([NI]::GetForegroundWindow() -eq [IntPtr]$h) { return $true } }
   Write-Host "WARN: player is not foreground"; return $false
 }
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class NP { [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags); }
+"@
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class NO {
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long pt);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static bool Owned(int x, int y, uint pid) {
+    IntPtr w = WindowFromPoint(((long)y << 32) | (uint)x); if (w == IntPtr.Zero) return false;
+    uint p; GetWindowThreadProcessId(w, out p); return p == pid;
+  }
+}
+"@
+# True when every sampled point of a screen rectangle belongs to a window of the player's own process, so a
+# screen capture cannot contain another application (menus and popups of the player count as its own).
+function Region-Is-Ours($h, $l, $t, $w, $ht) {
+  $pid2 = [uint32]0; [void][NO]::GetWindowThreadProcessId([IntPtr]$h, [ref]$pid2)
+  foreach ($fx in 0.02, 0.5, 0.98) { foreach ($fy in 0.02, 0.5, 0.98) {
+    if (-not [NO]::Owned([int]($l + $w * $fx), [int]($t + $ht * $fy), $pid2)) { return $false } } }
+  $true
+}
+# Bitmap of a client sub-rectangle: a screen copy when nothing foreign covers it, else a PrintWindow crop.
+function Get-ClientBitmap($h, $x, $y, $w, $ht) {
+  $c = Get-Client $h
+  if (Region-Is-Ours $h ($c.L + $x) ($c.T + $y) $w $ht) {
+    $bmp = New-Object System.Drawing.Bitmap $w, $ht
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose(); return $bmp
+  }
+  $r = Get-WinRect $h; $full = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+  $g = [System.Drawing.Graphics]::FromImage($full); $hdc = $g.GetHdc(); [void][NP]::PrintWindow([IntPtr]$h, $hdc, 2); $g.ReleaseHdc($hdc); $g.Dispose()
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $ht), (New-Object System.Drawing.Rectangle ($c.L - $r.L + $x), ($c.T - $r.T + $y), $w, $ht), [System.Drawing.GraphicsUnit]::Pixel)
+  $g.Dispose(); $full.Dispose(); $bmp
+}
+# Input safety: keys go only to a foreground window of the player, clicks only to a point covered by it, so a
+# stolen focus never sends input to another application.
+function Foreground-Is-Ours { $f = [NI]::GetForegroundWindow(); $p = [uint32]0; [void][NO]::GetWindowThreadProcessId($f, [ref]$p); $p -eq $script:OwnerPid }
+function Point-Is-Ours($h, $x, $y) { $c = Get-Client $h; [NO]::Owned([int]($c.L + $x), [int]($c.T + $y), $script:OwnerPid) }
 function Get-WinRect($h) { $r = New-Object NI+RECT; [void][NI]::GetWindowRect([IntPtr]$h, [ref]$r); $r }
 # Client area in screen pixels (left, top, width, height).
 function Get-Client($h) {
@@ -108,17 +155,25 @@ function Wiggle($h, $x = 300, $y = 300) {
   Move-Client $h ($x + 90) ($y + 25)
 }
 function Click-Client($h, $x, $y) {
+  if (-not (Point-Is-Ours $h $x $y)) { Write-Host "WARN: click skipped, the player is covered there"; return }
   Move-Client $h $x $y; Start-Sleep -Milliseconds 60
   [NI]::Button($true); Start-Sleep -Milliseconds 40; [NI]::Button($false)
 }
+function RightClick-Client($h, $x, $y) {
+  if (-not (Point-Is-Ours $h $x $y)) { Write-Host "WARN: right click skipped, the player is covered there"; return }
+  Move-Client $h $x $y; Start-Sleep -Milliseconds 60
+  [NI]::RightButton($true); Start-Sleep -Milliseconds 40; [NI]::RightButton($false)
+}
 function Drag-Client($h, $x0, $y0, $x1, $y1, [int]$steps = 12) {
+  if (-not (Point-Is-Ours $h $x0 $y0)) { Write-Host "WARN: drag skipped, the player is covered there"; return }
   Move-Client $h $x0 $y0; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
   foreach ($i in 1..$steps) { Move-Client $h ($x0 + ($x1 - $x0) * $i / $steps) ($y0 + ($y1 - $y0) * $i / $steps); Start-Sleep -Milliseconds 25 }
   Start-Sleep -Milliseconds 80; [NI]::Button($false)
 }
 function Wheel($delta) { [NI]::Wheel([int]$delta) }
-function Press($vk) { [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 90 }
+function Press($vk) { if (-not (Foreground-Is-Ours)) { Write-Host "WARN: key skipped, the player is not foreground"; return }; [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 90 }
 function Press-With($mod, $vk) {
+  if (-not (Foreground-Is-Ours)) { Write-Host "WARN: key skipped, the player is not foreground"; return }
   [NI]::KeyEvent([uint16]$mod, $true); Start-Sleep -Milliseconds 30
   [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 30
   [NI]::KeyEvent([uint16]$mod, $false); Start-Sleep -Milliseconds 90
@@ -127,12 +182,8 @@ function Letter($c) { Press ([int][char]$c.ToString().ToUpper()) }
 
 # Captures the client area of the window to a PNG (physical pixels).
 function Shot($h, $path) {
-  $c = Get-Client $h
-  $bmp = New-Object System.Drawing.Bitmap $c.W, $c.H
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($c.L, $c.T, 0, 0, (New-Object System.Drawing.Size $c.W, $c.H))
-  $g.Dispose(); New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
-  $bmp.Save($path); $bmp.Dispose()
+  $c = Get-Client $h; $bmp = Get-ClientBitmap $h 0 0 $c.W $c.H
+  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
 }
 # Captures the whole outer window (title bar included).
 function Shot-Window($h, $path) {
@@ -145,10 +196,7 @@ function Shot-Window($h, $path) {
 }
 # Counts near-white pixels of a client sub-rectangle (x, y, w, h in physical client pixels): the controls draw white glyphs.
 function White-Count($h, $x, $y, $w, $ht) {
-  $c = Get-Client $h
-  $bmp = New-Object System.Drawing.Bitmap $w, $ht
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose()
+  $bmp = Get-ClientBitmap $h $x $y $w $ht
   $n = 0
   for ($yy = 0; $yy -lt $ht; $yy += 2) { for ($xx = 0; $xx -lt $w; $xx += 2) { $px = $bmp.GetPixel($xx, $yy); if ($px.R -gt 225 -and $px.G -gt 225 -and $px.B -gt 225) { $n++ } } }
   $bmp.Dispose(); $n
@@ -176,10 +224,16 @@ function Bar-Geom($h) {
 }
 # Saves a crop (client coordinates, physical px) of the window.
 function Shot-Crop($h, $x, $y, $w, $ht, $path) {
-  $c = Get-Client $h
-  $bmp = New-Object System.Drawing.Bitmap $w, $ht
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose()
+  $bmp = Get-ClientBitmap $h $x $y $w $ht
   New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
 }
 function Shot-Bar($h, $path) { $g = Bar-Geom $h; $c = Get-Client $h; Shot-Crop $h ($g.BarX - 20) ($g.BarY - 300) ($g.BarW + 40) 420 $path }
+
+# Captures the whole window with PrintWindow (works when covered; popup menus are not part of it).
+function Print-Window($h, $path) {
+  $r = Get-WinRect $h; $w = $r.R - $r.L; $ht = $r.B - $r.T
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc()
+  [void][NP]::PrintWindow([IntPtr]$h, $hdc, 2); $g.ReleaseHdc($hdc); $g.Dispose()
+  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+}
