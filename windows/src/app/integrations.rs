@@ -61,6 +61,9 @@ impl App {
     pub fn on_taskbar_button_created(&mut self) {
         self.integrations.button_created = true;
         if self.integrations.started {
+            if let Some(t) = self.integrations.taskbar.as_mut() {
+                t.invalidate_progress();
+            }
             self.create_taskbar();
             self.sync_integrations();
         }
@@ -85,6 +88,7 @@ impl App {
         let (can_previous, can_next) = (self.folder.is_some_and(|(i, _)| i > 0), self.folder.is_some_and(|(i, n)| i + 1 < n));
         if let Some(t) = self.integrations.taskbar.as_mut() {
             t.update(ThumbState { playing, has_media: self.has_media, can_previous, can_next });
+            t.set_progress(taskbar::progress_for(self.has_media, self.st.paused, self.st.eof_reached, self.st.position, self.st.duration));
         }
         let Some(smtc) = self.integrations.smtc.as_mut() else { return };
         smtc.set_status(if !self.has_media {

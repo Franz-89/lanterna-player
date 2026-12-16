@@ -43,7 +43,7 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 - `Settings` struct (serde, TOML) with defaults: `audio_languages = ["<os language>", "en"]`, `subtitle_languages` the same, `subtitle_mode = "auto"`, `volume = 100`, `remember_position = true`, `hardware_decoding = true`, `seek_step_secs = 5`, `volume_step = 5`.
 - `Settings::load(dir)` creates the file with defaults when missing, tolerates unknown keys and fills missing ones; `save(dir)` writes atomically (temp file + rename).
 - `default_dirs()` → config and data directories via `dirs` (`%APPDATA%\Lanterna`, `~/Library/Application Support/Lanterna`, XDG on Linux).
-- OS language: on Windows `GetUserDefaultLocaleName` is not available without new crates, so read the `LANG`/`LC_ALL` environment variables and fall back to `en`; the shell can pass the real OS language in `PlayerConfig` later.
+- OS language: `Settings::for_language(Option<&str>)` and `Settings::load_with_language(dir, Option<&str>)` take the shell-supplied OS language (`it`, `it-IT`, `ita`) used for the default `audio_languages`/`subtitle_languages` when the settings file is created (never for an existing file); without one, `LC_ALL`/`LANG`, then `en`. Windows passes the first preferred UI language (`GetUserPreferredUILanguages`); macOS should pass `Locale.current`. Track matching treats ISO 639-1 and 639-2 codes (`it` = `ita`) as equal.
 
 ### `thumbnails` — seek previews
 - `ThumbnailGenerator::new(lib, cache_dir)` owns a second, headless mpv (`vo=image`, `vo-image-format=jpg`, `vo-image-jpeg-quality=80`, `ao=null`, `hr-seek=no`, `vf=scale=320:-2`, `frames=1`, output dir under the cache).

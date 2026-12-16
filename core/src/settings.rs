@@ -55,7 +55,16 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let langs = default_languages();
+        Settings::for_language(None)
+    }
+}
+
+impl Settings {
+    /// Defaults whose track languages are `[<language>, "en"]`. `language` is the shell's OS
+    /// language (`it`, `it-IT`, `it_IT.UTF-8`, `ita`); `None` or unparseable input falls back to the
+    /// `LC_ALL`/`LANG` variables, then to `en` alone.
+    pub fn for_language(language: Option<&str>) -> Settings {
+        let langs = default_languages(language);
         Settings {
             audio_languages: langs.clone(),
             subtitle_languages: langs,
@@ -70,8 +79,8 @@ impl Default for Settings {
     }
 }
 
-fn default_languages() -> Vec<String> {
-    let os = os_language();
+fn default_languages(language: Option<&str>) -> Vec<String> {
+    let os = language.and_then(parse_locale).map(|l| crate::tracks::canonical_language(&l)).unwrap_or_else(os_language);
     if os == "en" { vec![os] } else { vec![os, "en".to_string()] }
 }
 
@@ -79,6 +88,12 @@ impl Settings {
     /// Loads `<dir>/settings.toml`, creating it with defaults when missing.
     /// An unreadable (invalid TOML) file is moved to `settings.toml.bad` and defaults are used.
     pub fn load(dir: &Path) -> Result<Settings> {
+        Settings::load_with_language(dir, None)
+    }
+
+    /// Like [`Settings::load`]; when the file is missing or invalid, the created defaults use
+    /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
+    pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
         let path = dir.join(SETTINGS_FILE);
         match std::fs::read_to_string(&path) {
             Ok(text) => match toml::from_str::<Settings>(&text) {
@@ -86,13 +101,13 @@ impl Settings {
                 Err(e) => {
                     log::warn!("invalid settings file {}: {e}", path.display());
                     let _ = std::fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
-                    let s = Settings::default();
+                    let s = Settings::for_language(language);
                     s.save(dir)?;
                     Ok(s)
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let s = Settings::default();
+                let s = Settings::for_language(language);
                 s.save(dir)?;
                 Ok(s)
             }
@@ -209,6 +224,31 @@ mod tests {
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!(s.volume, 100);
         assert!(dir.path().join("settings.toml.bad").exists());
+    }
+
+    #[test]
+    fn defaults_follow_the_shell_language() {
+        assert_eq!(Settings::for_language(Some("it")).audio_languages, ["it", "en"]);
+        assert_eq!(Settings::for_language(Some("it-IT")).subtitle_languages, ["it", "en"]);
+        assert_eq!(Settings::for_language(Some("ita")).audio_languages, ["it", "en"]);
+        assert_eq!(Settings::for_language(Some("en-GB")).audio_languages, ["en"]);
+        assert_eq!(Settings::for_language(Some("en")).subtitle_languages, ["en"]);
+        // Garbage: same as no language given (environment, else English).
+        assert_eq!(Settings::for_language(Some("!!")), Settings::for_language(None));
+        assert_eq!(Settings::for_language(Some("")), Settings::for_language(None));
+    }
+
+    #[test]
+    fn load_with_language_only_affects_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Settings::load_with_language(dir.path(), Some("it-IT")).unwrap();
+        assert_eq!(s.audio_languages, ["it", "en"]);
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("\"it\""));
+        // An existing file keeps its own values.
+        std::fs::write(dir.path().join(SETTINGS_FILE), "audio_languages = [\"fr\"]\n").unwrap();
+        let s = Settings::load_with_language(dir.path(), Some("it")).unwrap();
+        assert_eq!(s.audio_languages, ["fr"]);
     }
 
     #[test]
