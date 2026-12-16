@@ -235,13 +235,15 @@
 
 - [x] libmpv e le sue librerie dentro `Lanterna.app`
 - libmpv in `Lanterna.app` (passo 21): `macos/tools/bundle-libmpv.py` copia libmpv e le 49 librerie da cui dipende (50 dylib, 63 MB in `Contents/Frameworks`), le ricollega a `@rpath` e firma ad hoc; `build.sh release` lo esegue, il debug no. Avvio invariato (mediana primo fotogramma h264 1080p 226 -> 223 ms). Build Homebrew di mpv 0.42 e FFmpeg con `--enable-gpl --enable-version3`: l'app che la contiene va distribuita come GPL (da trattare in fase 5).
-- [ ] Decidere Intel o app universale
+- [x] Decidere Intel o app universale: app universale
+- App universale (passo 23): eseguibile e tutte le dylib in `Contents/Frameworks` contengono `arm64` e `x86_64`. `macos/tools/build-deps.sh` compila da sorgenti ufficiali con versione e SHA-256 fissati (x86_64 in cross-compilazione sul Mac arm64) mpv 0.42.0, FFmpeg 9.1, libplacebo 7.387.0, libass 0.17.5, FreeType 2.15.0, HarfBuzz 15.2.0, FriBidi 1.0.18 e dav1d 1.5.5, e unisce ogni dylib con `lipo`; anche pkgconf, meson, ninja e nasm sono compilati nella cache (`~/Library/Caches/lanterna-deps`), niente Homebrew. Prima compilazione 3 min 36 s (14 core), poi idempotente (circa 1 s). `build.sh release` la usa; la libmpv di Homebrew resta solo per i debug. 13 dylib invece di 50: bundle 66,5 MB (prima 68,4 MB solo arm64). mpv senza Lua: il core salta `osc=no` se l'opzione non esiste. Primo fotogramma h264 1080p mediana 198-217 ms (build Homebrew misurata insieme: 244-250 ms), decodifica hardware attiva; sotto Rosetta mediana 268 ms.
 - [x] Associazione dei formati video
 - Associazioni (passo 22): `Info.plist` dichiara un tipo di documento «Video» (ruolo Viewer, rango Alternate: Lanterna compare in «Apri con» e si può scegliere come predefinita, senza prendersi i file da sola) per i 14 formati di `VideoFiles.extensions` (stessa lista del core e del pannello Apri). Tutti hanno già un UTI di sistema; mkv, webm e ogv sono dichiarati anche come tipi importati per le versioni di macOS che non li conoscono. Verificato con `lsregister -f` e `NSWorkspace.urlsForApplications(toOpen:)`: Lanterna compare per tutte e 14. Un secondo file aperto con Finder o `open -a` sostituisce quello in riproduzione nella stessa finestra. Avvio invariato (mediana 233 ms). Windows non registra associazioni (nessun installer ancora).
-- [ ] Firma Developer ID, notarizzazione e DMG
+- [ ] Firma Developer ID, notarizzazione e DMG (rimandata: niente account sviluppatore per ora)
 
 ## Fase 5 — Rilascio
 
 - [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- Fatti (passo 23): la libmpv dell'app macOS è ora LGPL-2.1 o successiva nel complesso: mpv con `-Dgpl=false`, FFmpeg senza `--enable-gpl`, `--enable-version3` e `--enable-nonfree` (lo script si ferma se configure riporta un'altra licenza), libplacebo e FriBidi LGPL-2.1+, libass ISC, HarfBuzz MIT, FreeType FTL, dav1d BSD-2. Librerie dinamiche separate (sostituibili). Testi delle licenze e README con versioni e URL dei sorgenti in `Contents/Resources/Licenses`. Mancano: sorgenti (o offerta scritta) distribuiti con i binari, crediti nella finestra Informazioni, riga di credito FTL nella documentazione; la libmpv di Windows (build shinchiro) non è stata esaminata.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS

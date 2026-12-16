@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Builds lanterna-ffi for the host and generates the Swift bindings where the SwiftPM package expects them:
 # header + module.modulemap into macos/Sources/LanternaFFI/, lanterna_ffi.swift into macos/Sources/LanternaCore/.
-# Usage: generate-swift.sh [--debug|--release]   (default: --release)
+# Usage: generate-swift.sh [--debug|--release] [--universal]   (default: --release, host architecture only)
+# --universal also builds the x86_64 library and merges both into one static library (lipo) for a universal app.
 set -euo pipefail
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 
 profile=release
-case "${1:-}" in
-  --debug) profile=debug ;;
-  --release|"") ;;
-  *) echo "usage: $0 [--debug|--release]" >&2; exit 2 ;;
-esac
+universal=no
+for arg in "$@"; do
+  case "$arg" in
+    --debug) profile=debug ;;
+    --release) profile=release ;;
+    --universal) universal=yes ;;
+    *) echo "usage: $0 [--debug|--release] [--universal]" >&2; exit 2 ;;
+  esac
+done
 
 here="$(cd "$(dirname "$0")" && pwd)"
 ffi_out="$here/../Sources/LanternaFFI"
@@ -36,5 +41,14 @@ cp "$work/lanterna_ffi.swift" "$core_out/"
 echo "Generated Swift bindings in: $ffi_out and $core_out"
 # The Swift package links this copy: always the library the bindings above were generated from.
 mkdir -p "$here/target/lanterna"
-cp "$target/liblanterna_ffi.a" "$here/target/lanterna/liblanterna_ffi.a"
-echo "Static library ($profile): $here/target/lanterna/liblanterna_ffi.a"
+if [ "$universal" = yes ]; then
+  # Same sources, so the bindings generated above match the x86_64 library too.
+  x86_flags=(--target x86_64-apple-darwin)
+  [ "$profile" = release ] && x86_flags+=(--release)
+  cargo build "${x86_flags[@]}"
+  lipo -create "$target/liblanterna_ffi.a" "$here/target/x86_64-apple-darwin/$profile/liblanterna_ffi.a" \
+    -output "$here/target/lanterna/liblanterna_ffi.a"
+else
+  cp "$target/liblanterna_ffi.a" "$here/target/lanterna/liblanterna_ffi.a"
+fi
+echo "Static library ($profile, $(lipo -archs "$here/target/lanterna/liblanterna_ffi.a")): $here/target/lanterna/liblanterna_ffi.a"
