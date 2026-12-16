@@ -13,34 +13,52 @@ enum BarLayout {
         min(max(clientWidth - 2 * Theme.barMargin, 0), Theme.barMaxW)
     }
 
-    /// Rectangle of every control in a bar `width` wide. The volume slider is missing below
-    /// `Theme.barCompactW`. The slider rectangles are the tracks (not the taller hit areas).
+    /// Rectangle of every control in a bar `width` wide. The least important controls go first as the bar
+    /// narrows: the volume slider below `Theme.barCompactW`, then previous, next and mute below
+    /// `Theme.barNarrowW`, then both times below `Theme.barTinyW`. The slider rectangles are the tracks
+    /// (not the taller hit areas).
     static func frames(width: CGFloat) -> [BarItem: CGRect] {
         let cy = Theme.barH / 2
         func box(_ x: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: cy - h / 2, width: w, height: h) }
+        let showVolume = width >= Theme.barCompactW
+        let showSkip = width >= Theme.barNarrowW
+        let showTimes = width >= Theme.barTinyW
         var out: [BarItem: CGRect] = [:]
         var x = Theme.barPad
-        out[.previous] = box(x, Theme.buttonSize, Theme.buttonSize)
-        x += Theme.buttonSize + Theme.barGap
+        if showSkip {
+            out[.previous] = box(x, Theme.buttonSize, Theme.buttonSize)
+            x += Theme.buttonSize + Theme.barGap
+        }
         out[.playPause] = box(x, Theme.playSize, Theme.playSize)
-        x += Theme.playSize + Theme.barGap
-        out[.next] = box(x, Theme.buttonSize, Theme.buttonSize)
-        x += Theme.buttonSize + Theme.barGroupGap
-        out[.elapsed] = box(x, Theme.timeW, Theme.labelH)
-        let seekX = x + Theme.timeW + Theme.barGroupGap
+        x += Theme.playSize
+        if showSkip {
+            x += Theme.barGap
+            out[.next] = box(x, Theme.buttonSize, Theme.buttonSize)
+            x += Theme.buttonSize
+        }
+        x += Theme.barGroupGap
+        if showTimes {
+            out[.elapsed] = box(x, Theme.timeW, Theme.labelH)
+            x += Theme.timeW + Theme.barGroupGap
+        }
+        let seekX = x
 
         var rx = width - Theme.barPad - Theme.buttonSize
         out[.fullscreen] = box(rx, Theme.buttonSize, Theme.buttonSize)
         rx -= Theme.barGap + Theme.buttonSize
         out[.subtitles] = box(rx, Theme.buttonSize, Theme.buttonSize)
-        if width >= Theme.barCompactW {
-            rx -= Theme.barGap + Theme.volumeW
+        if showVolume {
+            rx -= Theme.barGroupGap + Theme.volumeW
             out[.volume] = CGRect(x: rx, y: cy - Theme.volumeTrackH / 2, width: Theme.volumeW, height: Theme.volumeTrackH)
         }
-        rx -= Theme.barGap + Theme.buttonSize
-        out[.mute] = box(rx, Theme.buttonSize, Theme.buttonSize)
-        rx -= Theme.barGroupGap + Theme.totalW
-        out[.total] = box(rx, Theme.totalW, Theme.labelH)
+        if showSkip {
+            rx -= Theme.barGroupGap + Theme.buttonSize
+            out[.mute] = box(rx, Theme.buttonSize, Theme.buttonSize)
+        }
+        if showTimes {
+            rx -= Theme.barGroupGap + Theme.totalW
+            out[.total] = box(rx, Theme.totalW, Theme.labelH)
+        }
         let seekW = max(rx - Theme.barGroupGap - seekX, 20)
         out[.seek] = CGRect(x: seekX, y: cy - Theme.seekTrackH / 2, width: seekW, height: Theme.seekTrackH)
         return out

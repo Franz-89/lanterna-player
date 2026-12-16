@@ -19,24 +19,26 @@ enum Theme {
 
     // MARK: Colours
 
-    static let text = white(0.95)
+    static let text = white(0.98)
     static let tooltipText = white(0.98)
     static let textDim = white(0.76)
-    static let icon = white(0.92)
-    static let iconDisabled = white(0.30)
-    static let barBg = black(0.55)
-    static let barBorder = white(0.08)
-    static let hoverBg = white(0.12)
-    static let pressedBg = white(0.20)
-    static let focusRing = rgba(1.0, 0.78, 0.35, 0.95)
-    static let sliderRest = white(0.18)
-    static let sliderBuffered = white(0.35)
-    static let sliderPlayed = white(0.96)
-    static let topGradientStart = black(0.60)
-    static let tooltipBg = rgba(0.047, 0.055, 0.079, 0.78)
+    static let icon = white(0.97)
+    static let iconDisabled = white(0.37)
+    static let hoverBg = white(0.13)
+    static let pressedBg = white(0.23)
+    static let focusRing = rgba(1.0, 0.83, 0.52, 1.0)
+    static let sliderRest = white(0.22)
+    static let sliderBuffered = white(0.34)
+    static let sliderPlayed = white(0.98)
     static let thumbPlaceholder = black(0.32)
-    static let osdBg = rgba(0.047, 0.055, 0.079, 0.78)
-    static let glyphBg = black(0.55)
+    /// Fill of the play button's medallion (its rim is `rim`).
+    static let medallion = white(0.16)
+    /// Shadow under the slider knob.
+    static let knobShadow = black(0.28)
+    /// Smoke tint of the glass: sets a contrast floor even over white video.
+    static let glass = rgba(0.047, 0.055, 0.079, 0.68)
+    /// The glass of the surfaces that float over the video alone (message, tooltip).
+    static let floatingGlass = rgba(0.047, 0.055, 0.079, 0.78)
     /// The warm lantern light of the empty state and accents.
     static let warm = rgba(1.0, 0.76, 0.39, 1.0)
     static let honey = rgba(0.98, 0.59, 0.19, 1.0)
@@ -52,17 +54,22 @@ enum Theme {
     // MARK: Bottom bar
 
     static let barMaxW: CGFloat = 960
-    static let barH: CGFloat = 56
+    static let barH: CGFloat = 60
     static let barMargin: CGFloat = 16
-    static let barRadius: CGFloat = 12
-    static let barPad: CGFloat = 10
+    static let barPad: CGFloat = 12
     static let barGap: CGFloat = 4
     /// Below this bar width the volume slider is dropped to make room.
     static let barCompactW: CGFloat = 640
+    /// Below this width previous, next and mute are dropped too.
+    static let barNarrowW: CGFloat = 432
+    /// Below this width the elapsed and total times are dropped as well.
+    static let barTinyW: CGFloat = 308
+    /// The bar never gets narrower than this: play, a short seek track, subtitles and full screen.
+    static let barMinW: CGFloat = 176
     static let buttonSize: CGFloat = 36
     static let playSize: CGFloat = 40
-    static let timeW: CGFloat = 50
-    static let totalW: CGFloat = 56
+    static let timeW: CGFloat = 54
+    static let totalW: CGFloat = 62
     static let volumeW: CGFloat = 84
     static let sliderHitH: CGFloat = 28
     static let seekTrackH: CGFloat = 4
@@ -71,12 +78,15 @@ enum Theme {
     static let knobR: CGFloat = 6
     static let chapterGap: CGFloat = 2
     /// How far the bar travels while it fades in and out.
-    static let barSlide: CGFloat = 8
+    static let barSlide: CGFloat = 11
     static let iconSize: CGFloat = 16
     static let playIconSize: CGFloat = 20
-    /// Corner radius of the icon buttons and of the clickable total time (Windows draws them with 8 and 6).
-    static let buttonRadius: CGFloat = 8
-    static let labelRadius: CGFloat = 6
+    /// Radius of the dot under the subtitles icon while subtitles are on, and its distance below the centre.
+    static let activeDotRadius: CGFloat = 1.6
+    static let activeDotDrop: CGFloat = 13
+    /// Knob radius at rest (it grows to `knobR` on hover) and how far its shadow sits below it.
+    static let knobRestR: CGFloat = 3.5
+    static let knobShadowDrop: CGFloat = 0.75
     /// Height of the time labels in the bar.
     static let labelH: CGFloat = 24
     /// Space between the groups of the bar (Windows uses a literal 8).
@@ -84,19 +94,29 @@ enum Theme {
 
     // MARK: Top bar
 
-    static let topH: CGFloat = 76
+    static let topH: CGFloat = 96
     static let topPadX: CGFloat = 24
-    static let topTitleY: CGFloat = 18
+    static let topTitleY: CGFloat = 13
+    /// Height of the title line (Windows draws the title in a 30 pt box).
+    static let topTitleH: CGFloat = 30
+    /// Black stops of the gradient from the top edge, at `glassStops`.
+    static let topShade: [CGFloat] = [0.77, 0.64, 0.30, 0]
+    /// The title's drop shadow: its alpha and how far below the text it sits.
+    static let titleShadow = black(0.65)
+    static let titleShadowDrop: CGFloat = 1
 
     // MARK: OSD, glyph, tooltip, empty state
 
     static let osdW: CGFloat = 520
     static let osdH: CGFloat = 44
+    /// Top of the message when the title would run into it, and how far it slides while it fades in.
+    static let osdTopBelowTitle: CGFloat = 54
+    static let osdSlide: CGFloat = 5
     static let osdTop: CGFloat = 20
     static let osdPillH: CGFloat = 44
     static let osdPadX: CGFloat = 20
     static let glyphSurface: CGFloat = 128
-    static let glyphDiameter: CGFloat = 72
+    static let glyphDiameter: CGFloat = 80
     static let glyphIconSize: CGFloat = 30
     static let tooltipMaxW: CGFloat = 232
     static let tooltipMaxH: CGFloat = 168
@@ -107,8 +127,9 @@ enum Theme {
     static let tooltipRadius: CGFloat = 18
     static let tooltipCaptionH: CGFloat = 32
     static let tooltipThumbBorder = white(0.16)
-    static let tooltipShadowDrop: CGFloat = 4
-    static let tooltipShadowReach: CGFloat = 16
+    /// The glass shadow: how far it reaches around the shape and how far it is shifted down.
+    static let glassShadowReach: CGFloat = 16
+    static let glassShadowDrop: CGFloat = 4
     /// The glass look: a wash from the top, and the rim, as alphas of white at `glassStops`.
     static let glassStops: [NSNumber] = [0, 0.24, 0.68, 1]
     static let glassWash: [CGFloat] = [0.16, 0.045, 0, 0.055]
@@ -161,15 +182,15 @@ enum Theme {
     // MARK: Timing (seconds)
 
     static let hideAfter: TimeInterval = 2.000
-    static let fadeIn: TimeInterval = 0.150
-    static let fadeOut: TimeInterval = 0.300
+    static let fadeIn: TimeInterval = 0.220
+    static let fadeOut: TimeInterval = 0.240
     static let hoverAnim: TimeInterval = 0.120
     static let osdFadeIn: TimeInterval = 0.150
     static let osdHold: TimeInterval = 1.000
     /// Error messages stay long enough to be read.
     static let osdHoldError: TimeInterval = 4.000
     static let osdFadeOut: TimeInterval = 0.250
-    static let glyphAnim: TimeInterval = 0.200
+    static let glyphAnim: TimeInterval = 0.260
     static let thumbDebounce: TimeInterval = 0.080
     /// How long a scrubbed position is shown while the player catches up.
     static let seekSettle: TimeInterval = 1.200
@@ -180,7 +201,7 @@ enum Theme {
 
     static let fontBody: CGFloat = 13
     static let fontSmall: CGFloat = 12
-    static let fontTitle: CGFloat = 15
+    static let fontTitle: CGFloat = 16
     static let fontOsd: CGFloat = 16
     static let fontEmptyName: CGFloat = 36
     static let fontEmptyHint: CGFloat = 14
@@ -211,8 +232,6 @@ enum Theme {
     static let symbolChevronLeft = "chevron.left"
     static let symbolChevronRight = "chevron.right"
     static let chevronSize: CGFloat = 12
-    /// Alpha of the subtitles icon when subtitles are off (`icon` times this).
-    static let subtitlesOffAlpha: CGFloat = 0.55
 
     // MARK: Colour helpers
 

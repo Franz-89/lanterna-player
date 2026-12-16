@@ -90,7 +90,7 @@ final class ControlsController: NSObject {
 
     /// A message for the pill (`hold` is how long it stays before fading).
     func osd(_ text: String, hold: TimeInterval = Theme.osdHold) {
-        view.osd.show(text, hold: hold)
+        view.showOSD(text, hold: hold)
     }
 
     func showError(_ text: String) {
@@ -341,7 +341,7 @@ final class ControlsController: NSObject {
     private func updateTitleBar() {
         guard let zoom = window.standardWindowButton(.zoomButton), let content = window.contentView, zoom.window != nil else {
             view.topBar.titleInset = Theme.topPadX
-            view.topBar.titleCenterY = Theme.topTitleY + 14
+            view.topBar.titleCenterY = Theme.topTitleY + Theme.topTitleH / 2
             return
         }
         let frame = content.convert(zoom.bounds, from: zoom)

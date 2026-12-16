@@ -1,18 +1,17 @@
 import AppKit
 
-/// The big play/pause symbol that pops in the middle of the video when playback toggles: a circle of
-/// 72 with a 30 pt symbol, scaling from 0.8 to 1.3 while it fades out over 200 ms.
+/// The big play/pause symbol that pops in the middle of the video when playback toggles: a glass circle of
+/// 80 in a 128 area with a 30 pt symbol. Over 260 ms it grows from 0.78 to 1.10 times (with a small
+/// overshoot) while it fades out.
 final class GlyphView: NSView {
     private let pop = CALayer()
-    private let circle = CALayer()
+    private let circle = GlassLayer(tint: Theme.glass)
     private let symbolLayer = CALayer()
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: Theme.glyphSurface, height: Theme.glyphSurface))
         wantsLayer = true
         pop.opacity = 0
-        circle.backgroundColor = Theme.glyphBg.cgColor
-        circle.cornerRadius = Theme.glyphDiameter / 2
         pop.addSublayer(circle)
         pop.addSublayer(symbolLayer)
         layer?.addSublayer(pop)
@@ -35,12 +34,15 @@ final class GlyphView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
-        circle.contentsScale = scale
+        circle.setScale(scale)
         symbolLayer.contentsScale = scale
     }
 
+    private var playing = false
+
     /// Pops the symbol of the new state: the pause symbol while playing, the play symbol while paused.
     func pop(playing: Bool) {
+        self.playing = playing
         let name = playing ? Theme.symbolPause : Theme.symbolPlay
         let config = NSImage.SymbolConfiguration(pointSize: Theme.glyphIconSize, weight: .medium)
             .applying(.init(paletteColors: [Theme.text]))
@@ -52,13 +54,14 @@ final class GlyphView: NSView {
                 centreSymbol()
             }
         }
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.8
-        scale.toValue = 1.3
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        for animation in [scale, fade] { animation.timingFunction = Theme.easeOut }
+        // p is the eased progress: scale settles (spatial), opacity is 1 - p^2 (monotonic).
+        let scale = Motion.curve("transform.scale", duration: Theme.glyphAnim) { u in
+            0.78 + 0.32 * Motion.settle(Motion.easeOutCubic(u))
+        }
+        let fade = Motion.curve("opacity", duration: Theme.glyphAnim) { u in
+            let p = Motion.easeOutCubic(u)
+            return 1 - p * p
+        }
         let group = CAAnimationGroup()
         group.animations = [scale, fade]
         group.duration = Theme.glyphAnim
@@ -66,6 +69,8 @@ final class GlyphView: NSView {
     }
 
     private func centreSymbol() {
-        symbolLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // The visual centre of the triangular play symbol sits left of its box centre.
+        let dx: CGFloat = playing ? 0 : 1.5
+        symbolLayer.position = CGPoint(x: bounds.midX + dx, y: bounds.midY)
     }
 }

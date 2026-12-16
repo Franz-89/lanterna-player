@@ -14,7 +14,7 @@ final class BottomBarView: NSView {
     var onFullscreen: (() -> Void)?
 
     let previous = IconButton(symbol: Theme.symbolPrevious, pointSize: Theme.iconSize, label: Strings.previousFile)
-    let playPause = IconButton(symbol: Theme.symbolPlay, pointSize: Theme.playIconSize, label: Strings.play)
+    let playPause = IconButton(symbol: Theme.symbolPlay, pointSize: Theme.playIconSize, label: Strings.play, hasMedallion: true)
     let next = IconButton(symbol: Theme.symbolNext, pointSize: Theme.iconSize, label: Strings.nextFile)
     let elapsed = TimeLabel(rightAligned: true, clickable: false, label: Strings.elapsed)
     let seek = SliderView(trackHeight: Theme.seekTrackH, trackHoverHeight: Theme.seekTrackHoverH, label: Strings.seek)
@@ -25,6 +25,8 @@ final class BottomBarView: NSView {
     let subtitles = IconButton(symbol: Theme.symbolSubtitles, pointSize: Theme.iconSize, label: Strings.subtitles)
     let fullscreen = IconButton(symbol: Theme.symbolFullscreen, pointSize: Theme.iconSize, label: Strings.fullscreen)
 
+    /// The capsule behind the controls: tint, wash, rim and shadow, painted once per size.
+    private let glass = GlassLayer(tint: Theme.glass)
     private var model = BarModel()
     private var laidOutWidth: CGFloat = -1
 
@@ -33,9 +35,7 @@ final class BottomBarView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.barBg.cgColor
-        layer?.cornerRadius = Theme.barRadius
-        layer?.borderColor = Theme.barBorder.cgColor
+        layer?.addSublayer(glass)
         for control in [previous, playPause, next, elapsed, seek, total, mute, volume, subtitles, fullscreen] as [NSView] {
             addSubview(control)
         }
@@ -58,13 +58,14 @@ final class BottomBarView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        layer?.borderWidth = Theme.hairline(scale: window?.backingScaleFactor ?? 2)
+        glass.setScale(window?.backingScaleFactor ?? 2)
     }
 
     // MARK: Layout
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        withoutActions { glass.frame = bounds }
         guard newSize.width != laidOutWidth else { return }
         laidOutWidth = newSize.width
         let frames = BarLayout.frames(width: newSize.width)
@@ -115,7 +116,7 @@ final class BottomBarView: NSView {
         mute.setAccessibilityLabel(silent ? Strings.unmute : Strings.mute)
         if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / 100, 0), 1) }
         subtitles.isEnabled = new.hasMedia
-        subtitles.isDimmed = !new.subtitlesOn
+        subtitles.isActive = new.subtitlesOn
         fullscreen.setSymbol(new.fullscreen ? Theme.symbolWindowed : Theme.symbolFullscreen)
         fullscreen.setAccessibilityLabel(new.fullscreen ? Strings.windowed : Strings.fullscreen)
     }
