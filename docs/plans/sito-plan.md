@@ -14,7 +14,18 @@
 - [x] Workflow GitHub Pages che pubblica `site/`
 - [x] Release 0.1.0 in bozza con l'installer allegato
 
-## Fase 3: rifinitura e verifica
-- [ ] Codex `gpt-6.3-astra` rifinisce l'aspetto
-- [ ] Gate della taste-skill di nuovo verde dopo la rifinitura
-- [ ] Verifica del sito pubblicato in Chrome (desktop e mobile, pulsante di download)
+## Fase 3: video, confronto con VLC e correzioni
+- [x] Test completo del sito pubblicato (desktop, 768, 390, 320)
+- [x] Benchmark avvio fino al primo fotogramma, Lanterna contro VLC 3.0.24 (30% e 32% più veloce, un solo PC)
+- [x] Video tour Remotion con musica ElevenLabs, riprodotto nel player dell'hero
+- [x] Sezione velocità in percentuale con nota sul singolo PC
+- [x] Correzioni dei problemi trovati nei test
+
+## Fase 4: rifinitura e verifica
+- [x] Rifinitura estetica con Codex `gpt-6.3-astra` (interrotta dalla quota; ritocchi finali fatti da Claude su richiesta)
+- [x] Gate della taste-skill: PASS
+- [x] Verifica del sito pubblicato in Chrome (desktop e mobile)
+
+## Fase 5: lancio
+- [ ] Pubblicare la release 0.1.0 (ora in bozza) dopo la decisione sulla licenza di libmpv
+- [ ] Comprare un dominio (consigliato `lanternaplayer.com`) e collegarlo a GitHub Pages
