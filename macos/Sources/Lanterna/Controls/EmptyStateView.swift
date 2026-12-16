@@ -126,6 +126,9 @@ final class EmptyButton: NSView {
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The icon and label are drawn parts of the button: a click on them belongs to the button.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
     init() {
         super.init(frame: .zero)
         label.font = .systemFont(ofSize: Theme.fontBody, weight: .semibold)
