@@ -6,6 +6,9 @@ enum Timing {
     private static var origin: Double = 0
     private static let lock = NSLock()
     private static var window = -1, loaded = -1, firstFrame = -1
+    private static var splits: [(String, Int)] = []
+    /// Set from `--measure`: enables the intermediate marks printed as `LANTERNA_SPLIT`.
+    nonisolated(unsafe) static var detailed = false
 
     /// Records the process start time as the origin of all measurements. Call first in `main`.
     static func initOrigin() {
@@ -22,6 +25,12 @@ enum Timing {
         var tv = timeval()
         gettimeofday(&tv, nil)
         return Int((Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6 - origin) * 1000)
+    }
+
+    /// Records an intermediate point of the startup (only with `--measure`).
+    static func mark(_ name: String) {
+        guard detailed else { return }
+        lock.withLock { splits.append((name, nowMs())) }
     }
 
     /// The window is on screen (first call only).
@@ -52,6 +61,10 @@ enum Timing {
             "LANTERNA_TIMING {\"impl\":\"macos\",\"window_ms\":\(window),\"loaded_ms\":\(loaded),\"first_frame_ms\":\(firstFrame)}"
         }
         print(line)
+        if detailed {
+            let parts = lock.withLock { splits.map { "\"\($0.0)\":\($0.1)" } }
+            print("LANTERNA_SPLIT {\(parts.joined(separator: ","))}")
+        }
         fflush(stdout)
         let path = ProcessInfo.processInfo.environment["LANTERNA_TIMINGS_LOG"] ?? defaultLogPath()
         guard let data = (line + "\n").data(using: .utf8) else { return }
