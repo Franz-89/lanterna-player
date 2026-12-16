@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
-use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
+use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::FolderPlaylist;
 use crate::resume::{ResumeRules, ResumeStore};
 use crate::settings::Settings;
@@ -38,6 +38,10 @@ pub struct PlayerConfig {
     pub data_dir: PathBuf,
     /// Thresholds for resuming a stored position.
     pub resume_rules: ResumeRules,
+    /// Draw through libmpv's render API instead of a native window (`vo=libmpv`, no `wid`). The
+    /// host then calls [`Player::attach_gl_renderer`] and [`Player::render_frame`]. Needed on
+    /// macOS, where mpv ignores `wid`. Off by default; `wid` is ignored when this is on.
+    pub render_api: bool,
 }
 
 impl PlayerConfig {
@@ -49,6 +53,7 @@ impl PlayerConfig {
             settings: Settings::default(),
             data_dir,
             resume_rules: ResumeRules::default(),
+            render_api: false,
         }
     }
 }
@@ -123,6 +128,18 @@ impl SeekPrecision {
     }
 }
 
+/// What the host provides to the OpenGL render API (see [`Player::attach_gl_renderer`]).
+/// Methods may be called from any thread.
+pub trait RenderHost: Send + Sync {
+    /// Address of the OpenGL function `name` (for example via `dlsym`), or 0 when it does not
+    /// exist. Called on the thread that attaches the renderer, with the GL context current.
+    fn get_proc_address(&self, name: String) -> u64;
+    /// A new video frame is ready: schedule a redraw on the GL thread, which then calls
+    /// [`Player::render_frame`]. Called by libmpv from an arbitrary thread; it must return quickly
+    /// and must not render, call into the player, or block on the GL thread.
+    fn on_frame_ready(&self);
+}
+
 /// Receives player events. Methods run on the player's event thread: keep them short and
 /// marshal to the UI thread. A panic inside a method is caught and logged.
 pub trait PlayerListener: Send + Sync {
@@ -157,6 +174,10 @@ struct FileCtx {
 }
 
 struct Shared {
+    // Declared before `mpv`: fields drop in order and libmpv requires the render context to be
+    // freed before its mpv handle is destroyed.
+    render: Mutex<Option<GlRenderContext>>,
+    render_api: bool,
     mpv: Mpv,
     listener: Arc<dyn PlayerListener>,
     settings: Settings,
@@ -201,6 +222,7 @@ impl Player {
             opt("terminal", "no"),
         ];
         match config.wid {
+            _ if config.render_api => options.push(opt("vo", "libmpv")),
             Some(wid) => options.push(opt("wid", &wid.to_string())),
             None => {
                 options.push(opt("vo", "null"));
@@ -237,6 +259,8 @@ impl Player {
             ..PlaybackState::default()
         };
         let shared = Arc::new(Shared {
+            render: Mutex::new(None),
+            render_api: config.render_api,
             mpv,
             listener,
             settings: config.settings,
@@ -438,7 +462,71 @@ impl Player {
         }
     }
 
-    /// Saves the position and stops the event thread. Safe to call more than once.
+    /// Creates the OpenGL render context so mpv can draw into the host's framebuffer. Only for
+    /// players created with `render_api = true`. Call it on the thread that owns the current OpenGL
+    /// context, with that context current, before [`Player::open`]: until a renderer is attached mpv
+    /// holds the video output back (audio and metadata still load). Attaching twice is an error.
+    pub fn attach_gl_renderer(&self, host: Arc<dyn RenderHost>) -> Result<()> {
+        let sh = self.alive()?;
+        if !sh.render_api {
+            return Err(CoreError::InvalidArgument("the player was not created with render_api".into()));
+        }
+        let mut slot = lock(&sh.render);
+        if slot.is_some() {
+            return Err(CoreError::InvalidArgument("a renderer is already attached".into()));
+        }
+        let proc_host = Arc::clone(&host);
+        let callbacks = GlRenderCallbacks {
+            get_proc_address: Box::new(move |name| proc_host.get_proc_address(name.to_string()) as usize),
+            on_update: Box::new(move || host.on_frame_ready()),
+        };
+        *slot = Some(GlRenderContext::new(&sh.mpv, callbacks)?);
+        Ok(())
+    }
+
+    /// Draws the current video frame into framebuffer `fbo` (`width` x `height` pixels) when mpv
+    /// has a new one. Call it on the GL thread, with the GL context current, after
+    /// [`RenderHost::on_frame_ready`] (or whenever the surface needs repainting). Returns whether a
+    /// frame was drawn; swap buffers and call [`Player::report_swap`] only then. The image is
+    /// flipped vertically for the default framebuffer (`fbo == 0`).
+    pub fn render_frame(&self, fbo: i32, width: i32, height: i32) -> Result<bool> {
+        let sh = self.alive()?;
+        let slot = lock(&sh.render);
+        let Some(ctx) = slot.as_ref() else {
+            return Err(CoreError::InvalidArgument("no renderer attached".into()));
+        };
+        if width <= 0 || height <= 0 || fbo < 0 {
+            return Err(CoreError::InvalidArgument(format!("bad render target {fbo} {width}x{height}")));
+        }
+        if !ctx.update() {
+            return Ok(false);
+        }
+        ctx.render(fbo, width, height, fbo == 0)?;
+        Ok(true)
+    }
+
+    /// Tells mpv the frame drawn by [`Player::render_frame`] was presented. Does nothing without a
+    /// renderer.
+    pub fn report_swap(&self) {
+        if let Some(ctx) = lock(&self.shared.render).as_ref() {
+            ctx.report_swap();
+        }
+    }
+
+    /// Frees the render context. Call it on the GL thread with the GL context current, before
+    /// [`Player::shutdown`]. When it returns, `RenderHost` is never called again. Does nothing
+    /// without a renderer; a new one can be attached afterwards. Must not be called from inside a
+    /// `RenderHost` callback.
+    pub fn detach_renderer(&self) {
+        let ctx = lock(&self.shared.render).take();
+        if let Some(ctx) = ctx {
+            ctx.free();
+        }
+    }
+
+    /// Saves the position and stops the event thread. Safe to call more than once. A renderer the
+    /// host forgot to detach is freed here (without a current GL context, so call
+    /// [`Player::detach_renderer`] first); no host callback runs after this returns.
     pub fn shutdown(&self) {
         if !self.shared.stop.load(Ordering::SeqCst) {
             self.shared.save_resume();
@@ -451,6 +539,7 @@ impl Player {
         {
             let _ = h.join();
         }
+        self.detach_renderer();
     }
 }
 
