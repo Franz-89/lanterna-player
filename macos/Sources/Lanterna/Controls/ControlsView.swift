@@ -4,6 +4,8 @@ import AppKit
 /// the centre glyph. It covers the whole window but only the bottom bar takes the pointer; everywhere
 /// else the click goes through to the window. Coordinates have the origin at the top left.
 final class ControlsView: NSView {
+    /// What assistive technology sees of the picture; the first subview, so it comes first in reading order.
+    let videoArea = VideoAreaView()
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
     let osd = OSDView()
@@ -28,7 +30,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [topBar, bottomBar, compass, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, topBar, bottomBar, compass, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
         compass.alphaValue = 0
@@ -46,6 +48,7 @@ final class ControlsView: NSView {
     private func layoutChildren() {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
+        videoArea.frame = bounds
         bottomBar.frame = barFrame()
         compass.frame.origin = CompassGeometry.origin(containerWidth: contentWidth)
         placeOSD()

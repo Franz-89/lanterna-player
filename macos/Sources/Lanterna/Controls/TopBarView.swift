@@ -29,6 +29,7 @@ final class TopBarView: NSView {
             field.textColor = color
             field.lineBreakMode = .byTruncatingTail
             field.cell?.truncatesLastVisibleLine = true
+            field.setAccessibilityElement(false)  // the video area carries the title
             addSubview(field)
         }
     }
