@@ -81,16 +81,33 @@
 
 ## Fase 3 — Interfaccia Windows completa (`windows/`)
 
-- [ ] Finestra principale e controlli definitivi (Win32 + DirectComposition + Direct2D)
-- [ ] Scala DPI per monitor e più monitor con DPI diversi
-- [ ] Accessibilità dei controlli disegnati a mano (UI Automation)
-- [ ] Scorciatoie da tastiera e rotella del mouse
-- [ ] Menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto)
+- Specifica in [docs/windows-app-spec.md](../windows-app-spec.md).
+
+### 3.A Base dell'app
+
+- [ ] Workspace Cargo alla radice (`core` + `windows`) e crate `lanterna` con manifest, icona e copia di libmpv
+- [ ] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, barra del titolo scura; tempi non peggiori del prototipo
+- [ ] Strato UI su DirectComposition (pannelli, widget, animazioni solo quando servono, icone da font di sistema)
+- [ ] Finestra principale e controlli definitivi: barra inferiore, barra superiore col titolo, OSD, simbolo play/pausa centrale
+- [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
+- [ ] Scala DPI per monitor e cambio di monitor
+- [ ] Scorciatoie da tastiera e rotella del mouse (tabella nella specifica)
+- [ ] Schermata vuota, apertura file (Ctrl+O) e trascinamento dei file
+- [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
+- [ ] Verifica con input reale, catture e misure di avvio
+
+### 3.B Integrazioni Windows e menu
+
+- [ ] Menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano)
 - [ ] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
 - [ ] Tasti multimediali e pannello "in riproduzione" di Windows
 - [ ] Anteprima e pulsanti nella barra delle applicazioni
 - [ ] Picture-in-Picture (finestra sempre in primo piano)
-- [ ] Finestra delle impostazioni essenziali
+- [ ] Pannello delle impostazioni essenziali
+- [ ] Accessibilità dei controlli disegnati a mano (UI Automation)
+
+### 3.C Distribuzione
+
 - [ ] Associazione dei formati video
 - [ ] Installer e firma del codice
 

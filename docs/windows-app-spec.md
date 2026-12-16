@@ -1,0 +1,80 @@
+# Lanterna for Windows — specification (phase 3)
+
+The Windows player: a native Rust executable built on `lanterna-core`, drawing its interface with Win32 + DirectComposition + Direct2D/DirectWrite, as validated by `prototypes/win32-rs` (read it: it solves video hosting, overlay composition, input routing through a `WS_DISABLED` video container, cursor hiding and fullscreen). This is production code: structure it in modules, no debug leftovers.
+
+## Project layout
+
+- Cargo workspace at the repository root: `Cargo.toml` with `members = ["core", "windows"]`, `exclude = ["prototypes"]`, shared `target/`, `resolver = "3"`, release profile `opt-level = 3`, `lto = true`, `codegen-units = 1`, `panic = "abort"` (keep `panic = "unwind"` for tests).
+- `windows/` is a binary crate `lanterna` (exe `lanterna.exe`), depending on `lanterna-core` by path and on Microsoft's `windows` crate. `build.rs` embeds an application manifest (PerMonitorV2 DPI awareness, long paths, Common Controls v6, supportedOS Windows 10/11) and an icon resource, and copies `vendor/libmpv/libmpv-2.dll` next to the exe.
+- Target Windows 10 (1809+) and Windows 11. Use Windows 11 features (Mica title bar, rounded corners, `Segoe UI Variable`, `Segoe Fluent Icons`) only when available, falling back to `Segoe UI` / `Segoe MDL2 Assets`.
+
+## Startup (must not regress)
+
+- Measured target, same method as the prototype (`--measure` flag, `LANTERNA_TIMING` line to stdout and `timings.log`): warm-cache median first frame no worse than the prototype's ~210 ms (1080p) / ~190 ms (4K HDR) on this machine, window visible in under ~70 ms.
+- Start loading `libmpv-2.dll` on a background thread at the first line of `main` (the OS keeps it loaded; `Player::new` then finds it already mapped). Create the window, then `Player::new` with `wid`, then `open`. Never block the UI thread on mpv.
+- Black window background from the first paint; no white flash; dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) from creation.
+
+## Architecture inside `windows/src`
+
+- `main.rs`: argument parsing (`lanterna.exe [file]`, `--measure`), single-instance hand-off (phase B), message loop.
+- `app.rs`: application state; owns `Arc<Player>`; receives core listener callbacks on the event thread and posts them to the UI thread (`PostMessageW` with a custom message + a lock-free or mutex-protected queue). The UI never calls blocking core methods in a way that can deadlock with callbacks.
+- `window.rs`: top-level window, video container child (`WS_DISABLED`), fullscreen enter/leave (restore previous placement), DPI changes (`WM_DPICHANGED` uses the suggested rect), minimum size, aspect-aware initial size (fit the video to ~70 % of the monitor work area, centered, once the video size is known; do not jump if the user already resized).
+- `ui/`: a small retained-mode UI layer on DirectComposition:
+  - one DComp target (topmost) with a visual tree; each panel (bottom bar, top bar, OSD, empty state, menus later) is its own visual with its own surface so redrawing one does not repaint the others;
+  - widgets: icon button, slider (seek and volume), text label, panel; layout in device-independent pixels scaled by the window DPI; hit testing, hover and pressed states, keyboard focus ring for later accessibility;
+  - animations: opacity and offset driven by a timer only while something animates (no permanent 16 ms timer when idle); easing cubic-out;
+  - icons from the icon font (Segoe Fluent Icons / MDL2 Assets) via DirectWrite.
+- `input.rs`: keyboard and mouse mapping to commands (table below), activity tracking for auto-hide.
+- `theme.rs`: all colours, sizes, radii, durations, fonts in one place.
+
+## Interface
+
+Dark, minimal, quiet. The video is the interface; controls appear only when needed.
+
+- **Bottom control bar** (floating, rounded 12 dip, 16 dip from the edges, max width 960 dip, centered; background black at 55 % with a subtle 1 px white 8 % border): play/pause, previous/next in folder (disabled when there is none), current time, seek slider, total time (click toggles remaining time), volume button (click mutes) + volume slider, subtitles button (opens track menu in phase B; until then cycles subtitle tracks), fullscreen button.
+- **Seek slider**: 4 dip track, grows to 6 dip on hover; played part white, buffered part white 35 %, rest white 18 %; chapter ticks; hover shows a time tooltip above the cursor and a thumbnail from `ThumbnailGenerator` (request debounced ~80 ms, show the previous thumbnail until the new one arrives, cancel on leave); click seeks, drag scrubs (seek on drag with `seek_absolute`, keyframe-only while dragging and exact on release if supported by the core; add a core method if needed).
+- **Top bar**: gradient from black 60 % to transparent, file title (media title or file name) on the left. Shown and hidden together with the bottom bar.
+- **Auto-hide**: show on mouse move, key press or pause; hide after 2 s of no activity while playing, never while paused, while the pointer is over a control, or while dragging. Cursor hides with the controls (only over the client area).
+- **OSD feedback** (center top, pill): volume level, seek offset ("+5 s"), speed, subtitle/audio track change, "Ripresa da 12:34" (resume) — fades out after 1 s. Large center play/pause glyph that scales and fades on toggle (200 ms).
+- **Empty state** (no file): centered lantern-like glyph or the app name in light weight, "Trascina qui un video o premi Ctrl+O", and an "Apri file" button. Open via `IFileOpenDialog` with a video filter. Drag and drop of files onto the window works in all states (`IDropTarget` or `DragAcceptFiles`; first file opens, the rest are ignored for now).
+- **Errors**: unplayable file → OSD message "Impossibile aprire il file" plus the empty state; no modal dialogs.
+- **Window title**: "<title> — Lanterna"; "Lanterna" when empty.
+- All interface text in Italian for now, centralised in one `strings.rs` module (an i18n step will come later).
+
+## Input
+
+| Input | Action |
+|---|---|
+| Space, K, click on video | Play/pause (single click toggles after the double-click time passes without a second click) |
+| Double click on video, F, Enter | Fullscreen toggle |
+| Esc | Leave fullscreen (or close an open menu) |
+| ← / → | Seek −5 / +5 s (`settings.seek_step_secs`) |
+| Shift + ← / → | Seek −1 / +1 frame when paused (`frame-back-step` / `frame-step`), else −60 / +60 s |
+| J / L | Seek −10 / +10 s |
+| ↑ / ↓, mouse wheel | Volume ± `settings.volume_step` |
+| M | Mute |
+| [ / ] | Speed −/+ 0.25 (min 0.25, max 4); Backspace resets to 1 |
+| PgUp / PgDn | Previous / next chapter |
+| N / P | Next / previous file in folder |
+| S | Cycle subtitle track (including off) |
+| A | Cycle audio track |
+| Ctrl+O | Open file |
+| Ctrl+S or PrtSc inside the window | Screenshot to `Pictures\Lanterna` (OSD confirms) |
+| Q, Ctrl+W | Quit |
+
+Window drag: dragging on the video area (not on controls) moves the window when not fullscreen (`WM_NCHITTEST` → `HTCAPTION` is not possible with the disabled child approach; use `SendMessage(WM_NCLBUTTONDOWN, HTCAPTION)` after a drag threshold).
+
+## Persistence
+
+- Window size/position and volume restored from settings on the next launch (add fields to core `Settings` with defaults; keep the settings file backwards compatible).
+- Resume, track choice and folder playlist come from the core.
+
+## Phase B (later, separate brief)
+
+Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail buttons and progress, Picture-in-Picture, context menu (tracks, subtitles, speed, aspect ratio, always on top), settings panel, file associations, UI Automation, installer.
+
+## Verification required
+
+- `cargo build --release`, `cargo test` (workspace) and `cargo clippy --all-targets` with no warnings.
+- Startup timing table with `--measure` (first run, median of 5) for `samples/h264-1080p.mp4` and `samples/hevc10-hdr10-2160p.mp4`, compared with the prototype.
+- Real-input checks with `SendInput`-based scripts (reuse `prototypes/win32-rs/tools/Input.ps1` and `verify.ps1` ideas) and DPI-aware window captures opened as images: controls visible over video, auto-hide and reappear, seek click and drag, volume, keyboard table, fullscreen in/out, empty state, drag-and-drop (simulate by launching with a file and by `WM_DROPFILES` if needed), error file, resize. Keep these scripts in `windows/tools/`.
