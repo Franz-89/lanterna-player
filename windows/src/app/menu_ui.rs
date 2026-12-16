@@ -67,19 +67,11 @@ impl App {
     }
 
     pub(super) fn menu_state(&self) -> MenuState {
-        let mut subtitles = self.track_items(TrackKind::Subtitle);
-        // A subtitle file loaded from disk is selected but missing from the file's own track list.
-        if let Some(id) = self.st.subtitle_track
-            && !subtitles.iter().any(|t| t.id == id)
-        {
-            let label = self.external_subtitles.clone().unwrap_or_else(|| strings::EXTERNAL_SUBTITLES.to_string());
-            subtitles.push(TrackItem { id, label });
-        }
         MenuState {
             has_media: self.has_media,
             audio: self.track_items(TrackKind::Audio),
             audio_current: self.st.audio_track,
-            subtitles,
+            subtitles: self.track_items(TrackKind::Subtitle),
             subtitle_current: self.st.subtitle_track,
             speed: self.st.speed,
             aspect: self.aspect,

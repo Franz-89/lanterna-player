@@ -41,6 +41,7 @@ const EV_COMMAND_REPLY: c_int = 5;
 const EV_START_FILE: c_int = 6;
 const EV_END_FILE: c_int = 7;
 const EV_FILE_LOADED: c_int = 8;
+const EV_HOOK: c_int = 25;
 const EV_SEEK: c_int = 20;
 const EV_PLAYBACK_RESTART: c_int = 21;
 const EV_PROPERTY_CHANGE: c_int = 22;
@@ -107,6 +108,12 @@ struct RawEventEndFile {
     playlist_insert_num_entries: c_int,
 }
 
+#[repr(C)]
+struct RawEventHook {
+    name: *const c_char,
+    id: u64,
+}
+
 type WakeupFn = unsafe extern "C" fn(*mut c_void);
 
 struct Fns {
@@ -128,6 +135,8 @@ struct Fns {
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut RawEvent,
     set_wakeup_callback: unsafe extern "C" fn(Handle, Option<WakeupFn>, *mut c_void),
     free_node_contents: unsafe extern "C" fn(*mut RawNode),
+    hook_add: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
+    hook_continue: unsafe extern "C" fn(Handle, u64) -> c_int,
 }
 
 /// A loaded libmpv DLL.
@@ -175,6 +184,8 @@ impl MpvLib {
             wait_event: sym!("mpv_wait_event"),
             set_wakeup_callback: sym!("mpv_set_wakeup_callback"),
             free_node_contents: sym!("mpv_free_node_contents"),
+            hook_add: sym!("mpv_hook_add"),
+            hook_continue: sym!("mpv_hook_continue"),
         };
         Ok(Arc::new(MpvLib { f, _lib: lib }))
     }
@@ -324,6 +335,8 @@ pub enum MpvEvent {
     PropertyChange { name: String, value: MpvNode, reply_id: u64 },
     LogMessage { prefix: String, level: String, text: String },
     CommandReply { reply_id: u64, error: Option<String> },
+    /// A registered hook fired; the player is blocked until [`Mpv::hook_continue`] is called with `id`.
+    Hook { name: String, id: u64 },
     Other(i32),
 }
 
@@ -513,6 +526,22 @@ impl Mpv {
         self.lib.check(code)
     }
 
+    /// Registers a hook (`on_preloaded`, ...). Its invocations arrive as `MpvEvent::Hook` and
+    /// each one must be answered with [`Mpv::hook_continue`].
+    pub fn hook_add(&self, name: &str, reply_id: u64) -> Result<()> {
+        let n = cstring(name)?;
+        // SAFETY: valid handle and C string.
+        let code = unsafe { (self.lib.f.hook_add)(self.handle, reply_id, n.as_ptr(), 0) };
+        self.lib.check(code)
+    }
+
+    /// Lets mpv continue after a `MpvEvent::Hook`.
+    pub fn hook_continue(&self, id: u64) -> Result<()> {
+        // SAFETY: valid handle; `id` comes from a hook event of this handle.
+        let code = unsafe { (self.lib.f.hook_continue)(self.handle, id) };
+        self.lib.check(code)
+    }
+
     /// Enables log message events at `min_level` (`"warn"`, `"error"`, ...).
     pub fn request_log_messages(&self, min_level: &str) -> Result<()> {
         let l = cstring(min_level)?;
@@ -552,6 +581,14 @@ impl Mpv {
             EV_FILE_LOADED => MpvEvent::FileLoaded,
             EV_PLAYBACK_RESTART => MpvEvent::PlaybackRestart,
             EV_SEEK => MpvEvent::Seek,
+            EV_HOOK => {
+                if ev.data.is_null() {
+                    return MpvEvent::Other(ev.event_id);
+                }
+                // SAFETY: HOOK events carry an mpv_event_hook.
+                let d = unsafe { &*(ev.data as *const RawEventHook) };
+                MpvEvent::Hook { name: cstr_to_string(d.name), id: d.id }
+            }
             EV_COMMAND_REPLY => MpvEvent::CommandReply { reply_id: ev.reply_userdata, error: err(ev.error) },
             EV_END_FILE => {
                 if ev.data.is_null() {

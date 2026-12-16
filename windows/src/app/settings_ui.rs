@@ -59,11 +59,15 @@ impl App {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) => {
-                if settings_panel::apply_change(&mut self.settings, change)
-                    && !self.opts.measure
-                    && let Err(e) = self.settings.save(&self.config_dir)
-                {
-                    log::warn!("cannot save settings: {e}");
+                if settings_panel::apply_change(&mut self.settings, change) {
+                    // Live: the core re-applies what it can to the current file and the next ones.
+                    let new = self.settings.clone();
+                    self.engine.run("update settings", move |p| p.update_settings(new));
+                    if !self.opts.measure
+                        && let Err(e) = self.settings.save(&self.config_dir)
+                    {
+                        log::warn!("cannot save settings: {e}");
+                    }
                 }
             }
         }
