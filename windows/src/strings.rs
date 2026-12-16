@@ -45,6 +45,7 @@ pub const ALWAYS_ON_TOP: &str = "Sempre in primo piano";
 pub const PICTURE_IN_PICTURE: &str = "Picture-in-Picture";
 pub const MENU_OPEN_FILE: &str = "Apri file\u{2026}";
 pub const MENU_SETTINGS: &str = "Impostazioni\u{2026}";
+pub const MENU_ABOUT: &str = "Informazioni su Lanterna";
 pub const SUBTITLE_FILES: &str = "File di sottotitoli";
 pub const LOAD_SUBTITLES_TITLE: &str = "Carica sottotitoli";
 pub const SUBTITLES_LOADED: &str = "Sottotitoli caricati";
@@ -67,6 +68,15 @@ pub const NO_LANGUAGE: &str = "Nessuna";
 pub const MODE_AUTO: &str = "Automatico";
 pub const MODE_ALWAYS: &str = "Sempre";
 pub const MODE_NEVER: &str = "Mai";
+
+// About panel
+pub const ABOUT_CLOSE: &str = "Chiudi informazioni";
+pub const ABOUT_VERSION: &str = "Versione";
+pub const ABOUT_TAGLINE: &str = "Lettore video basato su mpv e FFmpeg.";
+pub const ABOUT_COMPONENTS: &str = "Componenti di terze parti";
+pub const ABOUT_NO_LICENSES: &str = "Licenze non disponibili";
+pub const ABOUT_OPEN_LICENSES: &str = "Apri le licenze";
+pub const ABOUT_OPEN_NOTICES: &str = "Note sulle terze parti";
 
 // Picture-in-Picture and accessibility names
 pub const PIP_RESTORE: &str = "Torna alla finestra";

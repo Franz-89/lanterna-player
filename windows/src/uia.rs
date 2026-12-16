@@ -46,6 +46,13 @@ pub enum ElemId {
     Row(usize),
     /// Choice `.1` of the segmented row `.0`.
     Segment(usize, usize),
+    AboutPane,
+    AboutClose,
+    AboutVersion,
+    AboutLicences,
+    AboutNotices,
+    /// Line `.0` of the About panel's list of components.
+    AboutItem(usize),
 }
 
 impl ElemId {
@@ -59,6 +66,12 @@ impl ElemId {
             ElemId::SettingsClose => 201,
             ElemId::Row(i) => 300 + i as i32,
             ElemId::Segment(i, j) => 1000 + i as i32 * 100 + j as i32,
+            ElemId::AboutPane => 210,
+            ElemId::AboutClose => 211,
+            ElemId::AboutVersion => 212,
+            ElemId::AboutLicences => 213,
+            ElemId::AboutNotices => 214,
+            ElemId::AboutItem(i) => 5000 + i as i32,
         }
     }
 }
@@ -556,6 +569,13 @@ mod tests {
             ElemId::Row(6),
             ElemId::Segment(2, 1),
             ElemId::Segment(6, 2),
+            ElemId::AboutPane,
+            ElemId::AboutClose,
+            ElemId::AboutVersion,
+            ElemId::AboutLicences,
+            ElemId::AboutNotices,
+            ElemId::AboutItem(0),
+            ElemId::AboutItem(40),
         ];
         let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
         codes.sort_unstable();

@@ -74,6 +74,7 @@ pub enum Action {
     TogglePip,
     OpenFile,
     OpenSettings,
+    OpenAbout,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +172,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         Entry::Separator,
         plain(Action::OpenFile, format!("{}\tCtrl+O", strings::MENU_OPEN_FILE), false, true),
         plain(Action::OpenSettings, format!("{}\tCtrl+,", strings::MENU_SETTINGS), false, true),
+        plain(Action::OpenAbout, strings::MENU_ABOUT, false, true),
     ]
 }
 
@@ -386,6 +388,7 @@ mod tests {
         }
         assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
         assert!(matches!(&entries[10], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
+        assert!(matches!(entries.last(), Some(Entry::Item { action: Action::OpenAbout, enabled: true, .. })), "About is the last entry");
     }
 
     #[test]

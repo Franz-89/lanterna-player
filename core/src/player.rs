@@ -514,6 +514,16 @@ impl Player {
         }
     }
 
+    /// Keeps subtitles clear of an overlay (the control bar): `inset_px` is the height, in window
+    /// pixels, of the strip at the bottom of the window that subtitles must stay above; `None`
+    /// (or an inset within mpv's own bottom margin) restores the default placement. Uses `sub-pos`,
+    /// the one option that moves text subtitles and ASS lines placed by their style alike (ASS
+    /// ignores `sub-margin-y`); ASS lines with an explicit `\pos` stay where the author put them.
+    pub fn set_subtitle_bottom_inset(&self, inset_px: Option<u32>, window_height_px: u32) -> Result<()> {
+        let pos = subtitle_pos_for_inset(inset_px, window_height_px);
+        self.alive()?.mpv.set_property_i64("sub-pos", pos)
+    }
+
     /// Loads an external subtitle file and selects it.
     pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
@@ -1528,6 +1538,21 @@ pub(crate) fn parse_chapters(list: &MpvNode) -> Vec<Chapter> {
         .collect()
 }
 
+/// mpv's default bottom subtitle margin (`sub-margin-y`), in pixels of a 720-pixel-high window.
+const DEFAULT_SUB_MARGIN_720: f64 = 22.0;
+
+/// The `sub-pos` value (percent of the window height from the top, 100 = default) that lifts
+/// subtitles so they clear an `inset_px` strip at the bottom of a window `window_height_px` high.
+fn subtitle_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
+    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else { return 100 };
+    let h = f64::from(window_height_px);
+    let raise = f64::from(inset) - DEFAULT_SUB_MARGIN_720 * h / 720.0;
+    if raise <= 0.0 {
+        return 100;
+    }
+    (100.0 - (raise * 100.0 / h).ceil()).clamp(0.0, 100.0) as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1564,6 +1589,17 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].title, "Intro");
         assert_eq!(c[1].start, 60.0);
+    }
+
+    #[test]
+    fn subtitle_pos_lifts_by_the_inset() {
+        assert_eq!(subtitle_pos_for_inset(None, 1080), 100);
+        assert_eq!(subtitle_pos_for_inset(Some(0), 1080), 100);
+        assert_eq!(subtitle_pos_for_inset(Some(30), 1080), 100);
+        // 150 px - 33 px default margin = 117 px of 1080 = 10.8 % -> 11 %
+        assert_eq!(subtitle_pos_for_inset(Some(150), 1080), 89);
+        assert_eq!(subtitle_pos_for_inset(Some(100), 0), 100);
+        assert_eq!(subtitle_pos_for_inset(Some(5000), 720), 0);
     }
 
     #[test]

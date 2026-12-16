@@ -139,6 +139,7 @@ impl App {
             Action::TogglePip => self.execute(Command::TogglePip),
             Action::OpenFile => self.execute(Command::OpenFile),
             Action::OpenSettings => self.execute(Command::OpenSettings),
+            Action::OpenAbout => self.open_about(),
         }
     }
 }

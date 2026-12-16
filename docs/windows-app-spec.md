@@ -35,6 +35,7 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Seek slider**: 4 dip track, grows to 6 dip on hover; played part white, buffered part white 35 %, rest white 18 %; chapter ticks; hover shows a time tooltip above the cursor and a thumbnail from `ThumbnailGenerator` (request debounced ~80 ms, show the previous thumbnail until the new one arrives, cancel on leave); click seeks, drag scrubs (seek on drag with `seek_absolute`, keyframe-only while dragging and exact on release if supported by the core; add a core method if needed).
 - **Top bar**: gradient from black 60 % to transparent, file title (media title or file name) on the left. Shown and hidden together with the bottom bar.
 - **Auto-hide**: show on mouse move, key press or pause; hide after 2 s of no activity while playing, never while paused, while the pointer is over a control, or while dragging. Cursor hides with the controls (only over the client area).
+- **Subtitles clear of the bar**: while the control bar is shown (fade-out included, and in Picture-in-Picture), subtitles are lifted so their bottom sits 8 dip above the bar's top edge (mpv `sub-pos`, computed from the bar's real pixel rectangle and the window height, so it follows DPI, resizes, fullscreen and PiP; the settings panel changes only the bar's width, not its height). They return to mpv's normal position once the bar has fully hidden. It applies to text subtitles and to ASS lines placed by their style; ASS lines with an explicit `\pos` are not moved. Nothing is sent to mpv unless the wanted value changes.
 - **OSD feedback** (center top, pill): volume level, seek offset ("+5 s"), speed, subtitle/audio track change, "Ripresa da 12:34" (resume) — fades out after 1 s. Large center play/pause glyph that scales and fades on toggle (200 ms).
 - **Empty state** (no file): centered lantern-like glyph or the app name in light weight, "Trascina qui un video o premi Ctrl+O", and an "Apri file" button. Open via `IFileOpenDialog` with a video filter. Drag and drop of files onto the window works in all states (`IDropTarget` or `DragAcceptFiles`; first file opens, the rest are ignored for now).
 - **Errors**: unplayable file → OSD message "Impossibile aprire il file" plus the empty state; no modal dialogs.
@@ -87,6 +88,15 @@ Active when the core reports `projection().is_360()` (metadata, or a manual choi
 ## Phase B (later, separate brief)
 
 Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail buttons and progress (green while playing, yellow when paused, none when idle, ended, failed or of unknown duration; per-mille value, updated at most every 500 ms), Picture-in-Picture, context menu (tracks, subtitles, speed, aspect ratio, always on top), settings panel, file associations, UI Automation, installer.
+
+## About panel
+
+- **Entry**: last item of the context menu, "Informazioni su Lanterna" (after "Impostazioni..."; no shortcut).
+- **Panel**: the settings panel's glass overlay on the right edge (same width, corners, shadow, fade/slide, close button, Esc closes, click outside closes). It shares the overlay slot: opening it closes the settings and vice versa (also Ctrl+, while it is open), and the control bar shrinks the same way (`content_width_px`). Not available in Picture-in-Picture.
+- **Content**: the lantern of the empty state (scaled), "Lanterna", "Versione <CARGO_PKG_VERSION>", "Lettore video basato su mpv e FFmpeg.", then two buttons, "Apri le licenze" (opens `licenses\` next to the exe in Explorer through `ShellExecuteW` "open") and "Note sulle terze parti" (opens `THIRD-PARTY-NOTICES.txt` next to the exe; hidden when the file is missing; "Apri le licenze" is hidden when the folder is missing), and the list "Componenti di terze parti": one entry per component line of `licenses\README.txt` (`name version (licence) url`; name, version and the first licence of the parenthesis). Without the file the list shows "Licenze non disponibili". Everything below the header scrolls (wheel, Up/Down, PgUp/PgDn, Home/End).
+- **Layout of files**: the installer puts `licenses\` and `THIRD-PARTY-NOTICES.txt` in `{app}`; `windows\build.rs` copies the same two next to the exe in `target\<profile>\` so development builds match.
+- **Keyboard**: Tab / Shift+Tab / Left / Right move the focus among close and the buttons, Enter / Space activate, arrows scroll the list.
+- **UI Automation**: pane "Informazioni su Lanterna" with the close button, the version text, the invokable buttons and one text item per component.
 
 ## Verification required
 

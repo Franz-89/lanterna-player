@@ -11,6 +11,7 @@ pub mod empty;
 pub mod gfx;
 mod scene;
 pub mod settings_panel;
+pub mod about_panel;
 pub mod thumb;
 pub mod widgets;
 
@@ -23,6 +24,7 @@ use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
 use self::compass::CompassView;
 use self::gfx::Result;
 use self::scene::Scene;
+use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
 use self::widgets::{Widget, WidgetId};
 use crate::theme;
@@ -47,6 +49,8 @@ struct ThumbBitmap {
 /// The settings overlay while it is open or fading out.
 pub struct SettingsUi {
     pub model: SettingsPanel,
+    /// The About panel takes the place of the settings in the same overlay while it is shown.
+    pub about: Option<AboutPanel>,
     /// 0 hidden, 1 fully shown.
     t: f32,
 }
@@ -169,6 +173,18 @@ impl Ui {
             (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s).round(),
             w, self.bar.mode.height() * s,
         )
+    }
+
+    pub fn client_px(&self) -> (i32, i32) {
+        self.client_px
+    }
+
+    /// Distance in pixels from the bottom of the window to a little above the bar's top edge: the
+    /// strip subtitles must stay out of while the bar is shown.
+    pub fn bar_top_inset_px(&self) -> u32 {
+        let top = self.bar_rect_px().y;
+        let gap = theme::SUBTITLE_BAR_GAP * self.scale;
+        (self.client_px.1 as f32 - top + gap).round().max(0.0) as u32
     }
 
     pub fn set_pip(&mut self, on: bool) -> Result<()> {
@@ -318,7 +334,7 @@ impl Ui {
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         let t = self.settings_t();
-        self.settings = Some(SettingsUi { model: SettingsPanel::new(rows, height), t });
+        self.settings = Some(SettingsUi { model: SettingsPanel::new(rows, height), about: None, t });
         self.draw_settings()
     }
 
@@ -355,7 +371,43 @@ impl Ui {
         let h = self.settings_rect_px().h / self.scale;
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
+            if let Some(a) = s.about.as_mut() {
+                a.set_height(h);
+            }
         }
+    }
+
+    /// Shows the About panel in the overlay (replacing the settings if they are shown).
+    pub fn open_about(&mut self, components: Vec<about_panel::Component>, has_licences: bool, has_notices: bool) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        let panel = AboutPanel::new(components, has_licences, has_notices, height);
+        let t = self.settings_t();
+        match self.settings.as_mut() {
+            Some(s) => s.about = Some(panel),
+            None => self.settings = Some(SettingsUi { model: SettingsPanel::new(Vec::new(), height), about: Some(panel), t }),
+        }
+        self.draw_settings()
+    }
+
+    pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
+        self.settings.as_mut().and_then(|s| s.about.as_mut())
+    }
+
+    /// What lies under a client-pixel point while the About panel is shown: `None` outside the panel.
+    pub fn about_hit(&self, x_px: i32, y_px: i32) -> Option<Option<about_panel::Part>> {
+        let a = self.settings.as_ref()?.about.as_ref()?;
+        let r = self.settings_rect_px();
+        if !r.contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        Some(a.hit((x_px as f32 - r.x) / self.scale, (y_px as f32 - r.y) / self.scale))
+    }
+
+    /// Panel-local rectangle (dip) converted to client pixels.
+    pub fn about_local_to_px(&self, r: Rect) -> Rect {
+        let origin = self.settings_rect_px();
+        let k = self.scale;
+        Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k)
     }
 
     /// Where the overlay sits when fully shown, in client pixels.

@@ -1,4 +1,4 @@
-//! Embeds the application manifest and icon, and copies libmpv next to the built executable.
+//! Embeds the application manifest and icon, and copies libmpv and its licences next to the built executable.
 
 use std::path::PathBuf;
 use std::{env, fs};
@@ -11,6 +11,7 @@ fn main() {
     let rc = write_version_rc();
     embed_resource::compile(rc, embed_resource::NONE).manifest_required().unwrap();
     copy_libmpv();
+    copy_licences();
 }
 
 /// Copies `vendor/libmpv/libmpv-2.dll` into `target/<profile>/` (and `deps/` so `cargo test` finds it too).
@@ -36,6 +37,40 @@ fn copy_libmpv() {
     if !up_to_date && let Err(e) = fs::copy(&src, &dst) {
         println!("cargo:warning=cannot copy libmpv-2.dll to {}: {e}", dst.display());
     }
+}
+
+/// Copies `vendor/libmpv/licenses/` and `installer/THIRD-PARTY-NOTICES.txt` next to the executable, the
+/// layout the installer produces, so the About panel finds them in development builds too.
+fn copy_licences() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let licences = manifest.join("../vendor/libmpv/licenses");
+    let notices = manifest.join("../installer/THIRD-PARTY-NOTICES.txt");
+    println!("cargo:rerun-if-changed={}", licences.display());
+    println!("cargo:rerun-if-changed={}", notices.display());
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let Some(profile_dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else {
+        return;
+    };
+    if licences.is_dir() && let Err(e) = copy_dir(&licences, &profile_dir.join("licenses")) {
+        println!("cargo:warning=cannot copy the licences to {}: {e}", profile_dir.display());
+    }
+    if notices.is_file() && let Err(e) = fs::copy(&notices, profile_dir.join("THIRD-PARTY-NOTICES.txt")) {
+        println!("cargo:warning=cannot copy THIRD-PARTY-NOTICES.txt to {}: {e}", profile_dir.display());
+    }
+}
+
+fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes the resource script compiled into the exe: the static `lanterna.rc` (manifest, icon) plus a

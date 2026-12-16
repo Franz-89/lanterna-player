@@ -281,6 +281,17 @@ fn track_choice_is_applied_on_file_loaded() {
 }
 
 #[test]
+fn subtitle_bottom_inset_sets_and_restores_the_position() {
+    run(30, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.set_subtitle_bottom_inset(Some(150), 1080).unwrap();
+        assert_eq!(f.player.mpv_property("sub-pos").unwrap().parse::<f64>().unwrap(), 89.0);
+        f.player.set_subtitle_bottom_inset(None, 1080).unwrap();
+        assert_eq!(f.player.mpv_property("sub-pos").unwrap().parse::<f64>().unwrap(), 100.0);
+    });
+}
+
+#[test]
 fn external_subtitle_can_be_added() {
     run(60, |dll| {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);

@@ -10,6 +10,7 @@ use super::App;
 use crate::strings;
 use crate::theme;
 use crate::uia::{self, ElemId, Info, Range, Role};
+use crate::ui::about_panel;
 use crate::ui::settings_panel::{Control, Part, Stop};
 use crate::ui::widgets::{Kind, Widget, WidgetId};
 use crate::util::Rect;
@@ -41,8 +42,16 @@ impl App {
                     out.push(ElemId::Bar(WidgetId::OpenFile));
                 }
                 if self.settings_open {
-                    out.push(ElemId::SettingsPane);
+                    out.push(if self.about_open { ElemId::AboutPane } else { ElemId::SettingsPane });
                 }
+                out
+            }
+            ElemId::AboutPane => {
+                let Some(a) = self.about_ref() else { return Vec::new() };
+                let mut out = vec![ElemId::AboutClose, ElemId::AboutVersion];
+                out.extend(a.has_licences.then_some(ElemId::AboutLicences));
+                out.extend(a.has_notices.then_some(ElemId::AboutNotices));
+                out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
                 out
             }
             ElemId::SettingsPane => {
@@ -62,7 +71,10 @@ impl App {
             ElemId::Root => None,
             ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
             ElemId::Segment(i, _) => Some(ElemId::Row(i)),
-            ElemId::Bar(_) | ElemId::Compass | ElemId::SettingsPane => Some(ElemId::Root),
+            ElemId::AboutClose | ElemId::AboutVersion | ElemId::AboutLicences | ElemId::AboutNotices | ElemId::AboutItem(_) => {
+                Some(ElemId::AboutPane)
+            }
+            ElemId::Bar(_) | ElemId::Compass | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
         }
     }
 
@@ -227,11 +239,60 @@ impl App {
         Some(info)
     }
 
+    /// The list entry under a client-pixel point of the About panel.
+    fn about_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
+        let a = self.about_ref()?;
+        let r = self.ui.as_ref()?.settings_rect_px();
+        let (lx, ly) = ((x as f32 - r.x) / self.scale, (y as f32 - r.y) / self.scale);
+        (0..a.item_texts().len()).find(|i| a.item_rect(*i).contains(lx, ly) && a.is_visible(a.item_rect(*i))).map(ElemId::AboutItem)
+    }
+
+    fn about_info(&mut self, id: ElemId) -> Option<Info> {
+        let ui = self.ui.as_ref()?;
+        let a = ui.settings.as_ref()?.about.as_ref()?;
+        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let spec = match id {
+            ElemId::AboutPane => {
+                let mut i = Info::new(strings::MENU_ABOUT, Role::Pane, "AboutPanel");
+                i.rect = self.screen_rect(ui.settings_rect_px());
+                return Some(i);
+            }
+            ElemId::AboutVersion => {
+                let r = a.version_rect();
+                let mut i = Info::new(format!("{} {}", strings::ABOUT_VERSION, a.version), Role::Text, "AboutVersion");
+                i.rect = to_screen(r);
+                i.offscreen = !a.is_visible(r);
+                return Some(i);
+            }
+            ElemId::AboutItem(n) => {
+                let r = a.item_rect(n);
+                let mut i = Info::new(a.item_texts().get(n)?.clone(), Role::Text, format!("AboutItem{n}"));
+                i.rect = to_screen(r);
+                i.offscreen = !a.is_visible(r);
+                return Some(i);
+            }
+            ElemId::AboutClose => (about_panel::Part::Close, strings::ABOUT_CLOSE, "AboutClose"),
+            ElemId::AboutLicences => (about_panel::Part::Licences, strings::ABOUT_OPEN_LICENSES, "AboutLicences"),
+            ElemId::AboutNotices => (about_panel::Part::Notices, strings::ABOUT_OPEN_NOTICES, "AboutNotices"),
+            _ => return None,
+        };
+        let (part, name, auto) = spec;
+        let r = a.part_rect(part)?;
+        let mut i = Info::new(name, Role::Button, auto);
+        i.rect = to_screen(r);
+        i.offscreen = part != about_panel::Part::Close && !a.is_visible(r);
+        i.invoke = true;
+        i.focusable = true;
+        i.focused = a.focus == part;
+        Some(i)
+    }
+
     pub fn uia_info(&mut self, id: ElemId) -> Option<Info> {
         match id {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
             ElemId::Compass => self.compass_info(),
+            _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -245,6 +306,18 @@ impl App {
             let _ = ScreenToClient(self.hwnd, &mut p);
         }
         if self.settings_open
+            && self.about_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.about_hit(p.x, p.y))
+        {
+            return Some(match hit {
+                Some(about_panel::Part::Close) => ElemId::AboutClose,
+                Some(about_panel::Part::Licences) => ElemId::AboutLicences,
+                Some(about_panel::Part::Notices) => ElemId::AboutNotices,
+                None => self.about_item_at(p.x, p.y).unwrap_or(ElemId::AboutPane),
+            });
+        }
+        if self.settings_open
+            && !self.about_open
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -261,6 +334,13 @@ impl App {
     }
 
     pub fn uia_focus(&mut self) -> Option<ElemId> {
+        if self.settings_open && self.about_open {
+            return self.about_ref().map(|a| match a.focus {
+                about_panel::Part::Close => ElemId::AboutClose,
+                about_panel::Part::Licences => ElemId::AboutLicences,
+                about_panel::Part::Notices => ElemId::AboutNotices,
+            });
+        }
         if self.settings_open {
             return self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| match s.model.focus {
                 Stop::Close => ElemId::SettingsClose,
@@ -295,6 +375,9 @@ impl App {
             }
             ElemId::SettingsClose => self.settings_click(Part::Close),
             ElemId::Row(i) => self.settings_click(Part::Next(i)),
+            ElemId::AboutClose => self.about_click(about_panel::Part::Close),
+            ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
+            ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
             _ => false,
         };
         self.flush();
