@@ -8,7 +8,8 @@ fn main() {
     println!("cargo:rerun-if-changed=lanterna.rc");
     println!("cargo:rerun-if-changed=lanterna.manifest");
     println!("cargo:rerun-if-changed=assets/lanterna.ico");
-    embed_resource::compile("lanterna.rc", embed_resource::NONE).manifest_required().unwrap();
+    let rc = write_version_rc();
+    embed_resource::compile(rc, embed_resource::NONE).manifest_required().unwrap();
     copy_libmpv();
 }
 
@@ -35,4 +36,48 @@ fn copy_libmpv() {
     if !up_to_date && let Err(e) = fs::copy(&src, &dst) {
         println!("cargo:warning=cannot copy libmpv-2.dll to {}: {e}", dst.display());
     }
+}
+
+/// Writes the resource script compiled into the exe: the static `lanterna.rc` (manifest, icon) plus a
+/// VERSIONINFO built from the package version, so Explorer shows the same version the installer uses.
+fn write_version_rc() -> PathBuf {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    let mut nums = version.split(['.', '-', '+']).map(|p| p.parse::<u32>().unwrap_or(0));
+    let (a, b, c) = (nums.next().unwrap_or(0), nums.next().unwrap_or(0), nums.next().unwrap_or(0));
+    let base = fs::read_to_string(manifest.join("lanterna.rc")).expect("lanterna.rc");
+    let dir = manifest.to_string_lossy().replace('\\', "/");
+    let base = base.replace("\"lanterna.manifest\"", &format!("\"{dir}/lanterna.manifest\""));
+    let base = base.replace("\"assets/lanterna.ico\"", &format!("\"{dir}/assets/lanterna.ico\""));
+    let text = format!(
+        r#"{base}
+1 VERSIONINFO
+FILEVERSION {a},{b},{c},0
+PRODUCTVERSION {a},{b},{c},0
+FILEOS 0x4
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Lanterna"
+      VALUE "FileDescription", "Lanterna video player"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "lanterna"
+      VALUE "OriginalFilename", "lanterna.exe"
+      VALUE "ProductName", "Lanterna"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    );
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("lanterna_generated.rc");
+    fs::write(&out, text).expect("write generated rc");
+    out
 }

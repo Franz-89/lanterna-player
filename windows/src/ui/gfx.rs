@@ -1,16 +1,19 @@
 //! Graphics device objects shared by all panels (Direct3D, Direct2D, DirectComposition,
 //! DirectWrite), the [`Fonts`] set, the [`Canvas`] drawing helper and the [`Panel`] visual.
 
+use std::cell::RefCell;
+
 use windows::Win32::Foundation::{HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
     D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateDevice,
-    ID2D1Bitmap, ID2D1DeviceContext, ID2D1SolidColorBrush,
+    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
@@ -59,7 +62,6 @@ pub struct Fonts {
     pub dwrite: IDWriteFactory,
     pub body: IDWriteTextFormat,
     pub body_right: IDWriteTextFormat,
-    pub small_center: IDWriteTextFormat,
     /// Small left-aligned text, one line.
     pub note: IDWriteTextFormat,
     /// Small left-aligned text that wraps, anchored at the top.
@@ -67,8 +69,11 @@ pub struct Fonts {
     pub title: IDWriteTextFormat,
     pub osd: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
+    /// Cardinal letters of the 360 compass.
+    pub compass: IDWriteTextFormat,
     pub empty_name: IDWriteTextFormat,
     pub empty_hint: IDWriteTextFormat,
+    pub chevron: IDWriteTextFormat,
     pub icon_small: IDWriteTextFormat,
     pub icon_play: IDWriteTextFormat,
     pub icon_glyph: IDWriteTextFormat,
@@ -142,7 +147,6 @@ impl Fonts {
         Ok(Fonts {
             body: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Left, false)?,
             body_right: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Right, false)?,
-            small_center: make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Center, false)?,
             note: make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, true)?,
             note_wrap: {
                 let f = make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, false)?;
@@ -154,10 +158,12 @@ impl Fonts {
                 f
             },
             title: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
-            osd: make_format(&dwrite, &ui, n, theme::FONT_OSD, Align::Center, true)?,
-            button: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Center, false)?,
+            osd: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_OSD, Align::Center, true)?,
+            button: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_BODY, Align::Center, true)?,
+            compass: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_COMPASS, Align::Center, false)?,
             empty_name: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_LIGHT, theme::FONT_EMPTY_NAME, Align::Center, false)?,
             empty_hint: make_format(&dwrite, &ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
+            chevron: make_format(&dwrite, &icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
             icon_small: make_format(&dwrite, &icons, n, theme::ICON_SIZE, Align::Center, false)?,
             icon_play: make_format(&dwrite, &icons, n, theme::PLAY_ICON_SIZE, Align::Center, false)?,
             icon_glyph: make_format(&dwrite, &icons, n, theme::GLYPH_ICON_SIZE, Align::Center, false)?,
@@ -165,9 +171,11 @@ impl Fonts {
         })
     }
 
-    /// Icon format for a size in dip (the three sizes used by the UI are cached).
+    /// Cached icon formats in dip.
     pub fn icon(&self, size: f32) -> &IDWriteTextFormat {
-        if (size - theme::GLYPH_ICON_SIZE).abs() < 0.5 {
+        if (size - theme::CHEVRON_SIZE).abs() < 0.5 {
+            &self.chevron
+        } else if (size - theme::GLYPH_ICON_SIZE).abs() < 0.5 {
             &self.icon_glyph
         } else if (size - theme::PLAY_ICON_SIZE).abs() < 0.5 {
             &self.icon_play
@@ -188,6 +196,10 @@ impl Fonts {
     }
 }
 
+// Only fixed theme palettes are cached. Moving the endpoints reuses a brush
+// across all control sizes and monitor scales, including during scrubbing.
+type Gradients = RefCell<Vec<([Color; 4], ID2D1LinearGradientBrush)>>;
+
 /// Device objects shared by every panel.
 pub struct Gfx {
     _d3d: ID3D11Device,
@@ -196,6 +208,7 @@ pub struct Gfx {
     pub root: IDCompositionVisual,
     _target: IDCompositionTarget,
     brush: ID2D1SolidColorBrush,
+    gradients: Gradients,
     pub fonts: Fonts,
 }
 
@@ -232,7 +245,7 @@ impl Gfx {
             target.SetRoot(&root)?;
             let brush = dc.CreateSolidColorBrush(&d2d_color(theme::TEXT), None)?;
             let fonts = Fonts::new()?;
-            Ok(Gfx { _d3d: d3d, dc, dcomp, root, _target: target, brush, fonts })
+            Ok(Gfx { _d3d: d3d, dc, dcomp, root, _target: target, brush, gradients: Gradients::default(), fonts })
         }
     }
 
@@ -260,6 +273,7 @@ impl Gfx {
 pub struct Canvas<'a> {
     pub dc: &'a ID2D1DeviceContext,
     brush: &'a ID2D1SolidColorBrush,
+    gradients: &'a Gradients,
     pub fonts: &'a Fonts,
     pub scale: f32,
 }
@@ -300,6 +314,31 @@ impl Canvas<'_> {
         unsafe { self.dc.FillEllipse(&e, self.solid(c)) };
     }
 
+    /// Straight line from `a` to `b`.
+    pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
+        // SAFETY: as above.
+        unsafe { self.dc.DrawLine(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, self.solid(c), width, None) };
+    }
+
+    /// Filled polygon through `points` (at least three).
+    pub fn fill_polygon(&self, points: &[(f32, f32)], c: Color) -> Result<()> {
+        let Some((first, rest)) = points.split_first().filter(|(_, rest)| rest.len() >= 2) else { return Ok(()) };
+        // SAFETY: the geometry and its sink are used and closed within this call.
+        unsafe {
+            let factory = self.dc.GetFactory()?;
+            let geometry = factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(Vector2 { x: first.0, y: first.1 }, D2D1_FIGURE_BEGIN_FILLED);
+            for p in rest {
+                sink.AddLine(Vector2 { x: p.0, y: p.1 });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            self.dc.FillGeometry(&geometry, self.solid(c), None);
+        }
+        Ok(())
+    }
+
     pub fn push_clip(&self, r: Rect) {
         // SAFETY: balanced with `pop_clip` by the caller.
         unsafe { self.dc.PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
@@ -324,30 +363,75 @@ impl Canvas<'_> {
         self.text(glyph.encode_utf8(&mut buf), r, self.fonts.icon(size), c);
     }
 
-    /// Vertical linear gradient from `top` to `bottom` colour over `r`.
-    pub fn fill_vertical_gradient(&self, r: Rect, top: Color, bottom: Color) -> Result<()> {
-        // SAFETY: gradient objects are created and used within this call.
+    fn gradient(&self, r: Rect, colors: [Color; 4]) -> Result<ID2D1LinearGradientBrush> {
+        let start = Vector2 { x: r.x, y: r.y };
+        let end = Vector2 { x: r.x, y: r.bottom() };
+        let mut gradients = self.gradients.borrow_mut();
+        if let Some((_, brush)) = gradients.iter().find(|(palette, _)| *palette == colors) {
+            // SAFETY: this canvas is used serially on the UI thread.
+            unsafe {
+                brush.SetStartPoint(start);
+                brush.SetEndPoint(end);
+            }
+            return Ok(brush.clone());
+        }
+        let mut stops = [0.0, 0.24, 0.68, 1.0].map(|position| D2D1_GRADIENT_STOP { position, ..Default::default() });
+        for (stop, color) in stops.iter_mut().zip(colors) {
+            stop.color = d2d_color(color);
+        }
+        // SAFETY: Direct2D copies the stop data. Brushes belong to this device.
         unsafe {
-            let stops = [
-                D2D1_GRADIENT_STOP { position: 0.0, color: d2d_color(top) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: d2d_color(bottom) },
-            ];
             let coll = self.dc.CreateGradientStopCollection(
-                &stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
+                &stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB,
+                D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_EXTEND_MODE_CLAMP,
                 D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
             )?;
-            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: Vector2 { x: 0.0, y: r.y },
-                endPoint: Vector2 { x: 0.0, y: r.bottom() },
-            };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: start, endPoint: end };
             let brush = self.dc.CreateLinearGradientBrush(&props, None, &coll)?;
-            self.dc.FillRectangle(&d2d_rect(r), &brush);
-            Ok(())
+            gradients.push((colors, brush.clone()));
+            Ok(brush)
         }
+    }
+
+    pub fn wash(&self, r: Rect, radius: f32, colors: [Color; 4]) -> Result<()> {
+        let brush = self.gradient(r, colors)?;
+        let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(r), radiusX: radius, radiusY: radius };
+        // SAFETY: drawn within the panel's BeginDraw / EndDraw scope.
+        unsafe { self.dc.FillRoundedRectangle(&rr, &brush) };
+        Ok(())
+    }
+
+    pub fn rim(&self, r: Rect, radius: f32) -> Result<()> {
+        let w = self.hairline().max(0.75);
+        let brush = self.gradient(r, theme::RIM)?;
+        let inner = r.inflate(-w / 2.0, -w / 2.0);
+        let rad = (radius - w / 2.0).max(0.0);
+        let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(inner), radiusX: rad, radiusY: rad };
+        // SAFETY: as above.
+        unsafe { self.dc.DrawRoundedRectangle(&rr, &brush, w, None) };
+        Ok(())
+    }
+
+    /// Retained backing only. Nested, offset silhouettes approximate the falloff
+    /// of an ambient and a contact shadow without sampling the video or a blur pass.
+    pub fn glass(&self, r: Rect, radius: f32, tint: Color) -> Result<()> {
+        let spread = theme::SHADOW_PAD - theme::SHADOW_DROP;
+        for i in (0..12).rev() {
+            let t = (i as f32 + 0.5) / 12.0;
+            let d = t * spread;
+            let mut shadow = r.inflate(d, d);
+            shadow.y += theme::SHADOW_DROP;
+            self.fill_rrect(shadow, radius + d, Color::black(0.058 * (1.0 - t).powi(2)));
+        }
+        self.fill_rrect(r, radius, tint);
+        self.wash(r, radius, theme::GLASS_LIGHT)?;
+        self.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
+        self.rim(r, radius)
+    }
+
+    pub fn focus(&self, r: Rect, radius: f32) {
+        self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 3.0, Color::black(0.65));
+        self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 2.0, theme::FOCUS_RING);
     }
 
     /// Radial glow centred at `(cx, cy)` fading from `inner` to transparent at `radius`.
@@ -414,61 +498,78 @@ impl Canvas<'_> {
     }
 }
 
-/// One DirectComposition visual with its own surface. Redrawing a panel never touches the others.
+/// A stable visual with a lazily allocated, content-sized surface. A parent
+/// carries its children through a fade, translation or scale as one unit.
 pub struct Panel {
     pub visual: IDCompositionVisual,
     effect: IDCompositionEffectGroup,
-    surface: IDCompositionSurface,
-    /// Allocated surface size in physical pixels.
-    pub size_px: (i32, i32),
+    surface: Option<IDCompositionSurface>,
+    size: (f32, f32),
     scale: f32,
+    opacity: f32,
+    offset: (f32, f32),
 }
 
 impl Panel {
-    /// Creates a panel whose surface holds `w_dip` x `h_dip` at `scale`, above the existing panels.
-    pub fn new(gfx: &Gfx, w_dip: f32, h_dip: f32, scale: f32) -> Result<Panel> {
-        let (w, h) = ((w_dip * scale).ceil() as i32, (h_dip * scale).ceil() as i32);
-        // SAFETY: standard DirectComposition object creation.
+    pub fn new(gfx: &Gfx, parent: &IDCompositionVisual) -> Result<Panel> {
+        // SAFETY: visual and parent share the same composition device.
         unsafe {
-            let surface = gfx.dcomp.CreateSurface(w as u32, h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
             let visual = gfx.dcomp.CreateVisual()?;
-            visual.SetContent(&surface)?;
             let effect = gfx.dcomp.CreateEffectGroup()?;
-            effect.SetOpacity2(0.0)?;
             visual.SetEffect(&effect)?;
-            gfx.root.AddVisual(&visual, true, None::<&IDCompositionVisual>)?;
-            Ok(Panel { visual, effect, surface, size_px: (w, h), scale })
+            // With a null reference, FALSE puts the new visual on top.
+            parent.AddVisual(&visual, false, None::<&IDCompositionVisual>)?;
+            Ok(Panel {
+                visual, effect, surface: None, size: (0.0, 0.0), scale: 0.0,
+                opacity: 1.0, offset: (0.0, 0.0),
+            })
         }
     }
 
-    /// Removes the panel from the visual tree (the surface is released when the panel is dropped).
-    pub fn detach(&self, gfx: &Gfx) -> Result<()> {
-        // SAFETY: plain COM call on a visual that was added by `new`.
-        unsafe { gfx.root.RemoveVisual(&self.visual) }
-    }
-
-    /// Opacity 0..1 (takes effect on the next commit).
-    pub fn set_opacity(&self, v: f32) -> Result<()> {
-        // SAFETY: plain COM calls.
-        unsafe {
-            self.effect.SetOpacity2(v.clamp(0.0, 1.0))?;
-            self.visual.SetEffect(&self.effect)
+    pub fn set_opacity(&mut self, v: f32) -> Result<()> {
+        let v = v.clamp(0.0, 1.0);
+        if v != self.opacity {
+            // SAFETY: plain property update on this visual's effect.
+            unsafe { self.effect.SetOpacity2(v)? };
+            self.opacity = v;
         }
+        Ok(())
     }
 
-    /// Position of the panel in client pixels.
-    pub fn set_offset(&self, x: f32, y: f32) -> Result<()> {
-        // SAFETY: plain COM calls.
-        unsafe {
-            self.visual.SetOffsetX2(x.round())?;
-            self.visual.SetOffsetY2(y.round())
+    pub fn set_offset(&mut self, x: f32, y: f32) -> Result<()> {
+        let offset = (x.round(), y.round());
+        if self.offset != offset {
+            // SAFETY: plain property updates in client pixels.
+            unsafe {
+                self.visual.SetOffsetX2(offset.0)?;
+                self.visual.SetOffsetY2(offset.1)?;
+            }
+            self.offset = offset;
         }
+        Ok(())
     }
 
-    /// Visible part of the surface in pixels (the surface is allocated for the largest case).
-    pub fn set_clip(&self, w_px: f32, h_px: f32) -> Result<()> {
-        // SAFETY: plain COM call.
-        unsafe { self.visual.SetClip2(&D2D_RECT_F { left: 0.0, top: 0.0, right: w_px, bottom: h_px }) }
+    /// The caller tracks content changes. Size and density always invalidate pixels.
+    pub fn paint(&mut self, gfx: &Gfx, size: (f32, f32), scale: f32, changed: bool,
+                 draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<()> {
+        if self.size != size || self.scale != scale || self.surface.is_none() {
+            let px = |dip: f32| (dip * scale).ceil().max(1.0) as u32;
+            // SAFETY: nonzero dimensions, premultiplied BGRA as required by DComp.
+            unsafe {
+                let surface = gfx.dcomp.CreateSurface(px(size.0), px(size.1), DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+                self.visual.SetContent(&surface)?;
+                self.surface = Some(surface);
+            }
+            self.size = size;
+            self.scale = scale;
+        } else if !changed {
+            return Ok(());
+        }
+        let result = self.draw(gfx, draw);
+        if result.is_err() {
+            self.surface = None;
+        }
+        result
     }
 
     /// Scale and offset around the centre of a `w` x `h` pixel region (used by the glyph pop).
@@ -479,12 +580,13 @@ impl Panel {
     }
 
     /// Redraws the whole surface with `f`; the caller commits the composition afterwards.
-    pub fn draw<F: FnOnce(&Canvas) -> Result<()>>(&self, gfx: &Gfx, f: F) -> Result<()> {
+    fn draw<F: FnOnce(&Canvas) -> Result<()>>(&self, gfx: &Gfx, f: F) -> Result<()> {
         // SAFETY: BeginDraw/EndDraw pairs are balanced even when `f` fails; the DXGI surface and the
         // bitmap wrapping it live until the target is reset.
         unsafe {
+            let surface = self.surface.as_ref().expect("paint allocated a surface");
             let mut off = POINT::default();
-            let dxs: IDXGISurface = self.surface.BeginDraw(None, &mut off)?;
+            let dxs: IDXGISurface = surface.BeginDraw(None, &mut off)?;
             let dpi = 96.0 * self.scale;
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -500,13 +602,13 @@ impl Panel {
                 gfx.dc.BeginDraw();
                 gfx.dc.SetTransform(&Matrix3x2::translation(off.x as f32 / self.scale, off.y as f32 / self.scale));
                 gfx.dc.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-                let canvas = Canvas { dc: &gfx.dc, brush: &gfx.brush, fonts: &gfx.fonts, scale: self.scale };
+                let canvas = Canvas { dc: &gfx.dc, brush: &gfx.brush, gradients: &gfx.gradients, fonts: &gfx.fonts, scale: self.scale };
                 let drawn = f(&canvas);
                 let ended = gfx.dc.EndDraw(None, None);
                 gfx.dc.SetTarget(None);
                 drawn.and(ended)
             })();
-            let finished = self.surface.EndDraw();
+            let finished = surface.EndDraw();
             result.and(finished)
         }
     }

@@ -50,6 +50,7 @@ impl App {
     fn pip_changed(&mut self, on: bool) {
         self.with_ui(|ui| ui.set_pip(on));
         self.set_hover(None);
+        self.sync_compass();
         self.after_geometry_change();
         self.sync_bar();
         self.update_tooltip();

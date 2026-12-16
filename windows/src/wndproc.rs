@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUS
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW, LoadCursorW, MINMAXINFO,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW, IDC_SIZEALL, LoadCursorW, MINMAXINFO,
     PostMessageW, PostQuitMessage, SIZE_MINIMIZED, SendMessageW, SetCursor, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
     WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -38,6 +38,18 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// True while the pointer is hidden after idling; `WM_SETCURSOR` consults it without touching `App`.
 static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// True while a drag turns a 360 video: the pointer shows the "move" cursor.
+static LOOK_CURSOR: AtomicBool = AtomicBool::new(false);
+
+/// Switches the four-arrow cursor of the 360 drag on or off (takes effect at once).
+pub fn set_look_cursor(on: bool) {
+    LOOK_CURSOR.store(on, Ordering::Relaxed);
+    // SAFETY: plain cursor calls.
+    unsafe {
+        SetCursor(LoadCursorW(None, if on { IDC_SIZEALL } else { IDC_ARROW }).ok());
+    }
+}
 
 pub fn cursor_hidden() -> bool {
     CURSOR_HIDDEN.load(Ordering::Relaxed)
@@ -222,6 +234,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_SETCURSOR => {
                 if cursor_hidden() && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     SetCursor(None);
+                    return LRESULT(1);
+                }
+                if LOOK_CURSOR.load(Ordering::Relaxed) && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+                    SetCursor(LoadCursorW(None, IDC_SIZEALL).ok());
                     return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)

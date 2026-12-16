@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, SeekPrecision, Settings, TrackKind};
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, ProjectionOverride, SeekPrecision, Settings, TrackKind, ViewState};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -24,6 +24,7 @@ use windows::core::PCWSTR;
 use crate::dialogs::{self, PickKind};
 use crate::engine::{CoreEvent, Engine, Events};
 use crate::input::{self, Command, Mods};
+use crate::look360::{Inertia, Sample};
 use crate::menu::{self, Aspect};
 use crate::strings;
 use crate::theme;
@@ -37,6 +38,7 @@ use crate::util::{fmt_time, wide};
 use crate::window::{self, WindowState};
 
 mod integrations;
+mod look_ui;
 mod menu_ui;
 mod pip;
 mod settings_ui;
@@ -81,6 +83,15 @@ enum Drag {
 struct VideoPress {
     x: i32,
     y: i32,
+}
+
+/// A drag that looks around a 360 video.
+#[derive(Debug)]
+struct LookDrag {
+    /// Last pointer position handled.
+    last: (i32, i32),
+    /// Recent movements, for the release speed.
+    samples: Vec<Sample>,
 }
 
 /// Everything `App::new` needs from `main`.
@@ -159,6 +170,20 @@ pub struct App {
     thumb_wanted: Option<f64>,
     thumb_shown_for: Option<f64>,
     last_tooltip: Option<TooltipView>,
+
+    // 360 video
+    projection: Projection,
+    /// The manual 360 choice of the menu for the current file.
+    proj_choice: Option<ProjectionOverride>,
+    look: Option<LookDrag>,
+    inertia: Option<Inertia>,
+    inertia_t: Instant,
+    /// Start and end of the running animated reset of the view.
+    view_reset: Option<(ViewState, ViewState)>,
+    /// The left button went down on the compass.
+    compass_pressed: bool,
+    /// Origin of the seconds in drag samples.
+    epoch: Instant,
 
     shutting_down: bool,
     /// Set by input handling; the window procedure starts the (modal) window drag after the handler returns.
@@ -287,6 +312,14 @@ impl App {
             thumb_wanted: None,
             thumb_shown_for: None,
             last_tooltip: None,
+            projection: Projection::flat(),
+            proj_choice: None,
+            look: None,
+            inertia: None,
+            inertia_t: Instant::now(),
+            view_reset: None,
+            compass_pressed: false,
+            epoch: Instant::now(),
             shutting_down: false,
             pending_window_drag: None,
         }
@@ -494,6 +527,7 @@ impl App {
 
     fn redraw_all(&mut self) {
         self.sync_bar();
+        self.sync_compass();
         let (title, empty) = (self.title.clone(), self.empty_visible());
         let t = if self.controls_visible { 1.0 } else { self.ui.as_ref().map_or(0.0, Ui::controls_t) };
         self.with_ui(|ui| {
@@ -549,6 +583,7 @@ impl App {
             Target::Osd => self.osd_alpha,
             Target::Glyph => self.glyph_progress,
             Target::Settings => self.ui.as_ref().map_or(0.0, Ui::settings_t),
+            Target::ViewReset => 0.0,
             Target::Hover(id) => self
                 .ui
                 .as_ref()
@@ -564,7 +599,7 @@ impl App {
     }
 
     fn arm_anim_timer(&mut self) {
-        if self.anim.is_active() && !self.anim_timer {
+        if (self.anim.is_active() || self.inertia.is_some()) && !self.anim_timer {
             self.anim_timer = true;
             // SAFETY: plain timer call on our own window.
             unsafe {
@@ -592,6 +627,7 @@ impl App {
                         self.with_ui(Ui::close_settings);
                     }
                 }
+                Target::ViewReset => self.apply_view_reset(v),
                 Target::Hover(id) => {
                     if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
                         w.hover_t = v;
@@ -604,7 +640,8 @@ impl App {
                 }
             }
         }
-        if !self.anim.is_active() {
+        self.tick_inertia();
+        if !self.anim.is_active() && self.inertia.is_none() {
             self.anim_timer = false;
             // SAFETY: plain timer call.
             unsafe {
@@ -720,7 +757,12 @@ impl App {
             self.schedule_idle();
             return;
         }
-        let busy = self.pointer_on_controls() || self.drag != Drag::None || self.pressed.is_some() || self.focus.is_some();
+        let busy = self.pointer_on_controls()
+            || self.drag != Drag::None
+            || self.pressed.is_some()
+            || self.focus.is_some()
+            || self.look.is_some()
+            || self.compass_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.
             let wait = if busy { 500 } else { theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).as_millis().max(30) as u32 };
@@ -748,6 +790,7 @@ impl App {
                         info.tracks = tracks;
                     }
                 }
+                CoreEvent::Projection(p) => self.on_projection(p),
                 CoreEvent::Ended(reason) => self.on_ended(reason),
                 CoreEvent::Error(msg) => self.on_error(&msg),
                 CoreEvent::FirstFrame => {
@@ -828,6 +871,12 @@ impl App {
         }
         let (vw, vh) = (info.video_width, info.video_height);
         let resumed = info.resume_position;
+        let projection = info.projection;
+        self.projection = projection;
+        self.proj_choice = None;
+        self.end_look(false);
+        self.cancel_view_motion();
+        self.sync_compass();
         self.info = Some(info);
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -851,6 +900,9 @@ impl App {
         if let Some(pos) = resumed {
             self.osd(&strings::resume(pos));
         }
+        if projection.is_unsupported() {
+            self.osd(strings::OSD_360_UNSUPPORTED);
+        }
         self.after_media_change();
         self.activity();
     }
@@ -867,6 +919,10 @@ impl App {
         self.has_media = false;
         self.loading = false;
         self.info = None;
+        self.projection = Projection::flat();
+        self.end_look(false);
+        self.cancel_view_motion();
+        self.sync_compass();
         self.folder = self.engine.folder_position();
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
@@ -1018,12 +1074,17 @@ impl App {
         match self.drag {
             Drag::Seek => self.scrub_to(x, false),
             Drag::Volume => self.volume_to(x),
+            Drag::None if self.look.is_some() => self.look_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {
                     let (tx, ty) = (window::metric(self.hwnd, SM_CXDRAG).max(4), window::metric(self.hwnd, SM_CYDRAG).max(4));
                     if (x - p.x).abs() > tx || (y - p.y).abs() > ty {
                         self.press = None;
-                        if !self.win.fullscreen {
+                        if self.drag_looks_around() {
+                            // 360 video: the drag turns the view, starting from the point of the press.
+                            self.begin_look((p.x, p.y));
+                            self.look_move(x, y);
+                        } else if !self.win.fullscreen {
                             let mut pt = POINT { x, y };
                             // SAFETY: valid point for the conversion; releasing our own capture.
                             unsafe {
@@ -1037,6 +1098,8 @@ impl App {
                 if self.pressed.is_none() {
                     let hit = self.hit(x, y);
                     self.set_hover(hit);
+                    let on_compass = self.compass_hit(x, y);
+                    self.set_compass_hot(on_compass);
                 }
             }
         }
@@ -1077,6 +1140,12 @@ impl App {
             }
         } else if self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
             // Padding of the bar: swallow the click.
+        } else if self.compass_hit(x, y) {
+            // SAFETY: capturing the mouse for our own window.
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.compass_pressed = true;
         } else if double_click {
             // SAFETY: plain timer call.
             unsafe {
@@ -1108,6 +1177,14 @@ impl App {
             self.flush();
             return;
         }
+        if std::mem::take(&mut self.compass_pressed) {
+            if self.compass_hit(x, y) {
+                self.reset_view();
+            }
+            self.flush();
+            return;
+        }
+        self.end_look(true);
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let pressed = self.pressed.take();
         if let Some(id) = pressed {
@@ -1148,6 +1225,8 @@ impl App {
         self.settings_capture_lost();
         self.drag = Drag::None;
         self.press = None;
+        self.compass_pressed = false;
+        self.end_look(false);
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -1163,6 +1242,12 @@ impl App {
     pub fn on_wheel(&mut self, delta: i32) {
         self.activity();
         if self.settings_open && self.settings_wheel(delta) {
+            self.flush();
+            return;
+        }
+        if Self::mods().ctrl && self.is_360() {
+            // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
+            self.zoom_view(f64::from(delta) / 120.0);
             self.flush();
             return;
         }
@@ -1326,11 +1411,23 @@ impl App {
             self.flush();
             return;
         }
+        // Any key stops a coasting or returning 360 view.
+        self.cancel_view_motion();
         let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), Self::mods(), self.focus.is_some()) else {
             return;
         };
         self.activity();
-        if repeat && !matches!(cmd, Command::SeekStep(_) | Command::SeekSecs(_) | Command::VolumeStep(_) | Command::FrameOrMinute(_)) {
+        if repeat
+            && !matches!(
+                cmd,
+                Command::SeekStep(_)
+                    | Command::SeekSecs(_)
+                    | Command::VolumeStep(_)
+                    | Command::FrameOrMinute(_)
+                    | Command::LookStep { .. }
+                    | Command::ZoomView(_)
+            )
+        {
             return;
         }
         self.execute(cmd);
@@ -1455,6 +1552,17 @@ impl App {
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Video),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
+            Command::LookStep { yaw, pitch } => {
+                if self.is_360() {
+                    self.look_step(yaw, pitch);
+                }
+            }
+            Command::ZoomView(d) => {
+                if self.is_360() {
+                    self.zoom_view(f64::from(d));
+                }
+            }
+            Command::ResetView => self.reset_view(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 if let Some(id) = self.focus {

@@ -4,6 +4,7 @@
 
 use std::sync::Once;
 
+use lanterna_core::{ProjectionOverride, StereoLayout};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
@@ -66,6 +67,9 @@ pub enum Action {
     LoadSubtitles,
     Speed(f64),
     Aspect(Aspect),
+    /// The 360 mode of the current file: `None` follows the file's metadata.
+    Projection(Option<ProjectionOverride>),
+    ResetView,
     ToggleTopmost,
     TogglePip,
     OpenFile,
@@ -88,8 +92,23 @@ pub struct MenuState {
     pub subtitle_current: Option<i64>,
     pub speed: f64,
     pub aspect: Aspect,
+    /// The manual 360 choice for the current file (`None`: automatic).
+    pub projection: Option<ProjectionOverride>,
+    /// The video is being shown as a sphere.
+    pub is_360: bool,
     pub topmost: bool,
     pub pip: bool,
+}
+
+/// The choices of the 360 submenu, in display order.
+fn projection_choices() -> [(Option<ProjectionOverride>, &'static str); 4] {
+    let mono = StereoLayout::Mono;
+    [
+        (None, strings::PROJECTION_AUTO),
+        (Some(ProjectionOverride::Equirectangular { stereo: mono }), strings::PROJECTION_ON),
+        (Some(ProjectionOverride::Equirectangular180 { stereo: mono }), strings::PROJECTION_ON_180),
+        (Some(ProjectionOverride::Flat), strings::PROJECTION_OFF),
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,11 +153,18 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     subtitles.push(plain(Action::LoadSubtitles, strings::LOAD_SUBTITLES, false, s.has_media));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
+    let mut spherical: Vec<Entry> = projection_choices()
+        .into_iter()
+        .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
+        .collect();
+    spherical.push(Entry::Separator);
+    spherical.push(plain(Action::ResetView, format!("{}\tR", strings::RESET_VIEW), false, s.is_360));
     vec![
         Entry::Submenu { label: strings::MENU_AUDIO.into(), enabled: !s.audio.is_empty(), items: audio },
         Entry::Submenu { label: strings::MENU_SUBTITLES.into(), enabled: s.has_media, items: subtitles },
         Entry::Submenu { label: strings::MENU_SPEED.into(), enabled: s.has_media, items: speeds },
         Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: s.has_media, items: aspects },
+        Entry::Submenu { label: strings::MENU_360.into(), enabled: s.has_media, items: spherical },
         Entry::Separator,
         plain(Action::ToggleTopmost, strings::ALWAYS_ON_TOP, s.topmost || s.pip, !s.pip),
         plain(Action::TogglePip, format!("{}\tI", strings::PICTURE_IN_PICTURE), s.pip, s.has_media),
@@ -329,6 +355,23 @@ mod tests {
     }
 
     #[test]
+    fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
+        let mut s = state();
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_AUTO]);
+        s.projection = Some(ProjectionOverride::Flat);
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_OFF]);
+        s.projection = Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::Mono });
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_ON_180]);
+        let reset_enabled = |s: &MenuState| match &build(s)[4] {
+            Entry::Submenu { items, .. } => items.iter().any(|i| matches!(i, Entry::Item { action: Action::ResetView, enabled: true, .. })),
+            _ => false,
+        };
+        assert!(!reset_enabled(&s));
+        s.is_360 = true;
+        assert!(reset_enabled(&s));
+    }
+
+    #[test]
     fn subtitle_track_replaces_the_off_choice() {
         let mut s = state();
         s.subtitle_current = Some(1);
@@ -338,11 +381,11 @@ mod tests {
     #[test]
     fn menu_without_media_disables_what_needs_a_file() {
         let entries = build(&MenuState { speed: 1.0, ..MenuState::default() });
-        for e in &entries[..4] {
+        for e in &entries[..5] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
-        assert!(matches!(&entries[6], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
-        assert!(matches!(&entries[9], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
+        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
+        assert!(matches!(&entries[10], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
     }
 
     #[test]
@@ -350,8 +393,8 @@ mod tests {
         let mut s = state();
         s.pip = true;
         let entries = build(&s);
-        assert!(matches!(&entries[5], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
-        assert!(matches!(&entries[6], Entry::Item { action: Action::TogglePip, checked: true, .. }));
+        assert!(matches!(&entries[6], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
+        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, checked: true, .. }));
     }
 
     #[test]
