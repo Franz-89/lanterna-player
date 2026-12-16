@@ -34,6 +34,9 @@ impl App {
                 {
                     out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
+                if self.compass_state().is_some() {
+                    out.push(ElemId::Compass);
+                }
                 if self.empty_visible() {
                     out.push(ElemId::Bar(WidgetId::OpenFile));
                 }
@@ -59,7 +62,7 @@ impl App {
             ElemId::Root => None,
             ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
             ElemId::Segment(i, _) => Some(ElemId::Row(i)),
-            ElemId::Bar(_) | ElemId::SettingsPane => Some(ElemId::Root),
+            ElemId::Bar(_) | ElemId::Compass | ElemId::SettingsPane => Some(ElemId::Root),
         }
     }
 
@@ -133,6 +136,19 @@ impl App {
             }),
             _ => None,
         };
+        Some(info)
+    }
+
+    /// The compass: a button that resets the view, with the heading as its value.
+    fn compass_info(&self) -> Option<Info> {
+        let (heading, fov) = self.compass_state()?;
+        let r = self.compass_rect_px()?;
+        let mut info = Info::new(strings::RESET_VIEW, Role::Button, "Compass");
+        info.rect = self.screen_rect(r);
+        info.offscreen = !self.controls_visible;
+        info.invoke = true;
+        info.value = Some(strings::heading(heading));
+        info.help = Some(strings::compass_help(heading, fov));
         Some(info)
     }
 
@@ -215,6 +231,7 @@ impl App {
         match id {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
+            ElemId::Compass => self.compass_info(),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -236,6 +253,9 @@ impl App {
                 Some(Part::Previous(i) | Part::Next(i) | Part::Toggle(i)) => ElemId::Row(i),
                 None => ElemId::SettingsPane,
             });
+        }
+        if self.compass_hit(p.x, p.y) {
+            return Some(ElemId::Compass);
         }
         self.hit(p.x, p.y).map(ElemId::Bar)
     }
@@ -263,6 +283,13 @@ impl App {
                 let usable = self.bar_info(w).is_some_and(|i| i.invoke && i.enabled);
                 if usable {
                     self.activate(w);
+                }
+                usable
+            }
+            ElemId::Compass => {
+                let usable = self.compass_state().is_some();
+                if usable {
+                    self.reset_view();
                 }
                 usable
             }

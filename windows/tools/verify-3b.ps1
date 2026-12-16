@@ -38,12 +38,12 @@ try {
   Shot $h "$shots\13-menu-speed-checked.png"; Press $ESC; Press $ESC; Start-Sleep -Milliseconds 300
   Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $RIGHT, $DOWN, $DOWN, $ENTER)         # aspect 4:3
   Start-Sleep -Milliseconds 500; Shot $h "$shots\14-aspect-43.png"
-  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER)                         # always on top
+  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER)                         # always on top
   Start-Sleep -Milliseconds 400
   Check "always on top from the menu" (Topmost $h)
-  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 400
+  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 400
   Check "always on top toggled off" (-not (Topmost $h))
-  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER)                         # on again, to start PiP from a topmost window
+  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER)                         # on again, to start PiP from a topmost window
   Start-Sleep -Milliseconds 300
 
   "--- picture-in-picture"
@@ -85,7 +85,7 @@ try {
   Check "I enters pip again" (((Get-WinRect $h).R - (Get-WinRect $h).L) -lt 700)
   Letter 'I'; Start-Sleep -Milliseconds 700
   Check "I leaves pip" (((Get-WinRect $h).R - (Get-WinRect $h).L) -gt 1000)
-  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 300   # topmost off again
+  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 300   # topmost off again
 
   "--- settings panel"
   Press-With 0x11 0xBC; Start-Sleep -Milliseconds 800
@@ -100,7 +100,7 @@ try {
   $toml = Get-Content "$prof\settings.toml" -Raw -ErrorAction SilentlyContinue
   Check "keyboard change persisted (subtitle mode)" ($toml -match 'subtitle_mode = "always"')
   # mouse: reopen from the menu and click the "10 s" segment
-  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 700
+  Menu $h @($DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $DOWN, $ENTER); Start-Sleep -Milliseconds 700
   $cl = Get-Client $h
   Click-Client $h ($cl.W - [int](360 * $s) + [int](290 * $s)) ([int]($cl.H * 0.44)); Start-Sleep -Milliseconds 400
   Print-Window $h "$shots\34-settings-click.png"

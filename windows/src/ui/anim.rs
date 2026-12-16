@@ -18,12 +18,21 @@ pub enum Target {
     Settings,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
+    /// Progress 0..1 of the return of a 360 view to its initial direction.
+    ViewReset,
 }
 
 /// Cubic ease-out: fast start, gentle stop.
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+/// Ease-out with a short, damped return. Input is already cubic-out; keep
+/// opacity monotonic and apply this only to spatial properties.
+pub fn settle(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    p + 1.55 * p.powi(3) * (1.0 - p)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +64,18 @@ impl Animator {
     /// Starts (or retargets) the animation of `target`.
     pub fn start(&mut self, target: Target, from: f32, to: f32, dur: Duration, now: Instant) {
         self.items.retain(|i| i.target != target);
+        // Repeated OSD messages at full opacity only restart the hold in App.
+        // Settings still need their completion notification to detach the panel.
+        if from == to && target != Target::Settings {
+            return;
+        }
+        let dur = if from == to { Duration::ZERO } else { dur };
         self.items.push(Item { target, from, to, start: now, dur });
+    }
+
+    /// Stops the animation of `target` where it is, without reporting a final value.
+    pub fn cancel(&mut self, target: Target) {
+        self.items.retain(|i| i.target != target);
     }
 
     pub fn is_active(&self) -> bool {
@@ -94,6 +114,14 @@ mod tests {
     }
 
     #[test]
+    fn spatial_motion_settles_without_changing_opacity() {
+        assert_eq!(settle(0.0), 0.0);
+        assert_eq!(settle(1.0), 1.0);
+        assert!(settle(0.95) > 1.0);
+        assert!((0..=100).all(|i| settle(i as f32 / 100.0) <= 1.025));
+    }
+
+    #[test]
     fn animates_then_finishes_and_goes_idle() {
         let t0 = Instant::now();
         let mut a = Animator::default();
@@ -111,6 +139,13 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_opacity_needs_no_ticks() {
+        let mut a = Animator::default();
+        a.start(Target::Osd, 1.0, 1.0, Duration::from_millis(100), Instant::now());
+        assert!(!a.is_active());
+    }
+
+    #[test]
     fn restarting_replaces_and_cancel_removes() {
         let t0 = Instant::now();
         let mut a = Animator::default();
@@ -118,6 +153,8 @@ mod tests {
         a.start(Target::Osd, 0.4, 0.0, Duration::from_millis(100), t0);
         assert_eq!(a.tick(t0).len(), 1);
         a.start(Target::Glyph, 0.0, 1.0, Duration::ZERO, t0);
+        a.start(Target::ViewReset, 0.0, 1.0, Duration::from_millis(250), t0);
+        a.cancel(Target::ViewReset);
         let values = a.tick(t0);
         assert!(values.contains(&(Target::Glyph, 1.0)));
         assert!(values.iter().any(|(t, v)| *t == Target::Osd && (*v - 0.4).abs() < 1e-6));

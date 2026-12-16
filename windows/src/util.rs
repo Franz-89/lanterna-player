@@ -2,6 +2,10 @@
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 
+/// AppUserModelID shared by the process (taskbar grouping, "now playing" name) and the installer's
+/// Start menu shortcut (`installer/lanterna.iss`).
+pub const APP_USER_MODEL_ID: &str = "Lanterna.Player";
+
 /// UTF-16 copy of `s` without a terminating NUL (for DirectWrite / Direct2D text calls).
 pub fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()

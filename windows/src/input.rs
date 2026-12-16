@@ -1,8 +1,8 @@
 //! Keyboard mapping: virtual keys to application commands (the table of the specification).
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F10, VK_F11, VK_LEFT, VK_OEM_COMMA, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE,
-    VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F10, VK_F11, VK_LEFT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE,
+    VK_SUBTRACT, VK_TAB, VK_UP,
 };
 
 /// Everything the user can ask for with the keyboard (and, for some, the mouse).
@@ -42,6 +42,12 @@ pub enum Command {
     MoveFocus { backwards: bool },
     /// Space / Enter on a focused control.
     ActivateFocused,
+    /// Ctrl+arrows (360 video): turn the view by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
+    LookStep { yaw: i32, pitch: i32 },
+    /// Ctrl+Plus / Ctrl+Minus (360 video): narrower (+1) or wider (-1) field of view.
+    ZoomView(i32),
+    /// R (360 video): back to the initial view.
+    ResetView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,6 +73,12 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
             c if c == letter('S') => Some(Command::Screenshot),
             c if c == letter('W') => Some(Command::Quit),
             _ if vk == VK_OEM_COMMA => Some(Command::OpenSettings),
+            _ if vk == VK_LEFT => Some(Command::LookStep { yaw: -1, pitch: 0 }),
+            _ if vk == VK_RIGHT => Some(Command::LookStep { yaw: 1, pitch: 0 }),
+            _ if vk == VK_UP => Some(Command::LookStep { yaw: 0, pitch: 1 }),
+            _ if vk == VK_DOWN => Some(Command::LookStep { yaw: 0, pitch: -1 }),
+            _ if vk == VK_OEM_PLUS || vk == VK_ADD => Some(Command::ZoomView(1)),
+            _ if vk == VK_OEM_MINUS || vk == VK_SUBTRACT => Some(Command::ZoomView(-1)),
             _ => None,
         };
     }
@@ -99,6 +111,7 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
             c if c == letter('A') => Some(Command::CycleAudio),
             c if c == letter('I') => Some(Command::TogglePip),
             c if c == letter('Q') => Some(Command::Quit),
+            c if c == letter('R') => Some(Command::ResetView),
             _ => None,
         },
     }
@@ -174,9 +187,26 @@ mod tests {
         assert_eq!(map_key(key('Z'), NONE, false), None);
         assert_eq!(map_key(key('F'), CTRL, false), None);
         assert_eq!(map_key(key('K'), CTRL, false), None);
-        assert_eq!(map_key(VK_LEFT, CTRL, false), None);
+        assert_eq!(map_key(VK_PRIOR, CTRL, false), None);
+        assert_eq!(map_key(key('R'), CTRL, false), None);
         assert_eq!(map_key(VK_RETURN, Mods { alt: true, ..NONE }, false), Some(Command::ToggleFullscreen));
         assert_eq!(map_key(key('F'), Mods { alt: true, ..NONE }, false), None);
+    }
+
+    #[test]
+    fn view_keys_for_360_video() {
+        assert_eq!(map_key(VK_LEFT, CTRL, false), Some(Command::LookStep { yaw: -1, pitch: 0 }));
+        assert_eq!(map_key(VK_RIGHT, CTRL, false), Some(Command::LookStep { yaw: 1, pitch: 0 }));
+        assert_eq!(map_key(VK_UP, CTRL, false), Some(Command::LookStep { yaw: 0, pitch: 1 }));
+        assert_eq!(map_key(VK_DOWN, CTRL, false), Some(Command::LookStep { yaw: 0, pitch: -1 }));
+        assert_eq!(map_key(VK_OEM_PLUS, CTRL, false), Some(Command::ZoomView(1)));
+        assert_eq!(map_key(VK_OEM_MINUS, CTRL, false), Some(Command::ZoomView(-1)));
+        assert_eq!(map_key(VK_ADD, CTRL, false), Some(Command::ZoomView(1)));
+        assert_eq!(map_key(VK_SUBTRACT, CTRL, false), Some(Command::ZoomView(-1)));
+        assert_eq!(map_key(key('R'), NONE, false), Some(Command::ResetView));
+        // the plain arrows keep seeking and the volume
+        assert_eq!(map_key(VK_LEFT, NONE, false), Some(Command::SeekStep(-1)));
+        assert_eq!(map_key(VK_UP, NONE, false), Some(Command::VolumeStep(1)));
     }
 
     #[test]

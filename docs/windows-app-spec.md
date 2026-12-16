@@ -61,8 +61,23 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 | Ctrl+O | Open file |
 | Ctrl+S or PrtSc inside the window | Screenshot to `Pictures\Lanterna` (OSD confirms) |
 | Q, Ctrl+W | Quit |
+| Left-button drag on a 360 video | Look around (see "360 video" below) |
+| Ctrl + wheel, Ctrl + Plus / Minus (360 video) | Narrower / wider field of view (x1.1 per step, 30-120 degrees); OSD "Campo visivo N°". The plain wheel stays the volume |
+| Ctrl + arrows (360 video) | Turn the view 15 degrees (left/right = heading, up/down = pitch) |
+| R (360 video) | Reset the view (animated, 250 ms) |
 
 Window drag: dragging on the video area (not on controls) moves the window when not fullscreen (`WM_NCHITTEST` → `HTCAPTION` is not possible with the disabled child approach; use `SendMessage(WM_NCLBUTTONDOWN, HTCAPTION)` after a drag threshold).
+
+## 360 video
+
+Active when the core reports `projection().is_360()` (metadata, or a manual choice); flat video ignores all of the below. Unsupported projections (cube map, mesh) show the OSD "Proiezione a 360° non supportata" once at load.
+
+- **Drag**: left-button drag past `SM_CXDRAG` turns the view so the scene follows the cursor; degrees per pixel = horizontal field of view / client width (vertical: the implied vertical field of view / client height). The mouse is captured; the cursor is size-all. A click without movement still pauses, a double click is still fullscreen. In Picture-in-Picture the drag moves the window as usual.
+- **Inertia**: on release the view keeps turning at the release speed (measured over the last 100 ms; none if the pointer rested for 60 ms), speed decaying exponentially with a time constant of 0.35 s, stopping below 3 degrees per second. It runs on the animation timer, which stops when nothing moves. Any new drag, any key or a reset cancels it.
+- **Compass**: round glass widget at the top right (fades with the controls, hidden for flat video and in PiP): a dial that turns opposite to the heading (N = the file's initial direction, E, S, O) and a wedge for the field of view. Clicking it (or R, or the menu entry) animates the view back to the initial one. Redrawn only when the view changes while visible.
+- **Menu**: context menu "Video a 360°": Automatico / Attivo / Attivo (180°) / Disattivato (radio, the manual choice for the current file) and "Ripristina vista" (enabled while 360 is active). OSD "Video a 360°" / "Video normale" when the mode changes.
+- **Accessibility**: the compass is a UIA button "Ripristina vista" (automation id `Compass`) with value "Direzione N°" and help text "Direzione N°, campo visivo M°". Keyboard rotation, zoom and reset work without the mouse.
+- **Debug**: with `--verbose`, the log gets "frame counters" lines (mpv dropped and delayed frames) at drag start and end.
 
 ## Persistence
 
