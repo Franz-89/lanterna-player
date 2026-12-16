@@ -531,12 +531,13 @@ impl Player {
         Ok(())
     }
 
-    /// Draws the current video frame into framebuffer `fbo` (`width` x `height` pixels) when mpv
-    /// has a new one. Call it on the GL thread, with the GL context current, after
-    /// [`RenderHost::on_frame_ready`] (or whenever the surface needs repainting). Returns whether a
-    /// frame was drawn; swap buffers and call [`Player::report_swap`] only then. The image is
-    /// flipped vertically for the default framebuffer (`fbo == 0`).
-    pub fn render_frame(&self, fbo: i32, width: i32, height: i32) -> Result<bool> {
+    /// Draws the current video frame into framebuffer `fbo` (`width` x `height` pixels), flipped
+    /// vertically when `flip_y` is true. Call it on the GL thread, with the GL context current,
+    /// after [`RenderHost::on_frame_ready`] and whenever the surface needs repainting (resize, a
+    /// fresh buffer from the host). It always draws: with no new frame mpv redraws the last one
+    /// (black before any file is loaded). Returns whether mpv reported a new frame since the last
+    /// call; swap buffers and call [`Player::report_swap`] only then.
+    pub fn render_frame(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Result<bool> {
         let sh = self.alive()?;
         let slot = lock(&sh.render);
         let Some(ctx) = slot.as_ref() else {
@@ -545,11 +546,10 @@ impl Player {
         if width <= 0 || height <= 0 || fbo < 0 {
             return Err(CoreError::InvalidArgument(format!("bad render target {fbo} {width}x{height}")));
         }
-        if !ctx.update() {
-            return Ok(false);
-        }
-        ctx.render(fbo, width, height, fbo == 0)?;
-        Ok(true)
+        // libmpv requires update() before render(); its flags tell whether the frame is new.
+        let new_frame = ctx.update();
+        ctx.render(fbo, width, height, flip_y)?;
+        Ok(new_frame)
     }
 
     /// Tells mpv the frame drawn by [`Player::render_frame`] was presented. Does nothing without a
