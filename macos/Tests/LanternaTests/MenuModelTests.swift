@@ -1,0 +1,138 @@
+import Foundation
+import LanternaCore
+import Testing
+@testable import Lanterna
+
+@Suite struct MenuModelTests {
+    private func playing(_ edit: (inout MenuState) -> Void = { _ in }) -> MenuState {
+        var s = MenuState()
+        s.hasMedia = true
+        s.audio = [TrackItem(id: 1, label: "Italiano"), TrackItem(id: 2, label: "Inglese")]
+        s.audioCurrent = 2
+        s.subtitles = [TrackItem(id: 3, label: "Italiano")]
+        edit(&s)
+        return s
+    }
+
+    private func submenu(_ entries: [MenuEntry], _ title: String) -> (enabled: Bool, items: [MenuEntry])? {
+        for case .submenu(let t, let enabled, let items) in entries where t == title { return (enabled, items) }
+        return nil
+    }
+
+    private func checked(_ entries: [MenuEntry]) -> [String] {
+        entries.compactMap { if case .item(_, let title, true, _, _) = $0 { title } else { nil } }
+    }
+
+    @Test func contextMenuKeepsTheWindowsOrder() {
+        let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
+        #expect(titles == [
+            "Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
+            "Sempre in primo piano", "-", "Apri…", "Impostazioni…",
+        ])
+    }
+
+    @Test func withoutAFileTheTrackSubmenusAreOff() {
+        let menu = MenuModel.contextMenu(MenuState())
+        for title in ["Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°"] {
+            #expect(submenu(menu, title)?.enabled == false, "\(title)")
+        }
+        #expect(MenuModel.audio(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])
+        // Opening a file and floating the window need no file.
+        #expect(menu.contains { if case .item(.toggleTopmost, _, _, true, _) = $0 { true } else { false } })
+        #expect(menu.contains { if case .item(.openFile, _, _, true, _) = $0 { true } else { false } })
+    }
+
+    @Test func aFileWithoutAudioTracksDisablesJustTheAudioSubmenu() {
+        let menu = MenuModel.contextMenu(playing { $0.audio = [] })
+        #expect(submenu(menu, "Traccia audio")?.enabled == false)
+        #expect(submenu(menu, "Sottotitoli")?.enabled == true)
+    }
+
+    @Test func settingsFollowTheirFlag() {
+        func settings(_ on: Bool) -> Bool? {
+            var s = MenuState(); s.settingsEnabled = on
+            for case .item(.openSettings, _, _, let enabled, _) in MenuModel.contextMenu(s) { return enabled }
+            return nil
+        }
+        #expect(settings(false) == false && settings(true) == true)
+    }
+
+    @Test func audioAndSubtitleChecksTrackTheCurrentTrack() {
+        #expect(checked(MenuModel.audio(playing())) == ["Inglese"])
+        #expect(checked(MenuModel.subtitles(playing())) == ["Disattivati"])
+        #expect(checked(MenuModel.subtitles(playing { $0.subtitleCurrent = 3 })) == ["Italiano"])
+    }
+
+    @Test func subtitlesOffAndLoadNeedAFile() {
+        let entries = MenuModel.subtitles(MenuState())
+        #expect(entries.first == .item(action: .subtitle(nil), title: "Disattivati", checked: false, enabled: false, key: nil))
+        #expect(entries.last == .item(action: .loadSubtitles, title: "Carica sottotitoli…", checked: false, enabled: false, key: nil))
+        #expect(MenuModel.subtitles(playing()).last.map { if case .item(_, _, _, true, _) = $0 { true } else { false } } == true)
+    }
+
+    @Test func speedPresetsCheckTheCurrentSpeed() {
+        let entries = MenuModel.speed(playing { $0.speed = 1.5 })
+        #expect(entries.compactMap(\.title) == ["0,5×", "0,75×", "Normale", "1,25×", "1,5×", "2×"])
+        #expect(checked(entries) == ["1,5×"])
+        #expect(checked(MenuModel.speed(playing())) == ["Normale"])
+        // A speed between presets (set with the bracket keys) checks none.
+        #expect(checked(MenuModel.speed(playing { $0.speed = 1.75 })).isEmpty)
+    }
+
+    @Test func aspectChoicesMatchWindows() {
+        let entries = MenuModel.aspect(playing { $0.aspect = .cinema21x9 })
+        #expect(entries.compactMap(\.title) == ["Automatico", "16:9", "4:3", "21:9", "1:1"])
+        #expect(checked(entries) == ["21:9"])
+        #expect(AspectChoice.auto.ratio == nil && AspectChoice.square.ratio == 1)
+    }
+
+    @Test func projectionResetNeedsA360Video() {
+        func reset(_ s: MenuState) -> Bool? {
+            for case .item(.resetView, _, _, let enabled, _) in MenuModel.projection(s) { return enabled }
+            return nil
+        }
+        #expect(reset(playing()) == false)
+        #expect(reset(playing { $0.is360 = true }) == true)
+        #expect(reset(MenuState()) == false)
+        // The four modes need a file; the manual choice is the checked one.
+        #expect(checked(MenuModel.projection(playing { $0.projection = .flat })) == ["Disattivato"])
+        #expect(checked(MenuModel.projection(playing())) == ["Automatico"])
+    }
+
+    @Test func recentsMenuEndsWithClearAndDisablesItWhenEmpty() {
+        #expect(MenuModel.recents(MenuState()) == [.item(action: .clearRecents, title: "Cancella menu", checked: false, enabled: false, key: nil)])
+        var s = MenuState()
+        s.recents = [RecentFile(url: URL(fileURLWithPath: "/v/a.mp4"))]
+        let entries = MenuModel.recents(s)
+        #expect(entries.compactMap(\.title) == ["a.mp4", "Cancella menu"])
+        #expect(entries.contains(.item(action: .openRecent(URL(fileURLWithPath: "/v/a.mp4")), title: "a.mp4", checked: false, enabled: true, key: nil)))
+    }
+}
+
+@Suite struct RecentFilesTests {
+    private final class Store: RecentStore {
+        var urls: [URL]
+        init(_ paths: [String]) { urls = paths.map { URL(fileURLWithPath: $0) } }
+        func note(_ url: URL) { urls.removeAll { $0 == url }; urls.insert(url, at: 0) }
+        func clear() { urls = [] }
+    }
+
+    @Test func listSkipsMissingFilesAndRepeats() {
+        let store = Store(["/v/a.mp4", "/v/gone.mp4", "/v/b.mp4", "/v/a.mp4"])
+        let list = RecentFiles.list(store) { $0.lastPathComponent != "gone.mp4" }
+        #expect(list.map(\.title) == ["a.mp4", "b.mp4"])
+    }
+
+    @Test func listIsCappedAtTheLimit() {
+        let store = Store((0..<25).map { "/v/\($0).mp4" })
+        #expect(RecentFiles.list(store) { _ in true }.count == RecentFiles.limit)
+    }
+
+    @Test func newestComesFirstAndClearEmptiesTheList() {
+        let store = Store(["/v/a.mp4", "/v/b.mp4"])
+        store.note(URL(fileURLWithPath: "/v/b.mp4"))
+        #expect(RecentFiles.list(store) { _ in true }.map(\.title) == ["b.mp4", "a.mp4"])
+        store.clear()
+        #expect(RecentFiles.list(store) { _ in true }.isEmpty)
+    }
+}

@@ -222,10 +222,10 @@
 
 ### 4.B Integrazioni macOS e menu
 
-- [ ] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
+- [x] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
 - [x] Now Playing e tasti multimediali
 - [ ] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
-- [ ] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
+- [x] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
 - [ ] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
 - [x] Menu del Dock
 - [ ] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR

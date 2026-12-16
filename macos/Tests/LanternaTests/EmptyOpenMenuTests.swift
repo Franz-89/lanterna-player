@@ -43,10 +43,10 @@ import Testing
 @Suite struct MenuRulesTests {
     private func enabled(_ c: MenuCommand, _ ctx: MenuContext) -> Bool { MenuRules.isEnabled(c, ctx) }
 
-    @Test func withoutMediaOnlyOpenCloseAboutFullscreenWork() {
+    @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
         let ctx = MenuContext()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .close, .fullscreen, .settings])
+        #expect(Set(on) == [.about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings])
     }
 
     @Test func playbackItemsFollowTheMedia() {
