@@ -151,7 +151,10 @@ impl Player {
     pub fn new(config: PlayerConfig, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>> {
         let lib = MpvLib::load(&config.libmpv_path)?;
         std::fs::create_dir_all(&config.data_dir)?;
+        // mpv does not create the shader cache directory itself; without it
+        // nothing is cached and warm starts lose ~190 ms.
         let shader_cache = config.data_dir.join("shader-cache");
+        std::fs::create_dir_all(&shader_cache)?;
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
@@ -520,12 +523,19 @@ impl Shared {
             }
             MpvEvent::EndFile { reason, error } => self.on_end_file(reason, error, dirty),
             MpvEvent::PlaybackRestart => {
-                let seeked = std::mem::take(&mut lock(&self.file).seek_flag);
+                // Every restart is a completed seek (or the start of playback): refresh the position
+                // even when a seek flag was already consumed by an earlier restart, because mpv does
+                // not reliably emit a time-pos change after a seek while paused and back-to-back
+                // seeks can leave `seek_flag` set only once. A pending resume guard owns the position.
+                let (seeked, guarded) = {
+                    let mut f = lock(&self.file);
+                    (std::mem::take(&mut f.seek_flag), f.guard.is_some())
+                };
+                if !guarded && let Ok(pos) = self.mpv.get_property_f64("time-pos") {
+                    lock(&self.state).position = pos;
+                    *dirty = true;
+                }
                 if seeked {
-                    if let Ok(pos) = self.mpv.get_property_f64("time-pos") {
-                        lock(&self.state).position = pos;
-                        *dirty = true;
-                    }
                     self.save_resume();
                 }
             }
