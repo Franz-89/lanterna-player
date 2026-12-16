@@ -578,6 +578,13 @@ impl Player {
         self.alive()?.mpv.get_property_string(name)
     }
 
+    /// Sets an mpv property or option at runtime. For output options that depend on the platform
+    /// shell's display (the macOS shell switches the colour output for HDR video on an EDR screen);
+    /// player behaviour belongs in the typed methods above.
+    pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
+        self.alive()?.mpv.set_property_string(name, value)
+    }
+
     /// The projection in effect for the current file: the manual choice, else the file's spherical
     /// metadata, else flat. Also in [`MediaInfo::projection`] when a file loads.
     pub fn projection(&self) -> Projection {
