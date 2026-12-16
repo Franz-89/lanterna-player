@@ -203,14 +203,14 @@
 - Provato e scartato (nessun guadagno misurabile, ±10 ms di rumore): `hwdec=videotoolbox` o `videotoolbox-copy` al posto di `auto-safe`, `cache=no`, `vd-lavc-threads`, `initial-audio-sync=no`, `audio-buffer`, `audio-wait-open`, `video-sync`. `hwdec=no` guadagna ~35 ms sul 1080p ma costerebbe molto sul 4K HEVC. `ao=null` guadagna ~50 ms ma toglie l'audio: l'alternativa `ao` cambiata a caldo (funziona in mpv 0.42) richiederebbe una modifica del nucleo, non necessaria dopo il pre-riscaldamento di CoreAudio.
 - Resta: la finestra a ~150 ms (Windows ~50): il pavimento è `NSApplication.shared` (~65 ms da solo, ~90 con libmpv in parallelo); ritardare il thread del player la porterebbe a ~120 ms ma farebbe perdere ~60 ms al primo fotogramma. "Finestra" è misurata al ritorno di `makeKeyAndOrderFront`, prima dell'avvio del run loop.
 - Note per i passi seguenti: il nucleo capovolge l'immagine solo con `fbo == 0`, mentre il framebuffer del `CAOpenGLLayer` non lo è: `VideoView` mette il `GLVideoLayer` come sotto-livello con trasformazione di scala (1, -1). `render_frame` restituisce `false` senza nuovo fotogramma, quindi un ridisegno da ridimensionamento in pausa non ridisegna: il livello tiene l'ultima immagine (serve nel nucleo un modo per forzare il ridisegno, es. un parametro). `swift test` richiede `macos/ffi/generate-swift.sh --debug` (libreria debug). Il pacchetto usa la modalità linguaggio Swift 5 e `unsafeFlags` per collegare la libreria statica.
-- [ ] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
+- [x] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
 - [x] `Theme.swift` allineato a `windows/src/theme.rs` e controlli con la grafica di Windows: barra inferiore, titolo in alto accanto ai semafori, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
 - [x] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
 - [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
-- [ ] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
+- [x] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
 - [x] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
 - [x] Barra dei menu di base con le scorciatoie
-- [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
+- [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
 - [ ] Verifica con input reale, catture e misure di avvio
 
 - Binding Swift (4.A): UniFFI `=0.33.0`, tipi specchio con `From` nei due versi (non `uniffi::remote`), errore `LanternaError`. `macos/ffi/generate-swift.sh [--debug]` scrive in `macos/Generated/` (`lanterna_ffi.swift`, `lanterna_ffiFFI.h`, `module.modulemap`); il bindgen va con `--no-format` perché `swift-format` si blocca sul file generato. Si collega `liblanterna_ffi.a` con `-framework CoreFoundation -framework Security -framework SystemConfiguration`; `tools/swift-smoke.sh` ne è l'esempio funzionante (durata del campione 1080p letta da Swift). Il `RenderHost` e l'`fbo` di `render_frame` vanno chiamati sul thread del contesto GL; nelle app AppKit l'`fbo` del `CAOpenGLLayer` va letto dal framebuffer legato (non è 0).

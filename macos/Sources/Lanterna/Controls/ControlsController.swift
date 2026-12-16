@@ -205,7 +205,7 @@ final class ControlsController: NSObject {
         syncBar()
     }
 
-    private func stepFile(forward: Bool) {
+    func stepFile(forward: Bool) {
         let atEdge = folder.map { forward ? $0.index + 1 >= $0.count : $0.index == 0 } ?? true
         if atEdge {
             osd(forward ? Strings.lastFile : Strings.firstFile)

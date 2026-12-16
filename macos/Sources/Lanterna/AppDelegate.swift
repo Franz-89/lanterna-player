@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var controls: ControlsController!
     private var empty: EmptyStateView!
     private var menu: MainMenu!
+    private var input: InputController!
     private var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
     private let startup: Startup
@@ -30,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func prepare() {
         buildWindow()
         Timing.markWindow()
+        input = InputController(window: window, controls: controls, player: { [weak self] in self?.controller })
+        window.input = input
         menu = MainMenu(
             window: window, controls: controls, player: { [weak self] in self?.controller }, openFile: { [weak self] in self?.chooseFile() })
         menu.install()
@@ -162,11 +165,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func shutdownPlayer() {
         guard !shutDown else { return }
         shutDown = true
+        remember()
         renderer?.detach()
         controller?.shutdown()
     }
 
+    /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
+    private func remember() {
+        guard !measure, let settings = controller?.settings else { return }
+        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
+    }
+
     // MARK: NSWindowDelegate
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        window.noteWillEnterFullScreen()
+    }
 
     func windowWillStartLiveResize(_ notification: Notification) {
         window.noteUserResize()

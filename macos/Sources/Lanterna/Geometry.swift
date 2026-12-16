@@ -9,6 +9,14 @@ enum Geometry {
         return NSSize(width: (video.width * scale).rounded(), height: (video.height * scale).rounded())
     }
 
+    /// The window before any video is known: `size`, shrunk (never enlarged) to `fraction` of `area` when
+    /// the screen is small.
+    static func emptyContentSize(_ size: NSSize, in area: NSSize, fraction: CGFloat) -> NSSize {
+        guard size.width > 0, size.height > 0, area.width > 0, area.height > 0 else { return size }
+        let scale = min(1, area.width * fraction / size.width, area.height * fraction / size.height)
+        return NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
+
     /// Parses `Lanterna [file] [--measure]`: the first argument not starting with `-` is the file.
     static func parseArguments(_ args: [String]) -> (file: String?, measure: Bool) {
         let rest = args.dropFirst()

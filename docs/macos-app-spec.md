@@ -54,7 +54,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 - `PlayerWindow.swift`: `NSWindow` with `fullSizeContentView`, transparent title bar, hidden title, traffic lights that fade with the controls, `contentAspectRatio` set from the video size, minimum size, initial size fitting the video to ~70 % of the screen's visible frame (once known; no jump if the user already resized), native fullscreen (`toggleFullScreen`, its own Space).
 - `VideoView.swift`: a layer-backed `NSView` hosting a `CAOpenGLLayer` subclass that asks the core's render context to draw each frame (mpv's update callback marks the layer for display). It never draws controls and returns `nil` from `hitTest(_:)`.
 - `Controls/`: overlay views above the video view: bottom bar, top title area, OSD, center play/pause glyph, empty state, seek bar.
-- `Input.swift`: key, mouse, scroll and gesture mapping to commands (table below), activity tracking for auto-hide.
+- `InputMapping.swift` (pure key map, scroll and pinch trackers, track cycling), `InputController.swift` (keys, clicks, window drag, wheel, trackpad gestures to commands; activity for auto-hide stays in `Controls/`), `WindowMemory.swift` (saved frame and volume in the core settings).
 - `Theme.swift`: sizes, radii, durations, fonts, colours in one place. `Strings.swift`: all interface text (Italian for now, String Catalog later).
 
 ## Interface
