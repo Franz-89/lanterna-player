@@ -1134,6 +1134,24 @@ fn render_mode_loads_file_without_renderer() {
     });
 }
 
+/// The shell can switch output options at runtime (the macOS EDR path sets mpv's target colour space) and
+/// read them back; a bad value is an error, not a panic.
+#[test]
+fn mpv_property_can_be_set_at_runtime() {
+    run(30, |dll| {
+        let f = start(&dll, |c| c.render_api = true);
+        f.player.set_mpv_property("target-trc", "pq").unwrap();
+        f.player.set_mpv_property("target-peak", "1600").unwrap();
+        assert_eq!(f.player.mpv_property("target-trc").unwrap(), "pq");
+        assert_eq!(f.player.mpv_property("target-peak").unwrap(), "1600");
+        f.player.set_mpv_property("target-trc", "auto").unwrap();
+        assert_eq!(f.player.mpv_property("target-trc").unwrap(), "auto");
+        assert!(f.player.set_mpv_property("target-trc", "not-a-curve").is_err());
+        f.player.shutdown();
+        assert!(f.player.set_mpv_property("target-trc", "pq").is_err());
+    });
+}
+
 /// In render API mode the host projects 360 video: the core detects and reports the projection and keeps
 /// the view, but sets no shader and no output option in mpv. The sample has a (silent) audio track because
 /// without a renderer mpv only gets as far as loading when there is audio to play.

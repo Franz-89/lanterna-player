@@ -228,7 +228,8 @@
 - [x] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
 - [ ] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
 - [x] Menu del Dock
-- [ ] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR
+- [x] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR
+- HDR (passo 19): video HDR (PQ o HLG) su schermo EDR -> layer a 16 bit in virgola mobile, spazio colore Display P3 PQ, mpv con `target-trc=pq`, `target-prim=display-p3`, `target-peak` = margine x 100 nit; stesso contesto OpenGL. Decisione al primo fotogramma (mpv conosce i colori solo allora), senza lampo SDR. Primo fotogramma a cache calda: 4K HDR ~207 -> ~240 ms, 1080p SDR invariato (~217 ms). Aggiunto `Player::set_mpv_property` nel nucleo (le opzioni dipendono dallo schermo, note solo a runtime). Non verificato: spostamento tra due schermi (uno solo disponibile).
 
 ### 4.C Distribuzione
 
