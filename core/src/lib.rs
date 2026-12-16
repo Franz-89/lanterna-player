@@ -14,6 +14,7 @@ pub mod settings;
 pub mod thumbnails;
 pub mod tracks;
 pub mod view360;
+mod sub_reserve;
 mod util;
 
 pub use error::{CoreError, Result};
