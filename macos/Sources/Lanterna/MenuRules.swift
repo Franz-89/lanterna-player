@@ -8,13 +8,15 @@ enum MenuCommand: CaseIterable {
     case audioTracks, volumeUp, volumeDown, mute
     case loadSubtitles
     case fullscreen, screenshot
+    /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
+    case projectionMenu, projectionMode, resetView
 
     /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
     /// another window's field, so they only work while the player window is the key window.
     var usesBareKey: Bool {
         switch self {
         case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
-             .volumeUp, .volumeDown:
+             .volumeUp, .volumeDown, .resetView:
             true
         default:
             false
@@ -30,6 +32,8 @@ struct MenuContext: Equatable {
     var chapterCount = 0
     var audioTrackCount = 0
     var speed = 1.0
+    /// Whether the current video is shown as a sphere.
+    var is360 = false
     /// Whether the player window is the key window.
     var playerWindowIsKey = true
 }
@@ -41,8 +45,9 @@ enum MenuRules {
         case .about, .open, .close, .fullscreen: return true
         case .settings: return false  // until the settings panel exists
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .screenshot:
+             .screenshot, .projectionMenu, .projectionMode:
             return c.hasMedia
+        case .resetView: return c.hasMedia && c.is360
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0

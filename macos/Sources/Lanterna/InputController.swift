@@ -57,6 +57,15 @@ final class InputController {
         default: break
         }
         guard controls.hasMedia, let player = player() else { return false }
+        if action.needs360 {
+            guard controls.look.is360 else { return false }
+            switch action {
+            case .look(let yaw, let pitch): controls.look.lookStep(yaw: yaw, pitch: pitch)
+            case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
+            default: controls.look.resetView()
+            }
+            return true
+        }
         switch action {
         case .togglePause: player.togglePause()
         case .seekStep(let direction): seek(Double(direction) * seekStep)
@@ -77,7 +86,7 @@ final class InputController {
         case .cycleAudio: cycleAudio(player)
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen: break
+        case .toggleFullscreen, .leaveFullscreen, .look, .zoomView, .resetView: break
         }
         return true
     }
@@ -126,6 +135,7 @@ final class InputController {
     func mouseDown(_ event: NSEvent) {
         pressEvent = event
         dragged = false
+        controls.look.cancelMotion()
         if event.clickCount == 2 {
             cancelPendingPause()
             window.toggleFullScreen(nil)
@@ -133,9 +143,22 @@ final class InputController {
     }
 
     func mouseDragged(_ event: NSEvent) {
-        guard let press = pressEvent, !dragged, press.clickCount == 1, !isFullScreen,
+        // On 360 video the drag looks around (also in fullscreen) instead of moving the window.
+        if controls.look.isDragging {
+            controls.look.dragMoved(to: event.locationInWindow)
+            return
+        }
+        guard let press = pressEvent, !dragged, press.clickCount == 1,
             DragRule.isDrag(from: press.locationInWindow, to: event.locationInWindow)
         else { return }
+        if controls.hasMedia, controls.look.is360 {
+            dragged = true
+            cancelPendingPause()
+            controls.look.beginDrag(from: press.locationInWindow)
+            controls.look.dragMoved(to: event.locationInWindow)
+            return
+        }
+        guard !isFullScreen else { return }
         dragged = true
         cancelPendingPause()
         window.performDrag(with: press)
@@ -143,6 +166,7 @@ final class InputController {
 
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
+        if controls.look.endDrag(coast: true) { return }
         guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.pendingPause = nil
@@ -166,6 +190,16 @@ final class InputController {
         let inverted = event.isDirectionInvertedFromDevice
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
+        // ⌘ + scroll zooms 360 video (the plain wheel stays the volume).
+        if event.modifierFlags.contains(.command), controls.look.is360 {
+            if event.hasPreciseScrollingDeltas {
+                guard event.momentumPhase.isEmpty, up != 0 else { return }
+                controls.look.zoom(factor: Look360.zoomFactor(forScrollPoints: Double(up)))
+            } else if up != 0 {
+                controls.look.zoom(notches: up > 0 ? 1 : -1)
+            }
+            return
+        }
         guard event.hasPreciseScrollingDeltas else {
             if up != 0 { stepVolume(by: up > 0 ? 1 : -1) }
             return
@@ -212,6 +246,11 @@ final class InputController {
     // MARK: Pinch
 
     func magnify(_ event: NSEvent) {
+        // On 360 video the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
+        if controls.hasMedia, controls.look.is360 {
+            controls.look.zoom(factor: 1 + Double(event.magnification))
+            return
+        }
         if event.phase.contains(.began) { pinch.reset() }
         guard let result = pinch.add(event.magnification) else { return }
         switch result {

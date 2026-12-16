@@ -8,6 +8,7 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onEndOfFile(reason: EndReason) {}
     func onError(message: String) { print("error: \(message)") }
     func onPlaybackRestarted() {}
+    func onProjectionChanged(projection: Projection) {}
 }
 
 let args = CommandLine.arguments

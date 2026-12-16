@@ -29,6 +29,11 @@ final class ControlsController: NSObject {
     private var idleTimer: Timer?
     private var monitor: Any?
     private lazy var preview = SeekPreview(tooltip: view.tooltip)
+    /// 360 video: looking around, zoom, the compass and the 360 mode.
+    private(set) lazy var look = LookController(
+        compass: view.compass, player: { [weak self] in self?.player }, hasMedia: { [weak self] in self?.hasMedia ?? false },
+        osd: { [weak self] in self?.osd($0) }, contentSize: { [weak self] in self?.window.contentView?.bounds.size ?? .zero },
+        link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
 
     init(window: PlayerWindow) {
         self.window = window
@@ -54,6 +59,7 @@ final class ControlsController: NSObject {
         self.player = player
         if let current = player.currentState() { state = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
+        player.onProjection = { [weak self] projection in self?.look.projectionChanged(projection) }
         syncBar()
     }
 
@@ -64,6 +70,7 @@ final class ControlsController: NSObject {
         hasMedia = true
         folder = player?.folderPosition()
         preview.fileChanged(loaded)
+        look.fileLoaded(loaded)
         scrub = nil
         settling = nil
         let name = URL(fileURLWithPath: loaded.path).lastPathComponent
@@ -82,6 +89,7 @@ final class ControlsController: NSObject {
         scrub = nil
         settling = nil
         view.topBar.title = ""
+        look.mediaFailed()
         view.setShown(false, animated: false)
         fadeTrafficLights(to: 1)
         syncBar()
@@ -300,7 +308,7 @@ final class ControlsController: NSObject {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
-            settingsOpen: false, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && view.isOverBar(pointer),
+            settingsOpen: false, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (view.isOverBar(pointer) || view.isOverCompass(pointer)),
             dragging: bar.seek.isDragging || bar.volume.isDragging,
             idle: Date().timeIntervalSince(lastActivity))
     }

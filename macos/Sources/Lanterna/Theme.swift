@@ -212,6 +212,7 @@ enum Theme {
     static var bodyFont: NSFont { .monospacedDigitSystemFont(ofSize: fontBody, weight: .regular) }
     static var titleFont: NSFont { .systemFont(ofSize: fontTitle, weight: .semibold) }
     static var tooltipFont: NSFont { .systemFont(ofSize: fontBody, weight: .semibold) }
+    static var compassFont: NSFont { .systemFont(ofSize: 11, weight: .semibold) }
     static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .semibold) }
     static var emptyNameFont: NSFont { .systemFont(ofSize: fontEmptyName, weight: .light) }
     static var emptyHintFont: NSFont { .systemFont(ofSize: fontEmptyHint, weight: .regular) }

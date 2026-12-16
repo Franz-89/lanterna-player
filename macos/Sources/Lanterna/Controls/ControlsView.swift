@@ -9,6 +9,8 @@ final class ControlsView: NSView {
     let osd = OSDView()
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
+    /// The 360 compass (hidden for flat video), top right.
+    let compass = CompassView()
 
     /// Whether the bars are shown (the target of the fade, not its current opacity).
     private(set) var isShown = false
@@ -18,9 +20,10 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [topBar, bottomBar, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [topBar, bottomBar, compass, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
+        compass.alphaValue = 0
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -36,6 +39,7 @@ final class ControlsView: NSView {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         bottomBar.frame = barFrame()
+        compass.frame.origin = CompassGeometry.origin(containerWidth: w)
         placeOSD()
         glyph.frame.origin = CGPoint(x: ((w - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
@@ -68,6 +72,9 @@ final class ControlsView: NSView {
     /// keeps the controls from hiding.
     func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
 
+    /// Whether `point` is on the compass (which also keeps the controls from hiding).
+    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !compass.isHidden && compass.frame.contains(point) }
+
     // MARK: Showing and hiding
 
     /// Fades the bars in (220 ms) or out (240 ms); the bottom bar also slides 11 pt, on the settling curve
@@ -76,10 +83,12 @@ final class ControlsView: NSView {
         guard shown != isShown else { return }
         isShown = shown
         if !shown { tooltip.hide() }
+        compass.setControlsShown(shown)
         if osd.isActive { placeOSD() }
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shown ? 1 : 0
+            compass.alphaValue = shown ? 1 : 0
             return
         }
         let duration = shown ? Theme.fadeIn : Theme.fadeOut
@@ -89,6 +98,7 @@ final class ControlsView: NSView {
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().alphaValue = shown ? 1 : 0
+            compass.animator().alphaValue = shown ? 1 : 0
         }
         // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.
         let slide = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
@@ -96,6 +106,12 @@ final class ControlsView: NSView {
             return Double(Theme.barSlide) * (1 - Motion.settle(shown ? eased : 1 - eased))
         }
         bottomBar.layer?.add(slide, forKey: "slide")
+        // The compass slides the other way: it sits at the top, so it rises while it is out.
+        let rise = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
+            let eased = Motion.easeOutCubic(u)
+            return -Double(Theme.barSlide) * (1 - Motion.settle(shown ? eased : 1 - eased))
+        }
+        compass.layer?.add(rise, forKey: "slide")
     }
 
     /// Where the seek tooltip anchors for a pointer at `fraction` of the seek bar: the x of that point

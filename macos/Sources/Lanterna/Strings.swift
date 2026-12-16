@@ -3,6 +3,18 @@ import Foundation
 /// All interface text (Italian for now; a String Catalog replaces this later).
 enum Strings {
     static let appName = "Lanterna"
+    static let menu360 = "Video a 360°"
+    static let projectionAuto = "Automatico"
+    static let projectionOn = "Attivo"
+    static let projectionOn180 = "Attivo (180°)"
+    static let projectionOff = "Disattivato"
+    static let resetView = "Ripristina vista"
+    static let osd360On = "Video a 360°"
+    static let osd360Off = "Video normale"
+    static let osd360Unsupported = "Proiezione a 360° non supportata"
+    static func fieldOfView(_ degrees: Int) -> String { "Campo visivo \(degrees)°" }
+    /// What the compass reports to VoiceOver as its value.
+    static func compassValue(heading: Int, fov: Int) -> String { "Direzione \(heading)°, campo visivo \(fov)°" }
     static let about = "Informazioni su Lanterna"
     static let settings = "Impostazioni…"
     static let hide = "Nascondi Lanterna"
