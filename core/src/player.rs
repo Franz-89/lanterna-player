@@ -333,7 +333,7 @@ impl Player {
         let s = self.alive()?;
         check_finite(secs)?;
         lock(&s.file).seek_flag = true;
-        s.mpv.command(&["seek", &format!("{secs:.3}"), "relative"])
+        s.mpv.command(&["seek", &format!("{secs:.3}"), "relative+exact"])
     }
 
     /// Volume in percent, clamped to 0..=130.
