@@ -1,0 +1,159 @@
+import AppKit
+
+/// What a key press asks the player to do. The table is the one in `docs/macos-app-spec.md` (Input).
+enum KeyAction: Equatable {
+    case togglePause
+    case toggleFullscreen
+    case leaveFullscreen
+    /// ← / → : the configured seek step, in the given direction.
+    case seekStep(direction: Int)
+    /// J / L : a fixed number of seconds.
+    case seekSeconds(Double)
+    /// ⇧← / ⇧→ : one frame when paused, a minute otherwise.
+    case frameOrMinute(forward: Bool)
+    /// ↑ / ↓ : the configured volume step.
+    case volumeStep(direction: Int)
+    case toggleMute
+    case cycleSubtitles
+    case cycleAudio
+    case nextFile
+    case previousFile
+
+    /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
+    var repeats: Bool {
+        switch self {
+        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep: true
+        default: false
+        }
+    }
+}
+
+/// Key press to action. Pure: no AppKit state, so the table can be tested.
+enum KeyMap {
+    static let returnKey: UInt16 = 36, keypadEnter: UInt16 = 76, escape: UInt16 = 53
+    static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+
+    /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
+    /// and system ones); ⇧ only changes the arrows.
+    static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
+        let mods = modifiers.intersection([.command, .control, .option, .shift])
+        let shift = mods == [.shift]
+        guard mods.isEmpty || shift else { return nil }
+        switch keyCode {
+        case returnKey, keypadEnter: return shift ? nil : .toggleFullscreen
+        case escape: return shift ? nil : .leaveFullscreen
+        case left: return shift ? .frameOrMinute(forward: false) : .seekStep(direction: -1)
+        case right: return shift ? .frameOrMinute(forward: true) : .seekStep(direction: 1)
+        case up: return shift ? nil : .volumeStep(direction: 1)
+        case down: return shift ? nil : .volumeStep(direction: -1)
+        default: break
+        }
+        guard !shift, let key = characters?.lowercased(), key.count == 1 else { return nil }
+        switch key {
+        case "k": return .togglePause
+        case "f": return .toggleFullscreen
+        case "j": return .seekSeconds(-10)
+        case "l": return .seekSeconds(10)
+        case "m": return .toggleMute
+        case "n": return .nextFile
+        case "p": return .previousFile
+        case "s": return .cycleSubtitles
+        case "a": return .cycleAudio
+        default: return nil
+        }
+    }
+}
+
+/// Next track when cycling with S or A: subtitles go off → first → … → last → off, audio goes round.
+enum TrackCycle {
+    /// The id to select next, or `nil` for "off". `ids` must not be empty.
+    static func next(ids: [Int64], current: Int64?, allowOff: Bool) -> Int64? {
+        guard let first = ids.first else { return nil }
+        guard let current, let index = ids.firstIndex(of: current) else { return first }
+        if index + 1 < ids.count { return ids[index + 1] }
+        return allowOff ? nil : first
+    }
+}
+
+/// Two-finger scrolling: which axis the gesture is on, and how far it has gone.
+/// Directions are already corrected for natural scrolling: up and forward (right) are positive.
+struct ScrollTracker {
+    enum Axis { case vertical, horizontal }
+
+    /// Points of vertical travel per volume step.
+    static let pointsPerVolumeStep: CGFloat = 24
+    /// Seconds of seek per point: proportional to the length of the file, within limits.
+    static func secondsPerPoint(duration: Double) -> Double { min(max(duration / 1200, 0.05), 2) }
+
+    private(set) var axis: Axis?
+    private(set) var seekPoints: CGFloat = 0
+    private var volumeRemainder: CGFloat = 0
+
+    mutating func reset() {
+        axis = nil
+        seekPoints = 0
+        volumeRemainder = 0
+    }
+
+    /// Adds a movement. The first one decides the axis for the whole gesture. Returns the whole volume
+    /// steps now due (zero on the horizontal axis, where `seekPoints` grows instead).
+    mutating func add(forward: CGFloat, up: CGFloat) -> Int {
+        if axis == nil {
+            guard forward != 0 || up != 0 else { return 0 }
+            axis = abs(forward) > abs(up) ? .horizontal : .vertical
+        }
+        switch axis {
+        case .horizontal:
+            seekPoints += forward
+            return 0
+        default:
+            volumeRemainder += up
+            let steps = Int((volumeRemainder / Self.pointsPerVolumeStep).rounded(.towardZero))
+            volumeRemainder -= CGFloat(steps) * Self.pointsPerVolumeStep
+            return steps
+        }
+    }
+
+    /// Where a seek gesture lands: the start plus the scroll distance, kept inside the file.
+    func seekTarget(from start: Double, duration: Double) -> Double {
+        min(max(start + Double(seekPoints) * Self.secondsPerPoint(duration: duration), 0), duration)
+    }
+}
+
+/// Pinch: out enters fullscreen, in leaves it, once per gesture, after a small threshold so that a
+/// brush of the trackpad does nothing.
+struct PinchTracker {
+    enum Result: Equatable { case enterFullscreen, leaveFullscreen }
+
+    static let threshold: CGFloat = 0.25
+    private var total: CGFloat = 0
+    private var fired = false
+
+    mutating func reset() {
+        total = 0
+        fired = false
+    }
+
+    mutating func add(_ magnification: CGFloat) -> Result? {
+        guard !fired else { return nil }
+        total += magnification
+        if total >= Self.threshold {
+            fired = true
+            return .enterFullscreen
+        }
+        if total <= -Self.threshold {
+            fired = true
+            return .leaveFullscreen
+        }
+        return nil
+    }
+}
+
+/// A press on the video that becomes a drag of the window once the pointer has moved far enough.
+enum DragRule {
+    static let threshold: CGFloat = 4
+
+    static func isDrag(from start: NSPoint, to now: NSPoint) -> Bool {
+        hypot(now.x - start.x, now.y - start.y) >= threshold
+    }
+}

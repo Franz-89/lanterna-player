@@ -4,6 +4,9 @@ import LanternaCore
 /// Commands the menu bar sends that the bar does not (the bar uses the ones in `PlayerController`).
 extension PlayerController {
     func seekRelative(_ seconds: Double) { run("seek") { try $0.seekRelative(secs: seconds) } }
+    func frameStep(forward: Bool) {
+        run("frame step") { forward ? try $0.frameStep() : try $0.frameBackStep() }
+    }
     func setSpeed(_ speed: Double) { run("speed") { try $0.setSpeed(speed: speed) } }
     func nextChapter() { run("next chapter") { try $0.nextChapter() } }
     func previousChapter() { run("previous chapter") { try $0.previousChapter() } }

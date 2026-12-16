@@ -10,6 +10,8 @@ enum Theme {
 
     /// Fraction of the screen's visible frame the window takes when the video size is known.
     static let initialWindowFraction: CGFloat = 0.7
+    /// Largest share of the screen the empty window takes (it is 960 × 540, smaller on small screens).
+    static let emptyWindowFraction: CGFloat = 0.9
     static let minimumContentSize = NSSize(width: 320, height: 180)
     /// Size of the window before any video is known.
     static let emptyContentSize = NSSize(width: 960, height: 540)
