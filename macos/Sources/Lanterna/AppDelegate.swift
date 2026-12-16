@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var input: InputController!
     private var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
+    private var nowPlaying: NowPlaying?
     private let startup: Startup
     private var pendingFile: String?
     private var shutDown = false
@@ -56,8 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        nowPlaying?.shutdown()
         shutdownPlayer()
     }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
 
     /// Files from Finder, `open -a Lanterna file` and drops on the Dock icon. The first one opens;
     /// a later one replaces it in the same window.
@@ -105,7 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Timing.mark("playerReady")
         controller = ready.controller
         renderer = ready.renderer
+        let nowPlaying = NowPlaying(controller: ready.controller)
+        self.nowPlaying = nowPlaying
         ready.controller.onFileLoaded = { [weak self] info in
+            self?.nowPlaying?.fileLoaded(info)
             self?.window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)))
             self?.window.title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             self?.showEmptyState(false)
@@ -116,8 +123,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         ready.controller.onError = { [weak self] message in self?.report(message) }
         controls.connect(player: ready.controller)
+        // The controls own `onState`; Now Playing listens after them.
+        let controlsHandler = ready.controller.onState
+        ready.controller.onState = { [weak nowPlaying] state in
+            controlsHandler?(state)
+            nowPlaying?.stateChanged(state)
+        }
         videoView.onDraw = { [weak self] drewFrame in
-            guard let self, drewFrame, self.measure, Timing.markFirstFrame() else { return }
+            guard let self, drewFrame else { return }
+            // After the frame, off this call: start-up never waits for the system integrations.
+            DispatchQueue.main.async { [weak self] in self?.nowPlaying?.start() }
+            guard self.measure, Timing.markFirstFrame() else { return }
             Timing.emit()
             NSApp.terminate(nil)
         }
@@ -138,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func openFailed(_ message: String) {
         Log.error(message)
         window.title = Strings.appName
+        nowPlaying?.mediaCleared()
         controls.mediaFailed()
         showEmptyState(true)
         controls.showError(Strings.cannotOpen)
