@@ -20,6 +20,9 @@ final class ControlsView: NSView {
     /// it leaves of the width, and the bar dims.
     private(set) var settingsProgress: CGFloat = 0
 
+    /// Whether the compact Picture-in-Picture layout is on: the compact bar, no title, no compass.
+    private(set) var isPip = false
+
     /// Width of the area left of the settings panel.
     var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: settingsProgress) }
 
@@ -55,6 +58,15 @@ final class ControlsView: NSView {
         glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
 
+    func setPip(_ on: Bool) {
+        guard on != isPip else { return }
+        isPip = on
+        topBar.isHidden = on
+        bottomBar.setMode(on ? .pip : .full)
+        if on { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
+        layoutChildren()
+    }
+
     /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
     func setSettingsProgress(_ progress: CGFloat) {
         settingsProgress = progress
@@ -65,6 +77,12 @@ final class ControlsView: NSView {
     /// Where the bar sits. It stays here while hidden: the slide is an animation of the layer, and a hidden bar
     /// takes no pointer.
     private func barFrame() -> CGRect {
+        if isPip {
+            let width = BarLayout.pipBarWidth(clientWidth: bounds.width)
+            return CGRect(
+                x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.pipBarMargin - Theme.pipBarH,
+                width: width, height: Theme.pipBarH)
+        }
         let width = SettingsLayout.barWidth(client: bounds.width, progress: settingsProgress)
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
@@ -82,8 +100,8 @@ final class ControlsView: NSView {
     private func placeOSD() {
         let x = ((contentWidth - Theme.osdW) / 2).rounded()
         let pillLeft = (contentWidth - osd.pillWidth) / 2
-        let collides = isShown && topBar.titleEnd + 12 > pillLeft
-        osd.frame.origin = CGPoint(x: x, y: collides ? Theme.osdTopBelowTitle : Theme.osdTop)
+        let collides = isShown && !isPip && topBar.titleEnd + 12 > pillLeft
+        osd.frame.origin = CGPoint(x: x, y: isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop)
     }
 
     /// Whether `point` (in this view's coordinates) is on the bar, which is also where the pointer
@@ -91,7 +109,7 @@ final class ControlsView: NSView {
     func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
 
     /// Whether `point` is on the compass (which also keeps the controls from hiding).
-    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !compass.isHidden && compass.frame.contains(point) }
+    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !isPip && !compass.isHidden && compass.frame.contains(point) }
 
     // MARK: Showing and hiding
 
@@ -106,7 +124,7 @@ final class ControlsView: NSView {
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shownAlpha
-            compass.alphaValue = shown ? 1 : 0
+            compass.alphaValue = shown && !isPip ? 1 : 0
             return
         }
         let duration = shown ? Theme.fadeIn : Theme.fadeOut
@@ -116,7 +134,7 @@ final class ControlsView: NSView {
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().alphaValue = shownAlpha
-            compass.animator().alphaValue = shown ? 1 : 0
+            compass.animator().alphaValue = shown && !isPip ? 1 : 0
         }
         // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.
         let slide = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
@@ -146,6 +164,7 @@ final class ControlsView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isShown else { return nil }
         let hit = super.hitTest(point)
+        if isPip, let hit, hit.isDescendant(of: compass) { return nil }
         return hit === self ? nil : hit
     }
 }

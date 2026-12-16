@@ -9,6 +9,12 @@ final class PlayerWindow: NSWindow {
     private var restoredFrame: NSRect?
     /// The frame before native fullscreen took the whole screen: what is remembered when quitting there.
     private var frameBeforeFullScreen: NSRect?
+    /// What Picture-in-Picture changed, kept to put back; `nil` when the window is not compact.
+    private var pipSaved: PipSaved?
+    /// Entering Picture-in-Picture from fullscreen waits for the window to come out of it.
+    private var pipAfterFullScreen = false
+    /// Where the compact window was last left in this session.
+    private var lastPipFrame: NSRect?
     /// Handles keys, scrolling, gestures and clicks on the video.
     var input: InputController?
 
@@ -44,6 +50,11 @@ final class PlayerWindow: NSWindow {
         guard size.width > 0, size.height > 0 else { return }
         videoSize = size
         applyAspect()
+        if pipSaved != nil {
+            // Another file while compact: same width, new shape.
+            refitPip()
+            return
+        }
         guard !sizedForVideo else { return }
         sizedForVideo = true
         guard !userResized, !styleMask.contains(.fullScreen), let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
@@ -90,8 +101,121 @@ final class PlayerWindow: NSWindow {
 
     /// What to remember for the next launch: the windowed frame, even when quitting from fullscreen.
     var rememberedGeometry: WindowGeometry {
-        let windowed = styleMask.contains(.fullScreen) ? (frameBeforeFullScreen ?? frame) : frame
+        // Quitting from Picture-in-Picture remembers the window it came from, not the small one.
+        let windowed = pipSaved?.frame ?? (styleMask.contains(.fullScreen) ? (frameBeforeFullScreen ?? frame) : frame)
         return WindowMemory.geometry(for: windowed, maximized: isZoomed)
+    }
+
+    // MARK: Picture-in-Picture
+
+    /// The window as it was before Picture-in-Picture.
+    private struct PipSaved {
+        var frame: NSRect
+        var styleMask: NSWindow.StyleMask
+        var level: NSWindow.Level
+        var collectionBehavior: NSWindow.CollectionBehavior
+        var minSize: NSSize
+        var wasFullScreen: Bool
+    }
+
+    /// Posted when the window turns compact or comes back.
+    static let pipDidChange = Notification.Name("LanternaPipDidChange")
+
+    var isPip: Bool { pipSaved != nil }
+
+    /// Whether Picture-in-Picture can start: there is a picture and a window to take it from.
+    var canEnterPip: Bool { videoSize != nil }
+
+    /// The shape of the compact window: the video's, or 16:9 for a 360 video (which fills any shape).
+    private var pipAspect: CGFloat {
+        guard aspectLocked, let videoSize, videoSize.height > 0 else { return 16.0 / 9.0 }
+        return videoSize.width / videoSize.height
+    }
+
+    func togglePip() {
+        if isPip { leavePip() } else { enterPip() }
+    }
+
+    /// The same window, made small: no title bar buttons, above other windows, on every Space and over
+    /// fullscreen apps, in a corner of the screen. The video layer, the renderer and the controls stay where
+    /// they are, so nothing is drawn twice.
+    func enterPip() {
+        guard isPip == false, canEnterPip else { return }
+        if styleMask.contains(.fullScreen) {
+            pipAfterFullScreen = true
+            toggleFullScreen(nil)
+            return
+        }
+        let wasFullScreen = pipReturnsToFullScreen
+        pipReturnsToFullScreen = false
+        pipSaved = PipSaved(
+            frame: frame, styleMask: styleMask, level: level, collectionBehavior: collectionBehavior,
+            minSize: contentMinSize, wasFullScreen: wasFullScreen)
+        // No close, minimise or fullscreen: Restore and Close are on the bar. Without them the title bar
+        // strip does nothing on a double click.
+        styleMask = [.titled, .resizable, .fullSizeContentView]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .fullScreenDisallowsTiling]
+        level = .floating
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(kind)?.isHidden = true
+        }
+        let aspect = pipAspect
+        let minimum = PipGeometry.minimumSize(aspect: aspect)
+        contentMinSize = minimum
+        if aspectLocked { contentAspectRatio = NSSize(width: aspect, height: 1) }
+        let area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let target = PipGeometry.reopenFrame(
+            last: lastPipFrame, aspect: aspect, screens: NSScreen.screens.map(\.visibleFrame), fallback: area)
+        setFrame(frameRect(forContentRect: target), display: true, animate: true)
+        NotificationCenter.default.post(name: Self.pipDidChange, object: self)
+    }
+
+    /// Back to the window it came from, at its previous frame, and to fullscreen if it was there.
+    func leavePip() {
+        guard let saved = pipSaved else { return }
+        pipSaved = nil
+        lastPipFrame = frame
+        styleMask = saved.styleMask
+        collectionBehavior = saved.collectionBehavior
+        level = saved.level
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(kind)?.isHidden = false
+        }
+        contentMinSize = saved.minSize
+        applyAspect()
+        setFrame(saved.frame, display: true, animate: true)
+        NotificationCenter.default.post(name: Self.pipDidChange, object: self)
+        if saved.wasFullScreen {
+            DispatchQueue.main.async { [weak self] in self?.toggleFullScreen(nil) }
+        }
+    }
+
+    /// Fullscreen has ended: a Picture-in-Picture that was waiting for it starts now.
+    func noteDidExitFullScreen() {
+        guard pipAfterFullScreen else { return }
+        pipAfterFullScreen = false
+        pipReturnsToFullScreen = true
+        DispatchQueue.main.async { [weak self] in self?.enterPip() }
+    }
+
+    private var pipReturnsToFullScreen = false
+
+    /// The compact window follows a new video shape, keeping its width and its bottom right corner.
+    private func refitPip() {
+        let aspect = pipAspect
+        contentMinSize = PipGeometry.minimumSize(aspect: aspect)
+        if aspectLocked { contentAspectRatio = NSSize(width: aspect, height: 1) }
+        let area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        setFrame(frameRect(forContentRect: PipGeometry.refit(contentRect(forFrameRect: frame), aspect: aspect, in: area)), display: true, animate: true)
+    }
+
+    /// Fullscreen is not a thing while compact: the key, the button and the menu bring the window back.
+    override func toggleFullScreen(_ sender: Any?) {
+        if isPip {
+            leavePip()
+        } else {
+            super.toggleFullScreen(sender)
+        }
     }
 
     // MARK: Input (handled by `InputController`)

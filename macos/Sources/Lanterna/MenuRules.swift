@@ -9,7 +9,7 @@ enum MenuCommand: CaseIterable {
     case loadSubtitles
     /// The "Velocità" and "Rapporto d'aspetto" submenus, "Sempre in primo piano" and File > "Apri recenti".
     case speedMenu, aspectMenu, alwaysOnTop, recentMenu
-    case fullscreen, screenshot
+    case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
 
@@ -18,7 +18,7 @@ enum MenuCommand: CaseIterable {
     var usesBareKey: Bool {
         switch self {
         case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
-             .volumeUp, .volumeDown, .resetView:
+             .volumeUp, .volumeDown, .resetView, .pictureInPicture:
             true
         default:
             false
@@ -38,15 +38,18 @@ struct MenuContext: Equatable {
     var is360 = false
     /// Whether the player window is the key window.
     var playerWindowIsKey = true
+    /// Whether the window is the small Picture-in-Picture one.
+    var pip = false
 }
 
 enum MenuRules {
     static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
-        case .about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings: return true
+        case .alwaysOnTop: return !c.pip
+        case .about, .open, .close, .fullscreen, .recentMenu, .settings: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .screenshot, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
+             .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
             return c.hasMedia
         case .resetView: return c.hasMedia && c.is360
         case .nextFile: return c.hasMedia && c.hasNextFile

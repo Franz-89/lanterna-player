@@ -39,6 +39,7 @@ enum MenuAction: Equatable {
     case projection(ProjectionOverride?)
     case resetView
     case toggleTopmost
+    case togglePip
     case openFile
     case openSettings
     case openRecent(URL)
@@ -63,6 +64,7 @@ struct MenuState {
     var projection: ProjectionOverride?
     var is360 = false
     var topmost = false
+    var pip = false
     var settingsEnabled = false
     var recents: [RecentFile] = []
 }
@@ -142,8 +144,7 @@ enum MenuModel {
         return entries
     }
 
-    /// The right-click menu, in the order of the Windows one (without Picture-in-Picture, which this
-    /// app does not have yet).
+    /// The right-click menu, in the order of the Windows one.
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
         [
             .submenu(title: Strings.audioTracks, enabled: !s.audio.isEmpty, items: audio(s)),
@@ -152,7 +153,8 @@ enum MenuModel {
             .submenu(title: Strings.aspectMenu, enabled: s.hasMedia, items: aspect(s)),
             .submenu(title: Strings.menu360, enabled: s.hasMedia, items: projection(s)),
             .separator,
-            choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost),
+            choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
+            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: s.hasMedia, key: MenuKey(key: "i", bare: true)),
             .separator,
             choice(.openFile, Strings.open, checked: false, key: MenuKey(key: "o")),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey(key: ",")),

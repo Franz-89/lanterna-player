@@ -5,6 +5,7 @@ enum KeyAction: Equatable {
     case togglePause
     case toggleFullscreen
     case leaveFullscreen
+    case togglePip
     /// ← / → : the configured seek step, in the given direction.
     case seekStep(direction: Int)
     /// J / L : a fixed number of seconds.
@@ -68,6 +69,7 @@ enum KeyMap {
         switch key {
         case "k": return .togglePause
         case "f": return .toggleFullscreen
+        case "i": return .togglePip
         case "j": return .seekSeconds(-10)
         case "l": return .seekSeconds(10)
         case "m": return .toggleMute

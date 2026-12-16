@@ -32,6 +32,9 @@ final class ControlsController: NSObject {
     private var lastActivity = Date()
     private var idleTimer: Timer?
     private var monitor: Any?
+    /// While compact the window floats over other apps, which are the active ones: this makes the pointer
+    /// moving over it count, so the bar still appears.
+    private var pipTracking: NSTrackingArea?
     private lazy var preview = SeekPreview(tooltip: view.tooltip)
     /// 360 video: looking around, zoom, the compass and the 360 mode.
     private(set) lazy var look = LookController(
@@ -46,6 +49,7 @@ final class ControlsController: NSObject {
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         wireBar()
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(pipChanged(_:)), name: PlayerWindow.pipDidChange, object: window)
         for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
         }
@@ -168,6 +172,8 @@ final class ControlsController: NSObject {
         bar.onMute = { [weak self] in self?.toggleMute() }
         bar.onSubtitles = { [weak self] anchor in self?.showSubtitleMenu(from: anchor) }
         bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
+        bar.onRestore = { [weak self] in self?.window.leavePip() }
+        bar.onClose = { [weak self] in self?.window.performClose(nil) }
 
         bar.seek.onBegin = { [weak self] f in self?.scrub(to: f, release: false) }
         bar.seek.onChange = { [weak self] f in self?.scrub(to: f, release: false) }
@@ -308,6 +314,7 @@ final class ControlsController: NSObject {
 
     /// ⌘, and the menu item: opens the panel, or closes it when it is open.
     func toggleSettings() {
+        guard !window.isPip else { return }
         if settingsPanel == nil {
             settingsPanel = SettingsController(window: window, player: { [weak self] in self?.player })
             settingsPanel?.onProgress = { [weak self] progress in
@@ -376,7 +383,7 @@ final class ControlsController: NSObject {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
-            settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (view.isOverBar(pointer) || view.isOverCompass(pointer)),
+            settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
             dragging: bar.seek.isDragging || bar.volume.isDragging,
             idle: Date().timeIntervalSince(lastActivity))
@@ -396,6 +403,45 @@ final class ControlsController: NSObject {
         }
     }
 
+    // MARK: Picture-in-Picture
+
+    /// Starts or ends Picture-in-Picture. The settings panel closes first: there is no room for it.
+    func togglePip() {
+        guard hasMedia || window.isPip else { return }
+        if !window.isPip, settingsOpen { toggleSettings() }
+        window.togglePip()
+    }
+
+    /// The window turned compact or came back: the controls take the matching layout.
+    @objc private func pipChanged(_ notification: Notification) {
+        view.setPip(window.isPip)
+        if let tracking = pipTracking {
+            window.contentView?.removeTrackingArea(tracking)
+            pipTracking = nil
+        }
+        if window.isPip, let content = window.contentView {
+            let tracking = NSTrackingArea(
+                rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+            content.addTrackingArea(tracking)
+            pipTracking = tracking
+        }
+        updateTitleBar()
+        syncBar()
+        showControls()
+        fadeTrafficLights(to: view.isShown ? 1 : 0)
+        lastActivity = Date()
+        reschedule()
+    }
+
+    @objc(mouseMoved:) func mouseMoved(with event: NSEvent) { if window.isPip { activity() } }
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { if window.isPip { activity() } }
+    /// Leaving the compact window starts the countdown to hiding the bar.
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) {
+        guard window.isPip else { return }
+        lastActivity = Date()
+        reschedule()
+    }
+
     // MARK: Window
 
     @objc private func windowGeometryChanged(_ notification: Notification) {
@@ -406,6 +452,7 @@ final class ControlsController: NSObject {
 
     /// The traffic lights fade with the controls while playing.
     private func fadeTrafficLights(to alpha: CGFloat) {
+        guard !window.isPip else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = alpha > 0 ? Theme.fadeIn : Theme.fadeOut
             context.timingFunction = Theme.easeOut

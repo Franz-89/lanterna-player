@@ -155,3 +155,35 @@ final class TrackLabelTests: XCTestCase {
         XCTAssertEqual(Strings.trackLabel(title: nil, lang: nil, id: 4), "Traccia 4")
     }
 }
+
+final class PipBarLayoutTests: XCTestCase {
+    func testCompactBarIsNarrowAndMargined() {
+        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 400), 240)
+        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 240), 224)
+        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 10), 0)
+    }
+
+    func testCompactControlsSitLeftCentreRightWithoutOverlap() {
+        for width in [224.0, 240] as [CGFloat] {
+            let f = BarLayout.pipFrames(width: width)
+            XCTAssertEqual(Set(f.keys), Set(PipBarItem.allCases))
+            XCTAssertEqual(f[.playPause]!.midX, width / 2, accuracy: 0.5)
+            XCTAssertEqual(f[.restore]!.minX, Theme.pipBarPad)
+            XCTAssertEqual(f[.close]!.maxX, width - Theme.pipBarPad)
+            XCTAssertLessThanOrEqual(f[.restore]!.maxX, f[.playPause]!.minX)
+            XCTAssertLessThanOrEqual(f[.playPause]!.maxX, f[.close]!.minX)
+            for rect in f.values {
+                XCTAssertEqual(rect.midY, Theme.pipBarH / 2, accuracy: 0.01)
+                XCTAssertGreaterThanOrEqual(rect.minY, 0)
+                XCTAssertLessThanOrEqual(rect.maxY, Theme.pipBarH)
+            }
+        }
+    }
+
+    func testModesCarryTheirOwnMetrics() {
+        XCTAssertEqual(BarMode.pip.height, 48)
+        XCTAssertEqual(BarMode.pip.margin, 8)
+        XCTAssertEqual(BarMode.pip.maxWidth, 240)
+        XCTAssertEqual(BarMode.full.height, Theme.barH)
+    }
+}

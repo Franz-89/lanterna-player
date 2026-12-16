@@ -53,8 +53,16 @@ final class InputController {
             window.toggleFullScreen(nil)
             return true
         case .leaveFullscreen:
+            if window.isPip {
+                window.leavePip()
+                return true
+            }
             guard isFullScreen else { return false }
             window.toggleFullScreen(nil)
+            return true
+        case .togglePip:
+            guard controls.hasMedia else { return false }
+            controls.togglePip()
             return true
         default: break
         }
@@ -88,7 +96,7 @@ final class InputController {
         case .cycleAudio: cycleAudio(player)
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break
         }
         return true
     }
