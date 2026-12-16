@@ -76,7 +76,7 @@
 - [x] Impostazioni (file TOML nella cartella utente)
 - [x] Lingue predefinite di audio e sottotitoli prese dalla lingua di Windows al primo avvio (`["it", "en"]` su Windows in italiano)
 - [x] Miniature di anteprima per la barra di avanzamento (seconda istanza mpv con `vo=image`, 0,15–0,5 s per miniatura)
-- [ ] Provare il nucleo con il rendering vero (`wid` + `gpu-next`): finora testato solo senza video (`vo=null`)
+- [x] Provare il nucleo con il rendering vero (`wid` + `gpu-next` + d3d11): `core/tests/rendering.rs` (1080p e 4K HDR10 con d3d11va, 0–1 fotogrammi persi, pausa/salti/fotogramma per fotogramma, 360° con lo shader, rilascio della finestra in ~0,2 s)
 - [ ] Binding UniFFI per Swift (Windows usa il nucleo direttamente in Rust)
 - [x] Test automatici del nucleo (28 unitari + 17 di integrazione con libmpv vera, clippy senza avvisi)
 

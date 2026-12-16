@@ -554,6 +554,12 @@ impl Player {
         self.alive()?.mpv.get_property_string(name)
     }
 
+    /// Runs an mpv command (for example `screenshot-to-file`), for diagnostics and tests.
+    #[doc(hidden)]
+    pub fn mpv_command(&self, args: &[&str]) -> Result<()> {
+        self.alive()?.mpv.command(args)
+    }
+
     /// The projection in effect for the current file: the manual choice, else the file's spherical
     /// metadata, else flat. Also in [`MediaInfo::projection`] when a file loads.
     pub fn projection(&self) -> Projection {
