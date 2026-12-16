@@ -1,0 +1,58 @@
+Lanterna - third-party notices
+=============================
+
+Lanterna plays video through libmpv. The file libmpv-2.dll in this folder is built
+from unmodified source releases of mpv, FFmpeg and the libraries listed below, all
+linked into that single DLL. As a whole it is licensed under the GNU Lesser General
+Public License, version 2.1 or (at your option) any later version (LGPL-2.1-or-later);
+mpv is built with -Dgpl=false and FFmpeg without any GPL or non-free component.
+The full licence texts are in the "licenses" folder next to this file
+(licenses\README.txt describes them and lists the exact build flags).
+
+Components of libmpv-2.dll
+--------------------------
+mpv 0.42.0                 LGPL-2.1-or-later   https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+FFmpeg 9.1                 LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+libplacebo 7.387.0         LGPL-2.1-or-later   https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2
+FriBidi 1.0.18             LGPL-2.1-or-later   https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
+GNU libiconv 1.18          LGPL-2.1-or-later   https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz
+uchardet 0.0.8             MPL-1.1 / GPL-2.0+ / LGPL-2.1+ (used under LGPL-2.1+)   https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+libass 0.17.5              ISC                 https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+HarfBuzz 15.2.0            MIT                 https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+FreeType 2.15.0            FreeType License    https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+dav1d 1.5.5                BSD-2-Clause        https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2
+Little CMS 2.20            MIT                 https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz
+zlib 1.3.2                 zlib licence        https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz
+shaderc 2026.5             Apache-2.0          https://github.com/google/shaderc/archive/refs/tags/v2026.5.tar.gz
+  glslang d1af4663...      BSD-3-Clause, Apache-2.0, MIT parts   https://github.com/KhronosGroup/glslang/archive/d1af4663be4afac702c852479b233a93272165b9.tar.gz
+  SPIRV-Tools bae21b0e...  Apache-2.0          https://github.com/KhronosGroup/SPIRV-Tools/archive/bae21b0eccf2959ae63addd37723403a30eb1070.tar.gz
+  SPIRV-Headers fb137942...  MIT               https://github.com/KhronosGroup/SPIRV-Headers/archive/fb1379425b16e58dcbdda7be0f8604a7f5cdce78.tar.gz
+SPIRV-Cross vulkan-sdk-1.4.370.0   Apache-2.0  https://github.com/KhronosGroup/SPIRV-Cross/archive/refs/tags/vulkan-sdk-1.4.370.0.tar.gz
+libdovi 3.4.0              MIT (Rust crates MIT/Apache-2.0)   https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.4.0.tar.gz
+fast_float 97b54ca9...     MIT / Apache-2.0    https://github.com/fastfloat/fast_float/archive/97b54ca9e75f5303507699d27c6b4f4efe4641a1.tar.gz
+Vulkan-Headers 74d8a6cb... Apache-2.0 (headers only)   https://github.com/KhronosGroup/Vulkan-Headers/archive/74d8a6cb930c68ef617b202c3ff3c59d919e086b.tar.gz
+mingw-w64 CRT, winpthreads MIT / ZPL           https://www.mingw-w64.org
+libgcc, libstdc++          GPL-3.0 with the GCC Runtime Library Exception   https://gcc.gnu.org
+
+Portions of this software are copyright (C) The FreeType Project (www.freetype.org).
+All rights reserved.
+
+Replacing libmpv-2.dll
+----------------------
+libmpv is a separate file, so you can use your own build. Close Lanterna, then replace
+libmpv-2.dll in this folder with a libmpv build of your own (any build that exports the
+standard libmpv 2.x client API, for example one made from a modified source release).
+Lanterna loads the file by that name from its own folder. Keep a copy of the original
+file if you want to go back.
+
+Source code and build script
+----------------------------
+The corresponding source code of every library above is the unmodified release
+archive at the URL listed next to it. The script that builds libmpv-2.dll from those
+archives (versions, SHA-256 checks and exact build flags) is windows/tools/build-libmpv.sh
+in the Lanterna project repository:
+
+  Project repository: [PLACEHOLDER: public URL of the Lanterna repository, to be filled in at release]
+
+Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
+above.
