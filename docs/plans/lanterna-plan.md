@@ -233,7 +233,8 @@
 
 ### 4.C Distribuzione
 
-- [ ] libmpv e le sue librerie dentro `Lanterna.app`
+- [x] libmpv e le sue librerie dentro `Lanterna.app`
+- libmpv in `Lanterna.app` (passo 21): `macos/tools/bundle-libmpv.py` copia libmpv e le 49 librerie da cui dipende (50 dylib, 63 MB in `Contents/Frameworks`), le ricollega a `@rpath` e firma ad hoc; `build.sh release` lo esegue, il debug no. Avvio invariato (mediana primo fotogramma h264 1080p 226 -> 223 ms). Build Homebrew di mpv 0.42 e FFmpeg con `--enable-gpl --enable-version3`: l'app che la contiene va distribuita come GPL (da trattare in fase 5).
 - [ ] Decidere Intel o app universale
 - [ ] Associazione dei formati video
 - [ ] Firma Developer ID, notarizzazione e DMG
