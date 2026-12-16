@@ -6,6 +6,8 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 
 - Same functions as the Windows app, and the same startup speed: warm-cache first frame in the same range as Windows (~230 ms for 1080p).
 - It must feel like a Mac app, not a Windows port: native window chrome, menu bar, Mac shortcuts, trackpad gestures.
+- When speed and look conflict, speed wins, but the look is never neglected: prefer the cheaper effect that still looks finished (for example a static tint instead of a live blur if the blur costs frames or startup time).
+- Visual changes made on the Windows app (layout, sizes, colours, animations, new controls) are reviewed as they arrive and brought to the Mac where they fit, translated to native materials rather than copied pixel for pixel.
 - macOS 14 or later, Apple Silicon first. Intel and a universal build are decided in 4.C (distribution).
 - Do not change `core/` for macOS needs unless unavoidable: the Windows side edits it in parallel and every core change must be carried to the other branch. When a core change is unavoidable, keep it small, platform-neutral and covered by core tests, and say so in the PR.
 - Anti-goals: an app that imitates Windows visuals; a startup slower than the Windows app; a binary Xcode project that cannot be merged or built from the command line.
