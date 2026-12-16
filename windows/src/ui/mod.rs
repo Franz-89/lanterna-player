@@ -127,8 +127,28 @@ impl Ui {
         Ok(())
     }
 
+    /// Width in pixels of the video area left of the settings overlay while it is open (or
+    /// animating): the bar, tooltip and centred feedback lay out within it.
+    pub fn content_width_px(&self) -> f32 {
+        let full = self.client_px.0 as f32;
+        if self.bar.mode == BarMode::Pip {
+            return full;
+        }
+        let reserve = (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t();
+        (full - reserve).max(0.0)
+    }
+
+    /// Same as [`Ui::content_width_px`], in dip.
+    pub fn content_width_dip(&self) -> f32 {
+        self.content_width_px() / self.scale
+    }
+
     fn layout(&mut self) {
-        self.bar.set_width(bar_width(self.client_dip().0, self.bar.mode));
+        let mut width = bar_width(self.content_width_dip(), self.bar.mode);
+        if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
+            width = width.max(theme::BAR_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
+        }
+        self.bar.set_width(width);
         self.bar_dirty.set(true);
         self.tooltip_dirty.set(true);
     }
@@ -138,7 +158,7 @@ impl Ui {
         let s = self.scale;
         let w = self.bar.width * s;
         Rect::new(
-            ((self.client_px.0 as f32 - w) / 2.0).round(),
+            ((self.content_width_px() - w) / 2.0).round().max(0.0),
             (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s).round(),
             w, self.bar.mode.height() * s,
         )
@@ -257,7 +277,11 @@ impl Ui {
     }
 
     pub fn close_settings(&mut self) -> Result<()> {
+        let before = self.content_width_px();
         self.settings = None;
+        if self.content_width_px() != before {
+            self.layout();
+        }
         Ok(())
     }
 
@@ -266,8 +290,12 @@ impl Ui {
     }
 
     pub fn set_settings_t(&mut self, t: f32) -> Result<()> {
+        let before = self.content_width_px();
         if let Some(s) = self.settings.as_mut() {
             s.t = t.clamp(0.0, 1.0);
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
         Ok(())
     }

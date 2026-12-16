@@ -43,12 +43,21 @@ ChangesAssociations=yes
 CloseApplications=yes
 RestartApplications=no
 WizardStyle=modern
+#ifdef Sign
+; installer\build.ps1 defines Sign and passes /Slanternasign=... when a certificate is given:
+; ISCC then signs the setup and the uninstaller with signtool.
+SignTool=lanternasign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
+; Override the stock "Esegui %1" on the finish page.
+italian.LaunchProgram=Avvia %1
+english.LaunchProgram=Launch %1
 italian.DesktopShortcut=Crea un collegamento sul desktop
 italian.RemoveUserData=Rimuovere anche impostazioni e cronologia?
 italian.FileTypeName=File video Lanterna
@@ -117,9 +126,10 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".3gp"; ValueData: ""
 
 ; Capabilities, so Lanterna appears in Windows Settings > Default apps
+; The parent key comes first: the uninstaller works in reverse order, so it is checked last, once Capabilities is gone.
+Root: HKA; Subkey: "Software\Lanterna"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Lanterna\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Lanterna\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{cm:AppDescription}"
-Root: HKA; Subkey: "Software\Lanterna"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "{#ProgID}"

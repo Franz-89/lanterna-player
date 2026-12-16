@@ -61,31 +61,47 @@ pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
             (WidgetId::Close, btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE)),
         ];
     }
+    // Least important elements go first: volume, then previous/next/mute, then the times.
+    let show_volume = width >= BAR_COMPACT_W;
+    let show_skip = width >= BAR_NARROW_W;
+    let show_times = width >= BAR_TINY_W;
     let mut out = Vec::new();
     let mut x = BAR_PAD;
-    out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
-    x += BUTTON_SIZE + BAR_GAP;
+    if show_skip {
+        out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+        x += BUTTON_SIZE + BAR_GAP;
+    }
     out.push((WidgetId::PlayPause, btn(x, PLAY_SIZE, PLAY_SIZE)));
-    x += PLAY_SIZE + BAR_GAP;
-    out.push((WidgetId::Next, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
-    x += BUTTON_SIZE + 8.0;
-    out.push((WidgetId::Elapsed, btn(x, TIME_W, 24.0)));
-    let seek_x = x + TIME_W + 8.0;
+    x += PLAY_SIZE;
+    if show_skip {
+        x += BAR_GAP;
+        out.push((WidgetId::Next, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+        x += BUTTON_SIZE;
+    }
+    x += 8.0;
+    if show_times {
+        out.push((WidgetId::Elapsed, btn(x, TIME_W, 24.0)));
+        x += TIME_W + 8.0;
+    }
+    let seek_x = x;
 
-    let compact = width < BAR_COMPACT_W;
     let mut rx = width - BAR_PAD;
     rx -= BUTTON_SIZE;
     out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
     rx -= BAR_GAP + BUTTON_SIZE;
     out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
-    if !compact {
+    if show_volume {
         rx -= 8.0 + VOLUME_W;
         out.push((WidgetId::Volume, Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H)));
     }
-    rx -= 8.0 + BUTTON_SIZE;
-    out.push((WidgetId::Mute, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
-    rx -= 8.0 + TOTAL_W;
-    out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
+    if show_skip {
+        rx -= 8.0 + BUTTON_SIZE;
+        out.push((WidgetId::Mute, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    }
+    if show_times {
+        rx -= 8.0 + TOTAL_W;
+        out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
+    }
     let seek_w = (rx - 8.0 - seek_x).max(20.0);
     out.push((WidgetId::Seek, Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H)));
     out
@@ -366,6 +382,26 @@ mod tests {
             }
             let seek = rect_of(&l, WidgetId::Seek).unwrap();
             assert!(seek.w >= 20.0 && seek.right() <= rect_of(&l, WidgetId::Total).unwrap().x);
+        }
+    }
+
+    #[test]
+    fn narrow_bar_sheds_elements_without_overlap() {
+        for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
+            let width = width as f32;
+            let l = compute_layout(width, BarMode::Full);
+            let mut ordered: Vec<_> = l.iter().collect();
+            ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+            let mut prev_right = 0.0f32;
+            for (id, r) in &ordered {
+                assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+                assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
+                prev_right = r.right();
+            }
+            assert!(rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0);
+            for id in [WidgetId::PlayPause, WidgetId::Subtitles, WidgetId::Fullscreen] {
+                assert!(rect_of(&l, id).is_some(), "{id:?} dropped at width {width}");
+            }
         }
     }
 

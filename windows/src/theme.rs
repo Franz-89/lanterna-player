@@ -75,6 +75,12 @@ pub const BAR_PAD: f32 = 12.0;
 pub const BAR_GAP: f32 = 4.0;
 /// Below this bar width the volume slider is dropped to make room.
 pub const BAR_COMPACT_W: f32 = 640.0;
+/// Below this width previous, next and mute are dropped too.
+pub const BAR_NARROW_W: f32 = 432.0;
+/// Below this width the elapsed and total times are dropped as well.
+pub const BAR_TINY_W: f32 = 308.0;
+/// The bar never gets narrower than this: play, a short seek track, subtitles and full screen.
+pub const BAR_MIN_W: f32 = 176.0;
 pub const BUTTON_SIZE: f32 = 36.0;
 pub const PLAY_SIZE: f32 = 40.0;
 pub const TIME_W: f32 = 54.0;

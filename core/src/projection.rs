@@ -1,0 +1,1013 @@
+//! 360 degree video: projection types and detection of spherical metadata in the container.
+//!
+//! mpv (0.42, checked) exposes only the stereo layout (`video-params/stereo-in`) and nothing about
+//! the projection or the pose, so the container is parsed here, reading only what is needed:
+//!
+//! - MP4/MOV: Spherical Video V2 (`st3d`, `sv3d` > `svhd`/`proj` > `prhd` + `equi`/`cbmp`/`mshp`) in
+//!   the video sample entry, and Google's V1 (`uuid` box with a `GSpherical` XMP packet in the `trak`).
+//!   Boxes are walked by header with seeks, so a `moov` at the end of a large file costs a handful
+//!   of small reads, not a scan.
+//! - Matroska/WebM: `Video` > `StereoMode` and `Projection` (type, private data, pose), found through
+//!   the first `Tracks` element (or the `SeekHead` when the clusters come first).
+//!
+//! Every read is bounded and every length is checked: truncated or garbage files give `None`, never
+//! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// How the picture maps onto the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionKind {
+    /// An ordinary rectangular video.
+    Flat,
+    /// Equirectangular (360 x 180, or a part of the sphere such as VR180, see the coverage fields).
+    Equirectangular,
+    /// Cube map. Detected and reported, not rendered yet.
+    Cubemap,
+    /// Mesh projection. Detected and reported, not rendered.
+    Mesh,
+}
+
+/// Where the two eyes of a stereoscopic video are in the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StereoLayout {
+    Mono,
+    /// One eye above the other. Only the top one is shown.
+    TopBottom,
+    /// Eyes side by side. Only the left one is shown.
+    LeftRight,
+}
+
+/// Why the player treats a video as it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionSource {
+    /// Nothing special found: a flat video.
+    None,
+    /// Read from the file's metadata.
+    Metadata,
+    /// Chosen by the user with `Player::set_projection`.
+    Override,
+}
+
+/// Projection of the current video. Angles are degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projection {
+    pub kind: ProjectionKind,
+    pub stereo: StereoLayout,
+    /// Initial view direction from the metadata: to the right (+).
+    pub yaw: f64,
+    /// Initial view direction: up (+).
+    pub pitch: f64,
+    /// Initial horizon tilt.
+    pub roll: f64,
+    /// Horizontal extent of the picture on the sphere (360 for a full equirectangular picture).
+    pub coverage_h: f64,
+    /// Vertical extent of the picture on the sphere (180 for a full equirectangular picture).
+    pub coverage_v: f64,
+    pub source: ProjectionSource,
+}
+
+impl Projection {
+    /// An ordinary video.
+    pub const fn flat() -> Projection {
+        Projection {
+            kind: ProjectionKind::Flat,
+            stereo: StereoLayout::Mono,
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            coverage_h: 360.0,
+            coverage_v: 180.0,
+            source: ProjectionSource::None,
+        }
+    }
+
+    /// True when the player renders this video as a sphere (an equirectangular one).
+    pub fn is_360(&self) -> bool {
+        self.kind == ProjectionKind::Equirectangular
+    }
+
+    /// True for a spherical projection the player cannot render yet (cube map, mesh).
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self.kind, ProjectionKind::Cubemap | ProjectionKind::Mesh)
+    }
+}
+
+impl Default for Projection {
+    fn default() -> Projection {
+        Projection::flat()
+    }
+}
+
+/// A manual choice for files whose metadata is missing or wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionOverride {
+    /// Play as an ordinary video even if the file says it is 360.
+    Flat,
+    /// A full equirectangular sphere (360 x 180).
+    Equirectangular { stereo: StereoLayout },
+    /// A half sphere (180 x 180, "VR180") in equirectangular form.
+    Equirectangular180 { stereo: StereoLayout },
+}
+
+impl ProjectionOverride {
+    /// The projection this choice stands for, with the initial view looking straight ahead.
+    pub fn to_projection(self) -> Projection {
+        let base = Projection { source: ProjectionSource::Override, ..Projection::flat() };
+        match self {
+            ProjectionOverride::Flat => Projection { source: ProjectionSource::Override, ..Projection::flat() },
+            ProjectionOverride::Equirectangular { stereo } => {
+                Projection { kind: ProjectionKind::Equirectangular, stereo, ..base }
+            }
+            ProjectionOverride::Equirectangular180 { stereo } => {
+                Projection { kind: ProjectionKind::Equirectangular, stereo, coverage_h: 180.0, ..base }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entry point
+
+/// Largest XMP packet or `sv3d` box that is read, and the cap on `Tracks` content.
+const MAX_SMALL_BOX: u64 = 64 * 1024;
+const MAX_TRACKS: u64 = 1024 * 1024;
+/// Header reads allowed per file: a damaged file cannot make detection loop.
+const MAX_STEPS: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Container {
+    Mp4,
+    Matroska,
+}
+
+fn container_for_extension(path: &Path) -> Option<Container> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" => Some(Container::Mp4),
+        "mkv" | "webm" | "mk3d" => Some(Container::Matroska),
+        _ => None,
+    }
+}
+
+/// Whether [`detect`] looks at files like `path` (by extension).
+pub(crate) fn applies_to(path: &Path) -> bool {
+    container_for_extension(path).is_some()
+}
+
+/// Spherical metadata of the file at `path`, `None` for flat videos, unsupported containers and
+/// anything unreadable. A few small reads for MP4/MOV/MKV/WebM; other extensions are skipped
+/// without touching the disk.
+pub fn detect(path: &Path) -> Option<Projection> {
+    container_for_extension(path)?;
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    detect_reader(&mut f, len)
+}
+
+/// [`detect`] on any seekable source of `len` bytes (the container is recognised by its magic).
+pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
+    let head = read_at(r, 0, 12, len)?;
+    if head[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        detect_matroska(r, len)
+    } else if matches!(&head[4..8], b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot") {
+        detect_mp4(r, len)
+    } else {
+        None
+    }
+}
+
+/// Reads exactly `n` bytes at `pos`, `None` when they are not all inside the file.
+fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
+    if pos.checked_add(n)? > len {
+        return None;
+    }
+    r.seek(SeekFrom::Start(pos)).ok()?;
+    let mut buf = vec![0u8; usize::try_from(n).ok()?];
+    r.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn be32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn be_i32(b: &[u8], at: usize) -> Option<i32> {
+    be32(b, at).map(|v| v as i32)
+}
+
+/// Builds the result for a spherical video; flat results become `None`.
+fn finish(kind: ProjectionKind, stereo: StereoLayout, pose: (f64, f64, f64), coverage: (f64, f64)) -> Option<Projection> {
+    if kind == ProjectionKind::Flat {
+        return None;
+    }
+    let sane = |v: f64, lim: f64| if v.is_finite() { v.clamp(-lim, lim) } else { 0.0 };
+    let cov = |v: f64, full: f64| if v.is_finite() && v >= 1.0 && v <= full { v } else { full };
+    Some(Projection {
+        kind,
+        stereo,
+        yaw: sane(pose.0, 360.0),
+        pitch: sane(pose.1, 90.0),
+        roll: sane(pose.2, 180.0),
+        coverage_h: cov(coverage.0, 360.0),
+        coverage_v: cov(coverage.1, 180.0),
+        source: ProjectionSource::Metadata,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// MP4 / MOV
+
+#[derive(Debug, Clone, Copy)]
+struct BoxHdr {
+    pos: u64,
+    /// Whole box, header included.
+    size: u64,
+    kind: [u8; 4],
+    hdr: u64,
+}
+
+impl BoxHdr {
+    fn end(&self) -> u64 {
+        self.pos + self.size
+    }
+    fn content(&self) -> u64 {
+        self.pos + self.hdr
+    }
+}
+
+/// Reads the header of the box at `pos` inside a parent ending at `end`.
+fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
+    if pos.checked_add(8)? > end {
+        return None;
+    }
+    let b = read_at(r, pos, 8, len)?;
+    let size32 = u64::from(be32(&b, 0)?);
+    let kind: [u8; 4] = b[4..8].try_into().ok()?;
+    let (size, hdr) = match size32 {
+        0 => (end - pos, 8),
+        1 => {
+            let e = read_at(r, pos + 8, 8, len)?;
+            (u64::from_be_bytes(e.try_into().ok()?), 16)
+        }
+        n => (n, 8),
+    };
+    if size < hdr {
+        return None;
+    }
+    Some(BoxHdr { pos, size, kind, hdr })
+}
+
+/// Direct children of `parent` (a box whose content is a plain list of boxes), at most `max` of them.
+fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
+    let mut out = Vec::new();
+    let mut pos = content;
+    while out.len() < max && *steps < MAX_STEPS {
+        *steps += 1;
+        let Some(h) = box_header(r, pos, end, len) else { break };
+        if h.end() > end {
+            break;
+        }
+        pos = h.end();
+        out.push(h);
+    }
+    out
+}
+
+fn detect_mp4<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
+    let mut steps = 0usize;
+    // Top level: boxes are skipped by size (an `mdat` is never read); the last one may overrun the
+    // file, which is fine for skipping.
+    let mut pos = 0u64;
+    while steps < MAX_STEPS {
+        steps += 1;
+        let h = box_header(r, pos, len, len)?;
+        if &h.kind == b"moov" {
+            if h.end() > len {
+                return None; // truncated before the end of moov
+            }
+            return parse_moov(r, &h, len, &mut steps);
+        }
+        pos = h.end();
+    }
+    None
+}
+
+fn parse_moov<R: Read + Seek>(r: &mut R, moov: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+    let kids = children(r, moov.content(), moov.end(), len, steps, 64);
+    let mut xmp = None;
+    for k in &kids {
+        match &k.kind {
+            b"trak" => {
+                if let Some(p) = parse_trak(r, k, len, steps) {
+                    return Some(p);
+                }
+            }
+            b"uuid" if xmp.is_none() => xmp = read_xmp(r, k, len),
+            _ => {}
+        }
+    }
+    xmp
+}
+
+fn read_xmp<R: Read + Seek>(r: &mut R, h: &BoxHdr, len: u64) -> Option<Projection> {
+    let payload = h.size.checked_sub(h.hdr)?;
+    if !(16..=MAX_SMALL_BOX).contains(&payload) {
+        return None;
+    }
+    let data = read_at(r, h.content(), payload, len)?;
+    parse_xmp_uuid(&data)
+}
+
+fn parse_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+    let kids = children(r, trak.content(), trak.end(), len, steps, 32);
+    let mut v1 = None;
+    let mut v2 = None;
+    for k in &kids {
+        match &k.kind {
+            b"uuid" if v1.is_none() => v1 = read_xmp(r, k, len),
+            b"mdia" if v2.is_none() => v2 = parse_mdia(r, k, len, steps),
+            _ => {}
+        }
+    }
+    v2.or(v1)
+}
+
+fn parse_mdia<R: Read + Seek>(r: &mut R, mdia: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+    let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
+    let hdlr = kids.iter().find(|k| &k.kind == b"hdlr")?;
+    // full box (4) + pre_defined (4) + handler_type (4)
+    let h = read_at(r, hdlr.content(), 12, len)?;
+    if &h[8..12] != b"vide" {
+        return None;
+    }
+    let minf = kids.iter().find(|k| &k.kind == b"minf")?;
+    let kids = children(r, minf.content(), minf.end(), len, steps, 16);
+    let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
+    let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
+    let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
+    // full box (4) + entry count (4), then the first sample entry.
+    let entry = box_header(r, stsd.content() + 8, stsd.end(), len)?;
+    if entry.end() > stsd.end() {
+        return None;
+    }
+    // A visual sample entry has 78 bytes of fields after its header; the extension boxes follow.
+    let first = entry.content() + 78;
+    if first > entry.end() {
+        return None;
+    }
+    let kids = children(r, first, entry.end(), len, steps, 32);
+    let mut stereo = None;
+    let mut sphere = None;
+    for k in &kids {
+        let payload = k.size - k.hdr;
+        match &k.kind {
+            b"st3d" if (5..=64).contains(&payload) => {
+                stereo = read_at(r, k.content(), payload, len).and_then(|b| parse_st3d(&b));
+            }
+            b"sv3d" if payload <= MAX_SMALL_BOX => {
+                sphere = read_at(r, k.content(), payload, len).and_then(|b| parse_sv3d(&b));
+            }
+            _ => {}
+        }
+    }
+    let mut p = sphere?;
+    if let Some(s) = stereo {
+        p.stereo = s;
+    }
+    Some(p)
+}
+
+/// Iterates the boxes of an in-memory box list as `(type, payload)`.
+fn mem_boxes(buf: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 8 <= buf.len() && out.len() < 64 {
+        let Some(size) = be32(buf, pos) else { break };
+        let kind: [u8; 4] = match buf[pos + 4..pos + 8].try_into() {
+            Ok(k) => k,
+            Err(_) => break,
+        };
+        let (size, hdr) = match size {
+            0 => (buf.len() - pos, 8),
+            1 => match buf.get(pos + 8..pos + 16).and_then(|b| <[u8; 8]>::try_from(b).ok()) {
+                Some(b) => (usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX), 16),
+                None => break,
+            },
+            n => (n as usize, 8),
+        };
+        if size < hdr || pos.checked_add(size).is_none_or(|e| e > buf.len()) {
+            break;
+        }
+        out.push((kind, &buf[pos + hdr..pos + size]));
+        pos += size;
+    }
+    out
+}
+
+/// Payload of an `st3d` box (after its header).
+pub(crate) fn parse_st3d(payload: &[u8]) -> Option<StereoLayout> {
+    Some(match *payload.get(4)? {
+        1 => StereoLayout::TopBottom,
+        2 => StereoLayout::LeftRight,
+        _ => StereoLayout::Mono,
+    })
+}
+
+/// Payload of an `sv3d` box (after its header): `svhd`, then `proj` with `prhd` and the projection box.
+pub(crate) fn parse_sv3d(payload: &[u8]) -> Option<Projection> {
+    let proj = mem_boxes(payload).into_iter().find(|(k, _)| k == b"proj")?.1;
+    let mut pose = (0.0, 0.0, 0.0);
+    let mut kind = None;
+    let mut coverage = (360.0, 180.0);
+    for (k, p) in mem_boxes(proj) {
+        match &k {
+            b"prhd" => {
+                // version/flags (4) + yaw, pitch, roll as 16.16 fixed point
+                let fx = |at| be_i32(p, at).map(|v| f64::from(v) / 65536.0);
+                pose = (fx(4)?, fx(8)?, fx(12)?);
+            }
+            b"equi" => {
+                kind = Some(ProjectionKind::Equirectangular);
+                // version/flags (4) + top, bottom, left, right bounds as 0.32 fractions of the full
+                // sphere that are cut away. All zero: the full sphere.
+                if let (Some(t), Some(b), Some(l), Some(rt)) = (be32(p, 4), be32(p, 8), be32(p, 12), be32(p, 16)) {
+                    let frac = |a: u32, b: u32| (f64::from(a) + f64::from(b)) / 4_294_967_296.0;
+                    coverage = (360.0 * (1.0 - frac(l, rt)), 180.0 * (1.0 - frac(t, b)));
+                }
+            }
+            b"cbmp" => kind = Some(ProjectionKind::Cubemap),
+            b"mshp" => kind = Some(ProjectionKind::Mesh),
+            _ => {}
+        }
+    }
+    finish(kind?, StereoLayout::Mono, pose, coverage)
+}
+
+const V1_UUID: [u8; 16] = [0xff, 0xcc, 0x82, 0x63, 0xf8, 0x55, 0x4a, 0x93, 0x88, 0x14, 0x58, 0x7a, 0x02, 0x52, 0x1f, 0xdd];
+
+/// Payload of a `uuid` box (after its header): the Google V1 XMP packet, if that is what it holds.
+pub(crate) fn parse_xmp_uuid(payload: &[u8]) -> Option<Projection> {
+    if payload.get(..16)? != V1_UUID {
+        return None;
+    }
+    parse_xmp(&String::from_utf8_lossy(&payload[16..]))
+}
+
+/// Value of an XMP property written either as `<name>value</name>` or `name="value"`.
+fn xmp_value<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    if let Some(i) = xml.find(&open) {
+        let rest = &xml[i + open.len()..];
+        return Some(rest[..rest.find('<')?].trim());
+    }
+    let attr = format!("{name}=\"");
+    let i = xml.find(&attr)?;
+    let rest = &xml[i + attr.len()..];
+    Some(rest[..rest.find('"')?].trim())
+}
+
+/// Parses a Google Spherical Video V1 XMP packet.
+pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
+    if !xmp_value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
+        return None;
+    }
+    let kind = match xmp_value(xml, "GSpherical:ProjectionType") {
+        Some(t) if t.eq_ignore_ascii_case("equirectangular") => ProjectionKind::Equirectangular,
+        Some(t) if t.eq_ignore_ascii_case("cubemap") => ProjectionKind::Cubemap,
+        Some(_) => ProjectionKind::Mesh,
+        None => ProjectionKind::Equirectangular, // V1 files are equirectangular
+    };
+    let stereo = match xmp_value(xml, "GSpherical:StereoMode").map(str::to_ascii_lowercase).as_deref() {
+        Some("top-bottom") => StereoLayout::TopBottom,
+        Some("left-right") => StereoLayout::LeftRight,
+        _ => StereoLayout::Mono,
+    };
+    let num = |name: &str| xmp_value(xml, name).and_then(|v| v.parse::<f64>().ok());
+    let pose = (
+        num("GSpherical:InitialViewHeadingDegrees").unwrap_or(0.0),
+        num("GSpherical:InitialViewPitchDegrees").unwrap_or(0.0),
+        num("GSpherical:InitialViewRollDegrees").unwrap_or(0.0),
+    );
+    // A cropped panorama: the cropped area as a fraction of the full panorama.
+    let ratio = |part: &str, full: &str| match (num(part), num(full)) {
+        (Some(p), Some(f)) if f > 0.0 && p > 0.0 && p <= f => Some(p / f),
+        _ => None,
+    };
+    let coverage = (
+        360.0 * ratio("GSpherical:CroppedAreaImageWidthPixels", "GSpherical:FullPanoWidthPixels").unwrap_or(1.0),
+        180.0 * ratio("GSpherical:CroppedAreaImageHeightPixels", "GSpherical:FullPanoHeightPixels").unwrap_or(1.0),
+    );
+    finish(kind, stereo, pose, coverage)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Matroska / WebM
+
+const ID_SEGMENT: u32 = 0x1853_8067;
+const ID_SEEKHEAD: u32 = 0x114D_9B74;
+const ID_TRACKS: u32 = 0x1654_AE6B;
+const ID_CLUSTER: u32 = 0x1F43_B675;
+const ID_SEEK: u32 = 0x4DBB;
+const ID_SEEK_ID: u32 = 0x53AB;
+const ID_SEEK_POS: u32 = 0x53AC;
+const ID_TRACK_ENTRY: u32 = 0xAE;
+const ID_TRACK_TYPE: u32 = 0x83;
+const ID_VIDEO: u32 = 0xE0;
+const ID_STEREO_MODE: u32 = 0x53B8;
+const ID_PROJECTION: u32 = 0x7670;
+const ID_PROJ_TYPE: u32 = 0x7671;
+const ID_PROJ_PRIVATE: u32 = 0x7672;
+const ID_POSE_YAW: u32 = 0x7673;
+const ID_POSE_PITCH: u32 = 0x7674;
+const ID_POSE_ROLL: u32 = 0x7675;
+
+/// An EBML element header: id (marker bits kept), data size (`None` = unknown) and header length.
+#[derive(Debug, Clone, Copy)]
+struct Ebml {
+    id: u32,
+    size: Option<u64>,
+    hdr: u64,
+}
+
+/// Decodes an element header at the start of `b`.
+fn ebml_header(b: &[u8]) -> Option<Ebml> {
+    let first = *b.first()?;
+    let idlen = first.leading_zeros() as usize + 1;
+    if idlen > 4 {
+        return None;
+    }
+    let id = b.get(..idlen)?.iter().fold(0u32, |a, v| (a << 8) | u32::from(*v));
+    let s0 = *b.get(idlen)?;
+    let slen = s0.leading_zeros() as usize + 1;
+    if slen > 8 {
+        return None;
+    }
+    let sb = b.get(idlen..idlen + slen)?;
+    let mut size = u64::from(sb[0]) & ((1u64 << (8 - slen)) - 1);
+    let mut all_ones = size == (1u64 << (8 - slen)) - 1;
+    for v in &sb[1..] {
+        size = (size << 8) | u64::from(*v);
+        all_ones &= *v == 0xFF;
+    }
+    Some(Ebml { id, size: (!all_ones).then_some(size), hdr: (idlen + slen) as u64 })
+}
+
+fn ebml_at<R: Read + Seek>(r: &mut R, pos: u64, len: u64) -> Option<Ebml> {
+    let n = 12.min(len.checked_sub(pos)?);
+    ebml_header(&read_at(r, pos, n, len)?)
+}
+
+fn detect_matroska<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
+    // The EBML header, skipped by size, then the Segment.
+    let ebml = ebml_at(r, 0, len)?;
+    let mut pos = ebml.hdr + ebml.size?;
+    let mut seg = ebml_at(r, pos, len)?;
+    while seg.id != ID_SEGMENT {
+        pos = pos.checked_add(seg.hdr)?.checked_add(seg.size?)?;
+        seg = ebml_at(r, pos, len)?;
+    }
+    let data = pos + seg.hdr;
+    let end = seg.size.map_or(len, |s| data.saturating_add(s).min(len));
+
+    let mut pos = data;
+    let mut tracks_at: Option<u64> = None;
+    for _ in 0..MAX_STEPS {
+        let e = ebml_at(r, pos, end)?;
+        if e.id == ID_CLUSTER {
+            // Tracks normally comes before the clusters; when it does not, the SeekHead may say where.
+            let p = tracks_at.filter(|p| *p >= data && *p < end)?;
+            let t = ebml_at(r, p, end)?;
+            let size = t.size.filter(|s| t.id == ID_TRACKS && *s <= MAX_TRACKS)?;
+            return parse_mkv_tracks(&read_at(r, p + t.hdr, size, len)?);
+        }
+        let size = e.size?; // an unknown-size element other than a cluster cannot be skipped
+        let content = pos + e.hdr;
+        match e.id {
+            ID_TRACKS if size <= MAX_TRACKS => return parse_mkv_tracks(&read_at(r, content, size, len)?),
+            ID_TRACKS => return None,
+            ID_SEEKHEAD if size <= 16 * 1024 && tracks_at.is_none() => {
+                tracks_at = read_at(r, content, size, len).and_then(|b| tracks_seek_position(&b)).map(|p| data + p);
+            }
+            _ => {}
+        }
+        pos = content.checked_add(size)?;
+    }
+    None
+}
+
+/// `SeekPosition` (relative to the segment) of the `Tracks` entry in a `SeekHead` body.
+fn tracks_seek_position(body: &[u8]) -> Option<u64> {
+    for (id, seek) in ebml_elements(body) {
+        if id != ID_SEEK {
+            continue;
+        }
+        let mut is_tracks = false;
+        let mut at = None;
+        for (id, v) in ebml_elements(seek) {
+            match id {
+                ID_SEEK_ID => is_tracks = v.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b)) == ID_TRACKS,
+                ID_SEEK_POS => at = Some(uint(v)),
+                _ => {}
+            }
+        }
+        if is_tracks {
+            return at;
+        }
+    }
+    None
+}
+
+/// The elements of an in-memory EBML body, as `(id, data)`; stops at anything malformed.
+fn ebml_elements(buf: &[u8]) -> Vec<(u32, &[u8])> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < buf.len() && out.len() < 256 {
+        let Some(e) = ebml_header(&buf[pos..]) else { break };
+        let start = pos + e.hdr as usize;
+        let end = match e.size {
+            Some(s) => usize::try_from(s).ok().and_then(|s| start.checked_add(s)),
+            None => Some(buf.len()),
+        };
+        let Some(end) = end.filter(|e| *e <= buf.len()) else { break };
+        out.push((e.id, &buf[start..end]));
+        pos = end;
+    }
+    out
+}
+
+fn uint(b: &[u8]) -> u64 {
+    b.iter().take(8).fold(0u64, |a, v| (a << 8) | u64::from(*v))
+}
+
+fn float(b: &[u8]) -> Option<f64> {
+    match b.len() {
+        4 => Some(f64::from(f32::from_be_bytes(b.try_into().ok()?))),
+        8 => Some(f64::from_be_bytes(b.try_into().ok()?)),
+        _ => None,
+    }
+}
+
+/// Body of a `Tracks` element: the first video track.
+pub(crate) fn parse_mkv_tracks(body: &[u8]) -> Option<Projection> {
+    for (id, entry) in ebml_elements(body) {
+        if id != ID_TRACK_ENTRY {
+            continue;
+        }
+        let mut video = None;
+        let mut is_video = false;
+        for (id, v) in ebml_elements(entry) {
+            match id {
+                ID_TRACK_TYPE => is_video = uint(v) == 1,
+                ID_VIDEO => video = Some(v),
+                _ => {}
+            }
+        }
+        if is_video {
+            return parse_mkv_video(video?);
+        }
+    }
+    None
+}
+
+/// Body of a `Video` element.
+fn parse_mkv_video(body: &[u8]) -> Option<Projection> {
+    let mut stereo = StereoLayout::Mono;
+    let mut kind = ProjectionKind::Flat;
+    let mut private: &[u8] = &[];
+    let mut pose = (0.0, 0.0, 0.0);
+    for (id, v) in ebml_elements(body) {
+        match id {
+            ID_STEREO_MODE => {
+                stereo = match uint(v) {
+                    1 | 11 => StereoLayout::LeftRight,
+                    2 | 3 => StereoLayout::TopBottom,
+                    _ => StereoLayout::Mono,
+                }
+            }
+            ID_PROJECTION => {
+                for (id, v) in ebml_elements(v) {
+                    match id {
+                        ID_PROJ_TYPE => {
+                            kind = match uint(v) {
+                                0 => ProjectionKind::Flat,
+                                1 => ProjectionKind::Equirectangular,
+                                2 => ProjectionKind::Cubemap,
+                                _ => ProjectionKind::Mesh,
+                            }
+                        }
+                        ID_PROJ_PRIVATE => private = v,
+                        ID_POSE_YAW => pose.0 = float(v).unwrap_or(0.0),
+                        ID_POSE_PITCH => pose.1 = float(v).unwrap_or(0.0),
+                        ID_POSE_ROLL => pose.2 = float(v).unwrap_or(0.0),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut coverage = (360.0, 180.0);
+    if kind == ProjectionKind::Equirectangular
+        && let (Some(t), Some(b), Some(l), Some(r)) = (be32(private, 4), be32(private, 8), be32(private, 12), be32(private, 16))
+    {
+        // Same bounds as the MP4 `equi` box (private data = version/flags + four 0.32 fractions).
+        let frac = |a: u32, b: u32| (f64::from(a) + f64::from(b)) / 4_294_967_296.0;
+        coverage = (360.0 * (1.0 - frac(l, r)), 180.0 * (1.0 - frac(t, b)));
+    }
+    finish(kind, stereo, pose, coverage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut v = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(payload);
+        v
+    }
+
+    fn full(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        bx(kind, &[&[0u8; 4][..], payload].concat())
+    }
+
+    fn fx(deg: f64) -> [u8; 4] {
+        ((deg * 65536.0) as i32).to_be_bytes()
+    }
+
+    fn sv3d(proj_box: Vec<u8>, pose: (f64, f64, f64)) -> Vec<u8> {
+        let prhd = full(b"prhd", &[fx(pose.0), fx(pose.1), fx(pose.2)].concat());
+        bx(b"sv3d", &[full(b"svhd", b"test\0"), bx(b"proj", &[prhd, proj_box].concat())].concat())
+    }
+
+    /// A whole MP4: `ftyp`, an `mdat` of `mdat_len` zero bytes, `moov` last (as ffmpeg writes it) or first.
+    fn mp4_with_entry(entry_children: &[u8], handler: &[u8; 4], moov_first: bool, extra_trak: &[u8]) -> Vec<u8> {
+        let mut entry_body = vec![0u8; 78];
+        entry_body.extend_from_slice(entry_children);
+        let entry = bx(b"avc1", &entry_body);
+        let stsd = full(b"stsd", &[&1u32.to_be_bytes()[..], &entry].concat());
+        let stbl = bx(b"stbl", &[full(b"stts", &[0u8; 4]), stsd].concat());
+        let minf = bx(b"minf", &[full(b"vmhd", &[0u8; 8]), stbl].concat());
+        let hdlr = full(b"hdlr", &[&[0u8; 4][..], handler, &[0u8; 12]].concat());
+        let mdia = bx(b"mdia", &[full(b"mdhd", &[0u8; 20]), hdlr, minf].concat());
+        let trak = bx(b"trak", &[full(b"tkhd", &[0u8; 80]), mdia, extra_trak.to_vec()].concat());
+        let moov = bx(b"moov", &[full(b"mvhd", &[0u8; 96]), trak].concat());
+        let ftyp = bx(b"ftyp", b"isom\0\0\0\0isom");
+        let mdat = bx(b"mdat", &vec![0u8; 50_000]);
+        if moov_first { [ftyp, moov, mdat].concat() } else { [ftyp, mdat, moov].concat() }
+    }
+
+    fn detect_bytes(b: &[u8]) -> Option<Projection> {
+        detect_reader(&mut Cursor::new(b), b.len() as u64)
+    }
+
+    #[test]
+    fn mp4_v2_equirectangular_with_pose_and_stereo() {
+        let equi = full(b"equi", &[0u8; 16]);
+        let st3d = full(b"st3d", &[1]);
+        let entry = [st3d, sv3d(equi, (90.0, -15.5, 3.0))].concat();
+        let p = detect_bytes(&mp4_with_entry(&entry, b"vide", false, &[])).expect("detected");
+        assert_eq!(p.kind, ProjectionKind::Equirectangular);
+        assert_eq!(p.stereo, StereoLayout::TopBottom);
+        assert_eq!((p.yaw, p.pitch, p.roll), (90.0, -15.5, 3.0));
+        assert_eq!((p.coverage_h, p.coverage_v), (360.0, 180.0));
+        assert_eq!(p.source, ProjectionSource::Metadata);
+        // Same file with moov first.
+        assert_eq!(detect_bytes(&mp4_with_entry(&entry, b"vide", true, &[])), Some(p));
+    }
+
+    #[test]
+    fn mp4_v2_vr180_bounds_and_cubemap_and_mesh() {
+        // left and right bounds of a quarter each: 180 degrees wide.
+        let q = (1u32 << 30).to_be_bytes();
+        let equi = full(b"equi", &[&[0u8; 8][..], &q, &q].concat());
+        let p = detect_bytes(&mp4_with_entry(&sv3d(equi, (0.0, 0.0, 0.0)), b"vide", false, &[])).unwrap();
+        assert!((p.coverage_h - 180.0).abs() < 1e-9 && p.coverage_v == 180.0);
+
+        let cbmp = full(b"cbmp", &[0u8; 8]);
+        let p = detect_bytes(&mp4_with_entry(&sv3d(cbmp, (0.0, 0.0, 0.0)), b"vide", false, &[])).unwrap();
+        assert_eq!(p.kind, ProjectionKind::Cubemap);
+        assert!(p.is_unsupported() && !p.is_360());
+
+        let mshp = full(b"mshp", &[0u8; 8]);
+        let p = detect_bytes(&mp4_with_entry(&sv3d(mshp, (0.0, 0.0, 0.0)), b"vide", false, &[])).unwrap();
+        assert_eq!(p.kind, ProjectionKind::Mesh);
+    }
+
+    #[test]
+    fn mp4_without_spherical_boxes_or_audio_track_is_flat() {
+        assert_eq!(detect_bytes(&mp4_with_entry(&[], b"vide", false, &[])), None);
+        // an audio track carrying the boxes is not a video track
+        let equi = full(b"equi", &[0u8; 16]);
+        assert_eq!(detect_bytes(&mp4_with_entry(&sv3d(equi, (0.0, 0.0, 0.0)), b"soun", false, &[])), None);
+        // st3d alone (flat stereo video) is not 360
+        assert_eq!(detect_bytes(&mp4_with_entry(&full(b"st3d", &[2]), b"vide", false, &[])), None);
+    }
+
+    fn xmp(extra: &str) -> Vec<u8> {
+        let xml = format!(
+            "<?xml version=\"1.0\"?><rdf:SphericalVideo xmlns:rdf=\"x\" xmlns:GSpherical=\"y\">\
+             <GSpherical:Spherical>true</GSpherical:Spherical>\
+             <GSpherical:ProjectionType>equirectangular</GSpherical:ProjectionType>{extra}</rdf:SphericalVideo>"
+        );
+        bx(b"uuid", &[&V1_UUID[..], xml.as_bytes()].concat())
+    }
+
+    #[test]
+    fn mp4_google_v1_xmp() {
+        let u = xmp("<GSpherical:StereoMode>left-right</GSpherical:StereoMode>\
+                     <GSpherical:InitialViewHeadingDegrees>90</GSpherical:InitialViewHeadingDegrees>\
+                     <GSpherical:InitialViewPitchDegrees>-10</GSpherical:InitialViewPitchDegrees>");
+        let p = detect_bytes(&mp4_with_entry(&[], b"vide", false, &u)).expect("v1");
+        assert_eq!(p.kind, ProjectionKind::Equirectangular);
+        assert_eq!(p.stereo, StereoLayout::LeftRight);
+        assert_eq!((p.yaw, p.pitch, p.roll), (90.0, -10.0, 0.0));
+    }
+
+    #[test]
+    fn xmp_variants() {
+        // attribute style, cropped panorama (half the width and height), not spherical, wrong uuid
+        let attr = "<rdf:Description GSpherical:Spherical=\"true\" GSpherical:ProjectionType=\"equirectangular\" \
+                    GSpherical:FullPanoWidthPixels=\"4000\" GSpherical:CroppedAreaImageWidthPixels=\"2000\" \
+                    GSpherical:FullPanoHeightPixels=\"2000\" GSpherical:CroppedAreaImageHeightPixels=\"1000\"/>";
+        let p = parse_xmp(attr).unwrap();
+        assert_eq!((p.coverage_h, p.coverage_v), (180.0, 90.0));
+        assert_eq!(parse_xmp("<GSpherical:Spherical>false</GSpherical:Spherical>"), None);
+        assert_eq!(parse_xmp("no xmp here"), None);
+        assert_eq!(parse_xmp_uuid(b"0123456789abcdef<GSpherical:Spherical>true</GSpherical:Spherical>"), None);
+        assert_eq!(parse_xmp_uuid(b"short"), None);
+    }
+
+    #[test]
+    fn mp4_truncated_and_garbage_never_panic() {
+        let equi = full(b"equi", &[0u8; 16]);
+        let good = mp4_with_entry(&sv3d(equi, (1.0, 2.0, 3.0)), b"vide", false, &[]);
+        assert!(detect_bytes(&good).is_some());
+        for cut in (0..good.len()).step_by(997).chain(good.len() - 300..good.len()) {
+            let _ = detect_bytes(&good[..cut]); // must not panic; usually None
+        }
+        // moov cut inside: None
+        assert_eq!(detect_bytes(&good[..good.len() - 10]), None);
+        // every single-byte corruption of the metadata area stays safe
+        let tail = good.len() - 400;
+        for i in tail..good.len() {
+            let mut bad = good.clone();
+            bad[i] ^= 0xFF;
+            let _ = detect_bytes(&bad);
+        }
+        // sizes that point backwards / overflow
+        let mut evil = good.clone();
+        let moov_at = good.len() - bx(b"moov", &[]).len();
+        let _ = moov_at;
+        for b in evil.iter_mut().skip(4).step_by(7) {
+            *b = 0xFF;
+        }
+        let _ = detect_bytes(&evil);
+        assert_eq!(detect_bytes(&[]), None);
+        assert_eq!(detect_bytes(&[0u8; 7]), None);
+        assert_eq!(detect_bytes(&vec![0xABu8; 5000]), None);
+        let mut zero_sized = bx(b"ftyp", b"isom");
+        zero_sized.extend_from_slice(&[0, 0, 0, 0, b'f', b'r', b'e', b'e', 1, 2, 3]);
+        assert_eq!(detect_bytes(&zero_sized), None);
+    }
+
+    // --- Matroska ---
+
+    fn vint(n: usize) -> Vec<u8> {
+        assert!(n < 1 << 28);
+        if n < 127 { vec![0x80 | n as u8] } else { (0x1000_0000u32 | n as u32).to_be_bytes().to_vec() }
+    }
+
+    fn el(id: u32, body: &[u8]) -> Vec<u8> {
+        let mut idb: Vec<u8> = id.to_be_bytes().iter().copied().skip_while(|b| *b == 0).collect();
+        idb.extend(vint(body.len()));
+        idb.extend_from_slice(body);
+        idb
+    }
+
+    fn mkv_tracks(projection: Option<Vec<u8>>, stereo: Option<u8>, track_type: u8) -> Vec<u8> {
+        let mut video = Vec::new();
+        if let Some(s) = stereo {
+            video.extend(el(ID_STEREO_MODE, &[s]));
+        }
+        if let Some(p) = projection {
+            video.extend(el(ID_PROJECTION, &p));
+        }
+        el(ID_TRACKS, &el(ID_TRACK_ENTRY, &[el(ID_TRACK_TYPE, &[track_type]), el(ID_VIDEO, &video)].concat()))
+    }
+
+    fn mkv_file(segment_children: &[u8]) -> Vec<u8> {
+        [el(0x1A45_DFA3, &el(0x4282, b"matroska")), el(ID_SEGMENT, segment_children)].concat()
+    }
+
+    fn proj(kind: u8, yaw: f32, pitch: f32, roll: f32, private: &[u8]) -> Vec<u8> {
+        let mut v = el(ID_PROJ_TYPE, &[kind]);
+        if !private.is_empty() {
+            v.extend(el(ID_PROJ_PRIVATE, private));
+        }
+        v.extend(el(ID_POSE_YAW, &yaw.to_be_bytes()));
+        v.extend(el(ID_POSE_PITCH, &f64::from(pitch).to_be_bytes()));
+        v.extend(el(ID_POSE_ROLL, &roll.to_be_bytes()));
+        v
+    }
+
+    #[test]
+    fn matroska_projection_pose_and_stereo() {
+        let tracks = mkv_tracks(Some(proj(1, 45.0, -20.0, 5.0, &[])), Some(3), 1);
+        let file = mkv_file(&[el(0xEC, &[0; 100]), tracks].concat());
+        let p = detect_bytes(&file).expect("mkv");
+        assert_eq!(p.kind, ProjectionKind::Equirectangular);
+        assert_eq!(p.stereo, StereoLayout::TopBottom);
+        assert_eq!((p.yaw, p.pitch, p.roll), (45.0, -20.0, 5.0));
+        // side-by-side
+        let f = mkv_file(&mkv_tracks(Some(proj(1, 0.0, 0.0, 0.0, &[])), Some(1), 1));
+        assert_eq!(detect_bytes(&f).unwrap().stereo, StereoLayout::LeftRight);
+        // cubemap, rectangular, no projection, audio-only track
+        let f = mkv_file(&mkv_tracks(Some(proj(2, 0.0, 0.0, 0.0, &[])), None, 1));
+        assert_eq!(detect_bytes(&f).unwrap().kind, ProjectionKind::Cubemap);
+        assert_eq!(detect_bytes(&mkv_file(&mkv_tracks(Some(proj(0, 0.0, 0.0, 0.0, &[])), None, 1))), None);
+        assert_eq!(detect_bytes(&mkv_file(&mkv_tracks(None, Some(2), 1))), None);
+        assert_eq!(detect_bytes(&mkv_file(&mkv_tracks(Some(proj(1, 0.0, 0.0, 0.0, &[])), None, 2))), None);
+    }
+
+    #[test]
+    fn matroska_equirectangular_bounds() {
+        let q = (1u32 << 30).to_be_bytes();
+        let private = [&[0u8; 12][..], &q, &q].concat();
+        let f = mkv_file(&mkv_tracks(Some(proj(1, 0.0, 0.0, 0.0, &private)), None, 1));
+        let p = detect_bytes(&f).unwrap();
+        assert!((p.coverage_h - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn matroska_tracks_after_clusters_found_through_seekhead() {
+        let tracks = mkv_tracks(Some(proj(1, 0.0, 0.0, 0.0, &[])), None, 1);
+        let cluster = el(ID_CLUSTER, &[0u8; 300]);
+        // SeekHead placed first, pointing at Tracks after the cluster; positions are relative to the segment data.
+        let seek_len = |pos: usize| {
+            el(ID_SEEKHEAD, &el(ID_SEEK, &[el(ID_SEEK_ID, &ID_TRACKS.to_be_bytes()), el(ID_SEEK_POS, &(pos as u32).to_be_bytes())].concat()))
+        };
+        let head_len = seek_len(0).len();
+        let head = seek_len(head_len + cluster.len());
+        let f = mkv_file(&[head, cluster.clone(), tracks.clone()].concat());
+        assert!(detect_bytes(&f).is_some());
+        // Without a SeekHead there is nothing to find.
+        let f = mkv_file(&[cluster, tracks].concat());
+        assert_eq!(detect_bytes(&f), None);
+    }
+
+    #[test]
+    fn matroska_truncated_and_garbage_never_panic() {
+        let f = mkv_file(&mkv_tracks(Some(proj(1, 10.0, 0.0, 0.0, &[])), Some(2), 1));
+        assert!(detect_bytes(&f).is_some());
+        for cut in 0..f.len() {
+            let _ = detect_bytes(&f[..cut]);
+        }
+        for i in 0..f.len() {
+            let mut bad = f.clone();
+            bad[i] ^= 0xA5;
+            let _ = detect_bytes(&bad);
+        }
+        // unknown-size segment is fine; unknown-size element before Tracks is not skippable
+        let tracks = mkv_tracks(Some(proj(1, 0.0, 0.0, 0.0, &[])), None, 1);
+        let mut unknown = el(0x1A45_DFA3, &el(0x4282, b"webm"));
+        unknown.extend([0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        unknown.extend(tracks);
+        assert!(detect_bytes(&unknown).is_some());
+    }
+
+    #[test]
+    fn ebml_header_rejects_garbage() {
+        assert!(ebml_header(&[]).is_none());
+        assert!(ebml_header(&[0x00, 0x80]).is_none());
+        assert!(ebml_header(&[0xAE]).is_none());
+        let h = ebml_header(&[0xAE, 0x82]).unwrap();
+        assert_eq!((h.id, h.size, h.hdr), (0xAE, Some(2), 2));
+        assert_eq!(ebml_header(&[0xAE, 0xFF]).unwrap().size, None);
+    }
+
+    #[test]
+    fn extension_gate_skips_other_files() {
+        assert_eq!(container_for_extension(Path::new("a.MP4")), Some(Container::Mp4));
+        assert_eq!(container_for_extension(Path::new("a.webm")), Some(Container::Matroska));
+        assert_eq!(container_for_extension(Path::new("a.avi")), None);
+        assert_eq!(container_for_extension(Path::new("noext")), None);
+        assert_eq!(detect(Path::new("definitely-missing.avi")), None);
+        assert_eq!(detect(Path::new("definitely-missing.mp4")), None);
+    }
+
+    #[test]
+    fn override_to_projection() {
+        let p = ProjectionOverride::Equirectangular { stereo: StereoLayout::TopBottom }.to_projection();
+        assert!(p.is_360() && p.stereo == StereoLayout::TopBottom && p.source == ProjectionSource::Override);
+        let p = ProjectionOverride::Equirectangular180 { stereo: StereoLayout::Mono }.to_projection();
+        assert_eq!((p.coverage_h, p.coverage_v), (180.0, 180.0));
+        let p = ProjectionOverride::Flat.to_projection();
+        assert!(!p.is_360() && p.source == ProjectionSource::Override);
+    }
+}

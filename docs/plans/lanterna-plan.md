@@ -91,7 +91,7 @@
 - [x] Finestra principale e controlli definitivi: barra inferiore, barra superiore col titolo, OSD, simbolo play/pausa centrale
 - [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
 - [x] Scala DPI per monitor (verificata al 150%)
-- [ ] Verificare altre scale DPI e lo spostamento tra monitor con DPI diversi
+- [x] Verificare altre scale DPI e lo spostamento tra monitor con DPI diversi (96, 120, 144, 192 DPI e `WM_DPICHANGED` simulato: tutto proporzionato e nitido; con il pannello impostazioni aperto la barra ora si restringe nello spazio libero)
 - [x] Scorciatoie da tastiera e rotella del mouse (tabella nella specifica)
 - [x] Schermata vuota, apertura file (Ctrl+O) e trascinamento dei file
 - [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
@@ -105,6 +105,7 @@
 - [x] Istanza singola: il doppio clic su un altro file lo apre nella finestra esistente
 - [x] Tasti multimediali e pannello "in riproduzione" di Windows (SMTC)
 - [x] Pulsanti nell'anteprima della barra delle applicazioni (funzionano; aspetto delle icone non verificato a occhio)
+- [ ] Guardare le icone dei pulsanti nell'anteprima (su questo PC la barra delle applicazioni è nascosta; script pronto: `windows/tools/check-taskbar.ps1`)
 - [x] Picture-in-Picture (finestra sempre in primo piano, tasto I)
 - [x] Pannello delle impostazioni essenziali (Ctrl+,)
 - [x] Accessibilità dei controlli disegnati a mano (UI Automation, verificata con `windows/tools/verify-uia.ps1`)
@@ -112,11 +113,22 @@
 - [x] Nucleo: applicare le impostazioni senza riavviare (`Player::update_settings`; la lingua audio vale dal video successivo)
 - [x] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno (`on_tracks_changed`)
 - [x] Nucleo: tracce scelte nell'hook `on_preloaded` di mpv, ripresa con `start=` al caricamento (niente salto dopo), avviso immediato all'interfaccia
-- [ ] Nome dell'app nel pannello "in riproduzione" (serve un AppUserModelID, da fare con l'installer)
+- [x] Nome dell'app nel pannello "in riproduzione" (AppUserModelID `Lanterna.Player` nel programma e nel collegamento)
 - [x] Ridotto il ritardo sul 4K HDR rispetto al prototipo da ~43 a ~12 ms
 - [ ] Restano ~15–20 ms tra file caricato e primo fotogramma, probabilmente lavoro della GPU dell'interfaccia durante l'avvio del video (`window.rs`, `ui/`)
 
 - [x] Aspetto ispirato a Liquid Glass (GPT-6.3 Astra): vetro traslucido a strati, riflessi sui bordi, ombre pre-calcolate, capsule, accento ambra; nessuna sfocatura del video (impossibile senza copiare i fotogrammi); avvio invariato (1080p 209 ms contro 203 del prototipo, 4K 236 contro 218)
+
+### 3.D Video a 360°
+
+- Richiesta del 2026-12-16. Riconoscimento e disegno nel nucleo (condivisi con macOS), interazione nelle interfacce.
+- Disegno sulla GPU con uno shader GLSL di mpv (equirettangolare → prospettica), parametri aggiornati dal vivo; niente filtro `v360` su CPU.
+
+- [x] Nucleo: riconoscere i metadati sferici (MP4 `sv3d`/`st3d`, MKV Projection/StereoMode, Google XMP) e la disposizione stereo
+- [x] Nucleo: shader di proiezione, stato della vista (direzione, inclinazione, campo visivo) e API per cambiarla; attivazione manuale per i file senza metadati
+- [x] Video di prova a 360° (equirettangolare, mono e sopra-sotto) generati da `tools/make-samples.sh`, con metadati
+- [ ] Windows: trascinamento per guardarsi intorno con inerzia, rotella per lo zoom, Ctrl+frecce, R per ripristinare, bussola, voce di menu, accessibilità
+- [ ] Verifica: fluidità del trascinamento a 4K, tempi di avvio invariati per i video normali
 
 ### 3.C Distribuzione
 
@@ -128,8 +140,9 @@
 - [x] Disinstallazione pulita (file e chiavi di registro; impostazioni utente conservate a scelta)
 - [x] Script di build dell'installer (`installer/build.ps1`) e versione nelle proprietà del file
 - [x] Prova automatica (`installer/test-install.ps1`): installazione, avvio con il comando registrato, aggiornamento sopra l'app in esecuzione, disinstallazione
-- [ ] Provare a mano la procedura guidata interattiva (testi, collegamento sul desktop, "Avvia Lanterna", domanda sui dati alla disinstallazione)
-- [ ] Firma del codice (quando ci sarà il certificato)
+- [x] Provare la procedura guidata interattiva (testi, collegamento sul desktop, "Avvia Lanterna", domanda sui dati alla disinstallazione con Sì e No)
+- [x] Firma opzionale in `installer/build.ps1` (`-CertThumbprint` o `-PfxPath`; firma programma, setup e disinstallazione con marca temporale), provata con un certificato temporaneo
+- [ ] Acquistare un certificato di firma del codice e firmare la prima versione pubblica
 
 ## Fase 4 — Interfaccia macOS (`macos/`)
 

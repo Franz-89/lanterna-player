@@ -210,7 +210,8 @@ impl Scene {
 
     fn feedback(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
-        let (cw, ch) = ui.client_dip();
+        let ch = ui.client_dip().1;
+        let cw = ui.content_width_dip();
         let p = ui.glyph_progress;
         self.glyph.set_opacity(1.0 - p * p)?;
         if p < 1.0 {
@@ -277,7 +278,7 @@ impl Scene {
             self.tooltip_size = (w.min(theme::TOOLTIP_MAX_W), if image { pad + th + caption } else { caption });
         }
         let (w, h) = self.tooltip_size;
-        let max_x = (ui.client_dip().0 - w - 8.0).max(8.0);
+        let max_x = (ui.content_width_dip() - w - 8.0).max(8.0);
         let x = (v.anchor_px / s - w / 2.0).clamp(8.0, max_x);
         let y = (bar_y - theme::TOOLTIP_GAP - h).max(0.0);
         let radius = theme::TOOLTIP_RADIUS.min(h / 2.0);
