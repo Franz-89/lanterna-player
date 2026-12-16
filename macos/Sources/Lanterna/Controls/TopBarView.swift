@@ -36,6 +36,9 @@ final class TopBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The title is spoken once, as the label of the video area; neither it nor its drop shadow is read here.
+    override func accessibilityChildren() -> [Any]? { [] }
+
     var title: String {
         get { titleField.stringValue }
         set {

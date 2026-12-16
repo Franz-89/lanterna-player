@@ -149,3 +149,41 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 }
+
+@MainActor
+final class AccessibilityTreeTests: XCTestCase {
+    /// Every accessibility element under the window, in reading order, as AppKit computes it.
+    private func tree(_ window: NSWindow) -> [(role: NSAccessibility.Role?, label: String?, depth: Int)] {
+        var out: [(NSAccessibility.Role?, String?, Int)] = []
+        func walk(_ node: Any, _ depth: Int) {
+            guard let el = node as? NSAccessibilityProtocol else { return }
+            out.append((el.accessibilityRole(), el.accessibilityLabel() ?? el.accessibilityValue() as? String, depth))
+            for child in el.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+        }
+        walk(window, 0)
+        return out
+    }
+
+    func testTreeHasOneElementPerControlTheTitleOnceAndTheVideoArea() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        let controls = ControlsView()
+        controls.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        window.contentView?.addSubview(controls)
+        controls.topBar.title = "Il mio video"
+        controls.videoArea.title = "Il mio video"
+        controls.videoArea.hasMedia = true
+        controls.bottomBar.apply(BarModel(hasMedia: true, position: 5, duration: 60), force: true)
+        controls.osd.show("Volume 40 %", hold: 1, maxWidth: 400)
+        let nodes = tree(window)
+        let dump = nodes.map { "\(String(repeating: " ", count: $0.depth))\($0.role?.rawValue ?? "-") \($0.label ?? "")" }.joined(separator: "\n")
+        XCTAssertTrue(nodes.contains { $0.label == "Video: Il mio video" }, dump)
+        XCTAssertFalse(nodes.contains { $0.role == .image }, dump)
+        XCTAssertEqual(nodes.filter { $0.label?.contains("Il mio video") == true }.count, 1, dump)  // the title, once, in the video area
+        // Buttons and sliders have no children: one element each.
+        for view in [controls.bottomBar.playPause, controls.bottomBar.mute, controls.bottomBar.elapsed, controls.bottomBar.total] as [NSView] {
+            XCTAssertEqual(view.accessibilityChildren()?.count ?? 0, 0, dump)
+        }
+        let texts = nodes.filter { $0.role == .staticText }
+        XCTAssertEqual(texts.count, 1, dump)  // the elapsed time; no title copies, OSD, tooltip or time texts
+    }
+}

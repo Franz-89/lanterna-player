@@ -39,6 +39,8 @@ class HoverControl: NSView {
     // MARK: Accessibility
 
     override func isAccessibilityElement() -> Bool { true }
+    /// One element per control: the symbol or the text drawn inside it is not a separate thing to read.
+    override func accessibilityChildren() -> [Any]? { [] }
     override func isAccessibilityEnabled() -> Bool { isEnabled }
 
     override func accessibilityPerformPress() -> Bool {
