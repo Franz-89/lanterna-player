@@ -14,27 +14,33 @@ final class TooltipMathTests: XCTestCase {
         XCTAssertEqual(TooltipMath.aspectFit(source: .zero, in: CGSize(width: 10, height: 10)), .zero)
     }
 
-    func testThumbSizeIsCappedByWidthAndHeight() {
+    func testThumbSizeIsCappedByWidthHeightAndRoom() {
         XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0).height, 117, accuracy: 0.01)
         let tall = TooltipMath.thumbSize(aspect: 0.5625)
         XCTAssertEqual(tall.height, 118, accuracy: 0.01)
         XCTAssertEqual(tall.width, 118 * 0.5625, accuracy: 0.01)
         XCTAssertEqual(TooltipMath.thumbSize(aspect: 0).width, 208, accuracy: 0.01)
+        // Little room above the bar: 100 - 14 - 32 - 7 - 8 = 39 high.
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0, barTop: 100).height, 39, accuracy: 0.01)
     }
 
     func testSizes() {
         let pill = TooltipMath.size(textWidth: 40, withThumb: false, aspect: 1.78)
-        XCTAssertEqual(pill, CGSize(width: 62, height: 30))
+        XCTAssertEqual(pill.size, CGSize(width: 72, height: 32))
+        XCTAssertFalse(pill.thumb)
         let card = TooltipMath.size(textWidth: 40, withThumb: true, aspect: 16.0 / 9.0)
-        XCTAssertEqual(card.width, 224, accuracy: 0.01)
-        XCTAssertLessThanOrEqual(card.height, Theme.tooltipMaxH)
-        XCTAssertLessThanOrEqual(card.width, Theme.tooltipMaxW)
+        XCTAssertTrue(card.thumb)
+        XCTAssertEqual(card.size.width, 222, accuracy: 0.01)
+        XCTAssertEqual(card.size.height, 7 + 117 + 32, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(card.size.width, Theme.tooltipMaxW)
+        // No room for a thumbnail: only the caption.
+        XCTAssertFalse(TooltipMath.size(textWidth: 40, withThumb: true, aspect: 1.78, barTop: 50).thumb)
     }
 
     func testFrameIsCentredAboveTheBarAndKeptInsideTheWindow() {
         let size = CGSize(width: 100, height: 30)
         let mid = TooltipMath.frame(anchorX: 400, size: size, barTop: 500, containerWidth: 800)
-        XCTAssertEqual(mid, CGRect(x: 350, y: 458, width: 100, height: 30))
+        XCTAssertEqual(mid, CGRect(x: 350, y: 456, width: 100, height: 30))
         XCTAssertEqual(TooltipMath.frame(anchorX: 0, size: size, barTop: 500, containerWidth: 800).minX, 8)
         XCTAssertEqual(TooltipMath.frame(anchorX: 800, size: size, barTop: 500, containerWidth: 800).maxX, 792)
         XCTAssertEqual(TooltipMath.frame(anchorX: 50, size: size, barTop: 20, containerWidth: 800).minY, 0)

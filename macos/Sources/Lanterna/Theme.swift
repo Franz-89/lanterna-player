@@ -20,6 +20,7 @@ enum Theme {
     // MARK: Colours
 
     static let text = white(0.95)
+    static let tooltipText = white(0.98)
     static let textDim = white(0.62)
     static let icon = white(0.92)
     static let iconDisabled = white(0.30)
@@ -32,8 +33,8 @@ enum Theme {
     static let sliderBuffered = white(0.35)
     static let sliderPlayed = white(0.96)
     static let topGradientStart = black(0.60)
-    static let tooltipBg = rgba(0.07, 0.07, 0.08, 0.92)
-    static let thumbPlaceholder = white(0.08)
+    static let tooltipBg = rgba(0.047, 0.055, 0.079, 0.78)
+    static let thumbPlaceholder = black(0.32)
     static let osdBg = black(0.62)
     static let glyphBg = black(0.55)
     /// The warm lantern light of the empty state and accents.
@@ -95,8 +96,18 @@ enum Theme {
     static let tooltipMaxH: CGFloat = 168
     static let tooltipThumbW: CGFloat = 208
     static let tooltipThumbMaxH: CGFloat = 118
-    static let tooltipPad: CGFloat = 8
-    static let tooltipGap: CGFloat = 12
+    static let tooltipPad: CGFloat = 7
+    static let tooltipGap: CGFloat = 14
+    static let tooltipRadius: CGFloat = 18
+    static let tooltipCaptionH: CGFloat = 32
+    static let tooltipThumbBorder = white(0.16)
+    static let tooltipShadowDrop: CGFloat = 4
+    static let tooltipShadowReach: CGFloat = 16
+    /// The glass look: a wash from the top, and the rim, as alphas of white at `glassStops`.
+    static let glassStops: [NSNumber] = [0, 0.24, 0.68, 1]
+    static let glassWash: [CGFloat] = [0.16, 0.045, 0, 0.055]
+    static let glassRim: [CGFloat] = [0.61, 0.26, 0.11, 0.30]
+    static let glassInnerStroke = black(0.15)
     static let emptyW: CGFloat = 560
     static let emptyH: CGFloat = 360
     static let emptyButtonW: CGFloat = 140
@@ -168,6 +179,7 @@ enum Theme {
     /// Body text for the times: the digits have a fixed width so the label does not jitter.
     static var bodyFont: NSFont { .monospacedDigitSystemFont(ofSize: fontBody, weight: .regular) }
     static var titleFont: NSFont { .systemFont(ofSize: fontTitle, weight: .semibold) }
+    static var tooltipFont: NSFont { .systemFont(ofSize: fontBody, weight: .semibold) }
     static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .regular) }
 
     // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
