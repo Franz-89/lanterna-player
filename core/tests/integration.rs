@@ -778,7 +778,7 @@ fn render_mode_loads_file_without_renderer() {
         let info = open_and_wait(&f, "h264-1080p.mp4");
         assert!((info.duration - 30.0).abs() < 1.0, "duration {}", info.duration);
         // Drawing and attaching need a renderer / the right config.
-        assert!(matches!(f.player.render_frame(0, 64, 64), Err(CoreError::InvalidArgument(_))));
+        assert!(matches!(f.player.render_frame(0, 64, 64, false), Err(CoreError::InvalidArgument(_))));
         f.player.detach_renderer();
         f.player.report_swap();
         f.player.shutdown();
@@ -825,6 +825,8 @@ mod gl {
         fn glCheckFramebufferStatus(target: u32) -> u32;
         fn glReadPixels(x: i32, y: i32, w: i32, h: i32, fmt: u32, ty: u32, data: *mut c_void);
         fn glFinish();
+        fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+        fn glClear(mask: u32);
     }
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -835,6 +837,7 @@ mod gl {
     const GL_RGBA: u32 = 0x1908;
     const GL_UNSIGNED_BYTE: u32 = 0x1401;
     const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+    const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
     const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
     const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
 
@@ -894,7 +897,7 @@ mod gl {
             let end = Instant::now() + Duration::from_secs(20);
             while Instant::now() < end && !drawn {
                 if host.ready.swap(false, Ordering::SeqCst) {
-                    drawn = f.player.render_frame(fbo as i32, w, h).expect("render");
+                    drawn = f.player.render_frame(fbo as i32, w, h, true).expect("render");
                     if drawn {
                         f.player.report_swap();
                     }
@@ -912,11 +915,29 @@ mod gl {
             }
             assert!(px.iter().any(|b| *b != 0), "framebuffer is still empty");
 
+            // A second render with no new frame must still draw (mpv redraws the last frame):
+            // clear the FBO to a known colour, render again, the colour must be gone.
+            // SAFETY: the FBO is bound and complete; `px` holds w*h RGBA bytes.
+            unsafe {
+                glClearColor(1.0, 0.0, 1.0, 1.0);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+            let again = f.player.render_frame(fbo as i32, w, h, true).expect("redraw");
+            let mut px2 = vec![0u8; (w * h * 4) as usize];
+            // SAFETY: as above.
+            unsafe {
+                glFinish();
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px2.as_mut_ptr().cast());
+            }
+            let magenta = (0..px2.len() / 4).filter(|i| px2[i * 4] == 255 && px2[i * 4 + 1] == 0 && px2[i * 4 + 2] == 255).count();
+            assert!(magenta < px2.len() / 4 / 2, "redraw without a new frame left the cleared colour ({again})");
+
             f.player.detach_renderer();
             let calls = host.calls.load(Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(300));
             assert_eq!(host.calls.load(Ordering::SeqCst), calls, "host called after detach");
-            assert!(matches!(f.player.render_frame(fbo as i32, w, h), Err(CoreError::InvalidArgument(_))));
+            assert!(matches!(f.player.render_frame(fbo as i32, w, h, true), Err(CoreError::InvalidArgument(_))));
             let t = Instant::now();
             f.player.shutdown();
             assert!(t.elapsed() < Duration::from_secs(10), "shutdown took {:?}", t.elapsed());

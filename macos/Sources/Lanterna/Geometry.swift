@@ -1,0 +1,17 @@
+import AppKit
+
+/// Pure window-size helpers.
+enum Geometry {
+    /// Largest content size with the video's aspect ratio that fits `fraction` of `area` in both directions.
+    static func fittedContentSize(video: NSSize, in area: NSSize, fraction: CGFloat) -> NSSize {
+        guard video.width > 0, video.height > 0, area.width > 0, area.height > 0 else { return area }
+        let scale = min(area.width * fraction / video.width, area.height * fraction / video.height)
+        return NSSize(width: (video.width * scale).rounded(), height: (video.height * scale).rounded())
+    }
+
+    /// Parses `Lanterna [file] [--measure]`: the first argument not starting with `-` is the file.
+    static func parseArguments(_ args: [String]) -> (file: String?, measure: Bool) {
+        let rest = args.dropFirst()
+        return (rest.first { !$0.hasPrefix("-") }, rest.contains("--measure"))
+    }
+}

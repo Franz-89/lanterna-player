@@ -4,7 +4,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ffi="$here/.."
-gen="$ffi/../Generated"
+gen="$ffi/../Sources/LanternaFFI"
+swiftgen="$ffi/../Sources/LanternaCore"
 mpv="${LANTERNA_MPV_DLL:-/opt/homebrew/lib/libmpv.2.dylib}"
 sample="$ffi/../../samples/h264-1080p.mp4"
 work="$(mktemp -d)"
@@ -14,7 +15,7 @@ bash "$ffi/generate-swift.sh" --debug
 lib="$ffi/target/aarch64-apple-darwin/debug"
 
 swiftc -o "$work/smoke" \
-  "$gen/lanterna_ffi.swift" "$here/swift-smoke/main.swift" \
+  "$swiftgen/lanterna_ffi.swift" "$here/swift-smoke/main.swift" \
   -Xcc -fmodule-map-file="$gen/module.modulemap" -I "$gen" \
   -L "$lib" -llanterna_ffi \
   -framework CoreFoundation -framework Security -framework SystemConfiguration

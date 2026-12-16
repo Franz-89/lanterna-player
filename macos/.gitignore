@@ -1,4 +1,5 @@
-Generated/
+Sources/LanternaFFI/
+Sources/LanternaCore/
 .build/
 build/
 ffi/target/

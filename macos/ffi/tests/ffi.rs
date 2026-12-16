@@ -150,6 +150,22 @@ fn truncated_file_does_not_load_cleanly() {
 }
 
 #[test]
+fn update_settings_applies_live() {
+    let Some(mpv) = mpv_path() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Arc::new(Recorder::default());
+    let player = make(&mpv, dir.path(), &rec);
+    let mut s = load_settings(dir.path().to_string_lossy().into_owned()).unwrap();
+    s.hardware_decoding = false;
+    s.subtitle_mode = SubtitleMode::Always;
+    s.volume = 35;
+    player.update_settings(s).unwrap();
+    player.open(sample("h264-1080p.mp4")).unwrap();
+    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    player.shutdown();
+}
+
+#[test]
 fn errors_are_mapped() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());

@@ -510,15 +510,22 @@ impl Player {
         self.inner.folder_position().map(|(i, n)| vec![i as u64, n as u64]).unwrap_or_default()
     }
 
+    /// Applies new settings at runtime (language preferences and subtitle mode for the next file,
+    /// hardware decoding and position memory immediately).
+    pub fn update_settings(&self, settings: Settings) -> Res<()> {
+        Ok(self.inner.update_settings(settings.into())?)
+    }
+
     // Render API. Call these on the thread that owns the current OpenGL context.
 
     pub fn attach_gl_renderer(&self, host: Arc<dyn RenderHost>) -> Res<()> {
         Ok(self.inner.attach_gl_renderer(Arc::new(HostAdapter(host)))?)
     }
 
-    /// Returns whether a frame was drawn; swap buffers and call `report_swap` only then.
-    pub fn render_frame(&self, fbo: i32, width: i32, height: i32) -> Res<bool> {
-        Ok(self.inner.render_frame(fbo, width, height)?)
+    /// Always draws (the last frame again when mpv has no new one), flipped vertically when `flip_y`
+    /// is set. Returns whether mpv reported a new frame; call `report_swap` after presenting only then.
+    pub fn render_frame(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Res<bool> {
+        Ok(self.inner.render_frame(fbo, width, height, flip_y)?)
     }
 
     pub fn report_swap(&self) {
