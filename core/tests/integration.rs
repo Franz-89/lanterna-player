@@ -349,6 +349,37 @@ fn reaching_the_end_clears_the_resume_entry() {
     });
 }
 
+/// Pressing play on the last frame of a finished file starts it again from the beginning.
+#[test]
+fn resuming_at_the_end_plays_again_from_the_start() {
+    run(120, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        f.player.set_speed(4.0).unwrap();
+        f.player.seek_absolute(18.0).unwrap();
+        wait_for(30, "end of file", || f.rec.eof.lock().unwrap().contains(&EndReason::Eof));
+        wait_for(10, "paused at the end", || {
+            let st = f.player.state();
+            st.eof_reached && st.paused
+        });
+        f.player.set_speed(1.0).unwrap();
+        f.player.toggle_pause().unwrap();
+        wait_for(10, "playing from the start", || {
+            let st = f.player.state();
+            !st.paused && !st.eof_reached && st.position < 5.0
+        });
+        // The same through `set_paused(false)`, which media keys use.
+        f.player.seek_absolute(19.5).unwrap();
+        wait_for(30, "end of file again", || f.player.state().eof_reached);
+        f.player.set_paused(false).unwrap();
+        wait_for(10, "playing from the start again", || {
+            let st = f.player.state();
+            !st.paused && !st.eof_reached && st.position < 5.0
+        });
+        f.player.shutdown();
+    });
+}
+
 #[test]
 fn truncated_file_does_not_panic() {
     run(60, |dll| {
