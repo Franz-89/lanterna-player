@@ -41,6 +41,7 @@ mod integrations;
 mod look_ui;
 mod menu_ui;
 mod pip;
+mod about_ui;
 mod settings_ui;
 mod uia_bridge;
 
@@ -134,7 +135,9 @@ pub struct App {
     menu_open: bool,
     aspect: Aspect,
     topmost: bool,
+    /// A side panel is open (the settings, or the About panel when `about_open`).
     settings_open: bool,
+    about_open: bool,
     dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
 
@@ -286,6 +289,7 @@ impl App {
             aspect: Aspect::Auto,
             topmost: false,
             settings_open: false,
+            about_open: false,
             dirty_settings: false,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
             info: None,

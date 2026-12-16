@@ -339,10 +339,14 @@ impl Scene {
         let s = ui.scale;
         let r = ui.settings_rect_px();
         let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
-        let body = Rect::new(r.x / s + slide, r.y / s, theme::SETTINGS_W, settings.model.height);
+        let height = settings.about.as_ref().map_or(settings.model.height, |a| a.height);
+        let body = Rect::new(r.x / s + slide, r.y / s, theme::SETTINGS_W, height);
         layer.place(&self.gfx, s, body, theme::SETTINGS_RADIUS, theme::SETTINGS_BG)?;
         layer.back.set_opacity(settings.t)?;
-        layer.front.paint(&self.gfx, (body.w, body.h), s, ui.settings_dirty.get(), |c| settings.model.draw(c))?;
+        layer.front.paint(&self.gfx, (body.w, body.h), s, ui.settings_dirty.get(), |c| match &settings.about {
+            Some(about) => about.draw(c),
+            None => settings.model.draw(c),
+        })?;
         ui.settings_dirty.set(false);
         Ok(())
     }

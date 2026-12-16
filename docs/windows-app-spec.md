@@ -89,6 +89,15 @@ Active when the core reports `projection().is_360()` (metadata, or a manual choi
 
 Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail buttons and progress (green while playing, yellow when paused, none when idle, ended, failed or of unknown duration; per-mille value, updated at most every 500 ms), Picture-in-Picture, context menu (tracks, subtitles, speed, aspect ratio, always on top), settings panel, file associations, UI Automation, installer.
 
+## About panel
+
+- **Entry**: last item of the context menu, "Informazioni su Lanterna" (after "Impostazioni..."; no shortcut).
+- **Panel**: the settings panel's glass overlay on the right edge (same width, corners, shadow, fade/slide, close button, Esc closes, click outside closes). It shares the overlay slot: opening it closes the settings and vice versa (also Ctrl+, while it is open), and the control bar shrinks the same way (`content_width_px`). Not available in Picture-in-Picture.
+- **Content**: the lantern of the empty state (scaled), "Lanterna", "Versione <CARGO_PKG_VERSION>", "Lettore video basato su mpv e FFmpeg.", then two buttons, "Apri le licenze" (opens `licenses\` next to the exe in Explorer through `ShellExecuteW` "open") and "Note sulle terze parti" (opens `THIRD-PARTY-NOTICES.txt` next to the exe; hidden when the file is missing; "Apri le licenze" is hidden when the folder is missing), and the list "Componenti di terze parti": one entry per component line of `licenses\README.txt` (`name version (licence) url`; name, version and the first licence of the parenthesis). Without the file the list shows "Licenze non disponibili". Everything below the header scrolls (wheel, Up/Down, PgUp/PgDn, Home/End).
+- **Layout of files**: the installer puts `licenses\` and `THIRD-PARTY-NOTICES.txt` in `{app}`; `windows\build.rs` copies the same two next to the exe in `target\<profile>\` so development builds match.
+- **Keyboard**: Tab / Shift+Tab / Left / Right move the focus among close and the buttons, Enter / Space activate, arrows scroll the list.
+- **UI Automation**: pane "Informazioni su Lanterna" with the close button, the version text, the invokable buttons and one text item per component.
+
 ## Verification required
 
 - `cargo build --release`, `cargo test` (workspace) and `cargo clippy --all-targets` with no warnings.
