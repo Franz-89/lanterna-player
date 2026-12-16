@@ -239,7 +239,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         controls.look.choose(item.choice)
     }
     @objc private func resetView(_ sender: Any?) { controls.look.resetView() }
-    @objc private func showSettings(_ sender: Any?) {}
+    @objc private func showSettings(_ sender: Any?) { controls.toggleSettings() }
     @objc private func openDocument(_ sender: Any?) { openFile() }
     @objc private func closeWindow(_ sender: Any?) { window.performClose(nil) }
 

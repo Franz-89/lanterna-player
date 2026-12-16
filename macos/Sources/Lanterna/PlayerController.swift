@@ -37,6 +37,18 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             mpvOptions: [], settings: loaded, listener: self)
     }
 
+    /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
+    /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
+    func updateSettings(_ new: Settings) {
+        settings = new
+        run("update settings") { try $0.updateSettings(settings: new) }
+        do {
+            try saveSettings(settings: new, dir: defaultDirs().configDir)
+        } catch {
+            Log.error("cannot save settings: \(error)")
+        }
+    }
+
     func open(_ path: String) throws {
         try player?.open(path: path)
     }

@@ -14,6 +14,14 @@ final class ControlsView: NSView {
 
     /// Whether the bars are shown (the target of the fade, not its current opacity).
     private(set) var isShown = false
+    /// How far the settings panel is shown (0 to 1): the bar, messages, tooltip and compass lay out in what
+    /// it leaves of the width, and the bar dims.
+    private(set) var settingsProgress: CGFloat = 0
+
+    /// Width of the area left of the settings panel.
+    var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: settingsProgress) }
+
+    private var shownAlpha: CGFloat { isShown ? SettingsLayout.barDim(progress: settingsProgress) : 0 }
 
     override var isFlipped: Bool { true }
 
@@ -39,31 +47,38 @@ final class ControlsView: NSView {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         bottomBar.frame = barFrame()
-        compass.frame.origin = CompassGeometry.origin(containerWidth: w)
+        compass.frame.origin = CompassGeometry.origin(containerWidth: contentWidth)
         placeOSD()
-        glyph.frame.origin = CGPoint(x: ((w - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
+        glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
+    }
+
+    /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
+    func setSettingsProgress(_ progress: CGFloat) {
+        settingsProgress = progress
+        layoutChildren()
+        if isShown { bottomBar.alphaValue = shownAlpha }
     }
 
     /// Where the bar sits. It stays here while hidden: the slide is an animation of the layer, and a hidden bar
     /// takes no pointer.
     private func barFrame() -> CGRect {
-        let width = BarLayout.barWidth(clientWidth: bounds.width)
+        let width = SettingsLayout.barWidth(client: bounds.width, progress: settingsProgress)
         return CGRect(
-            x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.barMargin - Theme.barH,
+            x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)
     }
 
     /// Shows a message in the OSD capsule, placed clear of the title.
     func showOSD(_ text: String, hold: TimeInterval) {
-        osd.show(text, hold: hold, maxWidth: bounds.width - 16)
+        osd.show(text, hold: hold, maxWidth: contentWidth - 16)
         placeOSD()
     }
 
     /// The capsule sits 20 pt from the top, or 54 when the title (visible with the controls) would run
     /// into it.
     private func placeOSD() {
-        let x = ((bounds.width - Theme.osdW) / 2).rounded()
-        let pillLeft = (bounds.width - osd.pillWidth) / 2
+        let x = ((contentWidth - Theme.osdW) / 2).rounded()
+        let pillLeft = (contentWidth - osd.pillWidth) / 2
         let collides = isShown && topBar.titleEnd + 12 > pillLeft
         osd.frame.origin = CGPoint(x: x, y: collides ? Theme.osdTopBelowTitle : Theme.osdTop)
     }
@@ -87,7 +102,7 @@ final class ControlsView: NSView {
         if osd.isActive { placeOSD() }
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
-            bottomBar.alphaValue = shown ? 1 : 0
+            bottomBar.alphaValue = shownAlpha
             compass.alphaValue = shown ? 1 : 0
             return
         }
@@ -97,7 +112,7 @@ final class ControlsView: NSView {
             context.timingFunction = Theme.easeOut
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
-            bottomBar.animator().alphaValue = shown ? 1 : 0
+            bottomBar.animator().alphaValue = shownAlpha
             compass.animator().alphaValue = shown ? 1 : 0
         }
         // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.

@@ -46,7 +46,7 @@ import Testing
     @Test func withoutMediaOnlyOpenCloseAboutFullscreenWork() {
         let ctx = MenuContext()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .close, .fullscreen])
+        #expect(Set(on) == [.about, .open, .close, .fullscreen, .settings])
     }
 
     @Test func playbackItemsFollowTheMedia() {
@@ -59,8 +59,9 @@ import Testing
         #expect(!enabled(.previousFile, ctx))
     }
 
-    @Test func settingsStayDisabledUntilThePanelExists() {
-        #expect(!enabled(.settings, MenuContext(hasMedia: true)))
+    @Test func settingsAreAlwaysAvailable() {
+        #expect(enabled(.settings, MenuContext(hasMedia: true)))
+        #expect(enabled(.settings, MenuContext()))
     }
 
     @Test func bareKeyItemsNeedThePlayerWindow() {

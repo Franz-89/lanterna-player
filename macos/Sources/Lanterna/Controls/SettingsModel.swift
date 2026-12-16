@@ -1,0 +1,388 @@
+import CoreGraphics
+import LanternaCore
+
+// The settings panel without any drawing: which rows it has, what a click or a key does, where every control
+// sits, and how a change is written into the settings. Port of `windows/src/ui/settings_panel.rs`; the view
+// (`SettingsPanelView`) only paints this model and forwards events to it. Coordinates are panel-local points,
+// origin top left.
+
+/// The settings the panel edits, in the order of the rows.
+enum SettingsRowID: CaseIterable {
+    case audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, seekStep, volumeStep
+}
+
+enum SettingsControl: Equatable {
+    /// Previous and next arrows around the current value (long lists).
+    case stepper(options: [String], selected: Int)
+    /// All choices side by side (short lists).
+    case segmented(options: [String], selected: Int)
+    case toggle(on: Bool)
+}
+
+struct SettingsRow: Equatable {
+    var id: SettingsRowID
+    var label: String
+    var hint: String?
+    var control: SettingsControl
+
+    var optionCount: Int {
+        switch control {
+        case .stepper(let options, _), .segmented(let options, _): options.count
+        case .toggle: 2
+        }
+    }
+
+    var selected: Int {
+        switch control {
+        case .stepper(_, let selected), .segmented(_, let selected): selected
+        case .toggle(let on): on ? 1 : 0
+        }
+    }
+
+    var selectedLabel: String {
+        switch control {
+        case .stepper(let options, let selected), .segmented(let options, let selected):
+            options.indices.contains(selected) ? options[selected] : ""
+        case .toggle(let on): on ? Strings.settingOn : Strings.settingOff
+        }
+    }
+
+    var height: CGFloat {
+        if case .toggle = control { return Theme.settingsSwitchRowH }
+        return Theme.settingsRowH
+    }
+}
+
+/// A clickable part of the panel.
+enum SettingsPart: Equatable, Hashable {
+    case close
+    /// Choice `j` of the segmented row `i`.
+    case segment(Int, Int)
+    case previous(Int)
+    case next(Int)
+    case toggle(Int)
+}
+
+/// A stop of the keyboard focus.
+enum SettingsStop: Equatable {
+    case close
+    case row(Int)
+}
+
+/// A value the user changed: `index` is the selected option (0 or 1 for switches).
+struct SettingsChange: Equatable {
+    var row: SettingsRowID
+    var index: Int
+}
+
+enum SettingsOutcome: Equatable {
+    case none
+    case changed(SettingsChange)
+    case close
+}
+
+/// Keys the panel reacts to.
+enum SettingsKey: Equatable {
+    case left, right, up, down
+    case tab(backwards: Bool)
+    case activate
+}
+
+// MARK: Value tables and the mapping between settings and rows
+
+enum SettingsRows {
+    /// Languages offered for the audio and subtitle preferences (ISO 639-1 code, Italian name).
+    static let languages: [(code: String, name: String)] = [
+        ("it", "Italiano"), ("en", "Inglese"), ("fr", "Francese"), ("de", "Tedesco"), ("es", "Spagnolo"),
+        ("pt", "Portoghese"), ("ja", "Giapponese"), ("ko", "Coreano"), ("zh", "Cinese"), ("ru", "Russo"),
+    ]
+    static let seekSteps: [UInt32] = [5, 10]
+    static let volumeSteps: [UInt32] = [2, 5, 10]
+    static let modes: [SubtitleMode] = [.auto, .always, .off]
+
+    /// Choices of a language row (the languages, then "Nessuna") and the one matching `current` (the first
+    /// preferred language). An unknown current language is listed first.
+    static func languageOptions(current: String?) -> (options: [String], selected: Int) {
+        var options = languages.map(\.name) + [Strings.noLanguage]
+        guard let code = current?.lowercased(), !code.isEmpty else { return (options, languages.count) }
+        if let index = languages.firstIndex(where: { $0.code == code }) { return (options, index) }
+        options.insert(Strings.languageName(code) ?? code.uppercased(), at: 0)
+        return (options, 0)
+    }
+
+    /// Preferred-language list after choosing option `index` of a row built by `languageOptions` for
+    /// `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
+    static func languageChoice(list: [String], index: Int) -> [String] {
+        let unknownFirst = list.first.map { first in !languages.contains { $0.code == first } } ?? false
+        let offset = unknownFirst ? 1 : 0
+        var out: [String] = []
+        if index >= offset, index - offset < languages.count {
+            out.append(languages[index - offset].code)
+        } else if index < offset, let first = list.first {
+            out.append(first)
+        }
+        for language in list where !out.contains(language) && out.count < 3 && index != offset + languages.count {
+            out.append(language)
+        }
+        return out
+    }
+
+    /// The rows for the current settings.
+    static func rows(for s: Settings) -> [SettingsRow] {
+        let audio = languageOptions(current: s.audioLanguages.first)
+        let subs = languageOptions(current: s.subtitleLanguages.first)
+        return [
+            SettingsRow(
+                id: .audioLanguage, label: Strings.settingAudioLanguage, hint: nil,
+                control: .stepper(options: audio.options, selected: audio.selected)),
+            SettingsRow(
+                id: .subtitleLanguage, label: Strings.settingSubtitleLanguage, hint: nil,
+                control: .stepper(options: subs.options, selected: subs.selected)),
+            SettingsRow(
+                id: .subtitleMode, label: Strings.settingSubtitleMode, hint: nil,
+                control: .segmented(
+                    options: [Strings.modeAuto, Strings.modeAlways, Strings.modeNever],
+                    selected: modes.firstIndex(of: s.subtitleMode) ?? 0)),
+            SettingsRow(
+                id: .rememberPosition, label: Strings.settingRemember, hint: Strings.settingRememberHint,
+                control: .toggle(on: s.rememberPosition)),
+            SettingsRow(
+                id: .hardwareDecoding, label: Strings.settingHwdec, hint: Strings.settingHwdecHint,
+                control: .toggle(on: s.hardwareDecoding)),
+            SettingsRow(
+                id: .seekStep, label: Strings.settingSeekStep, hint: nil,
+                control: .segmented(
+                    options: seekSteps.map { "\($0) s" }, selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
+            SettingsRow(
+                id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
+                control: .segmented(
+                    options: volumeSteps.map { "\($0) %" }, selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
+        ]
+    }
+
+    /// Writes a change into the settings. Returns false when nothing changed.
+    static func apply(_ change: SettingsChange, to s: inout Settings) -> Bool {
+        let before = s
+        switch change.row {
+        case .audioLanguage: s.audioLanguages = languageChoice(list: s.audioLanguages, index: change.index)
+        case .subtitleLanguage: s.subtitleLanguages = languageChoice(list: s.subtitleLanguages, index: change.index)
+        case .subtitleMode: s.subtitleMode = modes.indices.contains(change.index) ? modes[change.index] : .auto
+        case .rememberPosition: s.rememberPosition = change.index == 1
+        case .hardwareDecoding: s.hardwareDecoding = change.index == 1
+        case .seekStep: s.seekStepSecs = seekSteps.indices.contains(change.index) ? seekSteps[change.index] : 5
+        case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
+        }
+        return s != before
+    }
+}
+
+// MARK: The panel's state
+
+struct SettingsPanelModel {
+    var rows: [SettingsRow]
+    /// Scroll offset of the rows in points.
+    private(set) var scroll: CGFloat = 0
+    /// Height of the panel in points.
+    private(set) var height: CGFloat
+    var hot: SettingsPart?
+    var pressed: SettingsPart?
+    var focus: SettingsStop = .row(0)
+    /// The focus ring only shows once the keyboard has been used.
+    var focusVisible = false
+
+    /// Height of the footnote area under the last row.
+    static let footnoteH: CGFloat = 52
+    /// Space kept free under the rows.
+    static let bottomGap: CGFloat = 8
+
+    init(rows: [SettingsRow], height: CGFloat) {
+        self.rows = rows
+        self.height = height
+    }
+
+    private var innerW: CGFloat { Theme.settingsW - 2 * Theme.settingsPad }
+
+    func rowTop(_ i: Int) -> CGFloat {
+        Theme.settingsHeaderH + rows[..<i].reduce(0) { $0 + $1.height }
+    }
+
+    /// Total height of the rows and the footnote.
+    var contentHeight: CGFloat { rowTop(rows.count) + Self.footnoteH }
+
+    var maxScroll: CGFloat { max(contentHeight - height, 0) }
+
+    /// The height of the area the rows scroll in.
+    var viewportHeight: CGFloat { max(height - Theme.settingsHeaderH - Self.bottomGap, 0) }
+
+    mutating func setHeight(_ newHeight: CGFloat) {
+        height = newHeight
+        scroll = min(max(scroll, 0), maxScroll)
+    }
+
+    mutating func scrollBy(_ delta: CGFloat) {
+        scroll = min(max(scroll + delta, 0), maxScroll)
+    }
+
+    static var closeRect: CGRect {
+        CGRect(x: Theme.settingsW - Theme.settingsPad - 36, y: 18, width: 36, height: 36)
+    }
+
+    /// Rectangle of the control of row `i` (scrolled).
+    func controlRect(_ i: Int) -> CGRect {
+        let top = rowTop(i) - scroll
+        if case .toggle = rows[i].control {
+            return CGRect(x: Theme.settingsPad, y: top, width: innerW, height: Theme.settingsSwitchRowH - 6)
+        }
+        return CGRect(x: Theme.settingsPad, y: top + 25, width: innerW, height: Theme.settingsControlH)
+    }
+
+    var stepperArrowW: CGFloat { Theme.settingsControlH }
+
+    /// Every clickable part with its rectangle, scrolled; the close button is fixed.
+    func parts() -> [(part: SettingsPart, rect: CGRect)] {
+        var out: [(SettingsPart, CGRect)] = [(.close, Self.closeRect)]
+        for (i, row) in rows.enumerated() {
+            let r = controlRect(i)
+            switch row.control {
+            case .toggle:
+                out.append((.toggle(i), r))
+            case .stepper:
+                out.append((.previous(i), CGRect(x: r.minX, y: r.minY, width: stepperArrowW, height: r.height)))
+                out.append((.next(i), CGRect(x: r.minX + stepperArrowW, y: r.minY, width: r.width - stepperArrowW, height: r.height)))
+            case .segmented(let options, _):
+                let w = r.width / CGFloat(max(options.count, 1))
+                for j in options.indices {
+                    out.append((.segment(i, j), CGRect(x: r.minX + w * CGFloat(j), y: r.minY, width: w, height: r.height)))
+                }
+            }
+        }
+        return out
+    }
+
+    /// The part under a panel-local point. Rows scrolled under the header are not clickable there.
+    func hit(_ x: CGFloat, _ y: CGFloat) -> SettingsPart? {
+        let inRows = y >= Theme.settingsHeaderH && y < height - Self.bottomGap
+        let point = CGPoint(x: x, y: y)
+        return parts().first { $0.rect.contains(point) && ($0.part == .close || inRows) }?.part
+    }
+
+    var stops: [SettingsStop] { [.close] + rows.indices.map { .row($0) } }
+
+    private mutating func scrollToFocus() {
+        guard case .row(let i) = focus else { return }
+        let top = rowTop(i), h = rows[i].height
+        if top - scroll < Theme.settingsHeaderH {
+            scroll = top - Theme.settingsHeaderH
+        } else if top + h - scroll > height - Self.bottomGap {
+            scroll = top + h - height + Self.bottomGap
+        }
+        scroll = min(max(scroll, 0), maxScroll)
+    }
+
+    private mutating func moveFocus(_ delta: Int) {
+        let all = stops
+        let at = all.firstIndex(of: focus) ?? 0
+        focus = all[((at + delta) % all.count + all.count) % all.count]
+        focusVisible = true
+        scrollToFocus()
+    }
+
+    /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
+    mutating func choose(_ i: Int, _ index: Int) -> SettingsOutcome {
+        let clamped = min(max(index, 0), rows[i].optionCount - 1)
+        guard clamped != rows[i].selected else { return .none }
+        switch rows[i].control {
+        case .stepper(let options, _): rows[i].control = .stepper(options: options, selected: clamped)
+        case .segmented(let options, _): rows[i].control = .segmented(options: options, selected: clamped)
+        case .toggle: rows[i].control = .toggle(on: clamped == 1)
+        }
+        return .changed(SettingsChange(row: rows[i].id, index: clamped))
+    }
+
+    private mutating func step(_ i: Int, _ delta: Int, wrap: Bool) -> SettingsOutcome {
+        let n = rows[i].optionCount, at = rows[i].selected
+        let next = wrap ? ((at + delta) % n + n) % n : min(max(at + delta, 0), n - 1)
+        return choose(i, next)
+    }
+
+    /// Activates a part with the pointer.
+    mutating func click(_ part: SettingsPart) -> SettingsOutcome {
+        focusVisible = false
+        switch part {
+        case .close: return .close
+        case .segment(let i, let j):
+            focus = .row(i)
+            return choose(i, j)
+        case .previous(let i):
+            focus = .row(i)
+            return step(i, -1, wrap: true)
+        case .next(let i), .toggle(let i):
+            focus = .row(i)
+            return step(i, 1, wrap: true)
+        }
+    }
+
+    /// Handles a key.
+    mutating func key(_ key: SettingsKey) -> SettingsOutcome {
+        switch key {
+        case .tab(let backwards):
+            moveFocus(backwards ? -1 : 1)
+            return .none
+        case .up, .down:
+            moveFocus(key == .up ? -1 : 1)
+            return .none
+        case .left, .right:
+            focusVisible = true
+            guard case .row(let i) = focus else { return .none }
+            var wrap = false
+            if case .stepper = rows[i].control { wrap = true }
+            return step(i, key == .left ? -1 : 1, wrap: wrap)
+        case .activate:
+            focusVisible = true
+            switch focus {
+            case .close: return .close
+            case .row(let i): return step(i, 1, wrap: true)
+            }
+        }
+    }
+}
+
+// MARK: Layout with the video
+
+/// Where the panel sits and how it narrows the space left to the bar, the tooltip and the messages.
+enum SettingsLayout {
+    /// Width taken from the right of the window while the panel is `progress` (0 to 1) shown.
+    static func reserve(progress: CGFloat) -> CGFloat { (Theme.settingsW + Theme.settingsInset) * progress }
+
+    /// Width of the video area left of the panel, in which the bar, tooltip, messages and compass lay out.
+    static func contentWidth(client: CGFloat, progress: CGFloat) -> CGFloat {
+        max(client - reserve(progress: progress), 0)
+    }
+
+    /// Width of the bar. While the panel is open the bar never goes below `Theme.barMinW` (or the width the
+    /// window itself would give it).
+    static func barWidth(client: CGFloat, progress: CGFloat) -> CGFloat {
+        let width = BarLayout.barWidth(clientWidth: contentWidth(client: client, progress: progress))
+        guard progress > 0 else { return width }
+        return max(width, min(Theme.barMinW, BarLayout.barWidth(clientWidth: client)))
+    }
+
+    /// Opacity of the bar while the panel is `progress` shown.
+    static func barDim(progress: CGFloat) -> CGFloat { 1 - 0.58 * progress }
+
+    /// Opacity of the empty state while the panel is `progress` shown.
+    static func emptyDim(progress: CGFloat) -> CGFloat { 1 - 0.5 * progress }
+
+    /// Where the panel sits when fully shown, top-left origin, in a window `client` large.
+    static func panelFrame(client: CGSize) -> CGRect {
+        let inset = Theme.settingsInset
+        return CGRect(
+            x: (client.width - Theme.settingsW - inset).rounded(), y: inset,
+            width: Theme.settingsW, height: max(client.height - 2 * inset, 0))
+    }
+
+    /// How far right of its place the panel is while `progress` shown (it slides in from the right).
+    static func slide(progress: Double) -> CGFloat {
+        CGFloat(1 - Motion.settle(progress)) * Theme.settingsSlide
+    }
+}
