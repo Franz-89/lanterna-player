@@ -16,15 +16,13 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
     private var player: Player?
     private var pixelFormat: CGLPixelFormatObj?
     private var context: CGLContextObj?
-    private var hasPresentedFrame = false
 
     override init() {
         super.init()
         isAsynchronous = false
         isOpaque = true
-        // The core flips mpv's output only for framebuffer 0. This layer's framebuffer is not 0, so the
-        // image arrives upside down and the compositor flips it back.
-        transform = CATransform3DMakeScale(1, -1, 1)
+        // A fresh buffer is handed out for every draw, so a resize must redraw (also while paused).
+        needsDisplayOnBoundsChange = true
         autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         backgroundColor = Theme.background.cgColor
     }
@@ -116,21 +114,24 @@ final class GLVideoLayer: CAOpenGLLayer, RenderHost, @unchecked Sendable {
         if let player, width > 0, height > 0 {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            drewFrame = (try? player.renderFrame(fbo: framebuffer, width: width, height: height)) ?? false
+            // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame
+            // when there is no new one. This layer's framebuffer is not 0 and arrives upside down, so ask
+            // the core to flip. The result tells whether the frame is new.
+            let result = try? player.renderFrame(fbo: framebuffer, width: width, height: height, flipY: true)
+            drewFrame = result ?? false
+            if result == nil {
+                glClearColor(0, 0, 0, 1)
+                glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+            }
             // mpv may leave another framebuffer bound.
             glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
-        }
-        if !drewFrame && hasPresentedFrame { return }
-        if !drewFrame {
+        } else {
             glClearColor(0, 0, 0, 1)
             glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
         }
         glFlush()
         super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
-        if drewFrame {
-            hasPresentedFrame = true
-            player?.reportSwap()
-        }
+        if drewFrame { player?.reportSwap() }
         onDraw?(drewFrame)
     }
 }

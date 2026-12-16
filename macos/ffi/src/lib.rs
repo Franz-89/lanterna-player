@@ -522,9 +522,10 @@ impl Player {
         Ok(self.inner.attach_gl_renderer(Arc::new(HostAdapter(host)))?)
     }
 
-    /// Returns whether a frame was drawn; swap buffers and call `report_swap` only then.
-    pub fn render_frame(&self, fbo: i32, width: i32, height: i32) -> Res<bool> {
-        Ok(self.inner.render_frame(fbo, width, height)?)
+    /// Always draws (the last frame again when mpv has no new one), flipped vertically when `flip_y`
+    /// is set. Returns whether mpv reported a new frame; call `report_swap` after presenting only then.
+    pub fn render_frame(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Res<bool> {
+        Ok(self.inner.render_frame(fbo, width, height, flip_y)?)
     }
 
     pub fn report_swap(&self) {
