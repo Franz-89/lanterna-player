@@ -34,4 +34,7 @@ cp "$work/lanterna_ffiFFI.h" "$work/module.modulemap" "$ffi_out/"
 cp "$work/lanterna_ffi.swift" "$core_out/"
 
 echo "Generated Swift bindings in: $ffi_out and $core_out"
-echo "Static library: $target/liblanterna_ffi.a"
+# The Swift package links this copy: always the library the bindings above were generated from.
+mkdir -p "$here/target/lanterna"
+cp "$target/liblanterna_ffi.a" "$here/target/lanterna/liblanterna_ffi.a"
+echo "Static library ($profile): $here/target/lanterna/liblanterna_ffi.a"
