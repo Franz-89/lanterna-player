@@ -17,4 +17,26 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 
-The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md).
+The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md).
+
+## Development setup
+
+Common to every platform:
+
+1. Install Rust (stable, `rustup`) and ffmpeg with libx264 and libx265.
+2. Generate the test videos: `bash tools/make-samples.sh` (writes `samples/`, not versioned).
+3. Put libmpv where the tests and apps look for it, or set `LANTERNA_MPV_DLL` to its full path.
+4. Run the core tests: `cargo test -p lanterna-core -- --test-threads=1`. Integration tests skip with a message when libmpv is missing.
+
+### Windows
+
+- Visual Studio Build Tools (C++ workload) and the Windows SDK.
+- libmpv: the `mpv-dev-x86_64-*.7z` build from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases), extracted to `vendor/libmpv/` (`libmpv-2.dll` + `include/`).
+- Build the player: `cargo build --release -p lanterna` → `target/release/lanterna.exe`.
+
+### macOS
+
+- Xcode (command line tools at least) and Homebrew.
+- libmpv: `brew install mpv` provides `/opt/homebrew/lib/libmpv.dylib`, which the core tests find on their own. A self-contained build to ship inside the `.app` will be chosen in phase 4.
+- Build and test only the core: `cargo test -p lanterna-core`. The `windows` crate is Windows-only, so do not build the whole workspace on macOS.
+- The macOS shell (Swift + AppKit) goes in `macos/`; see phase 4 of the plan.

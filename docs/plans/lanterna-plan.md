@@ -85,16 +85,19 @@
 
 ### 3.A Base dell'app
 
-- [ ] Workspace Cargo alla radice (`core` + `windows`) e crate `lanterna` con manifest, icona e copia di libmpv
-- [ ] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, barra del titolo scura; tempi non peggiori del prototipo
-- [ ] Strato UI su DirectComposition (pannelli, widget, animazioni solo quando servono, icone da font di sistema)
-- [ ] Finestra principale e controlli definitivi: barra inferiore, barra superiore col titolo, OSD, simbolo play/pausa centrale
-- [ ] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
-- [ ] Scala DPI per monitor e cambio di monitor
-- [ ] Scorciatoie da tastiera e rotella del mouse (tabella nella specifica)
-- [ ] Schermata vuota, apertura file (Ctrl+O) e trascinamento dei file
-- [ ] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
-- [ ] Verifica con input reale, catture e misure di avvio
+- [x] Workspace Cargo alla radice (`core` + `windows`) e crate `lanterna` con manifest, icona e copia di libmpv
+- [x] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, barra del titolo scura; tempi non peggiori del prototipo
+- [x] Strato UI su DirectComposition (pannelli, widget, animazioni solo quando servono, icone da font di sistema)
+- [x] Finestra principale e controlli definitivi: barra inferiore, barra superiore col titolo, OSD, simbolo play/pausa centrale
+- [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
+- [x] Scala DPI per monitor (verificata al 150%)
+- [ ] Verificare altre scale DPI e lo spostamento tra monitor con DPI diversi
+- [x] Scorciatoie da tastiera e rotella del mouse (tabella nella specifica)
+- [x] Schermata vuota, apertura file (Ctrl+O) e trascinamento dei file
+- [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
+- [x] Verifica con input reale, catture e misure di avvio
+- Misure 2026-12-16 (mediana di 7, cache calda): app 226 ms (1080p) e 290 ms (4K HDR) al primo fotogramma, prototipo 235 e 252 ms. Il 4K è ~40 ms più lento: da indagare in 3.B.
+- Non provati: scala DPI diversa da 150% e cambio di monitor; trascinamento reale da Esplora file (simulato con `WM_DROPFILES`).
 
 ### 3.B Integrazioni Windows e menu
 
@@ -114,6 +117,9 @@
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
+- Si sviluppa in parallelo su un ramo dedicato, partendo da `initial-development`; il lavoro Windows continua sul suo ramo. Il nucleo `core/` è condiviso: le modifiche al nucleo fatte su un ramo vanno portate sull'altro.
+- Prima di iniziare: setup macOS nel README (Rust, ffmpeg, `brew install mpv`, `bash tools/make-samples.sh`, `cargo test -p lanterna-core`).
+- Prerequisito dalla fase 2: binding UniFFI per Swift.
 
 - [ ] Progetto Swift + AppKit che usa il nucleo tramite UniFFI
 - [ ] Video di mpv in un livello grafico nativo

@@ -14,20 +14,42 @@ use lanterna_core::{
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-fn dll() -> Option<PathBuf> {
-    let p = std::env::var_os("LANTERNA_MPV_DLL")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\WebDev\lanterna\vendor\libmpv\libmpv-2.dll"));
-    if p.is_file() {
-        Some(p)
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("core/ has a parent").to_path_buf()
+}
+
+/// libmpv candidates per platform, after `LANTERNA_MPV_DLL`: the repository's `vendor/libmpv`
+/// first, then the usual system locations.
+fn default_libmpv_candidates() -> Vec<PathBuf> {
+    let vendor = repo_root().join("vendor").join("libmpv");
+    if cfg!(windows) {
+        vec![vendor.join("libmpv-2.dll")]
+    } else if cfg!(target_os = "macos") {
+        vec![
+            vendor.join("libmpv.2.dylib"),
+            vendor.join("libmpv.dylib"),
+            PathBuf::from("/opt/homebrew/lib/libmpv.dylib"),
+            PathBuf::from("/usr/local/lib/libmpv.dylib"),
+        ]
     } else {
-        eprintln!("SKIPPED: libmpv not found at {}", p.display());
-        None
+        vec![vendor.join("libmpv.so.2"), PathBuf::from("/usr/lib/x86_64-linux-gnu/libmpv.so.2"), PathBuf::from("/usr/lib/libmpv.so.2")]
     }
 }
 
+fn dll() -> Option<PathBuf> {
+    let candidates = match std::env::var_os("LANTERNA_MPV_DLL") {
+        Some(p) => vec![PathBuf::from(p)],
+        None => default_libmpv_candidates(),
+    };
+    let found = candidates.iter().find(|p| p.is_file()).cloned();
+    if found.is_none() {
+        eprintln!("SKIPPED: libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL");
+    }
+    found
+}
+
 fn sample(name: &str) -> PathBuf {
-    let dir = std::env::var_os("LANTERNA_SAMPLES").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\lanterna\samples"));
+    let dir = std::env::var_os("LANTERNA_SAMPLES").map(PathBuf::from).unwrap_or_else(|| repo_root().join("samples"));
     dir.join(name)
 }
 
