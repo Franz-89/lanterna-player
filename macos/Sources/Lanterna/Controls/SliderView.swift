@@ -55,8 +55,12 @@ final class SliderLayer: CALayer {
             if playedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: playedX - track.minX, height: h), Theme.sliderPlayed) }
             ctx.restoreGState()
         }
-        let knob = Theme.knobR * grow
-        if knob > 0.5, isEnabled {
+        if isEnabled {
+            // The knob is always there: small at rest, full size on hover; a soft shadow sits under it.
+            let knob = Theme.knobRestR + (Theme.knobR - Theme.knobRestR) * grow
+            ctx.setFillColor(Theme.knobShadow.cgColor)
+            let sy = cy + Theme.knobShadowDrop * (contentsAreFlipped() ? 1 : -1)
+            ctx.fillEllipse(in: CGRect(x: playedX - knob - 1, y: sy - knob - 1, width: 2 * knob + 2, height: 2 * knob + 2))
             ctx.setFillColor(Theme.sliderPlayed.cgColor)
             ctx.fillEllipse(in: CGRect(x: playedX - knob, y: cy - knob, width: 2 * knob, height: 2 * knob))
         }

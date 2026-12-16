@@ -9,7 +9,7 @@ final class BarLayoutTests: XCTestCase {
     }
 
     func testControlsFitAndDoNotOverlap() {
-        for width in [960.0, 800, 640, 639, 560, 448] as [CGFloat] {
+        for width in [960.0, 800, 640, 639, 560, 448, 431, 320, 307, 176] as [CGFloat] {
             let frames = BarLayout.frames(width: width)
             let others = frames.filter { $0.key != .seek }.sorted { $0.value.minX < $1.value.minX }
             var previousRight: CGFloat = 0
@@ -20,7 +20,7 @@ final class BarLayoutTests: XCTestCase {
             }
             let seek = frames[.seek]!
             XCTAssertGreaterThanOrEqual(seek.width, 20)
-            XCTAssertLessThanOrEqual(seek.maxX, frames[.total]!.minX)
+            XCTAssertLessThanOrEqual(seek.maxX, frames[.total]?.minX ?? frames[.subtitles]!.minX)
         }
     }
 
@@ -33,11 +33,23 @@ final class BarLayoutTests: XCTestCase {
 
     func testFullWidthGeometry() {
         let f = BarLayout.frames(width: 960)
-        XCTAssertEqual(f[.previous], CGRect(x: 10, y: 10, width: 36, height: 36))
-        XCTAssertEqual(f[.playPause], CGRect(x: 50, y: 8, width: 40, height: 40))
-        XCTAssertEqual(f[.fullscreen]?.maxX, 950)
+        XCTAssertEqual(f[.previous], CGRect(x: 12, y: 12, width: 36, height: 36))
+        XCTAssertEqual(f[.playPause], CGRect(x: 52, y: 10, width: 40, height: 40))
+        XCTAssertEqual(f[.elapsed], CGRect(x: 140, y: 18, width: 54, height: 24))
+        XCTAssertEqual(f[.fullscreen]?.maxX, 948)
         XCTAssertEqual(f[.seek]?.height, 4)
-        XCTAssertEqual(f[.seek]?.midY, 28)
+        XCTAssertEqual(f[.seek]?.midY, 30)
+    }
+
+    func testNarrowBarShedsTheLeastImportantControlsFirst() {
+        let items: (CGFloat) -> Set<BarItem> = { Set(BarLayout.frames(width: $0).keys) }
+        XCTAssertEqual(items(960), Set(BarItem.allCases))
+        XCTAssertEqual(items(639), Set(BarItem.allCases).subtracting([.volume]))
+        XCTAssertEqual(items(432), Set(BarItem.allCases).subtracting([.volume]))
+        XCTAssertEqual(items(431), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
+        XCTAssertEqual(items(308), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
+        XCTAssertEqual(items(307), [.playPause, .seek, .subtitles, .fullscreen])
+        XCTAssertGreaterThanOrEqual(BarLayout.frames(width: Theme.barMinW)[.seek]!.width, 20)
     }
 
     func testSliderHitAreaIsTallerAndWider() {
