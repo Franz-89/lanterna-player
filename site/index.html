@@ -75,8 +75,8 @@
           <div class="wrap grid">
             <div class="menu-col span-3">
               <p class="t-label">Playback</p>
-              <a href="#playback">Folder playlists<span>Next and previous with N and P</span></a>
-              <a href="#playback">Settings panel<span>Languages, subtitles, hardware decode</span></a>
+              <a href="#playlist">Folder playlists<span>Next and previous with N and P</span></a>
+              <a href="#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
               <a href="#speed">Startup speed<span>Compare first frames with VLC</span></a>
             </div>
             <div class="menu-col span-3">
@@ -212,7 +212,7 @@
       </div>
 
       <div class="ui app fill" data-visual role="region" aria-label="Playlist and settings demo with English labels">
-        <div class="app__pane app__pane--list">
+        <div class="app__pane app__pane--list" id="playlist">
           <div class="ui ui-panel ui-win ui-win--compact" data-ui="window">
             <div class="ui-win__bar">
               <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -249,7 +249,7 @@
         </div>
 
         <div class="app__pane app__pane--open">
-          <div class="ui ui-settings lt-settings">
+          <div class="ui ui-settings lt-settings" id="settings">
             <div class="lt-settings__head">
               <span class="lt-settings__title">Settings</span>
               <span class="lt-settings__kbd">Ctrl+,</span>
