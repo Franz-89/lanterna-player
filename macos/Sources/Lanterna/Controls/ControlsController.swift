@@ -1,0 +1,328 @@
+import AppKit
+import LanternaCore
+
+/// Connects the player to the controls: turns playback state into what the bar shows, turns clicks into
+/// player commands, and decides when the controls appear and disappear.
+///
+/// Shows on mouse move, key press, pause and end of file; hides after `Theme.hideAfter` without
+/// activity while playing (see `AutoHide`). The only timer is a one-shot armed for the moment the
+/// decision can next change; nothing runs while the controls are hidden or paused.
+final class ControlsController: NSObject {
+    let view = ControlsView()
+    private unowned let window: PlayerWindow
+    private var player: PlayerController?
+
+    private var state = PlaybackState(
+        path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
+        audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+    private var info: MediaInfo?
+    private var folder: (index: Int, count: Int)?
+    private var hasMedia = false
+    private var showRemaining = false
+    private var menuOpen = false
+    /// The position being dragged to, shown on the bar while the player is still catching up.
+    private var scrub: Double?
+    /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
+    private var settling: (target: Double, until: Date)?
+    private var volumeDragging = false
+    private var lastActivity = Date()
+    private var idleTimer: Timer?
+    private var monitor: Any?
+
+    init(window: PlayerWindow) {
+        self.window = window
+        super.init()
+        window.acceptsMouseMovedEvents = true
+        wireBar()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
+        ) { [weak self] event in self?.handle(event) ?? event }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        idleTimer?.invalidate()
+    }
+
+    /// Starts following the player. State that arrived before the controls existed is picked up here.
+    func connect(player: PlayerController) {
+        self.player = player
+        if let current = player.currentState() { state = current }
+        player.onState = { [weak self] new in self?.stateChanged(new) }
+        syncBar()
+    }
+
+    // MARK: Player events (main thread)
+
+    func fileLoaded(_ loaded: MediaInfo) {
+        info = loaded
+        hasMedia = true
+        folder = player?.folderPosition()
+        scrub = nil
+        settling = nil
+        let name = URL(fileURLWithPath: loaded.path).lastPathComponent
+        view.topBar.title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
+        updateTitleBar()
+        if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
+        syncBar()
+        activity()
+    }
+
+    /// A message for the pill (`hold` is how long it stays before fading).
+    func osd(_ text: String, hold: TimeInterval = Theme.osdHold) {
+        view.osd.show(text, hold: hold)
+    }
+
+    func showError(_ text: String) {
+        osd(text, hold: Theme.osdHoldError)
+        showControls()
+    }
+
+    private func stateChanged(_ new: PlaybackState) {
+        var new = new
+        // While the volume slider is dragged it shows the pointer, not the player.
+        if volumeDragging { new.volume = state.volume }
+        let old = state
+        state = new
+        if hasMedia, old.paused != new.paused {
+            if !new.eofReached { view.glyph.pop(playing: !new.paused) }
+            if new.paused { showControls() } else { lastActivity = Date() }
+        }
+        if new.eofReached, !old.eofReached { showControls() }
+        if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
+        syncBar()
+        reschedule()
+    }
+
+    // MARK: The bar
+
+    private var bar: BottomBarView { view.bottomBar }
+
+    private func syncBar() {
+        bar.apply(BarModel(
+            hasMedia: hasMedia,
+            position: scrub ?? settling?.target ?? state.position,
+            duration: state.duration,
+            buffered: state.buffered,
+            paused: state.paused,
+            volume: state.volume,
+            muted: state.muted,
+            hasPrevious: folder.map { $0.index > 0 } ?? false,
+            hasNext: folder.map { $0.index + 1 < $0.count } ?? false,
+            subtitlesOn: state.subtitleTrack != nil,
+            fullscreen: window.styleMask.contains(.fullScreen),
+            showRemaining: showRemaining,
+            chapters: info?.chapters.map(\.start) ?? []))
+    }
+
+    private func wireBar() {
+        bar.onPlayPause = { [weak self] in self?.player?.togglePause() }
+        bar.onPrevious = { [weak self] in self?.stepFile(forward: false) }
+        bar.onNext = { [weak self] in self?.stepFile(forward: true) }
+        bar.onToggleRemaining = { [weak self] in
+            guard let self else { return }
+            showRemaining.toggle()
+            syncBar()
+        }
+        bar.onMute = { [weak self] in self?.toggleMute() }
+        bar.onSubtitles = { [weak self] anchor in self?.showSubtitleMenu(from: anchor) }
+        bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
+
+        bar.seek.onBegin = { [weak self] f in self?.scrub(to: f, release: false) }
+        bar.seek.onChange = { [weak self] f in self?.scrub(to: f, release: false) }
+        bar.seek.onEnd = { [weak self] f in self?.scrub(to: f, release: true) }
+        // The seek tooltip and the thumbnails attach here: `bar.seek.onHover` gives the pointer's
+        // fraction along the track while the pointer is over it, and `nil` when it leaves.
+
+        bar.volume.onBegin = { [weak self] f in
+            self?.volumeDragging = true
+            self?.setVolume(f)
+        }
+        bar.volume.onChange = { [weak self] f in self?.setVolume(f) }
+        bar.volume.onEnd = { [weak self] f in
+            self?.setVolume(f)
+            self?.volumeDragging = false
+            self?.activity()
+        }
+    }
+
+    private func toggleMute() {
+        let muted = !state.muted
+        state.muted = muted
+        player?.setMuted(muted)
+        syncBar()
+        osd(muted ? Strings.muted : Strings.unmuted)
+    }
+
+    private func setVolume(_ fraction: Double) {
+        let volume = (fraction * 100).rounded()
+        state.volume = volume
+        player?.setVolume(volume)
+        syncBar()
+        osd(Strings.volume(volume))
+    }
+
+    /// Click or drag on the seek bar: keyframe seeks while dragging (fast), an exact one on release.
+    private func scrub(to fraction: Double, release: Bool) {
+        let duration = state.duration
+        guard duration > 0 else { return }
+        let target = fraction * duration
+        player?.seek(to: target, precision: release ? .exact : .keyframes)
+        if release {
+            scrub = nil
+            settling = (target, Date().addingTimeInterval(Theme.seekSettle))
+            activity()
+        } else {
+            scrub = target
+        }
+        syncBar()
+    }
+
+    private func stepFile(forward: Bool) {
+        let atEdge = folder.map { forward ? $0.index + 1 >= $0.count : $0.index == 0 } ?? true
+        if atEdge {
+            osd(forward ? Strings.lastFile : Strings.firstFile)
+            return
+        }
+        player?.stepFile(forward: forward)
+    }
+
+    // MARK: Subtitles menu
+
+    private func showSubtitleMenu(from anchor: NSView) {
+        let menu = NSMenu()
+        let tracks = info?.tracks.filter { $0.kind == .subtitle } ?? []
+        if tracks.isEmpty {
+            let none = menu.addItem(withTitle: Strings.noSubtitles, action: nil, keyEquivalent: "")
+            none.isEnabled = false
+        } else {
+            let off = menu.addItem(withTitle: Strings.subtitlesNone, action: #selector(pickSubtitle(_:)), keyEquivalent: "")
+            off.target = self
+            off.state = state.subtitleTrack == nil ? .on : .off
+            menu.addItem(.separator())
+            for track in tracks {
+                let item = menu.addItem(
+                    withTitle: Strings.trackLabel(title: track.title, lang: track.lang, id: track.id),
+                    action: #selector(pickSubtitle(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = NSNumber(value: track.id)
+                item.state = state.subtitleTrack == track.id ? .on : .off
+            }
+        }
+        // Opens above the button so the bar stays in view.
+        let origin = NSPoint(x: 0, y: anchor.bounds.maxY + menu.size.height + 6)
+        menuOpen = true
+        reschedule()
+        menu.popUp(positioning: nil, at: origin, in: anchor)
+        menuOpen = false
+        activity()
+    }
+
+    @objc private func pickSubtitle(_ sender: NSMenuItem) {
+        let id = (sender.representedObject as? NSNumber)?.int64Value
+        player?.selectSubtitle(id)
+        if let id, let track = info?.tracks.first(where: { $0.id == id }) {
+            osd(Strings.subtitleTrack(Strings.trackLabel(title: track.title, lang: track.lang, id: id)))
+        } else {
+            osd(Strings.subtitlesOff)
+        }
+    }
+
+    // MARK: Showing and hiding
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard event.window === window else { return event }
+        if event.type == .keyDown {
+            // Space toggles pause (the other shortcuts come with the keyboard step).
+            if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat {
+                player?.togglePause()
+                activity()
+                return nil
+            }
+        }
+        activity()
+        return event
+    }
+
+    /// The user did something: show the controls and start the countdown again.
+    private func activity() {
+        lastActivity = Date()
+        showControls()
+        reschedule()
+    }
+
+    private func showControls() {
+        guard hasMedia, !view.isShown else { return }
+        view.setShown(true)
+        fadeTrafficLights(to: 1)
+    }
+
+    private func hideControls() {
+        guard view.isShown else { return }
+        view.setShown(false)
+        fadeTrafficLights(to: 0)
+        if pointerInsideWindow { NSCursor.setHiddenUntilMouseMoves(true) }
+    }
+
+    private var pointerInsideWindow: Bool {
+        guard let content = window.contentView else { return false }
+        return content.bounds.contains(content.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    private func situation() -> AutoHide.Situation {
+        let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return AutoHide.Situation(
+            controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
+            settingsOpen: false, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && view.isOverBar(pointer),
+            dragging: bar.seek.isDragging || bar.volume.isDragging,
+            idle: Date().timeIntervalSince(lastActivity))
+    }
+
+    /// Decides again what the controls should do and arms the one-shot timer when asked to look later.
+    private func reschedule() {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        switch AutoHide.decide(situation()) {
+        case .stay: break
+        case .hide: hideControls()
+        case .check(let delay):
+            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.reschedule() }
+            RunLoop.main.add(timer, forMode: .common)
+            idleTimer = timer
+        }
+    }
+
+    // MARK: Window
+
+    @objc private func windowGeometryChanged(_ notification: Notification) {
+        updateTitleBar()
+        syncBar()
+    }
+
+    /// The traffic lights fade with the controls while playing.
+    private func fadeTrafficLights(to alpha: CGFloat) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = alpha > 0 ? Theme.fadeIn : Theme.fadeOut
+            context.timingFunction = Theme.easeOut
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(kind)?.animator().alphaValue = alpha
+            }
+        }
+    }
+
+    /// The title starts after the traffic lights and is centred on their height (Windows: x 24, y 18).
+    private func updateTitleBar() {
+        guard let zoom = window.standardWindowButton(.zoomButton), let content = window.contentView, zoom.window != nil else {
+            view.topBar.titleInset = Theme.topPadX
+            view.topBar.titleCenterY = Theme.topTitleY + 14
+            return
+        }
+        let frame = content.convert(zoom.bounds, from: zoom)
+        view.topBar.titleInset = frame.maxX + 12
+        view.topBar.titleCenterY = content.isFlipped ? frame.midY : content.bounds.height - frame.midY
+    }
+}

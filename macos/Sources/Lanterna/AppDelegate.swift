@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let measure: Bool
     private var window: PlayerWindow!
     private var videoView: VideoView!
+    private var controls: ControlsController!
     private var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
     private let startup: Startup
@@ -67,6 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         videoView = VideoView(frame: root.bounds)
         root.addSubview(videoView)
         window.makeKeyAndOrderFront(nil)
+        // The controls come after the window is on screen: they are not needed for the first frame.
+        controls = ControlsController(window: window)
+        controls.view.frame = root.bounds
+        root.addSubview(controls.view)
     }
 
     private func playerReady(_ result: Result<Startup.Ready, Error>) {
@@ -83,18 +88,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ready.controller.onFileLoaded = { [weak self] info in
             self?.window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)))
             self?.window.title = info.title ?? URL(fileURLWithPath: info.path).lastPathComponent
+            self?.controls.fileLoaded(info)
         }
-        ready.controller.onEndOfFile = { reason in
-            if case .error = reason { report(Strings.cannotOpen) }
+        ready.controller.onEndOfFile = { [weak self] reason in
+            if case .error = reason { self?.report(Strings.cannotOpen, onScreen: true) }
         }
-        ready.controller.onError = { message in report(message) }
+        ready.controller.onError = { [weak self] message in self?.report(message) }
+        controls.connect(player: ready.controller)
         videoView.onDraw = { [weak self] drewFrame in
             guard let self, drewFrame, self.measure, Timing.markFirstFrame() else { return }
             Timing.emit()
             NSApp.terminate(nil)
         }
         videoView.show(renderer: ready.renderer)
-        if let error = ready.openError { report("\(Strings.cannotOpen): \(error)") }
+        if let error = ready.openError { report("\(Strings.cannotOpen): \(error)", onScreen: true) }
         if let file = pendingFile { open(file) }
     }
 
@@ -102,8 +109,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try controller?.open(path)
         } catch {
-            report("\(Strings.cannotOpen): \(error)")
+            report("\(Strings.cannotOpen): \(error)", onScreen: true)
         }
+    }
+
+    /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).
+    private func report(_ message: String, onScreen: Bool = false) {
+        Log.error(message)
+        if onScreen { controls?.showError(Strings.cannotOpen) }
     }
 
     /// The renderer must be freed with the GL context current, before the player is shut down.
@@ -169,7 +182,3 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// Errors go to stderr: there are no modal alerts, and the on-screen error comes with the controls.
-private func report(_ message: String) {
-    FileHandle.standardError.write(Data("Lanterna: \(message)\n".utf8))
-}

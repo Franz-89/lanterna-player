@@ -1,11 +1,205 @@
 import AppKit
 
-/// Sizes, durations and colours in one place.
+/// Every colour, size, duration and font of the interface, in one place.
+///
+/// Mirrors `windows/src/theme.rs` constant by constant (same order, same names in camelCase), so a change
+/// made on the Windows side is ported line by line. Sizes are points (Windows: device-independent pixels).
+/// The block at the top holds the values that only exist on the Mac.
 enum Theme {
+    // MARK: Mac window (no Windows counterpart)
+
     /// Fraction of the screen's visible frame the window takes when the video size is known.
     static let initialWindowFraction: CGFloat = 0.7
     static let minimumContentSize = NSSize(width: 320, height: 180)
     /// Size of the window before any video is known.
     static let emptyContentSize = NSSize(width: 960, height: 540)
     static let background = NSColor.black
+    /// Hairline stroke: one physical pixel.
+    static func hairline(scale: CGFloat) -> CGFloat { 1 / max(scale, 1) }
+
+    // MARK: Colours
+
+    static let text = white(0.95)
+    static let textDim = white(0.62)
+    static let icon = white(0.92)
+    static let iconDisabled = white(0.30)
+    static let barBg = black(0.55)
+    static let barBorder = white(0.08)
+    static let hoverBg = white(0.12)
+    static let pressedBg = white(0.20)
+    static let focusRing = rgba(1.0, 0.78, 0.35, 0.95)
+    static let sliderRest = white(0.18)
+    static let sliderBuffered = white(0.35)
+    static let sliderPlayed = white(0.96)
+    static let topGradientStart = black(0.60)
+    static let tooltipBg = rgba(0.07, 0.07, 0.08, 0.92)
+    static let thumbPlaceholder = white(0.08)
+    static let osdBg = black(0.62)
+    static let glyphBg = black(0.55)
+    /// The warm lantern light of the empty state and accents.
+    static let warm = rgba(1.0, 0.78, 0.38, 1.0)
+    static let warmGlow = rgba(1.0, 0.62, 0.20, 0.30)
+    static let buttonBg = white(0.10)
+    static let buttonBorder = white(0.16)
+
+    // MARK: Bottom bar
+
+    static let barMaxW: CGFloat = 960
+    static let barH: CGFloat = 56
+    static let barMargin: CGFloat = 16
+    static let barRadius: CGFloat = 12
+    static let barPad: CGFloat = 10
+    static let barGap: CGFloat = 4
+    /// Below this bar width the volume slider is dropped to make room.
+    static let barCompactW: CGFloat = 640
+    static let buttonSize: CGFloat = 36
+    static let playSize: CGFloat = 40
+    static let timeW: CGFloat = 50
+    static let totalW: CGFloat = 56
+    static let volumeW: CGFloat = 84
+    static let sliderHitH: CGFloat = 28
+    static let seekTrackH: CGFloat = 4
+    static let seekTrackHoverH: CGFloat = 6
+    static let volumeTrackH: CGFloat = 4
+    static let knobR: CGFloat = 6
+    static let chapterGap: CGFloat = 2
+    /// How far the bar travels while it fades in and out.
+    static let barSlide: CGFloat = 8
+    static let iconSize: CGFloat = 16
+    static let playIconSize: CGFloat = 20
+    /// Corner radius of the icon buttons and of the clickable total time (Windows draws them with 8 and 6).
+    static let buttonRadius: CGFloat = 8
+    static let labelRadius: CGFloat = 6
+    /// Height of the time labels in the bar.
+    static let labelH: CGFloat = 24
+    /// Space between the groups of the bar (Windows uses a literal 8).
+    static let barGroupGap: CGFloat = 8
+
+    // MARK: Top bar
+
+    static let topH: CGFloat = 76
+    static let topPadX: CGFloat = 24
+    static let topTitleY: CGFloat = 18
+
+    // MARK: OSD, glyph, tooltip, empty state
+
+    static let osdW: CGFloat = 520
+    static let osdH: CGFloat = 56
+    static let osdTop: CGFloat = 24
+    static let osdPillH: CGFloat = 40
+    static let osdPadX: CGFloat = 20
+    static let glyphSurface: CGFloat = 128
+    static let glyphDiameter: CGFloat = 72
+    static let glyphIconSize: CGFloat = 30
+    static let tooltipMaxW: CGFloat = 232
+    static let tooltipMaxH: CGFloat = 168
+    static let tooltipThumbW: CGFloat = 208
+    static let tooltipThumbMaxH: CGFloat = 118
+    static let tooltipPad: CGFloat = 8
+    static let tooltipGap: CGFloat = 12
+    static let emptyW: CGFloat = 560
+    static let emptyH: CGFloat = 360
+    static let emptyButtonW: CGFloat = 140
+    static let emptyButtonH: CGFloat = 40
+
+    // MARK: Picture-in-Picture
+
+    static let pipW: CGFloat = 400
+    static let pipMinW: CGFloat = 240
+    static let pipMargin: CGFloat = 16
+    static let pipBarH: CGFloat = 44
+    static let pipBarMargin: CGFloat = 8
+    static let pipBarMaxW: CGFloat = 240
+    /// Width of the resize zone along the edges of the borderless window.
+    static let pipEdge: CGFloat = 8
+    static let pipCorner: CGFloat = 16
+
+    // MARK: Settings panel
+
+    static let settingsW: CGFloat = 360
+    static let settingsBg = rgba(0.055, 0.055, 0.065, 0.90)
+    static let settingsPad: CGFloat = 24
+    static let settingsHeaderH: CGFloat = 68
+    static let settingsRowH: CGFloat = 64
+    static let settingsSwitchRowH: CGFloat = 58
+    static let settingsControlH: CGFloat = 36
+    static let settingsSlide: CGFloat = 24
+    static let settingsFade: TimeInterval = 0.180
+    static let selectedBg = white(0.20)
+    static let switchW: CGFloat = 44
+    static let switchH: CGFloat = 24
+
+    // MARK: Window (the Mac window keeps its own minimum and initial sizes, see the top of this enum)
+
+    static let minClientW = 480
+    static let minClientH = 270
+    static let defaultClientW = 1280
+    static let defaultClientH = 720
+    /// Share of the work area a freshly opened video may take.
+    static let fitFraction: CGFloat = 0.70
+
+    // MARK: Timing (seconds)
+
+    static let hideAfter: TimeInterval = 2.000
+    static let fadeIn: TimeInterval = 0.150
+    static let fadeOut: TimeInterval = 0.300
+    static let hoverAnim: TimeInterval = 0.120
+    static let osdFadeIn: TimeInterval = 0.100
+    static let osdHold: TimeInterval = 1.000
+    /// Error messages stay long enough to be read.
+    static let osdHoldError: TimeInterval = 4.000
+    static let osdFadeOut: TimeInterval = 0.250
+    static let glyphAnim: TimeInterval = 0.200
+    static let thumbDebounce: TimeInterval = 0.080
+    /// How long a scrubbed position is shown while the player catches up.
+    static let seekSettle: TimeInterval = 1.200
+    /// Ease-out cubic, the curve of every animation.
+    static var easeOut: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1) }
+
+    // MARK: Fonts (the system font replaces Segoe UI)
+
+    static let fontBody: CGFloat = 13
+    static let fontSmall: CGFloat = 12
+    static let fontTitle: CGFloat = 15
+    static let fontOsd: CGFloat = 16
+    static let fontEmptyName: CGFloat = 34
+    static let fontEmptyHint: CGFloat = 14
+
+    /// Body text for the times: the digits have a fixed width so the label does not jitter.
+    static var bodyFont: NSFont { .monospacedDigitSystemFont(ofSize: fontBody, weight: .regular) }
+    static var titleFont: NSFont { .systemFont(ofSize: fontTitle, weight: .semibold) }
+    static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .regular) }
+
+    // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
+
+    static let symbolPlay = "play.fill"
+    static let symbolPause = "pause.fill"
+    static let symbolPrevious = "backward.end.fill"
+    static let symbolNext = "forward.end.fill"
+    static let symbolVolumeHigh = "speaker.wave.3.fill"
+    static let symbolVolumeMid = "speaker.wave.2.fill"
+    static let symbolVolumeLow = "speaker.wave.1.fill"
+    static let symbolMute = "speaker.slash.fill"
+    static let symbolSubtitles = "captions.bubble"
+    static let symbolFullscreen = "arrow.up.left.and.arrow.down.right"
+    static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
+    static let symbolClose = "xmark"
+    static let symbolChevronLeft = "chevron.left"
+    static let symbolChevronRight = "chevron.right"
+    static let chevronSize: CGFloat = 12
+    /// Alpha of the subtitles icon when subtitles are off (`icon` times this).
+    static let subtitlesOffAlpha: CGFloat = 0.55
+
+    // MARK: Colour helpers
+
+    private static func rgba(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> NSColor {
+        NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+    }
+    private static func white(_ a: CGFloat) -> NSColor { rgba(1, 1, 1, a) }
+    private static func black(_ a: CGFloat) -> NSColor { rgba(0, 0, 0, a) }
+}
+
+extension NSColor {
+    /// The colour with its alpha scaled (used for disabled and animated states).
+    func faded(_ k: CGFloat) -> NSColor { withAlphaComponent(alphaComponent * k) }
 }

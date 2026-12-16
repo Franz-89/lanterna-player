@@ -48,3 +48,14 @@ final class GeometryTests: XCTestCase {
         XCTAssertFalse(Geometry.parseArguments(["Lanterna", "b.mkv"]).measure)
     }
 }
+
+final class RemainingTimeTests: XCTestCase {
+    func testRemainingUsesTrueMinus() {
+        XCTAssertEqual(TimeFormat.remaining(duration: 120, position: 30), "\u{2212}1:30")
+        XCTAssertEqual(TimeFormat.remaining(duration: 3725, position: 0), "\u{2212}1:02:05")
+    }
+
+    func testRemainingNeverGoesNegative() {
+        XCTAssertEqual(TimeFormat.remaining(duration: 10, position: 12), "\u{2212}0:00")
+    }
+}

@@ -39,6 +39,55 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         try player?.open(path: path)
     }
 
+    // MARK: Commands (never on the main thread: a command can wait for mpv)
+
+    private let commands = DispatchQueue(label: "lanterna.commands", qos: .userInitiated)
+    private var keyed: [String: @Sendable (Player) throws -> Void] = [:]
+
+    /// Runs `body` on the command queue; failures are logged, not shown.
+    func run(_ name: String, _ body: @escaping @Sendable (Player) throws -> Void) {
+        commands.async { [self] in
+            guard let player else { return }
+            do { try body(player) } catch { Log.error("\(name): \(error)") }
+        }
+    }
+
+    /// Like `run`, but a newer request with the same `key` replaces one that has not started yet: a drag
+    /// sends many seeks or volumes, and only the latest matters.
+    func runKeyed(_ key: String, _ body: @escaping @Sendable (Player) throws -> Void) {
+        let first = lock.withLock {
+            let first = keyed[key] == nil
+            keyed[key] = body
+            return first
+        }
+        guard first else { return }
+        run(key) { [self] player in
+            guard let latest = lock.withLock({ keyed.removeValue(forKey: key) }) else { return }
+            try latest(player)
+        }
+    }
+
+    func togglePause() { run("toggle pause") { try $0.togglePause() } }
+    func setMuted(_ muted: Bool) { run("mute") { try $0.setMuted(muted: muted) } }
+    func setVolume(_ volume: Double) { runKeyed("volume") { try $0.setVolume(volume: volume) } }
+    func seek(to seconds: Double, precision: SeekPrecision) {
+        runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
+    }
+    func selectSubtitle(_ id: Int64?) { run("subtitle track") { try $0.selectSubtitle(id: id) } }
+    /// Moves to the next or previous file of the folder.
+    func stepFile(forward: Bool) {
+        run("change file") { player in
+            _ = forward ? try player.nextInFolder() : try player.previousInFolder()
+        }
+    }
+    /// `(index, count)` of the current file in its folder (index from 0), if known.
+    func folderPosition() -> (index: Int, count: Int)? {
+        let pos = player?.folderPosition() ?? []
+        return pos.count == 2 ? (Int(pos[0]), Int(pos[1])) : nil
+    }
+    /// The state as the player has it right now (for a view that attaches late).
+    func currentState() -> PlaybackState? { player?.state() }
+
     /// Saves the position and stops the player. Detach the renderer first (see `VideoView.detach`).
     func shutdown() {
         player?.shutdown()
