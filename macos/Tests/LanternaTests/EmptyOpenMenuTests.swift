@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 import Testing
 @testable import Lanterna
 
@@ -75,5 +76,26 @@ import Testing
         let ctx = MenuContext(hasMedia: true, playerWindowIsKey: false)
         #expect(!enabled(.playPause, ctx) && !enabled(.volumeUp, ctx))
         #expect(enabled(.screenshot, ctx) && enabled(.open, ctx))
+    }
+}
+
+@Suite struct FileAssociationTests {
+    /// Every extension Lanterna opens must be reachable from a type listed in Info.plist, else Finder's
+    /// "Open With" would miss it. The plist lists UTIs, so each extension's UTI (or one it conforms to)
+    /// has to be among them.
+    @Test func infoPlistCoversEveryVideoExtension() throws {
+        let plistURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Info.plist")
+        let plist = try #require(NSDictionary(contentsOf: plistURL) as? [String: Any])
+        let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
+        let listed = Set(docTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] })
+        let imported = (plist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []).compactMap { $0["UTTypeIdentifier"] as? String }
+        #expect(!listed.isEmpty)
+        for type in imported { #expect(listed.contains(type), "imported type \(type) is not a document type") }
+        for ext in VideoFiles.extensions {
+            let uti = try #require(UTType(filenameExtension: ext), "no UTI for .\(ext)")
+            #expect(listed.contains(uti.identifier), ".\(ext) (\(uti.identifier)) missing from CFBundleDocumentTypes")
+        }
     }
 }
