@@ -26,6 +26,13 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Ease-out with a short, damped return. Input is already cubic-out; keep
+/// opacity monotonic and apply this only to spatial properties.
+pub fn settle(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    p + 1.55 * p.powi(3) * (1.0 - p)
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Item {
     target: Target,
@@ -55,6 +62,12 @@ impl Animator {
     /// Starts (or retargets) the animation of `target`.
     pub fn start(&mut self, target: Target, from: f32, to: f32, dur: Duration, now: Instant) {
         self.items.retain(|i| i.target != target);
+        // Repeated OSD messages at full opacity only restart the hold in App.
+        // Settings still need their completion notification to detach the panel.
+        if from == to && target != Target::Settings {
+            return;
+        }
+        let dur = if from == to { Duration::ZERO } else { dur };
         self.items.push(Item { target, from, to, start: now, dur });
     }
 
@@ -94,6 +107,14 @@ mod tests {
     }
 
     #[test]
+    fn spatial_motion_settles_without_changing_opacity() {
+        assert_eq!(settle(0.0), 0.0);
+        assert_eq!(settle(1.0), 1.0);
+        assert!(settle(0.95) > 1.0);
+        assert!((0..=100).all(|i| settle(i as f32 / 100.0) <= 1.025));
+    }
+
+    #[test]
     fn animates_then_finishes_and_goes_idle() {
         let t0 = Instant::now();
         let mut a = Animator::default();
@@ -108,6 +129,13 @@ mod tests {
         assert_eq!(end, vec![(Target::Controls, 1.0)]);
         assert!(!a.is_active());
         assert!(a.tick(t0 + Duration::from_millis(200)).is_empty());
+    }
+
+    #[test]
+    fn unchanged_opacity_needs_no_ticks() {
+        let mut a = Animator::default();
+        a.start(Target::Osd, 1.0, 1.0, Duration::from_millis(100), Instant::now());
+        assert!(!a.is_active());
     }
 
     #[test]

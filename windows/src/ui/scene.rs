@@ -1,0 +1,324 @@
+//! Retained compositor layers. A changing label, playhead or preview never
+//! invalidates the glass behind it. All positions below the root are local.
+
+use windows::Win32::Foundation::HWND;
+
+use super::anim::settle;
+use super::bottom_bar::{self, BarMode};
+use super::gfx::{Canvas, Gfx, Panel, Result};
+use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
+use super::{Ui, empty};
+use crate::theme::{self, Color, SHADOW_PAD};
+use crate::util::Rect;
+
+/// The background owns the transform, the foreground owns the changing pixels.
+struct Glass {
+    back: Panel,
+    front: Panel,
+}
+
+impl Glass {
+    fn new(gfx: &Gfx) -> Result<Self> {
+        let back = Panel::new(gfx, &gfx.root)?;
+        let front = Panel::new(gfx, &back.visual)?;
+        Ok(Self { back, front })
+    }
+
+    fn place(&mut self, gfx: &Gfx, scale: f32, rect: Rect, radius: f32, tint: Color) -> Result<()> {
+        let pad = (SHADOW_PAD * scale).round();
+        let body = Rect::new(pad / scale, pad / scale, rect.w, rect.h);
+        let size = (rect.w + 2.0 * body.x, rect.h + 2.0 * body.y);
+        self.back.set_offset(rect.x * scale - pad, rect.y * scale - pad)?;
+        self.front.set_offset(pad, pad)?;
+        self.back.paint(gfx, size, scale, false, |c| c.glass(body, radius, tint))
+    }
+}
+
+struct Hover {
+    id: WidgetId,
+    layer: Panel,
+    slider: Option<Slider>,
+}
+
+#[derive(Default)]
+struct Widgets {
+    painted: Vec<Widget>,
+    highlights: Vec<Hover>,
+}
+
+impl Widgets {
+    fn changed(&self, widgets: &[Widget]) -> bool {
+        self.painted.len() != widgets.len() || !self.painted.iter().zip(widgets).all(|(a, b)| a.same_paint(b))
+    }
+
+    fn sync(&mut self, gfx: &Gfx, parent: &Panel, scale: f32, widgets: &[Widget]) -> Result<()> {
+        for w in widgets {
+            let opacity = if w.visible && w.enabled && !w.pressed { w.hover_t } else { 0.0 };
+            let hover = match self.highlights.iter_mut().find(|h| h.id == w.id) {
+                Some(h) => h,
+                None if opacity <= 0.0 => continue,
+                None => {
+                    let layer = Panel::new(gfx, &parent.visual)?;
+                    self.highlights.push(Hover { id: w.id, layer, slider: None });
+                    self.highlights.last_mut().unwrap()
+                }
+            };
+            hover.layer.set_opacity(opacity)?;
+            if opacity <= 0.0 {
+                continue;
+            }
+            let r = bottom_bar::hover_bounds(w);
+            let slider = match &w.kind { Kind::Slider(s) => Some(s), _ => None };
+            let changed = slider != hover.slider.as_ref();
+            hover.layer.set_offset(r.x * scale, r.y * scale)?;
+            hover.layer.paint(gfx, (r.w, r.h), scale, changed, |c| {
+                bottom_bar::draw_hover(c, w);
+                Ok(())
+            })?;
+            if changed {
+                hover.slider = slider.cloned();
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Scene {
+    pub gfx: Gfx,
+    lantern: Panel,
+    empty: Panel,
+    empty_widgets: Widgets,
+    top: Panel,
+    title: String,
+    title_width: f32,
+    bar: Glass,
+    bar_widgets: Widgets,
+    glyph: Panel,
+    playing: bool,
+    osd: Glass,
+    message: String,
+    message_width: f32,
+    tooltip: Glass,
+    tooltip_size: (f32, f32),
+    settings: Option<Glass>,
+}
+
+impl Scene {
+    pub fn new(hwnd: HWND) -> Result<Self> {
+        let gfx = Gfx::new(hwnd)?;
+        // Establish z order once. No surface is allocated until it has content.
+        Ok(Self {
+            lantern: Panel::new(&gfx, &gfx.root)?,
+            empty: Panel::new(&gfx, &gfx.root)?,
+            empty_widgets: Widgets::default(),
+            top: Panel::new(&gfx, &gfx.root)?,
+            title: String::new(),
+            title_width: 0.0,
+            bar: Glass::new(&gfx)?,
+            bar_widgets: Widgets::default(),
+            glyph: Panel::new(&gfx, &gfx.root)?,
+            playing: false,
+            osd: Glass::new(&gfx)?,
+            message: String::new(),
+            message_width: 0.0,
+            tooltip: Glass::new(&gfx)?,
+            tooltip_size: (0.0, 0.0),
+            settings: None,
+            gfx,
+        })
+    }
+
+    pub fn present(&mut self, ui: &Ui) -> Result<()> {
+        self.empty_state(ui)?;
+        self.controls(ui)?;
+        self.feedback(ui)?;
+        self.preview(ui)?;
+        self.settings(ui)?;
+        self.gfx.commit()
+    }
+
+    fn empty_state(&mut self, ui: &Ui) -> Result<()> {
+        let s = ui.scale;
+        let opacity = if ui.empty_visible { 1.0 - 0.5 * ui.settings_t() } else { 0.0 };
+        self.empty.set_opacity(opacity)?;
+        self.lantern.set_opacity(opacity)?;
+        if ui.empty_visible && ui.empty_dirty.get() {
+            let (w, h) = (theme::EMPTY_W, theme::EMPTY_H);
+            let y = (ui.client_dip().1 - h) / 2.0;
+            self.empty.set_offset((ui.client_px.0 as f32 - w * s) / 2.0, y * s)?;
+            // Keep the lens above the wordmark, leaving room for error feedback
+            // even in a minimum-height window. The button never moves independently.
+            let g = theme::LANTERN_SIZE;
+            let base = theme::LANTERN_BASE;
+            let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP)).clamp(0.55, 1.0);
+            self.lantern.paint(&self.gfx, (g, g), s, false, empty::lantern)?;
+            self.lantern.set_scale_about_center(k, g * s, g * s)?;
+            self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
+            let widgets = &ui.empty_widgets;
+            let changed = self.empty_widgets.changed(widgets);
+            self.empty.paint(&self.gfx, (w, h), s, changed, |c| empty::draw(c, widgets))?;
+            if changed {
+                self.empty_widgets.painted.clone_from(widgets);
+            }
+            self.empty_widgets.sync(&self.gfx, &self.empty, s, widgets)?;
+            ui.empty_dirty.set(false);
+        }
+        Ok(())
+    }
+
+    fn controls(&mut self, ui: &Ui) -> Result<()> {
+        let s = ui.scale;
+        let t = ui.controls_t;
+        let show_title = ui.bar.mode == BarMode::Full && !ui.title.is_empty();
+        self.top.set_opacity(if show_title { t } else { 0.0 })?;
+        self.bar.back.set_opacity(t * (1.0 - 0.58 * ui.settings_t()))?;
+        if t <= 0.0 {
+            return Ok(());
+        }
+        if show_title {
+            let width = ui.client_dip().0;
+            let changed = self.title != ui.title;
+            self.top.paint(&self.gfx, (width, theme::TOP_H), s, changed, |c| {
+                c.wash(Rect::new(0.0, 0.0, width, theme::TOP_H), 0.0, theme::TOP_SHADE)?;
+                let pad = theme::TOP_PAD_X;
+                let r = Rect::new(pad, theme::TOP_TITLE_Y, (width - 2.0 * pad).max(0.0), 30.0);
+                c.text(&ui.title, Rect { y: r.y + 1.0, ..r }, &c.fonts.title, Color::black(0.65));
+                c.text(&ui.title, r, &c.fonts.title, theme::TEXT);
+                Ok(())
+            })?;
+            if changed {
+                self.title.clone_from(&ui.title);
+                self.title_width = self.gfx.fonts.measure(&self.title, &self.gfx.fonts.title);
+            }
+        }
+        let r = ui.bar_rect_px();
+        let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
+        let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
+        self.bar.place(&self.gfx, s, body, body.h / 2.0, theme::GLASS)?;
+        if ui.bar_dirty.get() {
+            let widgets = &ui.bar.widgets;
+            let changed = self.bar_widgets.changed(widgets);
+            self.bar.front.paint(&self.gfx, (body.w, body.h), s, changed, |c| ui.bar.draw(c))?;
+            if changed {
+                self.bar_widgets.painted.clone_from(widgets);
+            }
+            self.bar_widgets.sync(&self.gfx, &self.bar.front, s, widgets)?;
+            ui.bar_dirty.set(false);
+        }
+        Ok(())
+    }
+
+    fn feedback(&mut self, ui: &Ui) -> Result<()> {
+        let s = ui.scale;
+        let (cw, ch) = ui.client_dip();
+        let p = ui.glyph_progress;
+        self.glyph.set_opacity(1.0 - p * p)?;
+        if p < 1.0 {
+            let g = theme::GLYPH_SURFACE;
+            self.glyph.paint(&self.gfx, (g, g), s, self.playing != ui.playing, |c| {
+                let d = theme::GLYPH_DIAMETER;
+                let body = Rect::new((g - d) / 2.0, (g - d) / 2.0, d, d);
+                c.glass(body, d / 2.0, theme::GLASS)?;
+                let (icon, dx) = if ui.playing { (glyph::PAUSE, 0.0) } else { (glyph::PLAY, 1.5) };
+                c.icon(icon, Rect { x: body.x + dx, ..body }, theme::GLYPH_ICON_SIZE, theme::TEXT);
+                Ok(())
+            })?;
+            self.playing = ui.playing;
+            self.glyph.set_offset((cw - g) * s / 2.0, (ch - g) * s / 2.0)?;
+            self.glyph.set_scale_about_center(0.78 + 0.32 * settle(p), g * s, g * s)?;
+        }
+        let alpha = ui.osd_alpha;
+        self.osd.back.set_opacity(alpha)?;
+        if alpha > 0.0 && !ui.osd_text.is_empty() {
+            let changed = self.message != ui.osd_text;
+            if changed {
+                self.message_width = self.gfx.fonts.measure(&ui.osd_text, &self.gfx.fonts.osd);
+            }
+            let pad = theme::OSD_PAD_X;
+            let width = (self.message_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            let h = theme::OSD_PILL_H;
+            let x = (cw - width) / 2.0;
+            let y = if ui.empty_visible {
+                theme::OSD_TOP.min(((ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - h - 8.0).max(6.0))
+            } else if ui.bar.mode == BarMode::Pip {
+                8.0
+            } else if ui.controls_t > 0.0 && self.title_width + theme::TOP_PAD_X + 12.0 > x {
+                54.0
+            } else {
+                theme::OSD_TOP
+            };
+            let body = Rect::new(x, y - 5.0 * (1.0 - settle(alpha)), width, h);
+            self.osd.place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
+            self.osd.front.paint(&self.gfx, (width, h), s, changed, |c| {
+                c.text(&ui.osd_text, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
+                Ok(())
+            })?;
+            if changed {
+                self.message.clone_from(&ui.osd_text);
+            }
+        }
+        Ok(())
+    }
+
+    fn preview(&mut self, ui: &Ui) -> Result<()> {
+        let Some(v) = &ui.tooltip_view else { return self.tooltip.back.set_opacity(0.0) };
+        let s = ui.scale;
+        let bar_y = ui.bar_rect_px().y / s;
+        let pad = theme::TOOLTIP_PAD;
+        let caption = theme::TOOLTIP_CAPTION_H;
+        let changed = ui.tooltip_dirty.get();
+        let th = (theme::TOOLTIP_THUMB_W / ui.thumb_aspect).min(theme::TOOLTIP_THUMB_MAX_H)
+            .min((bar_y - theme::TOOLTIP_GAP - caption - pad - 8.0).max(0.0));
+        let tw = (th * ui.thumb_aspect).min(theme::TOOLTIP_THUMB_W);
+        let image = v.with_thumb && th > 1.0 && tw > 1.0;
+        if changed {
+            let text = self.gfx.fonts.measure(&v.text, &self.gfx.fonts.button).ceil() + 32.0;
+            let w = if image { (tw + 2.0 * pad).max(text) } else { text };
+            self.tooltip_size = (w.min(theme::TOOLTIP_MAX_W), if image { pad + th + caption } else { caption });
+        }
+        let (w, h) = self.tooltip_size;
+        let max_x = (ui.client_dip().0 - w - 8.0).max(8.0);
+        let x = (v.anchor_px / s - w / 2.0).clamp(8.0, max_x);
+        let y = (bar_y - theme::TOOLTIP_GAP - h).max(0.0);
+        let radius = theme::TOOLTIP_RADIUS.min(h / 2.0);
+        self.tooltip.place(&self.gfx, s, Rect::new(x, y, w, h), radius, theme::FLOATING_GLASS)?;
+        self.tooltip.front.paint(&self.gfx, (w, h), s, changed, |c: &Canvas| {
+            if image {
+                let area = Rect::new((w - tw) / 2.0, pad, tw, th);
+                let inner = (radius - pad).min(tw / 2.0).min(th / 2.0);
+                match &ui.thumb {
+                    Some(t) => c.draw_bitmap_rounded(&t.bitmap, t.w as f32, t.h as f32, area, inner)?,
+                    None => c.fill_rrect(area, inner, theme::THUMB_PLACEHOLDER),
+                }
+                c.stroke_rrect(area, inner, c.hairline(), theme::BUTTON_BORDER);
+            }
+            c.text(&v.text, Rect::new(12.0, h - caption, w - 24.0, caption), &c.fonts.button, theme::TEXT);
+            Ok(())
+        })?;
+        ui.tooltip_dirty.set(false);
+        self.tooltip.back.set_opacity(1.0)
+    }
+
+    fn settings(&mut self, ui: &Ui) -> Result<()> {
+        let Some(settings) = &ui.settings else {
+            if let Some(old) = self.settings.take() {
+                // SAFETY: the glass visual is a direct child of this root.
+                unsafe { self.gfx.root.RemoveVisual(&old.back.visual)? };
+            }
+            return Ok(());
+        };
+        let layer = match &mut self.settings {
+            Some(layer) => layer,
+            None => self.settings.insert(Glass::new(&self.gfx)?),
+        };
+        let s = ui.scale;
+        let r = ui.settings_rect_px();
+        let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
+        let body = Rect::new(r.x / s + slide, r.y / s, theme::SETTINGS_W, settings.model.height);
+        layer.place(&self.gfx, s, body, theme::SETTINGS_RADIUS, theme::SETTINGS_BG)?;
+        layer.back.set_opacity(settings.t)?;
+        layer.front.paint(&self.gfx, (body.w, body.h), s, ui.settings_dirty.get(), |c| settings.model.draw(c))?;
+        ui.settings_dirty.set(false);
+        Ok(())
+    }
+}

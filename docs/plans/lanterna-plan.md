@@ -116,6 +116,8 @@
 - [x] Ridotto il ritardo sul 4K HDR rispetto al prototipo da ~43 a ~12 ms
 - [ ] Restano ~15–20 ms tra file caricato e primo fotogramma, probabilmente lavoro della GPU dell'interfaccia durante l'avvio del video (`window.rs`, `ui/`)
 
+- [x] Aspetto ispirato a Liquid Glass (GPT-6.3 Astra): vetro traslucido a strati, riflessi sui bordi, ombre pre-calcolate, capsule, accento ambra; nessuna sfocatura del video (impossibile senza copiare i fotogrammi); avvio invariato (1080p 209 ms contro 203 del prototipo, 4K 236 contro 218)
+
 ### 3.C Distribuzione
 
 - [ ] Associazione dei formati video
