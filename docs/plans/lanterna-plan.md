@@ -120,8 +120,16 @@
 
 ### 3.C Distribuzione
 
-- [ ] Associazione dei formati video
-- [ ] Installer e firma del codice
+- Scelta: Inno Setup 6, installazione per utente senza permessi di amministratore (`%LOCALAPPDATA%\Programs\Lanterna`), come l'installer utente di VS Code. Firma del codice rimandata: serve un certificato a pagamento.
+
+- [x] Script Inno Setup in `installer/` con compressione LZMA2, versione presa da `windows/Cargo.toml`, icona e informazioni sul programma (installer da 34,7 MB)
+- [x] Collegamento nel menu Start con AppUserModelID `Lanterna.Player`, impostato anche dal programma (nome giusto nel pannello "in riproduzione")
+- [x] Registrazione come lettore video (ProgID, `Applications\lanterna.exe`, `RegisteredApplications`, "Apri con") senza cambiare le app predefinite dell'utente (verificato: UserChoice invariato)
+- [x] Disinstallazione pulita (file e chiavi di registro; impostazioni utente conservate a scelta)
+- [x] Script di build dell'installer (`installer/build.ps1`) e versione nelle proprietà del file
+- [x] Prova automatica (`installer/test-install.ps1`): installazione, avvio con il comando registrato, aggiornamento sopra l'app in esecuzione, disinstallazione
+- [ ] Provare a mano la procedura guidata interattiva (testi, collegamento sul desktop, "Avvia Lanterna", domanda sui dati alla disinstallazione)
+- [ ] Firma del codice (quando ci sarà il certificato)
 
 ## Fase 4 — Interfaccia macOS (`macos/`)
 

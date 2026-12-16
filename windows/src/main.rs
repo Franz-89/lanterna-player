@@ -83,6 +83,11 @@ impl Args {
 
 fn main() {
     timing::init();
+    // Names the process for the taskbar and the media flyout; must match the Start menu shortcut.
+    unsafe {
+        let id = util::wide(util::APP_USER_MODEL_ID);
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(id.as_ptr()));
+    }
     let args = Args::parse(std::env::args_os().skip(1));
     // A second launch hands its file to the running window and leaves before loading anything.
     let instance_key = single::instance_key(args.profile_dir.as_deref());
