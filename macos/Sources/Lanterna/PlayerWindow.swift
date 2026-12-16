@@ -82,8 +82,12 @@ final class PlayerWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// Keys nobody wants are dropped silently (no system beep over a video).
-    override func keyDown(with event: NSEvent) {}
+    /// Plain letter keys never reach `performKeyEquivalent` (AppKit sends it only keys with ⌘ or ⌃, and
+    /// function keys such as the arrows), so they are handled here. Keys nobody wants are dropped silently
+    /// (no system beep over a video).
+    override func keyDown(with event: NSEvent) {
+        _ = input?.keyDown(event)
+    }
 
     override func mouseDown(with event: NSEvent) {
         if let input { input.mouseDown(event) } else { super.mouseDown(with: event) }
