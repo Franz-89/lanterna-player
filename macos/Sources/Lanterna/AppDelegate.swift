@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls = ControlsController(window: window)
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
+        controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
     }
 
     private func playerReady(_ result: Result<Startup.Ready, Error>) {

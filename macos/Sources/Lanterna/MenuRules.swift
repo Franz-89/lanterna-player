@@ -44,8 +44,7 @@ enum MenuRules {
     static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
-        case .about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu: return true
-        case .settings: return false  // until the settings panel exists
+        case .about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
              .screenshot, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
             return c.hasMedia

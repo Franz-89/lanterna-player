@@ -20,6 +20,10 @@ final class ControlsController: NSObject {
     private(set) var hasMedia = false
     private var showRemaining = false
     private var menuOpen = false
+    /// The settings panel: built the first time it is opened.
+    private var settingsPanel: SettingsController?
+    /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
+    var onSettingsProgress: ((CGFloat) -> Void)?
     /// The position being dragged to, shown on the bar while the player is still catching up.
     private var scrub: Double?
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
@@ -194,7 +198,7 @@ final class ControlsController: NSObject {
     private func previewSeek(_ fraction: Double?) {
         guard let fraction, view.isShown else { return preview.hide() }
         let anchor = view.seekAnchor(fraction: fraction)
-        preview.hover(fraction: fraction, anchorX: anchor.x, barTop: anchor.barTop, containerWidth: view.bounds.width)
+        preview.hover(fraction: fraction, anchorX: anchor.x, barTop: anchor.barTop, containerWidth: view.contentWidth)
     }
 
     /// Click or drag on the seek bar: keyframe seeks while dragging (fast), an exact one on release.
@@ -264,10 +268,39 @@ final class ControlsController: NSObject {
         }
     }
 
+    // MARK: Settings panel
+
+    var settingsOpen: Bool { settingsPanel?.isOpen ?? false }
+
+    /// ⌘, and the menu item: opens the panel, or closes it when it is open.
+    func toggleSettings() {
+        if settingsPanel == nil {
+            settingsPanel = SettingsController(window: window, player: { [weak self] in self?.player })
+            settingsPanel?.onProgress = { [weak self] progress in
+                self?.view.setSettingsProgress(progress)
+                self?.onSettingsProgress?(progress)
+            }
+            settingsPanel?.onOpenChanged = { [weak self] open in
+                guard let self else { return }
+                if open { showControls() } else { lastActivity = Date() }
+                reschedule()
+            }
+        }
+        settingsPanel?.toggle()
+    }
+
     // MARK: Showing and hiding
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard event.window === window else { return event }
+        // While the settings panel is open it takes its keys, and a click outside it only closes it.
+        if let panel = settingsPanel, panel.isOpen {
+            switch event.type {
+            case .keyDown where panel.handleKey(event): return nil
+            case .leftMouseDown, .rightMouseDown: if panel.handleOutsideClick(event) { return nil }
+            default: break
+            }
+        }
         if event.type == .keyDown {
             // Space toggles pause (the other shortcuts come with the keyboard step).
             if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat {
@@ -309,7 +342,7 @@ final class ControlsController: NSObject {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
-            settingsOpen: false, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (view.isOverBar(pointer) || view.isOverCompass(pointer)),
+            settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (view.isOverBar(pointer) || view.isOverCompass(pointer)),
             dragging: bar.seek.isDragging || bar.volume.isDragging,
             idle: Date().timeIntervalSince(lastActivity))
     }
@@ -333,6 +366,7 @@ final class ControlsController: NSObject {
     @objc private func windowGeometryChanged(_ notification: Notification) {
         updateTitleBar()
         syncBar()
+        settingsPanel?.windowResized()
     }
 
     /// The traffic lights fade with the controls while playing.

@@ -160,17 +160,20 @@ enum Theme {
     // MARK: Settings panel
 
     static let settingsW: CGFloat = 360
-    static let settingsBg = rgba(0.055, 0.055, 0.065, 0.90)
+    static let settingsBg = rgba(0.045, 0.052, 0.073, 0.91)
+    static let settingsInset: CGFloat = 12
+    static let settingsRadius: CGFloat = 24
+    static let controlRadius: CGFloat = 15
     static let settingsPad: CGFloat = 24
-    static let settingsHeaderH: CGFloat = 68
-    static let settingsRowH: CGFloat = 64
-    static let settingsSwitchRowH: CGFloat = 58
-    static let settingsControlH: CGFloat = 36
-    static let settingsSlide: CGFloat = 24
-    static let settingsFade: TimeInterval = 0.180
-    static let selectedBg = white(0.20)
-    static let switchW: CGFloat = 44
-    static let switchH: CGFloat = 24
+    static let settingsHeaderH: CGFloat = 76
+    static let settingsRowH: CGFloat = 78
+    static let settingsSwitchRowH: CGFloat = 64
+    static let settingsControlH: CGFloat = 40
+    static let settingsSlide: CGFloat = 30
+    static let settingsFade: TimeInterval = 0.260
+    static let selectedBg = white(0.22)
+    static let switchW: CGFloat = 46
+    static let switchH: CGFloat = 26
 
     // MARK: Window (the Mac window keeps its own minimum and initial sizes, see the top of this enum)
 
