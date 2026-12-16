@@ -236,7 +236,8 @@
 - [x] libmpv e le sue librerie dentro `Lanterna.app`
 - libmpv in `Lanterna.app` (passo 21): `macos/tools/bundle-libmpv.py` copia libmpv e le 49 librerie da cui dipende (50 dylib, 63 MB in `Contents/Frameworks`), le ricollega a `@rpath` e firma ad hoc; `build.sh release` lo esegue, il debug no. Avvio invariato (mediana primo fotogramma h264 1080p 226 -> 223 ms). Build Homebrew di mpv 0.42 e FFmpeg con `--enable-gpl --enable-version3`: l'app che la contiene va distribuita come GPL (da trattare in fase 5).
 - [ ] Decidere Intel o app universale
-- [ ] Associazione dei formati video
+- [x] Associazione dei formati video
+- Associazioni (passo 22): `Info.plist` dichiara un tipo di documento «Video» (ruolo Viewer, rango Alternate: Lanterna compare in «Apri con» e si può scegliere come predefinita, senza prendersi i file da sola) per i 14 formati di `VideoFiles.extensions` (stessa lista del core e del pannello Apri). Tutti hanno già un UTI di sistema; mkv, webm e ogv sono dichiarati anche come tipi importati per le versioni di macOS che non li conoscono. Verificato con `lsregister -f` e `NSWorkspace.urlsForApplications(toOpen:)`: Lanterna compare per tutte e 14. Un secondo file aperto con Finder o `open -a` sostituisce quello in riproduzione nella stessa finestra. Avvio invariato (mediana 233 ms). Windows non registra associazioni (nessun installer ancora).
 - [ ] Firma Developer ID, notarizzazione e DMG
 
 ## Fase 5 — Rilascio
