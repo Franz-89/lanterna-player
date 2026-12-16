@@ -67,7 +67,7 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Auto-hide**: show on mouse move, key press or pause; hide after 2 s without activity while playing, never while paused, while the pointer is over a control, while dragging, or while a menu is open. The cursor hides with the controls (`NSCursor.setHiddenUntilMouseMoves`).
 - **OSD**: centred pill near the top (same blurred material): volume, seek offset ("+5 s"), speed, track changes, "Ripresa da 12:34"; fades out after 1 s. Large centre play/pause glyph that scales and fades on toggle (200 ms).
 - **Empty state**: app name or lantern glyph in a light weight, "Trascina qui un video o premi ⌘O", and an "Apri file…" button. `NSOpenPanel` filtered to video types. Drag and drop of files onto the window in every state (first file opens).
-- **Errors**: unplayable file → OSD "Impossibile aprire il file" plus the empty state; no modal alerts.
+- **Errors**: unplayable file → OSD "Impossibile aprire il file" (held 4 s, like Windows, so it can be read) plus the empty state; no modal alerts.
 - **Window title** (used by Mission Control and the Window menu): "<title>", "Lanterna" when empty.
 - **Menu bar** (4.A: the base; 4.B: complete): Lanterna (About, Settings… ⌘, from 4.B, Hide, Quit ⌘Q); File (Open… ⌘O, Open Recent from 4.B, Close ⌘W); Riproduzione (play/pause, skip, chapters, speed, next/previous file); Audio (tracks, volume, mute); Sottotitoli (tracks, Add subtitle file…); Video (fullscreen ⌃⌘F, screenshot, aspect ratio from 4.B); Finestra; Aiuto. Menu items show the shortcuts below.
 
@@ -105,7 +105,7 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 
 ## Phase 4.B (later)
 
-Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture (native PiP needs `AVSampleBufferDisplayLayer`, which mpv does not draw into: research first, fallback a small floating window on all Spaces), settings window, Dock menu, VoiceOver labels and an accessible seek bar (`NSAccessibilitySlider`).
+Complete menus and the right-click menu (tracks, subtitles, speed, aspect ratio, float on top), Open Recent, Now Playing and media keys (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`), Picture-in-Picture with the I key (native PiP needs `AVSampleBufferDisplayLayer`, which mpv does not draw into: research first; fallback, as on Windows, a borderless 400 pt window floating on all Spaces with a compact bar: back to the window, play/pause, close), settings window (native Settings window opened with ⌘,; same contents as the Windows settings panel), Dock menu, VoiceOver labels and an accessible seek bar (`NSAccessibilitySlider`).
 
 ## Phase 4.C (later)
 
