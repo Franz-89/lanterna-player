@@ -10,6 +10,8 @@
     </array>
     <key>CFBundleExecutable</key>
     <string>Lanterna</string>
+    <key>CFBundleIconFile</key>
+    <string>Lanterna</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.franz-89.lanterna</string>
     <key>CFBundleName</key>

@@ -21,6 +21,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin_dir/Lanterna" "$app/Contents/MacOS/Lanterna"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources"
+cp "$here/Assets/Lanterna.icns" "$app/Contents/Resources/Lanterna.icns"
 codesign --force --sign - "$app"
 
 echo "Built: $app"
