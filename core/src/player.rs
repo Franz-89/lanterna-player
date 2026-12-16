@@ -352,6 +352,18 @@ impl Player {
         self.alive()?.mpv.set_property_f64("speed", speed.clamp(0.25, 4.0))
     }
 
+    /// Forces a display aspect ratio (width / height); `None` restores the file's own.
+    pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
+        let s = self.alive()?;
+        match ratio {
+            Some(r) if r.is_finite() && r > 0.0 => {
+                s.mpv.set_property_string("video-aspect-override", &format!("{r:.6}"))
+            }
+            Some(_) => Err(CoreError::InvalidArgument("aspect ratio must be positive".into())),
+            None => s.mpv.set_property_string("video-aspect-override", "no"),
+        }
+    }
+
     pub fn select_audio(&self, id: i64) -> Result<()> {
         self.alive()?.mpv.set_property_i64("aid", id)
     }
