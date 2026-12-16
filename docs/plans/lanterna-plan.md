@@ -33,13 +33,14 @@
 - [x] Finestra WinUI 3 con mpv in finestra figlia (in fondo allo z-order, XAML sopra con backdrop trasparente personalizzato)
 - [x] Stessa barra dei controlli sovrapposta, tastiera e doppio clic funzionanti
 - [x] Apertura da riga di comando e schermo intero (z-order da riaffermare a ogni `WM_SIZE`)
-- [ ] Ridimensionamento dal vivo senza tremolii (non catturato)
+- [x] Ridimensionamento dal vivo senza tremolii (`windows/tools/check-resize.ps1`: catture a ~50 fps della sola finestra, nessun fotogramma bianco, nero o rovinato; in riproduzione il video segue il bordo con circa un fotogramma di ritardo, al massimo 24 px a 1000 px/s)
 
 ### 1.3 Misure e scelta
 
 - [x] Misurare il tempo dal lancio al primo fotogramma per entrambi i prototipi (2026-12-16, esecuzioni alternate e in sequenza)
 - [x] Verificare file danneggiato e uso di memoria
-- [ ] Verificare l'uscita HDR su uno schermo HDR
+- Schermo di sviluppo: HDR supportato (fino a 1499 nit) ma HDR di Windows disattivato. In SDR il video HDR10 viene convertito correttamente (curva PQ e tone mapping di libplacebo, uscita P709 a 8 bit).
+- [ ] Verificare l'uscita HDR con l'HDR di Windows attivo (catena di uscita in BT.2020/PQ)
 - [x] Scegliere la tecnologia Windows e annotare qui la decisione con i numeri
 
 - Misure (ms dalla creazione del processo, mediana di 7 esecuzioni dopo la prima):
@@ -100,7 +101,7 @@
 - Misure 2026-12-16 (mediana di 7, cache calda): app 226 ms (1080p) e 290 ms (4K HDR) al primo fotogramma, prototipo 235 e 252 ms. Il 4K è ~40 ms più lento: da indagare in 3.B.
 - Scale DPI e cambio di monitor verificati più sotto.
 
-- [ ] Provare a mano il trascinamento di un file da Esplora file (finora simulato con `WM_DROPFILES`; la prova automatica con un trascinamento OLE non è riuscita per limiti dello script)
+- [x] Trascinamento reale di un file (OLE, CF_HDROP, `windows/tools/check-drop.ps1`): funziona nella schermata vuota e sopra un video in riproduzione
 
 ### 3.B Integrazioni Windows e menu
 
