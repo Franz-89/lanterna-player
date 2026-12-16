@@ -399,12 +399,34 @@ impl Player {
         s.load(path, Some(playlist))
     }
 
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
-        self.alive()?.mpv.command(&["cycle", "pause"])
+        let s = self.alive()?;
+        if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
+            return Ok(());
+        }
+        s.mpv.command(&["cycle", "pause"])
     }
 
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
+        if !paused && self.restart_if_finished()? {
+            return Ok(());
+        }
         self.alive()?.mpv.set_property_bool("pause", paused)
+    }
+
+    /// With `keep-open` the player stays paused on the last frame at the end of a file, and plain
+    /// unpausing would do nothing there. Asks mpv directly, not the cached state, so a resume right
+    /// after the end is not missed. Returns whether playback restarted.
+    fn restart_if_finished(&self) -> Result<bool> {
+        let s = self.alive()?;
+        if !s.mpv.get_property_bool("eof-reached").unwrap_or(false) {
+            return Ok(false);
+        }
+        s.mpv.command(&["seek", "0", "absolute", "exact"])?;
+        s.mpv.set_property_bool("pause", false)?;
+        Ok(true)
     }
 
     pub fn seek_absolute(&self, secs: f64) -> Result<()> {
