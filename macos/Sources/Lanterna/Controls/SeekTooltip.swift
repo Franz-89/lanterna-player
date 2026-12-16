@@ -48,11 +48,7 @@ enum TooltipMath {
 /// The glass card above the seek bar: the time, and a thumbnail of the frame under the pointer when the
 /// file has video. Doesn't take the pointer.
 final class SeekTooltipView: NSView {
-    private let card = CALayer()
-    private let wash = CAGradientLayer()
-    private let inner = CAShapeLayer()
-    private let rim = CAGradientLayer()
-    private let rimMask = CAShapeLayer()
+    private let card = GlassLayer(tint: Theme.floatingGlass, radius: Theme.tooltipRadius)
     private let thumbLayer = CALayer()
     private let thumbBorder = CAShapeLayer()
     private let label = NSTextField(labelWithString: "")
@@ -66,24 +62,6 @@ final class SeekTooltipView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         alphaValue = 0
-        card.backgroundColor = Theme.tooltipBg.cgColor
-        card.shadowColor = NSColor.black.cgColor
-        card.shadowOpacity = 0.35
-        // The view is flipped, so the layer's y runs downward: a positive height is a drop.
-        card.shadowOffset = CGSize(width: 0, height: Theme.tooltipShadowDrop)
-        card.shadowRadius = Theme.tooltipShadowReach / 2
-        for (layer, alphas) in [(wash, Theme.glassWash), (rim, Theme.glassRim)] {
-            layer.colors = alphas.map { NSColor.white.withAlphaComponent($0).cgColor }
-            layer.locations = Theme.glassStops
-            layer.startPoint = CGPoint(x: 0.5, y: 0)
-            layer.endPoint = CGPoint(x: 0.5, y: 1)
-        }
-        inner.fillColor = nil
-        inner.strokeColor = Theme.glassInnerStroke.cgColor
-        inner.lineWidth = 1
-        rimMask.fillColor = nil
-        rimMask.strokeColor = NSColor.white.cgColor
-        rim.mask = rimMask
         thumbLayer.masksToBounds = true
         thumbLayer.contentsGravity = .resizeAspect
         thumbLayer.backgroundColor = Theme.thumbPlaceholder.cgColor
@@ -94,7 +72,7 @@ final class SeekTooltipView: NSView {
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail
         layer?.addSublayer(card)
-        for sub in [wash, inner, rim, thumbLayer, thumbBorder] as [CALayer] { card.addSublayer(sub) }
+        for sub in [thumbLayer, thumbBorder] as [CALayer] { card.addSublayer(sub) }
         addSubview(label)
     }
 
@@ -105,8 +83,8 @@ final class SeekTooltipView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
-        for layer in [card, wash, rim, thumbLayer] as [CALayer] { layer.contentsScale = scale }
-        rimMask.lineWidth = Theme.hairline(scale: scale)
+        card.setScale(scale)
+        thumbLayer.contentsScale = scale
         thumbBorder.lineWidth = Theme.hairline(scale: scale)
         layoutCard()
     }
@@ -148,16 +126,6 @@ final class SeekTooltipView: NSView {
         let h = ceil(label.intrinsicContentSize.height)
         withoutActions {
             card.frame = b
-            card.cornerRadius = radius
-            card.shadowPath = CGPath(roundedRect: b, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            wash.frame = b
-            wash.cornerRadius = radius
-            let innerRect = b.insetBy(dx: 0.5, dy: 0.5)
-            inner.path = CGPath(roundedRect: innerRect, cornerWidth: radius - 0.5, cornerHeight: radius - 0.5, transform: nil)
-            rim.frame = b
-            let half = rimMask.lineWidth / 2
-            rimMask.path = CGPath(
-                roundedRect: b.insetBy(dx: half, dy: half), cornerWidth: radius - half, cornerHeight: radius - half, transform: nil)
             thumbLayer.isHidden = !withThumb
             thumbBorder.isHidden = !withThumb
             if withThumb {

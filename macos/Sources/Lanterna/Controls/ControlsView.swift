@@ -1,6 +1,6 @@
 import AppKit
 
-/// Everything Lanterna draws over the video: the top gradient and title, the bottom bar, the OSD pill and
+/// Everything Lanterna draws over the video: the top gradient and title, the bottom bar, the OSD capsule and
 /// the centre glyph. It covers the whole window but only the bottom bar takes the pointer; everywhere
 /// else the click goes through to the window. Coordinates have the origin at the top left.
 final class ControlsView: NSView {
@@ -35,46 +35,67 @@ final class ControlsView: NSView {
     private func layoutChildren() {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
-        bottomBar.frame = barFrame(shown: isShown)
-        osd.frame.origin = CGPoint(x: ((w - Theme.osdW) / 2).rounded(), y: Theme.osdTop)
+        bottomBar.frame = barFrame()
+        placeOSD()
         glyph.frame.origin = CGPoint(x: ((w - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
 
-    /// Where the bar sits when shown, or `Theme.barSlide` lower when hidden.
-    private func barFrame(shown: Bool) -> CGRect {
+    /// Where the bar sits. It stays here while hidden: the slide is an animation of the layer, and a hidden bar
+    /// takes no pointer.
+    private func barFrame() -> CGRect {
         let width = BarLayout.barWidth(clientWidth: bounds.width)
         return CGRect(
-            x: ((bounds.width - width) / 2).rounded(),
-            y: bounds.height - Theme.barMargin - Theme.barH + (shown ? 0 : Theme.barSlide),
+            x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)
+    }
+
+    /// Shows a message in the OSD capsule, placed clear of the title.
+    func showOSD(_ text: String, hold: TimeInterval) {
+        osd.show(text, hold: hold, maxWidth: bounds.width - 16)
+        placeOSD()
+    }
+
+    /// The capsule sits 20 pt from the top, or 54 when the title (visible with the controls) would run
+    /// into it.
+    private func placeOSD() {
+        let x = ((bounds.width - Theme.osdW) / 2).rounded()
+        let pillLeft = (bounds.width - osd.pillWidth) / 2
+        let collides = isShown && topBar.titleEnd + 12 > pillLeft
+        osd.frame.origin = CGPoint(x: x, y: collides ? Theme.osdTopBelowTitle : Theme.osdTop)
     }
 
     /// Whether `point` (in this view's coordinates) is on the bar, which is also where the pointer
     /// keeps the controls from hiding.
-    func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame(shown: true).contains(point) }
+    func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
 
     // MARK: Showing and hiding
 
-    /// Fades the bars in (150 ms) or out (300 ms); the bottom bar also slides 8 pt.
+    /// Fades the bars in (220 ms) or out (240 ms); the bottom bar also slides 11 pt, on the settling curve
+    /// (a short overshoot on the way in).
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
-        let target = barFrame(shown: shown)
         if !shown { tooltip.hide() }
+        if osd.isActive { placeOSD() }
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shown ? 1 : 0
-            bottomBar.frame = target
             return
         }
+        let duration = shown ? Theme.fadeIn : Theme.fadeOut
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = shown ? Theme.fadeIn : Theme.fadeOut
+            context.duration = duration
             context.timingFunction = Theme.easeOut
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().alphaValue = shown ? 1 : 0
-            bottomBar.animator().setFrameOrigin(target.origin)
         }
+        // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.
+        let slide = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
+            let eased = Motion.easeOutCubic(u)
+            return Double(Theme.barSlide) * (1 - Motion.settle(shown ? eased : 1 - eased))
+        }
+        bottomBar.layer?.add(slide, forKey: "slide")
     }
 
     /// Where the seek tooltip anchors for a pointer at `fraction` of the seek bar: the x of that point
@@ -83,7 +104,7 @@ final class ControlsView: NSView {
         let seek = bottomBar.seek
         let local = CGPoint(x: seek.frame.minX + Theme.knobR + CGFloat(min(max(fraction, 0), 1)) * (seek.frame.width - 2 * Theme.knobR), y: 0)
         let x = convert(local, from: bottomBar).x
-        return (x, barFrame(shown: true).minY)
+        return (x, barFrame().minY)
     }
 
     // MARK: Hit testing

@@ -8,12 +8,12 @@ final class TimeLabel: HoverControl {
 
     init(rightAligned: Bool, clickable: Bool, label: String) {
         self.rightAligned = rightAligned
-        super.init(cornerRadius: Theme.labelRadius)
+        super.init()
         isClickable = clickable
         field.font = Theme.bodyFont
         field.alignment = rightAligned ? .right : .left
         field.lineBreakMode = .byClipping
-        field.textColor = Theme.text
+        field.textColor = rightAligned ? Theme.text : Theme.textDim
         addSubview(field)
         setAccessibilityLabel(label)
     }
@@ -25,7 +25,8 @@ final class TimeLabel: HoverControl {
         set { if newValue != field.stringValue { field.stringValue = newValue } }
     }
 
-    override func needsContentUpdate() { field.textColor = isEnabled ? Theme.text : Theme.textDim }
+    /// The elapsed time is bright while there is media; the total is always the dimmer colour.
+    override func needsContentUpdate() { field.textColor = isEnabled && rightAligned ? Theme.text : Theme.textDim }
 
     override func layoutContent() {
         let h = ceil(field.intrinsicContentSize.height)

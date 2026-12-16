@@ -1,6 +1,7 @@
 import AppKit
 
-/// A control with a fill that fades in on hover and turns brighter while pressed (Windows `draw_widget`).
+/// A control with a capsule fill that fades in on hover (with a thin light border) and turns brighter while
+/// pressed (Windows `draw_hover` and `draw_widget`).
 /// Subclasses add the content on top: an icon or a text.
 class HoverControl: NSView {
     var onClick: (() -> Void)?
@@ -18,13 +19,11 @@ class HoverControl: NSView {
     private(set) var hovered = false
     private(set) var pressed = false
     private let fill = CALayer()
-    private let cornerRadius: CGFloat
 
-    init(cornerRadius: CGFloat) {
-        self.cornerRadius = cornerRadius
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
-        fill.cornerRadius = cornerRadius
+        fill.borderColor = Theme.buttonBorder.cgColor
         fill.backgroundColor = Theme.hoverBg.cgColor
         fill.opacity = 0
         layer?.addSublayer(fill)
@@ -43,13 +42,18 @@ class HoverControl: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        withoutActions { fill.frame = bounds }
+        withoutActions {
+            fill.frame = bounds
+            fill.cornerRadius = bounds.height / 2
+        }
         layoutContent()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        fill.contentsScale = window?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? 2
+        fill.contentsScale = scale
+        fill.borderWidth = Theme.hairline(scale: scale)
     }
 
     // MARK: Pointer
