@@ -320,7 +320,8 @@
 - Il trascinamento di file sulla finestra è già fatto (passo 10): tolto da questa fase.
 - Testi nuovi dell'interfaccia: in `linux/src/strings.rs`, con le stesse lingue di Windows; le traduzioni le fa Codex.
 - Niente «sempre in primo piano» su Wayland: il Picture-in-Picture lo spiega all'utente (in GNOME c'è Alt+Spazio → «Sempre in primo piano»).
-- [ ] Passo 15: icona dell'app (le stesse immagini del Mac, in tutte le misure di GNOME), file `.desktop` con i tipi MIME dei file video (stesso elenco dell'installer di Windows) e uno script che installa l'app per l'utente in `~/.local`, così Lanterna compare tra le app e in «Apri con».
+- [x] Passo 15: icona dell'app (le stesse immagini del Mac, in tutte le misure di GNOME), file `.desktop` con i tipi MIME dei file video (stesso elenco dell'installer di Windows) e uno script che installa l'app per l'utente in `~/.local`, così Lanterna compare tra le app e in «Apri con».
+  - Nota: icona ricavata dall'icns del Mac (PNG 16-512, nessun SVG sorgente); i tipi MIME sono quelli canonici del shared-mime-info di Fedora più gli alias storici; lo script `linux/tools/install-local.sh` scrive nel `.desktop` installato il percorso completo del programma e ha l'opzione `--uninstall`. L'app non usa l'attivazione D-Bus (`DBusActivatable`) e il `.desktop` è in inglese con le voci `[it]`.
 - [ ] Passo 16: controlli multimediali MPRIS con le API D-Bus di GIO (play/pausa, avanti/indietro, posizione, titolo, durata e miniatura come sul Mac) e blocco del salvaschermo e della sospensione durante la riproduzione.
 - [ ] Passo 17: video a 360° come su Windows (scelta nel menu, trascinamento per guardarsi intorno, Ctrl+rotella per lo zoom, tasti), con le API del nucleo già presenti.
 - [ ] Passo 18: Picture-in-Picture come su Windows (finestra piccola senza bordi che tiene le proporzioni, barra compatta con Ripristina), senza «sempre in primo piano» su Wayland e con un messaggio che spiega come attivarlo in GNOME.
