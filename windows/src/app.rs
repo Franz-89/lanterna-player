@@ -544,7 +544,8 @@ impl App {
 
     pub fn on_enter_size_move(&mut self) {
         if self.win.audio {
-            self.audio_resize_start = Some(self.audio_width_dip());
+            // A maximized window dragged out to restore it is not a width the user chose.
+            self.audio_resize_start = window::normal(self.hwnd).then(|| self.audio_width_dip());
         } else {
             self.win.user_shaped = true;
         }

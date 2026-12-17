@@ -165,8 +165,8 @@
 - Playlist della cartella: stesso tipo del file aperto (estensione sconosciuta: come oggi, i video).
 - Interfacce del nucleo (nuovo modulo `core/src/formats.rs`):
   - `pub enum MediaKind { Video, Audio }`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `kind_of_path(&Path) -> Option<MediaKind>`, `is_media_file(&Path) -> bool`; `is_video_file` resta, spostato qui.
-  - Video aggiunti: 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik (45 in tutto).
-  - Audio: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff (36).
+  - Video aggiunti: 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro (52 in tutto).
+  - Audio: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga (48).
   - `Track.albumart: bool`; `MediaInfo.kind: MediaKind`, `MediaInfo.artist: Option<String>`, `MediaInfo.album: Option<String>` (dal `metadata` di mpv, chiavi senza distinzione di maiuscole; `artist`, poi `album_artist`).
   - `ResumeRules.min_duration: f64` (0 per i video, 1200 per l'audio).
   - `ThumbnailGenerator::cover_art(&self, path: &Path) -> Result<Option<PathBuf>>`: copertina incorporata; altrimenti un file accanto chiamato cover, folder, front o albumart (jpg, jpeg, png, maiuscole indifferenti); `None` se non c'è.
@@ -189,6 +189,8 @@
 - [x] Sito: conteggi dei formati, testo principale "video e musica", FAQ e finestra dimostrativa
 - Misure del 2026-12-17 (release, mediana di 7, prima → dopo): primo fotogramma 1080p 189 → 185 ms, 4K HDR 194 → 196 ms (invariato). Audio: mp3 con copertina 110 → 59 MB di memoria (mpv non avvia più la grafica), CPU da ~0,4% a ~0,5–1,1% di un core (tempo e barra sempre visibili; la barra si ridisegna solo quando il cursore si sposta di almeno 0,25 DIP).
 - SMTC verificato con `windows/tools/Smtc.ps1`: tipo Music, titolo, artista e copertina.
+- Seconda passata sui formati (2026-12-17): gli elenchi predefiniti di mpv (`video-exts`, `audio-exts`) avevano in più solo mj2 e mp1; aggiunti anche dav, nsv, nuv, gxf, lrv, vro, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd e mpga, tutti letti dalla libmpv inclusa (file di prova o lettori e decodificatori nel test d'integrazione). Esclusi: MIDI e moduli tracker (servirebbe libopenmpt), flussi grezzi (h264, hevc), file protetti (m4p, aax), playlist e cue.
+- Revisione: corretto il riquadro del video rimasto della dimensione vecchia dopo audio → schermo intero → video; niente altezza compatta imposta alla finestra massimizzata; la larghezza audio non si salva quando si trascina fuori una finestra massimizzata.
 - Sito: copy-lint senza errori; il gate e i controlli automatici del sito non partono su questo PC (Chrome ed Edge headless si chiudono subito); FAQ controllata a mano in Chrome a 2560 px.
 
 ## Fase 4 — Interfaccia macOS (`macos/`)

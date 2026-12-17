@@ -179,12 +179,13 @@ fn bundled_libmpv_has_the_declared_demuxers_and_decoders() {
             "matroska", "mov", "mp3", "aac", "flac", "wav", "w64", "aiff", "caf", "au", "ogg", "asf", "ape", "wv",
             "tta", "tak", "mpc8", "shn", "ac3", "eac3", "dts", "truehd", "mlp", "mpeg", "mpegts", "amr", "rm",
             "dsf", "iff", "wtv", "ivf", "nut", "yuv4mpegpipe", "avi", "bink", "flv", "mxf", "dv", "m4v", "mpegvideo",
+            "dhav", "nsv", "nuv", "gxf", "dtshd", "gsm", "voc", "vqf",
         ];
         let expected_decoders = [
             "mp3", "aac", "flac", "opus", "vorbis", "wmav2", "ape", "wavpack", "tta", "tak", "musepack8", "shorten",
             "ac3", "eac3", "dts", "truehd", "mlp", "mp2", "amr_nb", "amr_wb", "cook", "dsd_lsbf", "dsd_msbf", "speex",
             "alac", "pcm_s16le", "h264", "hevc", "av1", "vp9", "mpeg2video", "mpeg4", "wmv3", "vc1", "binkvideo",
-            "amv", "rv40", "dvvideo", "theora",
+            "amv", "rv40", "dvvideo", "theora", "mp1", "jpeg2000", "gsm", "twinvq", "pcm_u8",
         ];
         let missing_demuxers: Vec<_> = expected_demuxers.into_iter().filter(|name| !demuxers.contains(name)).collect();
         let missing_decoders: Vec<_> = expected_decoders.into_iter().filter(|name| !decoders.contains(name)).collect();

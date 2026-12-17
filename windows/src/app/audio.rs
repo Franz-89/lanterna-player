@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SW_HIDE, SW_SHOWNA, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MoveWindow, SW_HIDE, SW_SHOWNA, ShowWindow};
 
 use super::{App, TIMER_CLICK, TIMER_IDLE, TIMER_THUMB};
 use crate::strings;
@@ -37,8 +37,14 @@ impl App {
             ui.hide_glyph()
         });
         window::set_audio_mode(self.hwnd, &mut self.win, audio);
-        // SAFETY: changing visibility of our own video container and cancelling our timers.
+        let (w, h) = self.client();
+        // SAFETY: sizing and showing our own video container and cancelling our timers.
         unsafe {
+            if !audio {
+                // on_size leaves the hidden container alone in audio mode (e.g. through a fullscreen
+                // switch), so bring it to the current client size before the next video shows.
+                let _ = MoveWindow(self.container, 0, 0, w, h, true);
+            }
             let _ = ShowWindow(self.container, if audio { SW_HIDE } else { SW_SHOWNA });
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
             let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);

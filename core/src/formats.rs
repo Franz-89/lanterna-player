@@ -13,14 +13,15 @@ pub enum MediaKind {
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
     "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v",
-    "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv", "bik",
+    "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv",
+    "nuv", "gxf", "lrv", "vro",
 ];
 
 /// Extensions treated as audio, lowercase without the dot.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "m4b", "aac", "flac", "wav", "w64", "aif", "aiff", "aifc", "caf", "au", "ogg", "oga", "opus", "spx",
     "wma", "ape", "wv", "tta", "tak", "mpc", "shn", "mka", "ac3", "eac3", "dts", "thd", "mlp", "mp2", "mpa", "amr",
-    "awb", "ra", "dsf", "dff",
+    "awb", "ra", "dsf", "dff", "mp1", "weba", "3ga", "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
 ];
 
 /// Classifies a path by its extension, ignoring ASCII case.
@@ -58,8 +59,8 @@ mod tests {
 
     #[test]
     fn extensions_are_unique_lowercase_and_dotless() {
-        assert_eq!(VIDEO_EXTENSIONS.len(), 45);
-        assert_eq!(AUDIO_EXTENSIONS.len(), 36);
+        assert_eq!(VIDEO_EXTENSIONS.len(), 52);
+        assert_eq!(AUDIO_EXTENSIONS.len(), 48);
         let mut seen = HashSet::new();
         for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
             assert!(!extension.is_empty() && !extension.contains('.'));

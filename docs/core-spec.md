@@ -36,12 +36,12 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 - Save on pause, on seek, every 15 s while playing, on file change and on shutdown.
 - Resume only when position > 15 s and position < duration − 30 s and position < 95 % of duration; clear the entry when the file reaches its end. For audio, resume only files at least 20 minutes long: `ResumeRules.min_duration` uses `AUDIO_MIN_RESUME_DURATION = 1200` seconds.
 
-### `formats` ? media kinds
+### `formats` — media kinds
 - `MediaKind { Video, Audio }`; `kind_of_path` classifies paths by extension. Unknown extensions default to video for folder playlist selection.
-- `VIDEO_EXTENSIONS`: mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv, 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik.
-- `AUDIO_EXTENSIONS`: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff.
+- `VIDEO_EXTENSIONS`: mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv, 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro.
+- `AUDIO_EXTENSIONS`: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga.
 
-### `playlist` ? folder playlist (unit-tested)
+### `playlist` — folder playlist (unit-tested)
 - `FolderPlaylist::for_file(path)`: siblings of the same kind as the opened file, sorted with natural, case-insensitive order (`ep2` before `ep10`), current index, `next()` / `previous()` without wrap-around. An unknown opened extension selects videos.
 
 ### `settings` — user settings (unit-tested)

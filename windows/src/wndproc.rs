@@ -147,7 +147,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let (w, h) = if window::pip_active() {
                     let w = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
                     (w, (w as f32 / window::pip_aspect()).ceil() as i32)
-                } else if window::audio_framed() {
+                } else if window::audio_framed() && window::normal(hwnd) {
+                    // Not while maximized: the max track size would also clamp the maximized height.
                     let size = window::audio_outer_size(window::dpi_of(hwnd), theme::AUDIO_MIN_W);
                     info.ptMaxTrackSize.y = size.1;
                     size

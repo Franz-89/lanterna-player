@@ -44,9 +44,9 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 
 ## Audio mode
 
-When the file has no real video track (embedded cover art does not count), switch to a compact client area of 440 ? 160 DIP. Its width is resizable (minimum 360 DIP), its height is fixed, and changing mode changes only the size, keeping the window position. Remember audio width separately from video geometry. Opening a video again returns to the size fitted to the video.
+When the file has no real video track (embedded cover art does not count), switch to a compact client area of 440 × 160 DIP. Its width is resizable (minimum 360 DIP), its height is fixed, and changing mode changes only the size, keeping the window position. Remember audio width separately from video geometry. Opening a video again returns to the size fitted to the video.
 
-Show a square cover on the left, or the Lanterna symbol when missing; show the title, "Artist ? Album", a seek bar with times, and previous, play/pause, next and volume controls. Controls stay visible, there is no top title bar, and the cursor is never hidden. In fullscreen, center a large cover with title and artist below it and keep the normal bar visible.
+Show a square cover on the left, or the Lanterna symbol when missing; show the title, "Artist · Album", a seek bar with times, and previous, play/pause, next and volume controls. Controls stay visible, there is no top title bar, and the cursor is never hidden. In fullscreen, center a large cover with title and artist below it and keep the normal bar visible.
 
 Disable Picture-in-Picture, 360 view, seek thumbnails, aspect ratio and screenshots in audio mode: grey out their menu items and make their keys do nothing. SMTC uses Music type with title, artist, album and cover for audio; video keeps Video type.
 
