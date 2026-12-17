@@ -1109,6 +1109,9 @@ fn projection_override_on_a_flat_file_and_back() {
         f.player.set_projection(Some(ProjectionOverride::Equirectangular { stereo: StereoLayout::Mono })).unwrap();
         let p = f.player.projection();
         assert!(p.is_360() && p.source == ProjectionSource::Override);
+        // The player keeps one pending notice and the event thread delivers the latest, so each
+        // change has to be heard before the next one or two of them merge into one call.
+        wait_for(5, "first projection heard", || !f.rec.projections.lock().unwrap().is_empty());
         assert!(f.player.mpv_property("glsl-shaders").unwrap().contains("equirect.glsl"));
         assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
         f.player.set_view(40.0, 0.0, 60.0).unwrap();
@@ -1117,6 +1120,7 @@ fn projection_override_on_a_flat_file_and_back() {
         // Switching between overrides keeps the shader, restarts the view and tells the listener.
         f.player.set_projection(Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::TopBottom })).unwrap();
         assert_eq!(f.player.view(), ViewState::default());
+        wait_for(5, "second projection heard", || f.rec.projections.lock().unwrap().len() >= 2);
         let o = f.player.mpv_property("glsl-shader-opts").unwrap();
         assert!(o.contains("eq_cov_h=180.0000") && o.contains("eq_stereo=1"), "{o}");
 
