@@ -6,69 +6,13 @@
 //! `ffmpeg` found on PATH, with an estimated length so the TV can seek by bytes. Type a time in seconds
 //! and Enter to send a seek hint; an empty line or EOF stops the server.
 
-use std::io::{BufRead, Read};
+use std::io::BufRead;
 use std::net::IpAddr;
-use std::process::{Child, Command, Stdio};
 
-use lanterna_core::cast::http::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
+use lanterna_core::cast::http::{CastServer, ServerConfig, SidecarSub, local_ip_towards};
 
-struct StderrLog;
-
-impl log::Log for StderrLog {
-    fn enabled(&self, _: &log::Metadata) -> bool {
-        true
-    }
-    fn log(&self, r: &log::Record) {
-        if r.level() <= log::Level::Info {
-            eprintln!("{} {}", r.level(), r.args());
-        }
-    }
-    fn flush(&self) {}
-}
-
-/// Live MPEG-TS from ffmpeg: video copied (Annex B), first audio track to stereo AAC.
-struct FfmpegTs {
-    path: String,
-}
-
-/// Kills ffmpeg when the server drops the reader (client gone or seek).
-struct ChildReader(Child);
-
-impl Read for ChildReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.stdout.as_mut().expect("piped stdout").read(buf)
-    }
-}
-
-impl Drop for ChildReader {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-impl LiveSource for FfmpegTs {
-    fn open(&self, start: f64) -> std::io::Result<Box<dyn Read + Send>> {
-        eprintln!("ffmpeg from {start:.2}s");
-        let child = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{start:.3}"), "-i", &self.path])
-            .args(["-map", "0:v:0", "-map", "0:a:0?", "-copyts", "-muxdelay", "0", "-muxpreload", "0"])
-            .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-f", "mpegts", "pipe:1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
-        Ok(Box::new(ChildReader(child)))
-    }
-}
-
-fn duration_of(path: &str) -> f64 {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path])
-        .output()
-        .expect("ffprobe on PATH");
-    String::from_utf8_lossy(&out.stdout).trim().parse().expect("duration")
-}
+mod support;
+use support::{FfmpegTs, StderrLog, duration_of};
 
 fn main() {
     log::set_logger(&StderrLog).expect("logger");
@@ -87,7 +31,7 @@ fn main() {
     let bind_ip = local_ip_towards(tv).expect("local ip");
     let server = CastServer::start(ServerConfig { bind_ip, allowed_peers: vec![tv] }).expect("server");
     let url = if live {
-        let duration = duration_of(file);
+        let duration = duration_of(file).expect("ffprobe on PATH");
         let est_len = std::fs::metadata(file).expect("file").len() + (duration * 256_000.0 / 8.0) as u64;
         server.set_live(Box::new(FfmpegTs { path: file.clone() }), "video/mpeg", est_len, duration, srt)
     } else {

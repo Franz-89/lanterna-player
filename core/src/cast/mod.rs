@@ -17,3 +17,10 @@ pub use plan::{
     VideoAction, decide,
 };
 pub use http::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
+
+pub mod dlna;
+
+pub use dlna::{
+    CastSession, Command as CastCommand, CommandKind as CastCommandKind, DidlClass, DidlItem, Discovered, DlnaError,
+    PositionInfo, Renderer, RendererInfo, SessionListener, TransportState,
+};
