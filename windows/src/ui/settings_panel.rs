@@ -20,6 +20,7 @@ pub enum RowId {
     HardwareDecoding,
     SeekStep,
     VolumeStep,
+    AutoUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -164,7 +165,7 @@ pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
 }
 
 /// The rows for the current settings.
-pub fn rows_for(s: &Settings) -> Vec<Row> {
+pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
     let segmented = |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
@@ -200,6 +201,12 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
                 VOLUME_STEPS.iter().position(|v| *v == s.volume_step).unwrap_or(1),
             ),
         },
+        Row {
+            id: RowId::AutoUpdate,
+            label: strings::SETTING_AUTO_UPDATE,
+            hint: Some(strings::SETTING_AUTO_UPDATE_HINT),
+            control: Control::Switch { on: auto_update },
+        },
     ]
 }
 
@@ -214,6 +221,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::HardwareDecoding => s.hardware_decoding = c.index == 1,
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
+        RowId::AutoUpdate => s.auto_update = Some(c.index == 1),
     }
     *s != before
 }
@@ -544,7 +552,7 @@ mod tests {
 
     fn panel() -> SettingsPanel {
         let s = Settings { audio_languages: vec!["it".into()], subtitle_languages: vec!["it".into()], ..Settings::default() };
-        SettingsPanel::new(rows_for(&s), 700.0)
+        SettingsPanel::new(rows_for(&s, s.auto_update.unwrap_or(true)), 700.0)
     }
 
     #[test]
@@ -557,9 +565,10 @@ mod tests {
             hardware_decoding: true,
             seek_step_secs: 10,
             volume_step: 2,
+            auto_update: Some(false),
             ..Settings::default()
         };
-        let rows = rows_for(&s);
+        let rows = rows_for(&s, false);
         assert_eq!(rows[0].selected_label(), "Francese");
         assert_eq!(rows[1].selected_label(), strings::NO_LANGUAGE);
         assert_eq!(rows[2].selected(), 1);
@@ -567,6 +576,8 @@ mod tests {
         assert_eq!(rows[4].selected(), 1);
         assert_eq!(rows[5].selected_label(), "10 s");
         assert_eq!(rows[6].selected_label(), "2 %");
+        assert_eq!(rows[7].selected(), 0);
+        assert_eq!(rows[7].label, strings::SETTING_AUTO_UPDATE);
     }
 
     #[test]
@@ -600,6 +611,11 @@ mod tests {
         assert!(!apply_change(&mut s, Change { row: RowId::HardwareDecoding, index: 0 }), "no change, no save");
         assert!(apply_change(&mut s, Change { row: RowId::AudioLanguage, index: 3 }));
         assert_eq!(s.audio_languages[0], "de");
+        assert!(apply_change(&mut s, Change { row: RowId::AutoUpdate, index: 0 }));
+        assert_eq!(s.auto_update, Some(false));
+        assert!(!apply_change(&mut s, Change { row: RowId::AutoUpdate, index: 0 }));
+        assert!(apply_change(&mut s, Change { row: RowId::AutoUpdate, index: 1 }));
+        assert_eq!(s.auto_update, Some(true));
     }
 
     #[test]
@@ -612,7 +628,10 @@ mod tests {
         p.key(PanelKey::Tab { backwards: true });
         assert_eq!(p.focus, Stop::Close, "Shift+Tab wraps through the close button");
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(6), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(7), "and then to the last row");
+        assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::AutoUpdate, index: 0 }));
+        p.key(PanelKey::Up);
+        assert_eq!(p.focus, Stop::Row(6));
         assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::VolumeStep, index: 0 }));
         assert_eq!(p.key(PanelKey::Left), Outcome::None, "segmented rows do not wrap");
         p.focus = Stop::Row(3);
@@ -638,7 +657,7 @@ mod tests {
 
     #[test]
     fn hit_testing_follows_the_scroll_and_ignores_rows_under_the_header() {
-        let mut p = SettingsPanel::new(rows_for(&Settings::default()), 300.0);
+        let mut p = SettingsPanel::new(rows_for(&Settings::default(), true), 300.0);
         let parts = p.parts();
         let seg = parts.iter().find(|(part, _)| *part == Part::Segment(2, 1)).map(|(_, r)| *r).unwrap();
         let (cx, cy) = seg.center();
@@ -657,7 +676,7 @@ mod tests {
 
     #[test]
     fn focusing_a_hidden_row_scrolls_it_into_view() {
-        let mut p = SettingsPanel::new(rows_for(&Settings::default()), 300.0);
+        let mut p = SettingsPanel::new(rows_for(&Settings::default(), true), 300.0);
         for _ in 0..6 {
             p.key(PanelKey::Down);
         }

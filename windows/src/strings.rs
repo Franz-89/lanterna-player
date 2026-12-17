@@ -66,6 +66,8 @@ pub const SETTING_HWDEC: &str = "Decodifica hardware";
 pub const SETTING_HWDEC_HINT: &str = "Usa la GPU quando disponibile";
 pub const SETTING_SEEK_STEP: &str = "Salto con le frecce";
 pub const SETTING_VOLUME_STEP: &str = "Passo del volume";
+pub const SETTING_AUTO_UPDATE: &str = "Aggiornamenti automatici";
+pub const SETTING_AUTO_UPDATE_HINT: &str = "Scarica e installa alla chiusura";
 pub const SETTINGS_FOOTNOTE: &str = "Solo la lingua audio cambia dal prossimo video.";
 pub const NO_LANGUAGE: &str = "Nessuna";
 pub const MODE_AUTO: &str = "Automatico";
@@ -177,6 +179,11 @@ pub fn audio_track(label: &str) -> String {
     format!("Audio: {label}")
 }
 
+/// OSD notice shown on the first launch after an update.
+pub fn updated_to(version: &str) -> String {
+    format!("Aggiornato alla {version}")
+}
+
 /// Italian name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
     Some(match code.to_ascii_lowercase().as_str() {
@@ -239,6 +246,7 @@ mod tests {
         assert_eq!(resume(754.0), "Ripresa da 12:34");
         assert_eq!(chapter(2, ""), "Capitolo 3");
         assert_eq!(chapter(0, "Intro"), "Capitolo 1: Intro");
+        assert_eq!(updated_to("0.2.0"), "Aggiornato alla 0.2.0");
     }
 
     #[test]

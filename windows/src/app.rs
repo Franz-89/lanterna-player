@@ -1,7 +1,7 @@
 //! Application state and behaviour. The window procedure (`wndproc.rs`) translates Win32
 //! messages into calls on [`App`]; everything here runs on the UI thread.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -64,6 +64,7 @@ pub const TIMER_THUMB: usize = 5;
 pub const TIMER_MEASURE: usize = 6;
 pub const TIMER_MEASURE_LIMIT: usize = 7;
 pub const TIMER_INTEGRATE: usize = 8;
+pub const TIMER_UPDATE: usize = 9;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -117,8 +118,12 @@ pub struct App {
     opts: Options,
     settings: Settings,
     config_dir: PathBuf,
+    data_dir: PathBuf,
     libmpv: PathBuf,
     thumb_dir: PathBuf,
+    registry_auto_update: OnceCell<Option<bool>>,
+    startup_version_checked: bool,
+    update_checked: bool,
     engine: Engine,
     events: Arc<Events>,
     ui: Option<Ui>,
@@ -275,8 +280,12 @@ impl App {
             opts,
             settings,
             config_dir,
+            data_dir: data_dir.clone(),
             libmpv,
             thumb_dir: data_dir.join("thumbnails"),
+            registry_auto_update: OnceCell::new(),
+            startup_version_checked: false,
+            update_checked: false,
             engine,
             events,
             ui: None,
@@ -355,6 +364,12 @@ impl App {
         self.after_geometry_change();
         if self.loading {
             self.show_controls();
+        } else if !self.opts.measure {
+            // If no file is opened, check for updates 10 s after startup.
+            // SAFETY: plain timer call on our own window.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_UPDATE, 10_000, None);
+            }
         }
         self.redraw_all();
     }
@@ -409,7 +424,7 @@ impl App {
         self.save_settings();
         // SAFETY: plain window calls on our own window.
         unsafe {
-            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE] {
+            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -434,6 +449,56 @@ impl App {
         // SAFETY: destroying our own window; WM_DESTROY posts the quit message.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+
+    pub fn exit_update_info(&self) -> (PathBuf, bool, bool) {
+        (self.data_dir.clone(), self.auto_update_enabled(), self.opts.measure)
+    }
+
+    fn registry_auto_update(&self) -> Option<bool> {
+        *self.registry_auto_update.get_or_init(crate::update::read_registry_auto_update)
+    }
+
+    pub(super) fn auto_update_enabled(&self) -> bool {
+        crate::update::is_enabled(self.settings.auto_update, self.registry_auto_update())
+    }
+
+    pub fn on_update_timer(&mut self) {
+        // SAFETY: plain timer call.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+        }
+        self.trigger_update_tasks(true);
+    }
+
+    fn trigger_update_tasks(&mut self, check_feed: bool) {
+        if self.opts.measure || self.shutting_down {
+            return;
+        }
+        let need_version = !self.startup_version_checked;
+        let need_feed = check_feed && !self.update_checked && self.auto_update_enabled();
+        if check_feed {
+            self.update_checked = true;
+        }
+        if need_version {
+            self.startup_version_checked = true;
+        }
+        if !need_version && !need_feed {
+            return;
+        }
+        let data_dir = self.data_dir.clone();
+        let events = Arc::clone(&self.events);
+        let spawned = std::thread::Builder::new().name("lanterna-update".into()).spawn(move || {
+            if need_version && let Some(ver) = crate::update::check_startup_version(&data_dir) {
+                events.push(CoreEvent::UpdateNotice(strings::updated_to(&ver)));
+            }
+            if need_feed {
+                crate::update::check_and_download(&data_dir);
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("cannot start update thread: {e}");
         }
     }
 
@@ -902,12 +967,18 @@ impl App {
                         }
                     } else {
                         self.schedule_integrations(150);
+                        // SAFETY: plain timer call.
+                        unsafe {
+                            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+                        }
+                        self.trigger_update_tasks(true);
                     }
                 }
                 CoreEvent::Ready => {
                     self.engine_ready = true;
                     if self.opts.file.is_none() && !self.opts.measure {
                         self.schedule_integrations(400);
+                        self.trigger_update_tasks(false);
                     }
                 }
                 CoreEvent::Failed(msg) => {
@@ -917,6 +988,7 @@ impl App {
                     self.after_media_change();
                 }
                 CoreEvent::Notice(text) => self.osd(&text),
+                CoreEvent::UpdateNotice(text) => self.osd_for(&text, theme::OSD_HOLD_UPDATE),
                 CoreEvent::ShutdownDone => self.destroy_window(),
             }
         }
@@ -1058,6 +1130,15 @@ impl App {
         self.set_window_title();
         self.osd_for(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
         self.after_media_change();
+        if !self.opts.measure {
+            self.trigger_update_tasks(false);
+            if !self.update_checked {
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_UPDATE, 10_000, None);
+                }
+            }
+        }
     }
 
     /// Re-evaluates everything that depends on whether a file is loaded.

@@ -185,6 +185,7 @@ pub const OSD_FADE_IN: Duration = Duration::from_millis(150);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
 /// Error messages stay long enough to be read.
 pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
+pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
 /// Animated return of a 360 view to its initial direction.
 pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);

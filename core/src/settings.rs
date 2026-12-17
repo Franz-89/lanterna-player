@@ -47,6 +47,9 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +77,7 @@ impl Settings {
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
+            auto_update: None,
             window: None,
         }
     }
@@ -264,5 +268,23 @@ mod tests {
     fn default_dirs_end_with_lanterna() {
         let d = default_dirs();
         assert!(d.config_dir.ends_with("Lanterna") || d.config_dir.ends_with(".lanterna"));
+    }
+
+    #[test]
+    fn auto_update_defaults_to_none_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!(s.auto_update, None);
+
+        let s_off = Settings { auto_update: Some(false), ..Settings::default() };
+        s_off.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("auto_update = false"));
+        assert_eq!(Settings::load(dir.path()).unwrap().auto_update, Some(false));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("auto_update"));
     }
 }

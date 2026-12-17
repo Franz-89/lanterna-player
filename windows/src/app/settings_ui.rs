@@ -30,7 +30,7 @@ impl App {
         self.settings_open = true;
         self.about_open = false;
         self.focus_clear();
-        let rows = settings_panel::rows_for(&self.settings);
+        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
         self.update_tooltip();

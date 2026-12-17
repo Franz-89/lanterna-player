@@ -76,6 +76,7 @@ try {
     Check 'Applications\lanterna.exe registered' (HkcuKey 'Software\Classes\Applications\lanterna.exe\shell\open\command')
     Check 'Capabilities registered' (HkcuKey 'Software\Lanterna\Capabilities\FileAssociations')
     Check 'RegisteredApplications entry' ((Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Lanterna -eq 'Software\Lanterna\Capabilities')
+    Check 'automatic updates on by default (AutoUpdate = 1)' ((Get-ItemProperty 'HKCU:\Software\Lanterna' -ErrorAction SilentlyContinue).AutoUpdate -eq 1)
     foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
         $missing = $group.Exts | Where-Object {
             $key = Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue

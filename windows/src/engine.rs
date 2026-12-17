@@ -43,6 +43,8 @@ pub enum CoreEvent {
     Failed(String),
     /// Text for the on-screen display, from a worker thread.
     Notice(String),
+    /// Update notice for the on-screen display (shown for 4 s), from a worker thread.
+    UpdateNotice(String),
     /// The worker finished shutting the player down.
     ShutdownDone,
 }

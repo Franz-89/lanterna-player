@@ -22,6 +22,7 @@ mod theme;
 mod timing;
 mod ui;
 mod uia;
+mod update;
 mod util;
 mod window;
 mod wndproc;
@@ -184,9 +185,16 @@ fn run(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        drop(app::take());
+        let exit_update = app::take().map(|app| {
+            let info = app.exit_update_info();
+            drop(app);
+            info
+        });
         if com {
             CoUninitialize();
+        }
+        if let Some((data_dir, enabled, false)) = exit_update {
+            update::install_on_exit(&data_dir, enabled);
         }
     }
     Ok(())

@@ -583,7 +583,7 @@ mod tests {
             assert!(y + open.h * s / 2.0 <= client.1 as f32);
             assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
 
-            ui.open_settings(settings_panel::rows_for(&Settings::default())).unwrap();
+            ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
             for part in [Part::Close, Part::Previous(0), Part::Next(0)] {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));

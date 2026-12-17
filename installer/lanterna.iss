@@ -63,15 +63,21 @@ italian.DesktopShortcut=Crea un collegamento sul desktop
 italian.RemoveUserData=Rimuovere anche impostazioni e cronologia?
 italian.FileTypeName=File video Lanterna
 italian.AudioFileTypeName=File audio Lanterna
-italian.AppDescription=Lettore video veloce e leggero.
+italian.AppDescription=Lettore video e musicale veloce e leggero.
+italian.AutoUpdateTask=Installa automaticamente gli aggiornamenti
+italian.SetDefaultApp=Scegli Lanterna come lettore predefinito
 english.DesktopShortcut=Create a desktop shortcut
 english.RemoveUserData=Also remove settings and history?
 english.FileTypeName=Lanterna video file
 english.AudioFileTypeName=Lanterna audio file
-english.AppDescription=Fast, lightweight video player.
+english.AppDescription=Fast, lightweight video and music player.
+english.AutoUpdateTask=Install updates automatically
+english.SetDefaultApp=Choose Lanterna as the default player
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
+; Checked by default; the app reads the value until the user changes the option in its settings panel.
+Name: "autoupdate"; Description: "{cm:AutoUpdateTask}"
 
 [Files]
 Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -312,6 +318,8 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 ; Capabilities, so Lanterna appears in Windows Settings > Default apps
 ; The parent key comes first: the uninstaller works in reverse order, so it is checked last, once Capabilities is gone.
 Root: HKA; Subkey: "Software\Lanterna"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Lanterna"; ValueType: dword; ValueName: "AutoUpdate"; ValueData: 1; Tasks: autoupdate; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Lanterna"; ValueType: dword; ValueName: "AutoUpdate"; ValueData: 0; Tasks: not autoupdate; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Lanterna\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Lanterna\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{cm:AppDescription}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "{#ProgID}"
@@ -418,6 +426,9 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Windows lets only the user choose default apps: open Lanterna's page in Settings (Windows 11; Windows 10
+; shows the general Default apps page). Not run by silent installs such as automatic updates.
+Filename: "ms-settings:defaultapps?registeredAppUser=Lanterna"; Description: "{cm:SetDefaultApp}"; Flags: postinstall shellexec nowait skipifsilent
 
 [Code]
 // Settings, resume positions, shader cache and thumbnails live outside the install folder.
