@@ -1,0 +1,57 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Arrastra aquí un vídeo o pulsa ⌘O"
+
+# Menu bar: application menu
+mac_hide = "Ocultar Lanterna"
+mac_hide_others = "Ocultar otras"
+mac_show_all = "Mostrar todo"
+mac_quit = "Salir de Lanterna"
+
+# Menu bar: File
+mac_file_menu = "Archivo"
+mac_open = "Abrir…"
+mac_open_recent = "Abrir recientes"
+mac_clear_recents = "Borrar menú"
+mac_close = "Cerrar"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Reproducción"
+mac_audio_menu = "Audio"
+mac_video_menu = "Vídeo"
+mac_next_chapter = "Capítulo siguiente"
+mac_previous_chapter = "Capítulo anterior"
+mac_speed_up = "Aumentar velocidad"
+mac_speed_down = "Reducir velocidad"
+mac_speed_normal = "Velocidad normal"
+mac_volume_up = "Subir volumen"
+mac_volume_down = "Bajar volumen"
+mac_mute_item = "Silenciar"
+mac_seek_forward = "Avanzar {secs} s"
+mac_seek_back = "Retroceder {secs} s"
+mac_screenshot = "Captura de pantalla"
+
+# Menu bar: Window and Help
+mac_window_menu = "Ventana"
+mac_minimize = "Minimizar"
+mac_zoom = "Ampliar"
+mac_bring_all_to_front = "Traer todo al frente"
+mac_help_menu = "Ayuda"
+
+# Open and subtitle panels
+mac_open_panel_message = "Elige un archivo para reproducir"
+mac_open_filter_label = "Formato:"
+mac_load_subtitles_message = "Elige un archivo de subtítulos"
+
+# Accessibility
+mac_previous_value = "Valor anterior"
+mac_next_value = "Valor siguiente"
+mac_remaining = "Tiempo restante"
+mac_subtitles_active = "activados"
+mac_subtitles_inactive = "desactivados"
+mac_seek_value = "{position} de {duration}"
+mac_percent_spoken = "{value} por ciento"
+mac_video_area = "Vídeo"
+mac_video_area_titled = "Vídeo: {title}"

@@ -2,7 +2,7 @@ import AppKit
 import LanternaCore
 import UniformTypeIdentifiers
 
-/// The menu bar: builds the menus (Italian text from `Strings`), enables and disables the items from
+/// The menu bar: builds the menus (text from `Strings`, in the interface language), enables and disables the items from
 /// the playback state (`MenuRules`), keeps the track submenus current and runs the commands.
 final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private final class CommandItem: NSMenuItem {
@@ -21,12 +21,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let openPath: (String) -> Void
     private let recents: RecentStore
     // The submenus below are filled when they open (`menuNeedsUpdate`), so start-up builds none of them.
-    private let audioMenu = NSMenu(title: Strings.audioTracks)
-    private let subtitleMenu = NSMenu(title: Strings.subtitlesMenu)
-    private let speedMenu = NSMenu(title: Strings.speedMenu)
-    private let aspectMenu = NSMenu(title: Strings.aspectMenu)
-    private let projectionMenu = NSMenu(title: Strings.menu360)
-    private let recentMenu = NSMenu(title: Strings.openRecent)
+    // They are made again with the whole menu bar when the interface language changes (`install`).
+    private var audioMenu = NSMenu()
+    private var subtitleMenu = NSMenu()
+    private var speedMenu = NSMenu()
+    private var aspectMenu = NSMenu()
+    private var projectionMenu = NSMenu()
+    private var recentMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     private var aspect = AspectChoice.auto
 
@@ -45,7 +46,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     // MARK: Building
 
+    /// Builds the menu bar in the interface language. Called again after a language change: the old menus go
+    /// and the new ones replace them at once.
     func install() {
+        audioMenu = NSMenu(title: Strings.audioTracks)
+        subtitleMenu = NSMenu(title: Strings.subtitlesMenu)
+        speedMenu = NSMenu(title: Strings.speedMenu)
+        aspectMenu = NSMenu(title: Strings.aspectMenu)
+        projectionMenu = NSMenu(title: Strings.menu360)
+        recentMenu = NSMenu(title: Strings.openRecent)
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)

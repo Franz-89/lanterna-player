@@ -11,6 +11,8 @@ final class VideoAreaView: NSView {
     }
     var hasMedia = false
 
+    func refreshLanguage() { setAccessibilityLabel(Strings.videoArea(title: title)) }
+
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 

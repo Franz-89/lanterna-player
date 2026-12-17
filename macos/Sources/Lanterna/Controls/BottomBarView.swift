@@ -158,6 +158,19 @@ final class BottomBarView: NSView {
 
     // MARK: Model
 
+    /// The interface language changed: every accessibility name is set again in the new language.
+    func refreshLanguage() {
+        previous.setAccessibilityLabel(Strings.previousFile)
+        next.setAccessibilityLabel(Strings.nextFile)
+        elapsed.setAccessibilityLabel(Strings.elapsed)
+        seek.setAccessibilityLabel(Strings.seek)
+        volume.setAccessibilityLabel(Strings.volumeName)
+        subtitles.setAccessibilityLabel(Strings.subtitles)
+        restore.setAccessibilityLabel(Strings.pipRestore)
+        close.setAccessibilityLabel(Strings.pipClose)
+        apply(model, force: true)
+    }
+
     /// Copies the playback view into the controls. Only what changed is touched.
     func apply(_ new: BarModel, force: Bool = false) {
         guard force || new != model else { return }

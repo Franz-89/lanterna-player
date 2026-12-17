@@ -55,7 +55,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 - `VideoView.swift`: a layer-backed `NSView` hosting a `CAOpenGLLayer` subclass that asks the core's render context to draw each frame (mpv's update callback marks the layer for display). It never draws controls and returns `nil` from `hitTest(_:)`.
 - `Controls/`: overlay views above the video view: bottom bar, top title area, OSD, center play/pause glyph, empty state, seek bar.
 - `InputMapping.swift` (pure key map, scroll and pinch trackers, track cycling), `InputController.swift` (keys, clicks, window drag, wheel, trackpad gestures to commands; activity for auto-hide stays in `Controls/`), `WindowMemory.swift` (saved frame and volume in the core settings).
-- `Theme.swift`: sizes, radii, durations, fonts, colours in one place. `Strings.swift`: all interface text (Italian for now, String Catalog later).
+- `Theme.swift`: sizes, radii, durations, fonts, colours in one place. `Strings.swift`: all interface text, read from the generated 10-language tables (see "Interface languages").
 
 ## Interface
 
@@ -188,13 +188,22 @@ Port of the Windows About panel (`docs/windows-app-spec.md`, "About panel") with
 - **Accessibility**: the title and the details line are two text elements; the bar controls keep their labels.
 - **Tests**: `AudioWindowTests` (layouts, bar frames, window frame, width memory, details text, auto-hide, Now Playing), `MenuRulesTests`, `MediaFilesTests`, `FileAssociationTests`.
 
+## Interface languages (step 32)
+
+- Ten languages (it, en, es, fr, de, pt-BR, ru, zh-Hans, ja, ko), same as Windows. Texts come from `windows-kit/i18n/<lang>.toml` (shared, never edited for Mac needs) plus `macos/i18n/<lang>.toml`: Mac-only keys (prefix `mac_`: menu bar, Apple wording) and Mac overrides of shared keys (same name, e.g. `empty_hint` says ⌘O). `macos/tools/gen-strings.py` (run by `build.sh`) merges them into `Sources/Lanterna/Generated/StringTables.swift` (git-ignored) and fails the build on a missing key, a placeholder that differs from Italian, or an override of nothing. `build.sh --check` runs the generator's tests. No file is read at run time.
+- `Strings` keeps member names; members read the active language. Decimal separator is the `decimal_separator` key of the language.
+- Choice at launch (`InterfaceLanguage`): core `Settings.uiLanguage`, then the first macOS preferred language that maps to a bundled one (any `pt-*` is pt-BR; `zh-Hans*`/`zh-CN`/`zh-SG` are zh-Hans; Traditional Chinese never matches), then English.
+- Settings panel: first row "Lingua" (stepper): "Automatica", then each language in its own name. Picking one saves `uiLanguage` and applies at once: menu bar rebuilt, window title, empty state, accessibility names and open panels refreshed; context menus, Dock menu and OSD are built from `Strings` when shown. "Automatica" clears the setting.
+- Audio and subtitle language names follow the interface language.
+- `Info.plist` lists the 10 `CFBundleLocalizations` (development region en). System dialogs (the Open panel's buttons) follow macOS's own language, not the app's choice.
+
 ## Persistence
 
 - Window frame (core `WindowGeometry`, in AppKit global screen coordinates in points, rounded; `maximized` means zoomed) and volume restored on the next launch; resume, track choice and folder playlist come from the core.
 - The settings file lives in `~/Library/Application Support/Lanterna` and is never shared with Windows. A saved frame that is no longer at least half visible on a connected screen, or is smaller than the minimum size, is ignored and the default size is used.
 - First-run audio and subtitle languages come from the macOS language: the app passes `Locale.preferredLanguages.first` (e.g. "it-IT") to `loadSettings(dir:language:)` (core `Settings::load_with_language`), because an app started from Finder or the Dock usually has no `LANG`. An existing `settings.toml` is never changed by it.
 - 4.A uses the settings defaults; there is no settings window until 4.B (the TOML file can be edited by hand).
-- All interface text is Italian, including menu items AppKit would otherwise name (Nascondi Lanterna, Esci da Lanterna, Finestra…), defined in `Strings.swift`; the move to a String Catalog and to the system language comes with the i18n step shared with Windows.
+- All interface text, including menu items AppKit would otherwise name (Hide, Quit, Window…), comes from `Strings.swift` in the interface language (see "Interface languages").
 
 ## Phase 4.B (later)
 

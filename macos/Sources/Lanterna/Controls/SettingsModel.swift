@@ -8,7 +8,7 @@ import LanternaCore
 
 /// The settings the panel edits, in the order of the rows.
 enum SettingsRowID: CaseIterable {
-    case audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep
+    case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep
 }
 
 enum SettingsControl: Equatable {
@@ -91,15 +91,26 @@ enum SettingsKey: Equatable {
 // MARK: Value tables and the mapping between settings and rows
 
 enum SettingsRows {
-    /// Languages offered for the audio and subtitle preferences (ISO 639-1 code, Italian name).
-    static let languages: [(code: String, name: String)] = [
-        ("it", "Italiano"), ("en", "Inglese"), ("fr", "Francese"), ("de", "Tedesco"), ("es", "Spagnolo"),
-        ("pt", "Portoghese"), ("ja", "Giapponese"), ("ko", "Coreano"), ("zh", "Cinese"), ("ru", "Russo"),
-    ]
+    /// ISO 639-1 codes of the languages offered for the audio and subtitle preferences, in the order of the list.
+    static let languageCodes = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"]
+    /// Those languages with their names in the interface language.
+    static var languages: [(code: String, name: String)] {
+        languageCodes.map { ($0, Strings.languageName($0) ?? $0.uppercased()) }
+    }
     static let seekSteps: [UInt32] = [5, 10]
     static let volumeSteps: [UInt32] = [2, 5, 10]
     static let modes: [SubtitleMode] = [.auto, .always, .off]
     static let windowSizes: [WindowSize] = [.half, .original, .double, .custom]
+
+    /// The interface language row: "Automatica", then every language in its own name. The selected option is the
+    /// language the setting stands for (none, or one that matches nothing, is "Automatica").
+    static func interfaceLanguageRow(setting: String?) -> SettingsRow {
+        let options = [Strings.settingUiLanguageAuto] + InterfaceLanguage.pickerOrder.map(InterfaceLanguage.nativeName)
+        let selected = setting.flatMap(InterfaceLanguage.match).flatMap { InterfaceLanguage.pickerOrder.firstIndex(of: $0) }
+        return SettingsRow(
+            id: .uiLanguage, label: Strings.settingUiLanguage, hint: nil,
+            control: .stepper(options: options, selected: selected.map { $0 + 1 } ?? 0))
+    }
 
     /// Choices of a language row (the languages, then "Nessuna") and the one matching `current` (the first
     /// preferred language). An unknown current language is listed first.
@@ -133,6 +144,7 @@ enum SettingsRows {
         let audio = languageOptions(current: s.audioLanguages.first)
         let subs = languageOptions(current: s.subtitleLanguages.first)
         return [
+            interfaceLanguageRow(setting: s.uiLanguage),
             SettingsRow(
                 id: .audioLanguage, label: Strings.settingAudioLanguage, hint: nil,
                 control: .stepper(options: audio.options, selected: audio.selected)),
@@ -158,11 +170,11 @@ enum SettingsRows {
             SettingsRow(
                 id: .seekStep, label: Strings.settingSeekStep, hint: nil,
                 control: .segmented(
-                    options: seekSteps.map { "\($0) s" }, selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
+                    options: seekSteps.map(Strings.seekStep), selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
             SettingsRow(
                 id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
                 control: .segmented(
-                    options: volumeSteps.map { "\($0) %" }, selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
+                    options: volumeSteps.map(Strings.volumeStep), selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
         ]
     }
 
@@ -170,6 +182,9 @@ enum SettingsRows {
     static func apply(_ change: SettingsChange, to s: inout Settings) -> Bool {
         let before = s
         switch change.row {
+        case .uiLanguage:
+            let order = InterfaceLanguage.pickerOrder
+            s.uiLanguage = change.index >= 1 && change.index <= order.count ? order[change.index - 1].code : nil
         case .audioLanguage: s.audioLanguages = languageChoice(list: s.audioLanguages, index: change.index)
         case .subtitleLanguage: s.subtitleLanguages = languageChoice(list: s.subtitleLanguages, index: change.index)
         case .subtitleMode: s.subtitleMode = modes.indices.contains(change.index) ? modes[change.index] : .auto
