@@ -1,0 +1,19 @@
+[package]
+name = "lanterna-linux"
+version = "0.1.0"
+edition = "2024"
+description = "Lanterna for Linux: GTK 4 / libadwaita app around lanterna-core"
+publish = false
+
+# Not part of the root workspace: the Linux build has its own lockfile and target dir.
+[workspace]
+
+[[bin]]
+name = "lanterna"
+path = "src/main.rs"
+
+[dependencies]
+lanterna-core = { path = "../core" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+libc = "0.2"
