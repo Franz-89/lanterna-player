@@ -1,6 +1,6 @@
 //! Transient playback messages retain their data so they can be rendered in any UI language.
 
-use lanterna_core::Track;
+use lanterna_core::{Repeat, Track};
 
 use crate::menu::Aspect;
 use crate::strings::{self, Key};
@@ -17,6 +17,8 @@ pub(super) enum Osd {
     Aspect(Aspect),
     AudioTrack(Option<Track>),
     SubtitleTrack(Option<Track>),
+    Delay { audio: bool, ms: i64 },
+    Repeat(Repeat),
 }
 
 impl Osd {
@@ -38,6 +40,11 @@ impl Osd {
             Self::Aspect(aspect) => strings::aspect_ratio(aspect.label()),
             Self::AudioTrack(track) => strings::audio_track(&track_label(track)),
             Self::SubtitleTrack(track) => strings::subtitle_track(&track_label(track)),
+            Self::Delay { audio, ms } => {
+                let key = if *audio { Key::OsdAudioDelay } else { Key::OsdSubtitleDelay };
+                strings::text_with(key, &[("value", &strings::delay_ms(*ms))])
+            }
+            Self::Repeat(mode) => strings::text_with(Key::OsdRepeat, &[("value", crate::menu::repeat_label(*mode))]),
         }
     }
 }
@@ -61,5 +68,15 @@ mod tests {
         strings::set_language(Lang::De);
         assert_eq!(notice.text(), strings::text_in(Lang::De, Key::SubtitlesLoaded));
         assert_eq!(chapter.text(), "Kapitel 1: Intro");
+    }
+
+    #[test]
+    fn delay_notices_use_signed_milliseconds_and_localized_units() {
+        strings::set_language(Lang::En);
+        assert_eq!(Osd::Delay { audio: false, ms: 300 }.text(), "Subtitles +300 ms");
+        assert_eq!(Osd::Delay { audio: true, ms: -50 }.text(), "Audio \u{2212}50 ms");
+        assert_eq!(Osd::Delay { audio: true, ms: 0 }.text(), "Audio 0 ms");
+        strings::set_language(Lang::Ru);
+        assert_eq!(Osd::Delay { audio: true, ms: -50 }.text(), "Звук \u{2212}50 мс");
     }
 }

@@ -17,8 +17,11 @@ pub mod thumb;
 pub use lanterna_kit::{anim, gfx, widgets};
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use lanterna_core::RecentEntry;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
@@ -85,6 +88,9 @@ pub struct Ui {
     client_px: (i32, i32),
     pub bar: BottomBar,
     pub empty_widgets: Vec<Widget>,
+    recent_entries: Vec<RecentEntry>,
+    recent_images: HashMap<(PathBuf, u64), Image>,
+    recent_version: u64,
     controls_t: f32,
     empty_visible: bool,
     title: String,
@@ -115,6 +121,7 @@ impl Ui {
         let mut ui = Ui {
             hwnd, scale, client_px, scene: RefCell::new(None),
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
+            recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
             osd_text: String::new(), osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
@@ -157,6 +164,7 @@ impl Ui {
             self.scale = scale;
             self.client_px = client_px;
             self.layout();
+            empty::layout_recent(&mut self.empty_widgets, &self.recent_entries, (client_px.0 as f32 / scale, client_px.1 as f32 / scale));
             self.empty_dirty.set(true);
             if let Some(audio) = &self.audio {
                 audio.dirty.set(true);
@@ -350,6 +358,41 @@ impl Ui {
     pub fn draw_empty(&self) -> Result<()> {
         self.empty_dirty.set(true);
         Ok(())
+    }
+
+    /// The Continue watching rows that fit in the window.
+    pub fn shown_recent(&self) -> &[RecentEntry] {
+        &self.recent_entries[..empty::visible_rows(self.client_dip(), self.recent_entries.len())]
+    }
+
+    pub fn empty_rect_px(&self) -> Rect {
+        let (w, h) = empty::size(self.client_dip(), self.shown_recent().len());
+        let (w, h) = (w * self.scale, h * self.scale);
+        Rect::new((self.client_px.0 as f32 - w) / 2.0, (self.client_px.1 as f32 - h) / 2.0, w, h)
+    }
+
+    /// Takes the rows to show and returns the thumbnails to produce: `(file, position)`.
+    pub fn set_recent(&mut self, entries: &[RecentEntry]) -> Vec<(PathBuf, f64)> {
+        if self.recent_entries == entries {
+            return Vec::new();
+        }
+        self.recent_entries = entries.to_vec();
+        self.recent_version = self.recent_version.wrapping_add(1);
+        let client = self.client_dip();
+        empty::layout_recent(&mut self.empty_widgets, entries, client);
+        self.empty_dirty.set(true);
+        self.recent_images.retain(|key, _| entries.iter().any(|e| empty::thumb_key(e) == *key));
+        entries.iter().filter(|e| !self.recent_images.contains_key(&empty::thumb_key(e)))
+            .map(|e| (e.path.clone(), empty::resume_position(e).unwrap_or(0.0))).collect()
+    }
+
+    pub fn set_recent_images(&mut self, images: Vec<(PathBuf, f64, Image)>) {
+        let wanted: Vec<_> = self.recent_entries.iter().map(empty::thumb_key).collect();
+        self.recent_images.extend(images.into_iter()
+            .map(|(path, position, image)| ((path, position.to_bits()), image))
+            .filter(|(key, _)| wanted.contains(key)));
+        self.recent_version = self.recent_version.wrapping_add(1);
+        self.empty_dirty.set(true);
     }
 
     pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
@@ -648,7 +691,7 @@ impl Ui {
 
     /// Widgets of the bar or of the empty state, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id == WidgetId::OpenFile { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
+        if id.is_empty_state() { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
     }
 
     pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
@@ -666,9 +709,8 @@ impl Ui {
             }
         }
         if empty_active {
-            let ox = (self.client_px.0 as f32 - theme::EMPTY_W * s) / 2.0;
-            let oy = (self.client_px.1 as f32 - theme::EMPTY_H * s) / 2.0;
-            return widgets::hit_test(&self.empty_widgets, (x - ox) / s, (y - oy) / s, theme::SLIDER_HIT_H);
+            let r = self.empty_rect_px();
+            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s, theme::SLIDER_HIT_H);
         }
         None
     }
@@ -709,7 +751,8 @@ mod tests {
         let model = &ui.settings.as_ref().unwrap().model;
         assert_eq!(model.scroll, scroll);
         assert_eq!(model.focus, settings_panel::Stop::Row(2));
-        assert_eq!(model.rows[1].selected_label(), "Französisch");
+        let audio = model.rows.iter().find(|row| row.id == settings_panel::RowId::AudioLanguage).unwrap();
+        assert_eq!(audio.selected_label(), "Französisch");
         assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
         assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
     }
@@ -737,13 +780,15 @@ mod tests {
             assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
 
             ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
-            for part in [Part::Close, Part::Previous(0), Part::Next(0)] {
+            for part in [Part::Close, Part::Toggle(0), Part::Toggle(1)] {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             }
             let model = &mut ui.settings.as_mut().unwrap().model;
-            model.scroll_by(1000.0);
             let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+            for _ in 0..last_segmented_row {
+                model.key(settings_panel::PanelKey::Down);
+            }
             let part = Part::Segment(last_segmented_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));

@@ -70,23 +70,35 @@ impl App {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row != RowId::UiLanguage {
-                        // Live: the core re-applies what it can to the current file and the next ones.
-                        let new = self.settings.clone();
-                        self.engine.run("update settings", move |p| p.update_settings(new));
-                    }
-                    if !self.opts.measure
-                        && let Err(e) = self.settings.save(&self.config_dir)
-                    {
-                        log::warn!("cannot save settings: {e}");
-                    }
-                    if change.row == RowId::UiLanguage {
-                        self.change_ui_language();
+                    self.commit_settings(change.row != RowId::UiLanguage);
+                    match change.row {
+                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::RememberRecent if !self.settings.remember_recent => self.clear_recent(),
+                        RowId::RememberRecent => self.refresh_recent(),
+                        RowId::ClearerDialogue => self.clearer_dialogue_notice(),
+                        _ => {}
                     }
                 }
             }
         }
         self.dirty_settings = true;
+    }
+
+    pub(super) fn commit_settings(&mut self, live: bool) {
+        if live {
+            let new = self.settings.clone();
+            self.engine.run("update settings", move |p| p.update_settings(new));
+            if self.settings_open && !self.about_open && !self.shortcuts_open {
+                let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+                if let Some(panel) = self.settings_model() {
+                    panel.rows = rows;
+                    self.dirty_settings = true;
+                }
+            }
+        }
+        if !self.opts.measure && let Err(e) = self.settings.save(&self.config_dir) {
+            log::warn!("cannot save settings: {e}");
+        }
     }
 
     pub(super) fn settings_hover(&mut self, x: i32, y: i32) {

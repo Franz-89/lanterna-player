@@ -142,6 +142,18 @@ impl FolderPlaylist {
         Self::new(items, 0)
     }
 
+    /// Builds a playlist from an already ordered selection (supported extensions only). `current`
+    /// stays current when it is in the list; otherwise the first item is.
+    pub fn from_selection(paths: impl IntoIterator<Item = impl AsRef<Path>>, current: Option<&Path>) -> Self {
+        let mut playlist = Self::from_files(paths);
+        if let Some(current) = current
+            && let Some(index) = playlist.items.iter().position(|p| p == current)
+        {
+            playlist.index = index;
+        }
+        playlist
+    }
+
     pub fn repeat(&self) -> Repeat {
         self.repeat
     }

@@ -43,8 +43,8 @@ impl App {
                 if self.compass_state().is_some() {
                     out.push(ElemId::Compass);
                 }
-                if self.empty_visible() {
-                    out.push(ElemId::Bar(WidgetId::OpenFile));
+                if self.empty_visible() && let Some(ui) = &self.ui {
+                    out.extend(ui.empty_widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
                 if self.settings_open {
                     out.push(if self.about_open {
@@ -133,12 +133,7 @@ impl App {
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
         let Some(ui) = self.ui.as_ref() else { return w.rect };
         let s = self.scale;
-        if w.id == WidgetId::OpenFile {
-            let (cw, ch) = self.client();
-            let (ox, oy) = ((cw as f32 - theme::EMPTY_W * s) / 2.0, (ch as f32 - theme::EMPTY_H * s) / 2.0);
-            return Rect::new(ox + w.rect.x * s, oy + w.rect.y * s, w.rect.w * s, w.rect.h * s);
-        }
-        let bar = ui.bar_rect_px();
+        let bar = if w.id.is_empty_state() { ui.empty_rect_px() } else { ui.bar_rect_px() };
         Rect::new(bar.x + w.rect.x * s, bar.y + w.rect.y * s, w.rect.w * s, w.rect.h * s)
     }
 
@@ -162,6 +157,10 @@ impl App {
             WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
             WidgetId::Fullscreen => if self.win.fullscreen { strings::acc_windowed() } else { strings::acc_fullscreen() }.to_string(),
             WidgetId::OpenFile => strings::open_file().to_string(),
+            WidgetId::Recent(_) => match &w.kind {
+                Kind::Label { text, .. } => text.clone(),
+                _ => String::new(),
+            },
             WidgetId::Restore => strings::pip_restore().to_string(),
             WidgetId::Close => strings::pip_close().to_string(),
         }
@@ -169,7 +168,14 @@ impl App {
 
     fn bar_info(&self, id: WidgetId) -> Option<Info> {
         let ui = self.ui.as_ref()?;
-        let w = if id == WidgetId::OpenFile { ui.empty_widgets.iter().find(|w| w.id == id)? } else { ui.bar.widget(id)? };
+        let w = if id.is_empty_state() {
+            if !self.empty_visible() {
+                return None;
+            }
+            ui.empty_widgets.iter().find(|w| w.id == id)?
+        } else {
+            ui.bar.widget(id)?
+        };
         if !w.visible {
             return None;
         }
@@ -183,7 +189,7 @@ impl App {
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = id != WidgetId::OpenFile && !self.controls_visible;
+        info.offscreen = !id.is_empty_state() && !self.controls_visible;
         info.invoke = role == Role::Button;
         info.range = match id {
             WidgetId::Seek => Some(Range {

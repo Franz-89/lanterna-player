@@ -37,6 +37,12 @@ fn recent_key(path: &Path) -> std::ffi::OsString {
     path.into_os_string()
 }
 
+/// True when both paths name the same file the way the list compares them: canonical when the
+/// files exist, ignoring case on Windows. Canonicalization can block on network paths.
+pub fn same_recent_file(a: &Path, b: &Path) -> bool {
+    recent_key(a) == recent_key(b)
+}
+
 impl RecentList {
     /// Loads the list from the same profile data directory used by [`crate::ResumeStore::load`].
     /// A missing or corrupt file gives an empty list. Canonicalization can block on network paths.

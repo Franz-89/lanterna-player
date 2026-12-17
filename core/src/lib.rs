@@ -30,7 +30,7 @@ pub use player::{
 };
 pub use playlist::{FolderPlaylist, Repeat};
 pub use projection::{Projection, ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout};
-pub use recent::{RecentEntry, RecentList};
+pub use recent::{RecentEntry, RecentList, same_recent_file};
 pub use resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 pub use settings::{Dirs, Settings, SubtitleMode, SubtitleSize, WindowGeometry, default_dirs, os_language};
 pub use thumbnails::ThumbnailGenerator;
