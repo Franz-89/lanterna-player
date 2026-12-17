@@ -605,13 +605,23 @@ impl Inner {
 
     fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
-            Update::Loaded(info) => self.on_loaded(info),
+            Update::Loaded(info) => {
+                self.on_loaded(info);
+                self.menus_file_changed();
+            }
             Update::State => self.on_state(),
             Update::Ended(_) => {
                 self.show_cursor();
                 self.show_controls();
             }
-            Update::Opening => self.set_empty(false),
+            Update::Opening => {
+                // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
+                // again. Reset here, before the open is queued, so a later pick is never overtaken.
+                if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+                    self.controller.set_aspect_override(None);
+                }
+                self.set_empty(false)
+            }
             Update::Failed(_) => {
                 self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
                 self.set_empty(true);
@@ -640,10 +650,6 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        // mpv would keep a forced ratio for the next file; the menu starts from "Automatico" again.
-        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
-            self.controller.set_aspect_override(None);
-        }
         let folder = self.controller.player().and_then(|p| p.folder_position());
         let first = {
             let mut s = self.s.borrow_mut();

@@ -16,7 +16,8 @@ use crate::{strings, theme};
 /// Subtitle formats mpv reads.
 const SUBTITLE_SUFFIXES: [&str; 8] = ["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
-type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant)>;
+/// Applies a choice; false when it was refused (the radio state then stays as it was).
+type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
 
 /// State of a radio action with nothing checked.
 const NONE_I64: i64 = i64::MIN;
@@ -108,8 +109,11 @@ impl Inner {
             let weak = weak.clone();
             action.connect_activate(move |action, param| {
                 let Some(param) = param else { return };
-                action.set_state(param);
-                alive(&weak, |i| run(i, param));
+                alive(&weak, |i| {
+                    if run(i, param) {
+                        action.set_state(param);
+                    }
+                });
             });
             actions.add_action(&action);
         };
@@ -118,9 +122,7 @@ impl Inner {
             glib::VariantTy::INT64,
             NONE_I64.to_variant(),
             Box::new(|i, p| {
-                if let Some(id) = p.get::<i64>() {
-                    i.pick_audio(id);
-                }
+                p.get::<i64>().is_some_and(|id| i.pick_audio(id))
             }),
         );
         stateful(
@@ -128,9 +130,7 @@ impl Inner {
             glib::VariantTy::INT64,
             NONE_I64.to_variant(),
             Box::new(|i, p| {
-                if let Some(id) = p.get::<i64>() {
-                    i.pick_subtitle((id >= 0).then_some(id));
-                }
+                p.get::<i64>().is_some_and(|id| i.pick_subtitle((id >= 0).then_some(id)))
             }),
         );
         stateful(
@@ -138,10 +138,10 @@ impl Inner {
             glib::VariantTy::DOUBLE,
             (-1.0f64).to_variant(),
             Box::new(|i, p| {
-                if let Some(v) = p.get::<f64>() {
-                    i.controller.set_speed(v);
-                    i.osd(&strings::speed(v), theme::OSD_HOLD);
-                }
+                let Some(v) = p.get::<f64>() else { return false };
+                i.controller.set_speed(v);
+                i.osd(&strings::speed(v), theme::OSD_HOLD);
+                true
             }),
         );
         stateful(
@@ -149,11 +149,11 @@ impl Inner {
             glib::VariantTy::STRING,
             String::new().to_variant(),
             Box::new(|i, p| {
-                if let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) {
-                    i.s.borrow_mut().aspect = a;
-                    i.controller.set_aspect_override(a.ratio());
-                    i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
-                }
+                let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) else { return false };
+                i.s.borrow_mut().aspect = a;
+                i.controller.set_aspect_override(a.ratio());
+                i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
+                true
             }),
         );
         let plain = |name: &str, enabled: bool, run: fn(&Rc<Inner>)| {
@@ -178,6 +178,11 @@ impl Inner {
         context.set_has_arrow(false);
         context.set_halign(gtk::Align::Start);
         self.watch_popover(context.upcast_ref());
+        // The popover is parented to the overlay by hand: unparent it with the window.
+        self.window.connect_destroy({
+            let context = context.clone();
+            move |_| context.unparent()
+        });
 
         let button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -192,9 +197,21 @@ impl Inner {
             let weak = weak.clone();
             move |_| alive(&weak, |i| i.refresh_menu())
         });
+        // The button may replace its popover when the model changes, so it is the button's own
+        // state that tells whether the menu is on screen (it also turns off when the popover is
+        // unmapped without being closed).
+        button.connect_active_notify({
+            let weak = weak.clone();
+            move |button| {
+                let open = button.is_active();
+                alive(&weak, |i| {
+                    i.s.borrow_mut().popover_open = open;
+                    i.activity();
+                })
+            }
+        });
         if let Some(popover) = button.popover() {
             popover.set_halign(gtk::Align::End);
-            self.watch_popover(&popover);
         }
         self.header.pack_end(&button);
 
@@ -225,6 +242,16 @@ impl Inner {
                 alive(&weak, |i| {
                     i.s.borrow_mut().popover_open = true;
                     i.activity();
+                })
+            }
+        });
+        // Unmapped without being closed (fullscreen, the window going away): the flag must not stick.
+        popover.connect_unmap({
+            let weak = weak.clone();
+            move |_| {
+                alive(&weak, |i| {
+                    i.s.borrow_mut().popover_open = false;
+                    i.schedule_idle();
                 })
             }
         });
@@ -309,29 +336,24 @@ impl Inner {
         self.popup_context_menu(x, y);
     }
 
-    fn pick_audio(self: &Rc<Self>, id: i64) {
-        let label = self
-            .controller
-            .tracks()
-            .iter()
-            .find(|t| t.kind == TrackKind::Audio && t.id == id)
-            .map(|t| strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id));
+    /// Selects an audio track; false when the file no longer has it (the menu was built for another).
+    fn pick_audio(self: &Rc<Self>, id: i64) -> bool {
+        let tracks = self.controller.tracks();
+        let Some(t) = tracks.iter().find(|t| t.kind == TrackKind::Audio && t.id == id) else { return false };
+        let label = strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id);
         self.controller.select_audio(id);
-        if let Some(label) = label {
-            self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
-        }
+        self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
+        true
     }
 
-    fn pick_subtitle(self: &Rc<Self>, id: Option<i64>) {
+    /// Selects a subtitle track or turns them off; false when the file no longer has the track.
+    fn pick_subtitle(self: &Rc<Self>, id: Option<i64>) -> bool {
         let text = match id {
             Some(id) => {
-                self.s.borrow_mut().last_subtitle = Some(id);
                 let tracks = self.controller.tracks();
-                let label = tracks
-                    .iter()
-                    .find(|t| t.kind == TrackKind::Subtitle && t.id == id)
-                    .map_or_else(String::new, |t| strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id));
-                strings::subtitle_track(&label)
+                let Some(t) = tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.id == id) else { return false };
+                self.s.borrow_mut().last_subtitle = Some(id);
+                strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {
@@ -343,6 +365,18 @@ impl Inner {
         self.controller.select_subtitle(id);
         self.osd(&text, theme::OSD_HOLD);
         self.sync_bar();
+        true
+    }
+
+    /// A new file: an open menu describes the old one, so it closes and the next starts afresh.
+    pub(super) fn menus_file_changed(self: &Rc<Self>) {
+        if let Some(menus) = self.menus.get() {
+            menus.context.popdown();
+            if let Some(p) = menus.button.popover() {
+                p.popdown();
+            }
+        }
+        self.refresh_menu();
     }
 
     fn load_subtitles_dialog(self: &Rc<Self>) {
