@@ -178,8 +178,7 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
     if job.out.is_file() {
         return Ok(job.out.clone());
     }
-    let frame = work.join("00000001.jpg");
-    let _ = std::fs::remove_file(&frame);
+    clear_frames(work);
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     mpv.command(&["loadfile", path, "replace", "-1", &format!("start={}", job.start)])?;
     let began = Instant::now();
@@ -193,20 +192,85 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
             _ => {}
         }
         if lock(&inner.queue).stop {
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Err(CoreError::Cancelled);
         }
         if began.elapsed() > JOB_TIMEOUT {
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Err(CoreError::Io("thumbnail generation timed out".into()));
         }
     }
-    if !frame.is_file() {
+    let Some(frame) = find_frame(work) else {
         return Err(CoreError::Io(format!("no frame produced at {}s", job.start)));
-    }
+    };
     if let Some(dir) = job.out.parent() {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::rename(&frame, &job.out)?;
     Ok(job.out.clone())
+}
+
+/// Stops the current file and waits (up to 2 s) for its `EndFile`, so a late end-of-file
+/// event or frame of the abandoned file cannot leak into the next job.
+fn stop_and_drain(mpv: &Mpv) {
+    let _ = mpv.command(&["stop"]);
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(2) {
+        match mpv.wait_event(Duration::from_millis(100)) {
+            MpvEvent::EndFile { .. } | MpvEvent::Shutdown => break,
+            _ => {}
+        }
+    }
+}
+
+/// Removes leftover frames from the work directory before a job.
+fn clear_frames(work: &Path) {
+    if let Ok(entries) = std::fs::read_dir(work) {
+        for entry in entries.flatten() {
+            if is_jpeg(&entry.path()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// The frame `vo=image` wrote for the current job. Its file name is not fixed: some mpv
+/// versions (0.41) keep counting across files in one instance (`00000002.jpg` for the
+/// second job), others restart at `00000001.jpg`. The directory is cleared before each job,
+/// so normally one JPEG is present; if several are, the highest-numbered (newest) wins.
+fn find_frame(work: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(work)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_jpeg(p) && p.is_file())
+        .max_by(|a, b| a.file_name().cmp(&b.file_name()))
+}
+
+fn is_jpeg(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_frame_accepts_any_frame_number_and_clear_removes_old_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("00000001.jpg");
+        std::fs::write(&old, b"old").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"keep").unwrap();
+        clear_frames(dir.path());
+        assert!(!old.exists());
+        assert!(dir.path().join("notes.txt").exists());
+        assert_eq!(find_frame(dir.path()), None);
+
+        let second = dir.path().join("00000002.jpg");
+        std::fs::write(&second, b"frame").unwrap();
+        assert_eq!(find_frame(dir.path()), Some(second.clone()));
+
+        std::fs::write(dir.path().join("00000001.jpg"), b"older").unwrap();
+        assert_eq!(find_frame(dir.path()), Some(second));
+    }
 }

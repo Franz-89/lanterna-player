@@ -33,6 +33,7 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 | Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI planned for macOS | `core/` |
 | Windows interface | Native, chosen after the prototypes (WinUI 3 or Win32 + DirectComposition) | `windows/` |
 | macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
+| Linux interface (in development on a separate branch) | Rust + GTK4 + libadwaita | `linux/` |
 | Prototypes | Throwaway experiments | `prototypes/` |
 | Website (lanternaplayer.com, published with GitHub Pages) | Static HTML, CSS and JavaScript | `site/` |
 | Site tour video | Remotion | `video/` |
@@ -40,7 +41,7 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 
-The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md).
+The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md), [Linux app](docs/linux-app-spec.md).
 
 ## Development setup
 
@@ -64,3 +65,16 @@ Common to every platform:
 - libmpv: `brew install mpv` provides `/opt/homebrew/lib/libmpv.dylib`, which the core tests find on their own. A self-contained build to ship inside the `.app` will be chosen in phase 4.
 - Build and test only the core: `cargo test -p lanterna-core`. The `windows` crate is Windows-only, so do not build the whole workspace on macOS.
 - The macOS shell (Swift + AppKit) goes in `macos/`; see phase 4 of the plan.
+
+### Linux
+
+The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
+
+Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`linux/tools/vm/`):
+
+1. `brew install --cask utm` and `brew install qemu`.
+2. `linux/tools/vm/create-vm.sh`: downloads Fedora Cloud aarch64 (checksum verified), builds a cloud-init seed with your `~/.ssh/id_ed25519.pub` (user `lanterna`, no password, ssh only) and creates and starts the UTM VM "Lanterna Linux" (QEMU backend, 6 cores, 8 GB, 64 GB disk, OpenGL-accelerated `virtio-gpu-gl-pci` display).
+3. `linux/tools/vm/vm.sh wait`, then `linux/tools/vm/vm.sh provision`: GNOME desktop with automatic login, RPM Fusion ffmpeg, the build dependencies and Rust; the VM reboots into GNOME.
+4. Day to day, from the Mac: `vm.sh run <command>` copies the repository to `~/lanterna` in the VM (build outputs and samples stay in the VM) and runs the command there, for example `vm.sh run cargo test -p lanterna-core -- --test-threads=1`; `vm.sh gui <command>` runs it inside the GNOME session, so windows appear in UTM; `vm.sh ssh` opens a shell.
+
+Timings measured in the VM only compare versions with each other: the GPU is virtual and video decoding is software-only there.
