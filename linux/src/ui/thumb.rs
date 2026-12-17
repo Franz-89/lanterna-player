@@ -207,6 +207,9 @@ struct Shared {
 #[derive(Default)]
 struct Slot {
     latest: Latest<ThumbRequest>,
+    /// Cover requests have a slot of their own: leaving the seek bar cancels previews, never a
+    /// cover that is still being fetched.
+    cover: Latest<ThumbRequest>,
     stop: bool,
 }
 
@@ -246,13 +249,24 @@ impl ThumbWorker {
     }
 
     pub fn request(&self, request: ThumbRequest) {
-        lock(&self.shared.slot).latest.put(request);
+        let mut slot = lock(&self.shared.slot);
+        if request.cover {
+            slot.cover.put(request);
+        } else {
+            slot.latest.put(request);
+        }
+        drop(slot);
         self.shared.cv.notify_one();
     }
 
-    /// Forgets pending work and the result of any request in flight.
+    /// Forgets pending previews and the result of any preview in flight (not a cover).
     pub fn cancel(&self) {
         lock(&self.shared.slot).latest.cancel();
+    }
+
+    /// Forgets the pending cover and the result of one in flight.
+    pub fn cancel_cover(&self) {
+        lock(&self.shared.slot).cover.cancel();
     }
 }
 
@@ -264,6 +278,7 @@ impl Drop for ThumbWorker {
             let mut slot = lock(&self.shared.slot);
             slot.stop = true;
             slot.latest.cancel();
+            slot.cover.cancel();
         }
         self.shared.cv.notify_all();
         let generator = self
@@ -294,6 +309,9 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     }
                     return;
                 }
+                if let Some((generation, request)) = s.cover.take() {
+                    break (generation, request);
+                }
                 if let Some(job) = s.latest.take() {
                     break job;
                 }
@@ -320,7 +338,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                 .cover_art(&request.path)
                 .map_err(|e| e.to_string())
                 .and_then(|found| found.map(|p| decode_cover(&p)).transpose());
-            if lock(&shared.slot).latest.is_current(generation) {
+            if lock(&shared.slot).cover.is_current(generation) {
                 if let Err(e) = &image {
                     eprintln!("lanterna: cover unavailable: {e}");
                 }
@@ -389,52 +407,59 @@ fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
 
 /// Largest side of a cover kept for the window (a bigger one is shrunk): the cover is drawn at
 /// most as big as the full-screen view needs, so more pixels only cost memory.
-const COVER_MAX_SIDE: usize = 1024;
+const COVER_MAX_SIDE: i32 = 1024;
 
-/// Decodes a cover off the main thread, cut to its central square.
-fn decode_cover(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let (w, h, bgra) = decode(path)?;
-    let (side, square) = square_cover(&bgra, w as usize, h as usize, COVER_MAX_SIDE);
-    Ok((side as u32, side as u32, square))
+/// Size to decode a picture of `w` x `h` at so that its shorter side is at most `max`: the loader
+/// shrinks while it decodes, so a huge folder image is never held at full size.
+fn cover_decode_size(w: i32, h: i32, max: i32) -> (i32, i32) {
+    let short = w.min(h).max(1);
+    if short <= max {
+        return (w.max(1), h.max(1));
+    }
+    let k = f64::from(max) / f64::from(short);
+    (
+        ((f64::from(w) * k).round() as i32).max(1),
+        ((f64::from(h) * k).round() as i32).max(1),
+    )
 }
 
-/// The central square of premultiplied BGRA rows (`w * 4` bytes each), shrunk to at most `max`
-/// pixels a side by averaging blocks of pixels. Returns the side and the pixels.
-fn square_cover(bgra: &[u8], w: usize, h: usize, max: usize) -> (usize, Vec<u8>) {
-    let side = w.min(h);
-    if side == 0 {
-        return (0, Vec::new());
-    }
-    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
-    let out_side = side.min(max.max(1));
-    let mut out = vec![0u8; out_side * out_side * 4];
-    for oy in 0..out_side {
-        let (ya, yb) = (
-            oy * side / out_side,
-            ((oy + 1) * side / out_side).max(oy * side / out_side + 1),
-        );
-        for ox in 0..out_side {
-            let (xa, xb) = (
-                ox * side / out_side,
-                ((ox + 1) * side / out_side).max(ox * side / out_side + 1),
-            );
-            let mut sum = [0u32; 4];
-            for y in ya..yb {
-                let row = ((y0 + y) * w + x0) * 4;
-                for x in xa..xb {
-                    for (c, total) in sum.iter_mut().enumerate() {
-                        *total += u32::from(bgra[row + x * 4 + c]);
-                    }
-                }
-            }
-            let count = ((yb - ya) * (xb - xa)) as u32;
-            let at = (oy * out_side + ox) * 4;
-            for (c, total) in sum.iter().enumerate() {
-                out[at + c] = (total / count) as u8;
-            }
+/// Decodes a cover off the main thread, shrunk while decoding and cut to its central square, as
+/// premultiplied BGRA.
+fn decode_cover(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    use gtk::gdk_pixbuf::Pixbuf;
+    let (_, w, h) = Pixbuf::file_info(path).ok_or("not a picture")?;
+    let (dw, dh) = cover_decode_size(w, h, COVER_MAX_SIDE);
+    let full = Pixbuf::from_file_at_scale(path, dw, dh, false).map_err(|e| e.to_string())?;
+    let side = full.width().min(full.height());
+    let square = full.new_subpixbuf(
+        (full.width() - side) / 2,
+        (full.height() - side) / 2,
+        side,
+        side,
+    );
+    Ok((side as u32, side as u32, premultiplied_bgra(&square)))
+}
+
+/// The pixels of a picture as premultiplied BGRA rows of `width * 4` bytes.
+fn premultiplied_bgra(p: &gtk::gdk_pixbuf::Pixbuf) -> Vec<u8> {
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let (stride, channels, alpha) = (
+        p.rowstride() as usize,
+        p.n_channels() as usize,
+        p.has_alpha(),
+    );
+    let bytes = p.read_pixel_bytes();
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = &bytes[y * stride..];
+        for x in 0..w {
+            let px = &row[x * channels..];
+            let a = if alpha { u32::from(px[3]) } else { 255 };
+            let mul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+            out.extend_from_slice(&[mul(px[2]), mul(px[1]), mul(px[0]), a as u8]);
         }
     }
-    (out_side, out)
+    out
 }
 
 #[cfg(test)]
@@ -442,36 +467,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_wide_cover_is_cut_to_its_central_square() {
-        // 4 x 2 pixels, each pixel's blue channel is its column.
-        let mut px = Vec::new();
-        for _row in 0..2 {
-            for col in 0..4u8 {
-                px.extend_from_slice(&[col, 0, 0, 255]);
-            }
-        }
-        let (side, out) = square_cover(&px, 4, 2, 1024);
-        assert_eq!(side, 2);
-        // Columns 1 and 2 remain.
-        assert_eq!([out[0], out[4]], [1, 2]);
-        assert_eq!(out.len(), 2 * 2 * 4);
+    fn covers_are_decoded_at_most_1024_on_the_short_side() {
+        assert_eq!(cover_decode_size(300, 300, 1024), (300, 300));
+        assert_eq!(cover_decode_size(1024, 5000, 1024), (1024, 5000));
+        assert_eq!(cover_decode_size(4000, 2000, 1024), (2048, 1024));
+        assert_eq!(cover_decode_size(8000, 8000, 1024), (1024, 1024));
+        assert_eq!(cover_decode_size(0, 0, 1024), (1, 1));
     }
 
     #[test]
-    fn a_big_cover_is_shrunk_to_the_limit_by_averaging() {
-        // 4 x 4 pixels: left half 0, right half 200; shrunk to 2 x 2 keeps the halves.
-        let mut px = Vec::new();
-        for _row in 0..4 {
-            for col in 0..4 {
-                let v = if col < 2 { 0 } else { 200 };
-                px.extend_from_slice(&[v, v, v, 255]);
+    fn a_cover_becomes_its_central_square_in_premultiplied_bgra() {
+        let dir = std::env::temp_dir().join(format!("lanterna-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 4 x 2 pixels: column n is (r = 10 n, g = 0, b = 200), no alpha.
+        let px =
+            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 4, 2).unwrap();
+        for x in 0..4 {
+            for y in 0..2 {
+                px.put_pixel(x, y, 10 * x as u8, 0, 200, 255);
             }
         }
-        let (side, out) = square_cover(&px, 4, 4, 2);
-        assert_eq!(side, 2);
-        assert_eq!([out[0], out[4]], [0, 200]);
-        assert_eq!(out[3], 255);
-        assert_eq!(square_cover(&[], 0, 0, 2).0, 0);
+        let path = dir.join("c.png");
+        px.savev(&path, "png", &[]).unwrap();
+        let (w, h, bgra) = decode_cover(&path).unwrap();
+        assert_eq!((w, h), (2, 2));
+        // Columns 1 and 2 remain; BGRA order, opaque.
+        assert_eq!(&bgra[0..4], &[200, 0, 10, 255]);
+        assert_eq!(&bgra[4..8], &[200, 0, 20, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
