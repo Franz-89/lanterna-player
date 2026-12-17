@@ -30,6 +30,8 @@ struct Inner {
     /// 0 when nothing is held.
     cookie: Cell<u32>,
     held: Cell<Option<Flags>>,
+    /// Flags the session refused: not asked again until what is wanted changes.
+    refused: Cell<Option<Flags>>,
     has_media: Cell<bool>,
     has_video: Cell<bool>,
     /// The window is closing: nothing is held again.
@@ -51,6 +53,7 @@ impl Inhibitor {
             window: window.clone(),
             cookie: Cell::new(0),
             held: Cell::new(None),
+            refused: Cell::new(None),
             has_media: Cell::new(false),
             has_video: Cell::new(false),
             released: Cell::new(false),
@@ -102,9 +105,10 @@ impl Inner {
         let st = controller.state();
         let playing = self.has_media.get() && !st.paused && !st.eof_reached;
         let want = wanted_flags(playing, self.has_video.get());
-        if want == self.held.get() {
+        if want == self.held.get() || (want.is_some() && want == self.refused.get()) {
             return;
         }
+        self.refused.set(None);
         self.drop_hold();
         if let Some(flags) = want {
             let cookie = self
@@ -114,6 +118,7 @@ impl Inner {
                 self.cookie.set(cookie);
                 self.held.set(Some(flags));
             } else {
+                self.refused.set(Some(flags));
                 eprintln!("lanterna: the session refused to inhibit sleep");
             }
         }

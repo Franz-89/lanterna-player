@@ -165,6 +165,8 @@ pub fn metadata(track: Option<&TrackMeta>) -> HashMap<String, glib::Variant> {
             map.insert("mpris:length".to_owned(), t.length_us.to_variant());
         }
         map.insert("xesam:title".to_owned(), t.title.to_variant());
+        // An empty list: GNOME shows "Unknown artist" when the key is missing.
+        map.insert("xesam:artist".to_owned(), Vec::<String>::new().to_variant());
         map.insert("xesam:url".to_owned(), t.url.to_variant());
         if let Some(art) = &t.art_url {
             map.insert("mpris:artUrl".to_owned(), art.to_variant());
@@ -209,14 +211,15 @@ pub fn changed(old: &Snapshot, new: &Snapshot) -> Vec<&'static str> {
 }
 
 /// True when `position` is not where playback that was at `last_position` (`elapsed` seconds ago,
-/// running or not) should be: the user, or a client, sought.
+/// running or not) should be: the user, or a client, sought. A position that lags behind (a stall
+/// while buffering or loading) is not a seek unless it went back.
 pub fn is_seek(last_position: f64, playing: bool, speed: f64, elapsed: f64, position: f64) -> bool {
     let expected = if playing {
         last_position + elapsed * speed
     } else {
         last_position
     };
-    (position - expected).abs() > SEEK_JUMP_SECS
+    position > expected + SEEK_JUMP_SECS || position < last_position - SEEK_JUMP_SECS
 }
 
 /// The MIME types of the desktop file, which is also what the file manager offers for "Open with".
@@ -249,19 +252,23 @@ fn make_art(libmpv: &Path, dir: &Path, file: &Path, secs: f64) -> Result<PathBuf
     out
 }
 
-/// Removes the pictures of earlier files: everything under the cache folder except `keep`'s folder
-/// (dot-folders are a generator's work area while it runs).
-fn clean_cache(keep: Option<&Path>) {
-    let keep_dir = keep.and_then(Path::parent);
+/// Removes every picture (dot-folders are a generator's work area while it runs).
+fn clean_cache() {
     let Ok(entries) = std::fs::read_dir(cache_dir()) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if !hidden && Some(path.as_path()) != keep_dir {
-            let _ = std::fs::remove_dir_all(&path);
+        if !entry.file_name().to_string_lossy().starts_with('.') {
+            let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// Deletes the folder of one picture, unless `keep` lives in it.
+fn remove_art(picture: &Path, keep: Option<&Path>) {
+    let Some(dir) = picture.parent() else { return };
+    if dir.starts_with(cache_dir()) && keep.and_then(Path::parent) != Some(dir) {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -286,7 +293,14 @@ struct Inner {
     track_rev: Cell<u64>,
     next_track: Cell<u64>,
     art_gen: Cell<u64>,
+    /// The picture of the current file (the one `Metadata` should name).
     art_file: RefCell<Option<PathBuf>>,
+    /// The picture the last `Metadata` signal named; its folder is deleted once a signal has moved on.
+    announced_art: RefCell<Option<PathBuf>>,
+    /// A file is being opened: Play and Pause already apply to it.
+    opening: Cell<bool>,
+    /// Path of the current file, to tell its position from the previous file's.
+    track_path: RefCell<Option<String>>,
     sent: Cell<Option<Snapshot>>,
     flush: RefCell<Option<glib::SourceId>>,
     timeline: RefCell<Option<Timeline>>,
@@ -313,11 +327,16 @@ impl Mpris {
             next_track: Cell::new(1),
             art_gen: Cell::new(0),
             art_file: RefCell::new(None),
+            announced_art: RefCell::new(None),
+            opening: Cell::new(false),
+            track_path: RefCell::new(None),
             sent: Cell::new(None),
             flush: RefCell::new(None),
             timeline: RefCell::new(None),
             closed: Cell::new(false),
         });
+        // Pictures left by a run that did not end cleanly.
+        clean_cache();
         if let Some(info) = controller.media() {
             inner.on_loaded(&info);
         }
@@ -363,7 +382,7 @@ impl Mpris {
         if let Some(owner) = inner.owner.borrow_mut().take() {
             gio::bus_unown_name(owner);
         }
-        clean_cache(None);
+        clean_cache();
     }
 }
 
@@ -445,6 +464,9 @@ impl Inner {
         match update {
             Update::Opening => {
                 *self.track.borrow_mut() = None;
+                *self.track_path.borrow_mut() = None;
+                *self.art_file.borrow_mut() = None;
+                self.opening.set(true);
                 self.touch_track();
                 self.art_gen.set(self.art_gen.get() + 1);
                 *self.timeline.borrow_mut() = None;
@@ -454,6 +476,7 @@ impl Inner {
                 self.on_loaded(info);
                 self.schedule_flush();
             }
+            Update::Error(_) | Update::Failed(_) => self.opening.set(false),
             Update::State | Update::Ended(_) => {
                 self.watch_seek();
                 if self.snapshot() != self.sent.get().unwrap_or_else(|| self.snapshot()) {
@@ -475,6 +498,9 @@ impl Inner {
             length_us: to_micros(info.duration),
             art_url: None,
         });
+        *self.track_path.borrow_mut() = Some(info.path.clone());
+        *self.art_file.borrow_mut() = None;
+        self.opening.set(false);
         self.touch_track();
         *self.timeline.borrow_mut() = None;
         self.request_art(info);
@@ -486,6 +512,11 @@ impl Inner {
             return;
         }
         let st = self.controller.state();
+        // A state that still describes the previous file must not seed the timeline: the jump to
+        // the new file's position would look like a seek.
+        if st.path != *self.track_path.borrow() {
+            return;
+        }
         let playing = !st.paused && !st.eof_reached;
         let now = Instant::now();
         let seeked = self.timeline.borrow().as_ref().is_some_and(|t| {
@@ -532,6 +563,26 @@ impl Inner {
         if self.closed.get() {
             return;
         }
+        self.send_changes();
+        self.sweep_art();
+    }
+
+    /// Deletes the picture the previous `Metadata` named, now that a signal has moved on from it.
+    fn sweep_art(&self) {
+        let current = self.art_file.borrow().clone();
+        let old = {
+            let mut announced = self.announced_art.borrow_mut();
+            if *announced == current {
+                return;
+            }
+            std::mem::replace(&mut *announced, current.clone())
+        };
+        if let Some(old) = old {
+            remove_art(&old, current.as_deref());
+        }
+    }
+
+    fn send_changes(&self) {
         let now = self.snapshot();
         let Some(old) = self.sent.replace(Some(now)) else {
             return;
@@ -625,16 +676,18 @@ impl Inner {
     ) {
         let controller = &self.controller;
         let has_media = self.has_media();
+        // Between the request for a file and its load, Play and Pause apply to the file being opened.
+        let can_toggle = has_media || self.opening.get();
         match (iface, method) {
             (ROOT_IFACE, "Raise") => self.window.present(),
             (ROOT_IFACE, "Quit") => self.window.close(),
-            (PLAYER_IFACE, "Play") if has_media => controller.set_paused(false),
-            (PLAYER_IFACE, "Pause") if has_media => controller.set_paused(true),
+            (PLAYER_IFACE, "Play") if can_toggle => controller.set_paused(false),
+            (PLAYER_IFACE, "Pause") if can_toggle => controller.set_paused(true),
             // Windows' meaning of Stop: the file stays open, paused where it is.
-            (PLAYER_IFACE, "Stop") if has_media => controller.set_paused(true),
-            (PLAYER_IFACE, "PlayPause") if has_media => controller.toggle_pause(),
-            (PLAYER_IFACE, "Next") if has_media => controller.next_in_folder(),
-            (PLAYER_IFACE, "Previous") if has_media => controller.previous_in_folder(),
+            (PLAYER_IFACE, "Stop") if can_toggle => controller.set_paused(true),
+            (PLAYER_IFACE, "PlayPause") if can_toggle => controller.toggle_pause(),
+            (PLAYER_IFACE, "Next") => controller.next_in_folder(),
+            (PLAYER_IFACE, "Previous") => controller.previous_in_folder(),
             (PLAYER_IFACE, "Seek") if has_media => {
                 if let Some((offset,)) = params.get::<(i64,)>() {
                     controller.seek_relative(from_micros(offset));
@@ -650,7 +703,9 @@ impl Inner {
                     // A stale track id (the file changed since the client looked) is ignored.
                     if let Some((current, length)) = current
                         && id.as_str() == current
-                        && (0..=length).contains(&position)
+                        && position >= 0
+                        // A length of 0 means the duration is not known yet: no upper bound.
+                        && (length == 0 || position <= length)
                     {
                         controller.seek_exact(from_micros(position));
                     }
@@ -696,18 +751,32 @@ impl Inner {
         });
     }
 
+    /// Deletes a picture nobody will use, unless it is the file's own (the same video opened again).
+    fn drop_stale_art(&self, picture: &Path) {
+        let announced = self.announced_art.borrow().clone();
+        let current = self.art_file.borrow().clone();
+        for keep in [announced, current].iter().flatten() {
+            if keep.parent() == picture.parent() {
+                return;
+            }
+        }
+        remove_art(picture, None);
+    }
+
     fn art_ready(self: &Rc<Self>, generation: u64, picture: PathBuf) {
         if self.closed.get() || generation != self.art_gen.get() {
+            // Superseded (or too late): nothing will announce this picture.
+            self.drop_stale_art(&picture);
             return;
         }
         let url = gio::File::for_path(&picture).uri().to_string();
         if let Some(track) = self.track.borrow_mut().as_mut() {
             track.art_url = Some(url);
         } else {
+            self.drop_stale_art(&picture);
             return;
         }
         self.touch_track();
-        clean_cache(Some(&picture));
         *self.art_file.borrow_mut() = Some(picture);
         self.schedule_flush();
     }
@@ -775,6 +844,7 @@ mod tests {
             "mpris:trackid",
             "mpris:length",
             "xesam:title",
+            "xesam:artist",
             "xesam:url",
             "mpris:artUrl",
         ] {
@@ -839,6 +909,12 @@ mod tests {
         assert!(is_seek(10.0, true, 1.0, 0.5, 40.0));
         assert!(!is_seek(10.0, false, 1.0, 5.0, 10.0));
         assert!(is_seek(10.0, false, 1.0, 5.0, 15.0));
+        // A stall is not a seek; going back is.
+        assert!(!is_seek(0.0, true, 1.0, 3.0, 0.4));
+        assert!(is_seek(20.0, true, 1.0, 0.5, 5.0));
+        // A stall is not a seek; going back is.
+        assert!(!is_seek(0.0, true, 1.0, 3.0, 0.4));
+        assert!(is_seek(20.0, true, 1.0, 0.5, 5.0));
     }
 
     #[test]
