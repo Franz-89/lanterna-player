@@ -49,6 +49,17 @@
                 <string>public.mpeg</string>
                 <string>org.xiph.ogg-video</string>
                 <string>public.3gpp</string>
+                <string>public.3gpp2</string>
+                <string>com.microsoft.advanced-systems-format</string>
+                <string>org.videolan.divx</string>
+                <string>public.mpeg-2-video</string>
+                <string>org.videolan.vob</string>
+                <string>org.videolan.mpeg-stream</string>
+                <string>org.smpte.mxf</string>
+                <string>com.real.realmedia</string>
+                <string>com.real.realmedia-vbr</string>
+                <string>public.dv-movie</string>
+                <string>org.matroska.mk3d</string>
             </array>
         </dict>
     </array>
@@ -109,6 +120,76 @@
                 </array>
                 <key>public.mime-type</key>
                 <string>video/ogg</string>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.matroska.mk3d</string>
+            <key>UTTypeDescription</key>
+            <string>Matroska 3D video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>mk3d</string>
+                </array>
+                <key>public.mime-type</key>
+                <string>video/x-matroska-3d</string>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.videolan.divx</string>
+            <key>UTTypeDescription</key>
+            <string>DivX video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>divx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.videolan.mpeg-stream</string>
+            <key>UTTypeDescription</key>
+            <string>MPEG transport stream</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>m2t</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.videolan.vob</string>
+            <key>UTTypeDescription</key>
+            <string>DVD video object</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>vob</string>
+                </array>
             </dict>
         </dict>
     </array>

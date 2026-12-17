@@ -4,7 +4,10 @@ import UniformTypeIdentifiers
 /// Which files count as video: the open panel's filter and the choice among dropped files.
 enum VideoFiles {
     /// Same list as the core's folder playlist (`core/src/playlist.rs`), lowercase without the dot.
-    static let extensions = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv", "3gp"]
+    static let extensions = [
+        "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
+        "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv",
+    ]
 
     static func isVideo(_ url: URL) -> Bool {
         extensions.contains(url.pathExtension.lowercased())
