@@ -104,6 +104,7 @@ fn pick_family(dwrite: &IDWriteFactory, candidates: &[&str]) -> String {
 fn make_format(
     dwrite: &IDWriteFactory,
     family: &str,
+    locale: PCWSTR,
     weight: DWRITE_FONT_WEIGHT,
     size: f32,
     align: Align,
@@ -119,7 +120,7 @@ fn make_format(
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
-            windows::core::w!("it-it"),
+            locale,
         )?;
         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         f.SetTextAlignment(match align {
@@ -143,13 +144,17 @@ impl Fonts {
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let ui = pick_family(&dwrite, theme::UI_FONTS);
         let icons = pick_family(&dwrite, theme::ICON_FONTS);
+        let locale = wide(crate::strings::language().code());
+        let format = |family: &str, weight, size, align, ellipsis| {
+            make_format(&dwrite, family, PCWSTR(locale.as_ptr()), weight, size, align, ellipsis)
+        };
         let n = DWRITE_FONT_WEIGHT_NORMAL;
         Ok(Fonts {
-            body: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Left, false)?,
-            body_right: make_format(&dwrite, &ui, n, theme::FONT_BODY, Align::Right, false)?,
-            note: make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, true)?,
+            body: format(&ui, n, theme::FONT_BODY, Align::Left, false)?,
+            body_right: format(&ui, n, theme::FONT_BODY, Align::Right, false)?,
+            note: format(&ui, n, theme::FONT_SMALL, Align::Left, true)?,
             note_wrap: {
-                let f = make_format(&dwrite, &ui, n, theme::FONT_SMALL, Align::Left, false)?;
+                let f = format(&ui, n, theme::FONT_SMALL, Align::Left, false)?;
                 // SAFETY: plain property setters on a format we own.
                 unsafe {
                     f.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
@@ -157,16 +162,16 @@ impl Fonts {
                 }
                 f
             },
-            title: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
-            osd: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_OSD, Align::Center, true)?,
-            button: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_BODY, Align::Center, true)?,
-            compass: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_COMPASS, Align::Center, false)?,
-            empty_name: make_format(&dwrite, &ui, DWRITE_FONT_WEIGHT_LIGHT, theme::FONT_EMPTY_NAME, Align::Center, false)?,
-            empty_hint: make_format(&dwrite, &ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
-            chevron: make_format(&dwrite, &icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
-            icon_small: make_format(&dwrite, &icons, n, theme::ICON_SIZE, Align::Center, false)?,
-            icon_play: make_format(&dwrite, &icons, n, theme::PLAY_ICON_SIZE, Align::Center, false)?,
-            icon_glyph: make_format(&dwrite, &icons, n, theme::GLYPH_ICON_SIZE, Align::Center, false)?,
+            title: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
+            osd: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_OSD, Align::Center, true)?,
+            button: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_BODY, Align::Center, true)?,
+            compass: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_COMPASS, Align::Center, false)?,
+            empty_name: format(&ui, DWRITE_FONT_WEIGHT_LIGHT, theme::FONT_EMPTY_NAME, Align::Center, false)?,
+            empty_hint: format(&ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
+            chevron: format(&icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
+            icon_small: format(&icons, n, theme::ICON_SIZE, Align::Center, false)?,
+            icon_play: format(&icons, n, theme::PLAY_ICON_SIZE, Align::Center, false)?,
+            icon_glyph: format(&icons, n, theme::GLYPH_ICON_SIZE, Align::Center, false)?,
             dwrite,
         })
     }

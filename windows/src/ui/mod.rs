@@ -29,7 +29,7 @@ use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
 use self::thumb::{CoverArt, Image};
-use self::widgets::{Widget, WidgetId};
+use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
 use crate::util::Rect;
 
@@ -342,6 +342,24 @@ impl Ui {
         Ok(())
     }
 
+    pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
+        if let Some(Widget { kind: Kind::TextButton { label }, .. }) = self.widget_mut(WidgetId::OpenFile) {
+            *label = crate::strings::open_file();
+        }
+        if let Some(settings) = &mut self.settings {
+            settings.model.rows = rows;
+        }
+        if let Some(audio) = &self.audio {
+            audio.dirty.set(true);
+        }
+        self.compass_dirty.set(true);
+        self.tooltip_dirty.set(true);
+        if let Some(scene) = self.scene.get_mut() {
+            scene.refresh_text_formats()?;
+        }
+        Ok(())
+    }
+
     pub fn set_empty_visible(&mut self, visible: bool) -> Result<()> {
         if visible && !self.empty_visible {
             self.empty_dirty.set(true);
@@ -559,7 +577,32 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strings::{self, Lang};
     use lanterna_core::Settings;
+
+    #[test]
+    fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
+        let mut ui = Ui::new(HWND::default(), 1.0, (800, 350)).unwrap();
+        let settings = Settings { audio_languages: vec!["fr".into()], ..Settings::default() };
+        ui.open_settings(settings_panel::rows_for(&settings, true)).unwrap();
+        ui.set_settings_t(1.0).unwrap();
+        let model = &mut ui.settings.as_mut().unwrap().model;
+        model.focus = settings_panel::Stop::Row(2);
+        model.scroll_by(40.0);
+        let scroll = model.scroll;
+        ui.empty_widgets[0].hover_t = 0.5;
+
+        strings::set_language(Lang::De);
+        ui.refresh_language(settings_panel::rows_for(&settings, true)).unwrap();
+
+        assert_eq!(ui.settings_t(), 1.0);
+        let model = &ui.settings.as_ref().unwrap().model;
+        assert_eq!(model.scroll, scroll);
+        assert_eq!(model.focus, settings_panel::Stop::Row(2));
+        assert_eq!(model.rows[1].selected_label(), "Französisch");
+        assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
+        assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
+    }
 
     #[test]
     fn layout_is_available_without_a_graphics_device() {

@@ -8,7 +8,6 @@ use crate::theme;
 use crate::util::Rect;
 
 pub fn widgets() -> Vec<Widget> {
-    // i18n: rebuilt on language change in step 5
     let mut open = Widget::new(WidgetId::OpenFile, Kind::TextButton { label: strings::open_file() });
     open.rect = Rect::new(
         (theme::EMPTY_W - theme::EMPTY_BUTTON_W) / 2.0,

@@ -70,6 +70,30 @@ impl App {
         }
     }
 
+    /// Names of every exposed element, for detecting what a language change renamed.
+    pub fn uia_names(&mut self) -> Vec<(ElemId, String)> {
+        let mut out = Vec::new();
+        let mut pending = vec![ElemId::Root];
+        while let Some(id) = pending.pop() {
+            if let Some(info) = self.uia_info(id) {
+                out.push((id, info.name));
+            }
+            pending.extend(self.uia_children(id));
+        }
+        out
+    }
+
+    /// Raises a name change for each element whose name differs from the `before` snapshot.
+    pub fn uia_announce_renames(&mut self, before: &[(ElemId, String)]) {
+        for (id, name) in self.uia_names() {
+            if let Some((_, old)) = before.iter().find(|(b, _)| *b == id)
+                && *old != name
+            {
+                uia::raise_name_changed(self.hwnd, id, old, &name);
+            }
+        }
+    }
+
     pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
         match id {
             ElemId::Root => None,
@@ -205,7 +229,7 @@ impl App {
             }
             ElemId::Row(i) => {
                 let row = rows.get(i)?;
-                let mut info = Info::new(row.label, Role::Group, format!("Setting{i}"));
+                let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
                 match &row.control {
                     Control::Switch { on } => {
                         info.role = Role::CheckBox;
@@ -226,7 +250,7 @@ impl App {
             ElemId::Segment(i, j) => {
                 let row = rows.get(i)?;
                 let Control::Segmented { options, selected } = &row.control else { return None };
-                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{i}Choice{j}"));
+                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
                 info.selected = Some(*selected == j);
                 info.focused = focus_row(i) && *selected == j;
                 info

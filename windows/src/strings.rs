@@ -98,7 +98,11 @@ pub fn resolve_language(setting: Option<&str>, installer: Option<&str>, system: 
 }
 
 pub fn text(key: Key) -> &'static str {
-    TEXT[language() as usize][key as usize]
+    text_in(language(), key)
+}
+
+pub fn text_in(lang: Lang, key: Key) -> &'static str {
+    TEXT[lang as usize][key as usize]
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
@@ -145,20 +149,7 @@ text_functions! {
     video_files => VideoFiles,
     audio_files => AudioFiles,
     all_files => AllFiles,
-    error_open => ErrorOpen,
-    error_engine => ErrorEngine,
-    muted => Muted,
-    unmuted => Unmuted,
-    screenshot_saved => ScreenshotSaved,
-    screenshot_failed => ScreenshotFailed,
     menu_screenshot => MenuScreenshot,
-    no_subtitles => NoSubtitles,
-    no_audio_tracks => NoAudioTracks,
-    subtitles_off => SubtitlesOff,
-    frame_forward => FrameForward,
-    frame_back => FrameBack,
-    last_file => LastFile,
-    first_file => FirstFile,
     menu_audio => MenuAudio,
     menu_subtitles => MenuSubtitles,
     menu_speed => MenuSpeed,
@@ -169,9 +160,6 @@ text_functions! {
     projection_on_180 => ProjectionOn180,
     projection_off => ProjectionOff,
     reset_view => ResetView,
-    osd_360_on => Osd360On,
-    osd_360_off => Osd360Off,
-    osd_360_unsupported => Osd360Unsupported,
     menu_no_tracks => MenuNoTracks,
     subtitles_none => SubtitlesNone,
     load_subtitles => LoadSubtitles,
@@ -184,8 +172,6 @@ text_functions! {
     menu_about => MenuAbout,
     subtitle_files => SubtitleFiles,
     load_subtitles_title => LoadSubtitlesTitle,
-    subtitles_loaded => SubtitlesLoaded,
-    subtitles_failed => SubtitlesFailed,
     settings_title => SettingsTitle,
     settings_close => SettingsClose,
     setting_audio_language => SettingAudioLanguage,

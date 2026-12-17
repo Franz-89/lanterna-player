@@ -77,6 +77,11 @@ pub fn read_registry_language() -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Resolves the preferred interface language using the current Windows settings.
+pub fn interface_language(setting: Option<&str>) -> (crate::strings::Lang, crate::strings::LanguageSource) {
+    crate::strings::choose_language(setting, read_registry_language().as_deref(), &os_languages())
+}
+
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
 pub fn fmt_time(secs: f64) -> String {
     let t = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
