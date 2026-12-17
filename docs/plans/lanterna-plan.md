@@ -332,3 +332,9 @@
 ### 6.C Distribuzione
 
 - [ ] Da dettagliare: Flatpak (Flathub), build e test x86_64 su GitHub Actions, prova su un PC Linux vero (percorso ottimizzato, X11 nativo), licenze
+
+### 6.D Allineamento con Windows
+
+- Chiesto il 2026-12-17: finito lo sviluppo Linux (6.B e la parte della 6.C fattibile nella macchina virtuale), confrontare `initial-development` con l'app Linux e portare su Linux le funzionalità aggiunte a Windows nel frattempo.
+- [ ] Da dettagliare: elenco delle funzionalità nuove di Windows (dal confronto dei rami), un passo per gruppo di funzionalità.
+
