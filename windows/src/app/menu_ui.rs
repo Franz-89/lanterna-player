@@ -116,7 +116,7 @@ impl App {
                         let label = self.menu_state().subtitles.into_iter().find(|t| t.id == id).map(|t| t.label);
                         strings::subtitle_track(&label.unwrap_or_default())
                     }
-                    None => strings::SUBTITLES_OFF.to_string(),
+                    None => strings::subtitles_off().to_string(),
                 };
                 self.osd(&text);
             }

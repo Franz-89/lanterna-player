@@ -7,7 +7,7 @@ use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::glyph;
-use crate::strings;
+use crate::strings::{self, Key};
 use crate::theme;
 use crate::util::Rect;
 
@@ -60,7 +60,7 @@ impl Row {
     pub fn selected_label(&self) -> String {
         match &self.control {
             Control::Stepper { options, selected } | Control::Segmented { options, selected } => options.get(*selected).cloned().unwrap_or_default(),
-            Control::Switch { on } => if *on { "S\u{ec}" } else { "No" }.to_string(),
+            Control::Switch { on } => strings::text(if *on { Key::SettingYes } else { Key::SettingNo }).to_string(),
         }
     }
 
@@ -122,34 +122,35 @@ pub enum PanelKey {
 
 // ---------------------------------------------------------------------------- value tables
 
-/// Languages offered for the audio and subtitle preferences (ISO 639-1 code, Italian name).
-pub const LANGUAGES: [(&str, &str); 10] = [
-    ("it", "Italiano"),
-    ("en", "Inglese"),
-    ("fr", "Francese"),
-    ("de", "Tedesco"),
-    ("es", "Spagnolo"),
-    ("pt", "Portoghese"),
-    ("ja", "Giapponese"),
-    ("ko", "Coreano"),
-    ("zh", "Cinese"),
-    ("ru", "Russo"),
+/// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
+pub const LANGUAGES: [(&str, Key); 10] = [
+    ("it", Key::LangIt),
+    ("en", Key::LangEn),
+    ("fr", Key::LangFr),
+    ("de", Key::LangDe),
+    ("es", Key::LangEs),
+    ("pt", Key::LangPt),
+    ("ja", Key::LangJa),
+    ("ko", Key::LangKo),
+    ("zh", Key::LangZh),
+    ("ru", Key::LangRu),
 ];
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
-const WINDOW_SIZES: [(WindowSize, &str); 4] = [
-    (WindowSize::Half, strings::WINDOW_SIZE_HALF),
-    (WindowSize::Original, strings::WINDOW_SIZE_ORIGINAL),
-    (WindowSize::Double, strings::WINDOW_SIZE_DOUBLE),
-    (WindowSize::Custom, strings::WINDOW_SIZE_CUSTOM),
+type WindowSizeLabel = fn() -> &'static str;
+const WINDOW_SIZES: [(WindowSize, WindowSizeLabel); 4] = [
+    (WindowSize::Half, strings::window_size_half),
+    (WindowSize::Original, strings::window_size_original),
+    (WindowSize::Double, strings::window_size_double),
+    (WindowSize::Custom, strings::window_size_custom),
 ];
 
-/// Choices of a language row (the languages, then "Nessuna") and the one matching `current`
+/// Choices of a language row (the languages, then the option for no preference) and the one matching `current`
 /// (the first preferred language). An unknown current language is listed first.
 pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
-    let mut options: Vec<String> = LANGUAGES.iter().map(|(_, n)| (*n).to_string()).collect();
-    options.push(strings::NO_LANGUAGE.to_string());
+    let mut options: Vec<String> = LANGUAGES.iter().map(|(_, key)| strings::text(*key).to_string()).collect();
+    options.push(strings::no_language().to_string());
     let Some(code) = current.map(str::to_ascii_lowercase).filter(|c| !c.is_empty()) else {
         return (options, LANGUAGES.len());
     };
@@ -186,50 +187,50 @@ pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
     let segmented = |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
     vec![
-        Row { id: RowId::AudioLanguage, label: strings::SETTING_AUDIO_LANGUAGE, hint: None, control: Control::Stepper { options: audio, selected: audio_i } },
-        Row { id: RowId::SubtitleLanguage, label: strings::SETTING_SUBTITLE_LANGUAGE, hint: None, control: Control::Stepper { options: subs, selected: subs_i } },
+        Row { id: RowId::AudioLanguage, label: strings::setting_audio_language(), hint: None, control: Control::Stepper { options: audio, selected: audio_i } },
+        Row { id: RowId::SubtitleLanguage, label: strings::setting_subtitle_language(), hint: None, control: Control::Stepper { options: subs, selected: subs_i } },
         Row {
             id: RowId::SubtitleMode,
-            label: strings::SETTING_SUBTITLE_MODE,
+            label: strings::setting_subtitle_mode(),
             hint: None,
             control: segmented(
-                vec![strings::MODE_AUTO.into(), strings::MODE_ALWAYS.into(), strings::MODE_NEVER.into()],
+                vec![strings::mode_auto().into(), strings::mode_always().into(), strings::mode_never().into()],
                 MODES.iter().position(|m| *m == s.subtitle_mode).unwrap_or(0),
             ),
         },
-        Row { id: RowId::RememberPosition, label: strings::SETTING_REMEMBER, hint: Some(strings::SETTING_REMEMBER_HINT), control: Control::Switch { on: s.remember_position } },
-        Row { id: RowId::HardwareDecoding, label: strings::SETTING_HWDEC, hint: Some(strings::SETTING_HWDEC_HINT), control: Control::Switch { on: s.hardware_decoding } },
+        Row { id: RowId::RememberPosition, label: strings::setting_remember(), hint: Some(strings::setting_remember_hint()), control: Control::Switch { on: s.remember_position } },
+        Row { id: RowId::HardwareDecoding, label: strings::setting_hwdec(), hint: Some(strings::setting_hwdec_hint()), control: Control::Switch { on: s.hardware_decoding } },
         Row {
             id: RowId::WindowSize,
-            label: strings::SETTING_WINDOW_SIZE,
-            hint: Some(strings::SETTING_WINDOW_SIZE_HINT),
+            label: strings::setting_window_size(),
+            hint: Some(strings::setting_window_size_hint()),
             control: Control::Stepper {
-                options: WINDOW_SIZES.iter().map(|(_, label)| (*label).into()).collect(),
+                options: WINDOW_SIZES.iter().map(|(_, label)| label().into()).collect(),
                 selected: WINDOW_SIZES.iter().position(|(size, _)| *size == s.window_size).unwrap_or(1),
             },
         },
         Row {
             id: RowId::SeekStep,
-            label: strings::SETTING_SEEK_STEP,
+            label: strings::setting_seek_step(),
             hint: None,
             control: segmented(
-                SEEK_STEPS.iter().map(|v| format!("{v} s")).collect(),
+                SEEK_STEPS.into_iter().map(strings::seek_step).collect(),
                 SEEK_STEPS.iter().position(|v| *v == s.seek_step_secs).unwrap_or(0),
             ),
         },
         Row {
             id: RowId::VolumeStep,
-            label: strings::SETTING_VOLUME_STEP,
+            label: strings::setting_volume_step(),
             hint: None,
             control: segmented(
-                VOLUME_STEPS.iter().map(|v| format!("{v} %")).collect(),
+                VOLUME_STEPS.into_iter().map(strings::volume_step).collect(),
                 VOLUME_STEPS.iter().position(|v| *v == s.volume_step).unwrap_or(1),
             ),
         },
         Row {
             id: RowId::AutoUpdate,
-            label: strings::SETTING_AUTO_UPDATE,
-            hint: Some(strings::SETTING_AUTO_UPDATE_HINT),
+            label: strings::setting_auto_update(),
+            hint: Some(strings::setting_auto_update_hint()),
             control: Control::Switch { on: auto_update },
         },
     ]
@@ -255,6 +256,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
 // ---------------------------------------------------------------------------- the panel
 
 pub struct SettingsPanel {
+    // i18n: rebuilt on language change in step 5
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
@@ -454,7 +456,7 @@ impl SettingsPanel {
         let w = theme::SETTINGS_W;
         let x = theme::SETTINGS_PAD;
         let head = theme::SETTINGS_HEADER_H;
-        c.text(strings::SETTINGS_TITLE, Rect::new(x, 18.0, 220.0, 36.0), &c.fonts.title, theme::TEXT);
+        c.text(strings::settings_title(), Rect::new(x, 18.0, 220.0, 36.0), &c.fonts.title, theme::TEXT);
         let close = Self::close_rect();
         c.fill_rrect(close, close.h / 2.0, self.highlight(Part::Close).unwrap_or(theme::BUTTON_BG));
         c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
@@ -485,7 +487,7 @@ impl SettingsPanel {
             }
         }
         let foot_top = self.row_top(self.rows.len()) - self.scroll;
-        c.text(strings::SETTINGS_FOOTNOTE, Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, Self::inner_w(), 40.0), &c.fonts.note_wrap, theme::TEXT_DIM);
+        c.text(strings::settings_footnote(), Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, Self::inner_w(), 40.0), &c.fonts.note_wrap, theme::TEXT_DIM);
         Ok(())
     }
 
@@ -600,18 +602,18 @@ mod tests {
         };
         let rows = rows_for(&s, false);
         assert_eq!(rows[0].selected_label(), "Francese");
-        assert_eq!(rows[1].selected_label(), strings::NO_LANGUAGE);
+        assert_eq!(rows[1].selected_label(), strings::no_language());
         assert_eq!(rows[2].selected(), 1);
         assert_eq!(rows[3].selected(), 0);
         assert_eq!(rows[4].selected(), 1);
         assert_eq!(rows[5].id, RowId::WindowSize);
-        assert_eq!(rows[5].label, strings::SETTING_WINDOW_SIZE);
-        assert_eq!(rows[5].hint, Some(strings::SETTING_WINDOW_SIZE_HINT));
-        assert_eq!(rows[5].selected_label(), strings::WINDOW_SIZE_ORIGINAL);
+        assert_eq!(rows[5].label, strings::setting_window_size());
+        assert_eq!(rows[5].hint, Some(strings::setting_window_size_hint()));
+        assert_eq!(rows[5].selected_label(), strings::window_size_original());
         assert_eq!(rows[6].selected_label(), "10 s");
         assert_eq!(rows[7].selected_label(), "2 %");
         assert_eq!(rows[8].selected(), 0);
-        assert_eq!(rows[8].label, strings::SETTING_AUTO_UPDATE);
+        assert_eq!(rows[8].label, strings::setting_auto_update());
     }
 
     #[test]
@@ -659,7 +661,7 @@ mod tests {
             let change = Change { row: RowId::WindowSize, index };
             assert!(apply_change(&mut s, change));
             assert_eq!(s.window_size, size);
-            assert_eq!(rows_for(&s, true)[5].selected_label(), label);
+            assert_eq!(rows_for(&s, true)[5].selected_label(), label());
             assert!(!apply_change(&mut s, change));
         }
     }

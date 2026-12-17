@@ -273,7 +273,7 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
 
 /// Creates the (hidden) main window and its disabled video container child.
 pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<(HWND, HWND)> {
-    let title = wide(crate::strings::APP_NAME);
+    let title = wide(crate::strings::app_name());
     // SAFETY: classes are registered; all pointers outlive the calls.
     unsafe {
         let (x, y) = p.pos.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));

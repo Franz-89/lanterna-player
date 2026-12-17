@@ -1,122 +1,160 @@
-//! All interface text, in Italian. An i18n step will replace this module with a table lookup.
+//! Compile-time UI string tables and formatting for the active interface language.
+
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::util::fmt_time;
 
-pub const APP_NAME: &str = "Lanterna";
-pub const EMPTY_HINT: &str = "Trascina qui un video o premi Ctrl+O";
-pub const OPEN_FILE: &str = "Apri file";
-pub const OPEN_DIALOG_TITLE: &str = "Apri file";
-pub const MEDIA_FILES: &str = "Tutti i file multimediali";
-pub const VIDEO_FILES: &str = "Video";
-pub const AUDIO_FILES: &str = "Audio";
-pub const ALL_FILES: &str = "Tutti i file";
-pub const ERROR_OPEN: &str = "Impossibile aprire il file";
-pub const ERROR_ENGINE: &str = "Impossibile avviare il motore video";
-pub const MUTED: &str = "Audio disattivato";
-pub const UNMUTED: &str = "Audio attivato";
-pub const SCREENSHOT_SAVED: &str = "Schermata salvata";
-pub const SCREENSHOT_FAILED: &str = "Impossibile salvare la schermata";
-pub const MENU_SCREENSHOT: &str = "Salva schermata";
-pub const NO_SUBTITLES: &str = "Nessun sottotitolo";
-pub const NO_AUDIO_TRACKS: &str = "Nessuna traccia audio";
-pub const SUBTITLES_OFF: &str = "Sottotitoli: disattivati";
-pub const FRAME_FORWARD: &str = "Fotogramma successivo";
-pub const FRAME_BACK: &str = "Fotogramma precedente";
-pub const LAST_FILE: &str = "Ultimo file della cartella";
-pub const FIRST_FILE: &str = "Primo file della cartella";
+include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
-// Context menu
-pub const MENU_AUDIO: &str = "Traccia audio";
-pub const MENU_SUBTITLES: &str = "Sottotitoli";
-pub const MENU_SPEED: &str = "Velocit\u{e0}";
-pub const MENU_ASPECT: &str = "Rapporto d\u{2019}aspetto";
-pub const MENU_360: &str = "Video a 360\u{b0}";
-pub const PROJECTION_AUTO: &str = "Automatico";
-pub const PROJECTION_ON: &str = "Attivo";
-pub const PROJECTION_ON_180: &str = "Attivo (180\u{b0})";
-pub const PROJECTION_OFF: &str = "Disattivato";
-pub const RESET_VIEW: &str = "Ripristina vista";
-pub const OSD_360_ON: &str = "Video a 360\u{b0}";
-pub const OSD_360_OFF: &str = "Video normale";
-pub const OSD_360_UNSUPPORTED: &str = "Proiezione a 360\u{b0} non supportata";
-pub const MENU_NO_TRACKS: &str = "Nessuna traccia";
-pub const SUBTITLES_NONE: &str = "Disattivati";
-pub const LOAD_SUBTITLES: &str = "Carica sottotitoli\u{2026}";
-pub const SPEED_NORMAL: &str = "Normale";
-pub const ASPECT_AUTO: &str = "Automatico";
-pub const ALWAYS_ON_TOP: &str = "Sempre in primo piano";
-pub const PICTURE_IN_PICTURE: &str = "Picture-in-Picture";
-pub const MENU_OPEN_FILE: &str = "Apri file\u{2026}";
-pub const MENU_SETTINGS: &str = "Impostazioni\u{2026}";
-pub const MENU_ABOUT: &str = "Informazioni su Lanterna";
-pub const SUBTITLE_FILES: &str = "File di sottotitoli";
-pub const LOAD_SUBTITLES_TITLE: &str = "Carica sottotitoli";
-pub const SUBTITLES_LOADED: &str = "Sottotitoli caricati";
-pub const SUBTITLES_FAILED: &str = "Impossibile caricare i sottotitoli";
+static ACTIVE: AtomicU8 = AtomicU8::new(Lang::It as u8);
 
-// Settings panel
-pub const SETTINGS_TITLE: &str = "Impostazioni";
-pub const SETTINGS_CLOSE: &str = "Chiudi impostazioni";
-pub const SETTING_AUDIO_LANGUAGE: &str = "Lingua audio preferita";
-pub const SETTING_SUBTITLE_LANGUAGE: &str = "Lingua sottotitoli preferita";
-pub const SETTING_SUBTITLE_MODE: &str = "Sottotitoli";
-pub const SETTING_REMEMBER: &str = "Ricorda la posizione";
-pub const SETTING_REMEMBER_HINT: &str = "Riprende da dove eri rimasto";
-pub const SETTING_HWDEC: &str = "Decodifica hardware";
-pub const SETTING_HWDEC_HINT: &str = "Usa la GPU quando disponibile";
-pub const SETTING_WINDOW_SIZE: &str = "Dimensione finestra";
-pub const SETTING_WINDOW_SIZE_HINT: &str = "Dimensione della finestra quando apri un video";
-pub const WINDOW_SIZE_HALF: &str = "Met\u{e0}";
-pub const WINDOW_SIZE_ORIGINAL: &str = "Originale";
-pub const WINDOW_SIZE_DOUBLE: &str = "Doppia";
-pub const WINDOW_SIZE_CUSTOM: &str = "Personalizzata";
-pub const SETTING_SEEK_STEP: &str = "Salto con le frecce";
-pub const SETTING_VOLUME_STEP: &str = "Passo del volume";
-pub const SETTING_AUTO_UPDATE: &str = "Aggiornamenti automatici";
-pub const SETTING_AUTO_UPDATE_HINT: &str = "Scarica e installa alla chiusura";
-pub const SETTINGS_FOOTNOTE: &str = "Solo la lingua audio cambia dal prossimo video.";
-pub const NO_LANGUAGE: &str = "Nessuna";
-pub const MODE_AUTO: &str = "Automatico";
-pub const MODE_ALWAYS: &str = "Sempre";
-pub const MODE_NEVER: &str = "Mai";
+#[allow(dead_code, reason = "Language selection is introduced in step 5")]
+pub fn set_language(lang: Lang) {
+    ACTIVE.store(lang as u8, Ordering::Relaxed);
+}
 
-// About panel
-pub const ABOUT_CLOSE: &str = "Chiudi informazioni";
-pub const ABOUT_VERSION: &str = "Versione";
-pub const ABOUT_TAGLINE: &str = "Lettore video basato su mpv e FFmpeg.";
-pub const ABOUT_COMPONENTS: &str = "Componenti di terze parti";
-pub const ABOUT_NO_LICENSES: &str = "Licenze non disponibili";
-pub const ABOUT_OPEN_LICENSES: &str = "Apri le licenze";
-pub const ABOUT_OPEN_NOTICES: &str = "Note sulle terze parti";
+pub fn language() -> Lang {
+    Lang::ALL[usize::from(ACTIVE.load(Ordering::Relaxed))]
+}
 
-// Picture-in-Picture and accessibility names
-pub const PIP_RESTORE: &str = "Torna alla finestra";
-pub const PIP_CLOSE: &str = "Chiudi";
-pub const ACC_PLAY: &str = "Riproduci";
-pub const ACC_PAUSE: &str = "Pausa";
-pub const ACC_PREVIOUS: &str = "File precedente";
-pub const ACC_NEXT: &str = "File successivo";
-pub const ACC_ELAPSED: &str = "Tempo trascorso";
-pub const ACC_TOTAL: &str = "Durata";
-pub const ACC_SEEK: &str = "Posizione";
-pub const ACC_MUTE: &str = "Disattiva audio";
-pub const ACC_UNMUTE: &str = "Riattiva audio";
-pub const ACC_VOLUME: &str = "Volume";
-pub const ACC_SUBTITLES: &str = "Sottotitoli";
-pub const ACC_FULLSCREEN: &str = "Schermo intero";
-pub const ACC_WINDOWED: &str = "Esci dallo schermo intero";
+pub fn text(key: Key) -> &'static str {
+    TEXT[language() as usize][key as usize]
+}
 
-/// "Titolo — Lanterna", or just "Lanterna" without a title.
+fn format_text(key: Key, values: &[(&str, &str)]) -> String {
+    let mut rest = text(key);
+    let mut output = String::with_capacity(rest.len());
+    while let Some((literal, placeholder)) = rest.split_once('{') {
+        output.push_str(literal);
+        let (name, tail) = placeholder.split_once('}').expect("validated translation placeholder");
+        let (_, value) = values.iter().find(|(arg, _)| *arg == name)
+            .unwrap_or_else(|| panic!("missing value for {key:?} placeholder {name:?}"));
+        output.push_str(value);
+        rest = tail;
+    }
+    output.push_str(rest);
+    output
+}
+
+macro_rules! text_functions {
+    ($($name:ident => $key:ident),* $(,)?) => {
+        $(
+            pub fn $name() -> &'static str {
+                text(Key::$key)
+            }
+        )*
+    };
+}
+
+text_functions! {
+    app_name => AppName,
+    empty_hint => EmptyHint,
+    open_file => OpenFile,
+    open_dialog_title => OpenDialogTitle,
+    media_files => MediaFiles,
+    video_files => VideoFiles,
+    audio_files => AudioFiles,
+    all_files => AllFiles,
+    error_open => ErrorOpen,
+    error_engine => ErrorEngine,
+    muted => Muted,
+    unmuted => Unmuted,
+    screenshot_saved => ScreenshotSaved,
+    screenshot_failed => ScreenshotFailed,
+    menu_screenshot => MenuScreenshot,
+    no_subtitles => NoSubtitles,
+    no_audio_tracks => NoAudioTracks,
+    subtitles_off => SubtitlesOff,
+    frame_forward => FrameForward,
+    frame_back => FrameBack,
+    last_file => LastFile,
+    first_file => FirstFile,
+    menu_audio => MenuAudio,
+    menu_subtitles => MenuSubtitles,
+    menu_speed => MenuSpeed,
+    menu_aspect => MenuAspect,
+    menu_360 => Menu360,
+    projection_auto => ProjectionAuto,
+    projection_on => ProjectionOn,
+    projection_on_180 => ProjectionOn180,
+    projection_off => ProjectionOff,
+    reset_view => ResetView,
+    osd_360_on => Osd360On,
+    osd_360_off => Osd360Off,
+    osd_360_unsupported => Osd360Unsupported,
+    menu_no_tracks => MenuNoTracks,
+    subtitles_none => SubtitlesNone,
+    load_subtitles => LoadSubtitles,
+    speed_normal => SpeedNormal,
+    aspect_auto => AspectAuto,
+    always_on_top => AlwaysOnTop,
+    picture_in_picture => PictureInPicture,
+    menu_open_file => MenuOpenFile,
+    menu_settings => MenuSettings,
+    menu_about => MenuAbout,
+    subtitle_files => SubtitleFiles,
+    load_subtitles_title => LoadSubtitlesTitle,
+    subtitles_loaded => SubtitlesLoaded,
+    subtitles_failed => SubtitlesFailed,
+    settings_title => SettingsTitle,
+    settings_close => SettingsClose,
+    setting_audio_language => SettingAudioLanguage,
+    setting_subtitle_language => SettingSubtitleLanguage,
+    setting_subtitle_mode => SettingSubtitleMode,
+    setting_remember => SettingRemember,
+    setting_remember_hint => SettingRememberHint,
+    setting_hwdec => SettingHwdec,
+    setting_hwdec_hint => SettingHwdecHint,
+    setting_window_size => SettingWindowSize,
+    setting_window_size_hint => SettingWindowSizeHint,
+    window_size_half => WindowSizeHalf,
+    window_size_original => WindowSizeOriginal,
+    window_size_double => WindowSizeDouble,
+    window_size_custom => WindowSizeCustom,
+    setting_seek_step => SettingSeekStep,
+    setting_volume_step => SettingVolumeStep,
+    setting_auto_update => SettingAutoUpdate,
+    setting_auto_update_hint => SettingAutoUpdateHint,
+    settings_footnote => SettingsFootnote,
+    no_language => NoLanguage,
+    mode_auto => ModeAuto,
+    mode_always => ModeAlways,
+    mode_never => ModeNever,
+    about_close => AboutClose,
+    about_version => AboutVersion,
+    about_tagline => AboutTagline,
+    about_components => AboutComponents,
+    about_no_licenses => AboutNoLicenses,
+    about_open_licenses => AboutOpenLicenses,
+    about_open_notices => AboutOpenNotices,
+    pip_restore => PipRestore,
+    pip_close => PipClose,
+    acc_play => AccPlay,
+    acc_pause => AccPause,
+    acc_previous => AccPrevious,
+    acc_next => AccNext,
+    acc_elapsed => AccElapsed,
+    acc_total => AccTotal,
+    acc_seek => AccSeek,
+    acc_mute => AccMute,
+    acc_unmute => AccUnmute,
+    acc_volume => AccVolume,
+    acc_subtitles => AccSubtitles,
+    acc_fullscreen => AccFullscreen,
+    acc_windowed => AccWindowed,
+}
+
+/// The title and application name, or just the application name without a title.
 pub fn window_title(title: Option<&str>) -> String {
     match title {
-        Some(t) if !t.is_empty() => format!("{t} \u{2014} {APP_NAME}"),
-        _ => APP_NAME.to_string(),
+        Some(title) if !title.is_empty() => format_text(Key::WindowTitle, &[("title", title), ("app_name", app_name())]),
+        _ => app_name().to_string(),
     }
 }
 
 pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
     match artist.map(str::trim).filter(|a| !a.is_empty()) {
-        Some(artist) => format!("{title} \u{2013} {artist}"),
+        Some(artist) => format_text(Key::AudioWindowTitle, &[("title", title), ("artist", artist)]),
         None => window_title(Some(title)),
     }
 }
@@ -126,115 +164,206 @@ pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
     let album = album.unwrap_or_default().trim();
     match (artist, album) {
         ("", part) | (part, "") => part.to_string(),
-        _ => format!("{artist} \u{b7} {album}"),
+        _ => format_text(Key::AudioDetails, &[("artist", artist), ("album", album)]),
     }
 }
 
 /// OSD text for the field of view of a 360 video.
 pub fn field_of_view(degrees: u32) -> String {
-    format!("Campo visivo {degrees}\u{b0}")
+    format_text(Key::FieldOfView, &[("degrees", &degrees.to_string())])
 }
 
 /// Accessibility value of the compass: where the view points.
 pub fn heading(degrees: u32) -> String {
-    format!("Direzione {degrees}\u{b0}")
+    format_text(Key::Heading, &[("degrees", &degrees.to_string())])
 }
 
 /// Help text of the compass: heading and field of view.
 pub fn compass_help(heading: u32, fov: u32) -> String {
-    format!("Direzione {heading}\u{b0}, campo visivo {fov}\u{b0}")
+    format_text(Key::CompassHelp, &[("heading", &heading.to_string()), ("fov", &fov.to_string())])
 }
 
 pub fn volume(percent: f64) -> String {
-    format!("Volume {} %", percent.round() as i64)
+    let value = percent.round() as i64;
+    format_text(Key::Volume, &[("value", &value.to_string())])
 }
 
 pub fn seek_offset(secs: f64) -> String {
-    let s = secs.round() as i64;
-    if s >= 0 { format!("+{s} s") } else { format!("\u{2212}{} s", -s) }
+    let value = secs.round() as i64;
+    if value >= 0 {
+        format_text(Key::SeekOffset, &[("value", &value.to_string())])
+    } else {
+        format_text(Key::SeekOffsetNegative, &[("value", &(-value).to_string())])
+    }
+}
+
+fn speed_value(factor: f64) -> String {
+    let value = format!("{factor:.2}");
+    let value = value.trim_end_matches('0').trim_end_matches('.');
+    value.replace('.', text(Key::DecimalSeparator))
 }
 
 pub fn speed(factor: f64) -> String {
-    let mut text = format!("{factor:.2}");
-    while text.ends_with('0') {
-        text.pop();
+    format_text(Key::Speed, &[("value", &speed_value(factor))])
+}
+
+pub fn speed_label(factor: f64) -> String {
+    if (factor - 1.0).abs() < 1e-9 {
+        return speed_normal().to_string();
     }
-    if text.ends_with('.') {
-        text.pop();
-    }
-    format!("Velocit\u{e0} {}\u{d7}", text.replace('.', ","))
+    format_text(Key::SpeedLabel, &[("value", &speed_value(factor))])
+}
+
+pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
+    format_text(Key::MenuShortcut, &[("label", label), ("shortcut", shortcut)])
 }
 
 pub fn resume(secs: f64) -> String {
-    format!("Ripresa da {}", fmt_time(secs))
+    format_text(Key::Resume, &[("time", &fmt_time(secs))])
 }
 
 pub fn chapter(index: usize, title: &str) -> String {
-    if title.is_empty() { format!("Capitolo {}", index + 1) } else { format!("Capitolo {}: {title}", index + 1) }
+    let number = (index + 1).to_string();
+    if title.is_empty() {
+        format_text(Key::Chapter, &[("number", &number)])
+    } else {
+        format_text(Key::ChapterWithTitle, &[("number", &number), ("title", title)])
+    }
+}
+
+pub fn chapter_tooltip(time: &str, chapter: &str) -> String {
+    format_text(Key::ChapterTooltip, &[("time", time), ("chapter", chapter)])
+}
+
+pub fn remaining_time(secs: f64) -> String {
+    format_text(Key::RemainingTime, &[("time", &fmt_time(secs))])
+}
+
+pub fn accessibility_time(label: &str, time: &str) -> String {
+    format_text(Key::AccTime, &[("label", label), ("time", time)])
+}
+
+pub fn seek_step(seconds: u32) -> String {
+    format_text(Key::SeekStep, &[("value", &seconds.to_string())])
+}
+
+pub fn volume_step(percent: u32) -> String {
+    format_text(Key::VolumeStep, &[("value", &percent.to_string())])
+}
+
+pub fn about_version_label(version: &str) -> String {
+    format_text(Key::AboutVersionLabel, &[("label", about_version()), ("version", version)])
+}
+
+pub fn about_component_detail(version: &str, licence: &str) -> String {
+    format_text(Key::AboutComponentDetail, &[
+        ("version", version),
+        ("separator", text(Key::AboutComponentSeparator)),
+        ("licence", licence),
+    ])
+}
+
+pub fn about_component_spoken(name: &str, detail: &str) -> String {
+    let detail = detail.replace(text(Key::AboutComponentSeparator), text(Key::AboutSpokenSeparator));
+    if detail.is_empty() {
+        name.to_string()
+    } else {
+        format_text(Key::AboutComponentSpoken, &[("name", name), ("detail", &detail)])
+    }
 }
 
 pub fn subtitle_track(label: &str) -> String {
-    format!("Sottotitoli: {label}")
+    format_text(Key::SubtitleTrack, &[("label", label)])
 }
 
 pub fn aspect_ratio(label: &str) -> String {
-    format!("Rapporto d\u{2019}aspetto: {label}")
+    format_text(Key::AspectRatio, &[("label", label)])
 }
 
 pub fn audio_track(label: &str) -> String {
-    format!("Audio: {label}")
+    format_text(Key::AudioTrack, &[("label", label)])
 }
 
 /// OSD notice shown on the first launch after an update.
 pub fn updated_to(version: &str) -> String {
-    format!("Aggiornato alla {version}")
+    format_text(Key::UpdatedTo, &[("version", version)])
 }
 
-/// Italian name of an ISO 639-1/639-2 language code, when known.
+/// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
-    Some(match code.to_ascii_lowercase().as_str() {
-        "it" | "ita" => "Italiano",
-        "en" | "eng" => "Inglese",
-        "fr" | "fre" | "fra" => "Francese",
-        "de" | "ger" | "deu" => "Tedesco",
-        "es" | "spa" => "Spagnolo",
-        "pt" | "por" => "Portoghese",
-        "ja" | "jpn" => "Giapponese",
-        "zh" | "chi" | "zho" => "Cinese",
-        "ru" | "rus" => "Russo",
-        "ko" | "kor" => "Coreano",
-        "nl" | "dut" | "nld" => "Olandese",
-        "pl" | "pol" => "Polacco",
-        "sv" | "swe" => "Svedese",
-        "tr" | "tur" => "Turco",
-        "ar" | "ara" => "Arabo",
-        "hi" | "hin" => "Hindi",
-        "el" | "gre" | "ell" => "Greco",
-        "cs" | "cze" | "ces" => "Ceco",
-        "uk" | "ukr" => "Ucraino",
-        "ro" | "rum" | "ron" => "Rumeno",
+    let key = match code.to_ascii_lowercase().as_str() {
+        "it" | "ita" => Key::LangIt,
+        "en" | "eng" => Key::LangEn,
+        "fr" | "fre" | "fra" => Key::LangFr,
+        "de" | "ger" | "deu" => Key::LangDe,
+        "es" | "spa" => Key::LangEs,
+        "pt" | "por" => Key::LangPt,
+        "ja" | "jpn" => Key::LangJa,
+        "zh" | "chi" | "zho" => Key::LangZh,
+        "ru" | "rus" => Key::LangRu,
+        "ko" | "kor" => Key::LangKo,
+        "nl" | "dut" | "nld" => Key::LangNl,
+        "pl" | "pol" => Key::LangPl,
+        "sv" | "swe" => Key::LangSv,
+        "tr" | "tur" => Key::LangTr,
+        "ar" | "ara" => Key::LangAr,
+        "hi" | "hin" => Key::LangHi,
+        "el" | "gre" | "ell" => Key::LangEl,
+        "cs" | "cze" | "ces" => Key::LangCs,
+        "uk" | "ukr" => Key::LangUk,
+        "ro" | "rum" | "ron" => Key::LangRo,
         _ => return None,
-    })
+    };
+    Some(text(key))
 }
 
-/// Label of a track for the OSD: its title, else the language name, else `Traccia N`.
+/// Label of a track for the OSD, with a fallback based on its ID.
 pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
     if let Some(l) = lang {
         let name = language_name(l).map_or_else(|| l.to_uppercase(), str::to_string);
         return match title {
-            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) => format!("{name} ({t})"),
+            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) =>
+                format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", t)]),
             _ => name,
         };
     }
     match title {
         Some(t) => t.to_string(),
-        None => format!("Traccia {id}"),
+        None => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn italian_catalogue_and_default_language() {
+        assert_eq!(Lang::from_code("it"), Some(Lang::It));
+        assert_eq!(Lang::It.code(), "it");
+        assert_eq!(language(), Lang::It);
+        for (index, value) in TEXT[Lang::It as usize].iter().enumerate() {
+            assert!(!value.is_empty(), "Italian text at key index {index} is empty");
+        }
+    }
+
+    #[test]
+    fn formatting_substitutes_placeholders() {
+        for output in [
+            window_title(Some("Film")),
+            audio_window_title("Title", Some("Artist")),
+            compass_help(90, 75),
+            chapter(0, "Intro"),
+            seek_offset(-10.0),
+            speed(1.25),
+            volume(79.6),
+        ] {
+            assert!(!output.contains('{'), "unsubstituted placeholder in {output:?}");
+        }
+        assert_eq!(chapter(0, "{number}"), "Capitolo 1: {number}");
+        assert_eq!(chapter_tooltip("12:34", "Capitolo 1"), "12:34  \u{b7}  Capitolo 1");
+        assert_eq!(menu_shortcut(menu_open_file(), "Ctrl+O"), "Apri file\u{2026}\tCtrl+O");
+    }
 
     #[test]
     fn titles_and_numbers() {

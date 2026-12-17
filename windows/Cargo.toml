@@ -61,3 +61,4 @@ features = [
 
 [build-dependencies]
 embed-resource = "3"
+toml = "1.2.3"

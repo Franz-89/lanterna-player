@@ -1020,7 +1020,7 @@ impl App {
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
                     self.loading = false;
-                    self.osd_for(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
+                    self.osd_for(strings::error_engine(), theme::OSD_HOLD_ERROR);
                     self.after_media_change();
                 }
                 CoreEvent::Notice(text) => self.osd(&text),
@@ -1128,7 +1128,7 @@ impl App {
             self.osd(&strings::resume(pos));
         }
         if !audio && projection.is_unsupported() {
-            self.osd(strings::OSD_360_UNSUPPORTED);
+            self.osd(strings::osd_360_unsupported());
         }
         self.after_media_change();
         self.activity();
@@ -1166,7 +1166,7 @@ impl App {
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
         self.set_window_title();
-        self.osd_for(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+        self.osd_for(strings::error_open(), theme::OSD_HOLD_ERROR);
         self.after_media_change();
         if !self.opts.measure {
             self.trigger_update_tasks(false);
@@ -1234,8 +1234,8 @@ impl App {
     fn load_subtitles(&mut self, path: PathBuf) {
         self.engine.run_notify(
             "load subtitles",
-            strings::SUBTITLES_LOADED.to_string(),
-            strings::SUBTITLES_FAILED,
+            strings::subtitles_loaded().to_string(),
+            strings::subtitles_failed(),
             move |p| p.add_subtitle_file(&path),
         );
     }
@@ -1601,7 +1601,7 @@ impl App {
             && let Some((i, c)) = info.chapters.iter().enumerate().rev().find(|(_, c)| c.start <= secs + 0.001)
             && !c.title.is_empty()
         {
-            text = format!("{text}  \u{b7}  {}", strings::chapter(i, &c.title));
+            text = strings::chapter_tooltip(&text, &strings::chapter(i, &c.title));
         }
         let with_thumb = !self.win.audio && self.info.as_ref().is_some_and(|i| i.video_width > 0)
             && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
@@ -1787,10 +1787,10 @@ impl App {
                         self.seek_relative(f64::from(d) * 60.0);
                     } else if d > 0 {
                         self.engine.run("frame step", |p| p.frame_step());
-                        self.osd(strings::FRAME_FORWARD);
+                        self.osd(strings::frame_forward());
                     } else {
                         self.engine.run("frame back step", |p| p.frame_back_step());
-                        self.osd(strings::FRAME_BACK);
+                        self.osd(strings::frame_back());
                     }
                 } else {
                     self.seek_relative(f64::from(d) * 60.0);
@@ -1805,7 +1805,7 @@ impl App {
                 self.st.muted = muted;
                 self.engine.run("mute", move |p| p.set_muted(muted));
                 self.sync_bar();
-                self.osd(if muted { strings::MUTED } else { strings::UNMUTED });
+                self.osd(if muted { strings::muted() } else { strings::unmuted() });
             }
             Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
@@ -1882,7 +1882,7 @@ impl App {
             None => true,
         };
         if at_edge {
-            self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE });
+            self.osd(if forward { strings::last_file() } else { strings::first_file() });
             return;
         }
         if self.win.audio {
@@ -1897,7 +1897,7 @@ impl App {
         let Some(info) = self.info.as_ref() else { return };
         let subs: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
         if subs.is_empty() {
-            self.osd(strings::NO_SUBTITLES);
+            self.osd(strings::no_subtitles());
             return;
         }
         let current = self.st.subtitle_track.and_then(|id| subs.iter().position(|t| t.id == id));
@@ -1912,7 +1912,7 @@ impl App {
                 let t = subs[i];
                 (Some(t.id), strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)))
             }
-            None => (None, strings::SUBTITLES_OFF.to_string()),
+            None => (None, strings::subtitles_off().to_string()),
         };
         self.st.subtitle_track = target;
         self.engine.run("subtitle track", move |p| p.select_subtitle(target));
@@ -1924,7 +1924,7 @@ impl App {
         let Some(info) = self.info.as_ref() else { return };
         let audio: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
         if audio.is_empty() {
-            self.osd(strings::NO_AUDIO_TRACKS);
+            self.osd(strings::no_audio_tracks());
             return;
         }
         let current = self.st.audio_track.and_then(|id| audio.iter().position(|t| t.id == id));
@@ -1940,13 +1940,13 @@ impl App {
             return;
         }
         let Some(dir) = dialogs::screenshots_dir() else {
-            self.osd(strings::SCREENSHOT_FAILED);
+            self.osd(strings::screenshot_failed());
             return;
         };
         let base = sanitize_file_name(&self.title);
-        let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
+        let base = if base.is_empty() { strings::app_name().to_string() } else { base };
         let path = dir.join(format!("{base} {}.png", local_timestamp()));
-        self.engine.run_notify("screenshot", strings::SCREENSHOT_SAVED.to_string(), strings::SCREENSHOT_FAILED, move |p| {
+        self.engine.run_notify("screenshot", strings::screenshot_saved().to_string(), strings::screenshot_failed(), move |p| {
             std::fs::create_dir_all(&dir)?;
             p.screenshot(&path)
         });

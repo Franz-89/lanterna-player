@@ -23,7 +23,7 @@ impl Component {
     /// The second line of a list entry: version and licence.
     pub fn detail(&self) -> String {
         match (self.version.is_empty(), self.licence.is_empty()) {
-            (false, false) => format!("{} \u{b7} {}", self.version, self.licence),
+            (false, false) => strings::about_component_detail(&self.version, &self.licence),
             (false, true) => self.version.clone(),
             (true, false) => self.licence.clone(),
             (true, true) => String::new(),
@@ -32,8 +32,7 @@ impl Component {
 
     /// Everything on one line, for assistive technology.
     pub fn spoken(&self) -> String {
-        let detail = self.detail().replace(" \u{b7} ", ", ");
-        if detail.is_empty() { self.name.clone() } else { format!("{}, {detail}", self.name) }
+        strings::about_component_spoken(&self.name, &self.detail())
     }
 }
 
@@ -161,7 +160,7 @@ impl AboutPanel {
     /// The text lines of the list: one per component, or the fallback when there are none.
     pub fn item_texts(&self) -> Vec<String> {
         if self.components.is_empty() {
-            vec![strings::ABOUT_NO_LICENSES.to_string()]
+            vec![strings::about_no_licenses().to_string()]
         } else {
             self.components.iter().map(Component::spoken).collect()
         }
@@ -305,7 +304,7 @@ impl AboutPanel {
         let w = theme::SETTINGS_W;
         let x = theme::SETTINGS_PAD;
         let head = theme::SETTINGS_HEADER_H;
-        c.text(strings::MENU_ABOUT, Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0), &c.fonts.title, theme::TEXT);
+        c.text(strings::menu_about(), Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0), &c.fonts.title, theme::TEXT);
         let close = Self::close_rect();
         c.fill_rrect(close, close.h / 2.0, self.highlight(Part::Close).unwrap_or(theme::BUTTON_BG));
         c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
@@ -348,12 +347,12 @@ impl AboutPanel {
         unsafe { c.dc.SetTransform(&base) };
         lantern?;
 
-        c.text(strings::APP_NAME, Rect::new(x, 140.0 - sy, iw, 44.0), &c.fonts.empty_name, theme::TEXT);
-        c.text(&format!("{} {}", strings::ABOUT_VERSION, self.version), self.version_rect(), &c.fonts.empty_hint, theme::TEXT_DIM);
-        c.text(strings::ABOUT_TAGLINE, Rect::new(x, 212.0 - sy, iw, 24.0), &c.fonts.empty_hint, theme::TEXT);
+        c.text(strings::app_name(), Rect::new(x, 140.0 - sy, iw, 44.0), &c.fonts.empty_name, theme::TEXT);
+        c.text(&strings::about_version_label(&self.version), self.version_rect(), &c.fonts.empty_hint, theme::TEXT_DIM);
+        c.text(strings::about_tagline(), Rect::new(x, 212.0 - sy, iw, 24.0), &c.fonts.empty_hint, theme::TEXT);
 
         let radius = theme::CONTROL_RADIUS;
-        for (part, label) in [(Part::Licences, strings::ABOUT_OPEN_LICENSES), (Part::Notices, strings::ABOUT_OPEN_NOTICES)] {
+        for (part, label) in [(Part::Licences, strings::about_open_licenses()), (Part::Notices, strings::about_open_notices())] {
             let Some(r) = self.part_rect(part) else { continue };
             c.fill_rrect(r, radius, self.highlight(part).unwrap_or(theme::BUTTON_BG));
             c.stroke_rrect(r, radius, c.hairline(), theme::BUTTON_BORDER);
@@ -365,10 +364,10 @@ impl AboutPanel {
         }
 
         c.fill_rrect(Rect::new(x, l.separator_y - sy, iw, c.hairline()), 0.0, theme::BUTTON_BORDER);
-        c.text(strings::ABOUT_COMPONENTS, Rect::new(x, l.heading_y - sy, iw, 22.0), &c.fonts.body, theme::TEXT);
+        c.text(strings::about_components(), Rect::new(x, l.heading_y - sy, iw, 22.0), &c.fonts.body, theme::TEXT);
 
         if self.components.is_empty() {
-            c.text(strings::ABOUT_NO_LICENSES, self.item_rect(0), &c.fonts.note, theme::TEXT_DIM);
+            c.text(strings::about_no_licenses(), self.item_rect(0), &c.fonts.note, theme::TEXT_DIM);
             return Ok(());
         }
         for (i, comp) in self.components.iter().enumerate() {
@@ -430,7 +429,7 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
         assert_eq!(both.focus, Part::Licences, "the first button has the focus");
         let none = AboutPanel::new(Vec::new(), false, false, 700.0);
         assert_eq!(none.stops(), vec![Part::Close]);
-        assert_eq!(none.item_texts(), vec![strings::ABOUT_NO_LICENSES.to_string()]);
+        assert_eq!(none.item_texts(), vec![strings::about_no_licenses().to_string()]);
         let only_notes = AboutPanel::new(comps(), false, true, 700.0);
         assert!(only_notes.part_rect(Part::Licences).is_none());
         assert_eq!(only_notes.part_rect(Part::Notices).unwrap().y, 250.0);

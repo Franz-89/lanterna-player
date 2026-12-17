@@ -70,18 +70,18 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
             let mut types = if kind == PickKind::Media {
                 let video = pattern(VIDEO_EXTENSIONS);
                 let audio = pattern(AUDIO_EXTENSIONS);
-                vec![(strings::MEDIA_FILES, format!("{video};{audio}")), (strings::VIDEO_FILES, video), (strings::AUDIO_FILES, audio)]
+                vec![(strings::media_files(), format!("{video};{audio}")), (strings::video_files(), video), (strings::audio_files(), audio)]
             } else {
-                vec![(strings::SUBTITLE_FILES, pattern(SUBTITLE_EXTENSIONS))]
+                vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
             };
-            types.push((strings::ALL_FILES, "*.*".into()));
+            types.push((strings::all_files(), "*.*".into()));
             let types: Vec<_> = types.into_iter().map(|(name, spec)| (wide(name), wide(&spec))).collect();
             let filters: Vec<_> = types.iter().map(|(name, spec)| COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()),
             }).collect();
             dialog.SetFileTypes(&filters)?;
             dialog.SetFileTypeIndex(1)?;
-            let title = wide(if kind == PickKind::Media { strings::OPEN_DIALOG_TITLE } else { strings::LOAD_SUBTITLES_TITLE });
+            let title = wide(if kind == PickKind::Media { strings::open_dialog_title() } else { strings::load_subtitles_title() });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
@@ -108,6 +108,6 @@ pub fn screenshots_dir() -> Option<PathBuf> {
         let p = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as *const _));
-        s.map(|s| PathBuf::from(s).join(strings::APP_NAME))
+        s.map(|s| PathBuf::from(s).join(strings::app_name()))
     }
 }
