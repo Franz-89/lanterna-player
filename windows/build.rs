@@ -51,6 +51,11 @@ fn generate_i18n() {
             "{}: keys differ from it.toml (missing: {missing:?}; extra: {extra:?})", path.display());
         for (key, value) in table {
             let actual = placeholders(&path, key, value);
+            assert!(!value.contains('\u{FFFD}'),
+                "{}: key {key:?} contains U+FFFD (encoding damage)", path.display());
+            let question_marks = |text: &str| text.matches('?').count();
+            assert!(question_marks(value) <= question_marks(&italian[key]),
+                "{}: key {key:?} has more '?' than it.toml (non-ASCII characters lost in encoding?)", path.display());
             let expected = &reference[key];
             assert!(&actual == expected,
                 "{}: key {key:?} has placeholders {actual:?}; expected {expected:?} from it.toml", path.display());
