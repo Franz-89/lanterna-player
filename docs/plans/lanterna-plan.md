@@ -414,6 +414,103 @@
 - [ ] Verifica: test e clippy; prova reale con i tre casi e i sottotitoli; salti ripetuti, cambio di traccia, perdita della rete; tempi e carico confrontati con VLC
 - [ ] Release e sito aggiornati
 
+### 3.O Interfaccia chiara con più funzioni: regole, menu e tasti
+
+- Richiesta del 2026-12-17, dopo il confronto con VLC (`docs/confronto-vlc.md`): aggiungere le funzioni di VLC più usate (3.P), alcune utili a una parte degli utenti (3.Q) e i sottotitoli generati in locale (3.R). Condizione dell'utente: l'interfaccia deve restare chiara e facile da navigare anche con molte opzioni in più. Questa sezione fissa le regole e riordina il menu prima di aggiungere le funzioni; 3.P, 3.Q e 3.R le rispettano.
+- Regole dell'interfaccia:
+  - La barra dei comandi non cambia: nessun pulsante nuovo per queste funzioni. Sullo schermo resta solo ciò che serve a guardare.
+  - Ogni funzione nuova va nel sottomenu del suo argomento (Audio, Sottotitoli, Riproduzione, Video), non al primo livello. Il primo livello del menu non supera le voci di oggi (11 tra voci e sottomenu); ogni sottomenu ha al massimo 8 voci oltre all'elenco delle tracce.
+  - Una voce che non serve in quel momento è disattivata (per esempio Ruota con un file audio, Casuale con un file solo), mai nascosta in un posto diverso a seconda del caso.
+  - Le regolazioni a passi (ritardi, dimensione dei sottotitoli) si fanno con i tasti e un messaggio sullo schermo ("Sottotitoli +300 ms"); nel menu compaiono il valore attuale nell'etichetta e "Azzera", non un controllo per ogni passo.
+  - Ogni stato diverso dal normale (ripetizione, A-B, ritardi, dialoghi più chiari, rotazione) si vede: segno di spunta o valore nel menu, messaggio sullo schermo quando cambia, e per la ripetizione A-B il tratto evidenziato sulla barra di avanzamento. Si torna al normale con un'azione sola.
+  - Le impostazioni contengono solo le scelte che valgono per tutti i file (dimensione e sfondo dei sottotitoli, file recenti, dialoghi più chiari, dispositivo audio); le regolazioni del singolo file restano nel menu. Se il pannello supera una schermata, si divide in gruppi con un titolo (Riproduzione, Audio, Sottotitoli, Finestra).
+  - Ogni voce di menu che ha un tasto lo mostra accanto, come oggi; i tasti nuovi seguono VLC quando la lettera è libera.
+  - Nessuna funzione nuova rallenta l'avvio o il primo fotogramma.
+- Menu contestuale riordinato (11 voci al primo livello, come oggi):
+  - Audio: tracce · Ritardo (valore) · Azzera ritardo · Dispositivo ▸ · Dialoghi più chiari
+  - Sottotitoli: tracce · Carica sottotitoli… · Ritardo (valore) · Azzera ritardo · Dimensione ▸ · Sfondo scuro · Genera sottotitoli… (3.R)
+  - Riproduzione: Velocità ▸ · Ripetizione ▸ (Spenta, File, Cartella) · Ripeti da A a B · Casuale · Playlist
+  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸
+  - Sempre in primo piano · Picture-in-Picture
+  - Apri file… · Apri recenti ▸ · Impostazioni · Istantanea · Informazioni
+- Tasti nuovi (liberi oggi; da confermare nella prova d'uso):
+  - G / H: ritardo dei sottotitoli −/+ 100 ms (come VLC)
+  - Maiusc+G / Maiusc+H: ritardo dell'audio −/+ 50 ms (J e K di VLC sono già pausa e salto)
+  - D: dialoghi più chiari
+  - Ctrl+R: ripetizione (spenta, file, cartella)
+  - B: ripetizione A-B (punto A, punto B, spenta)
+  - Z: riempi lo schermo
+  - Ctrl+P: pannello playlist
+  - F1: riquadro con l'elenco dei tasti, diviso per argomento, chiuso con Esc o F1
+- Prova d'uso a fine 3.P e 3.Q: per ogni funzione nuova, partendo dal video in riproduzione, si arriva alla voce in al massimo due livelli di menu; menu e pannelli stanno nello schermo a 1366×768 e al 200% di scala; catture prima e dopo.
+
+- [ ] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
+- [ ] Pannello impostazioni diviso in gruppi con titolo, se le voci nuove lo fanno uscire da una schermata
+- [ ] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
+- [ ] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+
+### 3.P Funzioni di uso comune
+
+- Le lacune rispetto a VLC che riguardano la maggior parte degli utenti. libmpv le sa già fare quasi tutte: si aggiungono comandi e voci, non librerie, quindi l'installer non cresce.
+- Ritardo dei sottotitoli: proprietà `sub-delay`, passi da 100 ms. Ritardo dell'audio: `audio-delay`, passi da 50 ms (cuffie e casse Bluetooth).
+- Ritardi e tracce ricordati per file: `ResumeEntry` (oggi posizione, durata, data) guadagna ritardo dei sottotitoli, ritardo dell'audio e tracce scelte, facoltativi (`#[serde(default)]`, così i file vecchi si leggono ancora). Si salvano anche quando la posizione non è da riprendere; le tracce ricordate hanno la precedenza sulla scelta automatica per lingua.
+- File recenti: la tabella di ripresa conserva solo un hash, quindi serve un elenco a parte nel nucleo (`recent.json`, ultimi 20 percorsi con posizione e durata; i file spariti si tolgono quando si mostrano). Schermata vuota: "Continua a guardare" con fino a 5 file, miniatura (modulo `thumbnails`) e avanzamento; menu: "Apri recenti ▸" con fino a 10 file e "Cancella elenco". Impostazione "Ricorda i file recenti" (accesa), che spenta svuota l'elenco.
+- Dimensione dei sottotitoli: Piccola, Normale, Grande, Molto grande (`sub-scale` 0,75 · 1 · 1,25 · 1,5), nel menu e come predefinito nelle impostazioni. Sfondo scuro: `sub-border-style=background-box` per i sottotitoli di testo (SRT, WebVTT); gli ASS tengono il loro stile e cambiano solo dimensione. Lo spostamento sopra la barra (`sub-pos`) deve continuare a funzionare con ogni dimensione.
+- Ripetizione: Spenta, File (`loop-file`), Cartella. La playlist della cartella è del nucleo (`playlist.rs`, oggi senza giro), quindi "Cartella" si fa lì: dopo l'ultimo file torna al primo.
+- Dispositivo di uscita: elenco da `audio-device-list`, prima voce "Predefinito di Windows" (`auto`, segue i cambi di Windows). La scelta si ricorda per nome; se il dispositivo non c'è più si usa il predefinito con un messaggio.
+- Dialoghi più chiari: un filtro audio di FFmpeg (`af`) che comprime la dinamica e, quando l'uscita è stereo e la traccia multicanale, alza il canale centrale nel downmix. Filtro esatto da scegliere con prove d'ascolto sui campioni e un film vero; scelta ricordata nelle impostazioni. Carico sul processore misurato.
+- Più file insieme: oggi il trascinamento apre solo il primo file (`wndproc.rs`, `DragQueryFileW` con indice 0) e la seconda istanza passa un file solo. Più file trascinati o selezionati in Esplora risorse diventano la playlist, nell'ordine ricevuto, al posto di quella della cartella.
+
+- [ ] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
+- [ ] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
+- [ ] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
+- [ ] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
+- [ ] Windows: dialoghi più chiari, con il filtro scelto dopo le prove d'ascolto
+- [ ] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
+- [ ] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
+- [ ] Testi nuovi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; cuffie Bluetooth e uscita HDMI; prova d'uso della 3.O; avvio invariato
+- [ ] Release e sito aggiornati
+
+### 3.Q Video, ripetizione A-B e playlist
+
+- Funzioni utili a una parte degli utenti, scelte dall'utente il 2026-12-17. Escluse per ora: apri indirizzo, vai a un tempo, sottotitoli da OpenSubtitles, YouTube.
+- Riempi lo schermo: `panscan=1` taglia le bande nere fino a riempire la finestra (schermi 21:9, film letterbox); si combina con le proporzioni scelte; non si applica ai video a 360°.
+- Ripetizione A-B: `ab-loop-a` e `ab-loop-b`. B la prima volta fissa A, la seconda B, la terza la toglie; il tratto si vede sulla barra di avanzamento; si toglie da sola cambiando file.
+- Ruota: 0°, 90°, 180°, 270° (`video-rotate`), sommata alla rotazione dei metadati. La finestra si adatta alle nuove dimensioni secondo la 3.H; la rotazione si ricorda per file come i ritardi.
+- Deinterlacciamento automatico, senza interfaccia: per le registrazioni TV (`.ts`, DVD copiati). Verificare se mpv 0.42 accetta `deinterlace=auto`; altrimenti attivarlo solo per le tracce che il file dichiara interlacciate. Nessun costo sui video progressivi.
+- Casuale: ordine casuale della playlist senza ripetizioni, il file in corso resta il primo; spento si torna all'ordine naturale dal file in corso. Si combina con la ripetizione della cartella (nuovo ordine a ogni giro).
+- Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
+
+- [ ] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test
+- [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
+- [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
+- [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
+- [ ] Windows: casuale e pannello playlist
+- [ ] Testi nuovi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
+- [ ] Release e sito aggiornati
+
+### 3.R Sottotitoli generati e tradotti in locale
+
+- Richiesta del 2026-12-17: generare i sottotitoli dall'audio e tradurli, sul PC, senza servizi online. VLC li ha mostrati a gennaio 2025 ma non li ha ancora rilasciati (stabile 3.0.24): sarebbe la funzione con il vantaggio più netto.
+- Riconoscimento del parlato con whisper.cpp (licenza MIT) sulla GPU (Vulkan, che funziona con AMD, NVIDIA e Intel), con ripiego sul processore. Audio estratto con libmpv o con l'`ffmpeg.exe` già incluso.
+- Peso: nulla nell'installer. Motore e modello si scaricano alla prima richiesta, con dimensione mostrata prima di scaricare e verifica SHA-256, in `%LOCALAPPDATA%\Lanterna\models`; nelle impostazioni si vede lo spazio usato e si può cancellare.
+- Uso: Sottotitoli ▸ Genera sottotitoli… La generazione parte dalla posizione corrente e resta avanti rispetto alla riproduzione, così si guarda subito; i sottotitoli compaiono come una traccia in più e si salvano in cache per riaprire il file senza rifarli. Lingua del parlato riconosciuta da sola, modificabile.
+- Traduzione: whisper traduce solo verso l'inglese, per le altre lingue serve un modello di traduzione. Attenzione alle licenze: NLLB è solo per uso non commerciale e va escluso; da confrontare MADLAD-400 (Apache 2.0), i modelli Opus-MT (CC-BY 4.0, uno per coppia di lingue) e un piccolo modello linguistico con licenza aperta.
+- Traduzione con modelli esterni, in aggiunta a quella locale (che resta la predefinita): da considerare.
+  - Via API, con la chiave dell'utente: Gemini, Claude, OpenAI, usando solo i modelli veloci ed economici (fascia Flash, Haiku, mini). Esce dal PC solo il testo dei sottotitoli, non l'audio, e solo dopo un avviso esplicito. Chiave conservata in Gestione credenziali di Windows, non nel file delle impostazioni.
+  - Con modelli installati tramite app sul PC: le app desktop di ChatGPT e Claude non offrono un'interfaccia per altri programmi; Ollama e LM Studio sì (server locale compatibile con l'API di OpenAI), quindi un solo collegamento coprirebbe entrambi i casi.
+- Prima di costruire, una prova che decide modello, velocità e fattibilità; senza un risultato buono la sezione si ferma lì.
+
+- [ ] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su un film in italiano e uno in inglese; velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+- [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
+- [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
+- [ ] Traduzione nella lingua dei sottotitoli preferita
+- [ ] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale su più film; avvio invariato; nessun download senza conferma
+- [ ] Release e sito aggiornati
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
