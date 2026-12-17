@@ -82,9 +82,11 @@ function RegSet($sb, $sub, $name, $value, $type = 'String') {
 $uninstallSub = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanterna'
 $innoSub = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1'
 
-function Run-Setup($sb, $exe, $extra = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'), $logName = 'setup.log') {
+function Run-Setup($sb, $exe, $extra = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'), $logName = 'setup.log', $workDir = $null) {
     $argList = @('--test-root', "`"$($sb.Root)`"") + $extra + @("`"/LOG=$($sb.Root)\$logName`"")
-    (Start-Process $exe -ArgumentList $argList -Wait -PassThru).ExitCode
+    $params = @{ FilePath = $exe; ArgumentList = $argList; Wait = $true; PassThru = $true }
+    if ($workDir) { $params.WorkingDirectory = $workDir }
+    (Start-Process @params).ExitCode
 }
 # The uninstaller copies itself to the sandbox temp folder and exits: wait for the folder to go.
 function Run-Uninstall($sb, $extra = @('/VERYSILENT')) {
@@ -192,7 +194,8 @@ try {
     RegSet $sb 'Software\Lanterna' 'AutoUpdate' 0 'DWord'
 
     # --- Upgrade over the running app ---
-    Check 'upgrade install exit code 0' ((Run-Setup $sb $setup1 @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') 'upgrade.log') -eq 0)
+    # Like the real updater: the app started from the Start menu shortcut, whose working folder is the install folder, launches the installer.
+    Check 'upgrade install exit code 0 (started with the install folder as working directory)' ((Run-Setup $sb $setup1 @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') 'upgrade.log' $installDir) -eq 0)
     for ($i = 0; $i -lt 20 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
     Check 'running app was closed by the upgrade (Restart Manager)' ($p.HasExited)
     Check "upgrade recorded version $v1 (same exe bytes, installer version differs)" ((RegValue $sb $uninstallSub 'DisplayVersion') -eq $v1)

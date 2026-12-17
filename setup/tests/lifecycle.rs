@@ -53,7 +53,17 @@ fn sandbox_paths(root: &Path) -> Paths {
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let registry = self.registry.clear_sandbox();
-        let files = fs::remove_dir_all(&self.root);
+        // Setup leaves the install folder by moving the whole process into the sandbox, and tests run
+        // in parallel in one process: step out again, and retry if another test moved in meanwhile.
+        let mut files = Ok(());
+        for _ in 0..100 {
+            let _ = std::env::set_current_dir(std::env::temp_dir());
+            files = fs::remove_dir_all(&self.root);
+            if files.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         if !std::thread::panicking() {
             registry.unwrap();
             files.unwrap();
@@ -309,7 +319,7 @@ fn start_fake_app(install_dir: &Path) -> std::process::Child {
     let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let exe = install_dir.join("lanterna.exe");
     fs::copy(system.join("System32").join("ping.exe"), &exe).unwrap();
-    Command::new(&exe).args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap()
+    Command::new(&exe).args(["-n", "120", "127.0.0.1"]).current_dir(std::env::temp_dir()).stdout(Stdio::null()).spawn().unwrap()
 }
 
 #[test]
@@ -639,4 +649,35 @@ fn uninstalling_a_migrated_inno_install_removes_the_start_menu_shortcut() {
     assert!(!paths.desktop_dir.join("Lanterna.lnk").exists(), "the desktop shortcut must go");
     let leftovers = fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count();
     assert_eq!(leftovers, 0, "no .old/.failed folder may remain");
+}
+
+const CHILD_SANDBOX: &str = "LANTERNA_TEST_CHILD_SANDBOX";
+
+/// Runs inside a child process whose working folder is the install folder. Does nothing otherwise.
+#[test]
+fn child_update_from_the_install_folder() {
+    let Some(root) = std::env::var_os(CHILD_SANDBOX) else { return };
+    let root = PathBuf::from(root);
+    let id = root.file_name().unwrap().to_string_lossy().replacen("LanternaSetupTest-", "", 1);
+    let engine = Engine::new(sandbox_paths(&root), Registry::sandbox(&id).unwrap()).unwrap();
+    engine.install_silent(FIXTURE, None).unwrap();
+}
+
+#[test]
+fn an_update_started_from_the_install_folder_leaves_nothing_behind() {
+    // The auto-updater starts the installer from a shortcut whose working folder is the install
+    // folder. That folder is renamed during the swap, so a handle to it must not stay open. The
+    // working folder is per process, hence the child process.
+    let (sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["child_update_from_the_install_folder", "--exact", "--nocapture"])
+        .env(CHILD_SANDBOX, &sandbox.root)
+        .current_dir(&paths.install_dir).status().unwrap();
+    assert!(status.success(), "the update must succeed from inside the install folder");
+    let leftovers = fs::read_dir(paths.install_dir.parent().unwrap()).unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("Lanterna.old-"))
+        .count();
+    assert_eq!(leftovers, 0, "the previous folder must be removed by the same setup run");
 }

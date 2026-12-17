@@ -555,6 +555,9 @@ impl Engine {
         -> io::Result<Manifest>
     {
         self.cancel.begin();
+        // Before anything is renamed: the updater starts this process with the install folder as its
+        // working folder, and that open handle would block the swap and the removal of the old files.
+        self.leave_install_dir();
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
         self.check_sandbox()?;
@@ -761,6 +764,7 @@ impl Engine {
 
     fn leave_install_dir(&self) {
         // A process whose current folder is the install folder would block its renaming.
+        let _ = fs::create_dir_all(&self.paths.temp_dir);
         if let Err(error) = std::env::set_current_dir(&self.paths.temp_dir) {
             log::warn!("Could not leave the install folder: {error}");
         }
@@ -768,6 +772,7 @@ impl Engine {
 
     fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
         self.cancel.begin();
+        self.leave_install_dir();
         self.check_sandbox()?;
         let layout = self.inspect_install_dir(&[])?;
         self.check_cancelled()?;
