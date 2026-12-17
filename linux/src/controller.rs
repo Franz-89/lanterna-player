@@ -265,6 +265,8 @@ pub enum Update {
     SubtitlesLoaded(bool),
     /// The 360 projection of the open file changed (detected, or chosen from the menu).
     Projection(Projection),
+    /// The settings changed: [`Controller::settings`].
+    Settings,
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -753,6 +755,7 @@ impl Controller {
         }
         self.run("update settings", None, move |p| p.update_settings(new));
         self.schedule_save();
+        self.notify(&Update::Settings);
     }
 
     /// Keeps the subtitles above the bar: `inset_px` is the height of the strip at the bottom of the

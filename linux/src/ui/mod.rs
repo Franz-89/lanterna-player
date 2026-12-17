@@ -852,7 +852,7 @@ impl Inner {
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
-            Update::Ready | Update::Error(_) => {}
+            Update::Ready | Update::Error(_) | Update::Settings => {}
         }
     }
 

@@ -207,7 +207,7 @@ pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspec
     let normal = if window.is_maximized() || window.is_fullscreen() {
         window.default_size()
     } else {
-        (window.width(), window.height())
+        normal_size(window)
     };
     if !PIP.with(|p| p.borrow_mut().begin(normal, window.is_maximized())) {
         return;
@@ -434,7 +434,7 @@ pub fn enter_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     let (size, maximized) = if window.is_maximized() || window.is_fullscreen() {
         (window.default_size(), window.is_maximized())
     } else {
-        ((window.width(), window.height()), false)
+        (normal_size(window), false)
     };
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
@@ -571,106 +571,246 @@ pub fn fit_client_size(
 /// stays as the user left it). Original is one video pixel per physical screen pixel, so it is
 /// `1 / device_scale` logical pixels (a 1080p video takes 960 logical pixels on a 200 % screen).
 pub fn size_scale(mode: WindowSize, device_scale: f64) -> Option<f64> {
-    let device_scale = if device_scale.is_finite() && device_scale > 0.0 {
-        device_scale
-    } else {
-        1.0
-    };
     let physical = match mode {
         WindowSize::Half => 0.5,
         WindowSize::Original => 1.0,
         WindowSize::Double => 2.0,
         WindowSize::Custom => return None,
     };
-    Some(physical / device_scale)
+    Some(physical / sane_scale(device_scale))
+}
+
+fn sane_scale(device_scale: f64) -> f64 {
+    if device_scale.is_finite() && device_scale > 0.0 {
+        device_scale
+    } else {
+        1.0
+    }
+}
+
+/// The whole logical size whose buffer (`size * device_scale`, rounded) is nearest to the `exact`
+/// logical size's: on a 150 % screen 1067 logical would give 1601 device pixels for a 1600 px
+/// video, so 1066 (1599) is taken instead, and sizes with an exact mapping (1920 -> 1280) keep it.
+fn snap_to_device(exact: f64, device_scale: f64) -> i32 {
+    let wanted = (exact * device_scale).round();
+    let low = (wanted / device_scale).floor();
+    let miss = |logical: f64| ((logical * device_scale).round() - wanted).abs();
+    let best = if miss(low + 1.0) < miss(low) {
+        low + 1.0
+    } else {
+        low
+    };
+    best as i32
 }
 
 /// Scales video pixels to window pixels, subject to the minimum size and the available area. The
-/// area takes precedence if the minimum cannot fit at the video's aspect ratio.
+/// area takes precedence if the minimum cannot fit at the video's aspect ratio. `device_scale` is
+/// the screen's scale factor: the size is a whole number of logical pixels that comes closest to a
+/// whole number of device pixels.
 pub fn scaled_client_size(
     video: (u32, u32),
     scale: f64,
+    device_scale: f64,
     available: (i32, i32),
     min: (i32, i32),
 ) -> (i32, i32) {
+    let device_scale = sane_scale(device_scale);
     let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
     let (aw, ah) = (available.0.max(0), available.1.max(0));
     let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
     let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
-    let scale = scale.max(minimum).min(maximum);
-    ((vw * scale).round() as i32, (vh * scale).round() as i32)
+    let limited = scale.max(minimum).min(maximum);
+    if (limited - scale).abs() > f64::EPSILON {
+        // Held by the minimum or the area: the nearest whole logical size, not device-exact.
+        return ((vw * limited).round() as i32, (vh * limited).round() as i32);
+    }
+    (
+        snap_to_device(vw * limited, device_scale).min(aw.max(1)),
+        snap_to_device(vh * limited, device_scale).min(ah.max(1)),
+    )
 }
+
+type Size = (i32, i32);
+
+thread_local! {
+    /// A size asked of the normal window that it may not have taken yet: (size when asked, size asked).
+    static PENDING: Cell<Option<(Size, Size)>> = const { Cell::new(None) };
+}
+
+/// Size of the normal (not maximized, not full screen) window, counting a resize that was asked
+/// but not yet allocated: Picture-in-Picture and the audio window give this size back.
+fn normal_size(window: &adw::ApplicationWindow) -> (i32, i32) {
+    let current = (window.width(), window.height());
+    match PENDING.get() {
+        Some((from, asked)) if from == current => asked,
+        _ => current,
+    }
+}
+
+/// Longest the video is kept hidden while the window takes a new size.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Sizes the window to each video that loads, following the "Window size" setting.
 pub struct Sizing {
     /// Window size at its first paint; a different size later means the user resized it.
     at_first_paint: Cell<Option<(i32, i32)>>,
+    /// A size was restored from the last run: the user's own.
     restored: bool,
-    done: Cell<bool>,
+    /// The size last asked by the sizing itself.
+    last_asked: Cell<Option<(i32, i32)>>,
+    /// The user has given the window a shape of their own: Custom leaves it.
+    user_shaped: Cell<bool>,
+    /// What the open file shows, as the displayed picture (aspect and rotation applied).
+    video: Cell<Option<(u32, u32)>>,
+    mode: Cell<WindowSize>,
+    /// A fit was due while the window was maximized or full screen: it runs when that ends.
+    deferred: Cell<bool>,
+    /// Largest window the compositor says it can show, as last reported.
+    bounds: Cell<Option<(i32, i32)>>,
+    widget: gtk::Widget,
+    /// Counts the holds of the video: a late release belongs to its own.
+    hold: Rc<Cell<u32>>,
 }
 
 impl Sizing {
-    /// Resizes `window` for a video of `video` pixels. Half, Original and Double apply to every
-    /// video; Custom fits the first video to 70 % of the monitor once, unless the user got there
-    /// first (a restored or resized window stays). Nothing happens for a maximized, fullscreen,
-    /// Picture-in-Picture or audio window, or a file without video.
+    /// A file loaded: sizes the window for it. `video` is the displayed size in pixels (0 for a
+    /// file without video).
+    pub fn load(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
+        self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
+        self.mode.set(mode);
+        self.apply(window);
+    }
+
+    /// The setting changed: the open video is sized again (a file already open keeps its own size
+    /// until then).
+    pub fn mode_changed(&self, window: &adw::ApplicationWindow, mode: WindowSize) {
+        if self.mode.replace(mode) != mode {
+            self.apply(window);
+        }
+    }
+
+    /// Resizes `window` for the open video. Half, Original and Double apply every time; Custom fits
+    /// to 70 % of the monitor until the user has shaped the window. Nothing happens for a
+    /// Picture-in-Picture or audio window or a file without video; a maximized or full screen
+    /// window is sized when it returns to normal.
     ///
     /// GTK 4 cannot move a window, so only the size changes; the compositor decides where the
     /// window sits. Keeping the window centre would need a position the toolkit does not offer.
-    pub fn fit_to_video(
-        &self,
-        window: &adw::ApplicationWindow,
-        video: (u32, u32),
-        mode: WindowSize,
-    ) {
-        if video.0 == 0 || video.1 == 0 {
+    fn apply(&self, window: &adw::ApplicationWindow) {
+        let Some(video) = self.video.get() else {
+            self.deferred.set(false);
+            return;
+        };
+        if is_pip() || is_audio() {
+            self.deferred.set(false);
             return;
         }
-        if is_pip() || is_audio() || window.is_maximized() || window.is_fullscreen() {
-            log_size(format_args!(
-                "kept as is (pip {}, audio {}, maximized {}, fullscreen {})",
-                is_pip(),
-                is_audio(),
-                window.is_maximized(),
-                window.is_fullscreen()
-            ));
+        if window.is_maximized() || window.is_fullscreen() {
+            self.deferred.set(true);
+            log_size(format_args!("deferred until the window is normal"));
             return;
         }
+        self.deferred.set(false);
         let min = (theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
-        let device_scale = window.surface().map_or(1.0, |s| s.scale());
-        let Some(scale) = size_scale(mode, device_scale) else {
-            self.fit_once(window, video, min);
-            return;
+        let device_scale = sane_scale(window.surface().map_or(1.0, |s| s.scale()));
+        let target = match size_scale(self.mode.get(), device_scale) {
+            None => {
+                if self.shaped_by_user(window) {
+                    return;
+                }
+                let Some(area) = monitor_size(window) else {
+                    return;
+                };
+                fit_client_size(video, area, theme::FIT_FRACTION, min)
+            }
+            Some(scale) => {
+                let Some(area) = self.work_area(window) else {
+                    return;
+                };
+                let target = scaled_client_size(video, scale, device_scale, area, min);
+                log_size(format_args!(
+                    "{}x{} for video {}x{} (scale {scale}, device scale {device_scale}, area {}x{})",
+                    target.0, target.1, video.0, video.1, area.0, area.1
+                ));
+                target
+            }
         };
-        self.done.set(true);
-        let Some(area) = work_area(window) else {
-            return;
-        };
-        let (w, h) = scaled_client_size(video, scale, area, min);
-        log_size(format_args!(
-            "{w}x{h} for video {}x{} (scale {scale}, area {}x{})",
-            video.0, video.1, area.0, area.1
-        ));
-        window.set_default_size(w, h);
+        self.request(window, target);
     }
 
-    /// Custom: the first video fills 70 % of the monitor, unless the user's size is in place.
-    fn fit_once(&self, window: &adw::ApplicationWindow, video: (u32, u32), min: (i32, i32)) {
-        if self.done.replace(true) || self.restored {
+    /// The user has resized the window, or a size saved from an earlier run is in place.
+    fn shaped_by_user(&self, window: &adw::ApplicationWindow) -> bool {
+        if self.user_shaped.get() || self.restored {
+            return true;
+        }
+        let current = (window.width(), window.height());
+        let ours = [self.at_first_paint.get(), self.last_asked.get()];
+        // Before the first paint nothing is known: the window is as it was built.
+        let known = ours.iter().flatten().any(|size| *size == current);
+        if self.at_first_paint.get().is_some() && !known {
+            self.user_shaped.set(true);
+        }
+        self.user_shaped.get()
+    }
+
+    /// Asks for `target`; the video stays hidden until the window has it (or a moment has passed),
+    /// so no frame shows at the old size.
+    fn request(&self, window: &adw::ApplicationWindow, target: (i32, i32)) {
+        let current = (window.width(), window.height());
+        self.last_asked.set(Some(target));
+        if target == current {
             return;
         }
-        if self
-            .at_first_paint
-            .get()
-            .is_some_and(|first| first != (window.width(), window.height()))
-        {
-            return;
-        }
-        let Some(area) = monitor_size(window) else {
-            return;
+        PENDING.set(Some((current, target)));
+        let hold = self.hold.get().wrapping_add(1);
+        self.hold.set(hold);
+        self.widget.set_opacity(0.0);
+        window.set_default_size(target.0, target.1);
+        let (window, widget) = (window.clone(), self.widget.clone());
+        let release = move |hold_now: u32| {
+            if hold_now == hold {
+                widget.set_opacity(1.0);
+            }
         };
-        let (w, h) = fit_client_size(video, area, theme::FIT_FRACTION, min);
-        window.set_default_size(w, h);
+        let early = release.clone();
+        let current_hold = self.hold.clone();
+        window.add_tick_callback(move |window, _| {
+            if current_hold.get() != hold {
+                return glib::ControlFlow::Break;
+            }
+            if (window.width(), window.height()) == target {
+                log_size(format_args!("allocated {}x{}", target.0, target.1));
+                early(hold);
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+        glib::timeout_add_local_once(HOLD_LIMIT, move || release(hold));
+    }
+
+    /// What a window may take of its monitor, in logical pixels: what the compositor reports, or
+    /// the monitor less a margin for panels and frame when it reports nothing usable.
+    fn work_area(&self, window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
+        let monitor = monitor_size(window)?;
+        log_size(format_args!(
+            "monitor {}x{}, compositor bounds {:?}",
+            monitor.0,
+            monitor.1,
+            self.bounds.get()
+        ));
+        if let Some(bounds) = self.bounds.get()
+            && bounds.0 > 0
+            && bounds.1 > 0
+            && bounds.0 <= monitor.0
+            && bounds.1 <= monitor.1
+        {
+            return Some(bounds);
+        }
+        Some((
+            (monitor.0 - theme::WORK_MARGIN_W).max(1),
+            (monitor.1 - theme::WORK_MARGIN_H).max(1),
+        ))
     }
 }
 
@@ -681,23 +821,12 @@ fn log_size(message: std::fmt::Arguments) {
     }
 }
 
-/// Size of the monitor the window is on, in logical pixels. GDK on Wayland offers no work area
-/// (panels excluded), so the whole monitor is used.
+/// Size of the monitor the window is on, in logical pixels.
 fn monitor_size(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
     let surface = window.surface()?;
     let monitor = surface.display().monitor_at_surface(&surface)?;
     let g = monitor.geometry();
     Some((g.width(), g.height()))
-}
-
-/// What a window may take of its monitor, in logical pixels: the monitor less a margin for the
-/// panels and the window frame, because GDK cannot tell where the panels are.
-fn work_area(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
-    let (w, h) = monitor_size(window)?;
-    Some((
-        (w - theme::WORK_MARGIN_W).max(1),
-        (h - theme::WORK_MARGIN_H).max(1),
-    ))
 }
 
 /// Creates and presents the window around `video`. `on_first_paint` runs once, right after the
@@ -750,8 +879,49 @@ pub fn build(
     let sizing = Rc::new(Sizing {
         at_first_paint: Cell::new(None),
         restored: initial.restored,
-        done: Cell::new(false),
+        last_asked: Cell::new(None),
+        user_shaped: Cell::new(false),
+        video: Cell::new(None),
+        mode: Cell::new(WindowSize::default()),
+        deferred: Cell::new(false),
+        bounds: Cell::new(None),
+        widget: video.clone(),
+        hold: Rc::new(Cell::new(0)),
     });
+    // The compositor's own idea of the largest window, for the sizing.
+    window.connect_realize({
+        let sizing = Rc::downgrade(&sizing);
+        move |window| {
+            if let Some(toplevel) = window.surface().and_downcast::<gdk::Toplevel>() {
+                let sizing = sizing.clone();
+                toplevel.connect_compute_size(move |_, size| {
+                    if let Some(sizing) = sizing.upgrade() {
+                        let bounds = size.bounds();
+                        sizing
+                            .bounds
+                            .set(Some(bounds).filter(|b| b.0 > 0 && b.1 > 0));
+                    }
+                });
+            }
+        }
+    });
+    // A fit that waited for the window to be normal runs once it is.
+    let when_normal = |sizing: &Rc<Sizing>| {
+        let sizing = Rc::downgrade(sizing);
+        move |window: &adw::ApplicationWindow| {
+            if let Some(sizing) = sizing.upgrade()
+                && sizing.deferred.get()
+                && !window.is_maximized()
+                && !window.is_fullscreen()
+            {
+                let window = window.clone();
+                // After the compositor's own answer to the change of state.
+                glib::idle_add_local_once(move || sizing.apply(&window));
+            }
+        }
+    };
+    window.connect_fullscreened_notify(when_normal(&sizing));
+    window.connect_maximized_notify(when_normal(&sizing));
     setup_fullscreen(&window, &header, &overlay);
 
     let fired = Rc::new(Cell::new(false));
@@ -885,25 +1055,28 @@ mod tests {
     fn scaled_video_fits_with_its_aspect_ratio() {
         let min = (480, 270);
         assert_eq!(
-            scaled_client_size((3840, 2160), 1.0, (1920, 1040), min),
+            scaled_client_size((3840, 2160), 1.0, 1.0, (1920, 1040), min),
             (1849, 1040)
         );
         assert_eq!(
-            scaled_client_size((1920, 1080), 2.0, (1920, 1080), min),
+            scaled_client_size((1920, 1080), 2.0, 1.0, (1920, 1080), min),
             (1920, 1080)
         );
         assert_eq!(
-            scaled_client_size((1920, 1080), 2.0, (1700, 1040), min),
+            scaled_client_size((1920, 1080), 2.0, 1.0, (1700, 1040), min),
             (1700, 956)
         );
         assert_eq!(
-            scaled_client_size((640, 360), 0.5, (400, 250), min),
+            scaled_client_size((640, 360), 0.5, 1.0, (400, 250), min),
             (400, 225)
         );
         // Never below the minimum window, whatever the scale.
-        assert_eq!(scaled_client_size((640, 360), 0.5, (2560, 1400), min), min);
         assert_eq!(
-            scaled_client_size((640, 480), 0.5, (2560, 1400), min),
+            scaled_client_size((640, 360), 0.5, 1.0, (2560, 1400), min),
+            min
+        );
+        assert_eq!(
+            scaled_client_size((640, 480), 0.5, 1.0, (2560, 1400), min),
             (480, 360)
         );
     }
@@ -917,14 +1090,24 @@ mod tests {
         let min = (480, 270);
         let scale = size_scale(WindowSize::Original, 2.0).unwrap();
         assert_eq!(
-            scaled_client_size((1920, 1080), scale, (3000, 2000), min),
+            scaled_client_size((1920, 1080), scale, 2.0, (3000, 2000), min),
             (960, 540)
         );
         // Fractional scale.
         let scale = size_scale(WindowSize::Original, 1.5).unwrap();
         assert_eq!(
-            scaled_client_size((1920, 1080), scale, (3000, 2000), min),
+            scaled_client_size((1920, 1080), scale, 1.5, (3000, 2000), min),
             (1280, 720)
+        );
+        // 150 % screen: 1600 px has no exact logical size; the nearer device size is chosen
+        // (1599, not 1601), and sizes that map exactly keep it.
+        assert_eq!(
+            scaled_client_size((1600, 900), scale, 1.5, (3000, 2000), min),
+            (1066, 600)
+        );
+        assert_eq!(
+            scaled_client_size((1200, 675), scale, 1.5, (3000, 2000), min),
+            (800, 450)
         );
         // Custom keeps the window; a bad device scale counts as 1.
         assert_eq!(size_scale(WindowSize::Custom, 1.0), None);
