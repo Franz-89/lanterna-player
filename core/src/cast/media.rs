@@ -36,6 +36,8 @@ pub enum VideoCodec {
     Mpeg2,
     Mpeg4Part2,
     Vc1,
+    /// WMV9 (`wmv3`). The older WMV7/WMV8 (`wmv1`, `wmv2`) are `Other`: TVs that take WMV, such as
+    /// webOS, only play WMV9 (an LG OLED C3 never started a WMV8 file).
     Wmv,
     Other(String),
 }
@@ -251,7 +253,7 @@ fn video_codec(name: &str) -> VideoCodec {
         "mpeg2video" | "mpeg1video" => VideoCodec::Mpeg2,
         "mpeg4" => VideoCodec::Mpeg4Part2,
         "vc1" => VideoCodec::Vc1,
-        "wmv1" | "wmv2" | "wmv3" => VideoCodec::Wmv,
+        "wmv3" => VideoCodec::Wmv,
         other => VideoCodec::Other(other.to_string()),
     }
 }
@@ -323,6 +325,13 @@ mod tests {
         assert_eq!(container_from_format("aac"), Container::Aac);
         assert_eq!(container_from_format("aiff"), Container::Other("aiff".into()));
         assert_eq!(container_from_format("xyz"), Container::Other("xyz".into()));
+    }
+
+    #[test]
+    fn only_wmv9_counts_as_wmv() {
+        assert_eq!(video_codec("wmv3"), VideoCodec::Wmv);
+        assert_eq!(video_codec("wmv2"), VideoCodec::Other("wmv2".into()));
+        assert_eq!(video_codec("wmv1"), VideoCodec::Other("wmv1".into()));
     }
 
     #[test]
