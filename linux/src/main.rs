@@ -7,6 +7,7 @@ mod input;
 mod look360;
 mod menu;
 mod mpris;
+mod portal;
 mod startup;
 mod strings;
 mod theme;
@@ -95,7 +96,8 @@ fn main() -> glib::ExitCode {
                 }
             });
     let has_file = file.is_some();
-    let file = file.flatten();
+    // In the Flatpak a file from "Open with" arrives as a document portal path: use the real one.
+    let file = file.flatten().map(portal::host_path);
 
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();

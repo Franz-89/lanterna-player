@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.franz_89.Lanterna</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+
+  <name>Lanterna</name>
+  <summary>Watch your video files</summary>
+  <summary xml:lang="it">Guarda i tuoi file video</summary>
+
+  <developer id="io.github.franz_89">
+    <name>Francesco</name>
+  </developer>
+
+  <description>
+    <p>
+      Lanterna is a video player that opens quickly and stays out of the way. Open a file, drop it on
+      the window or pick it from the file manager, and it plays.
+    </p>
+    <p xml:lang="it">
+      Lanterna è un lettore video che si apre in fretta e non si mette in mezzo. Apri un file, trascinalo
+      sulla finestra o sceglilo dal gestore dei file, e parte.
+    </p>
+    <ul>
+      <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
+      <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
+      <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
+      <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
+      <li>360° videos you can look around in with the mouse or the keyboard</li>
+      <li xml:lang="it">Video a 360° in cui guardarsi intorno con il mouse o la tastiera</li>
+      <li>Picture-in-Picture, frame screenshots and media keys</li>
+      <li xml:lang="it">Picture-in-Picture, fotogrammi salvati e tasti multimediali</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.franz_89.Lanterna.desktop</launchable>
+
+  <url type="homepage">https://github.com/Franz-89/lanterna-player</url>
+  <url type="bugtracker">https://github.com/Franz-89/lanterna-player/issues</url>
+  <url type="vcs-browser">https://github.com/Franz-89/lanterna-player</url>
+
+  <!-- The two images are not in the repository yet: add them (taken on a real PC, window only) at
+       linux/data/screenshots/ before submitting to Flathub, and point the URLs at a release tag. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Playing a video</caption>
+      <caption xml:lang="it">Un video in riproduzione</caption>
+      <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/playing.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Ready to open a file</caption>
+      <caption xml:lang="it">Pronto ad aprire un file</caption>
+      <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/empty.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#ffebbd</color>
+    <color type="primary" scheme_preference="dark">#29170a</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+
+  <provides>
+    <binary>lanterna</binary>
+    <dbus type="user">org.mpris.MediaPlayer2.lanterna</dbus>
+    <mediatype>video/matroska</mediatype>
+    <mediatype>video/x-matroska</mediatype>
+    <mediatype>video/matroska-3d</mediatype>
+    <mediatype>video/mp4</mediatype>
+    <mediatype>video/x-m4v</mediatype>
+    <mediatype>video/quicktime</mediatype>
+    <mediatype>video/3gpp</mediatype>
+    <mediatype>video/3gpp2</mediatype>
+    <mediatype>video/vnd.avi</mediatype>
+    <mediatype>video/x-msvideo</mediatype>
+    <mediatype>video/webm</mediatype>
+    <mediatype>video/x-ms-wmv</mediatype>
+    <mediatype>application/vnd.ms-asf</mediatype>
+    <mediatype>video/x-ms-asf</mediatype>
+    <mediatype>video/x-flv</mediatype>
+    <mediatype>video/mp2t</mediatype>
+    <mediatype>video/mpeg</mediatype>
+    <mediatype>video/ogg</mediatype>
+    <mediatype>video/x-ogm+ogg</mediatype>
+    <mediatype>application/mxf</mediatype>
+    <mediatype>application/vnd.rn-realmedia</mediatype>
+    <mediatype>video/dv</mediatype>
+  </provides>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-17">
+      <description>
+        <p>First Linux release, as a Flatpak.</p>
+        <p xml:lang="it">Prima versione per Linux, come Flatpak.</p>
+      </description>
+    </release>
+  </releases>
+</component>
