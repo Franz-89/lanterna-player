@@ -5,16 +5,16 @@
   <project_license>LicenseRef-proprietary</project_license>
 
   <name>Lanterna</name>
-  <summary>Watch your video files</summary>
-  <summary xml:lang="it">Guarda i tuoi file video</summary>
-  <summary xml:lang="es">Mira tus archivos de vídeo</summary>
-  <summary xml:lang="fr">Regardez vos fichiers vidéo</summary>
-  <summary xml:lang="de">Ihre Videodateien ansehen</summary>
-  <summary xml:lang="pt_BR">Assista aos seus arquivos de vídeo</summary>
-  <summary xml:lang="ru">Смотрите свои видеофайлы</summary>
-  <summary xml:lang="zh_CN">观看视频文件</summary>
-  <summary xml:lang="ja">動画ファイルを視聴</summary>
-  <summary xml:lang="ko">동영상 파일 감상</summary>
+  <summary>Watch your videos and listen to your music</summary>
+  <summary xml:lang="it">Guarda i tuoi video e ascolta la tua musica</summary>
+  <summary xml:lang="es">Mira tus vídeos y escucha tu música</summary>
+  <summary xml:lang="fr">Regardez vos vidéos et écoutez votre musique</summary>
+  <summary xml:lang="de">Schau dir deine Videos an und höre deine Musik</summary>
+  <summary xml:lang="pt_BR">Assista aos seus vídeos e ouça suas músicas</summary>
+  <summary xml:lang="ru">Смотрите видео и слушайте музыку</summary>
+  <summary xml:lang="zh_CN">观看视频，聆听音乐</summary>
+  <summary xml:lang="ja">動画を見たり、音楽を聴いたり</summary>
+  <summary xml:lang="ko">동영상을 보고 음악을 들어보세요</summary>
 
   <developer id="io.github.franz_89">
     <name>Francesco</name>
@@ -22,18 +22,18 @@
 
   <description>
     <p>
-      Lanterna is a video player that opens quickly and stays out of the way. Open a file, drop it on
+      Lanterna is a video and music player that opens quickly and stays out of the way. Open a file, drop it on
       the window or pick it from the file manager, and it plays.
     </p>
-    <p xml:lang="it">Lanterna è un lettore video che si apre in fretta e non si mette in mezzo. Apri un file, trascinalo sulla finestra o sceglilo dal gestore dei file, e parte.</p>
-    <p xml:lang="es">Lanterna es un reproductor de vídeo que se abre rápido y no estorba. Abre un archivo, arrástralo a la ventana o elígelo desde el gestor de archivos y comenzará a reproducirse.</p>
-    <p xml:lang="fr">Lanterna est un lecteur vidéo qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, faites-le glisser sur la fenêtre ou choisissez-le dans le gestionnaire de fichiers pour lancer la lecture.</p>
-    <p xml:lang="de">Lanterna ist ein Videoplayer, der schnell startet und sich zurückhält. Öffnen Sie eine Datei, ziehen Sie sie auf das Fenster oder wählen Sie sie im Dateimanager aus, um sie abzuspielen.</p>
-    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeo que abre rápido e não atrapalha. Abra um arquivo, arraste-o para a janela ou escolha-o no gerenciador de arquivos para começar a reprodução.</p>
-    <p xml:lang="ru">Lanterna — видеопроигрыватель, который быстро запускается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, чтобы начать воспроизведение.</p>
-    <p xml:lang="zh_CN">Lanterna 是一款启动迅速、不打扰使用的视频播放器。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可开始播放。</p>
-    <p xml:lang="ja">Lanterna は、すばやく起動して操作を妨げない動画プレーヤーです。ファイルを開くか、ウィンドウにドラッグするか、ファイル マネージャーで選ぶと再生が始まります。</p>
-    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 재생이 시작됩니다.</p>
+    <p xml:lang="it">Lanterna è un lettore video e musicale che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e la riproduzione inizia subito.</p>
+    <p xml:lang="es">Lanterna es un reproductor de vídeo y música que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y comenzará a reproducirse.</p>
+    <p xml:lang="fr">Lanterna est un lecteur vidéo et musical qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et la lecture commence.</p>
+    <p xml:lang="de">Lanterna ist ein Video- und Musikplayer, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und die Wiedergabe beginnt.</p>
+    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos e músicas que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e a reprodução começa.</p>
+    <p xml:lang="ru">Lanterna — это проигрыватель видео и музыки, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и воспроизведение начнётся.</p>
+    <p xml:lang="zh_CN">Lanterna 是一款视频和音乐播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可开始播放。</p>
+    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶだけで再生できます。</p>
+    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상 및 음악 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 재생됩니다.</p>
     <ul>
       <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
       <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
@@ -45,6 +45,16 @@
       <li xml:lang="zh_CN">播放几乎所有格式，包括 4K HEVC 和 HDR10（以 SDR 显示）</li>
       <li xml:lang="ja">HEVC 4K や HDR10（SDR で表示）を含む、ほとんどの形式を再生</li>
       <li xml:lang="ko">HEVC 4K와 HDR10(SDR로 표시)을 포함한 거의 모든 형식 재생</li>
+      <li>Music files open in a small player window with the cover, title, artist and album</li>
+      <li xml:lang="it">I file musicali si aprono in una piccola finestra con copertina, titolo, artista e album</li>
+      <li xml:lang="es">Los archivos de música se abren en una pequeña ventana con la portada, el título, el artista y el álbum</li>
+      <li xml:lang="fr">Les fichiers musicaux s’ouvrent dans une petite fenêtre affichant la pochette, le titre, l’artiste et l’album</li>
+      <li xml:lang="de">Musikdateien öffnen sich in einem kleinen Playerfenster mit Cover, Titel, Interpret und Album</li>
+      <li xml:lang="pt_BR">Os arquivos de música são abertos em uma pequena janela com a capa, o título, o artista e o álbum</li>
+      <li xml:lang="ru">Музыкальные файлы открываются в небольшом окне с обложкой, названием, исполнителем и альбомом</li>
+      <li xml:lang="zh_CN">音乐文件会在小巧的播放器窗口中打开，显示封面、标题、艺术家和专辑</li>
+      <li xml:lang="ja">音楽ファイルは、カバー画像、タイトル、アーティスト、アルバムを表示する小さなプレーヤーウィンドウで開きます</li>
+      <li xml:lang="ko">음악 파일은 커버, 제목, 아티스트, 앨범이 표시되는 작은 플레이어 창에서 열립니다</li>
       <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
       <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
       <li xml:lang="es">Subtítulos y pistas de audio, con acceso al archivo siguiente y anterior de la misma carpeta</li>
