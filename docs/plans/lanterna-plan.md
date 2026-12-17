@@ -290,11 +290,16 @@
   - Una traccia audio diversa da quella predefinita forza il reimpacchettamento (in DLNA il televisore non sceglie le tracce). VP9, AV1 e VC-1 non entrano in MPEG-TS: se il file non va così com'è, il video si converte.
   - Dolby Vision letto da `dolby-vision-profile` della traccia: non verificato, manca un campione DV.
 - [x] Nucleo: tabella di compatibilità (diretto, reimpacchettamento, conversione) per file e dispositivo, con test sui campioni
-- [ ] Windows: server HTTP con `Range` e intestazioni DLNA, percorso casuale e solo rete locale; regola del firewall al primo uso
+- Server e firewall fatti il 2026-12-17. Il server è nel nucleo (`core/src/cast/http.rs`, solo libreria standard), così servirà anche al Mac: porta libera sulla scheda verso il televisore (`local_ip_towards`), risponde solo agli indirizzi ammessi (403 agli altri), percorso con un token casuale, al massimo 8 connessioni; file con `Range`, sottotitolo SRT con `CaptionInfo.sec`, copertina, flusso continuo con lunghezza stimata e salti in byte (`LiveSource`), `seek_hint` per usare il minuto esatto quando il salto parte da Lanterna. Il firewall è in `windows/src/firewall.rs`: `status()` in sola lettura (regola presente, rete pubblica), `request_allow()` con una sola richiesta UAC (`netsh`, regola "Lanterna (trasmissione alla TV)" in entrata, reti private e di dominio). Strumento di prova: `cargo run -p lanterna-core --example cast_serve`.
+  - Provato sul LG con il server vero: MKV con DTS e SRT così com'è (salto a 1:30 preciso) e flusso con video copiato (salto a 2:00 in circa 1,2 s, arrivo a 1:58).
+  - Il LG all'avvio chiede il flusso dal 90 % circa, non dall'ultimo 1 %: la regola "ultimo 1 %" non scatta e `ffmpeg` parte per un attimo da lì. Costa poco; da rivedere nel passo della conversione.
+  - Un programma nuovo che apre una porta fa comparire l'avviso del firewall di Windows; se lo si annulla, Windows crea regole di blocco. Lanterna deve quindi controllare `status()` e chiedere la regola prima di avviare il server.
+  - Se il televisore non raggiunge il server, resta in `LG_TRANSITIONING` e lo `Stop` successivo impiega circa 4,6 s: mandare sempre `Stop` prima di un nuovo `SetAVTransportURI` e avvisare se la prima richiesta HTTP non arriva entro pochi secondi.
+- [x] Windows: server HTTP con `Range` e intestazioni DLNA, percorso casuale e solo rete locale; regola del firewall al primo uso (funzioni pronte; la richiesta all'utente si collega nell'interfaccia)
 - [ ] Windows: DLNA, cioè ricerca SSDP, descrizione del dispositivo, AVTransport, RenderingControl, ConnectionManager, stato a intervalli
 - [ ] Trasmissione diretta dei file compatibili, con sottotitoli
 - [ ] Reimpacchettamento e conversione su GPU (NVENC, AMF, QSV, ripiego `h264_mf`) a 1080p, 720p o 4K, tone mapping HDR, sottotitoli stampati nel video; salti in byte sul flusso continuo con lunghezza stimata
-- [ ] Interfaccia: pulsante, elenco dei dispositivi, telecomando, ripresa sul PC alla fine, nessuna sospensione, impostazione della qualità, testi in tutte le lingue
+- [ ] Interfaccia: pulsante, elenco dei dispositivi, richiesta della regola del firewall prima di avviare il server (con avviso sulle reti pubbliche), avviso di accettare la connessione sul televisore, telecomando, ripresa sul PC alla fine, nessuna sospensione, impostazione della qualità, testi in tutte le lingue
 - [ ] Verifica: test e clippy; prova reale sul LG con i tre casi (MP4 H.264, MKV H.264 + DTS, AVI/WMV, 4K HDR, sottotitoli SRT, ASS e PGS); salti ripetuti, cambio di traccia, perdita della rete; tempi e carico misurati
 
 ### 3.M Release 0.4.0

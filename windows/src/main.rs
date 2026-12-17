@@ -10,6 +10,7 @@
 mod app;
 mod dialogs;
 mod engine;
+mod firewall;
 mod input;
 mod logging;
 mod look360;

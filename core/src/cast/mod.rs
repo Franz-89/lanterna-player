@@ -4,6 +4,7 @@
 //! Everything here is pure logic over plain data, so it can be tested without a TV or a GPU.
 
 pub mod device;
+pub mod http;
 pub mod media;
 pub mod plan;
 
@@ -15,3 +16,4 @@ pub use plan::{
     AudioAction, CastError, CastMode, CastPlan, CastPrefs, EncoderCaps, OutAudio, OutVideo, Quality, Reason, SubAction,
     VideoAction, decide,
 };
+pub use http::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
