@@ -155,6 +155,372 @@
 - [x] Firma opzionale in `installer/build.ps1` (`-CertThumbprint` o `-PfxPath`; firma programma, setup e disinstallazione con marca temporale), provata con un certificato temporaneo
 - [ ] Acquistare un certificato di firma del codice e firmare la prima versione pubblica
 
+### 3.E Audio e altri formati
+
+- Richiesta del 2026-12-17: riconoscere tutti i formati video che la libmpv inclusa già legge, aggiungere l'audio con una finestra compatta da lettore musicale, senza peggiorare i video. Poi aggiornare il sito.
+- Il tipo (audio o video) si decide una volta al caricamento, dalle tracce: è audio quando non c'è una traccia video vera (una copertina `albumart` non conta). L'estensione serve solo a playlist, finestra "Apri" e installer (`.ogg` e `.mka` possono contenere video).
+- Copertina disegnata dall'interfaccia (Direct2D), non da mpv: `audio-display=no` nell'istanza principale, così per l'audio mpv non avvia la grafica. La copertina la estrae il generatore delle miniature.
+- Finestra audio: area client 440 × 160 DIP, larghezza regolabile (minimo 360), altezza fissa; resta dov'è e cambia solo dimensione; larghezza ricordata a parte. Copertina quadrata a sinistra (simbolo di Lanterna se manca), a destra titolo, "Artista · Album", barra di avanzamento con tempi, comandi (precedente, play/pausa, successivo, volume). Comandi sempre visibili, niente barra del titolo in alto, cursore mai nascosto.
+- Schermo intero in modalità audio: copertina grande al centro con titolo e artista sotto, barra normale sempre visibile.
+- Disattivati in modalità audio: PiP, vista 360°, anteprime sulla barra, rapporto d'aspetto, screenshot (voci di menu disattivate, tasti senza effetto).
+- Ripresa per l'audio solo con durata di almeno 20 minuti; sotto, né ripresa né posizione salvata.
+- Playlist della cartella: stesso tipo del file aperto (estensione sconosciuta: come oggi, i video).
+- Interfacce del nucleo (nuovo modulo `core/src/formats.rs`):
+  - `pub enum MediaKind { Video, Audio }`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `kind_of_path(&Path) -> Option<MediaKind>`, `is_media_file(&Path) -> bool`; `is_video_file` resta, spostato qui.
+  - Video aggiunti: 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro (52 in tutto).
+  - Audio: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga (48).
+  - `Track.albumart: bool`; `MediaInfo.kind: MediaKind`, `MediaInfo.artist: Option<String>`, `MediaInfo.album: Option<String>` (dal `metadata` di mpv, chiavi senza distinzione di maiuscole; `artist`, poi `album_artist`).
+  - `ResumeRules.min_duration: f64` (0 per i video, 1200 per l'audio).
+  - `ThumbnailGenerator::cover_art(&self, path: &Path) -> Result<Option<PathBuf>>`: copertina incorporata; altrimenti un file accanto chiamato cover, folder, front o albumart (jpg, jpeg, png, maiuscole indifferenti); `None` se non c'è.
+- Interfacce Windows: `BarMode::Audio`; `Smtc::set_metadata(kind, title, artist, album)` e `Smtc::set_thumbnail(Option<&Path>)` (tipo Music per l'audio, Video per i video).
+- macOS: il nucleo vale anche lì; la finestra compatta per Mac si fa sul suo ramo.
+
+- [x] Nucleo: modulo `formats`, estensioni, playlist dello stesso tipo, test unitari
+- [x] Nucleo: `albumart`, `kind`, artista e album in `MediaInfo`, `audio-display=no`, regola di ripresa per l'audio, test
+- [x] Nucleo: `cover_art` nel generatore delle miniature, test con copertina incorporata, file accanto e assente
+- [x] File di prova audio in `tools/make-samples.sh`: mp3 con copertina incorporata, flac con `cover.jpg` accanto, opus senza copertina, m4b silenzioso di 25 minuti
+- [x] Test d'integrazione: la libmpv inclusa ha i demuxer e i decoder di tutte le estensioni dichiarate (`demuxer-lavf-list`, `decoder-list`)
+- [x] Windows: finestra compatta (dimensioni, minimo e massimo in `WM_GETMINMAXINFO`, larghezza ricordata, passaggio audio↔video nella stessa finestra)
+- [x] Windows: disposizione `BarMode::Audio` con copertina, titolo, artista e album, comandi sempre visibili; schermo intero audio
+- [x] Windows: PiP, 360°, anteprime, rapporto d'aspetto e screenshot disattivati in modalità audio; accessibilità dei nuovi elementi
+- [x] Windows: SMTC con tipo Music, artista, album e copertina
+- [x] Windows: filtri della finestra "Apri" (Tutti i file multimediali, Video, Audio, Tutti i file)
+- [x] Installer: secondo ProgID `Lanterna.AudioFile` per l'audio, estensioni video nuove, `test-install.ps1`, `docs/core-spec.md` e `docs/windows-app-spec.md`
+- [x] Verifica: test e clippy senza avvisi; avvio dei video invariato (1080p e 4K HDR, mediana di 7 prima e dopo); tempo d'avvio e uso di CPU/GPU di un file audio
+- [x] Verifica con input reale e catture: mp3 con copertina, flac con cover.jpg, opus senza copertina, m4b ripreso, passaggio audio→video→audio, schermo intero, larghezza regolata
+- [x] Sito: conteggi dei formati, testo principale "video e musica", FAQ e finestra dimostrativa
+- Misure del 2026-12-17 (release, mediana di 7, prima → dopo): primo fotogramma 1080p 189 → 185 ms, 4K HDR 194 → 196 ms (invariato). Audio: mp3 con copertina 110 → 59 MB di memoria (mpv non avvia più la grafica), CPU da ~0,4% a ~0,5–1,1% di un core (tempo e barra sempre visibili; la barra si ridisegna solo quando il cursore si sposta di almeno 0,25 DIP).
+- SMTC verificato con `windows/tools/Smtc.ps1`: tipo Music, titolo, artista e copertina.
+- Seconda passata sui formati (2026-12-17): gli elenchi predefiniti di mpv (`video-exts`, `audio-exts`) avevano in più solo mj2 e mp1; aggiunti anche dav, nsv, nuv, gxf, lrv, vro, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd e mpga, tutti letti dalla libmpv inclusa (file di prova o lettori e decodificatori nel test d'integrazione). Esclusi: MIDI e moduli tracker (servirebbe libopenmpt), flussi grezzi (h264, hevc), file protetti (m4p, aax), playlist e cue.
+- Revisione: corretto il riquadro del video rimasto della dimensione vecchia dopo audio → schermo intero → video; niente altezza compatta imposta alla finestra massimizzata; la larghezza audio non si salva quando si trascina fuori una finestra massimizzata.
+- Sito: copy-lint senza errori; il gate e i controlli automatici del sito non partono su questo PC (Chrome ed Edge headless si chiudono subito); FAQ controllata a mano in Chrome a 2560 px.
+
+### 3.F Aggiornamenti automatici e app predefinite
+
+- Richiesta del 2026-12-17: aggiornamenti automatici attivi di default ma discreti (non come VLC, che apre una finestra sopra il video), e un'installazione che proponga Lanterna come lettore predefinito.
+- Opzione "Aggiornamenti automatici" attiva di default: casella nell'installer (attività `autoupdate`, spuntata) e interruttore nel pannello impostazioni. L'installer scrive `HKCU\Software\Lanterna\AutoUpdate` (DWORD 1/0); l'app la usa finché l'utente non cambia l'interruttore (`Settings.auto_update: Option<bool>`, `None` = scelta dell'installer, se manca anche quella: attivo).
+- Controllo al massimo una volta ogni 24 ore, su un thread a parte, solo dopo il primo fotogramma (o 10 s dopo l'avvio se non si apre niente): `GET https://api.github.com/repos/Franz-89/lanterna-player/releases/latest`, User-Agent `Lanterna/<versione>`, nessun altro dato. WinHTTP e BCrypt di Windows, nessuna nuova dipendenza di rete o crittografia.
+- Se la versione è più recente: scarica `Lanterna-Setup-<versione>-x64.exe` in `%LOCALAPPDATA%\Lanterna\updates\` (prima `.part`), verifica lo SHA-256 con il `digest` dell'API, tiene solo l'ultimo. Errori di rete o impronta sbagliata: solo log, nessun messaggio.
+- Installazione alla chiusura di Lanterna: riverifica l'impronta e avvia l'installer con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`; nessuna finestra.
+- Al primo avvio dopo un aggiornamento: avviso "Aggiornato alla <versione>" per 4 s nella pillola OSD in alto a destra (la stessa del volume), mai al centro del video, mai finestre. Con l'opzione spenta: nessun controllo, nessuna connessione, nessuna installazione.
+- App predefinite: Windows non permette a un installer di impostarsi come predefinito (dal 2024 il driver UCPD blocca le scritture in UserChoice). L'ultima pagina dell'installer ha una casella spuntata "Scegli Lanterna come lettore predefinito" che apre `ms-settings:defaultapps?registeredAppUser=Lanterna` (pagina di Lanterna su Windows 11; su Windows 10 da verificare). Non si apre negli aggiornamenti silenziosi.
+- macOS: fuori da questa fase (aggiornamenti con un sistema diverso, sul suo ramo).
+- Dopo la revisione: un controllo fallito (rete assente, impronta sbagliata) si ritenta dopo circa 1 ora, non 24; l'aggiornamento in attesa si annulla solo se l'installer è partito o il file non è valido; gli installer avanzati e i `.part` si cancellano al controllo successivo; il download si accetta solo da `https://github.com/Franz-89/lanterna-player/releases/download/`; le variabili di prova `LANTERNA_UPDATE_FEED` e `LANTERNA_UPDATE_VERSION` funzionano solo nelle build di debug.
+- Verifica (2026-12-17): flusso completo con feed locale e installer finto (download verificato, avvio silenzioso alla chiusura, uscita in ~150 ms, avviso mostrato una volta, impronta sbagliata scartata, opzione spenta senza connessioni, offline ritenta dopo 1 h); avvio del video invariato (differenza ~3 ms, nel rumore); link delle app predefinite su Windows 10 apre la pagina generale "App predefinite".
+
+- [x] Nucleo: `Settings.auto_update: Option<bool>` con test di lettura e scrittura
+- [x] Windows: modulo `update` (confronto versioni, lettura della release, scelta dell'installer, SHA-256, stato su disco) con test unitari
+- [x] Windows: controllo in sottofondo dopo il primo fotogramma, download verificato, installazione alla chiusura
+- [x] Windows: interruttore nel pannello impostazioni e avviso "Aggiornato alla <versione>"
+- [x] Installer: attività `autoupdate`, valore `AutoUpdate` nel registro, casella per le app predefinite nell'ultima pagina
+- [x] Verifica: test e clippy; avvio dei video invariato; flusso completo con una release finta servita in locale (controllo, download, verifica, installazione alla chiusura, avviso); deep link delle app predefinite su Windows 10
+
+### 3.G Release 0.2.0
+
+- Contenuto: musica con finestra compatta, 100 formati (52 video, 48 audio), aggiornamenti automatici, passaggio per le app predefinite nell'installer.
+- La 0.1.0 non ha l'aggiornamento automatico: chi la usa passa alla 0.2.0 a mano, dalla 0.2.0 in poi gli aggiornamenti sono automatici.
+- Per le prossime release: nome dell'allegato `Lanterna-Setup-<x.y.z>-x64.exe`, release non in bozza e non pre-release, tag `v<x.y.z>`; l'app la trova entro un giorno.
+
+- [x] Versione 0.2.0 in `windows/Cargo.toml` e `core/Cargo.toml`
+- [x] Installer costruito con `installer/build.ps1` e provato con `installer/test-install.ps1` (53 controlli passati)
+- [x] Release `v0.2.0` pubblicata su GitHub con l'installer; impronta SHA-256 dell'API uguale a quella locale
+- [x] App 0.2.0 contro il feed vero: "nessun aggiornamento"; build di debug finta 0.1.0: scarica e verifica la 0.2.0 vera da GitHub
+- [x] Sito aggiornato (aggiornamenti automatici nella scheda Windows e nelle FAQ) e verificato online
+
+### 3.H Dimensione della finestra all'apertura di un video
+
+- Richiesta del 2026-12-17: oggi, se la finestra è stata ridimensionata, un video nuovo non la adatta. Serve un'impostazione; il predefinito è la dimensione originale del video, senza mai uscire dallo schermo.
+- Impostazione "Dimensione finestra" (`Settings.window_size`, nucleo, valori `half`, `original`, `double`, `custom`; manca = `original`). Nel pannello: selettore con Metà · Originale · Doppia · Personalizzata.
+- Originale = 1 pixel del video per 1 pixel dello schermo (pixel fisici, non DIP); Metà e Doppia = 0,5× e 2×. Sempre limitata all'area di lavoro del monitor (barra delle applicazioni esclusa) tolta la cornice, mantenendo le proporzioni; mai sotto la dimensione minima della finestra.
+- Si applica a ogni video aperto (anche il successivo della playlist): la finestra mantiene il suo centro e viene riportata dentro l'area di lavoro se ne uscirebbe; senza posizione salvata (primo avvio) si centra sul monitor.
+- Personalizzata = comportamento attuale: la finestra resta come l'ha lasciata l'utente (dimensione e posizione salvate), i video nuovi non la cambiano.
+- Finestra massimizzata, schermo intero o picture-in-picture: nessun cambiamento. La modalità audio resta com'è; tornando a un video si applica l'impostazione.
+- Nessun ritardo in più prima del primo fotogramma.
+- Verifica (2026-12-17): su questo schermo (area di lavoro 3840×2100, 144 DPI) Metà, Originale, Doppia e Personalizzata danno le dimensioni attese con 720p, 4K e un video piccolo, anche dopo audio → schermo intero e cambiando l'impostazione durante la riproduzione. L'adattamento avviene prima del primo fotogramma (nessun salto visibile) e costa circa 10 ms, nel rumore della misura.
+
+- [x] Nucleo: `WindowSize` in `Settings` con lettura e scrittura e test
+- [x] Windows: calcolo della dimensione (scala, limite allo schermo, minimo, centro mantenuto) con test unitari
+- [x] Windows: applicazione a ogni video aperto secondo l'impostazione; Personalizzata invariata
+- [x] Windows: selettore nel pannello impostazioni
+- [x] Verifica: test e clippy; prova reale con 1080p, 4K e un video piccolo su questo schermo per ogni scelta, con catture
+
+### 3.I Lingue dell'interfaccia
+
+- Richiesta del 2026-12-17: oggi solo l'installer ha la lingua (italiano o inglese, scelta da Windows); l'app è tutta in italiano. Servono 10 lingue, scelte nell'installer e cambiabili nell'app.
+- Lingue: italiano, inglese, spagnolo, francese, tedesco, portoghese (Brasile), russo, cinese semplificato, giapponese, coreano. Niente lingue da destra a sinistra (arabo, ebraico, urdu): richiederebbero di specchiare tutta l'impaginazione. Hindi rimandato.
+- Testi: un file per lingua in `windows/i18n/<codice>.toml` (chiave = testo, segnaposto `{n}`); `build.rs` li trasforma in tabelle statiche, quindi nessun costo all'avvio. Se manca una chiave o un segnaposto non coincide, la build fallisce. L'italiano resta la lingua di partenza; per le lingue non previste si usa l'inglese.
+- `strings.rs` diventa un modulo che restituisce il testo nella lingua attiva; le funzioni con valori dentro (velocità, volume, ripresa, capitolo, ecc.) usano i segnaposto e il separatore decimale della lingua.
+- Nomi delle lingue nei selettori audio e sottotitoli (`settings_panel.rs:116`, `strings::language_name`): tradotti nella lingua dell'interfaccia. Nel selettore della lingua dell'interfaccia ogni lingua compare nel proprio nome (Deutsch, 日本語, ...).
+- Scelta della lingua, in ordine: impostazione dell'app (`Settings.ui_language: Option<String>`, nucleo), poi `HKCU\Software\Lanterna\Language` scritto dall'installer, poi lingua di Windows (`util::os_language`).
+- Cambio nell'app: voce "Lingua" nel pannello impostazioni, effetto immediato senza riavvio (pannelli ridisegnati, menu, pulsanti della barra delle applicazioni e nomi per l'accessibilità ricostruiti). L'app aggiorna anche i nomi dei tipi di file in Esplora risorse (`Lanterna.VideoFile`, `Lanterna.AudioFile`, `Capabilities`); il valore `Language` del registro resta quello dell'installer, così "Automatica" torna sempre alla scelta dell'installer o di Windows.
+- Traduzioni fatte da Codex (regole globali), partendo dal file italiano; i termini "Lanterna" e i nomi dei formati non si traducono.
+- Peso stimato: qualche decina di KB nell'eseguibile, nessuna differenza misurabile nell'avvio.
+- Ordine cambiato: le traduzioni prima della scelta all'avvio, perché i test della scelta usano le lingue vere.
+- Verifica (2026-12-17): test e clippy senza avvisi; catture reali delle 10 lingue (finestra vuota, riproduzione con barra, menu contestuale, impostazioni scorse fino in fondo, Informazioni): nessun glifo mancante in russo, cinese, giapponese e coreano, nessun testo italiano rimasto, separatore decimale corretto (0,75× in tedesco e russo, 0.75× in inglese). Due ritocchi: tedesco "Setzt an der letzten Position fort" (il testo lungo veniva troncato) e russo "Авто" nel selettore dei sottotitoli ("Автоматически" riempiva tutto il segmento). Avvio invariato: primo fotogramma 176 ms (1080p) e 212 ms (4K HDR), mediana di 9 dopo la prima esecuzione, contro 185 e 196 ms prima delle lingue.
+
+- [x] Nucleo: `Settings.ui_language` con lettura, scrittura e test
+- [x] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
+- [x] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
+- [x] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
+- [x] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file (i messaggi prodotti in sottofondo si traducono quando si mostrano, non quando partono)
+- [x] Verifica: test e clippy; prova reale di ogni lingua con catture (testi tagliati o sovrapposti, caratteri cinesi, giapponesi e coreani); cambio di lingua con un video aperto; avvio invariato
+
+### 3.J Nuovo installer in Rust
+
+- Richiesta del 2026-12-17: l'installer deve avere la stessa grafica dell'app. Scelta dell'utente: sostituire Inno Setup con un installer scritto in Rust, anche per la disinstallazione (scartati lo stile personalizzato di Inno e un'interfaccia Rust sopra Inno).
+- Grafica condivisa: `theme.rs`, `gfx.rs`, `anim.rs`, `widgets.rs` e le tabelle delle lingue passano a un crate libreria comune (`windows-kit/`), usato dall'app, dall'installer e dal programma di disinstallazione. Stesso vetro scuro, accenti ambra, caratteri, animazioni, tastiera e accessibilità dell'app.
+- Due eseguibili nuovi nel workspace: `lanterna-setup` (installer, con i file dell'app incorporati come risorsa compressa LZMA2, quindi firmabile normalmente) e `lanterna-uninstall` (piccolo, copiato nella cartella dell'app). Obiettivo: installer non più grande di oggi (18,7 MB) e finestra aperta in meno di 1 s.
+- Schermate dell'installer: benvenuto con selettore della lingua (preselezionata quella di Windows) e opzioni (collegamento sul desktop spento, aggiornamenti automatici acceso); avanzamento; fine con "Avvia Lanterna" e "Scegli Lanterna come lettore predefinito" (entrambi spuntati, come oggi). Disinstallazione: conferma, casella "Rimuovi anche le impostazioni" (spenta), fine.
+- Deve fare tutto quello che fa oggi Inno (`installer/lanterna.iss`): installazione per utente in `%LOCALAPPDATA%\Programs\Lanterna` senza permessi di amministratore; `lanterna.exe`, `libmpv-2.dll`, `licenses\`, `THIRD-PARTY-NOTICES.txt`; collegamenti nel menu Start (sempre) e sul desktop (opzione) con AppUserModelID `Lanterna.Player`; tutte le chiavi di registro in HKCU (ProgID `Lanterna.VideoFile` e `Lanterna.AudioFile`, `OpenWithProgids` dei 100 formati, `Applications\lanterna.exe` con `SupportedTypes`, `Capabilities` e `FileAssociations`, `RegisteredApplications`, `AutoUpdate`, `Language`); voce in "App installate" con versione e icona; avviso a Esplora risorse del cambio di associazioni; nessuna scrittura in `UserChoice`.
+- Elenco dei formati preso da `core/src/formats.rs` invece che scritto a mano (oggi è duplicato nello `.iss`).
+- Aggiornamento sopra un'installazione aperta: chiude Lanterna con il Restart Manager di Windows come fa Inno, installa in una cartella temporanea e poi sostituisce, così un errore lascia la versione vecchia funzionante. Dati dell'utente sempre conservati.
+- Passaggio da Inno: se trova un'installazione Inno (chiave `Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1`), la sostituisce e rimuove `unins000.exe`, `unins000.dat` e la vecchia voce di disinstallazione.
+- Aggiornamenti silenziosi: le app 0.2.0 avviano l'installer con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` (`update.rs:670`), quindi il nuovo installer accetta questi parametri (e ignora gli altri parametri di Inno). In modalità silenziosa nessuna finestra, e mantiene lingua, aggiornamenti automatici e collegamento sul desktop già scelti (oggi Inno riscrive `AutoUpdate` con il valore predefinito: da verificare e non ripetere). Nome dell'allegato invariato: `Lanterna-Setup-<x.y.z>-x64.exe`. La lingua da mantenere si legge da `ui_language` nelle impostazioni dell'app (tramite `lanterna-core`), poi dal valore `Language`.
+- Disinstallazione: rimuove file, collegamenti e chiavi come oggi (le chiavi `.ext` restano, si tolgono solo i valori di Lanterna); con la casella spuntata cancella anche `%APPDATA%\Lanterna` e `%LOCALAPPDATA%\Lanterna`; in modalità silenziosa conserva i dati. Il programma di disinstallazione si cancella da solo dopo aver finito.
+- `installer/build.ps1` costruisce e firma (quando richiesto) app, programma di disinstallazione e installer; Inno Setup non serve più. `lanterna.iss` e `gui-lib.ps1` si tolgono quando il nuovo installer supera tutte le prove.
+
+- Compressione (passo 2): flusso XZ/LZMA2 unico e solido (preset 9 esteso, `nice_len` 273, filtro BCJ x86), crate `lzma-rust2` in Rust puro (nessun compilatore C). Misurato su `lanterna.exe`, `libmpv-2.dll` attuale, licenze e avvisi (53,7 MB): payload 16,6 MB contro i 18.749.306 byte dell'installer Inno; `lanterna-setup.exe` 17,3 MB. Estrazione e verifica SHA-256 in circa 3 s. Zstd non adottato: XZ è già sotto Inno e non è stato misurato un guadagno di velocità che giustifichi file più grandi.
+- Modalità di prova: un solo `Environment` (cartelle + prefisso del registro) scelto all'avvio. Senza opzioni usa i valori reali; con `--test-root <cartella>` (nascosta) installazione, menu Start, desktop, dati, temp, log e registro (`HKCU\Software\LanternaSetupTest\<id>`, id salvato nella cartella di prova) vanno tutti nella sandbox, e `/DIR` deve restare dentro. Test automatici e prove manuali usano solo questa modalità; in sandbox non si invia `SHChangeNotify`.
+- Auto-cancellazione del disinstallatore (senza PowerShell né cmd): avviato dalla cartella di installazione, `lanterna-uninstall.exe` si copia in `%TEMP%\Lanterna-uninstall-<id>` (in sandbox sotto la radice di prova) e rilancia la copia nascosta con `--wait-handle=<n>`, un handle ereditabile (solo SYNCHRONIZE) del processo originale. La copia lo aspetta con `WaitForSingleObject` (nessun polling di PID), poi disinstalla in modo nativo e rimuove l'intera cartella, uninstaller originale compreso. La copia temporanea in esecuzione non si può cancellare da sola (come per Inno): resta in `%TEMP%` e ogni installazione o disinstallazione successiva toglie le cartelle `Lanterna-uninstall-*` rimaste. La directory corrente passa a `%TEMP%` prima di rinominare la cartella.
+- Cartelle condivise (`/DIR`): l'installer scrive `install-manifest.json` con tutti i file installati. Una cartella si sostituisce o si rimuove per intero solo se ogni voce è nel manifesto precedente (o, per un'installazione Inno senza manifesto, nell'insieme noto: `lanterna.exe`, `libmpv-2.dll`, `licenses\**`, `THIRD-PARTY-NOTICES.txt`, `unins000.exe`, `unins000.dat`); altrimenti si spostano in una cartella di backup solo i file noti, si copiano i nuovi e si tolgono le cartelle rimaste vuote, senza toccare gli altri file. Un file nuovo che sovrascriverebbe un file estraneo blocca l'installazione. Rollback in caso di errore: la cartella a metà si rinomina in `.failed-<id>`, si ripristina la vecchia e poi si cancella.
+- Dati dell'utente (opzione di rimozione) si cancellano per ultimi, solo dopo file, collegamenti e registro; un errore si registra senza annullare nulla. In sandbox ogni percorso letto dal registro (`InstallLocation`) deve stare nella radice di prova, i prefissi `\\?\` e `\\?\UNC\` si normalizzano prima dei confronti e i percorsi di dispositivo (`\\.\`) si rifiutano. Il log non esce mai dalla sandbox e, se non si apre, l'installazione continua senza log su file.
+
+- [x] Crate `windows-kit/` con grafica, animazioni, controlli e lingue condivisi; app invariata (test e confronto con catture)
+- [x] `lanterna-setup`: risorsa compressa con i file dell'app e verifica SHA-256, installazione in cartella temporanea e sostituzione, registro e collegamenti generati da `core/src/formats.rs`, voce in "App installate"
+- [x] `lanterna-setup`: schermate (benvenuto con lingua e opzioni, avanzamento, fine) con la grafica dell'app, tastiera e accessibilità
+- [x] `lanterna-setup`: aggiornamento sopra l'app aperta (Restart Manager), passaggio da un'installazione Inno, modalità silenziosa compatibile con i parametri di Inno
+- Chiusura dell'app in aggiornamento: Restart Manager sui soli file exe/dll della cartella di installazione, `RmShutdown` senza forzare (attesa massima 15 s, poi errore chiaro e nessuna sostituzione). L'app chiusa da Restart Manager esce da `WM_CLOSE` (salva impostazioni e posizione di ripresa). `WM_QUERYENDSESSION`/`WM_ENDSESSION` sono ora gestiti (`App::end_session`): allo spegnimento, al riavvio o al logoff di Windows l'app salva posizione di ripresa e impostazioni in modo sincrono.
+- Verifica reale (17 dicembre 2026, Windows 10 19045, sulla Lanterna 0.2.0 Inno installata): firma con un certificato di prova su `lanterna.exe`, `lanterna-uninstall.exe` e installer (17,8 MB firmato, contro 18,7 MB di Inno); passaggio da Inno con una sola voce in "App installate" e scelte mantenute; lettore predefinito invariato; aggiornamento sopra l'app aperta e silenzioso; aggiornamento avviato davvero dall'app 0.2.0 alla chiusura; schermate in italiano e in inglese; disinstallazione. Ripristino della 0.2.0 senza differenze.
+- Le prove reali vanno lanciate fuori dall'app Claude: i suoi processi possono scrivere in `%APPDATA%` (menu Start compreso) attraverso la virtualizzazione MSIX, e i risultati non sono fedeli. Lo script lanciato da una PowerShell normale (due giri di passaggio da Inno, aggiornamento e disinstallazione, 50 controlli) non ha trovato cartelle `Lanterna.old-*` rimaste né collegamenti Inno ricomparsi.
+- [x] `lanterna-uninstall`: schermate, rimozione completa, casella per le impostazioni, autocancellazione, modalità silenziosa
+- [x] `installer/build.ps1` senza Inno, con firma di tutti gli eseguibili; dimensione dell'installer non oltre quella di oggi
+- [x] `installer/test-install.ps1` riscritto per il nuovo installer: gli stessi 53 controlli più passaggio da Inno 0.2.0, aggiornamento silenzioso avviato da una vera app 0.2.0 e mantenimento delle scelte
+- [x] Verifica: prova reale di installazione, aggiornamento e disinstallazione in italiano e in un'altra lingua, con catture; Windows 10 e lettore predefinito
+- [x] Pulizia: tolti `lanterna.iss` e `gui-lib.ps1`, README dell'installer aggiornato
+
+### 3.K Release 0.3.0
+
+- [x] Versione 0.3.0, installer costruito e provato, release `v0.3.0` su GitHub; un'app 0.2.0 si aggiorna da sola alla 0.3.0
+  - Requisiti dell'updater (0.2.0 e attuale, identici): release "latest" non draft e non prerelease, tag `vX.Y.Z`; un solo asset necessario, `Lanterna-Setup-0.3.0-x64.exe`, con campo `digest` `sha256:<hex>` (lo genera GitHub al caricamento dell'asset), URL sotto `https://github.com/Franz-89/lanterna-player/releases/download/`, massimo 200 MiB. Nessun file `.sha256` o firma. Costruzione: `powershell -File installer\build.ps1` (non firmato).
+- [x] Sito: lingue disponibili e dimensione dell'installer aggiornate, verificato online
+- Release `v0.3.0` pubblicata il 17 dicembre 2026 (installer non firmato, 17,8 MB, digest SHA-256 di GitHub verificato). La 0.2.0 Inno reale si è aggiornata da sola alla 0.3.0 alla chiusura dell'app. Sito verificato online: v0.3.0 · 17.8 MB, link all'asset v0.3.0, riga delle 10 lingue.
+- Difetto trovato nell'aggiornamento automatico reale: l'installer ereditava dall'app 0.2.0 la cartella di installazione come cartella di lavoro e non riusciva a cancellare `Lanterna.old-<id>` (la cartella resta finché un'installazione o disinstallazione successiva non la toglie). Corretto dopo la 0.3.0 (#75): l'installer esce dalla cartella prima di sostituirla e l'app avvia l'installer dalla cartella degli aggiornamenti.
+
+### 3.L Trasmissione alla TV: base comune e DLNA
+
+- Richiesta del 2026-12-17: trasmettere il video ai televisori. Obiettivo: fare meglio di VLC in ogni aspetto (salti, sottotitoli, carico sul PC, qualità).
+- Ordine deciso con l'utente: prima DLNA, provato sul suo televisore LG (webOS, che non ha Google Cast ma supporta DLNA); poi Google Cast (3.N). LG e Samsung, le marche più diffuse, supportano entrambe DLNA e nessuna delle due ha Google Cast.
+- AirPlay non si fa su Windows: Apple non pubblica il protocollo per l'invio e non lo concede alle app Windows; le implementazioni esistenti sono ricostruite e si rompono con gli aggiornamenti di tvOS. Si fa sul Mac con le API di sistema (Fase 4).
+- Come fa VLC 3.0 (letto nel sorgente, `modules/stream_out/chromecast`): reimpacchetta sempre tutto in un flusso MKV/WebM continuo dal proprio server; passano H.264, VP8, VP9, HEVC (non sul primo Chromecast), MP3, Opus, Vorbis, AAC fino a 2 canali; il resto lo converte con x264 solo su processore (1080p o 720p) e l'audio in MP3; nessun sottotitolo; avviso "consuma batteria" prima di convertire.
+- Base comune a DLNA e Google Cast:
+  - Tre casi per ogni file, decisi da una tabella di compatibilità nel nucleo (contenitore, codec video e audio, profilo, 10 bit, HDR, canali) e dalle capacità del dispositivo (per DLNA l'elenco `GetProtocolInfo` del televisore più una tabella per marca; per Google Cast i record TXT mDNS `md` e `ca`): diretto (file originale così com'è, nessun carico sul PC); reimpacchettamento (video copiato, audio convertito se il televisore non lo legge); conversione (video ricodificato su GPU, 1080p di default, 720p a scelta o con rete debole, 4K solo se il file lo è già e il televisore lo regge; HDR verso televisori SDR con tone mapping).
+  - GPU solo dove serve: decodifica D3D11VA, ridimensionamento e tone mapping su GPU, codifica NVENC (NVIDIA), AMF (AMD) o QSV (Intel); ripiego sull'encoder di Windows (`h264_mf`) a 720p. L'audio si converte sul processore (costo trascurabile). Bitrate generoso (circa 8–12 Mbit/s a 1080p): in rete locale compensa la minore efficienza degli encoder GPU. x264 escluso (GPL); OpenH264 escluso (brevetti se compilato da noi).
+  - FFmpeg ricompilato come librerie condivise usate da libmpv e da un piccolo `ffmpeg.exe` che prepara il flusso in un processo separato (se si blocca, il lettore non crolla). Si aggiungono solo: muxer mpegts, mp4, hls e webvtt; encoder aac, ac3, webvtt e quelli GPU; i filtri necessari. Resta tutto LGPL. Obiettivo: installer al massimo 4 MB più grande.
+  - Indice dei fotogrammi chiave: con i salti in byte di DLNA non serve, perché `ffmpeg -ss` usa già l'indice del file; serve solo agli spezzoni HLS di Google Cast (3.N).
+  - Server HTTP proprio, solo sull'interfaccia di rete locale, con un percorso casuale per sessione: serve solo il file in trasmissione, i suoi sottotitoli e la copertina. Richieste `Range` per i file diretti.
+  - Firewall: il televisore deve scaricare dal PC e rispondere alla ricerca. L'installazione è per utente e senza permessi di amministratore, quindi la regola (HTTP e SSDP/mDNS) si aggiunge al primo uso, con una sola richiesta UAC e una spiegazione. Sulle reti "Pubbliche" un messaggio spiega come procedere.
+  - Interfaccia: pulsante di trasmissione nella barra dei controlli, visibile solo se c'è un dispositivo; elenco dei dispositivi; durante la trasmissione la finestra diventa un telecomando (copertina o fotogramma, avanzamento, play/pausa, salti, volume del televisore, tracce). Alla fine della trasmissione la riproduzione riprende sul PC dallo stesso punto. Il PC non va in sospensione durante la trasmissione. Impostazione della qualità (Auto, 1080p, 720p). Testi nuovi nei file `i18n/`, tradotti da Codex.
+- DLNA (UPnP AV):
+  - Ricerca con SSDP (`M-SEARCH` di `urn:schemas-upnp-org:device:MediaRenderer:1`), descrizione del dispositivo, comandi SOAP ai servizi AVTransport (`SetAVTransportURI` con metadati DIDL-Lite, `Play`, `Pause`, `Seek`, `Stop`, `GetPositionInfo`), RenderingControl (volume) e ConnectionManager (`GetProtocolInfo`). Stato letto a intervalli regolari; eventi GENA solo se servono.
+  - Diretto: il file originale con le intestazioni DLNA (`contentFeatures.dlna.org` con `DLNA.ORG_OP=01`); il televisore salta da solo, anche dal suo telecomando. Su un LG recente la maggior parte dei file è in questo caso (MKV, MP4, H.264, HEVC, VP9, AV1 sui modelli recenti, AC3, E-AC3; DTS dipende dall'anno).
+  - Reimpacchettamento e conversione (deciso con la prova preliminare): flusso MPEG-TS continuo con lunghezza stimata e salti in byte (`DLNA.ORG_OP=01`, `Content-Length` stimata, risposte 206). Il televisore chiede una posizione in byte proporzionale al tempo; Lanterna la converte nel minuto corrispondente e fa ripartire `ffmpeg` da lì con `-copyts`, così il televisore mostra il tempo giusto. Funziona anche con i salti fatti dal telecomando del televisore.
+    - Precisione: con la stima l'arrivo può sbagliare di qualche secondo. Se il salto parte da Lanterna, si usa il minuto chiesto invece della conversione dai byte. La lunghezza si stima dal bitrate di uscita (video copiato: bitrate del file; conversione: bitrate scelto più l'audio).
+    - All'avvio il televisore chiede anche la fine del flusso: si risponde senza avviare la conversione.
+    - Scartati: lista HLS (il LG non la dichiara; scarica gli spezzoni ma non parte) e salti a tempo con `TimeSeekRange.dlna.org` (`DLNA.ORG_OP=10`: il LG chiede il minuto, poi chiude dopo 0,2 s e resta fermo, anche con `-copyts`). Ripiego per altri televisori, se servisse: salto comandato da Lanterna con un nuovo `SetAVTransportURI` dal nuovo punto.
+  - In un flusso continuo i dati partono verso il televisore appena prodotti, quindi il primo invio dopo un salto è già piccolo; il tempo che conta è quello per riaprire il file e preparare l'encoder, da tenere basso.
+  - Sottotitoli: quelli dentro un file diretto li mostra il televisore; quelli esterni testuali (SRT) passati con `CaptionInfo.sec` e metadati DIDL-Lite (verificato sul LG); se sono ASS o a immagine (PGS, VobSub), convertiti in SRT quando possibile, altrimenti stampati nel video con la conversione.
+- Prova preliminare del 2026-12-17 sul televisore dell'utente, LG OLED55C31LA (OLED C3 del 2023, webOS), con lo strumento di prova in Python e l'`ffmpeg` di sviluppo:
+  - Al primo invio da un PC nuovo il televisore chiede sullo schermo di consentire la connessione; finché non si accetta, `Play` non risponde e lo stato resta `TRANSITIONING`. L'interfaccia deve dire di accettare sul televisore.
+  - `GetProtocolInfo`: 68 voci (MP4, MKV, AVI, MPEG-TS, WMV/ASF, MPEG, molti formati audio); nessuna lista HLS.
+  - Riprodotti senza conversione: MP4 H.264 1080p, MKV H.264 con DTS 5.1 (audio sentito), HEVC 10 bit HDR10 4K. SRT esterno mostrato.
+  - Avvio: circa 7 s con il lettore del televisore chiuso, 2,5–4 s con il lettore già aperto. `Play` resta in attesa finché la riproduzione non parte (fino a 7,6 s): i comandi vanno mandati senza bloccare l'interfaccia.
+  - Salti sui file diretti: il comando `Seek` risponde in 130–500 ms e la riproduzione riprende dopo 0,7–1,3 s, dal fotogramma chiave precedente al punto chiesto.
+  - Salti con flusso continuo e salti in byte: video copiato con audio convertito circa 1,1 s; conversione con AMF o Media Foundation 1–1,7 s.
+  - Primo byte da `ffmpeg` (a caldo): video copiato circa 50 ms, AMF 180–240 ms, Media Foundation 150–220 ms. Su questo PC (Radeon RX 6700 XT) `h264_mf` è veloce quanto AMF.
+  - Rete: il file da 24 MB è stato scaricato dal televisore in circa 2 s (circa 100 Mbit/s in Wi-Fi).
+  - VLC non trasmette in DLNA su Windows (solo Chromecast), quindi per DLNA non c'è un confronto diretto.
+- Dispositivi di prova: il televisore LG dell'utente.
+- Obiettivi misurati sul LG: immagine sul televisore dopo un salto (diretto e reimpacchettamento circa 1 s, conversione sotto 1,5 s), carico di processore e GPU, qualità.
+
+- [x] Prova preliminare con l'`ffmpeg` di sviluppo e il LG: elenco dei formati accettati (`GetProtocolInfo` e prove reali), salti sui file diretti, modi per i flussi convertiti, sottotitoli esterni; tempi di avvio e di salto misurati. Decisioni annotate qui
+- Build fatta il 2026-12-17 (`windows/tools/build-libmpv.sh`): FFmpeg 9.1 LGPL condiviso (`avcodec-63`, `avformat-63`, `avutil-61`, `avfilter-12`, `swscale-10`, `swresample-7`), libmpv collegata a quelle, `ffmpeg.exe` da 0,5 MB. Aggiunti muxer mpegts, mp4, hls, webvtt, srt, adts; encoder aac, ac3, webvtt, srt, h264/hevc AMF, NVENC e Media Foundation; intestazioni AMF 1.5.3 e nv-codec-headers 13.1.15.0 (MIT). `scale_d3d11` disponibile.
+  - Misure: file installati 58,7 MB (+7,1 MB), installer 19,51 MB (+0,74 MB); avvio invariato (1080p 171–183 ms, 4K HDR 256–260 ms, uguale alla build vecchia nelle stesse prove). Test e clippy del workspace passano; flusso e salti sul LG rifatti con il nuovo `ffmpeg.exe` (video copiato e AMF).
+  - QSV (Intel) non incluso: libvpl 2.17 non compila con mingw senza patch. Le GPU Intel restano coperte da Media Foundation.
+  - AMF non accetta video a 10 bit in H.264: nella conversione serve `format=nv12` (o `scale_d3d11`) prima dell'encoder.
+  - `core/src/mpv.rs` carica libmpv con `LOAD_WITH_ALTERED_SEARCH_PATH`, così le DLL di FFmpeg si trovano accanto a libmpv anche nei test.
+  - Da ricordare: se cambia la versione di FFmpeg i nomi delle DLL cambiano, e l'installer deve togliere quelle vecchie. Fatto nell'unione con la 3.J (2026-12-17): `installer/build.ps1` mette nel pacchetto le sei DLL di FFmpeg e `ffmpeg.exe`, `test-install.ps1` li controlla, e il manifesto dell'installazione fa sparire i nomi vecchi a ogni aggiornamento. L'avviso di AMD nelle intestazioni AMF (nessuna licenza sui brevetti H.264/HEVC/AAC) va valutato insieme agli obblighi della Fase 5.
+- [x] Build: FFmpeg come librerie condivise, libmpv collegata a quelle, `ffmpeg.exe` piccolo con muxer, encoder AAC/AC3/WebVTT/GPU e filtri; licenze e note aggiornate; app invariata (test, avvio e dimensione misurati)
+- Tabella di compatibilità fatta il 2026-12-17 in `core/src/cast/` (`media.rs`, `device.rs`, `plan.rs`): `Player::cast_media()` legge il file da mpv (`file-format`, `track-list` con `codec-profile`, `video-params`; con la decodifica hardware il formato vero è `hw-pixelformat`); `DeviceProfile::for_model` applica la scheda LG webOS (anno dal nome del modello, niente DTS per il 2020–2021) sopra `GetProtocolInfo`, gli altri televisori hanno un profilo prudente (H.264 fino a 1080p, AAC/AC3/MP3); `decide()` restituisce modo, azioni su video, audio e sottotitoli e i motivi.
+  - Una traccia audio diversa da quella predefinita forza il reimpacchettamento (in DLNA il televisore non sceglie le tracce). VP9, AV1 e VC-1 non entrano in MPEG-TS: se il file non va così com'è, il video si converte.
+  - Dolby Vision letto da `dolby-vision-profile` della traccia: non verificato, manca un campione DV.
+- [x] Nucleo: tabella di compatibilità (diretto, reimpacchettamento, conversione) per file e dispositivo, con test sui campioni
+- Server e firewall fatti il 2026-12-17. Il server è nel nucleo (`core/src/cast/http.rs`, solo libreria standard), così servirà anche al Mac: porta libera sulla scheda verso il televisore (`local_ip_towards`), risponde solo agli indirizzi ammessi (403 agli altri), percorso con un token casuale, al massimo 8 connessioni; file con `Range`, sottotitolo SRT con `CaptionInfo.sec`, copertina, flusso continuo con lunghezza stimata e salti in byte (`LiveSource`), `seek_hint` per usare il minuto esatto quando il salto parte da Lanterna. Il firewall è in `windows/src/firewall.rs`: `status()` in sola lettura (regola presente, rete pubblica), `request_allow()` con una sola richiesta UAC (`netsh`, regola "Lanterna (trasmissione alla TV)" in entrata, reti private e di dominio). Strumento di prova: `cargo run -p lanterna-core --example cast_serve`.
+  - Provato sul LG con il server vero: MKV con DTS e SRT così com'è (salto a 1:30 preciso) e flusso con video copiato (salto a 2:00 in circa 1,2 s, arrivo a 1:58).
+  - Il LG all'avvio chiede il flusso dal 90 % circa, non dall'ultimo 1 %: la regola "ultimo 1 %" non scatta e `ffmpeg` parte per un attimo da lì. Costa poco; da rivedere nel passo della conversione.
+  - Un programma nuovo che apre una porta fa comparire l'avviso del firewall di Windows; se lo si annulla, Windows crea regole di blocco. Lanterna deve quindi controllare `status()` e chiedere la regola prima di avviare il server.
+  - Se il televisore non raggiunge il server, resta in `LG_TRANSITIONING` e lo `Stop` successivo impiega circa 4,6 s: mandare sempre `Stop` prima di un nuovo `SetAVTransportURI` e avvisare se la prima richiesta HTTP non arriva entro pochi secondi.
+- [x] Windows: server HTTP con `Range` e intestazioni DLNA, percorso casuale e solo rete locale; regola del firewall al primo uso (funzioni pronte; la richiesta all'utente si collega nell'interfaccia)
+- DLNA fatto il 2026-12-17, nel nucleo (`core/src/cast/dlna/`, solo libreria standard) invece che in `windows/`, così servirà anche al Mac: ricerca SSDP dalle schede indicate dal chiamante (non dal percorso predefinito, che sul PC dell'utente è la VPN), solo risposte MediaRenderer (il bridge Hue risponde a tutto), descrizione del dispositivo, SOAP con errori UPnP tipizzati, metadati DIDL-Lite (sottotitolo e copertina), `Renderer` con comandi bloccanti e `CastSession` con coda di comandi in un thread (stop prima di ogni caricamento, salti consecutivi uniti) e lettura di stato e posizione ogni 0,5 s. Esempio `dlna_cast` con tutta la catena.
+  - Provato sul LG con `dlna_cast`: MKV con DTS e SRT così com'è (avvio 1,7 s, salto a 1:30 preciso) e flusso con video copiato (salto a 2:00: `ffmpeg` riparte esattamente da 120 s grazie a `seek_hint`, televisore di nuovo in riproduzione dopo 0,3 s). Nessun `ffmpeg` rimasto aperto.
+  - Ogni nuovo eseguibile che apre una porta fa comparire l'avviso del firewall di Windows: per `lanterna.exe` va chiesta la regola prima (vedi sopra).
+  - Manca il lato Windows: elenco delle schede di rete locali da passare alla ricerca (si fa con l'interfaccia).
+- [x] DLNA, cioè ricerca SSDP, descrizione del dispositivo, AVTransport, RenderingControl, ConnectionManager, stato a intervalli
+- Regista fatto il 2026-12-17: `CastController` (`core/src/cast/controller.rs`) collega tabella, server e sessione DLNA. `connect()` legge i formati del televisore e avvia server e sessione; `cast()` decide, serve il file con il tipo MIME giusto (anche per i file solo audio), titolo, durata e copertina nei metadati, e lo fa partire dal punto raggiunto sul PC; `stop()` restituisce l'ultima posizione per riprendere sul PC. Sottotitoli: SRT esterno (UTF-8, altrimenti Latin-1), ASS/SSA/VTT esterni convertiti in SRT con `ffmpeg.exe`, tracce di testo interne estratte in SRT (`ff-index` di mpv, al massimo 30 s; se non riesce si trasmette senza e lo si segnala). Allarme `no_connection()` se il televisore non chiede nulla entro 8 s dal caricamento.
+  - `cast()` blocca durante l'estrazione dei sottotitoli: l'interfaccia lo chiama da un thread di lavoro.
+  - Aggiunti i contenitori audio (MP3, FLAC, WAV, AAC; M4A/M4B come MP4, Opus e Vorbis come Ogg, WMA come ASF), con i nomi riportati davvero da mpv 0.42. Sul LG Opus non è verificato, quindi i `.opus` vanno reimpacchettati in AAC.
+  - Provato sul LG con `dlna_cast --controller`: `multi-audio-subs.mkv` con la prima traccia audio così com'è (avvio 2,5 s, salto servito con `Range`), MP3 così com'è (avvio 3,3 s). Con la seconda traccia audio la tabella sceglie giustamente il reimpacchettamento (passo successivo). Sottotitoli ASS interni lasciati al televisore: resa da verificare a vista nella prova finale.
+- [x] Trasmissione diretta dei file compatibili, con sottotitoli
+- Reimpacchettamento e conversione fatti il 2026-12-17 (`core/src/cast/transcode.rs`): `EncoderCaps::probe` prova i codificatori in 0,4 s (AMF, NVENC, Media Foundation; QSV non compilato); `FfmpegArgs` costruisce il comando (decodifica `d3d11va`, `scale` e `format=nv12`/`p010le`, bitrate costante con tetto, GOP 2 s, AAC o AC-3, sottotitoli stampati con `subtitles=` o `overlay`); `FfmpegSource` avvia `ffmpeg` e lo chiude quando il televisore chiude. Percorso tutto su GPU (`vpp_amf`) per AMF senza sottotitoli stampati, altrimenti percorso sicuro, e ripiego automatico se il primo non parte.
+  - Lunghezza stimata sempre per eccesso: reimpacchettamento (file + audio) × 1,08, conversione bitrate × durata × 1,15 (un AMF a 8 Mbit/s produceva 1,003 volte la stima con 1,08).
+  - Lettura della fine da parte dell'LG (all'85–90%): la richiesta viene tenuta 400 ms e `ffmpeg` parte solo se il televisore non chiude; non consuma l'indicazione di salto.
+  - HDR: senza `zscale`/`libplacebo` nel build, il tone mapping si fa con `vpp_amf` (su AMD: converte davvero ma taglia le luci alte, `Reason::HdrToneMapClipped`); con gli altri codificatori solo cambio di matrice (`Reason::HdrToneMapFlat`, colori spenti). Se servirà di meglio: aggiungere zimg al build di FFmpeg.
+  - Misure su questo PC: reimpacchettamento primo byte 26–46 ms, 67× il tempo reale; 4K HEVC 10 bit → 1080p AMF primo byte 0,2–0,5 s (1,4–1,6 s da metà file), 3,6–4,2×, `ffmpeg` usa circa l'11% di un thread. `-fflags +nobuffer` peggiora, non usato.
+  - Provato sul LG: MKV con la seconda traccia audio reimpacchettato (avvio 3,2 s, salto ok); MJPEG 1080p con AC-3 convertito con AMF (avvio 3,5 s, salto a 1:40 ripreso in 0,3 s). Nessun `ffmpeg` rimasto aperto.
+  - Corretti nel frattempo: i video senza audio venivano reimpacchettati invece che mandati così come sono; il 403/503 del server a volte si perdeva (reset di Windows chiudendo con dati non letti).
+  - Da verificare nella prova finale: NVENC (nessuna NVIDIA qui), sottotitoli PGS/DVD stampati (manca un file di prova), uscita 4K, tone mapping su un film HDR vero; AMF perde i metadati HDR10 di mastering quando l'HDR è mantenuto; h264_mf produce Baseline.
+- [x] Reimpacchettamento e conversione su GPU (NVENC, AMF, QSV, ripiego `h264_mf`) a 1080p, 720p o 4K, tone mapping HDR, sottotitoli stampati nel video; salti in byte sul flusso continuo con lunghezza stimata
+- [x] Interfaccia: pulsante, elenco dei dispositivi, richiesta della regola del firewall prima di avviare il server (con avviso sulle reti pubbliche), avviso di accettare la connessione sul televisore, telecomando, ripresa sul PC alla fine, nessuna sospensione, impostazione della qualità, testi in tutte le lingue
+- Interfaccia fatta (`windows/src/cast.rs`, `windows/src/app/cast_ui.rs`): ricerca 3 s dopo l'avvio e poi ogni 5 minuti, solo su schede Ethernet e Wi-Fi con indirizzo privato; pulsante nella barra visibile solo con un televisore; sottomenu "Trasmetti alla TV" nel menu contestuale (con 3.O diventa la dodicesima voce al primo livello: da sistemare lì); impostazione Auto/1080p/720p/4K; 32 testi nuovi in tutte le lingue (traduzioni di Codex).
+- Il LG a volte smette di rispondere alla ricerca SSDP (anche unicast) mentre il renderer DLNA continua a funzionare: Lanterna ricorda gli ultimi 8 televisori trovati (`cast_known_tvs` nelle impostazioni) e a ogni ricerca ne legge direttamente la descrizione.
+- Revisione del codice: corretti 11 casi limite (stato "in attesa" bloccato, rilanci non in ordine, richiesta del firewall dopo l'annullamento, chiusura durante uno stop, stato di pausa) e i cambi di traccia rapidi (ora un solo rilancio dopo 400 ms; un caricamento già sostituito che fallisce non chiude più la trasmissione).
+- [x] Verifica: test e clippy; prova reale sul LG dall'app con MP4 H.264, MKV H.264 + DTS, AVI, WMV, 4K HDR, sottotitoli SRT; salti ripetuti, cambio di traccia; tempi e carico misurati
+- Prova dall'app (17 dicembre 2026): richiesta del firewall con spiegazione e UAC (regola solo per reti private e di dominio); MP4 diretto parte in 2,5 s, pausa, ripresa, salti e volume dal PC; WMV convertito con salto a metà; MKV con due audio, cambio di traccia (anche tre di fila) rilancia con la traccia giusta; 4K HDR10 diretto parte in 3 s e la fine del video chiude la trasmissione; Interrompi riprende sul PC dal punto del televisore; chiudere Lanterna ferma il televisore, nessun ffmpeg rimasto, sospensione bloccata solo durante la trasmissione. Test `cargo test --workspace` e clippy puliti.
+- [x] Verifica residua: sottotitoli ASS guardati sul televisore, PGS, perdita della rete durante la trasmissione, primo salvataggio di un televisore trovato con SSDP dentro l'app
+- Il LG via DLNA non mostra i sottotitoli dentro il file (ASS in MKV) e non offre tracce da attivare, mentre mostra l'SRT separato con gli accenti: i sottotitoli di testo interni ora vengono estratti in SRT con ffmpeg (in memoria, una volta per file e traccia) e mandati separati, con il video sempre diretto; lo stile ASS si perde. Confermato sul televisore.
+- PGS: stampati sul video durante la conversione (file di prova generato con 12 sottotitoli), visti sul televisore.
+- Perdita della rete (televisore staccato): prima Lanterna non chiudeva mai la trasmissione perché il collegamento segnalava l'errore una volta sola; ora lo segnala ogni 3 interrogazioni fallite e dopo circa 15-30 s la trasmissione si chiude con l'avviso e il video in pausa sul PC al punto del televisore.
+- Il LG dopo il riavvio cambia porta (da 1819 a 1212): la ricerca aggiorna l'indirizzo salvato.
+
+### 3.M Release 0.4.0
+
+- [x] Versione 0.4.0, installer costruito e provato, release `v0.4.0` su GitHub; aggiornamento automatico dalla 0.3.0
+- [x] Sito: trasmissione alla TV descritta, dimensione dell'installer aggiornata, verificato online
+
+- Release `v0.4.0` pubblicata come Latest: `Lanterna-Setup-0.4.0-x64.exe`, 18,8 MB (circa 1 MB in più della 0.3.0), SHA-256 `1426fe1d…5a01` uguale a quello costruito in locale; note in `docs/release-notes/v0.4.0.md`.
+- `installer\test-install.ps1` nella sandbox: 92/92 controlli passati. Tutti i test del workspace passano e clippy è pulito.
+- Il test `running_uninstaller_removes_everything_including_itself` falliva dopo l'unione di 4e0ef0c: il processo del test restava con la cartella corrente dentro la cartella temporanea della sandbox. Corretto solo il test, il disinstallatore era giusto.
+- Aggiornamento automatico provato sulla Lanterna installata dell'utente: dalla 0.3.0 alla 0.4.0 da solo, alla chiusura.
+- Sito online: schede "Cast to your TV" e "TV quality", domanda sulla TV, download 0.4.0 da 18,8 MB letto dalla release; controllato anche a 390 px di larghezza, niente esce dai bordi.
+
+### 3.N Google Cast
+
+- Da confermare con l'utente dopo la 3.M: per provarlo serve un dispositivo Google (Chromecast con Google TV o simile), perché il LG non ha Google Cast.
+- Riusa la base comune della 3.L (tabella di compatibilità, server HTTP, conversione su GPU, interfaccia).
+- Protocollo Cast (CASTV2: TLS + protobuf sulla porta 8009) con il ricevitore predefinito di Google (nessuna registrazione); TLS tramite SChannel di Windows per non aggiungere peso. Ricerca dei dispositivi con mDNS (`_googlecast._tcp`), con l'API di Windows se disponibile dalla 1809, altrimenti in Rust.
+- Diretto: il file originale; il televisore salta da solo con le richieste `Range`.
+- Reimpacchettamento e conversione con spezzoni HLS a richiesta (come Plex e Jellyfin): la lista completa del film si genera subito dall'indice dei fotogrammi chiave, così il televisore conosce la durata e i salti sono suoi. Lo spezzone richiesto si prepara al momento; quando arriva una richiesta lontana dalla posizione corrente, il lavoro in corso si annulla e riparte da lì. Si prepara qualche spezzone in anticipo e si cancellano quelli vecchi.
+  - Con video copiato: confini sui fotogrammi chiave del file, raggruppati fino a circa 4 s. Un file con fotogrammi chiave ogni 10 s dà spezzoni da 10 s: inevitabile senza ricodificare.
+  - Con conversione: spezzoni fissi da 2 s, ognuno inizia con un fotogramma chiave.
+  - Invio progressivo: ogni spezzone si produce in frammenti fMP4 da circa 0,5 s, sempre della stessa durata, che partono verso il televisore mentre lo spezzone è ancora in preparazione (HTTP chunked). I frammenti non richiedono fotogrammi chiave e aggiungono poche centinaia di byte ciascuno, quindi non pesano né sulla qualità né sulle prestazioni: farli crescere dopo un salto non darebbe vantaggi.
+  - Avvio anticipato: se il salto parte da Lanterna, la preparazione dello spezzone di destinazione inizia subito, in parallelo con il comando al televisore, invece di aspettare la sua richiesta.
+- Sottotitoli: testuali (SRT, ASS, WebVTT, quelli dentro il file) convertiti in WebVTT e mandati come tracce (gli ASS perdono lo stile); a immagine (PGS, VobSub) stampati nel video con la conversione.
+- Dispositivi di prova: da decidere con l'utente. Ricerca del 2026-12-17: l'emulatore Android TV di Android Studio e Android dentro Docker su Windows non risultano utilizzabili come ricevitori Cast (le guide di Google presuppongono un dispositivo fisico; l'emulatore e Docker Desktop stanno dietro una rete virtuale che non fa passare la ricerca mDNS). Non esiste un ricevitore Cast open source completo. Serve un dispositivo vero sulla stessa rete.
+
+- [ ] Prova preliminare con l'`ffmpeg` di sviluppo e un dispositivo Google: lista HLS scritta a mano, spezzoni da 2, 4 e 6 s, invio progressivo a frammenti da 0,5 s; tempi di avvio e di salto misurati, anche con VLC. Decisioni annotate qui
+- [ ] Nucleo: indice dei fotogrammi chiave (Cues di MKV, `stss` di MP4, nessuna decodifica) e lista HLS (video copiato e conversione), con test
+- [ ] Windows: ricerca mDNS e protocollo Cast (connessione, avvio, play/pausa, salti, volume, stato, tracce, disconnessione)
+- [ ] Trasmissione diretta, con sottotitoli in WebVTT
+- [ ] Spezzoni a richiesta con reimpacchettamento e conversione: annullamento e ripartenza sui salti, anticipo, pulizia, invio progressivo, avvio anticipato
+- [ ] Verifica: test e clippy; prova reale con i tre casi e i sottotitoli; salti ripetuti, cambio di traccia, perdita della rete; tempi e carico confrontati con VLC
+- [ ] Release e sito aggiornati
+
+### 3.O Interfaccia chiara con più funzioni: regole, menu e tasti
+
+- Richiesta del 2026-12-17, dopo il confronto con VLC (`docs/confronto-vlc.md`): aggiungere le funzioni di VLC più usate (3.P), alcune utili a una parte degli utenti (3.Q) e i sottotitoli generati in locale (3.R). Condizione dell'utente: l'interfaccia deve restare chiara e facile da navigare anche con molte opzioni in più. Questa sezione fissa le regole e riordina il menu prima di aggiungere le funzioni; 3.P, 3.Q e 3.R le rispettano.
+- Regole dell'interfaccia:
+  - La barra dei comandi non cambia: nessun pulsante nuovo per queste funzioni. Sullo schermo resta solo ciò che serve a guardare.
+  - Ogni funzione nuova va nel sottomenu del suo argomento (Audio, Sottotitoli, Riproduzione, Video), non al primo livello. Il primo livello del menu non supera le voci di oggi (11 tra voci e sottomenu); ogni sottomenu ha al massimo 8 voci oltre all'elenco delle tracce.
+  - Una voce che non serve in quel momento è disattivata (per esempio Ruota con un file audio, Casuale con un file solo), mai nascosta in un posto diverso a seconda del caso.
+  - Le regolazioni a passi (ritardi, dimensione dei sottotitoli) si fanno con i tasti e un messaggio sullo schermo ("Sottotitoli +300 ms"); nel menu compaiono il valore attuale nell'etichetta e "Azzera", non un controllo per ogni passo.
+  - Ogni stato diverso dal normale (ripetizione, A-B, ritardi, dialoghi più chiari, rotazione) si vede: segno di spunta o valore nel menu, messaggio sullo schermo quando cambia, e per la ripetizione A-B il tratto evidenziato sulla barra di avanzamento. Si torna al normale con un'azione sola.
+  - Le impostazioni contengono solo le scelte che valgono per tutti i file (dimensione e sfondo dei sottotitoli, file recenti, dialoghi più chiari, dispositivo audio); le regolazioni del singolo file restano nel menu. Se il pannello supera una schermata, si divide in gruppi con un titolo (Riproduzione, Audio, Sottotitoli, Finestra).
+  - Ogni voce di menu che ha un tasto lo mostra accanto, come oggi; i tasti nuovi seguono VLC quando la lettera è libera.
+  - Nessuna funzione nuova rallenta l'avvio o il primo fotogramma.
+- Menu contestuale riordinato (11 voci al primo livello, come oggi):
+  - Audio: tracce · Ritardo (valore) · Azzera ritardo · Dispositivo ▸ · Dialoghi più chiari
+  - Sottotitoli: tracce · Carica sottotitoli… · Ritardo (valore) · Azzera ritardo · Dimensione ▸ · Sfondo scuro · Genera sottotitoli… (3.R)
+  - Riproduzione: Velocità ▸ · Ripetizione ▸ (Spenta, File, Cartella) · Ripeti da A a B · Casuale · Playlist
+  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸
+  - Sempre in primo piano · Picture-in-Picture
+  - Apri file… · Apri recenti ▸ · Impostazioni · Istantanea · Informazioni
+- Tasti nuovi (liberi oggi; da confermare nella prova d'uso):
+  - G / H: ritardo dei sottotitoli −/+ 100 ms (come VLC)
+  - Maiusc+G / Maiusc+H: ritardo dell'audio −/+ 50 ms (J e K di VLC sono già pausa e salto)
+  - D: dialoghi più chiari
+  - Ctrl+R: ripetizione (spenta, file, cartella)
+  - B: ripetizione A-B (punto A, punto B, spenta)
+  - Z: riempi lo schermo
+  - Ctrl+P: pannello playlist
+  - F1: riquadro con l'elenco dei tasti, diviso per argomento, chiuso con Esc o F1
+- Prova d'uso a fine 3.P e 3.Q: per ogni funzione nuova, partendo dal video in riproduzione, si arriva alla voce in al massimo due livelli di menu; menu e pannelli stanno nello schermo a 1366×768 e al 200% di scala; catture prima e dopo.
+
+- [ ] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
+- [ ] Pannello impostazioni diviso in gruppi con titolo, se le voci nuove lo fanno uscire da una schermata
+- [ ] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
+- [ ] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+
+### 3.P Funzioni di uso comune
+
+- Le lacune rispetto a VLC che riguardano la maggior parte degli utenti. libmpv le sa già fare quasi tutte: si aggiungono comandi e voci, non librerie, quindi l'installer non cresce.
+- Ritardo dei sottotitoli: proprietà `sub-delay`, passi da 100 ms. Ritardo dell'audio: `audio-delay`, passi da 50 ms (cuffie e casse Bluetooth).
+- Ritardi e tracce ricordati per file: `ResumeEntry` (oggi posizione, durata, data) guadagna ritardo dei sottotitoli, ritardo dell'audio e tracce scelte, facoltativi (`#[serde(default)]`, così i file vecchi si leggono ancora). Si salvano anche quando la posizione non è da riprendere; le tracce ricordate hanno la precedenza sulla scelta automatica per lingua.
+- File recenti: la tabella di ripresa conserva solo un hash, quindi serve un elenco a parte nel nucleo (`recent.json`, ultimi 20 percorsi con posizione e durata; i file spariti si tolgono quando si mostrano). Schermata vuota: "Continua a guardare" con fino a 5 file, miniatura (modulo `thumbnails`) e avanzamento; menu: "Apri recenti ▸" con fino a 10 file e "Cancella elenco". Impostazione "Ricorda i file recenti" (accesa), che spenta svuota l'elenco.
+- Dimensione dei sottotitoli: Piccola, Normale, Grande, Molto grande (`sub-scale` 0,75 · 1 · 1,25 · 1,5), nel menu e come predefinito nelle impostazioni. Sfondo scuro: `sub-border-style=background-box` per i sottotitoli di testo (SRT, WebVTT); gli ASS tengono il loro stile e cambiano solo dimensione. Lo spostamento sopra la barra (`sub-pos`) deve continuare a funzionare con ogni dimensione.
+- Ripetizione: Spenta, File (`loop-file`), Cartella. La playlist della cartella è del nucleo (`playlist.rs`, oggi senza giro), quindi "Cartella" si fa lì: dopo l'ultimo file torna al primo.
+- Dispositivo di uscita: elenco da `audio-device-list`, prima voce "Predefinito di Windows" (`auto`, segue i cambi di Windows). La scelta si ricorda per nome; se il dispositivo non c'è più si usa il predefinito con un messaggio.
+- Dialoghi più chiari: un filtro audio di FFmpeg (`af`) che comprime la dinamica e, quando l'uscita è stereo e la traccia multicanale, alza il canale centrale nel downmix. Filtro esatto da scegliere con prove d'ascolto sui campioni e un film vero; scelta ricordata nelle impostazioni. Carico sul processore misurato.
+- Più file insieme: oggi il trascinamento apre solo il primo file (`wndproc.rs`, `DragQueryFileW` con indice 0) e la seconda istanza passa un file solo. Più file trascinati o selezionati in Esplora risorse diventano la playlist, nell'ordine ricevuto, al posto di quella della cartella.
+
+- [ ] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
+- [ ] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
+- [ ] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
+- [ ] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
+- [ ] Windows: dialoghi più chiari, con il filtro scelto dopo le prove d'ascolto
+- [ ] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
+- [ ] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
+- [ ] Testi nuovi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; cuffie Bluetooth e uscita HDMI; prova d'uso della 3.O; avvio invariato
+- [ ] Release e sito aggiornati
+
+### 3.Q Video, ripetizione A-B e playlist
+
+- Funzioni utili a una parte degli utenti, scelte dall'utente il 2026-12-17. Escluse per ora: apri indirizzo, vai a un tempo, sottotitoli da OpenSubtitles, YouTube.
+- Riempi lo schermo: `panscan=1` taglia le bande nere fino a riempire la finestra (schermi 21:9, film letterbox); si combina con le proporzioni scelte; non si applica ai video a 360°.
+- Ripetizione A-B: `ab-loop-a` e `ab-loop-b`. B la prima volta fissa A, la seconda B, la terza la toglie; il tratto si vede sulla barra di avanzamento; si toglie da sola cambiando file.
+- Ruota: 0°, 90°, 180°, 270° (`video-rotate`), sommata alla rotazione dei metadati. La finestra si adatta alle nuove dimensioni secondo la 3.H; la rotazione si ricorda per file come i ritardi.
+- Deinterlacciamento automatico, senza interfaccia: per le registrazioni TV (`.ts`, DVD copiati). Verificare se mpv 0.42 accetta `deinterlace=auto`; altrimenti attivarlo solo per le tracce che il file dichiara interlacciate. Nessun costo sui video progressivi.
+- Casuale: ordine casuale della playlist senza ripetizioni, il file in corso resta il primo; spento si torna all'ordine naturale dal file in corso. Si combina con la ripetizione della cartella (nuovo ordine a ogni giro).
+- Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
+
+- [ ] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test
+- [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
+- [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
+- [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
+- [ ] Windows: casuale e pannello playlist
+- [ ] Testi nuovi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
+- [ ] Release e sito aggiornati
+
+### 3.R Sottotitoli generati e tradotti in locale
+
+- Richiesta del 2026-12-17: generare i sottotitoli dall'audio e tradurli, sul PC, senza servizi online. VLC li ha mostrati a gennaio 2025 ma non li ha ancora rilasciati (stabile 3.0.24): sarebbe la funzione con il vantaggio più netto.
+- Riconoscimento del parlato con whisper.cpp (licenza MIT) sulla GPU (Vulkan, che funziona con AMD, NVIDIA e Intel), con ripiego sul processore. Audio estratto con libmpv o con l'`ffmpeg.exe` già incluso.
+- Peso: nulla nell'installer. Motore e modello si scaricano alla prima richiesta, con dimensione mostrata prima di scaricare e verifica SHA-256, in `%LOCALAPPDATA%\Lanterna\models`; nelle impostazioni si vede lo spazio usato e si può cancellare.
+- Uso: Sottotitoli ▸ Genera sottotitoli… La generazione parte dalla posizione corrente e resta avanti rispetto alla riproduzione, così si guarda subito; i sottotitoli compaiono come una traccia in più e si salvano in cache per riaprire il file senza rifarli. Lingua del parlato riconosciuta da sola, modificabile.
+- Traduzione: whisper traduce solo verso l'inglese, per le altre lingue serve un modello di traduzione. Attenzione alle licenze: NLLB è solo per uso non commerciale e va escluso; da confrontare MADLAD-400 (Apache 2.0), i modelli Opus-MT (CC-BY 4.0, uno per coppia di lingue) e un piccolo modello linguistico con licenza aperta.
+- Traduzione con modelli esterni, in aggiunta a quella locale (che resta la predefinita): da considerare.
+  - Via API, con la chiave dell'utente: Gemini, Claude, OpenAI, usando solo i modelli veloci ed economici (fascia Flash, Haiku, mini). Esce dal PC solo il testo dei sottotitoli, non l'audio, e solo dopo un avviso esplicito. Chiave conservata in Gestione credenziali di Windows, non nel file delle impostazioni.
+  - Con modelli installati tramite app sul PC: le app desktop di ChatGPT e Claude non offrono un'interfaccia per altri programmi; Ollama e LM Studio sì (server locale compatibile con l'API di OpenAI), quindi un solo collegamento coprirebbe entrambi i casi.
+- Prima di costruire, una prova che decide modello, velocità e fattibilità; senza un risultato buono la sezione si ferma lì.
+
+- [ ] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su un film in italiano e uno in inglese; velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+- [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
+- [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
+- [ ] Traduzione nella lingua dei sottotitoli preferita
+- [ ] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale su più film; avvio invariato; nessun download senza conferma
+- [ ] Release e sito aggiornati
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
@@ -254,6 +620,14 @@
 - [x] Associazione dei formati video
 - Associazioni (passo 22): `Info.plist` dichiara un tipo di documento «Video» (ruolo Viewer, rango Alternate: Lanterna compare in «Apri con» e si può scegliere come predefinita, senza prendersi i file da sola) per i 14 formati di `VideoFiles.extensions` (stessa lista del core e del pannello Apri). Tutti hanno già un UTI di sistema; mkv, webm e ogv sono dichiarati anche come tipi importati per le versioni di macOS che non li conoscono. Verificato con `lsregister -f` e `NSWorkspace.urlsForApplications(toOpen:)`: Lanterna compare per tutte e 14. Un secondo file aperto con Finder o `open -a` sostituisce quello in riproduzione nella stessa finestra. Avvio invariato (mediana 233 ms). Windows non registra associazioni (nessun installer ancora).
 - [ ] Firma Developer ID, notarizzazione e DMG (rimandata: niente account sviluppatore per ora)
+- Prerequisito dalla fase 2: binding UniFFI per Swift.
+
+- [ ] Progetto Swift + AppKit che usa il nucleo tramite UniFFI
+- [ ] Video di mpv in un livello grafico nativo
+- [ ] Controlli sovrapposti, barra dei menu, schermo intero nativo
+- [ ] Now Playing, Picture-in-Picture, gesti del trackpad
+- [ ] Associazione dei formati, firma e notarizzazione
+- [ ] AirPlay verso Apple TV e televisori compatibili con le API di sistema (AVKit), riusando server HTTP, tabella di compatibilità e spezzoni HLS della 3.L e della 3.N; DLNA e Google Cast come su Windows
 
 ## Fase 5 — Rilascio
 
@@ -339,13 +713,27 @@
 - Nella macchina virtuale si fanno pacchetto e integrazione continua; la prova su un PC Linux vero e quella HDR richiedono hardware e restano all'utente.
 - [x] Passo 21: pacchetto Flatpak (manifesto per Flathub con runtime GNOME, libmpv e FFmpeg costruiti come moduli, metadati AppStream, licenze installate e mostrate in Informazioni), provato nella macchina virtuale.
   - Nota: manifesto `linux/flatpak/io.github.franz_89.Lanterna.yml` su GNOME 51 (GTK 4.24, libadwaita 1.10) con rust-stable 26.08; moduli costruiti da sorgenti fissate: libass, uchardet, FFmpeg 9.1 (LGPL, tutti i decodificatori, VA-API/Vulkan, dav1d del runtime), libplacebo, libdisplay-info, mpv 0.42 solo libmpv con `-Dgpl=false` (come Flathub fa per mpv e Celluloid: l'FFmpeg del runtime non ha H.264/HEVC); app compilata offline da `cargo-sources.json`. Permessi: ipc, wayland, fallback-x11, dri, pulseaudio, nome MPRIS, `xdg-pictures/Lanterna:create` e `host:ro` (serve per la playlist della cartella e i sottotitoli accanto al video). Il selettore dei file dà comunque un percorso del portale documenti (`/run/flatpak/doc/…`), con cui N/P non funzionava: nuovo `linux/src/portal.rs` che lo riporta al percorso vero con `GetHostPaths` (apertura da dialogo, trascinamento, «Apri con», MPRIS). Licenze in `/app/share/lanterna/licenses/` con il `README.txt` letto da Informazioni. Provato nella VM: stato vuoto, apertura dal dialogo del portale, h264, HEVC 4K, 360, sottotitoli, N/P, Ctrl+S in `~/Pictures/Lanterna`, `playerctl` dall'host, inibizione (vera in riproduzione, falsa in pausa), Informazioni con elenco, apertura delle note e della cartella delle licenze, trascinamento da File, `gio open` nella stessa istanza; decodifica software (VA-API non disponibile nella VM, né nel Flatpak né nativo). `--measure` (h264, 3 coppie alternate): finestra 1839-2232 ms nativo contro 2523-2718 ms Flatpak, primo fotogramma 5029-5320 contro 5012-5431 ms (più 12125 ms alla prima esecuzione a freddo). Per Flathub mancano: screenshot, licenza del progetto, e l'ID `io.github.franz_89.Lanterna` punta a `github.com/franz-89/lanterna`, ora rinominato `lanterna-player` (errori del linter di Flathub).
-- [ ] Passo 22: integrazione continua su GitHub Actions per x86_64 (compilazione, clippy, test e formato di `linux/`, più la costruzione del Flatpak), senza toccare i flussi esistenti.
-- [ ] Passo 23: verifica della fase 6.C (installazione del Flatpak da zero nella macchina virtuale, giro completo, documentazione).
+- [x] Passo 22: integrazione continua su GitHub Actions per x86_64 (compilazione, clippy, test e formato di `linux/`, più la costruzione del Flatpak), senza toccare i flussi esistenti.
+- [ ] Passo 23: verifica della fase 6.C (installazione del Flatpak da zero nella macchina virtuale, giro completo, documentazione). Spostato in fondo alla 6.D (passo 30), così la verifica copre anche le funzioni portate da Windows.
 - [ ] Prova su un PC Linux vero, a cura dell'utente: percorso video ottimizzato (`LANTERNA_VIDEO=offload`), X11 nativo, decodifica hardware, scala frazionaria, pacchetto Flatpak.
 - [ ] Uscita HDR vera (da provare su un PC con schermo HDR, vedi la sezione HDR della specifica): stato di colore PQ/BT.2020 su dmabuf in offload (`GdkDmabufTextureBuilder::set_color_state`) e sul percorso GtkGLArea, mpv con `target-trc=pq`, `target-prim=bt.2020` e framebuffer a 16 bit, verifica che GTK segnali la superficie al compositore, scelta di tornare all'SDR se non va
 
 ### 6.D Allineamento con Windows
 
 - Chiesto il 2026-12-17: finito lo sviluppo Linux (6.B e la parte della 6.C fattibile nella macchina virtuale), confrontare `initial-development` con l'app Linux e portare su Linux le funzionalità aggiunte a Windows nel frattempo.
-- [ ] Da dettagliare: elenco delle funzionalità nuove di Windows (dal confronto dei rami), un passo per gruppo di funzionalità.
+- Confronto fatto il 2026-12-17 su `initial-development` alla 0.4.0 (80 commit dopo l'ultimo allineamento). Su Windows sono complete: 3.E audio e altri formati, 3.F aggiornamenti automatici, 3.H dimensione della finestra, 3.I lingue, 3.J installer, 3.L trasmissione alla TV (DLNA), più il salvataggio della posizione alla fine della sessione. 3.N–3.R sono solo progetto anche su Windows: si portano quando Windows li avrà fatti.
+- Solo Windows, niente da portare: installer in Rust (3.J), aggiornamenti automatici (3.F: su Linux li fa Flatpak/Flathub, quindi niente interruttore nelle impostazioni), registro e tipi di file di Esplora risorse, SMTC (su Linux c'è MPRIS), regola del firewall di Windows.
+- Le tabelle dei testi restano una sola: Linux legge `windows-kit/i18n/*.toml` (stesse chiavi e stessi testi di Windows) e aggiunge le chiavi solo Linux da `linux/i18n/*.toml`. La crate `lanterna-kit` non si usa su Linux perché dipende da Direct2D e dal registro.
+- [ ] Passo 24: unione di `initial-development` in `linux-development`; nucleo e app Linux compilano, test del nucleo passano nella VM.
+- [ ] Passo 25: lingue dell'interfaccia (dieci lingue, impostazione Lingua con Automatico, cambio immediato, lingua di sistema da `LANGUAGE`/`LC_ALL`/`LC_MESSAGES`/`LANG`; voci del file `.desktop` e dei metadati AppStream tradotte).
+- [ ] Passo 26: audio e nuovi formati (finestra compatta con copertina, schermo intero audio, PiP/360°/anteprime/rapporto d'aspetto/screenshot disattivati, filtri della finestra Apri, `MimeType` audio e video nuovi nel `.desktop`, MPRIS con artista, album e copertina, ripresa audio solo da 20 minuti).
+- [ ] Passo 27: dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata) con la riga nelle impostazioni.
+- [ ] Passo 28: posizione di ripresa salvata quando la sessione finisce (spegnimento, uscita dalla sessione, `SIGTERM`/`SIGHUP`/`SIGINT`).
+- [ ] Passo 29: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli in SRT; `ffmpeg` del sistema o del Flatpak, codifica VA-API o software; permessi di rete del Flatpak).
+- [ ] Passo 30: verifica finale (assorbe il passo 23): Flatpak da zero nella VM, giro completo con le funzioni nuove, test, clippy, formato, documentazione.
+
+### 6.E In attesa dell'utente
+
+- Qui finisce tutto ciò che richiede un permesso o un intervento dell'utente (hardware, account, decisioni), così resta traccia e si riprende dopo.
+- [ ] Prove su un PC Linux vero e uscita HDR: vedi le ultime due voci della 6.C.
 

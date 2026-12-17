@@ -1,19 +1,10 @@
-//! Folder playlist: the video files next to the current one, in natural order.
+//! Folder playlist: the media files of the same kind next to the current one, in natural order.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-/// Extensions treated as video, lowercase without the dot.
-pub const VIDEO_EXTENSIONS: &[&str] =
-    &["mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
-        "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv"];
-
-/// True when the path has a known video extension.
-pub fn is_video_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-}
+use crate::formats::{MediaKind, kind_of_path};
+pub use crate::formats::{is_video_file, VIDEO_EXTENSIONS};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -65,14 +56,16 @@ pub struct FolderPlaylist {
 }
 
 impl FolderPlaylist {
-    /// Builds the playlist for `path`. An unreadable folder yields a one-item playlist.
+    /// Builds the playlist for `path`. Unknown extensions use video siblings.
+    /// An unreadable folder yields a one-item playlist.
     pub fn for_file(path: &Path) -> FolderPlaylist {
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
         let mut items: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
-                    .filter(|p| p.is_file() && is_video_file(p))
+                    .filter(|p| kind_of_path(p) == Some(kind) && p.is_file())
                     .collect()
             })
             .unwrap_or_default();
@@ -161,6 +154,19 @@ mod tests {
         assert!(pl.previous().is_some());
         assert!(pl.previous().is_none());
         assert_eq!(pl.index(), 0);
+    }
+
+    #[test]
+    fn lists_siblings_of_the_opened_files_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp3 = touch(dir.path(), "a.mp3");
+        let flac = touch(dir.path(), "b.flac");
+        let mkv = touch(dir.path(), "c.mkv");
+        let txt = touch(dir.path(), "d.txt");
+
+        assert_eq!(FolderPlaylist::for_file(&mp3).items(), &[mp3, flac]);
+        assert_eq!(FolderPlaylist::for_file(&mkv).items(), std::slice::from_ref(&mkv));
+        assert_eq!(FolderPlaylist::for_file(&txt).items(), &[mkv, txt]);
     }
 
     #[test]

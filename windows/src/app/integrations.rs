@@ -30,6 +30,23 @@ pub struct Integrations {
 }
 
 impl App {
+    pub(super) fn invalidate_audio_metadata(&mut self) {
+        self.integrations.title_sent = None;
+        self.integrations.timeline_sent = None;
+    }
+
+    pub(super) fn sync_smtc_cover(&self) {
+        if let Some(smtc) = &self.integrations.smtc {
+            smtc.set_thumbnail(self.cover.as_ref().map(|cover| cover.path.as_path()));
+        }
+    }
+
+    pub fn on_smtc_thumbnail_ready(&self) {
+        if let Some(smtc) = &self.integrations.smtc {
+            smtc.on_thumbnail_ready();
+        }
+    }
+
     pub(super) fn schedule_integrations(&mut self, delay_ms: u32) {
         if self.integrations.started {
             return;
@@ -99,9 +116,14 @@ impl App {
             Status::Paused
         });
         smtc.set_neighbours(can_previous, can_next);
-        if self.has_media && self.integrations.title_sent.as_deref() != Some(self.title.as_str()) {
-            smtc.set_title(&self.title);
+        if self.integrations.title_sent.as_deref() != Some(self.title.as_str())
+            && let Some(info) = &self.info
+        {
+            smtc.set_metadata(info.kind, &self.title, info.artist.as_deref(), info.album.as_deref());
             self.integrations.title_sent = Some(self.title.clone());
+            if let Some(cover) = &self.cover {
+                smtc.set_thumbnail(Some(&cover.path));
+            }
         }
         if !self.has_media {
             self.integrations.timeline_sent = None;
@@ -135,7 +157,7 @@ impl App {
 
     /// A media key or the "now playing" flyout asked for something.
     pub fn on_media_key(&mut self, key: MediaKey) {
-        if !self.has_media {
+        if !self.has_media || self.cast_media_key(key) {
             return;
         }
         match key {
