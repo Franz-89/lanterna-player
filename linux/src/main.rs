@@ -101,6 +101,8 @@ fn main() -> glib::ExitCode {
 
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
+    // Before anything is built: every label is read in the active language.
+    strings::apply_setting(settings.ui_language.as_deref());
     let bridge = Bridge::new();
     let startup = Rc::new(Startup::begin(file, settings.clone(), bridge.listener()));
     let controller = Controller::new(

@@ -190,9 +190,9 @@ impl Inner {
                     self.controller.frame_step(d > 0);
                     self.osd(
                         if d > 0 {
-                            strings::FRAME_FORWARD
+                            strings::frame_forward()
                         } else {
-                            strings::FRAME_BACK
+                            strings::frame_back()
                         },
                         theme::OSD_HOLD,
                     );
@@ -215,9 +215,9 @@ impl Inner {
                 let muted = self.controller.state().muted;
                 self.osd(
                     if muted {
-                        strings::MUTED
+                        strings::muted()
                     } else {
-                        strings::UNMUTED
+                        strings::unmuted()
                     },
                     theme::OSD_HOLD,
                 );
@@ -313,9 +313,9 @@ impl Inner {
         if at_edge {
             self.osd(
                 if forward {
-                    strings::LAST_FILE
+                    strings::last_file()
                 } else {
-                    strings::FIRST_FILE
+                    strings::first_file()
                 },
                 theme::OSD_HOLD,
             );
@@ -335,7 +335,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if subs.is_empty() {
-            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            self.osd(strings::no_subtitles(), theme::OSD_HOLD);
             return;
         }
         let current = self.controller.state().subtitle_track;
@@ -361,7 +361,7 @@ impl Inner {
                     self.s.borrow_mut().last_subtitle = current;
                 }
                 self.controller.select_subtitle(None);
-                strings::SUBTITLES_OFF.to_string()
+                strings::subtitles_off().to_string()
             }
         };
         self.osd(&text, theme::OSD_HOLD);
@@ -376,7 +376,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Audio)
             .collect();
         if audio.is_empty() {
-            self.osd(strings::NO_AUDIO_TRACKS, theme::OSD_HOLD);
+            self.osd(strings::no_audio_tracks(), theme::OSD_HOLD);
             return;
         }
         let current = self
@@ -399,7 +399,7 @@ impl Inner {
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
     fn screenshot(self: &Rc<Self>) {
         let Some(dir) = screenshots_dir() else {
-            self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR);
+            self.osd(strings::screenshot_failed(), theme::OSD_HOLD_ERROR);
             return;
         };
         let title = self
@@ -411,7 +411,7 @@ impl Inner {
             .map(|s| s.to_string_lossy().into_owned());
         let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
         let base = if base.is_empty() {
-            strings::APP_NAME.to_string()
+            strings::app_name().to_string()
         } else {
             base
         };
@@ -482,5 +482,5 @@ fn screenshots_dir() -> Option<PathBuf> {
             .exists()
             .then(|| glib::home_dir().join("Pictures"))
     })?;
-    Some(pictures.join(strings::APP_NAME))
+    Some(pictures.join(strings::app_name()))
 }

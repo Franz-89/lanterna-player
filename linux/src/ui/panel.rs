@@ -112,7 +112,7 @@ fn frame(p: &Painter, f: Frame, content: impl FnOnce()) {
 pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
     let close_bg = highlight(s.hot == Some(Part::Close), s.pressed == Some(Part::Close));
     let f = Frame {
-        title: strings::SETTINGS_TITLE,
+        title: strings::settings_title(),
         close_bg,
         close_focused: s.focus_visible && s.focus == Stop::Close,
         height: s.height,
@@ -128,7 +128,7 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
         }
         let foot_top = s.row_top(s.rows.len()) - s.scroll;
         p.text(
-            strings::SETTINGS_FOOTNOTE,
+            strings::settings_footnote(),
             Rect::new(
                 theme::SETTINGS_PAD,
                 foot_top + 4.0,
@@ -290,7 +290,7 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
         a.pressed == Some(AboutPart::Close),
     );
     let f = Frame {
-        title: strings::MENU_ABOUT,
+        title: strings::menu_about(),
         close_bg,
         close_focused: a.focus_visible && a.focus == AboutPart::Close,
         height: a.height,
@@ -320,21 +320,21 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
         p.snap.restore();
 
         p.text(
-            strings::APP_NAME,
+            strings::app_name(),
             Rect::new(x, 140.0 - sy, iw, 44.0),
             Align::Center,
             Font::EMPTY_NAME,
             theme::TEXT,
         );
         p.text(
-            &format!("{} {}", strings::ABOUT_VERSION, a.version),
+            &format!("{} {}", strings::about_version(), a.version),
             a.version_rect(),
             Align::Center,
             Font::EMPTY_HINT,
             theme::TEXT_DIM,
         );
         p.text(
-            strings::ABOUT_TAGLINE,
+            strings::about_tagline(),
             Rect::new(x, 212.0 - sy, iw, 24.0),
             Align::Center,
             Font::EMPTY_HINT,
@@ -343,8 +343,8 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
 
         let radius = theme::CONTROL_RADIUS;
         for (part, label) in [
-            (AboutPart::Licences, strings::ABOUT_OPEN_LICENSES),
-            (AboutPart::Notices, strings::ABOUT_OPEN_NOTICES),
+            (AboutPart::Licences, strings::about_open_licenses()),
+            (AboutPart::Notices, strings::about_open_notices()),
         ] {
             let Some(r) = a.part_rect(part) else { continue };
             p.fill_rrect(
@@ -366,7 +366,7 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
             theme::BUTTON_BORDER,
         );
         p.text(
-            strings::ABOUT_COMPONENTS,
+            strings::about_components(),
             Rect::new(x, l.heading_y - sy, iw, 22.0),
             Align::Left,
             Font::BODY,
@@ -375,7 +375,7 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
 
         if a.components.is_empty() {
             p.text(
-                strings::ABOUT_NO_LICENSES,
+                strings::about_no_licenses(),
                 a.item_rect(0),
                 Align::Left,
                 Font::NOTE,

@@ -535,7 +535,7 @@ impl Inner {
                 alive(&weak, |i| match picked {
                     Some(path) => i.controller.open(path),
                     // Something was dropped but it cannot be opened: a remote file, or only folders.
-                    None if count > 0 => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    None if count > 0 => i.osd(strings::error_open(), theme::OSD_HOLD_ERROR),
                     None => {}
                 });
                 accepted
@@ -558,7 +558,7 @@ impl Inner {
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.open(path),
                     // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
-                    Ok(None) => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd(strings::error_open(), theme::OSD_HOLD_ERROR),
                     // Cancelled.
                     Err(_) => {}
                 }
@@ -795,28 +795,28 @@ impl Inner {
                 self.set_empty(false)
             }
             Update::Failed(_) => {
-                self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
+                self.osd(strings::error_engine(), theme::OSD_HOLD_ERROR);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
-                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                self.osd(strings::error_open(), theme::OSD_HOLD_ERROR);
                 if !self.s.borrow().wanted {
                     self.set_empty(true);
                 }
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {
-                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                self.osd(strings::error_open(), theme::OSD_HOLD_ERROR);
                 self.reset_to_empty();
             }
-            Update::Screenshot(true) => self.osd(strings::SCREENSHOT_SAVED, theme::OSD_HOLD),
+            Update::Screenshot(true) => self.osd(strings::screenshot_saved(), theme::OSD_HOLD),
             Update::Screenshot(false) => {
-                self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR)
+                self.osd(strings::screenshot_failed(), theme::OSD_HOLD_ERROR)
             }
-            Update::SubtitlesLoaded(true) => self.osd(strings::SUBTITLES_LOADED, theme::OSD_HOLD),
+            Update::SubtitlesLoaded(true) => self.osd(strings::subtitles_loaded(), theme::OSD_HOLD),
             Update::SubtitlesLoaded(false) => {
-                self.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR)
+                self.osd(strings::subtitles_failed(), theme::OSD_HOLD_ERROR)
             }
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
@@ -1609,9 +1609,9 @@ impl Inner {
                 let muted = self.controller.state().muted;
                 self.osd(
                     if muted {
-                        strings::MUTED
+                        strings::muted()
                     } else {
-                        strings::UNMUTED
+                        strings::unmuted()
                     },
                     theme::OSD_HOLD,
                 );
@@ -1678,13 +1678,13 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if tracks.is_empty() {
-            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            self.osd(strings::no_subtitles(), theme::OSD_HOLD);
             return;
         }
         if let Some(current) = self.controller.state().subtitle_track {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
-            self.osd(strings::SUBTITLES_OFF, theme::OSD_HOLD);
+            self.osd(strings::subtitles_off(), theme::OSD_HOLD);
             return;
         }
         let last = self.s.borrow().last_subtitle;

@@ -12,6 +12,7 @@ use crate::theme;
 /// The settings the panel edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowId {
+    UiLanguage,
     AudioLanguage,
     SubtitleLanguage,
     SubtitleMode,
@@ -66,7 +67,12 @@ impl Row {
             Control::Stepper { options, selected } | Control::Segmented { options, selected } => {
                 options.get(*selected).cloned().unwrap_or_default()
             }
-            Control::Switch { on } => if *on { "S\u{ec}" } else { "No" }.to_string(),
+            Control::Switch { on } => if *on {
+                strings::setting_yes()
+            } else {
+                strings::setting_no()
+            }
+            .to_string(),
         }
     }
 
@@ -124,19 +130,9 @@ pub enum PanelKey {
 
 // ---------------------------------------------------------------------------- value tables
 
-/// Languages offered for the audio and subtitle preferences (ISO 639-1 code, Italian name).
-pub const LANGUAGES: [(&str, &str); 10] = [
-    ("it", "Italiano"),
-    ("en", "Inglese"),
-    ("fr", "Francese"),
-    ("de", "Tedesco"),
-    ("es", "Spagnolo"),
-    ("pt", "Portoghese"),
-    ("ja", "Giapponese"),
-    ("ko", "Coreano"),
-    ("zh", "Cinese"),
-    ("ru", "Russo"),
-];
+/// Languages offered for the audio and subtitle preferences (ISO 639-1 codes); their names come
+/// from the interface language.
+pub const LANGUAGES: [&str; 10] = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"];
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
@@ -144,15 +140,18 @@ const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, Subt
 /// Choices of a language row (the languages, then "Nessuna") and the one matching `current`
 /// (the first preferred language). An unknown current language is listed first.
 pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
-    let mut options: Vec<String> = LANGUAGES.iter().map(|(_, n)| (*n).to_string()).collect();
-    options.push(strings::NO_LANGUAGE.to_string());
+    let mut options: Vec<String> = LANGUAGES
+        .iter()
+        .map(|c| strings::language_name(c).unwrap_or(c).to_string())
+        .collect();
+    options.push(strings::no_language().to_string());
     let Some(code) = current
         .map(str::to_ascii_lowercase)
         .filter(|c| !c.is_empty())
     else {
         return (options, LANGUAGES.len());
     };
-    if let Some(i) = LANGUAGES.iter().position(|(c, _)| *c == code) {
+    if let Some(i) = LANGUAGES.iter().position(|c| *c == code) {
         return (options, i);
     }
     options.insert(
@@ -166,11 +165,11 @@ pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
 /// for `list`: the choice goes first, the other entries stay as fall-backs.
 pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
     let first = list.first().map(String::as_str);
-    let unknown_first = first.is_some_and(|c| !LANGUAGES.iter().any(|(l, _)| *l == c));
+    let unknown_first = first.is_some_and(|c| !LANGUAGES.contains(&c));
     let offset = usize::from(unknown_first);
     let mut out: Vec<String> = Vec::new();
     if index >= offset && index - offset < LANGUAGES.len() {
-        out.push(LANGUAGES[index - offset].0.to_string());
+        out.push(LANGUAGES[index - offset].to_string());
     } else if index < offset {
         out.extend(first.map(str::to_string));
     }
@@ -182,16 +181,42 @@ pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
     out
 }
 
+/// Choices of the interface-language row (Automatic, then every language in its own name) and
+/// the one matching `current`. A stored language that matches nothing shows as Automatic.
+pub fn ui_language_options(current: Option<&str>) -> (Vec<String>, usize) {
+    let mut options = vec![strings::setting_ui_language_auto().to_string()];
+    options.extend(
+        strings::UI_LANGUAGES
+            .iter()
+            .map(|(_, name)| (*name).to_string()),
+    );
+    let selected = current
+        .and_then(strings::match_language)
+        .and_then(|lang| strings::UI_LANGUAGES.iter().position(|(l, _)| *l == lang))
+        .map_or(0, |i| i + 1);
+    (options, selected)
+}
+
 /// The rows for the current settings.
 pub fn rows_for(s: &Settings) -> Vec<Row> {
+    let (ui, ui_i) = ui_language_options(s.ui_language.as_deref());
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
     let segmented =
         |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
     vec![
         Row {
+            id: RowId::UiLanguage,
+            label: strings::setting_ui_language(),
+            hint: None,
+            control: Control::Stepper {
+                options: ui,
+                selected: ui_i,
+            },
+        },
+        Row {
             id: RowId::AudioLanguage,
-            label: strings::SETTING_AUDIO_LANGUAGE,
+            label: strings::setting_audio_language(),
             hint: None,
             control: Control::Stepper {
                 options: audio,
@@ -200,7 +225,7 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
         },
         Row {
             id: RowId::SubtitleLanguage,
-            label: strings::SETTING_SUBTITLE_LANGUAGE,
+            label: strings::setting_subtitle_language(),
             hint: None,
             control: Control::Stepper {
                 options: subs,
@@ -209,13 +234,13 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
         },
         Row {
             id: RowId::SubtitleMode,
-            label: strings::SETTING_SUBTITLE_MODE,
+            label: strings::setting_subtitle_mode(),
             hint: None,
             control: segmented(
                 vec![
-                    strings::MODE_AUTO.into(),
-                    strings::MODE_ALWAYS.into(),
-                    strings::MODE_NEVER.into(),
+                    strings::mode_auto().into(),
+                    strings::mode_always().into(),
+                    strings::mode_never().into(),
                 ],
                 MODES
                     .iter()
@@ -225,26 +250,26 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
         },
         Row {
             id: RowId::RememberPosition,
-            label: strings::SETTING_REMEMBER,
-            hint: Some(strings::SETTING_REMEMBER_HINT),
+            label: strings::setting_remember(),
+            hint: Some(strings::setting_remember_hint()),
             control: Control::Switch {
                 on: s.remember_position,
             },
         },
         Row {
             id: RowId::HardwareDecoding,
-            label: strings::SETTING_HWDEC,
-            hint: Some(strings::SETTING_HWDEC_HINT),
+            label: strings::setting_hwdec(),
+            hint: Some(strings::setting_hwdec_hint()),
             control: Control::Switch {
                 on: s.hardware_decoding,
             },
         },
         Row {
             id: RowId::SeekStep,
-            label: strings::SETTING_SEEK_STEP,
+            label: strings::setting_seek_step(),
             hint: None,
             control: segmented(
-                SEEK_STEPS.iter().map(|v| format!("{v} s")).collect(),
+                SEEK_STEPS.iter().map(|v| strings::seek_step(*v)).collect(),
                 SEEK_STEPS
                     .iter()
                     .position(|v| *v == s.seek_step_secs)
@@ -253,10 +278,13 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
         },
         Row {
             id: RowId::VolumeStep,
-            label: strings::SETTING_VOLUME_STEP,
+            label: strings::setting_volume_step(),
             hint: None,
             control: segmented(
-                VOLUME_STEPS.iter().map(|v| format!("{v} %")).collect(),
+                VOLUME_STEPS
+                    .iter()
+                    .map(|v| strings::volume_step(*v))
+                    .collect(),
                 VOLUME_STEPS
                     .iter()
                     .position(|v| *v == s.volume_step)
@@ -270,6 +298,13 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
 pub fn apply_change(s: &mut Settings, c: Change) -> bool {
     let before = s.clone();
     match c.row {
+        RowId::UiLanguage => {
+            s.ui_language = c
+                .index
+                .checked_sub(1)
+                .and_then(|i| strings::UI_LANGUAGES.get(i))
+                .map(|(lang, _)| lang.code().to_string());
+        }
         RowId::AudioLanguage => s.audio_languages = language_choice(&s.audio_languages, c.index),
         RowId::SubtitleLanguage => {
             s.subtitle_languages = language_choice(&s.subtitle_languages, c.index)
@@ -560,13 +595,62 @@ mod tests {
             ..Settings::default()
         };
         let rows = rows_for(&s);
-        assert_eq!(rows[0].selected_label(), "Francese");
-        assert_eq!(rows[1].selected_label(), strings::NO_LANGUAGE);
-        assert_eq!(rows[2].selected(), 1);
-        assert_eq!(rows[3].selected(), 0);
-        assert_eq!(rows[4].selected(), 1);
-        assert_eq!(rows[5].selected_label(), "10 s");
-        assert_eq!(rows[6].selected_label(), "2 %");
+        assert_eq!(rows[0].id, RowId::UiLanguage);
+        assert_eq!(
+            rows[0].selected_label(),
+            strings::setting_ui_language_auto()
+        );
+        assert_eq!(rows[1].selected_label(), "Francese");
+        assert_eq!(rows[2].selected_label(), strings::no_language());
+        assert_eq!(rows[3].selected(), 1);
+        assert_eq!(rows[4].selected(), 0);
+        assert_eq!(rows[5].selected(), 1);
+        assert_eq!(rows[6].selected_label(), "10 s");
+        assert_eq!(rows[7].selected_label(), "2 %");
+    }
+
+    #[test]
+    fn interface_language_row_lists_automatic_then_every_language_by_its_own_name() {
+        let (options, selected) = ui_language_options(None);
+        assert_eq!(selected, 0);
+        assert_eq!(options.len(), 11);
+        assert_eq!(options[0], strings::setting_ui_language_auto());
+        assert_eq!(options[1], "Italiano");
+        assert_eq!(options[10], "한국어");
+        // A stored tag selects its language; one that matches nothing shows as Automatic.
+        assert_eq!(ui_language_options(Some("de")).1, 5);
+        assert_eq!(ui_language_options(Some("pt")).1, 6);
+        assert_eq!(ui_language_options(Some("zh-Hans")).1, 8);
+        assert_eq!(ui_language_options(Some("xx")).1, 0);
+    }
+
+    #[test]
+    fn interface_language_change_is_stored_and_automatic_clears_it() {
+        let mut s = Settings::default();
+        let pick = |s: &mut Settings, index| {
+            apply_change(
+                s,
+                Change {
+                    row: RowId::UiLanguage,
+                    index,
+                },
+            )
+        };
+        assert!(pick(&mut s, 6));
+        assert_eq!(s.ui_language.as_deref(), Some("pt-BR"));
+        assert!(pick(&mut s, 2));
+        assert_eq!(s.ui_language.as_deref(), Some("en"));
+        assert!(pick(&mut s, 0));
+        assert_eq!(s.ui_language, None);
+        assert!(!pick(&mut s, 0), "Automatic again changes nothing");
+    }
+
+    #[test]
+    fn audio_language_names_follow_the_interface_language() {
+        strings::set_language(strings::Lang::En);
+        let (options, _) = language_options(Some("it"));
+        assert_eq!(options[0], "Italian");
+        strings::set_language(strings::Lang::It);
     }
 
     #[test]
@@ -659,7 +743,7 @@ mod tests {
             "Shift+Tab wraps through the close button"
         );
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(6), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(7), "and then to the last row");
         assert_eq!(
             p.key(PanelKey::Left),
             Outcome::Changed(Change {
@@ -672,7 +756,7 @@ mod tests {
             Outcome::None,
             "segmented rows do not wrap"
         );
-        p.focus = Stop::Row(3);
+        p.focus = Stop::Row(4);
         assert_eq!(
             p.key(PanelKey::Activate),
             Outcome::Changed(Change {
@@ -699,15 +783,15 @@ mod tests {
             ..Settings::default()
         };
         let mut p = SettingsPanel::new(rows_for(&s), 700.0);
-        assert_eq!(p.rows[0].selected_label(), "Olandese");
+        assert_eq!(p.rows[1].selected_label(), "Olandese");
         let mut shown = Vec::new();
         for _ in 0..3 {
-            let Outcome::Changed(c) = p.click(Part::Next(0)) else {
+            let Outcome::Changed(c) = p.click(Part::Next(1)) else {
                 panic!("a change")
             };
             assert!(apply_change(&mut s, c));
             p.refresh(&s);
-            shown.push((p.rows[0].selected_label(), s.audio_languages[0].clone()));
+            shown.push((p.rows[1].selected_label(), s.audio_languages[0].clone()));
         }
         assert_eq!(shown[0], ("Italiano".to_string(), "it".to_string()));
         assert_eq!(
@@ -722,9 +806,9 @@ mod tests {
     fn steppers_wrap_and_mouse_hides_the_focus_ring() {
         let mut p = panel();
         p.focus_visible = true;
-        let last = p.rows[0].option_count() - 1;
+        let last = p.rows[1].option_count() - 1;
         assert_eq!(
-            p.click(Part::Previous(0)),
+            p.click(Part::Previous(1)),
             Outcome::Changed(Change {
                 row: RowId::AudioLanguage,
                 index: last
@@ -732,37 +816,37 @@ mod tests {
         );
         assert!(!p.focus_visible);
         assert_eq!(
-            p.click(Part::Next(0)),
+            p.click(Part::Next(1)),
             Outcome::Changed(Change {
                 row: RowId::AudioLanguage,
                 index: 0
             })
         );
         assert_eq!(
-            p.click(Part::Segment(2, 2)),
+            p.click(Part::Segment(3, 2)),
             Outcome::Changed(Change {
                 row: RowId::SubtitleMode,
                 index: 2
             })
         );
-        assert_eq!(p.click(Part::Segment(2, 2)), Outcome::None);
+        assert_eq!(p.click(Part::Segment(3, 2)), Outcome::None);
         assert_eq!(p.click(Part::Close), Outcome::Close);
     }
 
     #[test]
     fn hit_testing_follows_the_scroll_and_ignores_rows_under_the_header() {
-        let mut p = SettingsPanel::new(rows_for(&Settings::default()), 300.0);
+        let mut p = SettingsPanel::new(rows_for(&Settings::default()), 400.0);
         let parts = p.parts();
         let seg = parts
             .iter()
-            .find(|(part, _)| *part == Part::Segment(2, 1))
+            .find(|(part, _)| *part == Part::Segment(3, 1))
             .map(|(_, r)| *r)
             .unwrap();
         let (cx, cy) = seg.center();
-        assert_eq!(p.hit(cx, cy), Some(Part::Segment(2, 1)));
-        assert!(p.max_scroll() > 100.0, "300 dip cannot hold all rows");
+        assert_eq!(p.hit(cx, cy), Some(Part::Segment(3, 1)));
+        assert!(p.max_scroll() > 100.0, "400 dip cannot hold all rows");
         p.scroll_by(30.0);
-        assert_eq!(p.hit(cx, cy - p.scroll), Some(Part::Segment(2, 1)));
+        assert_eq!(p.hit(cx, cy - p.scroll), Some(Part::Segment(3, 1)));
         assert_eq!(
             p.hit(cx, cy),
             None,

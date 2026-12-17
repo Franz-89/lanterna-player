@@ -282,7 +282,7 @@ impl Inner {
         self.sync_compass();
         self.sync_render();
         if projection.is_unsupported() {
-            self.osd(strings::OSD_360_UNSUPPORTED, theme::OSD_HOLD);
+            self.osd(strings::osd_360_unsupported(), theme::OSD_HOLD);
         }
     }
 
@@ -309,9 +309,9 @@ impl Inner {
         if p.is_360() != was_360 {
             self.osd(
                 if p.is_360() {
-                    strings::OSD_360_ON
+                    strings::osd_360_on()
                 } else {
-                    strings::OSD_360_OFF
+                    strings::osd_360_off()
                 },
                 theme::OSD_HOLD,
             );

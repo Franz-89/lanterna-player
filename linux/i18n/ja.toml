@@ -1,0 +1,4 @@
+# Texts that exist only in the Linux app; the shared ones are in ../windows-kit/i18n.
+menu_button = "メイン メニュー"
+pip_keep_on_top_hint = "Alt+スペース → 常に最前面"
+seek_value = "{duration} のうち {position}"
