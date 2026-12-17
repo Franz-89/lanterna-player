@@ -17,6 +17,10 @@ use gtk::{gio, glib};
 const TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The real path of `path` when it is a document portal path the app can read there, else `path`.
+/// Only such paths reach the session bus: they exist only where a document portal serves a sandbox
+/// (`/run/flatpak/doc` inside the Flatpak, `/run/user/<uid>/doc` on the host), so a native run with
+/// ordinary paths never opens a bus connection here. The call is synchronous, on the main thread,
+/// with a short timeout.
 pub fn host_path(path: PathBuf) -> PathBuf {
     let runtime_dir = glib::user_runtime_dir();
     let Some((id, rest)) = document_id(&path, &runtime_dir) else {
@@ -29,13 +33,21 @@ pub fn host_path(path: PathBuf) -> PathBuf {
 }
 
 /// The document id and the path inside the document of a path under the document portal's mount:
-/// `/run/flatpak/doc` in the sandbox, `$XDG_RUNTIME_DIR/doc` outside it, optionally through
-/// `by-app/<app id>/`.
+/// `/run/flatpak/doc` in the sandbox, `/run/user/<uid>/doc` or `$XDG_RUNTIME_DIR/doc` outside it,
+/// optionally through `by-app/<app id>/`. Any other path gives `None`.
 fn document_id(path: &Path, runtime_dir: &Path) -> Option<(String, PathBuf)> {
     let inside = path
         .strip_prefix("/run/flatpak/doc")
         .or_else(|_| path.strip_prefix(runtime_dir.join("doc")))
-        .ok()?;
+        .ok()
+        .or_else(|| {
+            let user = path.strip_prefix("/run/user").ok()?;
+            let mut c = user.components();
+            let uid = c.next()?.as_os_str().to_str()?;
+            let doc = c.next()?.as_os_str();
+            (!uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()) && doc == "doc")
+                .then_some(c.as_path())
+        })?;
     let mut parts = inside.components().map(|c| match c {
         Component::Normal(s) => Some(s),
         _ => None,
@@ -76,12 +88,16 @@ fn lookup(id: &str) -> Option<PathBuf> {
     for i in 0..map.n_children() {
         let entry = map.child_value(i);
         if entry.child_value(0).str() == Some(id) {
-            let bytes = entry.child_value(1).fixed_array::<u8>().ok()?.to_vec();
-            let bytes = bytes.strip_suffix(&[0]).unwrap_or(&bytes);
-            return (!bytes.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(bytes)));
+            return path_from_bytes(entry.child_value(1).fixed_array::<u8>().ok()?);
         }
     }
     None
+}
+
+/// A path from the portal's byte string (`ay`): usually NUL-terminated, not necessarily UTF-8.
+fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    let bytes = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    (!bytes.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(test)]
@@ -134,6 +150,44 @@ mod tests {
                 "{p}"
             );
         }
+    }
+
+    #[test]
+    fn any_users_document_mount_is_recognised() {
+        let (id, rest) = document_id(
+            Path::new("/run/user/1001/doc/Gh78/clip.mkv"),
+            Path::new(RUNTIME),
+        )
+        .unwrap();
+        assert_eq!(
+            (id.as_str(), rest.as_path()),
+            ("Gh78", Path::new("clip.mkv"))
+        );
+        for p in [
+            "/run/user/abc/doc/Gh78/clip.mkv",
+            "/run/user/1001/docs/Gh78/clip.mkv",
+        ] {
+            assert!(
+                document_id(Path::new(p), Path::new(RUNTIME)).is_none(),
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn portal_bytes_become_paths() {
+        assert_eq!(
+            path_from_bytes(b"/home/me/clip.mkv\0").as_deref(),
+            Some(Path::new("/home/me/clip.mkv"))
+        );
+        assert_eq!(
+            path_from_bytes(b"/home/me/clip.mkv").as_deref(),
+            Some(Path::new("/home/me/clip.mkv"))
+        );
+        let latin1 = path_from_bytes(b"/home/me/caf\xe9.mkv\0").unwrap();
+        assert_eq!(latin1.as_os_str().as_bytes(), b"/home/me/caf\xe9.mkv");
+        assert_eq!(path_from_bytes(b"\0"), None);
+        assert_eq!(path_from_bytes(b""), None);
     }
 
     #[test]
