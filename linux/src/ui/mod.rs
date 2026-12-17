@@ -139,9 +139,9 @@ struct State {
     /// The part of the panel the button went down on.
     panel_pressed: Option<panel_ui::PanelPart>,
     /// Where the licence texts were found when the about panel opened.
-    licences: panel_ui::Licences,
-    /// What the player was last told about the subtitle strip: the inset and the window height.
-    sub_inset: (Option<u32>, u32),
+    licences: Option<panel_ui::Licences>,
+    /// The `sub-pos` (percent) the player was last told to use for the subtitles.
+    sub_pos: i64,
 }
 
 struct Inner {
@@ -228,8 +228,8 @@ impl Controls {
                 dialog_open: false,
                 panel_open: false,
                 panel_pressed: None,
-                licences: panel_ui::Licences::default(),
-                sub_inset: (None, 0),
+                licences: None,
+                sub_pos: layout::SUB_POS_DEFAULT,
             }),
         });
         let empty_shown = inner.empty.is_shown();

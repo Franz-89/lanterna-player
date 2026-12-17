@@ -237,6 +237,13 @@ impl SettingsPanel {
         SettingsPanel { rows, scroll: 0.0, height, hot: None, pressed: None, focus: Stop::Row(0), focus_visible: false }
     }
 
+    /// Rebuilds the rows from the settings after a change. A language row lists an unknown stored
+    /// language first, so the position of a choice shifts when the stored list changes: the rows must
+    /// follow, or the next choice would be read against the old list.
+    pub fn refresh(&mut self, s: &Settings) {
+        self.rows = rows_for(s);
+    }
+
     pub(super) fn row_top(&self, i: usize) -> f32 {
         theme::SETTINGS_HEADER_H + self.rows[..i].iter().map(Row::height).sum::<f32>()
     }
@@ -496,6 +503,23 @@ mod tests {
         p.focus = Stop::Close;
         assert_eq!(p.key(PanelKey::Activate), Outcome::Close);
         assert!(p.focus_visible);
+    }
+
+    #[test]
+    fn a_stored_language_that_is_not_listed_does_not_make_the_stepper_drift() {
+        let mut s = Settings { audio_languages: vec!["nl".into()], ..Settings::default() };
+        let mut p = SettingsPanel::new(rows_for(&s), 700.0);
+        assert_eq!(p.rows[0].selected_label(), "Olandese");
+        let mut shown = Vec::new();
+        for _ in 0..3 {
+            let Outcome::Changed(c) = p.click(Part::Next(0)) else { panic!("a change") };
+            assert!(apply_change(&mut s, c));
+            p.refresh(&s);
+            shown.push((p.rows[0].selected_label(), s.audio_languages[0].clone()));
+        }
+        assert_eq!(shown[0], ("Italiano".to_string(), "it".to_string()));
+        assert_eq!(shown[1], ("Inglese".to_string(), "en".to_string()), "what is shown is what is stored");
+        assert_eq!(shown[2], ("Francese".to_string(), "fr".to_string()));
     }
 
     #[test]

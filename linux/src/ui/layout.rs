@@ -118,6 +118,22 @@ pub fn bar_width_with_panel(client_w: f32, panel_t: f32) -> f32 {
     if panel_t > 0.0 { width.max(theme::BAR_MIN_W.min(bar_width(client_w))) } else { width }
 }
 
+/// mpv's default `sub-pos`: subtitles at the very bottom.
+pub const SUB_POS_DEFAULT: i64 = 100;
+
+/// The `sub-pos` the core sets for an inset (same arithmetic as the core's
+/// `subtitle_pos_for_inset`, margin of 22 px at 720 p): lets the controls send only when the
+/// player would actually move the subtitles.
+pub fn sub_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
+    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else { return SUB_POS_DEFAULT };
+    let h = f64::from(window_height_px);
+    let raise = f64::from(inset) - 22.0 * h / 720.0;
+    if raise <= 0.0 {
+        return SUB_POS_DEFAULT;
+    }
+    (100.0 - (raise * 100.0 / h).ceil()).clamp(0.0, 100.0) as i64
+}
+
 /// Where the side panel sits when fully shown: on the right edge, `top` below the window top (the
 /// header bar, when it is on screen), `SETTINGS_INSET` from the edges.
 pub fn panel_rect(client_w: f32, client_h: f32, top: f32) -> Rect {
@@ -307,6 +323,15 @@ mod tests {
         assert_eq!(subtitle_inset_px(0.5, 1.0), Some(42));
         assert_eq!(subtitle_inset_px(0.0, 2.0), None);
         assert_eq!(subtitle_inset_px(0.004, 1.0), None, "less than a pixel is nothing");
+    }
+
+    #[test]
+    fn many_fade_steps_give_few_subtitle_positions() {
+        let steps: std::collections::BTreeSet<i64> =
+            (0..=240).map(|i| sub_pos_for_inset(subtitle_inset_px(i as f32 / 240.0, 1.0), 720)).collect();
+        assert!(steps.len() <= 12, "{steps:?}");
+        assert_eq!(sub_pos_for_inset(None, 720), 100);
+        assert_eq!(sub_pos_for_inset(Some(84), 720), 91);
     }
 
     #[test]

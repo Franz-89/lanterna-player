@@ -126,9 +126,11 @@ impl Inner {
     }
 
     pub(super) fn open_about(self: &Rc<Self>) {
-        let found = discover_licences(&licence_bases());
+        // Looked up once: the files do not change while the app runs.
+        let cached = self.s.borrow().licences.clone();
+        let found = cached.unwrap_or_else(|| discover_licences(&licence_bases()));
         let (has_folder, has_notices) = (found.folder.is_some(), found.notices.is_some());
-        self.s.borrow_mut().licences = found.clone();
+        self.s.borrow_mut().licences = Some(found.clone());
         self.show_panel(|height| Panel::About(AboutPanel::new(found.components, has_folder, has_notices, height)));
     }
 
@@ -331,6 +333,11 @@ impl Inner {
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
                 if settings::apply_change(&mut current, change) {
+                    self.layer.with(|m| {
+                        if let Some(Panel::Settings(s)) = &mut m.panel {
+                            s.refresh(&current);
+                        }
+                    });
                     self.controller.update_settings(current);
                 }
             }
@@ -338,7 +345,7 @@ impl Inner {
     }
 
     fn about_outcome(self: &Rc<Self>, outcome: about::Outcome) {
-        let licences = self.s.borrow().licences.clone();
+        let licences = self.s.borrow().licences.clone().unwrap_or_default();
         match outcome {
             about::Outcome::None => {}
             about::Outcome::Close => self.close_panel(),
@@ -435,15 +442,9 @@ impl Inner {
             return;
         }
         let inset = if wanted { layout::subtitle_inset_px(t, scale) } else { None };
-        let changed = {
-            let mut s = self.s.borrow_mut();
-            let (last_inset, last_height) = s.sub_inset;
-            let changed = inset != last_inset || (inset.is_some() && height_px != last_height);
-            if changed {
-                s.sub_inset = (inset, height_px);
-            }
-            changed
-        };
+        // What mpv is told is a whole percentage: many steps of the fade give the same one.
+        let pos = layout::sub_pos_for_inset(inset, height_px);
+        let changed = std::mem::replace(&mut self.s.borrow_mut().sub_pos, pos) != pos;
         if changed {
             self.controller.set_subtitle_inset(inset, height_px);
         }
@@ -451,7 +452,7 @@ impl Inner {
 
     /// A new file replaces the player's state: send the inset again.
     pub(super) fn forget_subtitle_inset(&self) {
-        self.s.borrow_mut().sub_inset = (None, 0);
+        self.s.borrow_mut().sub_pos = layout::SUB_POS_DEFAULT;
     }
 }
 
