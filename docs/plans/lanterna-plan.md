@@ -1,7 +1,7 @@
 # Lanterna — piano di lavoro
 
 - Obiettivo: lettore video desktop veloce e curato, sopra libmpv, con le funzioni che servono alla maggior parte delle persone.
-- Architettura (opzione B): nucleo comune in Rust + interfaccia nativa per ogni sistema (Windows, poi macOS in Swift + AppKit). Linux rimandato (eventuale GTK4).
+- Architettura (opzione B): nucleo comune in Rust + interfaccia nativa per ogni sistema (Windows, poi macOS in Swift + AppKit, poi Linux in Rust + GTK4, vedi fase 6).
 - Priorità: qualità del programma (avvio, primo fotogramma, fluidità, HDR) prima della comodità di sviluppo.
 - Ambiente Windows verificato il 2026-12-16: Rust 1.100 (MSVC), Visual Studio Build Tools 2026, Windows SDK 10.0.26100. Mancano: .NET SDK, libmpv, uno strumento per estrarre archivi `.7z`.
 
@@ -263,3 +263,32 @@
 - Windows (fatto): libmpv LGPL compilata dai sorgenti con `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versioni fissate e verificate con SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). DLL da 51,6 MB invece di 123, avvio più rapido (1080p 191 contro 205 ms, 4K HDR 194 contro 229) e meno memoria; installer da 17,8 MB invece di 34,7, con i testi delle licenze e `THIRD-PARTY-NOTICES.txt`. Pannello "Informazioni su Lanterna" (menu contestuale) con versione, componenti e licenze lette da `licenses/README.txt`, pulsanti per aprire licenze e note. Mancano, come sul Mac: sorgenti o offerta scritta con i binari e URL pubblico del progetto nelle note.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS
+
+## Fase 6 — Interfaccia Linux (`linux/`)
+
+- Specifica in [docs/linux-app-spec.md](../linux-app-spec.md): Rust + GTK4 + libadwaita, nucleo usato direttamente; cornice e menu da GNOME, dentro la finestra la grafica di Windows. Wayland prima, X11 funzionante.
+- Si sviluppa sul Mac in una macchina virtuale UTM con Fedora Workstation aarch64 (nessun PC Linux disponibile, deciso il 2026-12-17). Le misure nella VM servono solo a confrontare versioni tra loro; il percorso video ottimizzato e X11 nativo si verificano su un PC Linux vero (anche da chiavetta USB) prima del rilascio.
+- Ramo `linux-development`, creato da `macos-development` (contiene il contesto di rendering di libmpv nel nucleo) con `initial-development` unito. Ogni passo ha un ramo `linux-development-stepN-…` e una PR verso `linux-development`; gli aggiornamenti di Windows e Mac si uniscono con un merge (mai rebase).
+- Tutto il codice Linux sta in `linux/` (crate `lanterna-linux` con `[workspace]` e `Cargo.lock` propri): niente modifiche a `core/` o al `Cargo.toml` della radice, salvo necessità (da segnalare nella PR).
+- ID applicazione `io.github.franz_89.Lanterna`.
+
+### 6.0 Prototipo nella macchina virtuale
+
+- [x] Specifica e piano (passo 0)
+- [ ] VM pronta (passo 1): UTM con backend QEMU e schermo `virtio-gpu-gl`, Fedora Workstation aarch64, accesso SSH dal Mac con chiave, RPM Fusion con `ffmpeg` completo, `gtk4-devel`, `libadwaita-devel`, `mpv-libs`, `libepoxy-devel`, Rust; repository clonato nella VM, `bash tools/make-samples.sh` e `cargo test -p lanterna-core` passano. Sezione Linux nel README (requisiti e setup)
+- [ ] Finestra vuota (passo 2): crate `linux/` con `AdwApplication` (ID sopra, `HANDLES_OPEN`, istanza singola), finestra nera con stile scuro forzato e senza lampo bianco, header bar trasparente sopra il contenuto, apertura di un file da riga di comando, `--measure` con la riga `LANTERNA_TIMING` (finestra visibile)
+- [ ] Video con `GtkGLArea` + render API (passo 3): il player si crea su un thread in parallelo all'avvio di GTK, mpv disegna nell'area GL, callback del nucleo passate al main loop di GLib; `--measure` completo (file caricato, primo fotogramma); input lasciato all'app
+- [ ] Prove e misure (passo 4): 1080p H.264 di `samples/` senza scatti nella VM; ridimensionamento e schermo intero senza fotogrammi neri o vecchi (catture della finestra UTM durante l'azione); prova sotto XWayland (`GDK_BACKEND=x11`); misure di `--measure` registrate qui come riferimento della VM
+- [ ] Scrivere i passi della fase 6.A con quanto imparato nel prototipo
+
+### 6.A Base dell'app
+
+- [ ] Da dettagliare alla fine della 6.0: controller del player, elementi sopra il video con la grafica di Windows, input e scorciatoie, memoria della finestra, schermata vuota, impostazioni, miniature, percorso video ottimizzato (dmabuf + `GtkGraphicsOffload`, attivabile con `LANTERNA_VIDEO=offload`)
+
+### 6.B Integrazioni Linux
+
+- [ ] Da dettagliare: MPRIS (tasti multimediali e controlli di GNOME), file `.desktop` e tipi MIME, trascinamento di file, blocco del salvaschermo durante la riproduzione, video a 360°, valutazione HDR
+
+### 6.C Distribuzione
+
+- [ ] Da dettagliare: Flatpak (Flathub), build e test x86_64 su GitHub Actions, prova su un PC Linux vero (percorso ottimizzato, X11 nativo), licenze
