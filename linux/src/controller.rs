@@ -663,6 +663,27 @@ impl Controller {
 
     // ---- settings
 
+    /// Applies new settings: the player re-applies what it can to the open file and the next ones,
+    /// and the file on disk follows after a short quiet time. The volume the settings hold is the
+    /// controller's own, so it is kept.
+    pub fn update_settings(&self, mut new: Settings) {
+        {
+            let mut current = self.settings.borrow_mut();
+            new.volume = current.volume;
+            new.window = current.window;
+            *current = new.clone();
+        }
+        self.run("update settings", None, move |p| p.update_settings(new));
+        self.schedule_save();
+    }
+
+    /// Keeps the subtitles above the bar: `inset_px` is the height of the strip at the bottom of the
+    /// window (physical pixels) they must stay above, `None` for the default place. Only the latest
+    /// value of a burst reaches the player.
+    pub fn set_subtitle_inset(&self, inset_px: Option<u32>, window_height_px: u32) {
+        self.run("subtitle position", Some("subtitle-inset"), move |p| p.set_subtitle_bottom_inset(inset_px, window_height_px));
+    }
+
     fn schedule_save(&self) {
         if !self.persist || self.save_timer.borrow().is_some() {
             return;

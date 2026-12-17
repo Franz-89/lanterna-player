@@ -105,10 +105,56 @@ pub fn bar_width(client_w: f32) -> f32 {
     (client_w - 2.0 * theme::BAR_MARGIN).clamp(0.0, theme::BAR_MAX_W)
 }
 
+/// Width of the video area left of the side panel while it is open (`panel_t` is 1) or sliding:
+/// the bar, the tooltip and the centred feedback lay out within it.
+pub fn content_width(client_w: f32, panel_t: f32) -> f32 {
+    (client_w - (theme::SETTINGS_W + theme::SETTINGS_INSET) * panel_t.clamp(0.0, 1.0)).max(0.0)
+}
+
+/// Width of the bar with the side panel at `panel_t`: it shrinks to the room left, but never below
+/// what the window itself could hold of the minimum.
+pub fn bar_width_with_panel(client_w: f32, panel_t: f32) -> f32 {
+    let width = bar_width(content_width(client_w, panel_t));
+    if panel_t > 0.0 { width.max(theme::BAR_MIN_W.min(bar_width(client_w))) } else { width }
+}
+
+/// mpv's default `sub-pos`: subtitles at the very bottom.
+pub const SUB_POS_DEFAULT: i64 = 100;
+
+/// The `sub-pos` the core sets for an inset (same arithmetic as the core's
+/// `subtitle_pos_for_inset`, margin of 22 px at 720 p): lets the controls send only when the
+/// player would actually move the subtitles.
+pub fn sub_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
+    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else { return SUB_POS_DEFAULT };
+    let h = f64::from(window_height_px);
+    let raise = f64::from(inset) - 22.0 * h / 720.0;
+    if raise <= 0.0 {
+        return SUB_POS_DEFAULT;
+    }
+    (100.0 - (raise * 100.0 / h).ceil()).clamp(0.0, 100.0) as i64
+}
+
+/// Where the side panel sits when fully shown: on the right edge, `top` below the window top (the
+/// header bar, when it is on screen), `SETTINGS_INSET` from the edges.
+pub fn panel_rect(client_w: f32, client_h: f32, top: f32) -> Rect {
+    let inset = theme::SETTINGS_INSET;
+    Rect::new(client_w - theme::SETTINGS_W - inset, top + inset, theme::SETTINGS_W, (client_h - top - 2.0 * inset).max(0.0))
+}
+
 /// The bar in window coordinates, without the slide of its fade.
-pub fn bar_rect(client_w: f32, client_h: f32) -> Rect {
-    let w = bar_width(client_w);
-    Rect::new(((client_w - w) / 2.0).round().max(0.0), (client_h - theme::BAR_MARGIN - theme::BAR_H).round(), w, theme::BAR_H)
+pub fn bar_rect(client_w: f32, client_h: f32, panel_t: f32) -> Rect {
+    let w = bar_width_with_panel(client_w, panel_t);
+    let content = content_width(client_w, panel_t);
+    Rect::new(((content - w) / 2.0).round().max(0.0), (client_h - theme::BAR_MARGIN - theme::BAR_H).round(), w, theme::BAR_H)
+}
+
+/// Strip at the bottom of the window, in physical pixels, that subtitles must stay above while the
+/// bar is `controls_t` shown: the bar, its margin and a small gap, scaled by the fade so the
+/// subtitles move with it. `None` when the bar is gone.
+pub fn subtitle_inset_px(controls_t: f32, scale: f32) -> Option<u32> {
+    let logical = theme::BAR_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP;
+    let px = (logical * controls_t.clamp(0.0, 1.0) * scale.max(1.0)).round();
+    (px >= 1.0).then_some(px as u32)
 }
 
 /// Whether a control is a slider, a label or a button.
@@ -253,8 +299,39 @@ mod tests {
         assert_eq!(bar_width(2000.0), 960.0);
         assert_eq!(bar_width(500.0), 468.0);
         assert_eq!(bar_width(10.0), 0.0);
-        let r = bar_rect(1280.0, 720.0);
+        let r = bar_rect(1280.0, 720.0, 0.0);
         assert_eq!((r.x, r.y, r.w, r.h), (160.0, 644.0, 960.0, 60.0));
+    }
+
+    #[test]
+    fn the_side_panel_takes_room_from_the_bar() {
+        assert_eq!(content_width(1280.0, 0.0), 1280.0);
+        assert_eq!(content_width(1280.0, 1.0), 1280.0 - 372.0);
+        assert_eq!(content_width(100.0, 1.0), 0.0);
+        let open = bar_rect(1280.0, 720.0, 1.0);
+        assert_eq!(open.w, 908.0 - 32.0, "the bar fits the room left of the panel");
+        assert_eq!(open.x, 16.0);
+        assert_eq!(bar_rect(1280.0, 720.0, 0.0).w, 960.0);
+        // A small window keeps a usable bar even with the panel over most of it.
+        assert_eq!(bar_rect(400.0, 300.0, 1.0).w, theme::BAR_MIN_W);
+    }
+
+    #[test]
+    fn subtitles_lift_by_the_bar_footprint_and_follow_its_fade() {
+        assert_eq!(subtitle_inset_px(1.0, 1.0), Some(84));
+        assert_eq!(subtitle_inset_px(1.0, 2.0), Some(168));
+        assert_eq!(subtitle_inset_px(0.5, 1.0), Some(42));
+        assert_eq!(subtitle_inset_px(0.0, 2.0), None);
+        assert_eq!(subtitle_inset_px(0.004, 1.0), None, "less than a pixel is nothing");
+    }
+
+    #[test]
+    fn many_fade_steps_give_few_subtitle_positions() {
+        let steps: std::collections::BTreeSet<i64> =
+            (0..=240).map(|i| sub_pos_for_inset(subtitle_inset_px(i as f32 / 240.0, 1.0), 720)).collect();
+        assert!(steps.len() <= 12, "{steps:?}");
+        assert_eq!(sub_pos_for_inset(None, 720), 100);
+        assert_eq!(sub_pos_for_inset(Some(84), 720), 91);
     }
 
     #[test]

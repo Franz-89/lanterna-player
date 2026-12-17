@@ -245,6 +245,12 @@ fn draw_icon(pen: &Pen, icon: Icon) {
             pen.cr.set_line_width(LINE * pen.size);
             let _ = pen.cr.stroke();
         }
+        Icon::Close => {
+            pen.polyline(&[(-0.27, -0.27), (0.27, 0.27)], LINE);
+            pen.polyline(&[(-0.27, 0.27), (0.27, -0.27)], LINE);
+        }
+        Icon::ChevronLeft => pen.polyline(&[(0.12, -0.3), (-0.14, 0.0), (0.12, 0.3)], LINE),
+        Icon::ChevronRight => pen.polyline(&[(-0.12, -0.3), (0.14, 0.0), (-0.12, 0.3)], LINE),
         Icon::Windowed => {
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 pen.corner((0.16 * sx, 0.16 * sy), 0.28 * sx, 0.28 * sy);

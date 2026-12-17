@@ -165,9 +165,8 @@ impl Inner {
         };
         plain("open", true, |i| i.open_dialog());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
-        // The settings and about panels come with the next step: until then the items are greyed.
-        plain("settings", false, |_| {});
-        plain("about", false, |_| {});
+        plain("settings", true, |i| i.open_settings());
+        plain("about", true, |i| i.open_about());
         let disabled = gio::SimpleAction::new("disabled", None);
         disabled.set_enabled(false);
         actions.add_action(&disabled);

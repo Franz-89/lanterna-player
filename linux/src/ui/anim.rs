@@ -14,6 +14,8 @@ pub enum Target {
     Osd,
     /// Progress 0..1 of the centre play/pause glyph (scale up and fade out).
     Glyph,
+    /// How far the side panel (settings or about) has slid in: 0 gone, 1 shown.
+    Panel,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
 }

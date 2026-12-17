@@ -12,6 +12,7 @@ use gtk::subclass::prelude::*;
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
 use super::paint::{Align, Cache, Font, Painter};
+use super::panel::Panel;
 use crate::theme::{self, Color};
 
 /// Top of the OSD pill under the header bar.
@@ -50,6 +51,26 @@ pub struct Model {
     pub glyph_playing: bool,
     pub focused: Option<WidgetId>,
     pub tooltip: Option<Tooltip>,
+    /// The panel in the side slot (settings or about) and how far it has slid in: 0 gone, 1 shown.
+    pub panel: Option<Panel>,
+    pub panel_t: f32,
+    /// Height of the header bar while it is on screen: the panel starts below it.
+    pub panel_top: f32,
+}
+
+impl Model {
+    /// Brings what depends on the layer's size and on the side panel back in line: the width of
+    /// the bar and the height of the panel.
+    pub fn sync_geometry(&mut self, w: f32, h: f32) {
+        let bar_w = layout::bar_width_with_panel(w, self.panel_t);
+        if self.bar.width != bar_w {
+            self.bar.set_width(bar_w);
+        }
+        let height = layout::panel_rect(w, h, self.panel_top).h;
+        if let Some(panel) = self.panel.as_mut().filter(|p| p.height() != height) {
+            panel.set_height(height);
+        }
+    }
 }
 
 impl Default for Model {
@@ -66,6 +87,9 @@ impl Default for Model {
             glyph_playing: false,
             focused: None,
             tooltip: None,
+            panel: None,
+            panel_t: 0.0,
+            panel_top: 0.0,
         }
     }
 }
@@ -78,6 +102,8 @@ mod imp {
         pub model: RefCell<Model>,
         /// Textures of the glass panels and icons.
         pub cache: RefCell<Cache>,
+        /// Told when the layer is given a new size.
+        pub on_resize: RefCell<Option<std::rc::Rc<dyn Fn()>>>,
     }
 
     #[glib::object_subclass]
@@ -92,9 +118,10 @@ mod imp {
     impl WidgetImpl for Layer {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             self.parent_size_allocate(width, height, baseline);
-            let bar_w = layout::bar_width(width as f32);
-            if self.model.borrow().bar.width != bar_w {
-                self.model.borrow_mut().bar.set_width(bar_w);
+            self.model.borrow_mut().sync_geometry(width as f32, height as f32);
+            let on_resize = self.on_resize.borrow().clone();
+            if let Some(f) = on_resize {
+                f();
             }
         }
 
@@ -129,6 +156,11 @@ impl Layer {
         f(&mut self.imp().model.borrow_mut())
     }
 
+    /// `f` runs whenever the layer gets a new size (not while the model is borrowed).
+    pub fn connect_resized(&self, f: impl Fn() + 'static) {
+        *self.imp().on_resize.borrow_mut() = Some(std::rc::Rc::new(f));
+    }
+
     pub fn read<R>(&self, f: impl FnOnce(&Model) -> R) -> R {
         f(&self.imp().model.borrow())
     }
@@ -138,13 +170,15 @@ impl Layer {
 // Drawing
 
 fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
+    // The bar, the tooltip and the centred feedback keep to the room left of the side panel.
+    let cw = layout::content_width(w, m.panel_t);
     if m.wanted && m.controls_t > 0.0 {
         let t = m.controls_t;
         p.snap.push_opacity(f64::from(t));
         if m.header_visible {
             p.wash(Rect::new(0.0, 0.0, w, theme::TOP_H), 0.0, theme::TOP_SHADE);
         }
-        let r = layout::bar_rect(w, h);
+        let r = layout::bar_rect(w, h, m.panel_t);
         let slide = (1.0 - layout::settle(t)) * theme::BAR_SLIDE;
         p.snap.save();
         p.translate(r.x, r.y + slide);
@@ -155,16 +189,31 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         }
         p.snap.restore();
         if let Some(tip) = &m.tooltip {
-            draw_tooltip(p, tip, r.y, w);
+            draw_tooltip(p, tip, r.y, cw);
         }
         p.snap.pop();
     }
     if m.glyph_progress < 1.0 {
-        draw_glyph(p, m, w, h);
+        draw_glyph(p, m, cw, h);
     }
     if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
-        draw_osd(p, m, w, h);
+        draw_osd(p, m, cw, h);
     }
+    if let Some(panel) = m.panel.as_ref().filter(|_| m.panel_t > 0.0) {
+        draw_panel(p, panel, m.panel_t, layout::panel_rect(w, h, m.panel_top));
+    }
+}
+
+/// The side panel: a glass body that slides in from the right while it fades.
+fn draw_panel(p: &Painter, panel: &Panel, t: f32, at: Rect) {
+    let slide = (1.0 - layout::settle(t)) * theme::SETTINGS_SLIDE;
+    p.snap.push_opacity(f64::from(t));
+    p.glass(Rect::new(at.x + slide, at.y, at.w, at.h), theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
+    p.snap.save();
+    p.translate(at.x + slide, at.y);
+    panel.draw(p);
+    p.snap.restore();
+    p.snap.pop();
 }
 
 fn draw_widget(p: &Painter, w: &Widget) {

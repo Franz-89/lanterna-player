@@ -14,7 +14,7 @@ use crate::input::{self, Command, Key, Mods};
 use crate::{strings, util};
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
-fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
+pub(super) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
     Some(match key {
         gdk::Key::space => Key::Space,
         gdk::Key::Return | gdk::Key::KP_Enter => Key::Enter,
@@ -58,6 +58,11 @@ impl Inner {
         // A menu or a text field that has the focus keeps its keys (Space, Enter, arrows, Esc).
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
+        }
+        // An open panel takes its keys first; the others keep their meaning.
+        if self.panel_open() && self.panel_key(key, keycode, state) {
+            self.activity();
+            return glib::Propagation::Stop;
         }
         // The keyboard way to the context menu.
         if key == gdk::Key::Menu || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK)) {
@@ -119,6 +124,10 @@ impl Inner {
     /// The wheel: `delta` in steps (a notch is 1, positive is down) is the volume.
     pub(super) fn on_wheel(self: &Rc<Self>, delta: f64) {
         self.activity();
+        // Over an open panel the wheel scrolls it.
+        if self.panel_wheel(delta) {
+            return;
+        }
         let steps = self.s.borrow_mut().wheel.push(delta);
         if steps != 0 {
             self.execute(Command::VolumeStep(-steps));
@@ -182,8 +191,7 @@ impl Inner {
             Command::OpenFile => self.open_dialog(),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
-            // The settings panel comes with its own step.
-            Command::OpenSettings => {}
+            Command::OpenSettings => self.toggle_settings(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
