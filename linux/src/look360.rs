@@ -129,8 +129,7 @@ pub fn lerp_view(from: &ViewState, to: &ViewState, t: f64) -> ViewState {
 }
 
 /// Heading shown to the user: the yaw as a compass bearing, 0..359 (0 straight ahead, 90 to the right).
-/// Not used by the drawn compass; it is the number an accessible value of the compass would read.
-#[allow(dead_code)]
+/// Not used by the drawn compass; it is the number its accessible description reads.
 pub fn heading_degrees(yaw: f64) -> u32 {
     (yaw.rem_euclid(360.0).round() as u32) % 360
 }

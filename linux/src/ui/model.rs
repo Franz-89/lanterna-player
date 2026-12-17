@@ -121,6 +121,8 @@ pub struct Bar {
     pub width: f32,
     /// Picture-in-Picture: the compact bar with restore, play / pause and close.
     pub pip: bool,
+    /// The playback view last applied (read by the accessibility tree).
+    pub view: BarView,
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
@@ -164,6 +166,7 @@ impl Bar {
             widgets,
             width: 0.0,
             pip: false,
+            view: BarView::default(),
         };
         bar.set_width(BAR_MAX_W);
         bar
@@ -221,6 +224,9 @@ impl Bar {
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
     pub fn apply_view(&mut self, v: &BarView) -> bool {
         let before = self.widgets.clone();
+        if self.view != *v {
+            self.view = v.clone();
+        }
         let dur = v.duration.max(0.0);
         let frac = |t: f64| {
             if dur > 0.0 {

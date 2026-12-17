@@ -124,6 +124,11 @@ pub fn compass_help(heading: u32, fov: u32) -> String {
     format!("Direzione {heading}\u{b0}, campo visivo {fov}\u{b0}")
 }
 
+/// Accessibility value of the seek bar: "01:23 di 10:00".
+pub fn seek_value(position: &str, duration: &str) -> String {
+    format!("{position} di {duration}")
+}
+
 pub fn volume(percent: f64) -> String {
     format!("Volume {} %", percent.round() as i64)
 }

@@ -447,6 +447,8 @@ impl Inner {
 
     /// Tab and Shift+Tab: the focus ring moves along the controls of the bar.
     fn move_focus(self: &Rc<Self>, backwards: bool) {
+        // Keyboard navigation: the controls are described to a screen reader from now on.
+        self.layer.start_a11y();
         let order = self.layer.read(|m| m.bar.focus_order());
         if order.is_empty() {
             return;

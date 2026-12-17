@@ -163,9 +163,11 @@ impl Inner {
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let top = self.panel_top();
         let height = layout::panel_rect(w, h, top).h;
+        self.layer.start_a11y();
         self.layer.with(|m| {
             m.panel_top = top;
             m.panel = Some(make(height));
+            m.panel_open = true;
         });
         if !was_open {
             self.animate(Target::Panel, 1.0, theme::SETTINGS_FADE);
@@ -180,6 +182,7 @@ impl Inner {
             return;
         }
         self.s.borrow_mut().panel_pressed = None;
+        self.layer.with(|m| m.panel_open = false);
         self.animate(Target::Panel, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.layer.queue_draw();
