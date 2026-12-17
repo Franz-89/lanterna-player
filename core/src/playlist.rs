@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 /// Extensions treated as video, lowercase without the dot.
 pub const VIDEO_EXTENSIONS: &[&str] =
-    &["mkv", "mp4", "m4v", "mov", "avi", "webm", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv", "3gp"];
+    &["mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
+        "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv"];
 
 /// True when the path has a known video extension.
 pub fn is_video_file(path: &Path) -> bool {

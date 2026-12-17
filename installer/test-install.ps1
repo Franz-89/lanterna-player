@@ -10,7 +10,7 @@ $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Lanterna'
 $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Lanterna.lnk'
 $dataDir = Join-Path $env:APPDATA 'Lanterna'
 $sample = Join-Path $root 'samples\h264-1080p.mp4'
-$exts = 'mkv mp4 m4v mov avi webm wmv flv ts m2ts mpg mpeg ogv 3gp'.Split(' ')
+$exts = 'mkv mk3d mp4 m4v mov qt 3gp 3g2 avi divx webm wmv asf flv f4v ts mts m2ts m2t mpg mpeg m2v vob ogv ogm mxf rm rmvb dv'.Split(' ')
 $failed = 0
 $started = New-Object System.Collections.Generic.List[int]
 

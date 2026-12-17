@@ -37,7 +37,7 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 - Resume only when position > 15 s and position < duration − 30 s and position < 95 % of duration; clear the entry when the file reaches its end.
 
 ### `playlist` — folder playlist (unit-tested)
-- `FolderPlaylist::for_file(path)`: siblings with video extensions (mkv, mp4, m4v, mov, avi, webm, wmv, flv, ts, m2ts, mpg, mpeg, ogv, 3gp), sorted with natural, case-insensitive order (`ep2` before `ep10`), current index, `next()` / `previous()` without wrap-around.
+- `FolderPlaylist::for_file(path)`: siblings with video extensions (mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv), sorted with natural, case-insensitive order (`ep2` before `ep10`), current index, `next()` / `previous()` without wrap-around.
 
 ### `settings` — user settings (unit-tested)
 - `Settings` struct (serde, TOML) with defaults: `audio_languages = ["<os language>", "en"]`, `subtitle_languages` the same, `subtitle_mode = "auto"`, `volume = 100`, `remember_position = true`, `hardware_decoding = true`, `seek_step_secs = 5`, `volume_step = 5`.
