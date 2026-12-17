@@ -11,6 +11,7 @@ pub mod empty;
 mod scene;
 pub mod settings_panel;
 pub mod about_panel;
+pub mod shortcuts_panel;
 pub mod thumb;
 
 pub use lanterna_kit::{anim, gfx, widgets};
@@ -27,6 +28,7 @@ use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
+use self::shortcuts_panel::ShortcutsPanel;
 use self::thumb::{CoverArt, Image};
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
@@ -68,6 +70,8 @@ pub struct SettingsUi {
     pub model: SettingsPanel,
     /// The About panel takes the place of the settings in the same overlay while it is shown.
     pub about: Option<AboutPanel>,
+    /// So does the keyboard shortcuts panel, which is wider than the settings.
+    pub shortcuts: Option<ShortcutsPanel>,
     /// 0 hidden, 1 fully shown.
     t: f32,
 }
@@ -168,7 +172,12 @@ impl Ui {
         if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
             return full;
         }
-        let reserve = (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t();
+        // The wide shortcuts panel covers the video instead of squeezing it.
+        let reserve = if self.shortcuts_ref().is_some() {
+            0.0
+        } else {
+            (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t()
+        };
         (full - reserve).max(0.0)
     }
 
@@ -442,7 +451,16 @@ impl Ui {
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         let t = self.settings_t();
-        self.settings = Some(SettingsUi { model: SettingsPanel::new(rows, height), about: None, t });
+        let before = self.content_width_px();
+        self.settings = Some(SettingsUi {
+            model: SettingsPanel::new(rows, height),
+            about: None,
+            shortcuts: None,
+            t,
+        });
+        if self.content_width_px() != before {
+            self.layout();
+        }
         self.draw_settings()
     }
 
@@ -483,6 +501,10 @@ impl Ui {
                 a.set_height(h);
             }
         }
+        let w = self.shortcuts_width();
+        if let Some(p) = self.settings.as_mut().and_then(|s| s.shortcuts.as_mut()) {
+            p.set_size(w, h);
+        }
     }
 
     /// Shows the About panel in the overlay (replacing the settings if they are shown).
@@ -490,11 +512,89 @@ impl Ui {
         let height = self.settings_rect_px().h / self.scale;
         let panel = AboutPanel::new(components, has_licences, has_notices, height);
         let t = self.settings_t();
+        let before = self.content_width_px();
         match self.settings.as_mut() {
-            Some(s) => s.about = Some(panel),
-            None => self.settings = Some(SettingsUi { model: SettingsPanel::new(Vec::new(), height), about: Some(panel), t }),
+            Some(s) => {
+                s.about = Some(panel);
+                s.shortcuts = None;
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: Some(panel),
+                    shortcuts: None,
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
         self.draw_settings()
+    }
+
+    /// Width of the shortcuts panel for the current window, in dip.
+    fn shortcuts_width(&self) -> f32 {
+        ShortcutsPanel::width_for(self.client_dip().0)
+    }
+
+    pub fn shortcuts_ref(&self) -> Option<&ShortcutsPanel> {
+        self.settings.as_ref()?.shortcuts.as_ref()
+    }
+
+    /// Shows the shortcuts panel in the overlay (replacing the settings or the About panel if shown). It is
+    /// built here, on first use, so that the startup path never pays for it.
+    pub fn open_shortcuts(&mut self) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        // The widths come from DirectWrite, once, so the long texts of other languages fit.
+        let fonts = gfx::Fonts::new()?;
+        let measure = |t: &str, face| match face {
+            shortcuts_panel::Face::Cap => fonts.measure(t, &fonts.button),
+            shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
+        };
+        let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure);
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        match self.settings.as_mut() {
+            Some(s) => {
+                s.about = None;
+                s.shortcuts = Some(panel);
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: None,
+                    shortcuts: Some(panel),
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+
+    pub fn shortcuts_mut(&mut self) -> Option<&mut ShortcutsPanel> {
+        self.settings.as_mut().and_then(|s| s.shortcuts.as_mut())
+    }
+
+    /// What lies under a client-pixel point while the shortcuts panel is shown: `None` outside the panel.
+    pub fn shortcuts_hit(&self, x_px: i32, y_px: i32) -> Option<Option<shortcuts_panel::Part>> {
+        let p = self.shortcuts_ref()?;
+        let r = self.settings_rect_px();
+        if !r.contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        Some(p.hit(
+            (x_px as f32 - r.x) / self.scale,
+            (y_px as f32 - r.y) / self.scale,
+        ))
+    }
+
+    /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
+    pub fn overlay_width(&self) -> f32 {
+        self.shortcuts_ref().map_or(theme::SETTINGS_W, |p| p.width)
     }
 
     pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
@@ -520,7 +620,7 @@ impl Ui {
 
     /// Where the overlay sits when fully shown, in client pixels.
     pub fn settings_rect_px(&self) -> Rect {
-        let w = theme::SETTINGS_W * self.scale;
+        let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
         Rect::new((self.client_px.0 as f32 - w - inset).round(), inset, w, (self.client_px.1 as f32 - 2.0 * inset).max(0.0))
     }

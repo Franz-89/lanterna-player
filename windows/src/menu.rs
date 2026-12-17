@@ -193,21 +193,74 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
         .collect();
     spherical.push(Entry::Separator);
-    spherical.push(plain(Action::ResetView, strings::menu_shortcut(strings::reset_view(), "R"), false, s.is_360));
+    spherical.push(plain(
+        Action::ResetView,
+        strings::menu_shortcut(strings::reset_view(), "R"),
+        false,
+        s.is_360,
+    ));
+    let playback = vec![Entry::Submenu {
+        label: strings::menu_speed().into(),
+        enabled: s.has_media,
+        items: speeds,
+    }];
+    let video_items = vec![
+        Entry::Submenu {
+            label: strings::menu_aspect().into(),
+            enabled: video,
+            items: aspects,
+        },
+        Entry::Submenu {
+            label: strings::menu_360().into(),
+            enabled: video,
+            items: spherical,
+        },
+        Entry::Separator,
+        plain(
+            Action::Screenshot,
+            strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"),
+            false,
+            video,
+        ),
+    ];
     vec![
-        Entry::Submenu { label: strings::menu_audio().into(), enabled: !s.audio.is_empty(), items: audio },
-        Entry::Submenu { label: strings::menu_subtitles().into(), enabled: s.has_media, items: subtitles },
-        Entry::Submenu { label: strings::menu_speed().into(), enabled: s.has_media, items: speeds },
-        Entry::Submenu { label: strings::menu_aspect().into(), enabled: video, items: aspects },
-        Entry::Submenu { label: strings::menu_360().into(), enabled: video, items: spherical },
+        Entry::Submenu {
+            label: strings::menu_audio().into(),
+            enabled: !s.audio.is_empty(),
+            items: audio,
+        },
+        Entry::Submenu {
+            label: strings::menu_subtitles().into(),
+            enabled: s.has_media,
+            items: subtitles,
+        },
+        Entry::Submenu {
+            label: strings::menu_playback().into(),
+            enabled: s.has_media,
+            items: playback,
+        },
+        Entry::Submenu {
+            label: strings::menu_video().into(),
+            enabled: video,
+            items: video_items,
+        },
         Entry::Separator,
         plain(Action::ToggleTopmost, strings::always_on_top(), s.topmost || s.pip, !s.pip),
         plain(Action::TogglePip, strings::menu_shortcut(strings::picture_in_picture(), "I"), s.pip, video),
         Entry::Submenu { label: strings::text(strings::Key::MenuCast).into(), enabled: s.has_media, items: build_cast(&s.cast) },
         Entry::Separator,
-        plain(Action::OpenFile, strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"), false, true),
-        plain(Action::OpenSettings, strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"), false, true),
-        plain(Action::Screenshot, strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"), false, video),
+        plain(
+            Action::OpenFile,
+            strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"),
+            false,
+            true,
+        ),
+        plain(
+            Action::OpenSettings,
+            strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"),
+            false,
+            true,
+        ),
         plain(Action::OpenAbout, strings::menu_about(), false, true),
     ]
 }
@@ -385,25 +438,174 @@ mod tests {
         }
     }
 
+    /// The items of the submenu at `entries[index]`.
+    fn items(entries: &[Entry], index: usize) -> &[Entry] {
+        match &entries[index] {
+            Entry::Submenu { items, .. } => items,
+            other => panic!("not a submenu: {other:?}"),
+        }
+    }
+
+    fn submenu_with<'a>(items: &'a [Entry], label: &str) -> &'a Entry {
+        items
+            .iter()
+            .find(|e| matches!(e, Entry::Submenu { label: l, .. } if l == label))
+            .expect("submenu present")
+    }
+
+    /// The 360 submenu of the Video submenu.
+    fn spherical(entries: &[Entry]) -> Entry {
+        submenu_with(items(entries, 3), strings::menu_360()).clone()
+    }
+
+    #[test]
+    fn the_top_level_has_ten_entries_in_order() {
+        let entries = build(&state());
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| !matches!(e, Entry::Separator))
+                .count(),
+            10
+        );
+        let labels: Vec<&str> = entries
+            .iter()
+            .take(4)
+            .map(|e| match e {
+                Entry::Submenu { label, .. } => label.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                strings::menu_audio(),
+                strings::menu_subtitles(),
+                strings::menu_playback(),
+                strings::menu_video()
+            ]
+        );
+        assert_eq!(entries[4], Entry::Separator);
+        assert!(matches!(
+            &entries[5],
+            Entry::Item {
+                action: Action::ToggleTopmost,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&entries[7], Entry::Submenu { label, .. } if label == strings::text(strings::Key::MenuCast))
+        );
+        assert_eq!(entries[8], Entry::Separator);
+        assert!(matches!(
+            &entries[9],
+            Entry::Item {
+                action: Action::OpenFile,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[10],
+            Entry::Item {
+                action: Action::OpenSettings,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[11],
+            Entry::Item {
+                action: Action::OpenAbout,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn playback_holds_the_speed_with_the_current_one_checked() {
+        let entries = build(&state());
+        let speed = submenu_with(items(&entries, 2), strings::menu_speed());
+        assert_eq!(checked_labels(speed), vec![strings::speed_normal()]);
+        let Entry::Submenu { enabled, items, .. } = speed else {
+            unreachable!()
+        };
+        assert!(*enabled);
+        assert_eq!(items.len(), SPEEDS.len());
+    }
+
+    #[test]
+    fn video_holds_aspect_360_and_the_screenshot() {
+        let entries = build(&state());
+        let video = items(&entries, 3);
+        assert_eq!(
+            checked_labels(submenu_with(video, strings::menu_aspect())),
+            vec!["16:9"]
+        );
+        submenu_with(video, strings::menu_360());
+        assert!(matches!(
+            video.last(),
+            Some(Entry::Item {
+                action: Action::Screenshot,
+                enabled: true,
+                ..
+            })
+        ));
+        assert!(video.len() <= 8);
+        assert!(
+            !entries.iter().any(|e| matches!(
+                e,
+                Entry::Item {
+                    action: Action::Screenshot,
+                    ..
+                }
+            )),
+            "no screenshot at the top level"
+        );
+    }
+
     #[test]
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
         assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
-        assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
-        assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
     }
 
     #[test]
     fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
         let mut s = state();
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_auto()]);
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_auto()]
+        );
         s.projection = Some(ProjectionOverride::Flat);
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_off()]);
-        s.projection = Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::Mono });
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_on_180()]);
-        let reset_enabled = |s: &MenuState| match &build(s)[4] {
-            Entry::Submenu { items, .. } => items.iter().any(|i| matches!(i, Entry::Item { action: Action::ResetView, enabled: true, .. })),
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_off()]
+        );
+        s.projection = Some(ProjectionOverride::Equirectangular180 {
+            stereo: StereoLayout::Mono,
+        });
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_on_180()]
+        );
+        let reset_enabled = |s: &MenuState| match &spherical(&build(s)) {
+            Entry::Submenu { items, .. } => items.iter().any(|i| {
+                matches!(
+                    i,
+                    Entry::Item {
+                        action: Action::ResetView,
+                        enabled: true,
+                        ..
+                    }
+                )
+            }),
             _ => false,
         };
         assert!(!reset_enabled(&s));
@@ -420,14 +622,61 @@ mod tests {
 
     #[test]
     fn menu_without_media_disables_what_needs_a_file() {
-        let entries = build(&MenuState { speed: 1.0, ..MenuState::default() });
-        for e in &entries[..5] {
+        let entries = build(&MenuState {
+            speed: 1.0,
+            ..MenuState::default()
+        });
+        for e in &entries[..4] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
-        assert!(matches!(&entries[11], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
-        assert!(matches!(&entries[8], Entry::Submenu { enabled: false, .. }), "the cast list needs a file");
-        assert!(matches!(entries.last(), Some(Entry::Item { action: Action::OpenAbout, enabled: true, .. })), "About is the last entry");
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                enabled: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[10],
+            Entry::Item {
+                action: Action::OpenSettings,
+                enabled: true,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&entries[7], Entry::Submenu { enabled: false, .. }),
+            "the cast list needs a file"
+        );
+        assert!(
+            matches!(
+                entries.last(),
+                Some(Entry::Item {
+                    action: Action::OpenAbout,
+                    enabled: true,
+                    ..
+                })
+            ),
+            "About is the last entry"
+        );
+    }
+
+    #[test]
+    fn audio_only_media_disables_the_video_submenu_but_not_playback() {
+        let mut s = state();
+        s.audio_mode = true;
+        let entries = build(&s);
+        assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
+        assert!(matches!(&entries[3], Entry::Submenu { enabled: false, .. }));
+        assert!(matches!(
+            items(&entries, 3).last(),
+            Some(Entry::Item {
+                action: Action::Screenshot,
+                enabled: false,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -435,8 +684,23 @@ mod tests {
         let mut s = state();
         s.pip = true;
         let entries = build(&s);
-        assert!(matches!(&entries[6], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, checked: true, .. }));
+        assert!(matches!(
+            &entries[5],
+            Entry::Item {
+                action: Action::ToggleTopmost,
+                checked: true,
+                enabled: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                checked: true,
+                ..
+            }
+        ));
     }
 
     fn cast_menu(devices: &[(u64, &str, &str)]) -> CastMenu {
@@ -480,9 +744,28 @@ mod tests {
         let mut s = state();
         s.cast = cast_menu(&[(1, "TV", "")]);
         let entries = build(&s);
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, .. }));
-        let Entry::Submenu { enabled: true, items, .. } = &entries[8] else { panic!("{:?}", entries[8]) };
-        assert!(matches!(&items[0], Entry::Item { action: Action::CastTo(1), .. }));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                ..
+            }
+        ));
+        let Entry::Submenu {
+            enabled: true,
+            items,
+            ..
+        } = &entries[7]
+        else {
+            panic!("{:?}", entries[7])
+        };
+        assert!(matches!(
+            &items[0],
+            Entry::Item {
+                action: Action::CastTo(1),
+                ..
+            }
+        ));
     }
 
     #[test]

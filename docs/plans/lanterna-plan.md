@@ -438,9 +438,10 @@
   - Audio: tracce · Ritardo (valore) · Azzera ritardo · Dispositivo ▸ · Dialoghi più chiari
   - Sottotitoli: tracce · Carica sottotitoli… · Ritardo (valore) · Azzera ritardo · Dimensione ▸ · Sfondo scuro · Genera sottotitoli… (3.R)
   - Riproduzione: Velocità ▸ · Ripetizione ▸ (Spenta, File, Cartella) · Ripeti da A a B · Casuale · Playlist
-  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸
+  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸ · Istantanea
   - Sempre in primo piano · Picture-in-Picture
-  - Apri file… · Apri recenti ▸ · Impostazioni · Istantanea · Informazioni
+  - Apri file… · Apri recenti ▸ · Impostazioni · Informazioni
+  - Istantanea è passata nel sottomenu Video (decisione del 2026-12-17): con Trasmetti alla TV il primo livello sarebbe arrivato a 12 voci; così sono 10 oggi e 11 con Apri recenti.
 - Tasti nuovi (liberi oggi; da confermare nella prova d'uso):
   - G / H: ritardo dei sottotitoli −/+ 100 ms (come VLC)
   - Maiusc+G / Maiusc+H: ritardo dell'audio −/+ 50 ms (J e K di VLC sono già pausa e salto)
@@ -452,10 +453,15 @@
   - F1: riquadro con l'elenco dei tasti, diviso per argomento, chiuso con Esc o F1
 - Prova d'uso a fine 3.P e 3.Q: per ogni funzione nuova, partendo dal video in riproduzione, si arriva alla voce in al massimo due livelli di menu; menu e pannelli stanno nello schermo a 1366×768 e al 200% di scala; catture prima e dopo.
 
-- [ ] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
-- [ ] Pannello impostazioni diviso in gruppi con titolo, se le voci nuove lo fanno uscire da una schermata
-- [ ] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
-- [ ] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+- [x] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
+- [x] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
+- [x] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+- [x] Finestre di conferma (firewall e rete pubblica nella trasmissione) scure come l'app al posto del riquadro di sistema chiaro
+
+- Menu: primo livello Traccia audio, Sottotitoli, Riproduzione ▸ (Velocità), Video ▸ (Proporzioni, 360°, Salva schermata), Sempre in primo piano, Picture-in-Picture, Trasmetti alla TV, Apri file, Impostazioni, Informazioni: 10 voci. Controllato a schermo con i sottomenu aperti.
+- F1: tabella unica `BINDINGS` in `input.rs` (48 righe) da cui nascono sia i tasti sia il riquadro; `map_key` si comporta come prima (test invariati). Riquadro con descrizione a sinistra e tasti a destra, misurati con DirectWrite; colonne bilanciate, scorrimento con rotella e tasti quando non entra. Controllato in italiano e tedesco a 1920×1080, 1366×768 e 700×420 (al 150% equivale a circa 470×280 DIP, più piccolo di 1366×768 al 200%).
+- Il pannello impostazioni non cambia nella 3.O: le voci nuove arrivano con la 3.P, che controlla se serve dividerlo in gruppi.
+- Finestra di conferma: finestra propria con il tema dell'app (cornice scura, pulsante principale ambrato), tastiera (Tab, frecce, Invio, Esc), pulsanti veri per l'Assistente vocale, DPI per monitor; prova con `lanterna.exe --debug-ask [--debug-lang xx]` solo nelle build di debug.
 
 ### 3.P Funzioni di uso comune
 
@@ -476,6 +482,7 @@
 - [ ] Windows: dialoghi più chiari, con il filtro scelto dopo le prove d'ascolto
 - [ ] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
 - [ ] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
+- [ ] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
 - [ ] Testi nuovi in tutte le lingue
 - [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; cuffie Bluetooth e uscita HDMI; prova d'uso della 3.O; avvio invariato
 - [ ] Release e sito aggiornati

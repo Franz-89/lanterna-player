@@ -57,6 +57,10 @@ pub enum ElemId {
     AboutNotices,
     /// Line `.0` of the About panel's list of components.
     AboutItem(usize),
+    ShortcutsPane,
+    ShortcutsClose,
+    /// Line `.0` of the shortcuts panel: a topic title or a shortcut, in reading order.
+    ShortcutsItem(usize),
 }
 
 impl ElemId {
@@ -78,6 +82,9 @@ impl ElemId {
             ElemId::AboutLicences => 213,
             ElemId::AboutNotices => 214,
             ElemId::AboutItem(i) => 5000 + i as i32,
+            ElemId::ShortcutsPane => 220,
+            ElemId::ShortcutsClose => 221,
+            ElemId::ShortcutsItem(i) => 7000 + i as i32,
         }
     }
 }
@@ -584,6 +591,10 @@ mod tests {
             ElemId::AboutNotices,
             ElemId::AboutItem(0),
             ElemId::AboutItem(40),
+            ElemId::ShortcutsPane,
+            ElemId::ShortcutsClose,
+            ElemId::ShortcutsItem(0),
+            ElemId::ShortcutsItem(60),
         ];
         let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
         codes.sort_unstable();
