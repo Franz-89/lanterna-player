@@ -55,6 +55,8 @@ struct TrackItem: Equatable {
 /// Everything the dynamic menus need to know about the player and the window.
 struct MenuState {
     var hasMedia = false
+    /// An audio file is open: no aspect ratio, 360 view or Picture-in-Picture.
+    var isAudioFile = false
     var audio: [TrackItem] = []
     var audioCurrent: Int64?
     var subtitles: [TrackItem] = []
@@ -132,9 +134,9 @@ enum MenuModel {
             (Strings.projectionOn180, .equirectangular180(stereo: mono)),
             (Strings.projectionOff, .flat),
         ]
-        var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: s.hasMedia) }
+        var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: s.hasMedia && !s.isAudioFile) }
         entries.append(.separator)
-        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && s.is360, key: MenuKey(key: "r", bare: true)))
+        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey(key: "r", bare: true)))
         return entries
     }
 
@@ -152,11 +154,11 @@ enum MenuModel {
             .submenu(title: Strings.audioTracks, enabled: !s.audio.isEmpty, items: audio(s)),
             .submenu(title: Strings.subtitlesMenu, enabled: s.hasMedia, items: subtitles(s)),
             .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
-            .submenu(title: Strings.aspectMenu, enabled: s.hasMedia, items: aspect(s)),
-            .submenu(title: Strings.menu360, enabled: s.hasMedia, items: projection(s)),
+            .submenu(title: Strings.aspectMenu, enabled: s.hasMedia && !s.isAudioFile, items: aspect(s)),
+            .submenu(title: Strings.menu360, enabled: s.hasMedia && !s.isAudioFile, items: projection(s)),
             .separator,
             choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
-            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: s.hasMedia, key: MenuKey(key: "i", bare: true)),
+            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: s.hasMedia && !s.isAudioFile, key: MenuKey(key: "i", bare: true)),
             .separator,
             choice(.openFile, Strings.open, checked: false, key: MenuKey(key: "o")),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey(key: ",")),

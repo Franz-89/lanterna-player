@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
     private var nowPlaying: NowPlaying?
+    private let covers = CoverArtLoader()
     private let startup: Startup
     private var pendingFile: String?
     private var shutDown = false
@@ -68,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Files from Finder, `open -a Lanterna file` and drops on the Dock icon. The first one opens;
     /// a later one replaces it in the same window.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = VideoFiles.pick(from: urls) else { return }
+        guard let url = MediaFiles.pick(from: urls) else { return }
         if controller == nil {
             pendingFile = url.path
         } else {
@@ -98,6 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls = ControlsController(window: window)
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
+        window.onAudioWidthChosen = { width in
+            do {
+                try AudioWidthStore.save(width, to: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
+            } catch {
+                Log.error("cannot save the audio width: \(error)")
+            }
+        }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
     }
 
@@ -115,13 +123,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let nowPlaying = NowPlaying(controller: ready.controller)
         self.nowPlaying = nowPlaying
         ready.controller.onFileLoaded = { [weak self] info in
-            if let self { renderer?.fileLoaded(hasVideo: info.videoWidth > 0, headroom: videoView.edrHeadroom) }
-            self?.nowPlaying?.fileLoaded(info)
-            self?.window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)))
-            self?.window.title = WindowTitle.make(mediaTitle: info.title, path: info.path)
-            self?.showEmptyState(false)
-            self?.controls.fileLoaded(info)
-            self?.noteRecent(info.path)
+            guard let self else { return }
+            let audio = info.kind == .audio
+            renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            self.nowPlaying?.fileLoaded(info)
+            // Audio and video switch in the same window: the compact size and the old video size each come back.
+            window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+            if !audio { window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))) }
+            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+            showEmptyState(false, audio: audio)
+            controls.fileLoaded(info)
+            loadCover(info)
+            noteRecent(info.path)
         }
         ready.controller.onEndOfFile = { [weak self] reason in
             if case .error = reason { self?.openFailed(Strings.cannotOpen) }
@@ -147,6 +161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let file = pendingFile { open(file) }
     }
 
+    /// An audio file's cover comes after the file: the window and the system's Now Playing both show it. A video
+    /// (or a file without a cover) leaves them as they are.
+    private func loadCover(_ info: MediaInfo) {
+        covers.cancel()
+        guard info.kind == .audio else { return }
+        let path = info.path
+        covers.load(path: path) { [weak self] image in
+            self?.controls.setCover(image)
+            self?.nowPlaying?.coverReady(image, path: path)
+        }
+    }
+
     private func open(_ path: String) {
         do {
             try controller?.open(path)
@@ -167,19 +193,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Log.error(message)
         window.title = Strings.appName
         nowPlaying?.mediaCleared()
+        covers.cancel()
+        window.setAudio(false)
         controls.mediaFailed()
         showEmptyState(true)
         controls.showError(Strings.cannotOpen)
     }
 
     /// The empty state replaces the video while nothing plays.
-    private func showEmptyState(_ visible: Bool) {
+    private func showEmptyState(_ visible: Bool, audio: Bool = false) {
         empty.isHidden = !visible
-        videoView.isHidden = visible
+        // No picture for audio: mpv draws nothing, and the controls view shows the cover.
+        videoView.isHidden = visible || audio
     }
 
     private func openDropped(_ urls: [URL]) {
-        guard let url = VideoFiles.pick(from: urls) else { return }
+        guard let url = MediaFiles.pick(from: urls) else { return }
         if controller == nil { pendingFile = url.path } else { open(url.path) }
         window.makeKeyAndOrderFront(nil)
     }
@@ -219,19 +248,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.noteUserResize()
     }
 
+    func windowDidEndLiveResize(_ notification: Notification) {
+        window.noteDidEndLiveResize()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        window.fitToAudioIfPending()
+    }
+
     // MARK: Actions
 
     /// The open panel (⌘O and the button). Not modal, so playback keeps running behind it.
     private func chooseFile() {
         let panel = NSOpenPanel()
         panel.message = Strings.openPanelMessage
-        panel.allowedContentTypes = VideoFiles.contentTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        let chooser = FilterPopUp(panel: panel)
+        panel.accessoryView = chooser.view
+        panel.isAccessoryViewDisclosed = true
         panel.begin { [weak self] response in
+            _ = chooser
             guard response == .OK, let url = panel.url else { return }
             self?.open(url.path)
         }
+    }
+}
+
+/// The open panel's "file type" menu: all media, video, audio, every file. Native panels offer such a menu as an
+/// accessory view; choosing an entry changes which files the panel lets through.
+final class FilterPopUp: NSObject {
+    let view: NSView
+    private let button = NSPopUpButton(frame: .zero, pullsDown: false)
+    private unowned let panel: NSOpenPanel
+
+    init(panel: NSOpenPanel) {
+        self.panel = panel
+        let label = NSTextField(labelWithString: Strings.openFilterLabel)
+        button.addItems(withTitles: MediaFiles.Filter.allCases.map(\.title))
+        let container = NSStackView(views: [label, button])
+        container.orientation = .horizontal
+        container.spacing = 8
+        container.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        view = container
+        super.init()
+        button.target = self
+        button.action = #selector(changed)
+        changed()
+    }
+
+    @objc private func changed() {
+        let filter = MediaFiles.Filter.allCases[max(button.indexOfSelectedItem, 0)]
+        panel.allowedContentTypes = filter.contentTypes
     }
 }
 
@@ -276,7 +344,7 @@ final class DropView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard VideoFiles.pick(from: files(sender)) != nil else { return [] }
+        guard MediaFiles.pick(from: files(sender)) != nil else { return [] }
         highlight(true)
         return .copy
     }
@@ -287,7 +355,7 @@ final class DropView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         highlight(false)
         let urls = files(sender)
-        guard VideoFiles.pick(from: urls) != nil else { return false }
+        guard MediaFiles.pick(from: urls) != nil else { return false }
         onDrop?(urls)
         return true
     }

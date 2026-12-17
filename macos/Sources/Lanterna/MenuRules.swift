@@ -40,6 +40,8 @@ struct MenuContext: Equatable {
     var playerWindowIsKey = true
     /// Whether the window is the small Picture-in-Picture one.
     var pip = false
+    /// An audio file is open: the features that need a picture are off.
+    var audio = false
 }
 
 enum MenuRules {
@@ -49,9 +51,12 @@ enum MenuRules {
         case .alwaysOnTop: return !c.pip
         case .about, .open, .close, .fullscreen, .recentMenu, .settings: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
+             .speedMenu:
             return c.hasMedia
-        case .resetView: return c.hasMedia && c.is360
+        // Picture-in-Picture, the 360 view, the aspect ratio and the screenshot need a picture.
+        case .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .aspectMenu:
+            return c.hasMedia && !c.audio
+        case .resetView: return c.hasMedia && !c.audio && c.is360
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0
