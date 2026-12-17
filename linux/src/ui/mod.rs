@@ -85,6 +85,7 @@ struct State {
     popover_open: bool,
     /// The video showed its first frame; before that nothing of the controls is drawn.
     ready: bool,
+    pause_key_down: bool,
     idle_timer: Option<glib::SourceId>,
     osd_timer: Option<glib::SourceId>,
     click_timer: Option<glib::SourceId>,
@@ -133,6 +134,7 @@ impl Controls {
                 chapters: Vec::new(),
                 popover_open: false,
                 ready: false,
+                pause_key_down: false,
                 idle_timer: None,
                 osd_timer: None,
                 click_timer: None,
@@ -234,6 +236,10 @@ impl Inner {
                 })
             }
         });
+        drag.connect_cancel({
+            let weak = weak.clone();
+            move |_, _| alive(&weak, |i| i.reset_press())
+        });
         self.overlay.add_controller(drag);
 
         // A single click on the video toggles pause once the double-click time has passed.
@@ -264,11 +270,22 @@ impl Inner {
                     if !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
                         && matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K)
                     {
-                        i.controller.toggle_pause();
+                        // Holding the key repeats the press: only the first one toggles.
+                        if !std::mem::replace(&mut i.s.borrow_mut().pause_key_down, true) {
+                            i.controller.toggle_pause();
+                        }
                         handled = true;
                     }
                 });
                 if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+            }
+        });
+        keys.connect_key_released({
+            let weak = weak.clone();
+            move |_, key, _, _| {
+                if matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K) {
+                    alive(&weak, |i| i.s.borrow_mut().pause_key_down = false);
+                }
             }
         });
         self.window.add_controller(keys);
@@ -666,8 +683,24 @@ impl Inner {
     }
 
     fn on_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
+        // Judged as the bar was before this press brought it back: a press on a bar that is hidden
+        // or still fading in acts on the video, not on an invisible control.
+        let (bx, by) = self.to_bar(x, y);
+        let (id, in_bar) = {
+            let s = self.s.borrow();
+            let solid = s.wanted && s.controls_visible && self.layer.read(|m| m.controls_t >= 0.5);
+            let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+            (if solid { self.layer.read(|m| m.bar.hit(bx, by)) } else { None }, solid && bar.contains(x, y))
+        };
         self.activity();
-        let Some(id) = self.hit(x, y) else { return };
+        let Some(id) = id else {
+            if in_bar {
+                // Padding or a disabled control: the press stays on the bar (no pause, no full screen).
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.cancel_click();
+            }
+            return;
+        };
         gesture.set_state(gtk::EventSequenceState::Claimed);
         self.cancel_click();
         self.layer.with(|m| {
@@ -706,6 +739,26 @@ impl Inner {
             });
             self.layer.queue_draw();
         }
+    }
+
+    /// The gesture was cancelled: forget the press, the drag and the scrub position.
+    fn reset_press(self: &Rc<Self>) {
+        let pressed = {
+            let mut s = self.s.borrow_mut();
+            s.drag = Drag::None;
+            s.scrub = None;
+            s.pressed.take()
+        };
+        if let Some(id) = pressed {
+            self.layer.with(|m| {
+                if let Some(w) = m.bar.widget_mut(id) {
+                    w.pressed = false;
+                }
+            });
+        }
+        self.sync_bar();
+        self.schedule_idle();
+        self.layer.queue_draw();
     }
 
     fn on_release(self: &Rc<Self>, x: f32, y: f32) {
@@ -768,6 +821,9 @@ impl Inner {
             }
             Drag::Volume => {
                 let v = (frac * 100.0).round();
+                if v > 0.0 && self.controller.state().muted {
+                    self.controller.set_muted(false);
+                }
                 self.controller.set_volume(v);
                 self.osd(&strings::volume(v), theme::OSD_HOLD);
             }

@@ -61,6 +61,9 @@ fn bits(c: Color) -> u32 {
     q(c.r) << 24 | q(c.g) << 16 | q(c.b) << 8 | q(c.a)
 }
 
+/// Width of the stretched middle of a glass pill in its cached texture.
+const MIDDLE: f32 = 4.0;
+
 pub struct Painter<'a> {
     pub snap: &'a gtk::Snapshot,
     pub widget: &'a gtk::Widget,
@@ -122,13 +125,46 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// A glass panel with its shadow, drawn once (see `raster`) and cached by size.
+    /// A glass panel with its shadow, drawn once (see `raster`) and cached. A pill is cached at
+    /// its minimum width and stretched in the middle (three slices), so resizing the window never
+    /// draws a new texture.
     pub fn glass(&self, r: Rect, radius: f32, tint: Color) {
         let scale = self.widget.scale_factor().max(1);
-        let key = Key::Glass { w: r.w.to_bits(), h: r.h.to_bits(), radius: radius.to_bits(), tint: bits(tint), scale };
-        let texture = self.cached(key, || raster::glass(r.w, r.h, radius, tint, scale));
         let pad = raster::GLASS_PAD;
-        self.snap.append_texture(&texture, &graphene_rect(Rect::new(r.x - pad, r.y - pad, r.w + 2.0 * pad, r.h + 2.0 * pad)));
+        let radius = radius.clamp(0.0, r.w.min(r.h) / 2.0);
+        let narrow = 2.0 * radius + MIDDLE;
+        let tex = |w: f32| {
+            let key = Key::Glass { w: w.to_bits(), h: r.h.to_bits(), radius: radius.to_bits(), tint: bits(tint), scale };
+            self.cached(key, || raster::glass(w, r.h, radius, tint, scale))
+        };
+        let (top, height) = (r.y - pad, r.h + 2.0 * pad);
+        if r.w < narrow + 1.0 || radius <= 0.0 {
+            let w = r.w.round().max(1.0);
+            self.snap.append_texture(&tex(w), &graphene_rect(Rect::new(r.x - pad, top, w + 2.0 * pad, height)));
+            return;
+        }
+        let texture = tex(narrow);
+        let tw = narrow + 2.0 * pad;
+        let cap = pad + radius;
+        let left = Rect::new(r.x - pad, top, cap, height);
+        let right = Rect::new(r.x + r.w - radius, top, cap, height);
+        let mid_w = r.w - 2.0 * radius;
+        let full = |x: f32| graphene_rect(Rect::new(x, top, tw, height));
+        self.snap.save();
+        self.push_clip(left);
+        self.snap.append_texture(&texture, &full(r.x - pad));
+        self.pop();
+        self.push_clip(right);
+        self.snap.append_texture(&texture, &full(r.x + r.w + pad - tw));
+        self.pop();
+        // The middle columns are all alike: stretch a few of them across the gap.
+        self.push_clip(Rect::new(r.x + radius, top, mid_w, height));
+        let k = mid_w / MIDDLE;
+        self.translate(r.x + radius - cap * k, top);
+        self.snap.scale(k, 1.0);
+        self.snap.append_texture(&texture, &graphene_rect(Rect::new(0.0, 0.0, tw, height)));
+        self.pop();
+        self.snap.restore();
     }
 
     /// The disc behind the play button.

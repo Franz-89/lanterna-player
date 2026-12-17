@@ -199,7 +199,7 @@ impl Bar {
             w.kind = Kind::Label { text: fmt_time(v.position), right_aligned: true };
         });
         set(self, WidgetId::Total, &|w| {
-            let text = if v.show_remaining { format!("\u{2212}{}", fmt_time(dur - v.position)) } else { fmt_time(dur) };
+            let text = if v.show_remaining && dur > 0.0 { format!("\u{2212}{}", fmt_time(dur - v.position)) } else { fmt_time(dur) };
             w.enabled = v.has_media;
             w.kind = Kind::Label { text, right_aligned: false };
         });
