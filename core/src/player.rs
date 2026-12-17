@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
-use crate::playlist::FolderPlaylist;
+use crate::playlist::{FolderPlaylist, Repeat};
 use crate::projection::{self, Projection, ProjectionOverride};
-use crate::resume::{AUDIO_MIN_RESUME_DURATION, ResumeRules, ResumeStore};
+use crate::resume::{AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 use crate::settings::Settings;
-use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks};
+use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
 use crate::view360::ViewState;
 use crate::view360::{self, FORCED_OPTIONS, shader_opts};
 pub use crate::tracks::{Track, TrackKind};
@@ -34,6 +34,18 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a just-applied resume seek protects the stored position from being overwritten.
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
+const DIALOGUE_FILTER_LABEL: &str = "@lanterna-dialogue";
+/// Compression and limiting for clearer dialogue. Still needs a listening test.
+const DIALOGUE_COMPRESSOR: &str = "@lanterna-dialogue:lavfi=[acompressor=threshold=0.125:ratio=4:attack=10:release=100:makeup=2,\
+    alimiter=limit=0.95:level=false:latency=true]";
+/// Centre-weighted stereo downmix with compression and limiting. Still needs a listening test.
+const DIALOGUE_STEREO_DOWNMIX: &str = "@lanterna-dialogue:lavfi=[\
+    pan=stereo|FL=FC+0.30*FL+0.30*BL+0.30*SL|FR=FC+0.30*FR+0.30*BR+0.30*SR,\
+    acompressor=threshold=0.125:ratio=4:attack=10:release=100:makeup=2,alimiter=limit=0.95:level=false:latency=true]";
+
+const AUDIO_SOURCE_CHANNELS: &str = "audio-params/channel-count";
+const AUDIO_OUTPUT_CHANNELS: &str = "audio-out-params/channel-count";
+
 /// Everything needed to start a player.
 #[derive(Debug, Clone)]
 pub struct PlayerConfig {
@@ -44,7 +56,7 @@ pub struct PlayerConfig {
     /// Extra mpv options, applied last (they override the defaults).
     pub mpv_options: Vec<(String, String)>,
     pub settings: Settings,
-    /// Where `resume.json` and the shader cache live.
+    /// Profile data directory for `resume.json`, `recent.json` and the shader cache.
     pub data_dir: PathBuf,
     /// Thresholds for resuming a stored position.
     pub resume_rules: ResumeRules,
@@ -173,7 +185,11 @@ fn guarded<F: FnOnce()>(what: &str, f: F) {
 #[derive(Default)]
 struct FileCtx {
     playlist: Option<FolderPlaylist>,
+    repeat: Repeat,
+    shuffle: bool,
     key: Option<String>,
+    /// Incremented on each load request, so work done in a superseded hook is discarded.
+    generation: u64,
     loaded: bool,
     kind: Option<MediaKind>,
     /// Resume target just applied; saves are skipped until the position gets there.
@@ -216,6 +232,8 @@ struct Shared {
     state: Mutex<PlaybackState>,
     file: Mutex<FileCtx>,
     resume: Mutex<ResumeStore>,
+    dialogue_filter: Mutex<Option<&'static str>>,
+    sub_style: SubStyle,
     wake: Mutex<bool>,
     wake_cv: Condvar,
     stop: AtomicBool,
@@ -261,6 +279,8 @@ impl Player {
             opt("idle", "yes"),
             opt("sub-auto", "fuzzy"),
             opt("sub-file-paths", "subs:Subs:sub:Subtitles"),
+            opt("sub-scale", &config.settings.subtitle_scale.scale().to_string()),
+            opt("audio-device", config.settings.audio_device.as_deref().unwrap_or("auto")),
             opt("gpu-shader-cache-dir", &shader_cache.to_string_lossy()),
             opt("volume", &config.settings.volume.to_string()),
             opt("terminal", "no"),
@@ -275,6 +295,18 @@ impl Player {
         options.extend(config.mpv_options.iter().cloned());
 
         let mpv = Mpv::new(lib, &options)?;
+        // mpv's own subtitle border style, restored when the dark background is turned off again.
+        let sub_style = SubStyle {
+            border: mpv.get_property_string("sub-border-style").unwrap_or_else(|_| "outline-and-shadow".into()),
+            back: mpv.get_property_string("sub-back-color").ok(),
+        };
+        if config.settings.subtitle_background {
+            sub_style.apply(&mpv, true)?;
+        }
+        let dialogue_filter = dialogue_filter(config.settings.clearer_dialogue, None, None);
+        if let Some(filter) = dialogue_filter {
+            mpv.command(&["af", "add", filter])?;
+        }
         let observed = [
             ("time-pos", MpvFormat::Double),
             ("duration", MpvFormat::Double),
@@ -289,6 +321,9 @@ impl Player {
             ("path", MpvFormat::String),
             ("demuxer-cache-time", MpvFormat::Double),
             ("track-list", MpvFormat::Node),
+            (AUDIO_SOURCE_CHANNELS, MpvFormat::Int64),
+            // A new device can negotiate the same channel count as the previous device.
+            (AUDIO_OUTPUT_CHANNELS, MpvFormat::None),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -312,6 +347,8 @@ impl Player {
             state: Mutex::new(state),
             file: Mutex::new(FileCtx::default()),
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
+            dialogue_filter: Mutex::new(dialogue_filter),
+            sub_style,
             wake: Mutex::new(false),
             wake_cv: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -380,6 +417,41 @@ impl Player {
         s.load(path, Some(playlist))
     }
 
+    /// Replaces the playlist with the supported files in the selection and opens the first one.
+    pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+        let s = self.alive()?;
+        let playlist = FolderPlaylist::from_files(paths);
+        let path = playlist
+            .current()
+            .ok_or_else(|| CoreError::InvalidArgument("no supported media files".into()))?
+            .to_path_buf();
+        if !path.is_file() {
+            return Err(CoreError::Io(format!("not a file: {}", path.display())));
+        }
+        s.load(&path, Some(playlist))
+    }
+
+    /// Sets playlist repeat for the current and future playlists. The shell handles
+    /// [`Repeat::File`] through mpv's `loop-file`.
+    pub fn set_repeat(&self, repeat: Repeat) -> Result<()> {
+        let mut f = lock(&self.alive()?.file);
+        f.repeat = repeat;
+        if let Some(playlist) = &mut f.playlist {
+            playlist.set_repeat(repeat);
+        }
+        Ok(())
+    }
+
+    /// Sets shuffle for the current and future playlists.
+    pub fn set_shuffle(&self, enabled: bool) -> Result<()> {
+        let mut f = lock(&self.alive()?.file);
+        f.shuffle = enabled;
+        if let Some(playlist) = &mut f.playlist {
+            playlist.set_shuffle(enabled);
+        }
+        Ok(())
+    }
+
     pub fn toggle_pause(&self) -> Result<()> {
         self.alive()?.mpv.command(&["cycle", "pause"])
     }
@@ -415,7 +487,7 @@ impl Player {
         s.mpv.command(&["frame-back-step"])
     }
 
-    /// `(index, count)` of the current file in its folder playlist (`None` before any file).
+    /// `(index, count)` of the current file in the playlist (`None` before any file).
     pub fn folder_position(&self) -> Option<(usize, usize)> {
         lock(&self.shared.file).playlist.as_ref().map(|p| (p.index(), p.items().len()))
     }
@@ -456,16 +528,61 @@ impl Player {
     }
 
     pub fn select_audio(&self, id: i64) -> Result<()> {
-        self.alive()?.mpv.set_property_i64("aid", id)
+        let s = self.alive()?;
+        s.change_file_preferences(
+            |mpv| mpv.set_property_i64("aid", id),
+            |prefs| prefs.audio_track = Some(id),
+        )
     }
 
     /// `None` turns subtitles off.
     pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
         let s = self.alive()?;
-        match id {
-            Some(id) => s.mpv.set_property_i64("sid", id),
-            None => s.mpv.set_property_string("sid", "no"),
+        s.change_file_preferences(
+            |mpv| match id {
+                Some(id) => mpv.set_property_i64("sid", id),
+                None => mpv.set_property_string("sid", "no"),
+            },
+            |prefs| prefs.subtitle_track = Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track)),
+        )
+    }
+
+    /// The current file's remembered preferences, independent of the resume position setting.
+    pub fn file_preferences(&self) -> FilePrefs {
+        let f = lock(&self.shared.file);
+        self.shared.file_preferences(f.key.as_deref().filter(|_| f.loaded))
+    }
+
+    /// Sets and remembers the current file's subtitle delay, in seconds.
+    pub fn set_subtitle_delay(&self, seconds: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(seconds)?;
+        s.change_file_preferences(
+            |mpv| mpv.set_property_f64("file-local-options/sub-delay", seconds),
+            |prefs| prefs.sub_delay = Some(seconds),
+        )
+    }
+
+    /// Sets and remembers the current file's audio delay, in seconds.
+    pub fn set_audio_delay(&self, seconds: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(seconds)?;
+        s.change_file_preferences(
+            |mpv| mpv.set_property_f64("file-local-options/audio-delay", seconds),
+            |prefs| prefs.audio_delay = Some(seconds),
+        )
+    }
+
+    /// Sets and remembers a clockwise rotation, in degrees, relative to the file's metadata.
+    pub fn set_rotation(&self, degrees: u32) -> Result<()> {
+        let s = self.alive()?;
+        if !matches!(degrees, 0 | 90 | 180 | 270) {
+            return Err(CoreError::InvalidArgument("rotation must be 0, 90, 180 or 270 degrees".into()));
         }
+        s.change_file_preferences(
+            |mpv| apply_rotation(mpv, degrees),
+            |prefs| prefs.rotation = Some(degrees),
+        )
     }
 
     /// Keeps subtitles clear of an overlay (the control bar): `inset_px` is the height, in window
@@ -512,12 +629,12 @@ impl Player {
         self.alive()?.mpv.command(&["screenshot-to-file", p, "video"])
     }
 
-    /// Plays the next video of the folder. `Ok(false)` at the end of the list.
+    /// Plays the next file in the playlist. `Ok(false)` when there is no next file.
     pub fn next_in_folder(&self) -> Result<bool> {
         self.step_folder(true)
     }
 
-    /// Plays the previous video of the folder. `Ok(false)` at the start of the list.
+    /// Plays the previous file in the playlist. `Ok(false)` when there is no previous file.
     pub fn previous_in_folder(&self) -> Result<bool> {
         self.step_folder(false)
     }
@@ -547,18 +664,31 @@ impl Player {
         let s = self.alive()?;
         let old = std::mem::replace(&mut *lock(&s.settings), new.clone());
         let mut result = Ok(());
+        let mut apply = |next| {
+            if result.is_ok() {
+                result = next;
+            }
+        };
         if old.hardware_decoding != new.hardware_decoding {
             let value = if new.hardware_decoding { "auto-safe" } else { "no" };
-            if let Err(e) = s.mpv.set_property_string("hwdec", value) {
-                result = Err(e);
-            }
+            apply(s.mpv.set_property_string("hwdec", value));
         }
-        if (old.subtitle_mode != new.subtitle_mode || old.subtitle_languages != new.subtitle_languages)
-            && lock(&s.file).loaded
-            && let Err(e) = s.rechoose_subtitle()
-            && result.is_ok()
-        {
-            result = Err(e);
+        if old.subtitle_scale != new.subtitle_scale {
+            apply(s.mpv.set_property_f64("sub-scale", new.subtitle_scale.scale()));
+        }
+        if old.subtitle_background != new.subtitle_background {
+            apply(s.sub_style.apply(&s.mpv, new.subtitle_background));
+        }
+        let f = lock(&s.file);
+        if old.audio_device != new.audio_device {
+            // Let the new device negotiate its output layout with the full source channel count.
+            apply(s.update_dialogue_filter(false));
+            apply(s.mpv.set_property_string("audio-device", new.audio_device.as_deref().unwrap_or("auto")));
+        } else if old.clearer_dialogue != new.clearer_dialogue {
+            apply(s.update_dialogue_filter(f.loaded));
+        }
+        if f.loaded && (old.subtitle_mode != new.subtitle_mode || old.subtitle_languages != new.subtitle_languages) {
+            apply(s.rechoose_subtitle(f.key.as_deref()));
         }
         result
     }
@@ -657,10 +787,7 @@ impl Player {
 
     /// Saves the position and stops the event thread. Safe to call more than once.
     pub fn shutdown(&self) {
-        if !self.shared.stop.load(Ordering::SeqCst) {
-            self.shared.save_resume();
-        }
-        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.stop_and_save();
         *lock(&self.shared.wake) = true;
         self.shared.wake_cv.notify_all();
         *lock(&self.shared.view_dirty) = true;
@@ -692,40 +819,81 @@ fn path_str(p: &Path) -> Result<&str> {
     p.to_str().ok_or_else(|| CoreError::InvalidArgument(format!("path is not valid UTF-8: {}", p.display())))
 }
 
+/// The subtitle border style mpv starts with, so turning the dark background off restores it exactly.
+struct SubStyle {
+    border: String,
+    back: Option<String>,
+}
+
+impl SubStyle {
+    /// Dark box behind plain text subtitles when `background`, mpv's own style otherwise. ASS subtitles keep their
+    /// own style: the ASS override stays at mpv's default ("scale").
+    fn apply(&self, mpv: &Mpv, background: bool) -> Result<()> {
+        if background {
+            mpv.set_property_string("sub-border-style", "background-box")?;
+            mpv.set_property_string("sub-back-color", SUBTITLE_BACKGROUND)
+        } else {
+            mpv.set_property_string("sub-border-style", &self.border)?;
+            match &self.back {
+                Some(back) => mpv.set_property_string("sub-back-color", back),
+                None => Ok(()),
+            }
+        }
+    }
+}
+
+/// Semi-opaque black behind text subtitles (mpv colours are #AARRGGBB).
+const SUBTITLE_BACKGROUND: &str = "#B0000000";
+
+fn dialogue_filter(enabled: bool, source_channels: Option<i64>, output_channels: Option<i64>) -> Option<&'static str> {
+    if !enabled {
+        None
+    } else if source_channels.is_some_and(|n| n > 2) && output_channels == Some(2) {
+        Some(DIALOGUE_STEREO_DOWNMIX)
+    } else {
+        Some(DIALOGUE_COMPRESSOR)
+    }
+}
+
+fn apply_rotation(mpv: &Mpv, degrees: u32) -> Result<()> {
+    // Numeric video-rotate is already additive in mpv. Zero uses the file's metadata as is.
+    mpv.set_property_string("file-local-options/video-rotate", &degrees.to_string())
+}
+
 impl Shared {
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let p = path_str(path)?;
-        self.save_resume();
-        {
+        let result = {
             let mut f = lock(&self.file);
-            f.loaded = false;
-            f.key = None;
-            f.guard = None;
-            f.pending = None;
-            f.chosen = None;
-            f.detect = spawn_detection(path);
-            f.seek_flag = false;
-            f.eof_notified = false;
-            if playlist.is_some() {
-                f.playlist = playlist;
+            if self.stop.load(Ordering::SeqCst) {
+                return Err(CoreError::Shutdown);
             }
-        }
-        {
-            // A manual projection choice applies to one file only.
-            let mut v = lock(&self.v360);
-            v.override_ = None;
-            v.detected = None;
-        }
-        self.mpv.command(&["loadfile", p, "replace"])
-    }
-
-    /// Waits for the detection started by `load`, makes the result the file's metadata and puts mpv
-    /// in the matching mode. Runs inside the `on_preloaded` hook, before the first frame.
-    fn prepare_projection(&self) -> Projection {
-        let rx = lock(&self.file).detect.take();
-        let detected = rx.and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok()).flatten();
-        lock(&self.v360).detected = detected;
-        self.apply_projection(true)
+            self.record_resume(&f);
+            let result = self.mpv.command(&["loadfile", p, "replace"]);
+            if result.is_ok() {
+                f.generation += 1;
+                f.loaded = false;
+                f.key = None;
+                f.guard = None;
+                f.pending = None;
+                f.chosen = None;
+                f.detect = spawn_detection(path);
+                f.seek_flag = false;
+                f.eof_notified = false;
+                if let Some(mut playlist) = playlist {
+                    playlist.set_repeat(f.repeat);
+                    playlist.set_shuffle(f.shuffle);
+                    f.playlist = Some(playlist);
+                }
+                // A manual projection choice applies to one file only.
+                let mut v = lock(&self.v360);
+                v.override_ = None;
+                v.detected = None;
+            }
+            result
+        };
+        self.flush_resume();
+        result
     }
 
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
@@ -876,10 +1044,89 @@ impl Shared {
         }
     }
 
+    fn file_preferences(&self, key: Option<&str>) -> FilePrefs {
+        key.map_or_else(FilePrefs::default, |key| lock(&self.resume).preferences_for_key(key))
+    }
+
+    fn change_file_preferences(
+        &self, apply: impl FnOnce(&Mpv) -> Result<()>, update: impl FnOnce(&mut FilePrefs),
+    ) -> Result<()> {
+        let f = lock(&self.file);
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(CoreError::Shutdown);
+        }
+        if !f.loaded {
+            return Ok(());
+        }
+        // The load command takes the same lock, so it cannot replace the file between these steps.
+        apply(&self.mpv)?;
+        if let Some(key) = f.key.as_deref() {
+            let mut store = lock(&self.resume);
+            let mut prefs = store.preferences_for_key(key);
+            update(&mut prefs);
+            store.set_preferences_for_key(key, prefs);
+        }
+        Ok(())
+    }
+
+    fn apply_file_preferences(&self, prefs: FilePrefs) {
+        for (name, delay) in [
+            ("file-local-options/sub-delay", prefs.sub_delay),
+            ("file-local-options/audio-delay", prefs.audio_delay),
+        ] {
+            if let Some(delay) = delay
+                && let Err(e) = self.mpv.set_property_f64(name, delay)
+            {
+                log::warn!("cannot restore {name}: {e}");
+            }
+        }
+        if let Some(degrees) = prefs.rotation
+            && let Err(e) = apply_rotation(&self.mpv, degrees)
+        {
+            log::warn!("cannot restore video rotation: {e}");
+        }
+    }
+
+    fn update_dialogue_filter(&self, allow_downmix: bool) -> Result<()> {
+        let mut active = lock(&self.dialogue_filter);
+        let enabled = lock(&self.settings).clearer_dialogue;
+        let (source, output) = if enabled && allow_downmix {
+            (
+                self.mpv.get_property_i64(AUDIO_SOURCE_CHANNELS).ok(),
+                self.mpv.get_property_i64(AUDIO_OUTPUT_CHANNELS).ok(),
+            )
+        } else {
+            (None, None)
+        };
+        // Audio parameters can briefly disappear while the output is being reconfigured.
+        if enabled && allow_downmix && *active == Some(DIALOGUE_STEREO_DOWNMIX)
+            && (source.is_none() || (source.is_some_and(|n| n > 2) && output.is_none()))
+        {
+            return Ok(());
+        }
+        let next = dialogue_filter(enabled, source, output);
+        if *active != next {
+            match next {
+                // mpv replaces a filter with the same label in place.
+                Some(filter) => self.mpv.command(&["af", "add", filter])?,
+                None => self.mpv.command(&["af", "remove", DIALOGUE_FILTER_LABEL])?,
+            }
+            *active = next;
+        }
+        Ok(())
+    }
+
+    fn refresh_dialogue_filter(&self) {
+        let f = lock(&self.file);
+        if f.loaded && let Err(e) = self.update_dialogue_filter(true) {
+            log::warn!("cannot update the dialogue audio filter: {e}");
+        }
+    }
+
     /// Chooses and applies the audio and subtitle track. Runs inside the `on_preloaded` hook, so
     /// mpv has not created any decoder yet and the choice costs nothing.
-    fn apply_choice(&self, tracks: &[Track]) -> TrackChoice {
-        let choice = choose_tracks(tracks, &self.track_prefs());
+    fn apply_choice(&self, tracks: &[Track], prefs: FilePrefs) -> TrackChoice {
+        let choice = choose_tracks_with_file_prefs(tracks, &self.track_prefs(), prefs);
         if let Some(a) = choice.audio
             && let Err(e) = self.mpv.set_property_i64("aid", a)
         {
@@ -901,26 +1148,46 @@ impl Shared {
 
     /// Re-runs the subtitle choice for the loaded file. The audio track in use stays: the choice
     /// is made as if it were the only audio track.
-    fn rechoose_subtitle(&self) -> Result<()> {
+    fn rechoose_subtitle(&self, key: Option<&str>) -> Result<()> {
         let mut tracks = parse_tracks(&self.mpv.get_property_node("track-list")?);
         let current_audio = self.mpv.get_property_string("aid").ok().and_then(|v| v.parse::<i64>().ok());
         tracks.retain(|t| t.kind != TrackKind::Audio || Some(t.id) == current_audio);
-        let choice = choose_tracks(&tracks, &self.track_prefs());
+        let prefs = self.file_preferences(key);
+        let choice = choose_tracks_with_file_prefs(&tracks, &self.track_prefs(), prefs);
         self.apply_subtitle(choice.subtitle);
         Ok(())
     }
 
     /// `on_preloaded` hook: pick the tracks and collect what the listener will be told.
     fn on_preloaded(&self) {
+        let (generation, detect) = {
+            let mut f = lock(&self.file);
+            // A replace can remove the playing entry before its queued hook arrives.
+            if self.mpv.get_property_i64("playlist-playing-pos").is_ok_and(|pos| pos < 0) {
+                return;
+            }
+            (f.generation, f.detect.take())
+        };
+        let detected = detect.and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok()).flatten();
+        let mut f = lock(&self.file);
+        if f.generation != generation {
+            return;
+        }
         let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
         let tracks = parse_tracks(&list);
-        let choice = self.apply_choice(&tracks);
         let path = self.mpv.get_property_string("path").unwrap_or_default();
-        let projection = self.prepare_projection();
+        let key = file_key(Path::new(&path)).ok();
+        let prefs = self.file_preferences(key.as_deref());
+        self.apply_file_preferences(prefs);
+        let choice = self.apply_choice(&tracks, prefs);
+        // Allow the audio output to negotiate its layout before selecting a downmix.
+        if let Err(e) = self.update_dialogue_filter(false) {
+            log::warn!("cannot prepare the dialogue audio filter: {e}");
+        }
+        lock(&self.v360).detected = detected;
+        let projection = self.apply_projection(true);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
-        let key = file_key(Path::new(&info.path)).ok();
         info.resume_position = self.apply_resume(key.as_deref(), &info);
-        let mut f = lock(&self.file);
         f.key = key;
         f.guard = info.resume_position.map(|s| (s, Instant::now()));
         f.pending = Some(info);
@@ -936,38 +1203,40 @@ impl Shared {
         self.call_listener("on_state_changed", |l| l.on_state_changed(snapshot));
     }
 
-    /// Writes the current position of the loaded file to the resume store.
-    fn save_resume(&self) {
-        if !lock(&self.settings).remember_position {
+    fn record_resume(&self, f: &FileCtx) {
+        if !f.loaded || f.eof_notified || f.guard.is_some() || !lock(&self.settings).remember_position {
             return;
         }
-        let (key, kind, position, duration) = {
-            let f = lock(&self.file);
-            if !f.loaded || f.eof_notified || f.guard.is_some() {
-                return;
-            }
-            let (Some(key), Some(kind)) = (f.key.clone(), f.kind) else { return };
+        let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else { return };
+        let (position, duration) = {
             let st = lock(&self.state);
-            (key, kind, st.position, st.duration)
+            (st.position, st.duration)
         };
-        if !(self.resume_rules(kind).accepts_duration(duration) && position.is_finite() && position >= 0.0) {
-            return;
+        if self.resume_rules(kind).accepts_duration(duration) && position.is_finite() && position >= 0.0 {
+            lock(&self.resume).set(key, position, duration);
         }
-        let mut r = lock(&self.resume);
-        r.set(&key, position, duration);
-        if let Err(e) = r.save() {
+    }
+
+    fn flush_resume(&self) {
+        if let Err(e) = lock(&self.resume).flush() {
             log::warn!("cannot save resume data: {e}");
         }
     }
 
-    fn clear_resume(&self) {
-        let Some(key) = lock(&self.file).key.clone() else { return };
-        let mut r = lock(&self.resume);
-        if r.clear(&key)
-            && let Err(e) = r.save()
+    fn save_resume(&self) {
+        self.record_resume(&lock(&self.file));
+        self.flush_resume();
+    }
+
+    fn stop_and_save(&self) {
         {
-            log::warn!("cannot save resume data: {e}");
+            let f = lock(&self.file);
+            if self.stop.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            self.record_resume(&f);
         }
+        self.flush_resume();
     }
 
     fn run(self: Arc<Self>) {
@@ -988,7 +1257,7 @@ impl Shared {
                 match self.mpv.wait_event(Duration::ZERO) {
                     MpvEvent::None => break,
                     MpvEvent::Shutdown => {
-                        self.stop.store(true, Ordering::SeqCst);
+                        self.stop_and_save();
                         break;
                     }
                     ev => self.handle(ev, &mut dirty),
@@ -1003,7 +1272,10 @@ impl Shared {
             self.expire_guard();
             if last_save.elapsed() >= SAVE_INTERVAL {
                 last_save = Instant::now();
-                if !lock(&self.state).paused {
+                let paused = lock(&self.state).paused;
+                if paused {
+                    self.flush_resume();
+                } else {
                     self.save_resume();
                 }
             }
@@ -1020,6 +1292,9 @@ impl Shared {
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
         match ev {
             MpvEvent::StartFile => {
+                let mut f = lock(&self.file);
+                f.loaded = false;
+                f.observed_tracks = None;
                 let mut st = lock(&self.state);
                 st.position = 0.0;
                 st.duration = 0.0;
@@ -1027,8 +1302,6 @@ impl Shared {
                 st.audio_track = None;
                 st.subtitle_track = None;
                 st.buffered = 0.0;
-                drop(st);
-                lock(&self.file).observed_tracks = None;
                 *dirty = true;
             }
             MpvEvent::Hook { name, id } => {
@@ -1051,6 +1324,7 @@ impl Shared {
                 // Tell the listener first: it marks the first frame, and the property read below
                 // is a round trip to mpv's busy playloop.
                 self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
+                self.refresh_dialogue_filter();
                 // Every restart is a completed seek (or the start of playback): refresh the position
                 // even when a seek flag was already consumed by an earlier restart, because mpv does
                 // not reliably emit a time-pos change after a seek while paused and back-to-back
@@ -1072,6 +1346,9 @@ impl Shared {
                     self.on_track_list(&value);
                 } else if self.on_property(&name, &value) {
                     *dirty = true;
+                }
+                if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
+                    self.refresh_dialogue_filter();
                 }
             }
             MpvEvent::LogMessage { prefix, level, text } => {
@@ -1142,8 +1419,11 @@ impl Shared {
                 return;
             }
             f.eof_notified = true;
+            if let Some(key) = f.key.as_deref() {
+                lock(&self.resume).clear_position(key);
+            }
         }
-        self.clear_resume();
+        self.flush_resume();
         self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
     }
 
@@ -1165,61 +1445,45 @@ impl Shared {
         *dirty = true;
     }
 
-    /// FILE_LOADED: everything was gathered in the `on_preloaded` hook, so the listener is told
-    /// at once, without a single call into mpv that could wait for the video output.
+    /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
-        let (pending, key, observed, mut chosen) = {
+        let info = {
             let mut f = lock(&self.file);
-            (f.pending.take(), f.key.clone(), f.observed_tracks.clone(), f.chosen.take())
-        };
-        let mut info = pending.unwrap_or_else(|| {
-            // The hook did not run (it always should): read what is needed now and choose the tracks late.
-            log::warn!("on_preloaded did not run; choosing tracks at file load");
-            let path = self.mpv.get_property_string("path").unwrap_or_default();
-            let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
-            let tracks = parse_tracks(&list);
-            chosen = Some(self.apply_choice(&tracks));
-            let projection = self.prepare_projection();
-            read_media_info(&self.mpv, path, tracks, &list, projection)
-        });
-        info.loaded_at = loaded_at;
-        // Tracks added between the hook and now (sub-auto) are already in the observed list.
-        if let Some(t) = observed
-            && !t.is_empty()
-        {
-            info.tracks = t;
-        }
-        if info.path.is_empty() {
-            info.path = lock(&self.state).path.clone().unwrap_or_default();
-        }
-        if info.video_width == 0 && info.kind == MediaKind::Video {
-            // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
-            info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
-            info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
-        }
-        let key = key.or_else(|| file_key(Path::new(&info.path)).ok());
-        {
-            let mut f = lock(&self.file);
+            let Some(mut info) = f.pending.take() else { return };
+            info.loaded_at = loaded_at;
+            // Tracks added between the hook and now (sub-auto) are already in the observed list.
+            if let Some(t) = &f.observed_tracks
+                && !t.is_empty()
+            {
+                info.tracks = t.clone();
+            }
+            if info.video_width == 0 && info.kind == MediaKind::Video {
+                // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
+                info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
+                info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
+            }
             f.loaded = true;
-            f.key = key;
             f.kind = Some(info.kind);
             f.eof_notified = false;
             f.tracks = info.tracks.clone();
-        }
-        {
             let mut st = lock(&self.state);
+            if info.path.is_empty() {
+                info.path = st.path.clone().unwrap_or_default();
+                f.key = file_key(Path::new(&info.path)).ok();
+            }
             if info.duration > 0.0 {
                 st.duration = info.duration;
             }
             if let Some(start) = info.resume_position {
                 st.position = start;
             }
-            if let Some(c) = chosen {
+            if let Some(c) = f.chosen.take() {
                 st.audio_track = c.audio;
                 st.subtitle_track = c.subtitle;
             }
-        }
+            info
+        };
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
     }
 
@@ -1478,5 +1742,14 @@ mod tests {
         assert_eq!(track_id(&MpvNode::String("no".into())), None);
         assert_eq!(track_id(&MpvNode::String("3".into())), Some(3));
         assert_eq!(track_id(&MpvNode::None), None);
+    }
+
+    #[test]
+    fn clearer_dialogue_downmix_requires_a_multichannel_source_and_stereo_output() {
+        assert_eq!(dialogue_filter(false, Some(6), Some(2)), None);
+        for (source, output) in [(None, None), (Some(1), Some(2)), (Some(2), Some(2)), (Some(6), Some(6)), (Some(6), None)] {
+            assert_eq!(dialogue_filter(true, source, output), Some(DIALOGUE_COMPRESSOR));
+        }
+        assert_eq!(dialogue_filter(true, Some(6), Some(2)), Some(DIALOGUE_STEREO_DOWNMIX));
     }
 }
