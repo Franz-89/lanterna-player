@@ -2,8 +2,10 @@
 
 mod controller;
 mod gl;
+mod inhibit;
 mod input;
 mod menu;
+mod mpris;
 mod startup;
 mod strings;
 mod theme;
@@ -27,6 +29,9 @@ use gtk::{gio, glib};
 /// Longest a `--measure` run with a file may take before it reports and quits.
 const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
 
+/// How long after the window is painted the desktop integrations start if no video frame came.
+const DESKTOP_FALLBACK: Duration = Duration::from_secs(2);
+
 const APP_ID: &str = "io.github.franz_89.Lanterna";
 
 /// What the running application shares between its signal handlers (main thread only).
@@ -35,6 +40,30 @@ struct Session {
     startup: Rc<Startup>,
     controller: Rc<Controller>,
     video: Rc<RefCell<Option<VideoView>>>,
+    /// Media controls and sleep inhibition, started once the first frame is up.
+    desktop: Rc<RefCell<Option<Desktop>>>,
+}
+
+/// The parts that connect the player to the desktop session.
+struct Desktop {
+    mpris: mpris::Mpris,
+    inhibitor: inhibit::Inhibitor,
+}
+
+/// Starts the desktop integrations (once). Not part of the start-up path: it runs after the first
+/// frame, so registering on the session bus never delays it.
+fn start_desktop(app: &adw::Application, session: &Session) {
+    if session.desktop.borrow().is_some() {
+        return;
+    }
+    let Some(window) = app.active_window() else {
+        return;
+    };
+    let desktop = Desktop {
+        mpris: mpris::Mpris::start(&session.controller, &window),
+        inhibitor: inhibit::Inhibitor::start(app.upcast_ref(), &window, &session.controller),
+    };
+    *session.desktop.borrow_mut() = Some(desktop);
 }
 
 fn main() -> glib::ExitCode {
@@ -91,6 +120,7 @@ fn main() -> glib::ExitCode {
         startup: startup.clone(),
         controller: controller.clone(),
         video: Rc::default(),
+        desktop: Rc::default(),
     };
     app.connect_startup(|_| {
         window::setup_style();
@@ -108,6 +138,10 @@ fn main() -> glib::ExitCode {
     app.connect_shutdown(move |_| {
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
         ui::stop_previews();
+        if let Some(desktop) = session.desktop.take() {
+            desktop.mpris.shutdown();
+            desktop.inhibitor.shutdown();
+        }
         // Free the renderer while the GL context still exists, then stop the player.
         if let Some(video) = session.video.take() {
             video.release();
@@ -193,10 +227,15 @@ fn show(
 
     let quit_app = app.clone();
     let fail_app = app.clone();
+    let (desktop_app, desktop_session) = (app.clone(), session.clone());
     let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
     let video = VideoView::new(
         move || {
             ui::first_frame_shown();
+            if !measure {
+                let (app, session) = (desktop_app.clone(), desktop_session.clone());
+                glib::idle_add_local_once(move || start_desktop(&app, &session));
+            }
             if timing::mark_first_frame() && measure {
                 // Off this render: the frame is still being presented.
                 let app = quit_app.clone();
@@ -221,9 +260,17 @@ fn show(
         session.controller.settings().window.as_ref(),
         window::first_monitor_size(),
     );
+    let (late_app, late_session) = (app.clone(), session.clone());
     let (window, sizing, parts) =
         window::build(app, &title, video.widget(), initial, has_file, move || {
             timing::mark_window();
+            if !measure {
+                // Nothing may ever draw a frame (the empty state): start the integrations anyway.
+                let (app, session) = (late_app.clone(), late_session.clone());
+                glib::timeout_add_local_once(DESKTOP_FALLBACK, move || {
+                    start_desktop(&app, &session)
+                });
+            }
             if measure && !has_file {
                 // Nothing to play: report and leave without ever creating the player.
                 timing::emit();
@@ -261,12 +308,7 @@ fn show(
         move |_, update| match update {
             Update::Loaded(info) => {
                 sizing.fit_to_video(&window, (info.video_width, info.video_height));
-                let name = info
-                    .title
-                    .clone()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| window::title_for(Some(&gio::File::for_path(&info.path))));
-                window.set_title(Some(&name));
+                window.set_title(Some(&window::media_title(info)));
             }
             Update::Failed(message) | Update::Error(message) => {
                 eprintln!("lanterna: {message}");
