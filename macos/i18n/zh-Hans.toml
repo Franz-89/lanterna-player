@@ -1,0 +1,57 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "将视频拖到此处或按 ⌘O"
+
+# Menu bar: application menu
+mac_hide = "隐藏 Lanterna"
+mac_hide_others = "隐藏其他"
+mac_show_all = "全部显示"
+mac_quit = "退出 Lanterna"
+
+# Menu bar: File
+mac_file_menu = "文件"
+mac_open = "打开…"
+mac_open_recent = "打开最近使用的项目"
+mac_clear_recents = "清除菜单"
+mac_close = "关闭"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "播放"
+mac_audio_menu = "音频"
+mac_video_menu = "视频"
+mac_next_chapter = "下一章节"
+mac_previous_chapter = "上一章节"
+mac_speed_up = "加快播放"
+mac_speed_down = "减慢播放"
+mac_speed_normal = "正常速度"
+mac_volume_up = "调高音量"
+mac_volume_down = "调低音量"
+mac_mute_item = "静音"
+mac_seek_forward = "前进 {secs} 秒"
+mac_seek_back = "后退 {secs} 秒"
+mac_screenshot = "截屏"
+
+# Menu bar: Window and Help
+mac_window_menu = "窗口"
+mac_minimize = "最小化"
+mac_zoom = "缩放"
+mac_bring_all_to_front = "全部置于顶层"
+mac_help_menu = "帮助"
+
+# Open and subtitle panels
+mac_open_panel_message = "选择要播放的文件"
+mac_open_filter_label = "格式："
+mac_load_subtitles_message = "选择字幕文件"
+
+# Accessibility
+mac_previous_value = "上一个值"
+mac_next_value = "下一个值"
+mac_remaining = "剩余时间"
+mac_subtitles_active = "已启用"
+mac_subtitles_inactive = "已停用"
+mac_seek_value = "{position}，共 {duration}"
+mac_percent_spoken = "百分之 {value}"
+mac_video_area = "视频"
+mac_video_area_titled = "视频：{title}"

@@ -1,0 +1,57 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "ビデオをここにドラッグするか、⌘Oを押してください"
+
+# Menu bar: application menu
+mac_hide = "Lanternaを隠す"
+mac_hide_others = "ほかを隠す"
+mac_show_all = "すべてを表示"
+mac_quit = "Lanternaを終了"
+
+# Menu bar: File
+mac_file_menu = "ファイル"
+mac_open = "開く…"
+mac_open_recent = "最近使った項目を開く"
+mac_clear_recents = "メニューを消去"
+mac_close = "閉じる"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "再生"
+mac_audio_menu = "オーディオ"
+mac_video_menu = "ビデオ"
+mac_next_chapter = "次のチャプター"
+mac_previous_chapter = "前のチャプター"
+mac_speed_up = "再生速度を上げる"
+mac_speed_down = "再生速度を下げる"
+mac_speed_normal = "標準速度"
+mac_volume_up = "音量を上げる"
+mac_volume_down = "音量を下げる"
+mac_mute_item = "消音"
+mac_seek_forward = "{secs}秒進む"
+mac_seek_back = "{secs}秒戻る"
+mac_screenshot = "スクリーンショット"
+
+# Menu bar: Window and Help
+mac_window_menu = "ウインドウ"
+mac_minimize = "しまう"
+mac_zoom = "拡大／縮小"
+mac_bring_all_to_front = "すべてを手前に移動"
+mac_help_menu = "ヘルプ"
+
+# Open and subtitle panels
+mac_open_panel_message = "再生するファイルを選択"
+mac_open_filter_label = "フォーマット:"
+mac_load_subtitles_message = "字幕ファイルを選択"
+
+# Accessibility
+mac_previous_value = "前の値"
+mac_next_value = "次の値"
+mac_remaining = "残り時間"
+mac_subtitles_active = "オン"
+mac_subtitles_inactive = "オフ"
+mac_seek_value = "{duration}中{position}"
+mac_percent_spoken = "{value}パーセント"
+mac_video_area = "ビデオ"
+mac_video_area_titled = "ビデオ: {title}"
