@@ -27,6 +27,15 @@ pub fn setup_style() {
     );
 }
 
+/// Title of a loaded file: the one in its tags when it has one, else its name (what the window
+/// shows, and what the media controls show).
+pub fn media_title(info: &lanterna_core::MediaInfo) -> String {
+    info.title
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| title_for(Some(&gtk::gio::File::for_path(&info.path))))
+}
+
 /// Title shown for a file: its name, or the application name when there is none.
 pub fn title_for(file: Option<&gtk::gio::File>) -> String {
     file.and_then(|f| f.basename()).map_or_else(
