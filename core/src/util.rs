@@ -1,9 +1,29 @@
 //! Small helpers shared by the pure modules.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::Result;
+
+pub(crate) fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Use the native separator without changing letter case or resolving the path.
+pub(crate) fn normalize_media_separators(path: &Path) -> PathBuf {
+    if std::path::MAIN_SEPARATOR == '\\'
+        && let Some(text) = path.to_str()
+        && text.contains('/')
+    {
+        return PathBuf::from(text.replace('/', "\\"));
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn canonical_media_path(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(|p| normalize_media_separators(&p))
+}
 
 /// Writes `bytes` to `path` through a temporary file in the same directory, then renames it.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -34,7 +54,7 @@ pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
 
 /// Stable key for a media file: hash of absolute path, size and modification time.
 pub(crate) fn file_key(path: &Path) -> Result<String> {
-    let abs = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path))?;
+    let abs = canonical_media_path(path).or_else(|_| std::path::absolute(path).map(|p| normalize_media_separators(&p)))?;
     let meta = std::fs::metadata(&abs)?;
     let mtime = meta
         .modified()
