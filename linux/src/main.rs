@@ -14,7 +14,7 @@ mod video;
 mod window;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -50,12 +50,22 @@ fn main() -> glib::ExitCode {
             !is_measure
         })
         .collect();
-    let file = args
-        .iter()
-        .skip(1)
-        .find(|arg| !arg.starts_with('-'))
-        .map(PathBuf::from);
+    // A file argument is a path or a URI (the desktop file passes `%U`, so a file manager sends
+    // `file://...`). Only local files can be played: any other URI is reported once the window exists.
+    let file: Option<Option<PathBuf>> =
+        args.iter()
+            .skip(1)
+            .find(|arg| !arg.starts_with('-'))
+            .map(|arg| {
+                // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
+                if Path::new(arg).exists() {
+                    Some(PathBuf::from(arg))
+                } else {
+                    gio::File::for_commandline_arg(arg).path()
+                }
+            });
     let has_file = file.is_some();
+    let file = file.flatten();
 
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
@@ -82,7 +92,11 @@ fn main() -> glib::ExitCode {
         controller: controller.clone(),
         video: Rc::default(),
     };
-    app.connect_startup(|_| window::setup_style());
+    app.connect_startup(|_| {
+        window::setup_style();
+        // The window and the dash show the installed icon of the same name.
+        gtk::Window::set_default_icon_name(APP_ID);
+    });
     app.connect_activate({
         let session = session.clone();
         move |app| show(app, &session, None, measure, has_file)
@@ -173,9 +187,7 @@ fn show(
     if let Some(existing) = app.active_window() {
         // The title follows the file once it has loaded (a file that fails must not rename the window).
         existing.present();
-        if let Some(path) = file.and_then(|f| f.path()) {
-            session.controller.open(path);
-        }
+        open_forwarded(&session.controller, file);
         return;
     }
 
@@ -263,6 +275,10 @@ fn show(
             _ => {}
         }
     });
+    // A first launch with a file that is not local (the player opens local ones by itself).
+    if file.is_some_and(|f| f.path().is_none()) {
+        open_forwarded(&controller, file);
+    }
     startup::connect(move |event| match event {
         Event::Ready(player) => {
             // The controller first: attaching the renderer opens the first file through its queue.
@@ -271,4 +287,14 @@ fn show(
         }
         Event::StartupFailed(message) => controller.set_failed(message),
     });
+}
+
+/// Opens a file handed over by the desktop. Only local files can be played: another kind of URI
+/// (a network share without a mounted path) shows the same "cannot open" message as a bad file.
+fn open_forwarded(controller: &Rc<Controller>, file: Option<&gio::File>) {
+    let Some(file) = file else { return };
+    match file.path() {
+        Some(path) => controller.open(path),
+        None => controller.report_error(format!("cannot open {}: not a local file", file.uri())),
+    }
 }

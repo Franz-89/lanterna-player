@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Lanterna
+GenericName=Video Player
+GenericName[it]=Lettore video
+Comment=Play video files
+Comment[it]=Riproduci file video
+Exec=lanterna %U
+Icon=io.github.franz_89.Lanterna
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Video;Player;GTK;
+Keywords=video;player;movie;film;mkv;mp4;
+Keywords[it]=video;lettore;film;filmato;mkv;mp4;
+MimeType=video/matroska;video/x-matroska;video/matroska-3d;video/mp4;video/x-m4v;video/quicktime;video/3gpp;video/3gpp2;video/vnd.avi;video/x-msvideo;video/webm;video/x-ms-wmv;application/vnd.ms-asf;video/x-ms-asf;video/x-flv;video/mp2t;video/mpeg;video/ogg;video/x-ogm+ogg;application/mxf;application/vnd.rn-realmedia;video/dv;
