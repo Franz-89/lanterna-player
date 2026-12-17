@@ -69,6 +69,22 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertEqual(edge.maxX, 1440)
     }
 
+    func testVideoFrameKeptWhenAudioStartsIsNeverTheZoomedOrFullscreenOne() {
+        let current = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let windowed = NSRect(x: 200, y: 100, width: 800, height: 450)
+        let old = NSRect(x: 50, y: 50, width: 640, height: 360)
+        func keep(full: Bool = false, zoomed: Bool = false, before: NSRect? = nil, unzoomed: NSRect? = nil, previous: NSRect? = nil) -> NSRect {
+            AudioGeometry.videoFrameToKeep(
+                current: current, beforeFullScreen: before, unzoomed: unzoomed, fullScreen: full, zoomed: zoomed, previous: previous)
+        }
+        XCTAssertEqual(keep(), current, "a plain window is kept as it is")
+        XCTAssertEqual(keep(full: true, before: windowed), windowed)
+        XCTAssertEqual(keep(zoomed: true, unzoomed: windowed, previous: old), windowed, "the pre-zoom frame, not the old one")
+        XCTAssertEqual(keep(zoomed: true, previous: old), old)
+        XCTAssertEqual(keep(full: true, previous: old), old)
+        XCTAssertEqual(keep(zoomed: true), current, "nothing known: the best there is")
+    }
+
     func testOnlyARealChoiceOfWidthIsRemembered() {
         XCTAssertEqual(AudioGeometry.widthToRemember(layoutWidth: 512.4, fullScreen: false, zoomed: false), 512)
         XCTAssertNil(AudioGeometry.widthToRemember(layoutWidth: 1440, fullScreen: true, zoomed: false))

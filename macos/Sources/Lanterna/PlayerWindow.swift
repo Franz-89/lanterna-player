@@ -27,6 +27,12 @@ final class PlayerWindow: NSWindow {
     private var videoFrameBeforeAudio: NSRect?
     /// The compact size has not been applied yet (fullscreen or zoomed window): it is, when they end.
     private var audioFitPending = false
+    /// The last windowed, unzoomed frame of a video window: what to come back to when audio starts zoomed.
+    private var unzoomedFrame: NSRect?
+    /// Audio ended while fullscreen or zoomed: the video window's frame is put back when that ends.
+    private var videoRestorePending = false
+    /// The video that arrived while the window could not be resized (fullscreen, zoomed): fitted when it can.
+    private var deferredFit: (size: NSSize, mode: WindowSize)?
 
     init() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
@@ -68,7 +74,9 @@ final class PlayerWindow: NSWindow {
             refitPip()
             return
         }
+        if !isAudio, isZoomed || styleMask.contains(.fullScreen) { deferredFit = (size, mode) }
         guard !isAudio, !isZoomed, !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return }
+        deferredFit = nil
         let area = screen.visibleFrame
         var frame: NSRect
         if let scale = WindowSizing.scale(for: mode) {
@@ -128,7 +136,14 @@ final class PlayerWindow: NSWindow {
     /// Called by the delegate when the user starts dragging a window edge.
     func noteUserResize() { if !isAudio { userResized = true } }
 
-    func noteWillEnterFullScreen() { frameBeforeFullScreen = frame }
+    func noteWillEnterFullScreen() {
+        frameBeforeFullScreen = frame
+        if isAudio {
+            // A maximum height would stop fullscreen: the limits come back when it ends.
+            liftAudioSizeLimits()
+            audioFitPending = true
+        }
+    }
 
     /// What to remember for the next launch: the windowed frame, even when quitting from fullscreen.
     /// `nil` when the audio window is open and no video window came before it: the saved frame stays.
@@ -154,33 +169,59 @@ final class PlayerWindow: NSWindow {
     func setAudio(_ on: Bool, rememberedWidth: CGFloat? = nil) {
         guard on != isAudio else { return }
         if on {
-            if isPip { leavePip() }
+            // Leaving Picture-in-Picture without animation: the frame below is then the window's real one.
+            if isPip { leavePip(animated: false) }
             if sizedForVideo {
-                videoFrameBeforeAudio = styleMask.contains(.fullScreen) ? (frameBeforeFullScreen ?? frame) : (isZoomed ? videoFrameBeforeAudio : frame)
+                videoFrameBeforeAudio = AudioGeometry.videoFrameToKeep(
+                    current: frame, beforeFullScreen: frameBeforeFullScreen, unzoomed: unzoomedFrame,
+                    fullScreen: styleMask.contains(.fullScreen), zoomed: isZoomed, previous: videoFrameBeforeAudio)
             }
             if audioWidth == nil { audioWidth = rememberedWidth }
             isAudio = true
+            videoRestorePending = false
+            deferredFit = nil
             applyAspect()
             fitToAudio()
         } else {
             isAudio = false
             audioFitPending = false
-            contentMinSize = Theme.minimumContentSize
-            contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            liftAudioSizeLimits()
             // The next video is fitted again, inside the window the previous one had.
             restoredFrame = videoFrameBeforeAudio ?? restoredFrame
             sizedForVideo = false
             userResized = false
-            if !styleMask.contains(.fullScreen), !isZoomed {
-                var target = restoredFrame
-                if target == nil {
-                    let size = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.emptyContentSize)).size
-                    target = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height)
-                }
-                if let target, target != frame { setFrame(target, display: true) }
-            }
+            videoRestorePending = true
+            restoreVideoWindow()
             applyAspect()
         }
+    }
+
+    /// The compact size's limits go away (the minimum and maximum content size of the audio window).
+    private func liftAudioSizeLimits() {
+        contentMinSize = Theme.minimumContentSize
+        contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    }
+
+    /// Puts the window back to the video frame it had (or the empty window's size) once it is neither
+    /// fullscreen nor zoomed, then runs the size rule for the video that was waiting.
+    private func restoreVideoWindow() {
+        guard videoRestorePending, !isAudio, !styleMask.contains(.fullScreen), !isZoomed else { return }
+        videoRestorePending = false
+        var target = restoredFrame
+        if target == nil {
+            let size = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.emptyContentSize)).size
+            target = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height)
+        }
+        if let target, target != frame { setFrame(target, display: true) }
+        if let deferred = deferredFit { fit(toVideo: deferred.size, mode: deferred.mode, isAudio: false) }
+    }
+
+    /// The window moved or changed size: remembers the video window's own frame, and finishes what waited
+    /// for zoom to end.
+    func noteFrameChanged() {
+        if !isAudio, !isPip, !styleMask.contains(.fullScreen), !isZoomed { unzoomedFrame = frame }
+        fitToAudioIfPending()
+        restoreVideoWindow()
     }
 
     /// Gives the window the compact size at its current position.
@@ -279,7 +320,7 @@ final class PlayerWindow: NSWindow {
     }
 
     /// Back to the window it came from, at its previous frame, and to fullscreen if it was there.
-    func leavePip() {
+    func leavePip(animated: Bool = true) {
         guard let saved = pipSaved else { return }
         pipSaved = nil
         lastPipFrame = frame
@@ -291,16 +332,20 @@ final class PlayerWindow: NSWindow {
         }
         contentMinSize = saved.minSize
         applyAspect()
-        setFrame(saved.frame, display: true, animate: true)
+        setFrame(saved.frame, display: true, animate: animated)
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)
-        if saved.wasFullScreen {
+        if saved.wasFullScreen, animated {
             DispatchQueue.main.async { [weak self] in self?.toggleFullScreen(nil) }
         }
     }
 
     /// Fullscreen has ended: a Picture-in-Picture that was waiting for it starts now.
     func noteDidExitFullScreen() {
-        fitToAudioIfPending()
+        // After the system has put the frame back, not during the transition.
+        DispatchQueue.main.async { [weak self] in
+            self?.fitToAudioIfPending()
+            self?.restoreVideoWindow()
+        }
         guard pipAfterFullScreen else { return }
         pipAfterFullScreen = false
         pipReturnsToFullScreen = true

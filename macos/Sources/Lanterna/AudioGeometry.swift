@@ -82,6 +82,17 @@ enum AudioGeometry {
         return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
     }
 
+    /// The video window's frame to come back to when audio starts: the window's own frame, or, when it is
+    /// fullscreen, the one it had before, or, when it is zoomed, the last unzoomed one (never the zoomed or
+    /// fullscreen frame itself). Falls back to what was kept before.
+    static func videoFrameToKeep(
+        current: NSRect, beforeFullScreen: NSRect?, unzoomed: NSRect?, fullScreen: Bool, zoomed: Bool, previous: NSRect?
+    ) -> NSRect {
+        if fullScreen { return beforeFullScreen ?? previous ?? current }
+        if zoomed { return unzoomed ?? previous ?? current }
+        return current
+    }
+
     /// The width worth remembering after the user resized the window: a whole number of points, and only a
     /// real choice (not a window that is zoomed, fullscreen or narrower than the minimum).
     static func widthToRemember(layoutWidth: CGFloat, fullScreen: Bool, zoomed: Bool) -> CGFloat? {

@@ -258,7 +258,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        window.fitToAudioIfPending()
+        window.noteFrameChanged()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        window.noteFrameChanged()
     }
 
     // MARK: Actions
