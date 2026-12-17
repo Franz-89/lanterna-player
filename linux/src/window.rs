@@ -208,8 +208,8 @@ pub fn build(
     (window, sizing, Parts { overlay, header, layer, empty })
 }
 
-/// Fullscreen as on Windows: F11, F and Enter toggle it, Escape leaves it, and a double click on
-/// the video toggles it. The header bar is hidden while fullscreen.
+/// Fullscreen as on Windows: a double click on the video toggles it (the keys are in the input map)
+/// and the header bar is hidden while fullscreen.
 fn setup_fullscreen(window: &adw::ApplicationWindow, header: &adw::HeaderBar, surface: &gtk::Overlay) {
     let toggle = |window: &adw::ApplicationWindow| {
         if window.is_fullscreen() {
@@ -218,24 +218,6 @@ fn setup_fullscreen(window: &adw::ApplicationWindow, header: &adw::HeaderBar, su
             window.fullscreen();
         }
     };
-
-    let keys = gtk::EventControllerKey::new();
-    keys.connect_key_pressed({
-        let window = window.downgrade();
-        move |_, key, _, state| {
-            let Some(window) = window.upgrade() else { return glib::Propagation::Proceed };
-            if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
-                return glib::Propagation::Proceed;
-            }
-            match key {
-                gdk::Key::F11 | gdk::Key::f | gdk::Key::F | gdk::Key::Return | gdk::Key::KP_Enter => toggle(&window),
-                gdk::Key::Escape if window.is_fullscreen() => window.unfullscreen(),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        }
-    });
-    window.add_controller(keys);
 
     let clicks = gtk::GestureClick::new();
     clicks.set_button(gdk::BUTTON_PRIMARY);

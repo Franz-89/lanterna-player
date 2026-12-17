@@ -15,16 +15,24 @@ pub fn video_suffixes() -> &'static [&'static str] {
 
 /// The file to open from what was dropped: the first video, or else the first file (the player
 /// then reports it as unplayable, as the Windows app does for a file it cannot open).
+/// Folders are skipped: only a file can be played.
 pub fn pick_dropped(paths: &[PathBuf]) -> Option<&Path> {
-    paths.iter().find(|p| is_video_file(p)).or_else(|| paths.first()).map(PathBuf::as_path)
+    let mut files = paths.iter().filter(|p| !p.is_dir());
+    let video = paths.iter().find(|p| !p.is_dir() && is_video_file(p));
+    video.or_else(|| files.next()).map(PathBuf::as_path)
 }
 
-/// The paths of local files in a dropped value (a list of files, or a single file).
-pub fn dropped_paths(value: &glib::Value) -> Vec<PathBuf> {
+/// The local paths in a dropped value (a list of files, or a single file), and how many files were
+/// dropped in all: a remote one (sftp://, trash://) has no path to open.
+pub fn dropped_paths(value: &glib::Value) -> (Vec<PathBuf>, usize) {
     if let Ok(list) = value.get::<gdk::FileList>() {
-        return list.files().iter().filter_map(gio::File::path).collect();
+        let files = list.files();
+        return (files.iter().filter_map(gio::File::path).collect(), files.len());
     }
-    value.get::<gio::File>().ok().and_then(|f| f.path()).into_iter().collect()
+    match value.get::<gio::File>() {
+        Ok(file) => (file.path().into_iter().collect(), 1),
+        Err(_) => (Vec::new(), 0),
+    }
 }
 
 /// The open dialog: "Video" (the default) and "Tutti i file".
@@ -76,5 +84,13 @@ mod tests {
         let p = paths(&["/a/notes.txt", "/a/pic.png"]);
         assert_eq!(pick_dropped(&p), Some(Path::new("/a/notes.txt")));
         assert_eq!(pick_dropped(&[]), None);
+    }
+
+    #[test]
+    fn a_drop_skips_folders() {
+        let dir = std::env::temp_dir();
+        let p = vec![dir.clone(), PathBuf::from("/a/clip.mkv")];
+        assert_eq!(pick_dropped(&p), Some(Path::new("/a/clip.mkv")));
+        assert_eq!(pick_dropped(&[dir]), None);
     }
 }

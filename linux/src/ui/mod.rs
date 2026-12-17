@@ -6,6 +6,7 @@
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
 mod anim;
+mod commands;
 mod empty;
 mod layer;
 mod layout;
@@ -33,6 +34,7 @@ use self::model::BarView;
 use self::scrub::Throttle;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
+use crate::input::{SMOOTH_PIXELS_PER_STEP, WheelSteps};
 use crate::{startup, strings, theme, util, window};
 
 thread_local! {
@@ -111,7 +113,15 @@ struct State {
     popover_open: bool,
     /// The video showed its first frame; before that nothing of the controls is drawn.
     ready: bool,
-    pause_key_down: bool,
+    /// Keys that are down (lower-cased keyvals), to tell auto-repeat from a new press.
+    held: std::collections::HashSet<u32>,
+    /// The control with the keyboard focus ring (Tab), if any.
+    focus: Option<WidgetId>,
+    wheel: WheelSteps,
+    /// Where a press on the video started, while it may still become a window drag.
+    window_drag_from: Option<(f32, f32)>,
+    /// The press became a window drag: it is not a click.
+    window_dragged: bool,
     idle_timer: Option<glib::SourceId>,
     osd_timer: Option<glib::SourceId>,
     click_timer: Option<glib::SourceId>,
@@ -187,7 +197,11 @@ impl Controls {
                 scrub_timer: None,
                 popover_open: false,
                 ready: false,
-                pause_key_down: false,
+                held: std::collections::HashSet::new(),
+                focus: None,
+                wheel: WheelSteps::default(),
+                window_drag_from: None,
+                window_dragged: false,
                 idle_timer: None,
                 osd_timer: None,
                 click_timer: None,
@@ -283,7 +297,7 @@ impl Inner {
             move |gesture, dx, dy| {
                 alive(&weak, |i| {
                     if let Some((sx, sy)) = gesture.start_point() {
-                        i.on_drag(sx as f32 + dx as f32, sy as f32 + dy as f32)
+                        i.on_drag(gesture, sx as f32 + dx as f32, sy as f32 + dy as f32)
                     }
                 })
             }
@@ -310,9 +324,14 @@ impl Inner {
         click.connect_pressed({
             let weak = weak.clone();
             move |_, presses, _, _| {
-                if presses >= 2 {
-                    alive(&weak, |i| i.cancel_click());
-                }
+                alive(&weak, |i| {
+                    // A new press: what the last drag left behind no longer counts (the first press
+                    // after a compositor move may reach only this gesture, not the drag one).
+                    i.s.borrow_mut().window_dragged = false;
+                    if presses >= 2 {
+                        i.cancel_click();
+                    }
+                })
             }
         });
         click.connect_released({
@@ -321,42 +340,48 @@ impl Inner {
         });
         self.overlay.add_controller(click);
 
-        // Space and K toggle pause; any key brings the controls back.
+        // Every shortcut goes through the input map. Capture phase: the window sees the keys first,
+        // and hands Tab, Space and Enter back to the button of the empty state.
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed({
             let weak = weak.clone();
             move |_, key, _, state| {
-                let mut handled = false;
-                alive(&weak, |i| {
-                    i.activity();
-                    if state.contains(gdk::ModifierType::CONTROL_MASK)
-                        && !state.contains(gdk::ModifierType::ALT_MASK)
-                        && matches!(key, gdk::Key::o | gdk::Key::O)
-                    {
-                        i.open_dialog();
-                        handled = true;
-                    } else if !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
-                        && matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K)
-                    {
-                        // Holding the key repeats the press: only the first one toggles.
-                        if !std::mem::replace(&mut i.s.borrow_mut().pause_key_down, true) {
-                            i.controller.toggle_pause();
-                        }
-                        handled = true;
-                    }
-                });
-                if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+                let mut result = glib::Propagation::Proceed;
+                alive(&weak, |i| result = i.on_key(key, state));
+                result
             }
         });
         keys.connect_key_released({
             let weak = weak.clone();
-            move |_, key, _, _| {
-                if matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K) {
-                    alive(&weak, |i| i.s.borrow_mut().pause_key_down = false);
-                }
-            }
+            move |_, key, _, _| alive(&weak, |i| i.on_key_released(key))
         });
         self.window.add_controller(keys);
+        self.window.connect_is_active_notify({
+            let weak = weak.clone();
+            move |_| alive(&weak, |i| i.forget_held_keys())
+        });
+
+        // The wheel is the volume; a touchpad's smooth scrolling adds up to steps.
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        scroll.connect_scroll({
+            let weak = weak.clone();
+            move |controller, _, dy| {
+                // Ctrl+wheel is kept for the 360 view of a later step.
+                if controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                    return glib::Propagation::Proceed;
+                }
+                let delta = if controller.unit() == gdk::ScrollUnit::Wheel { dy } else { dy / SMOOTH_PIXELS_PER_STEP };
+                alive(&weak, |i| i.on_wheel(delta));
+                glib::Propagation::Stop
+            }
+        });
+        scroll.connect_scroll_end({
+            let weak = weak.clone();
+            move |_| alive(&weak, |i| i.on_wheel_end())
+        });
+        self.overlay.add_controller(scroll);
 
         // The button of the empty state, and files dropped on the window.
         self.empty.set_on_open({
@@ -368,10 +393,16 @@ impl Inner {
         drop.connect_drop({
             let weak = weak.clone();
             move |_, value, _, _| {
-                let paths = open::dropped_paths(value);
-                let Some(path) = open::pick_dropped(&paths).map(std::path::Path::to_path_buf) else { return false };
-                alive(&weak, |i| i.controller.open(path));
-                true
+                let (paths, count) = open::dropped_paths(value);
+                let picked = open::pick_dropped(&paths).map(std::path::Path::to_path_buf);
+                let accepted = picked.is_some();
+                alive(&weak, |i| match picked {
+                    Some(path) => i.controller.open(path),
+                    // Something was dropped but it cannot be opened: a remote file, or only folders.
+                    None if count > 0 => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    None => {}
+                });
+                accepted
             }
         });
         self.overlay.add_controller(drop);
@@ -388,10 +419,12 @@ impl Inner {
         open::dialog().open(Some(&self.window), gio::Cancellable::NONE, move |result| {
             alive(&weak, |i| {
                 i.s.borrow_mut().dialog_open = false;
-                if let Ok(file) = result
-                    && let Some(path) = file.path()
-                {
-                    i.controller.open(path);
+                match result.map(|file| file.path()) {
+                    Ok(Some(path)) => i.controller.open(path),
+                    // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
+                    Ok(None) => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    // Cancelled.
+                    Err(_) => {}
                 }
             })
         });
@@ -592,6 +625,8 @@ impl Inner {
                 self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
                 self.reset_to_empty();
             }
+            Update::Screenshot(true) => self.osd(strings::SCREENSHOT_SAVED, theme::OSD_HOLD),
+            Update::Screenshot(false) => self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR),
             Update::Ready | Update::Tracks | Update::Error(_) => {}
         }
     }
@@ -874,6 +909,16 @@ impl Inner {
             (if solid { self.layer.read(|m| m.bar.hit(bx, by)) } else { None }, solid && bar.contains(x, y))
         };
         self.activity();
+        self.focus_clear();
+        let on_header = self.on_header(f64::from(x), f64::from(y));
+        {
+            let mut s = self.s.borrow_mut();
+            s.window_dragged = false;
+            // From the video itself, never from a control or the header (which moves the window on its
+            // own) and never in full screen.
+            let from_video = s.wanted && id.is_none() && !in_bar && !on_header && !self.window.is_fullscreen();
+            s.window_drag_from = from_video.then_some((x, y));
+        }
         let Some(id) = id else {
             if in_bar {
                 // Padding or a disabled control: the press stays on the bar (no pause, no full screen).
@@ -903,9 +948,10 @@ impl Inner {
         self.layer.queue_draw();
     }
 
-    fn on_drag(self: &Rc<Self>, x: f32, y: f32) {
+    fn on_drag(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
         self.s.borrow_mut().mouse = Some((x, y));
         self.activity();
+        self.maybe_move_window(gesture, x, y);
         let (pressed, drag) = {
             let s = self.s.borrow();
             (s.pressed, s.drag)
@@ -927,6 +973,7 @@ impl Inner {
 
     /// The gesture was cancelled: forget the press, the drag and the scrub position.
     fn reset_press(self: &Rc<Self>) {
+        self.s.borrow_mut().window_drag_from = None;
         let pressed = {
             let mut s = self.s.borrow_mut();
             // A cancelled seek drag leaves the player at a keyframe: finish it at the last position.
@@ -957,6 +1004,7 @@ impl Inner {
     }
 
     fn on_release(self: &Rc<Self>, x: f32, y: f32) {
+        self.s.borrow_mut().window_drag_from = None;
         let (pressed, drag) = {
             let s = self.s.borrow();
             (s.pressed, s.drag)
@@ -1024,9 +1072,7 @@ impl Inner {
             }
             Drag::Volume => {
                 let v = (frac * 100.0).round();
-                if v > 0.0 && self.controller.state().muted {
-                    self.controller.set_muted(false);
-                }
+                // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
                 self.controller.set_volume(v);
                 self.osd(&strings::volume(v), theme::OSD_HOLD);
             }
@@ -1275,6 +1321,36 @@ impl Inner {
 
     // ------------------------------------------------------------------ the video
 
+    /// The point (overlay coordinates) is on the header bar.
+    fn on_header(&self, x: f64, y: f64) -> bool {
+        self.overlay
+            .pick(x, y, gtk::PickFlags::DEFAULT)
+            .is_some_and(|w| w == *self.header.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.header))
+    }
+
+    /// A press on the video that moved past the drag threshold hands the window to the compositor
+    /// to move; the press is then not a click.
+    fn maybe_move_window(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
+        let Some((fx, fy)) = self.s.borrow().window_drag_from else { return };
+        let threshold = gtk::Settings::default().map_or(8, |s| s.gtk_dnd_drag_threshold()).max(1) as f32;
+        if (x - fx).hypot(y - fy) < threshold {
+            return;
+        }
+        {
+            let mut s = self.s.borrow_mut();
+            s.window_drag_from = None;
+            s.window_dragged = true;
+        }
+        self.cancel_click();
+        let Some(toplevel) = self.window.surface().and_then(|s| s.downcast::<gdk::Toplevel>().ok()) else { return };
+        let Some(device) = gesture.device() else { return };
+        let time = gesture.last_event(gesture.current_sequence().as_ref()).map_or(gdk::CURRENT_TIME, |e| e.time());
+        let at = gtk::graphene::Point::new(fx, fy);
+        let at = self.overlay.compute_point(&self.window, &at).unwrap_or(at);
+        let (sx, sy) = (f64::from(at.x()), f64::from(at.y()));
+        toplevel.begin_move(&device, gdk::BUTTON_PRIMARY as i32, sx, sy, time);
+    }
+
     fn cancel_click(&self) {
         if let Some(id) = self.s.borrow_mut().click_timer.take() {
             id.remove();
@@ -1283,14 +1359,10 @@ impl Inner {
 
     /// First click of a possible double click on the video: pause once the double-click time passed.
     fn on_video_click(self: &Rc<Self>, presses: i32, x: f64, y: f64) {
-        if presses != 1 || !self.s.borrow().wanted {
+        if presses != 1 || !self.s.borrow().wanted || self.s.borrow().window_dragged {
             return;
         }
-        let on_header = self
-            .overlay
-            .pick(x, y, gtk::PickFlags::DEFAULT)
-            .is_some_and(|w| w == *self.header.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.header));
-        if on_header {
+        if self.on_header(x, y) {
             return;
         }
         self.cancel_click();

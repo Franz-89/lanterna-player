@@ -53,6 +53,7 @@ enum Raw {
     Tracks(Vec<Track>),
     Ended(EndReason),
     Error(String),
+    Screenshot(bool),
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -245,6 +246,8 @@ pub enum Update {
     Ended(EndReason),
     /// Something went wrong; the text is for the log (the OSD shows its own wording).
     Error(String),
+    /// A screenshot was asked for: it was saved (true) or not.
+    Screenshot(bool),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -263,6 +266,9 @@ pub struct Controller {
     mute_override: Cell<Option<(bool, Instant)>>,
     /// The subtitle track the user just picked, kept like the volume until the core reports it.
     subtitle_override: Cell<Option<(Option<i64>, Instant)>>,
+    /// Speed and audio track the user just picked, kept the same way.
+    speed_override: Cell<Option<(f64, Instant)>>,
+    audio_override: Cell<Option<(i64, Instant)>>,
     media: RefCell<Option<MediaInfo>>,
     tracks: RefCell<Vec<Track>>,
     settings: RefCell<Settings>,
@@ -332,6 +338,8 @@ impl Controller {
             volume_override: Cell::new(None),
             mute_override: Cell::new(None),
             subtitle_override: Cell::new(None),
+            speed_override: Cell::new(None),
+            audio_override: Cell::new(None),
             media: RefCell::new(None),
             tracks: RefCell::new(Vec::new()),
             settings: RefCell::new(settings),
@@ -443,6 +451,7 @@ impl Controller {
                 Raw::Ended(reason) => self.notify(&Update::Ended(reason)),
                 Raw::Error(_) if self.closing.get() => {}
                 Raw::Error(message) => self.notify(&Update::Error(message)),
+                Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
             }
         }
     }
@@ -469,6 +478,20 @@ impl Controller {
                 self.subtitle_override.set(None);
             } else {
                 state.subtitle_track = track;
+            }
+        }
+        if let Some((speed, since)) = self.speed_override.get() {
+            if (state.speed - speed).abs() < 0.001 || since.elapsed() > OVERRIDE_FOR {
+                self.speed_override.set(None);
+            } else {
+                state.speed = speed;
+            }
+        }
+        if let Some((track, since)) = self.audio_override.get() {
+            if state.audio_track == Some(track) || since.elapsed() > OVERRIDE_FOR {
+                self.audio_override.set(None);
+            } else {
+                state.audio_track = Some(track);
             }
         }
     }
@@ -565,8 +588,49 @@ impl Controller {
         self.notify(&Update::State);
     }
 
+    /// Sets the playback speed and shows it in the state at once.
     pub fn set_speed(&self, speed: f64) {
+        self.state.borrow_mut().speed = speed;
+        self.speed_override.set(Some((speed, Instant::now())));
         self.run("speed", Some("speed"), move |p| p.set_speed(speed));
+        self.notify(&Update::State);
+    }
+
+    /// Selects an audio track and shows it in the state at once.
+    pub fn select_audio(&self, track: i64) {
+        self.state.borrow_mut().audio_track = Some(track);
+        self.audio_override.set(Some((track, Instant::now())));
+        self.run("audio track", Some("audio"), move |p| p.select_audio(track));
+        self.notify(&Update::State);
+    }
+
+    pub fn next_chapter(&self) {
+        self.run("next chapter", None, Player::next_chapter);
+    }
+
+    pub fn previous_chapter(&self) {
+        self.run("previous chapter", None, Player::previous_chapter);
+    }
+
+    /// One frame forward or back (the player is paused).
+    pub fn frame_step(&self, forward: bool) {
+        self.run("frame step", None, move |p| if forward { p.frame_step() } else { p.frame_back_step() });
+    }
+
+    /// Saves the current frame to `path` (creating its folder); the result comes back as
+    /// [`Update::Screenshot`].
+    pub fn screenshot(&self, path: PathBuf) {
+        let bridge = self.bridge.clone();
+        self.run("screenshot", None, move |p| {
+            let result = (|| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                p.screenshot(&path)
+            })();
+            bridge.push(Raw::Screenshot(result.is_ok()));
+            result
+        });
     }
 
     pub fn next_in_folder(&self) {
