@@ -37,12 +37,12 @@ impl LanguageUpdates {
             let thread = thread::Builder::new().name("lanterna-language".into()).spawn(move || {
                 for request in rx {
                     let effective = request.explicit.unwrap_or_else(|| {
-                        // Read the installer value after any earlier explicit selections were written.
+                        // Automatic: the installer's registry value, then Windows. The app never writes that value.
                         let (lang, _) = interface_language(None);
                         events.push(CoreEvent::AutomaticLanguage(request.id, lang));
                         lang
                     });
-                    update_associations(effective, request.explicit.is_some());
+                    update_associations(effective);
                 }
             });
             match thread {
@@ -115,7 +115,6 @@ impl App {
 
 const VIDEO_CLASS: &str = "Software\\Classes\\Lanterna.VideoFile";
 const AUDIO_CLASS: &str = "Software\\Classes\\Lanterna.AudioFile";
-const APP_KEY: &str = "Software\\Lanterna";
 const CAPABILITIES_KEY: &str = "Software\\Lanterna\\Capabilities";
 
 struct RegistryKey(HKEY);
@@ -147,7 +146,20 @@ impl Drop for RegistryKey {
     }
 }
 
-fn update_associations(lang: Lang, explicit: bool) {
+/// Registry values rewritten for the effective language. `HKCU\\Software\\Lanterna\\Language` is not among them:
+/// it belongs to the installer, so Automatic always falls back to the installer's choice, then Windows.
+fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+    let video = strings::text_in(lang, Key::FileTypeVideo);
+    let audio = strings::text_in(lang, Key::FileTypeAudio);
+    let description = strings::text_in(lang, Key::AppDescription);
+    vec![
+        (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
+        (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
+        (CAPABILITIES_KEY, vec![("ApplicationDescription", description)]),
+    ]
+}
+
+fn update_associations(lang: Lang) {
     match RegistryKey::open(VIDEO_CLASS, KEY_QUERY_VALUE) {
         Ok(_) => {}
         Err(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => return,
@@ -157,23 +169,31 @@ fn update_associations(lang: Lang, explicit: bool) {
         }
     }
 
-    let update = |path, values: &[(&str, &str)]| match RegistryKey::open(path, KEY_SET_VALUE) {
-        Ok(key) => {
-            for &(name, value) in values {
-                key.set(path, name, value);
+    for (path, values) in association_values(lang) {
+        match RegistryKey::open(path, KEY_SET_VALUE) {
+            Ok(key) => {
+                for (name, value) in values {
+                    key.set(path, name, value);
+                }
             }
+            Err(e) => log::warn!("cannot open HKCU\\{path} for language update: {e:?}"),
         }
-        Err(e) => log::warn!("cannot open HKCU\\{path} for language update: {e:?}"),
-    };
-    if explicit {
-        update(APP_KEY, &[("Language", lang.code())]);
     }
-    let video = strings::text_in(lang, Key::FileTypeVideo);
-    let audio = strings::text_in(lang, Key::FileTypeAudio);
-    let description = strings::text_in(lang, Key::AppDescription);
-    update(VIDEO_CLASS, &[("", video), ("FriendlyTypeName", video)]);
-    update(AUDIO_CLASS, &[("", audio), ("FriendlyTypeName", audio)]);
-    update(CAPABILITIES_KEY, &[("ApplicationDescription", description)]);
     // SAFETY: an association change is global and has no item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_writes_the_installer_language_value() {
+        for &lang in Lang::ALL {
+            for (path, values) in association_values(lang) {
+                assert_ne!(path, "Software\\Lanterna", "the app key must stay untouched");
+                assert!(values.iter().all(|(name, _)| *name != "Language"));
+            }
+        }
+    }
 }
