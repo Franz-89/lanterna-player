@@ -34,6 +34,8 @@ struct Inner {
     on_new_frame: Box<dyn Fn()>,
     /// Runs when the renderer has been attached.
     on_attached: Box<dyn Fn()>,
+    /// Runs when the video cannot work (no GL context, renderer not attached), with the reason.
+    on_failure: Box<dyn Fn(String)>,
 }
 
 struct Gl {
@@ -45,8 +47,13 @@ struct Gl {
 
 impl VideoView {
     /// Creates the area. `on_new_frame` runs after each render that drew a new video frame;
-    /// `on_attached` once the renderer is attached and the player may open files.
-    pub fn new(on_new_frame: impl Fn() + 'static, on_attached: impl Fn() + 'static) -> VideoView {
+    /// `on_attached` once the renderer is attached and the player may open files, `on_failure`
+    /// when that cannot happen.
+    pub fn new(
+        on_new_frame: impl Fn() + 'static,
+        on_attached: impl Fn() + 'static,
+        on_failure: impl Fn(String) + 'static,
+    ) -> VideoView {
         let area = gtk::GLArea::builder()
             .auto_render(false)
             .has_depth_buffer(false)
@@ -66,6 +73,7 @@ impl VideoView {
             redraw_pending: Arc::new(AtomicBool::new(false)),
             on_new_frame: Box::new(on_new_frame),
             on_attached: Box::new(on_attached),
+            on_failure: Box::new(on_failure),
         });
         let view = VideoView { inner };
         view.connect_signals();
@@ -111,7 +119,7 @@ impl Inner {
     fn realized(self: &Rc<Self>) {
         self.area.make_current();
         if let Some(error) = self.area.error() {
-            eprintln!("lanterna: no OpenGL context for the video: {error}");
+            self.fail(format!("no OpenGL context for the video: {error}"));
             return;
         }
         let loader = Arc::new(GlLoader::for_current_context());
@@ -121,7 +129,7 @@ impl Inner {
             loader.function::<Clear>("glClear"),
         );
         let (Some(get_integerv), Some(clear_color), Some(clear)) = entry_points else {
-            eprintln!("lanterna: the OpenGL context lacks basic functions");
+            self.fail("the OpenGL context lacks basic functions".into());
             return;
         };
         *self.gl.borrow_mut() = Some(Gl { loader, get_integerv, clear_color, clear });
@@ -149,8 +157,13 @@ impl Inner {
                 self.area.queue_render();
                 (self.on_attached)();
             }
-            Err(e) => eprintln!("lanterna: cannot attach the video renderer: {e}"),
+            Err(e) => self.fail(format!("cannot attach the video renderer: {e}")),
         }
+    }
+
+    fn fail(&self, message: String) {
+        eprintln!("lanterna: {message}");
+        (self.on_failure)(message);
     }
 
     fn release(&self) {
@@ -168,17 +181,21 @@ impl Inner {
         self.redraw_pending.store(false, Ordering::Release);
         let gl = self.gl.borrow();
         let Some(gl) = gl.as_ref() else { return };
-        // The size in device pixels: the area's size is in logical ones.
-        let scale = self.area.scale_factor();
-        let (width, height) = (self.area.width() * scale, self.area.height() * scale);
         let player = self.player.borrow();
         if self.attached.get()
             && let Some(player) = player.as_ref()
         {
             let mut framebuffer = 0;
-            // SAFETY: GTK has made the area's context current for this signal and `framebuffer`
-            // is a valid out-parameter for this single-integer query.
-            unsafe { (gl.get_integerv)(gl::FRAMEBUFFER_BINDING, &mut framebuffer) };
+            // GTK sets the viewport to its real buffer, whose size in device pixels is not always
+            // the widget size times the integer scale factor (fractional scaling).
+            let mut viewport = [0; 4];
+            // SAFETY: GTK has made the area's context current for this signal; `framebuffer` is a
+            // valid out-parameter for a single-integer query and `viewport` for a four-integer one.
+            unsafe {
+                (gl.get_integerv)(gl::FRAMEBUFFER_BINDING, &mut framebuffer);
+                (gl.get_integerv)(gl::VIEWPORT, viewport.as_mut_ptr());
+            }
+            let (width, height) = (viewport[2], viewport[3]);
             // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
             // itself when it composes the window: mpv must draw upside down into it.
             match player.render_frame(framebuffer, width, height, true) {

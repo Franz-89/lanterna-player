@@ -10,6 +10,8 @@ type GetCurrentContext = unsafe extern "C" fn() -> *mut c_void;
 
 /// `GL_FRAMEBUFFER_BINDING`.
 pub const FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+/// `GL_VIEWPORT`.
+pub const VIEWPORT: u32 = 0x0BA2;
 /// `GL_COLOR_BUFFER_BIT`.
 pub const COLOR_BUFFER_BIT: u32 = 0x4000;
 

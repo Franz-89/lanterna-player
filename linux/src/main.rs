@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -18,6 +19,9 @@ use lanterna_core::Player;
 
 use crate::startup::{Event, Startup};
 use crate::video::VideoView;
+
+/// Longest a `--measure` run with a file may take before it reports and quits.
+const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
 
 const APP_ID: &str = "io.github.franz_89.Lanterna";
 
@@ -71,6 +75,8 @@ fn main() -> glib::ExitCode {
         if let Some(video) = session.video.take() {
             video.release();
         }
+        // Before the player: the start-up thread must not create or open anything from here on.
+        session.startup.quit();
         if let Some(player) = session.player.take() {
             player.shutdown();
         }
@@ -94,6 +100,14 @@ fn set_locale() {
     gtk::disable_setlocale();
 }
 
+/// In measure mode a failure means nothing will ever draw: report what was reached and stop.
+fn fail_measure(app: &adw::Application, measure: bool) {
+    if measure {
+        timing::emit();
+        app.quit();
+    }
+}
+
 /// Shows the window, creating it on first use; later calls (a second launch handing over a file)
 /// reuse it.
 fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, measure: bool, has_file: bool) {
@@ -101,15 +115,14 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     if let Some(existing) = app.active_window() {
         existing.set_title(Some(&title));
         existing.present();
-        if let (Some(player), Some(path)) = (session.player.borrow().as_ref(), file.and_then(|f| f.path()))
-            && let Err(e) = player.open(&path)
-        {
-            eprintln!("lanterna: cannot open {}: {e}", path.display());
+        if let Some(path) = file.and_then(|f| f.path()) {
+            session.startup.request_open(path);
         }
         return;
     }
 
     let quit_app = app.clone();
+    let fail_app = app.clone();
     let startup = session.startup.clone();
     let video = VideoView::new(
         move || {
@@ -123,6 +136,7 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
             }
         },
         move || startup.renderer_attached(),
+        move |_| fail_measure(&fail_app, measure),
     );
     *session.video.borrow_mut() = Some(video.clone());
 
@@ -130,12 +144,25 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     let quit_app = app.clone();
     let window = window::build(app, &title, video.widget(), move || {
         timing::mark_window();
-        startup_thread.window_painted();
         if measure && !has_file {
+            // Nothing to play: report and leave without ever creating the player.
             timing::emit();
             quit_app.quit();
+        } else {
+            startup_thread.window_painted();
         }
     });
+
+    if measure && has_file {
+        // The measure must end even when no frame is ever drawn (no GL, a file that fails to
+        // load, audio only, ...): report what was reached.
+        let watchdog_app = app.clone();
+        glib::timeout_add_local_once(MEASURE_WATCHDOG, move || {
+            eprintln!("lanterna: --measure timed out");
+            timing::emit();
+            watchdog_app.quit();
+        });
+    }
 
     let session = session.clone();
     let quit_app = app.clone();
@@ -152,11 +179,7 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
         }
         Event::StartupFailed(message) | Event::Error(message) => {
             eprintln!("lanterna: {message}");
-            if measure {
-                // Nothing will ever draw: report what was reached and stop.
-                timing::emit();
-                quit_app.quit();
-            }
+            fail_measure(&quit_app, measure);
         }
     });
 }
