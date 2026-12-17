@@ -6,6 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
+use lanterna_core::settings::WindowSize;
 
 use crate::theme;
 use crate::ui::{Empty, Layer, Parts};
@@ -566,7 +567,41 @@ pub fn fit_client_size(
     (w.min(available.0.max(1)), h.min(available.1.max(1)))
 }
 
-/// Fits the window to the first video, once, unless the user got there first.
+/// Scale of a window-size choice in logical pixels per video pixel, or `None` for Custom (the window
+/// stays as the user left it). Original is one video pixel per physical screen pixel, so it is
+/// `1 / device_scale` logical pixels (a 1080p video takes 960 logical pixels on a 200 % screen).
+pub fn size_scale(mode: WindowSize, device_scale: f64) -> Option<f64> {
+    let device_scale = if device_scale.is_finite() && device_scale > 0.0 {
+        device_scale
+    } else {
+        1.0
+    };
+    let physical = match mode {
+        WindowSize::Half => 0.5,
+        WindowSize::Original => 1.0,
+        WindowSize::Double => 2.0,
+        WindowSize::Custom => return None,
+    };
+    Some(physical / device_scale)
+}
+
+/// Scales video pixels to window pixels, subject to the minimum size and the available area. The
+/// area takes precedence if the minimum cannot fit at the video's aspect ratio.
+pub fn scaled_client_size(
+    video: (u32, u32),
+    scale: f64,
+    available: (i32, i32),
+    min: (i32, i32),
+) -> (i32, i32) {
+    let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
+    let (aw, ah) = (available.0.max(0), available.1.max(0));
+    let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
+    let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
+    let scale = scale.max(minimum).min(maximum);
+    ((vw * scale).round() as i32, (vh * scale).round() as i32)
+}
+
+/// Sizes the window to each video that loads, following the "Window size" setting.
 pub struct Sizing {
     /// Window size at its first paint; a different size later means the user resized it.
     at_first_paint: Cell<Option<(i32, i32)>>,
@@ -575,13 +610,53 @@ pub struct Sizing {
 }
 
 impl Sizing {
-    /// Resizes `window` so the video (`video` pixels) fills 70 % of the monitor, once. Nothing
-    /// happens for a restored size, a resized, maximized or fullscreen window, or a file without video.
-    pub fn fit_to_video(&self, window: &adw::ApplicationWindow, video: (u32, u32)) {
-        if video.0 == 0 || video.1 == 0 || self.done.replace(true) {
+    /// Resizes `window` for a video of `video` pixels. Half, Original and Double apply to every
+    /// video; Custom fits the first video to 70 % of the monitor once, unless the user got there
+    /// first (a restored or resized window stays). Nothing happens for a maximized, fullscreen,
+    /// Picture-in-Picture or audio window, or a file without video.
+    ///
+    /// GTK 4 cannot move a window, so only the size changes; the compositor decides where the
+    /// window sits. Keeping the window centre would need a position the toolkit does not offer.
+    pub fn fit_to_video(
+        &self,
+        window: &adw::ApplicationWindow,
+        video: (u32, u32),
+        mode: WindowSize,
+    ) {
+        if video.0 == 0 || video.1 == 0 {
             return;
         }
-        if self.restored || is_pip() || window.is_maximized() || window.is_fullscreen() {
+        if is_pip() || is_audio() || window.is_maximized() || window.is_fullscreen() {
+            log_size(format_args!(
+                "kept as is (pip {}, audio {}, maximized {}, fullscreen {})",
+                is_pip(),
+                is_audio(),
+                window.is_maximized(),
+                window.is_fullscreen()
+            ));
+            return;
+        }
+        let min = (theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
+        let device_scale = window.surface().map_or(1.0, |s| s.scale());
+        let Some(scale) = size_scale(mode, device_scale) else {
+            self.fit_once(window, video, min);
+            return;
+        };
+        self.done.set(true);
+        let Some(area) = work_area(window) else {
+            return;
+        };
+        let (w, h) = scaled_client_size(video, scale, area, min);
+        log_size(format_args!(
+            "{w}x{h} for video {}x{} (scale {scale}, area {}x{})",
+            video.0, video.1, area.0, area.1
+        ));
+        window.set_default_size(w, h);
+    }
+
+    /// Custom: the first video fills 70 % of the monitor, unless the user's size is in place.
+    fn fit_once(&self, window: &adw::ApplicationWindow, video: (u32, u32), min: (i32, i32)) {
+        if self.done.replace(true) || self.restored {
             return;
         }
         if self
@@ -594,9 +669,15 @@ impl Sizing {
         let Some(area) = monitor_size(window) else {
             return;
         };
-        let min = (theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
         let (w, h) = fit_client_size(video, area, theme::FIT_FRACTION, min);
         window.set_default_size(w, h);
+    }
+}
+
+/// Prints what the sizing decided when `LANTERNA_LOG_SIZE` is set (used to check it on a real screen).
+fn log_size(message: std::fmt::Arguments) {
+    if std::env::var_os("LANTERNA_LOG_SIZE").is_some() {
+        eprintln!("lanterna: window size: {message}");
     }
 }
 
@@ -607,6 +688,16 @@ fn monitor_size(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
     let monitor = surface.display().monitor_at_surface(&surface)?;
     let g = monitor.geometry();
     Some((g.width(), g.height()))
+}
+
+/// What a window may take of its monitor, in logical pixels: the monitor less a margin for the
+/// panels and the window frame, because GDK cannot tell where the panels are.
+fn work_area(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
+    let (w, h) = monitor_size(window)?;
+    Some((
+        (w - theme::WORK_MARGIN_W).max(1),
+        (h - theme::WORK_MARGIN_H).max(1),
+    ))
 }
 
 /// Creates and presents the window around `video`. `on_first_paint` runs once, right after the
@@ -788,6 +879,56 @@ mod tests {
             fit_client_size((1920, 1080), (400, 200), 0.7, MIN),
             (400, 200)
         );
+    }
+
+    #[test]
+    fn scaled_video_fits_with_its_aspect_ratio() {
+        let min = (480, 270);
+        assert_eq!(
+            scaled_client_size((3840, 2160), 1.0, (1920, 1040), min),
+            (1849, 1040)
+        );
+        assert_eq!(
+            scaled_client_size((1920, 1080), 2.0, (1920, 1080), min),
+            (1920, 1080)
+        );
+        assert_eq!(
+            scaled_client_size((1920, 1080), 2.0, (1700, 1040), min),
+            (1700, 956)
+        );
+        assert_eq!(
+            scaled_client_size((640, 360), 0.5, (400, 250), min),
+            (400, 225)
+        );
+        // Never below the minimum window, whatever the scale.
+        assert_eq!(scaled_client_size((640, 360), 0.5, (2560, 1400), min), min);
+        assert_eq!(
+            scaled_client_size((640, 480), 0.5, (2560, 1400), min),
+            (480, 360)
+        );
+    }
+
+    #[test]
+    fn original_is_one_video_pixel_per_physical_pixel() {
+        assert_eq!(size_scale(WindowSize::Original, 1.0), Some(1.0));
+        assert_eq!(size_scale(WindowSize::Half, 1.0), Some(0.5));
+        assert_eq!(size_scale(WindowSize::Double, 1.0), Some(2.0));
+        // 200 % screen: a 1080p video is 960x540 logical pixels (1920x1080 physical).
+        let min = (480, 270);
+        let scale = size_scale(WindowSize::Original, 2.0).unwrap();
+        assert_eq!(
+            scaled_client_size((1920, 1080), scale, (3000, 2000), min),
+            (960, 540)
+        );
+        // Fractional scale.
+        let scale = size_scale(WindowSize::Original, 1.5).unwrap();
+        assert_eq!(
+            scaled_client_size((1920, 1080), scale, (3000, 2000), min),
+            (1280, 720)
+        );
+        // Custom keeps the window; a bad device scale counts as 1.
+        assert_eq!(size_scale(WindowSize::Custom, 1.0), None);
+        assert_eq!(size_scale(WindowSize::Double, 0.0), Some(2.0));
     }
 
     #[test]

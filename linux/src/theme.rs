@@ -195,6 +195,10 @@ pub const DEFAULT_CLIENT_W: i32 = 1280;
 pub const DEFAULT_CLIENT_H: i32 = 720;
 /// Share of the work area a freshly opened video may take.
 pub const FIT_FRACTION: f32 = 0.70;
+/// Left out of the monitor when a window is sized to a video: GDK gives no work area, so room is
+/// kept for a side dock, the top bar and the window frame.
+pub const WORK_MARGIN_W: i32 = 96;
+pub const WORK_MARGIN_H: i32 = 96;
 
 // ---- timing
 pub const HIDE_AFTER: Duration = Duration::from_millis(2000);

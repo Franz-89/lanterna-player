@@ -327,11 +327,16 @@ fn show(
     });
 
     let controller = session.controller.clone();
+    let size_controller = controller.clone();
     controller.subscribe({
         let (window, quit_app) = (window.clone(), app.clone());
         move |_, update| match update {
             Update::Loaded(info) => {
-                sizing.fit_to_video(&window, (info.video_width, info.video_height));
+                sizing.fit_to_video(
+                    &window,
+                    (info.video_width, info.video_height),
+                    size_controller.settings().window_size,
+                );
                 let title = window::media_title(info);
                 window.set_title(Some(&if info.kind == MediaKind::Audio {
                     strings::audio_window_title(&title, info.artist.as_deref())
