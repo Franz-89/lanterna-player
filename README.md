@@ -77,4 +77,6 @@ Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`l
 3. `linux/tools/vm/vm.sh wait`, then `linux/tools/vm/vm.sh provision`: GNOME desktop with automatic login, RPM Fusion ffmpeg, the build dependencies and Rust; the VM reboots into GNOME.
 4. Day to day, from the Mac: `vm.sh run <command>` copies the repository to `~/lanterna` in the VM (build outputs and samples stay in the VM) and runs the command there, for example `vm.sh run cargo test -p lanterna-core -- --test-threads=1`; `vm.sh gui <command>` runs it inside the GNOME session, so windows appear in UTM; `vm.sh ssh` opens a shell.
 
+5. Run the Linux app in the VM: `vm.sh gui 'cd linux && cargo run --release -- <file>'` (the file is optional; without it the window shows the empty state). `--measure` prints the start-up timing line and quits. `LANTERNA_VIDEO=offload` selects the optional dmabuf video path (Wayland only, falls back to the default path on its own). Checks: `vm.sh run 'cd linux && cargo clippy -- -D warnings && cargo test && cargo fmt --check'`.
+
 Timings measured in the VM only compare versions with each other: the GPU is virtual and video decoding is software-only there.
