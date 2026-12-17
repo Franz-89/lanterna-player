@@ -61,6 +61,10 @@ pub struct Settings {
     /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
+    /// Interface language code (`it`, `pt-BR`, `zh-Hans`...); `None` until chosen in the app, so the
+    /// shell falls back to the installer's value, then to the OS language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_language: Option<String>,
     #[serde(default)]
     pub window_size: WindowSize,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
@@ -91,6 +95,7 @@ impl Settings {
             seek_step_secs: 5,
             volume_step: 5,
             auto_update: None,
+            ui_language: None,
             window_size: WindowSize::default(),
             window: None,
         }
@@ -331,5 +336,22 @@ mod tests {
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!text.contains("auto_update"));
+    }
+
+    #[test]
+    fn ui_language_defaults_to_none_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().ui_language, None);
+
+        let s = Settings { ui_language: Some("de".into()), ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("ui_language = \"de\""));
+        assert_eq!(Settings::load(dir.path()).unwrap().ui_language.as_deref(), Some("de"));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("ui_language"));
     }
 }
