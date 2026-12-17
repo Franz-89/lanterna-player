@@ -24,10 +24,9 @@ finish-args:
   - --filesystem=host:ro
   # Ctrl+S saves the frame to Pictures/Lanterna.
   - --filesystem=xdg-pictures/Lanterna:create
-  # Media keys and GNOME's media controls (MPRIS).
+  # Media keys and GNOME's media controls (MPRIS). Sleep and screen-saver inhibition needs no
+  # entry: inside the sandbox GTK goes through the Inhibit portal, not org.gnome.SessionManager.
   - --own-name=org.mpris.MediaPlayer2.lanterna
-  # GtkApplication inhibits sleep and the screen saver while a file plays; inside the sandbox GTK goes
-  # through the Inhibit portal, so no access to org.gnome.SessionManager is needed.
 cleanup:
   - /include
   - /lib/pkgconfig
@@ -144,10 +143,10 @@ modules:
         cleanup:
           - '*'
         sources:
-          - type: archive
-            archive-type: tar
-            url: https://api.github.com/repos/vcrhonek/hwdata/tarball/v0.414
-            sha256: 9e0f07fdc6c10582664eed4f924ad534b3ac7bdf172a70307b8a50b006e0bc74
+          - type: git
+            url: https://github.com/vcrhonek/hwdata.git
+            tag: v0.414
+            commit: bd71208464bc968670687bfd0fa1b70eaa833dae
 
   - name: libmpv
     buildsystem: meson
