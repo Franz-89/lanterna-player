@@ -1,0 +1,590 @@
+//! The player controller: the one place that knows what is playing.
+//!
+//! The core calls its listener from its own threads. [`Bridge`] is that listener: it queues what it
+//! hears (keeping only the newest playback state, as the Windows engine does) and wakes the GLib
+//! main loop once. On the main thread the [`Controller`] applies the queue to its own copy of the
+//! state, then tells its subscribers. Commands go the other way: they are queued to a worker thread
+//! so the main loop never waits for mpv (a seek or a volume change can block for a moment).
+//!
+//! It also owns the settings the window needs (volume and window size): loaded at start, saved on
+//! change (volume, a second after the last change) and on close.
+//!
+//! Commands and accessors beyond what the window uses today are for the overlay widgets of the
+//! following steps.
+#![allow(dead_code)]
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use gtk::glib;
+use lanterna_core::{
+    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult, Settings, Track, WindowGeometry,
+    default_dirs,
+};
+
+use crate::timing;
+
+/// Quiet time after the last volume change before the settings file is written.
+const SAVE_DELAY: Duration = Duration::from_secs(1);
+
+/// How long a command's value wins over a state from the core that has not caught up.
+const OVERRIDE_FOR: Duration = Duration::from_secs(2);
+
+/// mpv's volume range (percent); above 100 amplifies.
+const VOLUME_MAX: f64 = 130.0;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Core -> main loop
+
+/// What the core reported, waiting for the main loop.
+enum Raw {
+    State(PlaybackState),
+    Loaded(MediaInfo),
+    Tracks(Vec<Track>),
+    Ended(EndReason),
+    Error(String),
+}
+
+/// Queue shared between the core's threads and the main loop.
+pub struct Bridge {
+    queue: Mutex<VecDeque<Raw>>,
+    /// A wake-up is already on its way to the main loop.
+    pending: AtomicBool,
+}
+
+thread_local! {
+    /// The controller of the main thread, the one that drains the bridge.
+    static CONTROLLER: RefCell<Weak<Controller>> = const { RefCell::new(Weak::new()) };
+}
+
+impl Bridge {
+    pub fn new() -> Arc<Bridge> {
+        Arc::new(Bridge { queue: Mutex::new(VecDeque::new()), pending: AtomicBool::new(false) })
+    }
+
+    /// The listener to give to the core.
+    pub fn listener(self: &Arc<Self>) -> Arc<dyn PlayerListener> {
+        Arc::new(BridgeListener(self.clone()))
+    }
+
+    fn push(self: &Arc<Self>, raw: Raw) {
+        {
+            let mut queue = lock(&self.queue);
+            // Only the newest playback state matters: replace the one still waiting.
+            match (&raw, queue.back_mut()) {
+                (Raw::State(_), Some(last @ Raw::State(_))) => *last = raw,
+                _ => queue.push_back(raw),
+            }
+        }
+        if !self.pending.swap(true, Ordering::SeqCst) {
+            let bridge = self.clone();
+            glib::MainContext::default().invoke(move || {
+                CONTROLLER.with(|c| {
+                    if let Some(controller) = c.borrow().upgrade() {
+                        controller.drain();
+                    }
+                    // No controller yet: the queue waits, and `Controller::new` drains it.
+                });
+                drop(bridge);
+            });
+        }
+    }
+
+    fn take(&self) -> Vec<Raw> {
+        self.pending.store(false, Ordering::SeqCst);
+        lock(&self.queue).drain(..).collect()
+    }
+}
+
+struct BridgeListener(Arc<Bridge>);
+
+impl PlayerListener for BridgeListener {
+    fn on_state_changed(&self, state: PlaybackState) {
+        self.0.push(Raw::State(state));
+    }
+
+    fn on_file_loaded(&self, info: MediaInfo) {
+        // Marked here, not after the hop to the main loop, so the measure does not include the wait.
+        timing::mark_loaded();
+        self.0.push(Raw::Loaded(info));
+    }
+
+    fn on_tracks_changed(&self, tracks: Vec<Track>) {
+        self.0.push(Raw::Tracks(tracks));
+    }
+
+    fn on_end_of_file(&self, reason: EndReason) {
+        if let EndReason::Error = reason {
+            self.0.push(Raw::Error("the file could not be played".into()));
+        }
+        self.0.push(Raw::Ended(reason));
+    }
+
+    fn on_error(&self, message: String) {
+        self.0.push(Raw::Error(message));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands worker
+
+type Job = Box<dyn FnOnce(&Player) + Send>;
+
+struct QueuedJob {
+    key: Option<&'static str>,
+    run: Job,
+}
+
+#[derive(Default)]
+struct JobQueue {
+    jobs: VecDeque<QueuedJob>,
+    closed: bool,
+}
+
+/// Runs commands on one thread, in order. A keyed command (seeks while dragging, volume) replaces
+/// the one with the same key that has not started yet.
+struct Worker {
+    shared: Arc<(Mutex<JobQueue>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    fn start(player: Arc<Player>) -> Option<Worker> {
+        let shared: Arc<(Mutex<JobQueue>, Condvar)> = Arc::default();
+        let worker_shared = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("lanterna-commands".into())
+            .spawn(move || {
+                let (queue, wake) = &*worker_shared;
+                loop {
+                    let job = {
+                        let mut q = lock(queue);
+                        loop {
+                            if let Some(job) = q.jobs.pop_front() {
+                                break Some(job);
+                            }
+                            if q.closed {
+                                break None;
+                            }
+                            q = wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+                    match job {
+                        Some(job) => (job.run)(&player),
+                        None => return,
+                    }
+                }
+            })
+            .map_err(|e| eprintln!("lanterna: cannot start the command thread: {e}"))
+            .ok()?;
+        Some(Worker { shared, thread: Some(thread) })
+    }
+
+    fn enqueue(&self, key: Option<&'static str>, run: Job) {
+        let (queue, wake) = &*self.shared;
+        let mut q = lock(queue);
+        if q.closed {
+            return;
+        }
+        // The newer command replaces the older one with the same key and goes to the back, so it
+        // keeps its order against unkeyed commands (seek A, seek +10, seek B must end at B + 10).
+        if let Some(key) = key {
+            q.jobs.retain(|j| j.key != Some(key));
+        }
+        q.jobs.push_back(QueuedJob { key, run });
+        drop(q);
+        wake.notify_one();
+    }
+
+    /// Drops the queued commands and tells the thread to stop after the one in progress.
+    fn close(&self) {
+        let (queue, wake) = &*self.shared;
+        {
+            let mut q = lock(queue);
+            q.closed = true;
+            q.jobs.clear();
+        }
+        wake.notify_one();
+    }
+
+    /// Waits for the thread to end.
+    fn join(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controller
+
+/// What changed; the new values are read from the controller.
+pub enum Update {
+    /// The player exists.
+    Ready,
+    /// The player could not be created.
+    Failed(String),
+    /// The playback state changed: [`Controller::state`].
+    State,
+    /// A file was loaded: [`Controller::media`] and [`Controller::tracks`].
+    Loaded(MediaInfo),
+    /// The track list changed: [`Controller::tracks`].
+    Tracks,
+    Ended(EndReason),
+    /// Something went wrong; the text is for the log (the OSD shows its own wording).
+    Error(String),
+}
+
+type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
+
+pub struct Controller {
+    me: Weak<Controller>,
+    bridge: Arc<Bridge>,
+    /// Records a request to open a file; gives the path back once the renderer is attached.
+    request_open: Box<dyn Fn(PathBuf) -> Option<PathBuf>>,
+    player: RefCell<Option<Arc<Player>>>,
+    worker: RefCell<Option<Worker>>,
+    state: RefCell<PlaybackState>,
+    /// Volume and mute the user just asked for: a state from the core that predates the command
+    /// must not flip the interface back. Dropped when the core catches up, or after `OVERRIDE_FOR`.
+    volume_override: Cell<Option<(f64, Instant)>>,
+    mute_override: Cell<Option<(bool, Instant)>>,
+    media: RefCell<Option<MediaInfo>>,
+    tracks: RefCell<Vec<Track>>,
+    settings: RefCell<Settings>,
+    config_dir: PathBuf,
+    /// The settings file on disk could not be parsed; it is moved to `settings.toml.bad` before the
+    /// first save, as the core does.
+    invalid_file: Cell<bool>,
+    /// Settings are written (not in `--measure` runs).
+    persist: bool,
+    /// The window is closing: the renderer goes away under a playing file, and mpv then reports a
+    /// failure that is not worth showing.
+    closing: Cell<bool>,
+    subscribers: RefCell<Vec<Subscriber>>,
+    save_timer: RefCell<Option<glib::SourceId>>,
+}
+
+/// Two-letter-ish language of the session for first-run defaults, from the usual locale variables.
+fn session_language() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty())
+}
+
+/// Reads the settings without touching the disk: a missing file gives the defaults for the session
+/// language, an unreadable one too (reported by the flag, so the first save can set it aside as
+/// the core does). The file is only written by [`Controller::save_on_close`] and the volume save,
+/// so `--measure` runs and a second launch that only forwards its file never create or rewrite it.
+pub fn load_settings() -> (Settings, PathBuf, bool) {
+    let config_dir = default_dirs().config_dir;
+    let language = session_language();
+    let path = config_dir.join("settings.toml");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str::<Settings>(&text) {
+            Ok(settings) => (settings, config_dir, false),
+            Err(e) => {
+                eprintln!("lanterna: invalid settings file {}: {e}", path.display());
+                (Settings::for_language(language.as_deref()), config_dir, true)
+            }
+        },
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("lanterna: cannot read {}: {e}", path.display());
+            }
+            (Settings::for_language(language.as_deref()), config_dir, false)
+        }
+    }
+}
+
+impl Controller {
+    /// `request_open` is [`crate::startup::Startup::request_open`]; `persist` is false in
+    /// `--measure` runs, which must not touch the user's settings.
+    pub fn new(
+        bridge: Arc<Bridge>,
+        request_open: impl Fn(PathBuf) -> Option<PathBuf> + 'static,
+        settings: Settings,
+        config_dir: PathBuf,
+        invalid_file: bool,
+        persist: bool,
+    ) -> Rc<Controller> {
+        let mut settings = settings;
+        settings.volume = settings.volume.min(VOLUME_MAX as u32);
+        let controller = Rc::new_cyclic(|me| Controller {
+            me: me.clone(),
+            bridge,
+            request_open: Box::new(request_open),
+            player: RefCell::new(None),
+            worker: RefCell::new(None),
+            state: RefCell::new(PlaybackState { volume: f64::from(settings.volume), speed: 1.0, ..PlaybackState::default() }),
+            volume_override: Cell::new(None),
+            mute_override: Cell::new(None),
+            media: RefCell::new(None),
+            tracks: RefCell::new(Vec::new()),
+            settings: RefCell::new(settings),
+            config_dir,
+            invalid_file: Cell::new(invalid_file),
+            persist,
+            closing: Cell::new(false),
+            subscribers: RefCell::new(Vec::new()),
+            save_timer: RefCell::new(None),
+        });
+        CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&controller));
+        // The core may have spoken before this existed.
+        controller.drain();
+        controller
+    }
+
+    // ---- reading
+
+    pub fn state(&self) -> PlaybackState {
+        self.state.borrow().clone()
+    }
+
+    pub fn media(&self) -> Option<MediaInfo> {
+        self.media.borrow().clone()
+    }
+
+    pub fn tracks(&self) -> Vec<Track> {
+        self.tracks.borrow().clone()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
+    }
+
+    pub fn player(&self) -> Option<Arc<Player>> {
+        self.player.borrow().clone()
+    }
+
+    /// Calls `handler` on the main thread after every change.
+    pub fn subscribe(&self, handler: impl Fn(&Controller, &Update) + 'static) {
+        self.subscribers.borrow_mut().push(Rc::new(handler));
+    }
+
+    fn notify(&self, update: &Update) {
+        let subscribers = self.subscribers.borrow().clone();
+        for subscriber in subscribers {
+            subscriber(self, update);
+        }
+    }
+
+    // ---- life cycle
+
+    /// The start-up thread made the player.
+    pub fn set_player(&self, player: Arc<Player>) {
+        *self.worker.borrow_mut() = Worker::start(player.clone());
+        *self.player.borrow_mut() = Some(player);
+        self.notify(&Update::Ready);
+    }
+
+    /// The player could not be created.
+    pub fn set_failed(&self, message: String) {
+        self.notify(&Update::Failed(message));
+    }
+
+    /// Something went wrong outside the listener (for example a file that cannot be opened).
+    pub fn report_error(&self, message: String) {
+        self.notify(&Update::Error(message));
+    }
+
+    /// Stops the command thread and the player. Settings are saved earlier, on window close.
+    pub fn shutdown(&self) {
+        if let Some(source) = self.save_timer.borrow_mut().take() {
+            source.remove();
+        }
+        // Locals first: no RefCell borrow is held while mpv shuts down. The worker is told to stop,
+        // then the player shuts down (which makes a command still waiting on mpv return), and only
+        // then is the worker joined, so a blocked command cannot freeze the exit.
+        let worker = self.worker.borrow_mut().take();
+        let player = self.player.borrow_mut().take();
+        if let Some(worker) = &worker {
+            worker.close();
+        }
+        if let Some(player) = player {
+            player.shutdown();
+        }
+        if let Some(mut worker) = worker {
+            worker.join();
+        }
+    }
+
+    fn drain(&self) {
+        for raw in self.bridge.take() {
+            match raw {
+                Raw::State(mut state) => {
+                    self.keep_user_values(&mut state);
+                    *self.state.borrow_mut() = state;
+                    self.notify(&Update::State);
+                }
+                Raw::Loaded(info) => {
+                    *self.tracks.borrow_mut() = info.tracks.clone();
+                    *self.media.borrow_mut() = Some(info.clone());
+                    self.notify(&Update::Loaded(info));
+                }
+                Raw::Tracks(tracks) => {
+                    *self.tracks.borrow_mut() = tracks;
+                    self.notify(&Update::Tracks);
+                }
+                Raw::Ended(_) if self.closing.get() => {}
+                Raw::Ended(reason) => self.notify(&Update::Ended(reason)),
+                Raw::Error(_) if self.closing.get() => {}
+                Raw::Error(message) => self.notify(&Update::Error(message)),
+            }
+        }
+    }
+
+    /// Replaces volume and mute in a state from the core by the user's latest choice while the core
+    /// has not reported it yet.
+    fn keep_user_values(&self, state: &mut PlaybackState) {
+        if let Some((volume, since)) = self.volume_override.get() {
+            if (state.volume - volume).abs() < 0.5 || since.elapsed() > OVERRIDE_FOR {
+                self.volume_override.set(None);
+            } else {
+                state.volume = volume;
+            }
+        }
+        if let Some((muted, since)) = self.mute_override.get() {
+            if state.muted == muted || since.elapsed() > OVERRIDE_FOR {
+                self.mute_override.set(None);
+            } else {
+                state.muted = muted;
+            }
+        }
+    }
+
+    // ---- commands (queued; they never block the main loop)
+
+    fn run(&self, what: &'static str, key: Option<&'static str>, f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static) {
+        if let Some(worker) = self.worker.borrow().as_ref() {
+            worker.enqueue(
+                key,
+                Box::new(move |player| {
+                    if let Err(e) = f(player) {
+                        eprintln!("lanterna: {what}: {e}");
+                    }
+                }),
+            );
+        }
+    }
+
+    /// Opens a file. Before the video renderer is attached only the latest request is remembered
+    /// (it opens at that moment); after, it is queued with every other command, so a seek or a
+    /// next-file right after it cannot reach the previous file.
+    pub fn open(&self, path: PathBuf) {
+        if let Some(path) = (self.request_open)(path) {
+            self.open_now(path);
+        }
+    }
+
+    /// Queues the opening of `path` (the renderer is attached).
+    pub fn open_now(&self, path: PathBuf) {
+        let bridge = self.bridge.clone();
+        self.run("open", None, move |p| {
+            p.open(&path).inspect_err(|e| bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display()))))
+        });
+    }
+
+    pub fn toggle_pause(&self) {
+        self.run("toggle pause", None, Player::toggle_pause);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.run("pause", None, move |p| p.set_paused(paused));
+    }
+
+    /// Absolute seek; while dragging only the newest target runs.
+    pub fn seek_absolute(&self, secs: f64) {
+        self.run("seek", Some("seek"), move |p| p.seek_absolute(secs));
+    }
+
+    pub fn seek_relative(&self, secs: f64) {
+        self.run("seek", None, move |p| p.seek_relative(secs));
+    }
+
+    /// Sets the volume (0 to 130 %), remembers it in the settings and shows it in the state at once.
+    pub fn set_volume(&self, volume: f64) {
+        let volume = if volume.is_finite() { volume.clamp(0.0, VOLUME_MAX) } else { return };
+        self.state.borrow_mut().volume = volume;
+        self.volume_override.set(Some((volume, Instant::now())));
+        self.settings.borrow_mut().volume = volume.round() as u32;
+        self.run("volume", Some("volume"), move |p| p.set_volume(volume));
+        self.schedule_save();
+        self.notify(&Update::State);
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        self.state.borrow_mut().muted = muted;
+        self.mute_override.set(Some((muted, Instant::now())));
+        self.run("mute", Some("mute"), move |p| p.set_muted(muted));
+        self.notify(&Update::State);
+    }
+
+    pub fn toggle_mute(&self) {
+        let muted = !self.state.borrow().muted;
+        self.set_muted(muted);
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        self.run("speed", Some("speed"), move |p| p.set_speed(speed));
+    }
+
+    pub fn next_in_folder(&self) {
+        self.run("next file", None, |p| p.next_in_folder().map(|_| ()));
+    }
+
+    pub fn previous_in_folder(&self) {
+        self.run("previous file", None, |p| p.previous_in_folder().map(|_| ()));
+    }
+
+    // ---- settings
+
+    fn schedule_save(&self) {
+        if !self.persist || self.save_timer.borrow().is_some() {
+            return;
+        }
+        let me = self.me.clone();
+        let id = glib::timeout_add_local_once(SAVE_DELAY, move || {
+            if let Some(controller) = me.upgrade() {
+                controller.save_timer.borrow_mut().take();
+                controller.write_settings();
+            }
+        });
+        *self.save_timer.borrow_mut() = Some(id);
+    }
+
+    fn write_settings(&self) {
+        if !self.persist {
+            return;
+        }
+        if self.invalid_file.replace(false) {
+            let _ = std::fs::rename(self.config_dir.join("settings.toml"), self.config_dir.join("settings.toml.bad"));
+        }
+        if let Err(e) = self.settings.borrow().save(&self.config_dir) {
+            eprintln!("lanterna: cannot save settings: {e}");
+        }
+    }
+
+    /// The window is closing: remember its size and the volume.
+    pub fn save_on_close(&self, window: Option<WindowGeometry>) {
+        self.closing.set(true);
+        if let Some(source) = self.save_timer.borrow_mut().take() {
+            source.remove();
+        }
+        {
+            let mut settings = self.settings.borrow_mut();
+            if window.is_some() {
+                settings.window = window;
+            }
+        }
+        self.write_settings();
+    }
+}

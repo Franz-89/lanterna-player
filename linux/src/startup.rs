@@ -1,8 +1,8 @@
-//! Player start-up on a background thread, and the bridge that carries the core's callbacks to the
-//! GLib main loop.
+//! Player start-up on a background thread. The core's callbacks reach the main loop through the
+//! controller's bridge; the events here are only about the player's creation and opening files.
 //!
 //! The thread is spawned at the very beginning of `main` but waits for the window's first paint
-//! before loading libmpv and creating the player, so the window is not slowed down. The core calls its listener from its own threads; every call is
+//! before loading libmpv and creating the player, so the window is not slowed down. Its results are
 //! turned into an [`Event`] and delivered on the main thread, where the UI lives.
 
 use std::cell::RefCell;
@@ -15,9 +15,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use gtk::glib;
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Settings, default_dirs};
-
-use crate::timing;
+use lanterna_core::{Player, PlayerConfig, PlayerListener, Settings, default_dirs};
 
 /// libmpv as the system installs it; `LANTERNA_MPV_DLL` points elsewhere (development builds).
 const LIBMPV_DEFAULT: &str = "libmpv.so.2";
@@ -28,9 +26,6 @@ pub enum Event {
     Ready(Arc<Player>),
     /// The player could not be created.
     StartupFailed(String),
-    FileLoaded(MediaInfo),
-    /// Playback failed or was reported as an error by mpv.
-    Error(String),
 }
 
 /// What the main thread tells the start-up thread.
@@ -39,10 +34,6 @@ enum Message {
     Primary(bool),
     /// The window has been painted for the first time: the player may be created.
     WindowPainted,
-    /// The video renderer is attached: files can be opened now. Carries the file requested so far.
-    RendererAttached(Option<PathBuf>),
-    /// Open this file (a later request than the one in `RendererAttached`).
-    Open(PathBuf),
     /// The application is shutting down: stop without creating or opening anything.
     Quit,
 }
@@ -64,15 +55,15 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// Starts creating the player. `file` is opened once the renderer has been attached
+    /// Starts creating the player. `file` is handed back by [`Startup::renderer_attached`] once the renderer is attached
     /// ([`Startup::renderer_attached`]): mpv refuses to start video without a render context.
-    pub fn begin(file: Option<PathBuf>) -> Startup {
+    pub fn begin(file: Option<PathBuf>, settings: Settings, listener: Arc<dyn PlayerListener>) -> Startup {
         let (to_thread, messages) = mpsc::channel();
         let quitting = Arc::new(AtomicBool::new(false));
         let thread_quitting = quitting.clone();
         let spawned = std::thread::Builder::new()
             .name("lanterna-startup".into())
-            .spawn(move || run(&messages, &thread_quitting));
+            .spawn(move || run(&messages, &thread_quitting, settings, listener));
         let thread = match spawned {
             Ok(handle) => Some(handle),
             Err(e) => {
@@ -98,22 +89,25 @@ impl Startup {
         let _ = self.to_thread.send(Message::WindowPainted);
     }
 
-    /// The video renderer is attached: the requested file may be opened (on the start-up thread).
-    pub fn renderer_attached(&self) {
+    /// The video renderer is attached: files may be opened from now on. Returns the file requested
+    /// meanwhile, which the caller opens (through the controller's command queue, so it stays
+    /// ordered with every later command).
+    pub fn renderer_attached(&self) -> Option<PathBuf> {
         let mut requests = self.requests.borrow_mut();
         requests.attached = true;
-        let _ = self.to_thread.send(Message::RendererAttached(requests.pending.take()));
+        requests.pending.take()
     }
 
     /// Asks to open `path` (the command-line file, or one forwarded by a second launch). Before the
-    /// renderer is attached it is only remembered, replacing any earlier request; after, it is
-    /// queued behind earlier ones on the start-up thread.
-    pub fn request_open(&self, path: PathBuf) {
+    /// renderer is attached it is only remembered, replacing any earlier request, and `None` comes
+    /// back; after, the path comes back for the caller to open.
+    pub fn request_open(&self, path: PathBuf) -> Option<PathBuf> {
         let mut requests = self.requests.borrow_mut();
         if requests.attached {
-            let _ = self.to_thread.send(Message::Open(path));
+            Some(path)
         } else {
             requests.pending = Some(path);
+            None
         }
     }
 
@@ -128,8 +122,8 @@ impl Startup {
     }
 }
 
-/// The start-up thread: waits for the window, creates the player, then opens requested files.
-fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool) {
+/// The start-up thread: waits for the window, creates the player.
+fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Settings, listener: Arc<dyn PlayerListener>) {
     // A second launch only hands its file over to the first one and exits: it must not start anything.
     if !matches!(messages.recv(), Ok(Message::Primary(true))) {
         return;
@@ -140,7 +134,7 @@ fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool) {
     if !matches!(messages.recv(), Ok(Message::WindowPainted)) || quitting.load(Ordering::SeqCst) {
         return;
     }
-    let player = match create_player() {
+    let player = match create_player(settings, listener) {
         Ok(player) => player,
         Err(message) => return post(Event::StartupFailed(message)),
     };
@@ -148,56 +142,15 @@ fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool) {
         player.shutdown();
         return;
     }
-    post(Event::Ready(player.clone()));
-    let mut open = |path: PathBuf| {
-        if quitting.load(Ordering::SeqCst) {
-            return;
-        }
-        if let Err(e) = player.open(&path) {
-            post(Event::Error(format!("cannot open {}: {e}", path.display())));
-        }
-    };
-    while let Ok(message) = messages.recv() {
-        match message {
-            Message::RendererAttached(file) => file.into_iter().for_each(&mut open),
-            Message::Open(path) => open(path),
-            Message::Quit => return,
-            _ => {}
-        }
-    }
+    post(Event::Ready(player));
 }
 
-fn create_player() -> Result<Arc<Player>, String> {
+fn create_player(settings: Settings, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>, String> {
     let libmpv = std::env::var_os("LANTERNA_MPV_DLL").map_or_else(|| PathBuf::from(LIBMPV_DEFAULT), PathBuf::from);
-    let dirs = default_dirs();
-    let settings = Settings::load(&dirs.config_dir).map_err(|e| format!("cannot load settings: {e}"))?;
-    let mut config = PlayerConfig::new(libmpv, dirs.data_dir);
+    let mut config = PlayerConfig::new(libmpv, default_dirs().data_dir);
     config.settings = settings;
     config.render_api = true;
-    Player::new(config, Arc::new(Listener)).map_err(|e| format!("cannot start the player: {e}"))
-}
-
-/// Core callbacks, on the core's threads: forward them to the main loop.
-struct Listener;
-
-impl PlayerListener for Listener {
-    fn on_state_changed(&self, _state: PlaybackState) {}
-
-    fn on_file_loaded(&self, info: MediaInfo) {
-        // Marked here, not after the hop to the main loop, so the measure does not include the wait.
-        timing::mark_loaded();
-        post(Event::FileLoaded(info));
-    }
-
-    fn on_end_of_file(&self, reason: EndReason) {
-        if let EndReason::Error = reason {
-            post(Event::Error("the file could not be played".into()));
-        }
-    }
-
-    fn on_error(&self, message: String) {
-        post(Event::Error(message));
-    }
+    Player::new(config, listener).map_err(|e| format!("cannot start the player: {e}"))
 }
 
 /// Main-thread side of the bridge: the receiver, and events that arrived before it was set.
