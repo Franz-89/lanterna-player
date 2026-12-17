@@ -1284,6 +1284,7 @@
   }
   /* Two-platform download cards: equal height, content from the top, compact rows */
   #download .section-head { margin-bottom: 20px; gap: 6px; }
+  #download .grid { align-content: start; }
   #download .dl-card.card { align-content: start; align-self: stretch; gap: 10px; padding: clamp(20px,2vw,32px); }
   #download .dl-card h3 { margin: 0; }
   #download .rows { flex: none; }
