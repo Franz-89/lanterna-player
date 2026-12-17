@@ -215,6 +215,8 @@ fn running_uninstaller_removes_everything_including_itself() {
         && !sandbox.registry.key_exists(UNINSTALL_KEY).unwrap());
     assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists());
     // The copy that did the work may linger shortly. It must live under the test root.
+    // engine.install above moved this test process into the sandbox temp folder: step out of it first.
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
     wait_until("the copy to exit", || fs::remove_dir_all(&paths.temp_dir).is_ok() || !paths.temp_dir.exists());
 }
 
