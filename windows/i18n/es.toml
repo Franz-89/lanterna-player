@@ -1,5 +1,8 @@
 # General
 app_name = "Lanterna"
+file_type_video = "Archivo de vídeo de Lanterna"
+file_type_audio = "Archivo de audio de Lanterna"
+app_description = "Reproductor de vídeo y música rápido y ligero."
 empty_hint = "Arrastra un vídeo aquí o pulsa Ctrl+O"
 open_file = "Abrir archivo"
 open_dialog_title = "Abrir archivo"
@@ -58,6 +61,8 @@ speed_label = "{value}×"
 menu_shortcut = "{label}\t{shortcut}"
 
 # Settings panel
+setting_ui_language = "Idioma"
+setting_ui_language_auto = "Automático"
 settings_title = "Configuración"
 settings_close = "Cerrar configuración"
 setting_audio_language = "Idioma de audio preferido"

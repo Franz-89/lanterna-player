@@ -7,9 +7,9 @@ use std::time::Instant;
 use lanterna_core::{Player, ProjectionOverride, ViewState};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 
-use super::{App, LookDrag};
+use super::{App, LookDrag, Osd};
 use crate::look360::{self, Inertia, Sample};
-use crate::strings;
+use crate::strings::Key;
 use crate::theme;
 use crate::ui::anim::Target;
 use crate::ui::compass::CompassView;
@@ -116,7 +116,7 @@ impl App {
         }
         let fov = p.view().fov;
         self.view_changed();
-        self.osd(&strings::field_of_view(look360::fov_degrees(fov)));
+        self.osd(Osd::FieldOfView(look360::fov_degrees(fov)));
     }
 
     /// Back to the initial direction and field of view, animated.
@@ -182,7 +182,7 @@ impl App {
         self.cancel_view_motion();
         self.sync_compass();
         if p.is_360() != was_360 {
-            self.osd(if p.is_360() { strings::osd_360_on() } else { strings::osd_360_off() });
+            self.osd(if p.is_360() { Key::Osd360On } else { Key::Osd360Off });
         }
     }
 

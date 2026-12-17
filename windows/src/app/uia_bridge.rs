@@ -205,7 +205,7 @@ impl App {
             }
             ElemId::Row(i) => {
                 let row = rows.get(i)?;
-                let mut info = Info::new(row.label, Role::Group, format!("Setting{i}"));
+                let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
                 match &row.control {
                     Control::Switch { on } => {
                         info.role = Role::CheckBox;
@@ -226,7 +226,7 @@ impl App {
             ElemId::Segment(i, j) => {
                 let row = rows.get(i)?;
                 let Control::Segmented { options, selected } = &row.control else { return None };
-                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{i}Choice{j}"));
+                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
                 info.selected = Some(*selected == j);
                 info.focused = focus_row(i) && *selected == j;
                 info

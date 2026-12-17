@@ -7,22 +7,24 @@ use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::glyph;
-use crate::strings::{self, Key};
+use crate::strings::{self, Key, Lang};
 use crate::theme;
 use crate::util::Rect;
 
 /// The settings the panel edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowId {
-    AudioLanguage,
-    SubtitleLanguage,
-    SubtitleMode,
-    RememberPosition,
-    HardwareDecoding,
-    WindowSize,
-    SeekStep,
-    VolumeStep,
-    AutoUpdate,
+    // UI Automation IDs stay stable when the display order changes.
+    AudioLanguage = 0,
+    SubtitleLanguage = 1,
+    SubtitleMode = 2,
+    RememberPosition = 3,
+    HardwareDecoding = 4,
+    WindowSize = 5,
+    SeekStep = 6,
+    VolumeStep = 7,
+    AutoUpdate = 8,
+    UiLanguage = 9,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +124,26 @@ pub enum PanelKey {
 
 // ---------------------------------------------------------------------------- value tables
 
+const UI_LANGUAGES: [(Lang, &str); 10] = [
+    (Lang::It, "Italiano"),
+    (Lang::En, "English"),
+    (Lang::Es, "Español"),
+    (Lang::Fr, "Français"),
+    (Lang::De, "Deutsch"),
+    (Lang::PtBr, "Português (Brasil)"),
+    (Lang::Ru, "Русский"),
+    (Lang::ZhHans, "简体中文"),
+    (Lang::Ja, "日本語"),
+    (Lang::Ko, "한국어"),
+];
+
+fn ui_language_index(setting: Option<&str>) -> usize {
+    setting
+        .and_then(strings::match_language)
+        .and_then(|lang| UI_LANGUAGES.iter().position(|(choice, _)| *choice == lang))
+        .map_or(0, |index| index + 1)
+}
+
 /// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
 pub const LANGUAGES: [(&str, Key); 10] = [
     ("it", Key::LangIt),
@@ -183,10 +205,20 @@ pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
 
 /// The rows for the current settings.
 pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
+    let languages = std::iter::once(strings::text(Key::SettingUiLanguageAuto))
+        .chain(UI_LANGUAGES.iter().map(|(_, name)| *name))
+        .map(str::to_string)
+        .collect();
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
     let segmented = |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
     vec![
+        Row {
+            id: RowId::UiLanguage,
+            label: strings::text(Key::SettingUiLanguage),
+            hint: None,
+            control: Control::Stepper { options: languages, selected: ui_language_index(s.ui_language.as_deref()) },
+        },
         Row { id: RowId::AudioLanguage, label: strings::setting_audio_language(), hint: None, control: Control::Stepper { options: audio, selected: audio_i } },
         Row { id: RowId::SubtitleLanguage, label: strings::setting_subtitle_language(), hint: None, control: Control::Stepper { options: subs, selected: subs_i } },
         Row {
@@ -240,6 +272,11 @@ pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
 pub fn apply_change(s: &mut Settings, c: Change) -> bool {
     let before = s.clone();
     match c.row {
+        RowId::UiLanguage => match c.index.checked_sub(1) {
+            None => s.ui_language = None,
+            Some(index) if let Some((lang, _)) = UI_LANGUAGES.get(index) => s.ui_language = Some(lang.code().to_string()),
+            _ => return false,
+        },
         RowId::AudioLanguage => s.audio_languages = language_choice(&s.audio_languages, c.index),
         RowId::SubtitleLanguage => s.subtitle_languages = language_choice(&s.subtitle_languages, c.index),
         RowId::SubtitleMode => s.subtitle_mode = MODES.get(c.index).copied().unwrap_or_default(),
@@ -256,7 +293,6 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
 // ---------------------------------------------------------------------------- the panel
 
 pub struct SettingsPanel {
-    // i18n: rebuilt on language change in step 5
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
@@ -601,19 +637,86 @@ mod tests {
             ..Settings::default()
         };
         let rows = rows_for(&s, false);
-        assert_eq!(rows[0].selected_label(), "Francese");
-        assert_eq!(rows[1].selected_label(), strings::no_language());
-        assert_eq!(rows[2].selected(), 1);
-        assert_eq!(rows[3].selected(), 0);
-        assert_eq!(rows[4].selected(), 1);
-        assert_eq!(rows[5].id, RowId::WindowSize);
-        assert_eq!(rows[5].label, strings::setting_window_size());
-        assert_eq!(rows[5].hint, Some(strings::setting_window_size_hint()));
-        assert_eq!(rows[5].selected_label(), strings::window_size_original());
-        assert_eq!(rows[6].selected_label(), "10 s");
-        assert_eq!(rows[7].selected_label(), "2 %");
-        assert_eq!(rows[8].selected(), 0);
-        assert_eq!(rows[8].label, strings::setting_auto_update());
+        assert_eq!(rows[1].selected_label(), "Francese");
+        assert_eq!(rows[2].selected_label(), strings::no_language());
+        assert_eq!(rows[3].selected(), 1);
+        assert_eq!(rows[4].selected(), 0);
+        assert_eq!(rows[5].selected(), 1);
+        assert_eq!(rows[6].id, RowId::WindowSize);
+        assert_eq!(rows[6].label, strings::setting_window_size());
+        assert_eq!(rows[6].hint, Some(strings::setting_window_size_hint()));
+        assert_eq!(rows[6].selected_label(), strings::window_size_original());
+        assert_eq!(rows[7].selected_label(), "10 s");
+        assert_eq!(rows[8].selected_label(), "2 %");
+        assert_eq!(rows[9].selected(), 0);
+        assert_eq!(rows[9].label, strings::setting_auto_update());
+    }
+
+    #[test]
+    fn ui_language_is_first_with_automatic_and_ten_endonyms() {
+        let rows = rows_for(&Settings::default(), true);
+        let row = &rows[0];
+        assert_eq!(row.id, RowId::UiLanguage);
+        assert_eq!(row.label, "Lingua");
+        let Control::Stepper { options, selected } = &row.control else { panic!("expected language stepper") };
+        assert_eq!(*selected, 0);
+        assert_eq!(options, &[
+            "Automatica", "Italiano", "English", "Español", "Français", "Deutsch",
+            "Português (Brasil)", "Русский", "简体中文", "日本語", "한국어",
+        ]);
+    }
+
+    #[test]
+    fn ui_language_choices_round_trip_as_canonical_setting_codes() {
+        let mut settings = Settings::default();
+        for (index, code) in ["it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko"].into_iter().enumerate() {
+            let index = index + 1;
+            assert!(apply_change(&mut settings, Change { row: RowId::UiLanguage, index }));
+            assert_eq!(settings.ui_language.as_deref(), Some(code));
+            assert_eq!(rows_for(&settings, true)[0].selected(), index);
+        }
+        assert!(apply_change(&mut settings, Change { row: RowId::UiLanguage, index: 0 }));
+        assert_eq!(settings.ui_language, None);
+        assert_eq!(rows_for(&settings, true)[0].selected(), 0);
+        assert_eq!(ui_language_index(Some("pt_BR")), 6);
+        assert_eq!(ui_language_index(Some("zh-TW")), 0);
+    }
+
+    #[test]
+    fn automatic_selection_uses_startup_fallbacks() {
+        let mut settings = Settings { ui_language: Some("de".into()), ..Settings::default() };
+        assert!(apply_change(&mut settings, Change { row: RowId::UiLanguage, index: 0 }));
+        for (installer, system, expected) in [
+            (Some("ja"), vec!["fr-FR".into()], Lang::Ja),
+            (Some("unsupported"), vec!["zh-TW".into(), "fr-FR".into()], Lang::Fr),
+            (None, vec![], Lang::En),
+        ] {
+            let choice = strings::choose_language(settings.ui_language.as_deref(), installer, &system);
+            assert_eq!(choice, strings::choose_language(None, installer, &system));
+            assert_eq!(choice.0, expected);
+        }
+    }
+
+    #[test]
+    fn rows_relocalize_with_the_same_selected_preferences() {
+        let settings = Settings {
+            audio_languages: vec!["fr".into()],
+            subtitle_languages: vec!["ja".into()],
+            ..Settings::default()
+        };
+        let italian = rows_for(&settings, true);
+        strings::set_language(Lang::De);
+        let german = rows_for(&settings, true);
+        assert_eq!(german[0].label, "Sprache");
+        assert_eq!(german[0].selected_label(), "Automatisch");
+        assert_eq!(german[1].label, "Bevorzugte Audiosprache");
+        assert_eq!(german[1].selected_label(), "Französisch");
+        assert_eq!(german[2].selected_label(), "Japanisch");
+        assert_eq!(german[5].hint, Some(strings::text_in(Lang::De, Key::SettingHwdecHint)));
+        assert_eq!(
+            german.iter().map(Row::selected).collect::<Vec<_>>(),
+            italian.iter().map(Row::selected).collect::<Vec<_>>(),
+        );
     }
 
     #[test]
@@ -661,7 +764,7 @@ mod tests {
             let change = Change { row: RowId::WindowSize, index };
             assert!(apply_change(&mut s, change));
             assert_eq!(s.window_size, size);
-            assert_eq!(rows_for(&s, true)[5].selected_label(), label());
+            assert_eq!(rows_for(&s, true)[6].selected_label(), label());
             assert!(!apply_change(&mut s, change));
         }
     }
@@ -676,18 +779,18 @@ mod tests {
         p.key(PanelKey::Tab { backwards: true });
         assert_eq!(p.focus, Stop::Close, "Shift+Tab wraps through the close button");
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(8), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(9), "and then to the last row");
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::AutoUpdate, index: 0 }));
         p.key(PanelKey::Up);
-        assert_eq!(p.focus, Stop::Row(7));
+        assert_eq!(p.focus, Stop::Row(8));
         assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::VolumeStep, index: 0 }));
         assert_eq!(p.key(PanelKey::Left), Outcome::None, "segmented rows do not wrap");
         p.key(PanelKey::Up);
         p.key(PanelKey::Up);
-        assert_eq!(p.focus, Stop::Row(5));
+        assert_eq!(p.focus, Stop::Row(6));
         assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::WindowSize, index: 0 }));
         assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::WindowSize, index: 3 }));
-        p.focus = Stop::Row(3);
+        p.focus = Stop::Row(4);
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::RememberPosition, index: 0 }));
         assert_eq!(p.key(PanelKey::Right), Outcome::Changed(Change { row: RowId::RememberPosition, index: 1 }));
         p.focus = Stop::Close;
@@ -700,24 +803,24 @@ mod tests {
         let mut p = panel();
         p.focus_visible = true;
         let last = p.rows[0].option_count() - 1;
-        assert_eq!(p.click(Part::Previous(0)), Outcome::Changed(Change { row: RowId::AudioLanguage, index: last }));
+        assert_eq!(p.click(Part::Previous(0)), Outcome::Changed(Change { row: RowId::UiLanguage, index: last }));
         assert!(!p.focus_visible);
-        assert_eq!(p.click(Part::Next(0)), Outcome::Changed(Change { row: RowId::AudioLanguage, index: 0 }));
-        assert_eq!(p.click(Part::Segment(2, 2)), Outcome::Changed(Change { row: RowId::SubtitleMode, index: 2 }));
-        assert_eq!(p.click(Part::Segment(2, 2)), Outcome::None);
+        assert_eq!(p.click(Part::Next(0)), Outcome::Changed(Change { row: RowId::UiLanguage, index: 0 }));
+        assert_eq!(p.click(Part::Segment(3, 2)), Outcome::Changed(Change { row: RowId::SubtitleMode, index: 2 }));
+        assert_eq!(p.click(Part::Segment(3, 2)), Outcome::None);
         assert_eq!(p.click(Part::Close), Outcome::Close);
     }
 
     #[test]
     fn hit_testing_follows_the_scroll_and_ignores_rows_under_the_header() {
-        let mut p = SettingsPanel::new(rows_for(&Settings::default(), true), 300.0);
+        let mut p = SettingsPanel::new(rows_for(&Settings::default(), true), 400.0);
         let parts = p.parts();
-        let seg = parts.iter().find(|(part, _)| *part == Part::Segment(2, 1)).map(|(_, r)| *r).unwrap();
+        let seg = parts.iter().find(|(part, _)| *part == Part::Segment(3, 1)).map(|(_, r)| *r).unwrap();
         let (cx, cy) = seg.center();
-        assert_eq!(p.hit(cx, cy), Some(Part::Segment(2, 1)));
-        assert!(p.max_scroll() > 100.0, "300 dip cannot hold all rows");
+        assert_eq!(p.hit(cx, cy), Some(Part::Segment(3, 1)));
+        assert!(p.max_scroll() > 100.0, "400 dip cannot hold all rows");
         p.scroll_by(30.0);
-        assert_eq!(p.hit(cx, cy - p.scroll), Some(Part::Segment(2, 1)));
+        assert_eq!(p.hit(cx, cy - p.scroll), Some(Part::Segment(3, 1)));
         assert_eq!(p.hit(cx, cy), None, "the previous centre is now between controls");
         p.scroll_by(cy - p.scroll - theme::SETTINGS_HEADER_H + 4.0);
         assert_eq!(p.hit(cx, cy - p.scroll), None, "the header obscures the scrolled segment");

@@ -1,5 +1,8 @@
 # General
 app_name = "Lanterna"
+file_type_video = "Lanterna 비디오 파일"
+file_type_audio = "Lanterna 오디오 파일"
+app_description = "빠르고 가벼운 비디오 및 음악 플레이어입니다."
 empty_hint = "여기에 동영상을 끌어다 놓거나 Ctrl+O를 누르세요"
 open_file = "파일 열기"
 open_dialog_title = "파일 열기"
@@ -58,6 +61,8 @@ speed_label = "{value}×"
 menu_shortcut = "{label}\t{shortcut}"
 
 # Settings panel
+setting_ui_language = "언어"
+setting_ui_language_auto = "자동"
 settings_title = "설정"
 settings_close = "설정 닫기"
 setting_audio_language = "기본 오디오 언어"

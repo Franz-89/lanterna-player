@@ -109,7 +109,7 @@ pub struct Taskbar {
     next: HICON,
     play: HICON,
     pause: HICON,
-    last: Option<ThumbState>,
+    last: Option<(ThumbState, strings::Lang)>,
     gate: ProgressGate,
 }
 
@@ -181,11 +181,10 @@ impl Taskbar {
 
     /// Brings the buttons in line with `state` (only when something changed).
     pub fn update(&mut self, state: ThumbState) {
-        // i18n: rebuilt on language change in step 5
-        if self.last == Some(state) {
+        let current = (state, strings::language());
+        if self.last == Some(current) {
             return;
         }
-        self.last = Some(state);
         let button = |id: u32, icon: HICON, text: &str, enabled: bool| THUMBBUTTON {
             dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
             iId: id,
@@ -207,6 +206,8 @@ impl Taskbar {
         // SAFETY: the array outlives the call.
         if let Err(e) = unsafe { self.list.ThumbBarUpdateButtons(self.hwnd, &buttons) } {
             log::debug!("cannot update the taskbar buttons: {e}");
+        } else {
+            self.last = Some(current);
         }
     }
 }

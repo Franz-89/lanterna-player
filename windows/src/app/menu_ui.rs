@@ -1,16 +1,16 @@
 //! The context menu on the application side: building its state, anchoring it and running the
 //! chosen action.
 
-use lanterna_core::TrackKind;
+use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use super::{App, WM_FILE_PICKED, WM_MENU_REQUEST};
+use super::{App, Osd, WM_FILE_PICKED, WM_MENU_REQUEST};
 use crate::dialogs::{self, PickKind};
 use crate::input::Command;
 use crate::menu::{self, Action, Anchor, Entry, MenuState, TrackItem};
-use crate::strings;
+use crate::strings::{self, Key};
 use crate::ui::widgets::WidgetId;
 use crate::window;
 
@@ -66,6 +66,10 @@ impl App {
             .collect()
     }
 
+    fn track_for_notice(&self, kind: TrackKind, id: i64) -> Option<Track> {
+        self.info.as_ref()?.tracks.iter().find(|t| t.kind == kind && t.id == id).cloned()
+    }
+
     pub(super) fn menu_state(&self) -> MenuState {
         MenuState {
             has_media: self.has_media,
@@ -104,21 +108,16 @@ impl App {
             Action::Audio(id) => {
                 self.st.audio_track = Some(id);
                 self.engine.run("audio track", move |p| p.select_audio(id));
-                let label = self.track_items(TrackKind::Audio).into_iter().find(|t| t.id == id).map(|t| t.label);
-                self.osd(&strings::audio_track(&label.unwrap_or_default()));
+                self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
             Action::Subtitle(id) => {
                 self.st.subtitle_track = id;
                 self.engine.run("subtitle track", move |p| p.select_subtitle(id));
                 self.sync_bar();
-                let text = match id {
-                    Some(id) => {
-                        let label = self.menu_state().subtitles.into_iter().find(|t| t.id == id).map(|t| t.label);
-                        strings::subtitle_track(&label.unwrap_or_default())
-                    }
-                    None => strings::subtitles_off().to_string(),
-                };
-                self.osd(&text);
+                match id {
+                    Some(id) => self.osd(Osd::SubtitleTrack(self.track_for_notice(TrackKind::Subtitle, id))),
+                    None => self.osd(Key::SubtitlesOff),
+                }
             }
             Action::LoadSubtitles => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles),
             Action::Speed(v) => self.set_speed(v),
@@ -129,7 +128,7 @@ impl App {
                 if self.win.is_pip() {
                     window::refit_pip(self.hwnd, self.display_aspect());
                 }
-                self.osd(&strings::aspect_ratio(a.label()));
+                self.osd(Osd::Aspect(a));
             }
             Action::Aspect(_) => {}
             Action::Projection(choice) => self.set_projection_choice(choice),

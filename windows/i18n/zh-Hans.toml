@@ -1,5 +1,8 @@
 # General
 app_name = "Lanterna"
+file_type_video = "Lanterna 视频文件"
+file_type_audio = "Lanterna 音频文件"
+app_description = "快速、轻量的视频和音乐播放器。"
 empty_hint = "将视频拖到此处或按 Ctrl+O"
 open_file = "打开文件"
 open_dialog_title = "打开文件"
@@ -58,6 +61,8 @@ speed_label = "{value}×"
 menu_shortcut = "{label}\t{shortcut}"
 
 # Settings panel
+setting_ui_language = "语言"
+setting_ui_language_auto = "自动"
 settings_title = "设置"
 settings_close = "关闭设置"
 setting_audio_language = "首选音频语言"
