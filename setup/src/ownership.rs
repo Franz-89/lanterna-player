@@ -27,6 +27,16 @@ struct InstallManifest {
     files: Vec<String>,
 }
 
+fn read_manifest(dir: &Path) -> Option<InstallManifest> {
+    let bytes = fs::read(dir.join(MANIFEST_FILE)).ok()?;
+    let manifest: InstallManifest = serde_json::from_slice(&bytes).ok()?;
+    (manifest.product == PRODUCT && manifest.schema == SCHEMA).then_some(manifest)
+}
+
+pub(crate) fn installed_version(dir: &Path) -> Option<String> {
+    read_manifest(dir).map(|manifest| manifest.version)
+}
+
 /// Writes `install-manifest.json` into a staged folder. Returns every relative path that belongs to
 /// the install, the manifest included.
 pub(crate) fn write_manifest(dir: &Path, payload: &payload::Manifest) -> io::Result<Vec<String>> {
@@ -54,9 +64,7 @@ pub(crate) enum Owned {
 impl Owned {
     /// A manifest tagged as Lanterna's, or `None` when it is missing, corrupt or foreign.
     pub(crate) fn from_manifest(dir: &Path) -> Option<Self> {
-        let manifest = fs::read(dir.join(MANIFEST_FILE)).ok()
-            .and_then(|bytes| serde_json::from_slice::<InstallManifest>(&bytes).ok())
-            .filter(|manifest| manifest.product == PRODUCT && manifest.schema == SCHEMA)?;
+        let manifest = read_manifest(dir)?;
         Some(Self::Manifest(manifest.files.iter().map(|file| file.to_lowercase()).collect()))
     }
 
@@ -196,17 +204,20 @@ pub(crate) struct Placed {
 
 impl Placed {
     /// Moves the placed files into `failed` instead of deleting them in place.
-    pub(crate) fn rollback(&self, failed: &Path) {
+    pub(crate) fn rollback(&self, failed: &Path) -> bool {
+        let mut restored = true;
         for (file, rel) in self.files.iter().rev() {
             let target = failed.join(rel);
             let moved = fs::create_dir_all(target.parent().unwrap()).and_then(|()| fs::rename(file, &target));
             if let Err(error) = moved {
+                restored = false;
                 log::error!("Could not move {} away: {error}", file.display());
             }
         }
         for dir in self.dirs.iter().rev() {
             let _ = fs::remove_dir(dir);
         }
+        restored
     }
 }
 
@@ -234,8 +245,7 @@ pub(crate) fn place(stage: &Path, dir: &Path, files: &[String], failed: &Path) -
             Ok(())
         })();
         if let Err(error) = result {
-            placed.rollback(failed);
-            return Err(error);
+            return Err(crate::with_rollback(error, placed.rollback(failed)));
         }
     }
     Ok(placed)

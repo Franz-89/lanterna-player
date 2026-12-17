@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
     WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_GETOBJECT, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN,
-    WM_SYSCOMMAND, WM_TIMER,
+    WM_SYSCOMMAND, WM_TIMER, WM_QUERYENDSESSION, WM_ENDSESSION,
 };
 
 use crate::app::{
@@ -346,6 +346,14 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_CLOSE => {
                 if with_app(app::App::close_requested).is_err() {
                     let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            // Never block a shutdown; the state is saved when WM_ENDSESSION confirms it.
+            WM_QUERYENDSESSION => LRESULT(1),
+            WM_ENDSESSION => {
+                if wp.0 != 0 {
+                    let _ = with_app(|a| a.end_session(lp.0 as u32));
                 }
                 LRESULT(0)
             }

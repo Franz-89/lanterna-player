@@ -95,6 +95,9 @@ function Run-Uninstall($sb, $extra = @('/VERYSILENT')) {
     for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath (Join-Path $sb.Install 'lanterna-uninstall.exe')); $i++) { Start-Sleep -Milliseconds 500 }
     $code
 }
+function NoLeftovers($sb) {
+    -not (Get-ChildItem (Split-Path $sb.Install) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Lanterna\.(old|failed)-' })
+}
 function Start-App($sb, $profile) {
     $p = Start-Process (Join-Path $sb.Install 'lanterna.exe') -ArgumentList '--profile-dir', "`"$profile`"", "`"$sample`"" -PassThru
     $started.Add($p.Id)
@@ -128,6 +131,7 @@ try {
     Check 'silent install exit code 0 (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-)' ((Run-Setup $sb $setup0) -eq 0)
     $installDir = $sb.Install
     Check 'lanterna.exe installed' (Test-Path "$installDir\lanterna.exe")
+    Check 'no Lanterna.old-* or .failed-* next to the install folder after install' (NoLeftovers $sb)
     Check 'libmpv-2.dll installed' (Test-Path "$installDir\libmpv-2.dll")
     Check 'FFmpeg DLLs and ffmpeg.exe installed (TV casting)' ((Test-Path "$installDir\ffmpeg.exe") -and ((Get-ChildItem "$installDir\av*-*.dll", "$installDir\sw*-*.dll" -ErrorAction SilentlyContinue).Count -eq 6))
     Check 'licenses\README.txt installed' (Test-Path "$installDir\licenses\README.txt")
@@ -198,11 +202,12 @@ try {
     Check 'shortcut still has AppUserModelID after upgrade' ((Aumid $sb.StartLnk) -eq 'Lanterna.Player')
     Check 'AutoUpdate = 0 stays 0 after upgrade' ((RegValue $sb 'Software\Lanterna' 'AutoUpdate') -eq 0)
     Check 'desktop shortcut absent stays absent after upgrade' (-not (Test-Path $sb.DesktopLnk))
-    Check 'no leftover .old or .failed folders after upgrade' (-not (Get-ChildItem (Split-Path $installDir) -Directory | Where-Object { $_.Name -match '\.(old|failed)-' }))
+    Check 'no Lanterna.old-* or .failed-* next to the install folder after update' (NoLeftovers $sb)
     Check 'default handlers unchanged after upgrade' ((UserChoices) -eq $choicesBefore)
 
     # --- Uninstall ---
     Check 'silent uninstall exit code 0' ((Run-Uninstall $sb) -eq 0)
+    Check 'no Lanterna.old-* or .failed-* next to the install folder after uninstall' (NoLeftovers $sb)
     Check 'lanterna.exe gone' (-not (Test-Path "$installDir\lanterna.exe"))
     Check 'licenses folder gone' (-not (Test-Path "$installDir\licenses"))
     Check 'THIRD-PARTY-NOTICES.txt gone' (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt"))
@@ -233,6 +238,8 @@ try {
     }
     Set-Content -Path "$dir2\unrelated-inno-neighbour.txt" -Value 'not ours'
     Set-Content -Path $sb2.DesktopLnk -Value 'old shortcut'
+    New-Item -ItemType Directory -Force (Split-Path $sb2.StartLnk) | Out-Null
+    Set-Content -Path $sb2.StartLnk -Value 'old inno start menu shortcut'
     RegSet $sb2 $innoSub 'InstallLocation' ($dir2 + '\')
     RegSet $sb2 $innoSub 'DisplayName' 'Lanterna'
     RegSet $sb2 $innoSub 'UninstallString' "`"$dir2\unins000.exe`""
@@ -248,15 +255,33 @@ try {
     Check 'Inno migration: AutoUpdate = 0 kept' ((RegValue $sb2 'Software\Lanterna' 'AutoUpdate') -eq 0)
     Check 'Inno migration: Language kept' ((RegValue $sb2 'Software\Lanterna' 'Language') -eq 'it')
     Check 'Inno migration: existing desktop shortcut kept and recreated' ((Test-Path $sb2.DesktopLnk) -and ((Aumid $sb2.DesktopLnk) -eq 'Lanterna.Player'))
-    Check 'Inno migration: Start menu shortcut created' (Test-Path $sb2.StartLnk)
+    Check 'Inno migration: Start menu shortcut is now Lanterna''s own' ((Test-Path $sb2.StartLnk) -and ((Aumid $sb2.StartLnk) -eq 'Lanterna.Player'))
+    Check 'Inno migration: no Lanterna.old-* or .failed-* left after the migration' (NoLeftovers $sb2)
     Check 'Inno migration: uninstall leaves the unrelated file and removes the program' ((Run-Uninstall $sb2) -eq 0 -and (Test-Path "$dir2\unrelated-inno-neighbour.txt") -and -not (Test-Path "$dir2\lanterna.exe"))
     Check 'Inno migration: desktop shortcut removed by uninstall' (-not (Test-Path $sb2.DesktopLnk))
+    Check 'Inno migration: Start menu shortcut removed by uninstall (no dangling Inno shortcut)' (-not (Test-Path $sb2.StartLnk))
+    Check 'Inno migration: no Lanterna.old-* or .failed-* left after the uninstall' (NoLeftovers $sb2)
 
     # ================= Scenario 3: other Inno switches =================
     $sb3 = New-Sandbox 'switches'
     Check 'switches: /SILENT /LANG=it exit code 0' ((Run-Setup $sb3 $setup0 @('/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LANG=it') 'switches.log') -eq 0)
     Check 'switches: /LANG=it recorded as the language' ((RegValue $sb3 'Software\Lanterna' 'Language') -eq 'it')
     Check 'switches: uninstaller removes it' ((Run-Uninstall $sb3 @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')) -eq 0 -and -not (Test-Path "$($sb3.Install)\lanterna.exe"))
+
+    # ================= Scenario 4: a locked leftover never fails setup or uninstall =================
+    $sb4 = New-Sandbox 'locked'
+    Check 'locked leftover: install exit code 0' ((Run-Setup $sb4 $setup0) -eq 0)
+    $left = Join-Path (Split-Path $sb4.Install) 'Lanterna.old-0123456789abcdef0123456789abcdef'
+    New-Item -ItemType Directory -Force $left | Out-Null
+    Set-Content -Path "$left\install-manifest.json" -Value '{}'
+    $hold = [System.IO.File]::Open("$left\install-manifest.json", 'Open', 'Read', 'Read')
+    try {
+        Check 'locked leftover: uninstall still succeeds (exit code 0)' ((Run-Uninstall $sb4) -eq 0)
+        Check 'locked leftover: program removed anyway' (-not (Test-Path "$($sb4.Install)\lanterna.exe"))
+        Check 'locked leftover: uninstall entry gone' (-not (RegExists $sb4 $uninstallSub))
+    } finally { $hold.Dispose() }
+    Check 'locked leftover: the next setup cleans it' ((Run-Setup $sb4 $setup0) -eq 0 -and -not (Test-Path $left))
+    Check 'locked leftover: final uninstall exit code 0' ((Run-Uninstall $sb4) -eq 0)
 }
 finally {
     foreach ($id in $started) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }

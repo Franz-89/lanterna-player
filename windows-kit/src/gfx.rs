@@ -140,11 +140,15 @@ fn make_format(
 
 impl Fonts {
     pub fn new() -> Result<Fonts> {
+        Self::for_language(crate::strings::language())
+    }
+
+    pub fn for_language(lang: crate::strings::Lang) -> Result<Fonts> {
         // SAFETY: creating the shared DirectWrite factory has no preconditions.
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let ui = pick_family(&dwrite, theme::UI_FONTS);
         let icons = pick_family(&dwrite, theme::ICON_FONTS);
-        let locale = wide(crate::strings::language().code());
+        let locale = wide(lang.code());
         let format = |family: &str, weight, size, align, ellipsis| {
             make_format(&dwrite, family, PCWSTR(locale.as_ptr()), weight, size, align, ellipsis)
         };
@@ -197,6 +201,31 @@ impl Fonts {
             let Ok(layout) = self.dwrite.CreateTextLayout(&t, format, 4096.0, 64.0) else { return 0.0 };
             let mut m = Default::default();
             if layout.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+        }
+    }
+
+    /// A wrapped, top-aligned format for text whose measured height drives layout.
+    pub fn wrapped(&self, size: f32, align: Align, lang: crate::strings::Lang) -> Result<IDWriteTextFormat> {
+        let family = pick_family(&self.dwrite, theme::UI_FONTS);
+        let locale = wide(lang.code());
+        let format = make_format(&self.dwrite, &family, PCWSTR(locale.as_ptr()),
+            DWRITE_FONT_WEIGHT_NORMAL, size, align, false)?;
+        // A long path can contain a segment with no natural breaking points.
+        unsafe {
+            use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK};
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        }
+        Ok(format)
+    }
+
+    pub fn wrapped_height(&self, text: &str, format: &IDWriteTextFormat, width: f32) -> Result<f32> {
+        // DirectWrite measures the same text and format that Canvas will draw.
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&utf16(text), format, width, f32::MAX)?;
+            let mut metrics = Default::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(metrics.height.ceil() + 1.0)
         }
     }
 }

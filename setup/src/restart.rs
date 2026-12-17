@@ -8,7 +8,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, WAIT_OBJECT_0};
@@ -21,8 +21,37 @@ use windows::core::{PCWSTR, PWSTR};
 use crate::fs_ops::is_reparse_point;
 use crate::win::{wide, win32};
 
+const POLL: Duration = Duration::from_millis(100);
+
+/// Coordinates a cancellation with the moment the shutdown starts.
+#[derive(Default)]
+struct ShutdownGate {
+    started: bool,
+    stopped: bool,
+}
+
 /// Set while a shutdown worker runs, so two shutdowns never overlap.
 static SHUTDOWN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Failure to check for programs using the installation.
+#[derive(Debug)]
+pub(crate) struct ManagerError(io::Error);
+
+impl std::fmt::Display for ManagerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for ManagerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+fn manager_error(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), ManagerError(error))
+}
 
 /// Executables and libraries of the install that the swap replaces. `only` limits the list to
 /// these relative paths (any case, `/` separated), for a folder shared with other files.
@@ -183,18 +212,30 @@ fn still_running(cause: &str) -> io::Error {
 }
 
 /// Shuts the given processes down in a session of their own, which the worker ends.
-fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration) -> io::Result<()> {
+fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelled: &dyn Fn() -> io::Result<()>)
+    -> io::Result<()>
+{
     if SHUTDOWN_ACTIVE.swap(true, Ordering::SeqCst) {
         return Err(busy("A previous attempt to close Lanterna is still in progress".into()));
     }
     let published = Arc::new(AtomicU32::new(0));
     let (sender, receiver) = mpsc::channel();
     let worker_handle = Arc::clone(&published);
+    let gate = Arc::new(Mutex::new(ShutdownGate::default()));
+    let worker_gate = Arc::clone(&gate);
     std::thread::spawn(move || {
         let result = (|| {
             let session = Session::start()?;
             worker_handle.store(session.0, Ordering::SeqCst);
             session.register_processes(&processes)?;
+            {
+                // Cancelling while the resources were still being registered must not close anything.
+                let mut state = worker_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state.stopped {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped before the shutdown"));
+                }
+                state.started = true;
+            }
             // SAFETY: the session is owned by this thread and lives until the end of this closure.
             let status = unsafe { RmShutdown(session.0, 0, None) };
             log::info!("Restart Manager shutdown returned {}", status.0);
@@ -204,15 +245,37 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration) -> io::Result<
         SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
         let _ = sender.send(result);
     });
-    match receiver.recv_timeout(timeout) {
-        Ok(result) => result.map_err(|error| still_running(&error.to_string())),
-        Err(_) => {
-            let session = published.load(Ordering::SeqCst);
-            if session != 0 {
-                // SAFETY: only asks the session of the worker, if it still runs, to stop.
-                let _ = unsafe { RmCancelCurrentTask(session) };
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(|| still_running("timed out")));
+        if let Some(error) = stop {
+            let started = {
+                let mut state = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.stopped = true;
+                state.started
+            };
+            if started {
+                // The task may not have begun yet, so ask again until the worker is done.
+                let give_up = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let session = published.load(Ordering::SeqCst);
+                    if session != 0 {
+                        // SAFETY: only asks the session of the worker, if it still runs, to stop.
+                        let _ = unsafe { RmCancelCurrentTask(session) };
+                    }
+                    match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < give_up => {}
+                        _ => break,
+                    }
+                }
             }
-            Err(still_running("timed out"))
+            return Err(error);
+        }
+        match receiver.recv_timeout(remaining.min(POLL)) {
+            Ok(result) => return result.map_err(|error| still_running(&error.to_string())),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(still_running("Restart Manager stopped unexpectedly")),
         }
     }
 }
@@ -221,16 +284,16 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration) -> io::Result<
 /// Returns at the deadline at the latest, and fails, leaving everything untouched, when anything
 /// else uses the files or Lanterna does not leave.
 pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
-    on_closing: &mut dyn FnMut()) -> io::Result<()>
+    on_closing: &mut dyn FnMut(), check_cancelled: impl Fn() -> io::Result<()>) -> io::Result<()>
 {
     if files.is_empty() {
         return Ok(());
     }
     let deadline = Instant::now() + timeout;
     let found = {
-        let session = Session::start()?;
-        session.register_files(files)?;
-        session.users()?
+        let session = Session::start().map_err(manager_error)?;
+        session.register_files(files).map_err(manager_error)?;
+        session.users().map_err(manager_error)?
     };
     if found.is_empty() {
         return Ok(());
@@ -250,8 +313,11 @@ pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
     }
     log::info!("Closing before the update: {}", found.iter().map(app_name).collect::<Vec<_>>().join(", "));
     on_closing();
-    shutdown(ours.iter().map(|process| process.id).collect(), deadline.saturating_duration_since(Instant::now()))?;
+    check_cancelled()?;
+    shutdown(ours.iter().map(|process| process.id).collect(),
+        deadline.saturating_duration_since(Instant::now()), &check_cancelled)?;
     for process in &ours {
+        check_cancelled()?;
         let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX - 1)) as u32;
         // SAFETY: waits on a handle this function owns.
         if unsafe { WaitForSingleObject(process.handle.0, left) } != WAIT_OBJECT_0 {

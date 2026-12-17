@@ -1,0 +1,61 @@
+//! Win32 frame, icon and DPI helpers used by the app and setup.
+
+use std::ffi::c_void;
+use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::WindowsAndMessaging::{HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW};
+use windows::core::PCWSTR;
+
+pub fn load_icon(hinst: HINSTANCE, cx: i32, cy: i32) -> HICON {
+    // SAFETY: resource id 1 is the icon embedded by build.rs.
+    unsafe {
+        LoadImageW(
+            Some(hinst),
+            PCWSTR(std::ptr::without_provenance::<u16>(1)),
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .map(|h| HICON(h.0))
+        .unwrap_or_default()
+    }
+}
+
+/// Dark title bar from creation; Mica backdrop where the system has it (ignored elsewhere).
+pub fn style_frame(hwnd: HWND) {
+    let set = |attr: i32, value: i32| {
+        // SAFETY: the value pointer is valid for the stated size.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE(attr),
+                (&raw const value).cast::<c_void>(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    };
+    set(19, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE before Windows 10 2004
+    set(20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica), Windows 11 22621+
+}
+
+pub fn client_size(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    // SAFETY: valid out pointer.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut r);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+
+pub fn dpi_of(hwnd: HWND) -> u32 {
+    // SAFETY: plain queries.
+    let d = unsafe { GetDpiForWindow(hwnd) };
+    if d == 0 {
+        unsafe { GetDpiForSystem() }
+    } else {
+        d
+    }
+}

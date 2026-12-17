@@ -8,8 +8,10 @@ use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::glyph;
-use crate::strings::{self, Key, Lang};
+use crate::strings::{self, Key};
 use crate::theme;
+use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
+pub use lanterna_kit::strings::UI_LANGUAGES;
 use crate::util::Rect;
 
 /// The settings the panel edits.
@@ -125,19 +127,6 @@ pub enum PanelKey {
 }
 
 // ---------------------------------------------------------------------------- value tables
-
-const UI_LANGUAGES: [(Lang, &str); 10] = [
-    (Lang::It, "Italiano"),
-    (Lang::En, "English"),
-    (Lang::Es, "Español"),
-    (Lang::Fr, "Français"),
-    (Lang::De, "Deutsch"),
-    (Lang::PtBr, "Português (Brasil)"),
-    (Lang::Ru, "Русский"),
-    (Lang::ZhHans, "简体中文"),
-    (Lang::Ja, "日本語"),
-    (Lang::Ko, "한국어"),
-];
 
 fn ui_language_index(setting: Option<&str>) -> usize {
     setting
@@ -566,12 +555,7 @@ impl SettingsPanel {
             if let Some(hint) = row.hint {
                 c.text(hint, Rect::new(r.x, top + 21.0, r.w, row.hint_height()), &c.fonts.note, theme::TEXT_DIM);
             }
-            c.fill_rrect(r, radius, theme::BUTTON_BG);
-            c.stroke_rrect(r, radius, c.hairline(), theme::BUTTON_BORDER);
-            c.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, theme::Color::black(0.15));
-            if focused {
-                c.focus(r, radius);
-            }
+            draw_control_frame(c, r, focused);
         }
         match &row.control {
             Control::Switch { on } => {
@@ -583,33 +567,13 @@ impl SettingsPanel {
                     c.text(h, Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0), &c.fonts.note, theme::TEXT_DIM);
                 }
                 let pill = Rect::new(r.right() - theme::SWITCH_W, r.center().1 - theme::SWITCH_H / 2.0, theme::SWITCH_W, theme::SWITCH_H);
-                let rad = pill.h / 2.0;
-                if *on {
-                    c.wash(pill, rad, [theme::CREAM, theme::WARM, theme::WARM, theme::HONEY])?;
-                } else {
-                    c.fill_rrect(pill, rad, theme::SELECTED_BG);
-                }
-                c.rim(pill, rad)?;
-                let kx = if *on { pill.right() - rad } else { pill.x + rad };
-                let ky = pill.center().1;
-                c.fill_circle(kx, ky + 1.0, rad - 2.0, theme::Color::black(0.22));
-                c.fill_circle(kx, ky, rad - 3.0, if *on { theme::INK } else { theme::TEXT });
-                if focused {
-                    c.focus(pill, rad);
-                }
+                draw_switch(c, pill, *on, focused)?;
             }
             Control::Stepper { options, selected } => {
-                let arrow = Self::stepper_arrow_w();
-                for (part, x, icon) in [
-                    (Part::Previous(i), r.x, glyph::CHEVRON_LEFT),
-                    (Part::Next(i), r.right() - arrow, glyph::CHEVRON_RIGHT),
-                ] {
-                    let button = Rect::new(x, r.y, arrow, r.h);
-                    c.fill_rrect(button.inflate(-4.0, -4.0), radius - 4.0, self.highlight(part).unwrap_or(theme::BUTTON_BG));
-                    c.icon(icon, button, theme::CHEVRON_SIZE, theme::ICON);
-                }
                 let value = options.get(*selected).map_or("", String::as_str);
-                c.label(value, r.inflate(-arrow, 0.0), Align::Center, theme::TEXT);
+                draw_stepper(c, r, value, [
+                    self.highlight(Part::Previous(i)), self.highlight(Part::Next(i)),
+                ]);
             }
             Control::Segmented { options, selected } => {
                 let w = r.w / options.len().max(1) as f32;
@@ -635,6 +599,7 @@ impl SettingsPanel {
 
 #[cfg(test)]
 mod tests {
+    use crate::strings::Lang;
     use super::*;
 
     fn panel() -> SettingsPanel {

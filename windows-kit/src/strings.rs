@@ -370,6 +370,20 @@ pub fn updated_to(version: &str) -> String {
     format_text(Key::UpdatedTo, &[("version", version)])
 }
 
+/// The interface languages in selector order, written in their own languages.
+pub const UI_LANGUAGES: [(Lang, &str); 10] = [
+    (Lang::It, "Italiano"),
+    (Lang::En, "English"),
+    (Lang::Es, "Español"),
+    (Lang::Fr, "Français"),
+    (Lang::De, "Deutsch"),
+    (Lang::PtBr, "Português (Brasil)"),
+    (Lang::Ru, "Русский"),
+    (Lang::ZhHans, "简体中文"),
+    (Lang::Ja, "日本語"),
+    (Lang::Ko, "한국어"),
+];
+
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
     let key = match code.to_ascii_lowercase().as_str() {

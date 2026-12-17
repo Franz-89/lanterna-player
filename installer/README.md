@@ -1,6 +1,11 @@
 # Windows installer
 
-Per-user installer written in Rust (crate `setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. Inno Setup is no longer used to build it; it keeps the Inno command line (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR= /LOG= /LANG=`).
+Per-user installer written in Rust (crate `setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. No third-party installer tool is needed to build it: the only requirements are the Rust toolchain and, optionally, `signtool` for signing.
+
+- `lanterna-setup.exe`: the installer, with the payload (program files) embedded. Interactive wizard, or silent with the Inno-compatible switches `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/SP-` (the last three are accepted and ignored), `/DIR=<folder>`, `/LOG=<file>`, `/LANG=<code>`, so the in-app updater and existing scripts keep working.
+- `lanterna-uninstall.exe`: the uninstaller copied into the install folder.
+- `lanterna-pack.exe`: a build tool that turns the staging folder into the payload (not shipped).
+- `--test-root <folder>`: runs the installer or uninstaller entirely inside a sandbox (install folder, Start menu, desktop, user data and registry under `HKCU\Software\LanternaSetupTest\<id>`). Used by `test-install.ps1`; never use it for a real install.
 
 ## Build
 
@@ -17,7 +22,7 @@ The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it 
 4. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
 5. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
 
-Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed. `lanterna.iss` and `gui-lib.ps1` are the old Inno files, kept only until the cleanup step.
+Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed.
 
 ## What it registers
 
@@ -42,12 +47,13 @@ Both are removed on uninstall. Never ship a GPL libmpv build.
 
 ## Upgrade and uninstall
 
+- Installing over a Lanterna 0.2.0 installed by the old Inno Setup migrates it: the install folder is recognised through the Inno uninstall entry, the Inno uninstaller files (`unins000.exe`/`.dat`) and that entry are retired, the new uninstall entry is written, and the user's choices (`AutoUpdate`, `Language`, desktop shortcut) and any unrelated file in the folder are kept.
 - Installing a newer version over an existing one closes a running Lanterna and keeps the user's settings.
-- Uninstall removes program files and registry entries. The interactive uninstaller asks whether to delete settings and history (`%APPDATA%\Lanterna`, `%LOCALAPPDATA%\Lanterna`); the default, and silent mode, keep them.
+- `lanterna-uninstall.exe` (also started from Settings > Apps) removes only the files listed in the install manifest, the shortcuts, and the registry entries written by the installer; files and other programs' keys that are not ours are left alone, and it deletes itself at the end. The interactive uninstaller asks whether to delete settings and history (`%APPDATA%\Lanterna`, `%LOCALAPPDATA%\Lanterna`); the default, and silent mode, keep them.
 
 ## Test
 
-`installer\test-install.ps1` builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
+Run `powershell -File installer\test-install.ps1`. It builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
 
 - install (files, licences, uninstaller, version in the uninstall entry), shortcuts and AppUserModelID, registration of ProgIDs, `OpenWithProgids`, `SupportedTypes`, Capabilities, `AutoUpdate` and `Language` for every extension in `core/src/formats.rs`;
 - launch of the sandbox `lanterna.exe` with the registered command (`--profile-dir` in a temp folder), and its closing by PID;

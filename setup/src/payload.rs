@@ -214,6 +214,11 @@ fn read_manifest(reader: &mut impl Read) -> io::Result<Manifest> {
     Ok(manifest)
 }
 
+/// Reads the version from the uncompressed payload header.
+pub(crate) fn version(mut payload: &[u8]) -> io::Result<String> {
+    Ok(read_manifest(&mut payload)?.version)
+}
+
 /// Extracts and checks every entry in an existing, empty staging directory.
 pub fn extract(reader: impl Read, dest: &Path) -> io::Result<Manifest> {
     extract_with(reader, dest, &mut |_, _| Ok(()))

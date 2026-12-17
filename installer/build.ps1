@@ -44,7 +44,7 @@ $ffmpegDlls = foreach ($lib in 'avcodec', 'avformat', 'avutil', 'avfilter', 'sws
     $dll.Name
 }
 
-# Staging folder: the same files the Inno [Files] section installed, plus the uninstaller.
+# Staging folder: the program files, licences and the uninstaller.
 $work = Join-Path $root 'target\installer'
 $stage = Join-Path $work 'stage'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
