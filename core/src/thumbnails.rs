@@ -178,8 +178,7 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
     if job.out.is_file() {
         return Ok(job.out.clone());
     }
-    let frame = work.join("00000001.jpg");
-    let _ = std::fs::remove_file(&frame);
+    clear_frames(work);
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     mpv.command(&["loadfile", path, "replace", "-1", &format!("start={}", job.start)])?;
     let began = Instant::now();
@@ -201,12 +200,60 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
             return Err(CoreError::Io("thumbnail generation timed out".into()));
         }
     }
-    if !frame.is_file() {
+    let Some(frame) = find_frame(work) else {
         return Err(CoreError::Io(format!("no frame produced at {}s", job.start)));
-    }
+    };
     if let Some(dir) = job.out.parent() {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::rename(&frame, &job.out)?;
     Ok(job.out.clone())
+}
+
+/// Removes leftover frames from the work directory before a job.
+fn clear_frames(work: &Path) {
+    if let Ok(entries) = std::fs::read_dir(work) {
+        for entry in entries.flatten() {
+            if is_jpeg(&entry.path()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// The frame `vo=image` wrote for the current job. Its file name is not fixed: some mpv
+/// versions (0.41) keep counting across files in one instance (`00000002.jpg` for the
+/// second job), others restart at `00000001.jpg`. The directory is cleared before each job,
+/// so the one JPEG present is this job's.
+fn find_frame(work: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(work)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| is_jpeg(p) && p.is_file())
+}
+
+fn is_jpeg(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_frame_accepts_any_frame_number_and_clear_removes_old_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("00000001.jpg");
+        std::fs::write(&old, b"old").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"keep").unwrap();
+        clear_frames(dir.path());
+        assert!(!old.exists());
+        assert!(dir.path().join("notes.txt").exists());
+        assert_eq!(find_frame(dir.path()), None);
+
+        let second = dir.path().join("00000002.jpg");
+        std::fs::write(&second, b"frame").unwrap();
+        assert_eq!(find_frame(dir.path()), Some(second));
+    }
 }
