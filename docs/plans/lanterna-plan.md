@@ -316,7 +316,16 @@
 
 ### 6.B Integrazioni Linux
 
-- [ ] Da dettagliare: MPRIS (tasti multimediali e controlli di GNOME), icona dell'app (lanterna ambra), file `.desktop` e tipi MIME, accessibilità (AT-SPI, stessi nomi e ruoli di Windows), Picture-in-Picture (su Wayland senza «sempre in primo piano»: da valutare), trascinamento di file, blocco del salvaschermo durante la riproduzione, video a 360°, valutazione HDR
+- Stesso metodo della 6.A: un ramo e una PR per passo verso `linux-development`, revisione e merge prima del passo successivo. Si rifà quello che fanno Windows e Mac, con gli strumenti di GNOME.
+- Il trascinamento di file sulla finestra è già fatto (passo 10): tolto da questa fase.
+- Testi nuovi dell'interfaccia: in `linux/src/strings.rs`, con le stesse lingue di Windows; le traduzioni le fa Codex.
+- Niente «sempre in primo piano» su Wayland: il Picture-in-Picture lo spiega all'utente (in GNOME c'è Alt+Spazio → «Sempre in primo piano»).
+- [ ] Passo 15: icona dell'app (le stesse immagini del Mac, in tutte le misure di GNOME), file `.desktop` con i tipi MIME dei file video (stesso elenco dell'installer di Windows) e uno script che installa l'app per l'utente in `~/.local`, così Lanterna compare tra le app e in «Apri con».
+- [ ] Passo 16: controlli multimediali MPRIS con le API D-Bus di GIO (play/pausa, avanti/indietro, posizione, titolo, durata e miniatura come sul Mac) e blocco del salvaschermo e della sospensione durante la riproduzione.
+- [ ] Passo 17: video a 360° come su Windows (scelta nel menu, trascinamento per guardarsi intorno, Ctrl+rotella per lo zoom, tasti), con le API del nucleo già presenti.
+- [ ] Passo 18: Picture-in-Picture come su Windows (finestra piccola senza bordi che tiene le proporzioni, barra compatta con Ripristina), senza «sempre in primo piano» su Wayland e con un messaggio che spiega come attivarlo in GNOME.
+- [ ] Passo 19: accessibilità con AT-SPI (gli oggetti accessibili di GTK per i controlli disegnati, stessi nomi, ruoli e valori di Windows), provata con Orca e Accerciser.
+- [ ] Passo 20: verifica della fase 6.B nella macchina virtuale, valutazione HDR scritta nella specifica (cosa offrono GNOME e GTK, cosa serve provare su un PC con schermo HDR) e documentazione aggiornata.
 
 ### 6.C Distribuzione
 
