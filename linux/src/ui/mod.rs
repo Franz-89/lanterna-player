@@ -19,6 +19,7 @@ mod open;
 mod paint;
 mod panel;
 mod panel_ui;
+mod pip;
 mod raster;
 mod scrub;
 mod settings;
@@ -146,6 +147,8 @@ struct State {
     sub_pos: i64,
     /// How the open file is drawn: a sphere (360) or flat.
     projection: Projection,
+    /// The hint about keeping the window on top was shown (once per session).
+    pip_hint_shown: bool,
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
@@ -263,6 +266,7 @@ impl Controls {
                 click_timer: None,
                 projection: Projection::flat(),
                 proj_choice: None,
+                pip_hint_shown: false,
                 look: None,
                 inertia: None,
                 inertia_t: Instant::now(),
@@ -665,7 +669,7 @@ impl Inner {
         self.header
             .set_opacity(if wanted { f64::from(t) } else { 1.0 });
         self.header.set_can_target(!wanted || visible);
-        let header_visible = !self.window.is_fullscreen();
+        let header_visible = !self.window.is_fullscreen() && !crate::window::is_pip();
         self.layer.with(|m| m.header_visible = header_visible);
         self.sync_panel_geometry();
     }
@@ -814,6 +818,7 @@ impl Inner {
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.video.new_file();
         self.s.borrow_mut().video_size = (info.video_width, info.video_height);
+        self.refit_pip();
         self.on_media_projection(info.projection);
         // The new file starts with the player's own subtitle place: say where they belong again.
         self.forget_subtitle_inset();
@@ -990,8 +995,13 @@ impl Inner {
 
     /// The bar in layer coordinates, within the room the side panel leaves.
     fn bar_rect(&self) -> layout::Rect {
-        let t = self.layer.read(|m| m.panel_t);
-        layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32, t)
+        let (t, pip) = self.layer.read(|m| (m.panel_t, m.pip));
+        layout::bar_rect(
+            self.layer.width() as f32,
+            self.layer.height() as f32,
+            t,
+            pip,
+        )
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -1611,6 +1621,8 @@ impl Inner {
                 }
                 self.sync_bar();
             }
+            WidgetId::Restore => self.leave_pip(),
+            WidgetId::Close => self.window.close(),
             WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
         }
     }
@@ -1671,7 +1683,7 @@ impl Inner {
             s.window_dragged = true;
         }
         self.cancel_click();
-        if self.is_360() {
+        if self.drag_looks_around() {
             // 360 video: the drag turns the view, starting from the point of the press.
             self.begin_look((fx, fy));
             self.look_move(x, y);

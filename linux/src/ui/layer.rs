@@ -57,6 +57,8 @@ pub struct Model {
     pub panel_t: f32,
     /// Height of the header bar while it is on screen: the panel starts below it.
     pub panel_top: f32,
+    /// Picture-in-Picture: the bar is the compact one.
+    pub pip: bool,
     /// The 360 compass while the video is a sphere; `None` for a flat video.
     pub compass: Option<CompassView>,
     /// The pointer is over the compass.
@@ -70,7 +72,7 @@ impl Model {
     /// Brings what depends on the layer's size and on the side panel back in line: the width of
     /// the bar and the height of the panel.
     pub fn sync_geometry(&mut self, w: f32, h: f32) {
-        let bar_w = layout::bar_width_with_panel(w, self.panel_t);
+        let bar_w = layout::bar_width_with_panel(w, self.panel_t, self.pip);
         if self.bar.width != bar_w {
             self.bar.set_width(bar_w);
         }
@@ -98,6 +100,7 @@ impl Default for Model {
             panel: None,
             panel_t: 0.0,
             panel_top: 0.0,
+            pip: false,
             compass: None,
             compass_hot: false,
             subtitle: String::new(),
@@ -194,7 +197,7 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         if m.header_visible {
             p.wash(Rect::new(0.0, 0.0, w, theme::TOP_H), 0.0, theme::TOP_SHADE);
         }
-        let r = layout::bar_rect(w, h, m.panel_t);
+        let r = layout::bar_rect(w, h, m.panel_t, m.pip);
         let slide = (1.0 - layout::settle(t)) * theme::BAR_SLIDE;
         p.snap.save();
         p.translate(r.x, r.y + slide);
@@ -427,7 +430,7 @@ fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
         weight: gtk::pango::Weight::Normal,
     };
     let rest = h * 0.05;
-    let strip = theme::BAR_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP;
+    let strip = layout::bar_height(m.pip) + layout::bar_margin(m.pip) + theme::SUBTITLE_BAR_GAP;
     let bottom = h - (rest + (strip - rest).max(0.0) * m.controls_t);
     let line_h = (size * 1.3).round();
     let lines: Vec<&str> = m

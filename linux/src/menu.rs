@@ -1,7 +1,8 @@
 //! The menu as plain data (so it can be tested): the entries, their order, separators and check
 //! marks. The same model feeds the context menu and the menu button of the title bar; `ui/menus.rs`
 //! turns it into a `GMenu`. Mirrors `windows/src/menu.rs` minus what Linux does not have: "always
-//! on top" (Wayland has no such request) and Picture-in-Picture (a step of 6.B).
+//! on top" (Wayland has no such request; the window menu of GNOME has it, and the app says so when
+//! Picture-in-Picture starts).
 
 use lanterna_core::{ProjectionOverride, StereoLayout};
 
@@ -82,6 +83,7 @@ pub enum Action {
     OpenFile,
     OpenSettings,
     OpenAbout,
+    TogglePip,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +106,8 @@ pub struct MenuState {
     pub projection: Option<ProjectionOverride>,
     /// The video is being shown as a sphere.
     pub is_360: bool,
+    /// The compact Picture-in-Picture window is on: no panels there.
+    pub pip: bool,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -299,6 +303,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Separator,
         plain(
+            Action::TogglePip,
+            strings::PICTURE_IN_PICTURE,
+            s.has_media,
+            Some("i"),
+        ),
+        Entry::Separator,
+        plain(
             Action::OpenFile,
             strings::MENU_OPEN_FILE,
             true,
@@ -307,10 +318,10 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         plain(
             Action::OpenSettings,
             strings::MENU_SETTINGS,
-            true,
+            !s.pip,
             Some("<Control>comma"),
         ),
-        plain(Action::OpenAbout, strings::MENU_ABOUT, true, None),
+        plain(Action::OpenAbout, strings::MENU_ABOUT, !s.pip, None),
     ]
 }
 
@@ -341,6 +352,7 @@ mod tests {
             aspect: Aspect::Wide16x9,
             projection: None,
             is_360: false,
+            pip: false,
         }
     }
 
@@ -395,6 +407,10 @@ mod tests {
                     action: Action::OpenAbout,
                     ..
                 } => "about",
+                Entry::Item {
+                    action: Action::TogglePip,
+                    ..
+                } => "pip",
                 _ => "?",
             })
             .collect();
@@ -406,6 +422,8 @@ mod tests {
                 strings::MENU_SPEED,
                 strings::MENU_ASPECT,
                 strings::MENU_360,
+                "-",
+                "pip",
                 "-",
                 "open",
                 "settings",
@@ -515,6 +533,30 @@ mod tests {
     }
 
     #[test]
+    fn pip_entry_is_after_the_submenus_and_panels_are_off_in_pip() {
+        let entries = build(&state());
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                enabled: true,
+                accel: Some("i"),
+                ..
+            }
+        ));
+        let entries = build(&MenuState {
+            pip: true,
+            ..state()
+        });
+        for action in [Action::OpenSettings, Action::OpenAbout] {
+            assert!(entries.iter().any(|e| matches!(
+                e,
+                Entry::Item { action: a, enabled: false, .. } if *a == action
+            )));
+        }
+    }
+
+    #[test]
     fn menu_without_media_disables_what_needs_a_file() {
         let entries = build(&MenuState {
             speed: 1.0,
@@ -525,6 +567,14 @@ mod tests {
         }
         assert!(matches!(
             &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                enabled: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[8],
             Entry::Item {
                 action: Action::OpenFile,
                 enabled: true,
