@@ -14,5 +14,6 @@ Timing.mark("appShared")
 let delegate = AppDelegate(initialFile: arguments.file, measure: arguments.measure, startup: startup)
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+InterfaceLanguage.applyAtLaunch()
 delegate.prepare()
 app.run()
