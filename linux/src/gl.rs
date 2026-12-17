@@ -80,7 +80,7 @@ fn glx_lookup() -> Option<GetProcAddress> {
 }
 
 /// The first of `names` that loads.
-fn open(names: &[&CStr]) -> Option<*mut c_void> {
+pub fn open(names: &[&CStr]) -> Option<*mut c_void> {
     names
         .iter()
         // SAFETY: `name` is NUL-terminated; the libraries are the system GL stack, already in use.
@@ -89,7 +89,7 @@ fn open(names: &[&CStr]) -> Option<*mut c_void> {
 }
 
 /// `name` in the library `lib` (a `dlopen` handle or `RTLD_DEFAULT`).
-fn symbol(lib: *mut c_void, name: &CStr) -> Option<*mut c_void> {
+pub fn symbol(lib: *mut c_void, name: &CStr) -> Option<*mut c_void> {
     // SAFETY: `lib` is a handle from `dlopen` or `RTLD_DEFAULT`; `name` is NUL-terminated.
     let found = unsafe { libc::dlsym(lib, name.as_ptr()) };
     (!found.is_null()).then_some(found)

@@ -1,52 +1,69 @@
-//! The video surface: a `GtkGLArea` that libmpv draws into through its OpenGL render API.
+//! The video surface: one widget, two ways to show libmpv's frames.
 //!
-//! The renderer is attached once the area is realized (its GL context exists) and the player is
-//! ready, whichever comes last. mpv signals a new frame from its own threads; the signal is turned
-//! into a `queue_render` on the main loop, where the `render` handler asks the core to draw into the
-//! framebuffer GTK has bound. The renderer is detached before the area's GL context goes away.
+//! - `glarea` (default): a `GtkGLArea` that mpv draws into; GTK copies it into the window when it
+//!   composes the frame with the controls.
+//! - `offload` (`LANTERNA_VIDEO=offload`): mpv draws into GPU buffers of our own that GTK receives
+//!   as dmabuf textures inside a `GtkGraphicsOffload`, so a Wayland compositor can show them as a
+//!   layer of their own under the window, without that copy.
+//!
+//! The offload path reports any failure, before or after the first frame, and the view then
+//! switches to the GLArea path by itself, keeping the file and its position.
+
+mod dmabuf;
+mod glarea;
+mod offload;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use gtk::glib::{self, SendWeakRef};
+use gtk::glib;
 use gtk::prelude::*;
-use lanterna_core::{Player, RenderHost};
+use gtk::subclass::prelude::*;
+use lanterna_core::Player;
 
-use crate::gl::{self, Clear, ClearColor, GetIntegerv, GlLoader};
+use glarea::GlAreaView;
+use offload::OffloadView;
 
-/// The widget and everything it needs to draw video.
+/// What a video path tells the view.
+#[derive(Clone)]
+pub(crate) struct Hooks {
+    /// A render drew a new video frame.
+    pub new_frame: Rc<dyn Fn()>,
+    /// The renderer is attached: the player may open files.
+    pub attached: Rc<dyn Fn()>,
+    /// The video cannot work at all, with the reason.
+    pub failure: Rc<dyn Fn(String)>,
+}
+
+/// The video widget and the path that currently draws into it.
 #[derive(Clone)]
 pub struct VideoView {
     inner: Rc<Inner>,
 }
 
 struct Inner {
-    area: gtk::GLArea,
+    frame: VideoFrame,
+    backend: RefCell<Backend>,
     player: RefCell<Option<Arc<Player>>>,
-    /// GL entry points, resolved when the area is realized.
-    gl: RefCell<Option<Gl>>,
-    attached: Cell<bool>,
-    /// A redraw has been requested and not rendered yet: further frame signals need not queue another.
-    redraw_pending: Arc<AtomicBool>,
-    /// Runs after a render that drew a new video frame.
     on_new_frame: Box<dyn Fn()>,
-    /// Runs when the renderer has been attached.
     on_attached: Box<dyn Fn()>,
-    /// Runs when the video cannot work (no GL context, renderer not attached), with the reason.
     on_failure: Box<dyn Fn(String)>,
+    /// `on_attached` has run: a renderer attached again after a fallback opens nothing.
+    attached_once: Cell<bool>,
+    /// Video track to select again once the GLArea renderer replaces the offload one mid-playback
+    /// (freeing mpv's renderer turns the video off).
+    restore_video: RefCell<Option<String>>,
 }
 
-struct Gl {
-    loader: Arc<GlLoader>,
-    get_integerv: GetIntegerv,
-    clear_color: ClearColor,
-    clear: Clear,
+enum Backend {
+    None,
+    GlArea(GlAreaView),
+    Offload(OffloadView),
 }
 
 impl VideoView {
-    /// Creates the area. `on_new_frame` runs after each render that drew a new video frame;
+    /// Creates the view. `on_new_frame` runs after each render that drew a new video frame;
     /// `on_attached` once the renderer is attached and the player may open files, `on_failure`
     /// when that cannot happen.
     pub fn new(
@@ -54,190 +71,212 @@ impl VideoView {
         on_attached: impl Fn() + 'static,
         on_failure: impl Fn(String) + 'static,
     ) -> VideoView {
-        let area = gtk::GLArea::builder()
-            .auto_render(false)
-            .has_depth_buffer(false)
-            .has_stencil_buffer(false)
-            .hexpand(true)
-            .vexpand(true)
-            .focusable(false)
-            .can_target(false)
-            .build();
-        // Black until the first frame, so nothing flashes.
-        area.add_css_class("lanterna-surface");
         let inner = Rc::new(Inner {
-            area,
+            frame: VideoFrame::new(),
+            backend: RefCell::new(Backend::None),
             player: RefCell::new(None),
-            gl: RefCell::new(None),
-            attached: Cell::new(false),
-            redraw_pending: Arc::new(AtomicBool::new(false)),
             on_new_frame: Box::new(on_new_frame),
             on_attached: Box::new(on_attached),
             on_failure: Box::new(on_failure),
+            attached_once: Cell::new(false),
+            restore_video: RefCell::new(None),
         });
-        let view = VideoView { inner };
-        view.connect_signals();
-        view
+        if std::env::var("LANTERNA_VIDEO").is_ok_and(|v| v == "offload") {
+            inner.use_offload();
+        } else {
+            inner.use_glarea();
+        }
+        VideoView { inner }
     }
 
-    pub fn widget(&self) -> &gtk::GLArea {
-        &self.inner.area
+    pub fn widget(&self) -> &VideoFrame {
+        &self.inner.frame
     }
 
-    /// Gives the view its player; the renderer is attached as soon as the area is realized.
+    /// Gives the view its player; the renderer is attached as soon as the widget is realized.
     pub fn set_player(&self, player: Arc<Player>) {
-        *self.inner.player.borrow_mut() = Some(player);
-        self.inner.try_attach();
+        *self.inner.player.borrow_mut() = Some(player.clone());
+        match &*self.inner.backend.borrow() {
+            Backend::GlArea(view) => view.set_player(player),
+            Backend::Offload(view) => view.set_player(player),
+            Backend::None => {}
+        }
     }
 
-    /// Detaches the renderer, with the area's GL context current. Safe to call more than once.
+    /// Detaches the renderer, with its GL context current. Safe to call more than once.
     pub fn release(&self) {
-        self.inner.release();
-    }
-
-    fn connect_signals(&self) {
-        let area = &self.inner.area;
-        let inner = self.inner.clone();
-        area.connect_realize(move |_| inner.realized());
-        let inner = self.inner.clone();
-        area.connect_unrealize(move |_| inner.release());
-        let inner = self.inner.clone();
-        area.connect_resize(move |area, _, _| {
-            // The buffer was recreated, so its content is gone: draw again.
-            inner.redraw_pending.store(true, Ordering::Release);
-            area.queue_render();
-        });
-        let inner = self.inner.clone();
-        area.connect_render(move |_, _| {
-            inner.render();
-            glib::Propagation::Stop
-        });
+        match &*self.inner.backend.borrow() {
+            Backend::GlArea(view) => view.release(),
+            Backend::Offload(view) => view.release(),
+            Backend::None => {}
+        }
     }
 }
 
 impl Inner {
-    fn realized(self: &Rc<Self>) {
-        self.area.make_current();
-        if let Some(error) = self.area.error() {
-            self.fail(format!("no OpenGL context for the video: {error}"));
-            return;
-        }
-        let loader = Arc::new(GlLoader::for_current_context());
-        let entry_points = (
-            loader.function::<GetIntegerv>("glGetIntegerv"),
-            loader.function::<ClearColor>("glClearColor"),
-            loader.function::<Clear>("glClear"),
-        );
-        let (Some(get_integerv), Some(clear_color), Some(clear)) = entry_points else {
-            self.fail("the OpenGL context lacks basic functions".into());
-            return;
-        };
-        *self.gl.borrow_mut() = Some(Gl { loader, get_integerv, clear_color, clear });
-        self.try_attach();
-    }
-
-    fn try_attach(&self) {
-        if self.attached.get() || !self.area.is_realized() {
-            return;
-        }
-        let (Some(player), Some(loader)) =
-            (self.player.borrow().clone(), self.gl.borrow().as_ref().map(|gl| gl.loader.clone()))
-        else {
-            return;
-        };
-        self.area.make_current();
-        let host = Arc::new(Host {
-            loader,
-            area: self.area.downgrade().into(),
-            redraw_pending: self.redraw_pending.clone(),
-        });
-        match player.attach_gl_renderer(host) {
-            Ok(()) => {
-                self.attached.set(true);
-                self.area.queue_render();
-                (self.on_attached)();
-            }
-            Err(e) => self.fail(format!("cannot attach the video renderer: {e}")),
-        }
-    }
-
-    fn fail(&self, message: String) {
-        eprintln!("lanterna: {message}");
-        (self.on_failure)(message);
-    }
-
-    fn release(&self) {
-        if self.attached.replace(false)
-            && let Some(player) = self.player.borrow().as_ref()
-        {
-            // The renderer owns GL objects of this context: it must be current while they go.
-            self.area.make_current();
-            player.detach_renderer();
-        }
-        *self.gl.borrow_mut() = None;
-    }
-
-    fn render(&self) {
-        self.redraw_pending.store(false, Ordering::Release);
-        let gl = self.gl.borrow();
-        let Some(gl) = gl.as_ref() else { return };
-        let player = self.player.borrow();
-        if self.attached.get()
-            && let Some(player) = player.as_ref()
-        {
-            let mut framebuffer = 0;
-            // GTK sets the viewport to its real buffer, whose size in device pixels is not always
-            // the widget size times the integer scale factor (fractional scaling).
-            let mut viewport = [0; 4];
-            // SAFETY: GTK has made the area's context current for this signal; `framebuffer` is a
-            // valid out-parameter for a single-integer query and `viewport` for a four-integer one.
-            unsafe {
-                (gl.get_integerv)(gl::FRAMEBUFFER_BINDING, &mut framebuffer);
-                (gl.get_integerv)(gl::VIEWPORT, viewport.as_mut_ptr());
-            }
-            let (width, height) = (viewport[2], viewport[3]);
-            // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
-            // itself when it composes the window: mpv must draw upside down into it.
-            match player.render_frame(framebuffer, width, height, true) {
-                Ok(new_frame) => {
-                    if new_frame {
-                        player.report_swap();
-                        (self.on_new_frame)();
-                    }
-                    return;
+    fn hooks(self: &Rc<Self>) -> Hooks {
+        let (frame, attached, failure) = (Rc::downgrade(self), Rc::downgrade(self), Rc::downgrade(self));
+        Hooks {
+            new_frame: Rc::new(move || {
+                if let Some(inner) = frame.upgrade() {
+                    (inner.on_new_frame)();
                 }
-                Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
-            }
-        }
-        // SAFETY: the area's context is current; both calls take plain values.
-        unsafe {
-            (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
-            (gl.clear)(gl::COLOR_BUFFER_BIT);
+            }),
+            attached: Rc::new(move || {
+                if let Some(inner) = attached.upgrade() {
+                    inner.renderer_attached();
+                }
+            }),
+            failure: Rc::new(move |message| {
+                if let Some(inner) = failure.upgrade() {
+                    (inner.on_failure)(message);
+                }
+            }),
         }
     }
-}
 
-/// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
-struct Host {
-    loader: Arc<GlLoader>,
-    area: SendWeakRef<gtk::GLArea>,
-    redraw_pending: Arc<AtomicBool>,
-}
-
-impl RenderHost for Host {
-    fn get_proc_address(&self, name: String) -> u64 {
-        self.loader.address(&name) as u64
+    fn renderer_attached(&self) {
+        if let Some(track) = self.restore_video.take()
+            && let Some(player) = self.player.borrow().as_ref()
+            && let Err(e) = player.set_mpv_property("vid", &track)
+        {
+            eprintln!("lanterna: cannot turn the video back on: {e}");
+        }
+        if !self.attached_once.replace(true) {
+            (self.on_attached)();
+        }
     }
 
-    fn on_frame_ready(&self) {
-        if self.redraw_pending.swap(true, Ordering::AcqRel) {
-            return;
+    fn use_glarea(self: &Rc<Self>) {
+        let view = GlAreaView::new(self.hooks());
+        self.frame.set_handlers(None, None);
+        self.frame.set_child(Some(view.widget().upcast_ref()));
+        if let Some(player) = self.player.borrow().clone() {
+            view.set_player(player);
         }
-        let area = self.area.clone();
-        glib::MainContext::default().invoke(move || {
-            if let Some(area) = area.upgrade() {
-                area.queue_render();
+        *self.backend.borrow_mut() = Backend::GlArea(view);
+    }
+
+    fn use_offload(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let view = OffloadView::new(&self.frame, self.hooks(), move |reason| {
+            if let Some(inner) = weak.upgrade() {
+                inner.fall_back(&reason);
             }
         });
+        self.frame.set_child(Some(view.widget().upcast_ref()));
+        *self.backend.borrow_mut() = Backend::Offload(view);
+    }
+
+    /// Replaces the offload path with the GLArea one. Runs from the main loop, never from inside a
+    /// render.
+    fn fall_back(self: &Rc<Self>, reason: &str) {
+        eprintln!("lanterna: video offload unavailable ({reason}); using GtkGLArea");
+        let old = std::mem::replace(&mut *self.backend.borrow_mut(), Backend::None);
+        if let Backend::Offload(view) = old {
+            if view.is_attached()
+                && let Some(player) = self.player.borrow().as_ref()
+                && let Ok(track) = player.mpv_property("vid")
+                && track != "no"
+            {
+                *self.restore_video.borrow_mut() = Some(track);
+            }
+            view.release();
+        }
+        self.use_glarea();
+    }
+}
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct VideoFrame {
+        pub child: RefCell<Option<gtk::Widget>>,
+        pub size: Cell<(i32, i32)>,
+        /// Told when the frame gets a new size.
+        pub on_resize: RefCell<Option<Rc<dyn Fn()>>>,
+        /// Asked to draw now (see [`super::VideoFrame::request_redraw`]).
+        pub on_redraw: RefCell<Option<Rc<dyn Fn()>>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for VideoFrame {
+        const NAME: &'static str = "LanternaVideoFrame";
+        type Type = super::VideoFrame;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for VideoFrame {
+        fn dispose(&self) {
+            if let Some(child) = self.child.take() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for VideoFrame {
+        // The video takes the space it is given and asks for none (as a bare GtkGLArea did): a
+        // picture would otherwise ask for the size of its last frame.
+        fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            (0, 0, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.child.borrow().as_ref() {
+                // GTK wants every child measured before it is allocated.
+                let _ = child.measure(gtk::Orientation::Horizontal, -1);
+                let _ = child.measure(gtk::Orientation::Vertical, width);
+                child.allocate(width, height, baseline, None);
+            }
+            if self.size.replace((width, height)) != (width, height) {
+                let on_resize = self.on_resize.borrow().clone();
+                if let Some(f) = on_resize {
+                    f();
+                }
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The widget the window shows: black, without input, holding the current video path's widget.
+    pub struct VideoFrame(ObjectSubclass<imp::VideoFrame>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl VideoFrame {
+    fn new() -> VideoFrame {
+        let frame: VideoFrame = glib::Object::new();
+        frame.set_hexpand(true);
+        frame.set_vexpand(true);
+        frame.set_can_target(false);
+        frame.set_focusable(false);
+        // Black until the first frame, so nothing flashes.
+        frame.add_css_class("lanterna-surface");
+        frame
+    }
+
+    fn set_child(&self, child: Option<&gtk::Widget>) {
+        if let Some(old) = self.imp().child.take() {
+            old.unparent();
+        }
+        if let Some(child) = child {
+            child.set_parent(self);
+            *self.imp().child.borrow_mut() = Some(child.clone());
+        }
+        self.queue_resize();
+    }
+
+    fn set_handlers(&self, on_resize: Option<Rc<dyn Fn()>>, on_redraw: Option<Rc<dyn Fn()>>) {
+        *self.imp().on_resize.borrow_mut() = on_resize;
+        *self.imp().on_redraw.borrow_mut() = on_redraw;
+    }
+
+    /// Runs the current path's redraw handler (the offload path draws outside GTK's frame cycle).
+    fn request_redraw(&self) {
+        let on_redraw = self.imp().on_redraw.borrow().clone();
+        if let Some(f) = on_redraw {
+            f();
+        }
     }
 }
