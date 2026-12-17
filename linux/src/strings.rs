@@ -38,6 +38,7 @@ pub const RESET_VIEW: &str = "Ripristina vista";
 pub const OSD_360_ON: &str = "Video a 360\u{b0}";
 pub const OSD_360_OFF: &str = "Video normale";
 pub const OSD_360_UNSUPPORTED: &str = "Proiezione a 360\u{b0} non supportata";
+pub const MENU_BUTTON: &str = "Menu principale";
 pub const MENU_NO_TRACKS: &str = "Nessuna traccia";
 pub const SUBTITLES_NONE: &str = "Disattivati";
 pub const LOAD_SUBTITLES: &str = "Carica sottotitoli\u{2026}";

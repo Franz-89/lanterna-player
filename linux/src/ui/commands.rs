@@ -59,6 +59,12 @@ impl Inner {
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
         }
+        // The keyboard way to the context menu.
+        if key == gdk::Key::Menu || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK)) {
+            self.activity();
+            self.popup_context_menu_from_keyboard();
+            return glib::Propagation::Stop;
+        }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
         let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
         self.activity();

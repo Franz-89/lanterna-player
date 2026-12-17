@@ -10,6 +10,7 @@ mod commands;
 mod empty;
 mod layer;
 mod layout;
+mod menus;
 mod model;
 mod open;
 mod paint;
@@ -111,6 +112,8 @@ struct State {
     scrub_throttle: Throttle,
     scrub_timer: Option<glib::SourceId>,
     popover_open: bool,
+    /// Aspect ratio chosen from the menu for the open file.
+    aspect: crate::menu::Aspect,
     /// The video showed its first frame; before that nothing of the controls is drawn.
     ready: bool,
     /// Keys that are down (lower-cased keyvals), to tell auto-repeat from a new press.
@@ -136,10 +139,13 @@ struct Inner {
     overlay: gtk::Overlay,
     empty: Empty,
     controller: Rc<Controller>,
+    menus: std::cell::OnceCell<menus::Menus>,
     s: RefCell<State>,
 }
 
 pub struct Controls {
+    /// Held to keep the controls alive.
+    #[allow(dead_code)]
     inner: Rc<Inner>,
 }
 
@@ -164,6 +170,7 @@ impl Controls {
             overlay: parts.overlay,
             empty: parts.empty,
             controller: controller.clone(),
+            menus: std::cell::OnceCell::new(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -196,6 +203,7 @@ impl Controls {
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
                 popover_open: false,
+                aspect: crate::menu::Aspect::Auto,
                 ready: false,
                 held: std::collections::HashSet::new(),
                 focus: None,
@@ -212,6 +220,7 @@ impl Controls {
         inner.layer.with(|m| m.empty = empty_shown);
         ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
         inner.connect();
+        inner.install_menus();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
             alive(&weak, |i| {
@@ -227,12 +236,6 @@ impl Controls {
         Controls { inner }
     }
 
-    /// A menu is open: the controls stay while it is (for the menus of later steps).
-    #[allow(dead_code)]
-    pub fn set_popover_open(&self, open: bool) {
-        self.inner.s.borrow_mut().popover_open = open;
-        self.inner.schedule_idle();
-    }
 }
 
 /// Runs `f` on the controls if they are still alive.
@@ -602,13 +605,23 @@ impl Inner {
 
     fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
-            Update::Loaded(info) => self.on_loaded(info),
+            Update::Loaded(info) => {
+                self.on_loaded(info);
+                self.menus_file_changed();
+            }
             Update::State => self.on_state(),
             Update::Ended(_) => {
                 self.show_cursor();
                 self.show_controls();
             }
-            Update::Opening => self.set_empty(false),
+            Update::Opening => {
+                // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
+                // again. Reset here, before the open is queued, so a later pick is never overtaken.
+                if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+                    self.controller.set_aspect_override(None);
+                }
+                self.set_empty(false)
+            }
             Update::Failed(_) => {
                 self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
                 self.set_empty(true);
@@ -627,7 +640,12 @@ impl Inner {
             }
             Update::Screenshot(true) => self.osd(strings::SCREENSHOT_SAVED, theme::OSD_HOLD),
             Update::Screenshot(false) => self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR),
-            Update::Ready | Update::Tracks | Update::Error(_) => {}
+            Update::SubtitlesLoaded(true) => self.osd(strings::SUBTITLES_LOADED, theme::OSD_HOLD),
+            Update::SubtitlesLoaded(false) => self.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR),
+            // A menu that is open keeps what it shows; the next one starts from the new list.
+            Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
+            Update::Tracks => {}
+            Update::Ready | Update::Error(_) => {}
         }
     }
 
