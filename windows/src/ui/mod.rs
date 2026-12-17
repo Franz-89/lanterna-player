@@ -4,17 +4,16 @@
 //! the application (`app.rs`). All geometry here is in device-independent pixels unless a name
 //! ends in `_px`.
 
-pub mod anim;
 mod audio;
 pub mod bottom_bar;
 pub mod compass;
 pub mod empty;
-pub mod gfx;
 mod scene;
 pub mod settings_panel;
 pub mod about_panel;
 pub mod thumb;
-pub mod widgets;
+
+pub use lanterna_kit::{anim, gfx, widgets};
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;

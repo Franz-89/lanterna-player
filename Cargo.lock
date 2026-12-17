@@ -126,10 +126,10 @@ version = "0.2.0"
 dependencies = [
  "embed-resource",
  "lanterna-core",
+ "lanterna-kit",
  "libloading",
  "log",
  "serde_json",
- "toml",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -148,6 +148,17 @@ dependencies = [
  "thiserror",
  "toml",
  "windows",
+]
+
+[[package]]
+name = "lanterna-kit"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "toml",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

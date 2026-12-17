@@ -16,9 +16,7 @@ mod look360;
 mod menu;
 mod single;
 mod smtc;
-mod strings;
 mod taskbar;
-mod theme;
 mod timing;
 mod ui;
 mod uia;
@@ -31,6 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lanterna_core::{Dirs, Settings, default_dirs};
+use lanterna_kit::{strings, theme};
 use windows::Win32::Foundation::HINSTANCE;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
