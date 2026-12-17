@@ -19,6 +19,28 @@ pub struct Args {
     pub wait_handle: Option<usize>,
 }
 
+impl Args {
+    /// Arguments for the relocated uninstaller, with paths resolved against the current folder.
+    pub fn forwarded(&self) -> io::Result<Vec<OsString>> {
+        let mut args: Vec<OsString> = Vec::new();
+        if let Some(root) = &self.test_root {
+            args.push("--test-root".into());
+            args.push(crate::normalize(root)?.into_os_string());
+        }
+        if self.silent {
+            args.push("/VERYSILENT".into());
+        }
+        for (name, path) in [("/DIR=", &self.dir), ("/LOG=", &self.log)] {
+            if let Some(path) = path {
+                let mut arg = OsString::from(name);
+                arg.push(crate::normalize(path)?);
+                args.push(arg);
+            }
+        }
+        Ok(args)
+    }
+}
+
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Args> {
     let mut options = Args::default();
     let mut args = args.into_iter();
@@ -124,8 +146,11 @@ pub fn run(action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
     let test_root = scan_test_root(&raw);
     let args = parse(raw);
     let path = args.as_ref().ok().and_then(|args| args.log.as_deref()).map(std::path::Path::as_os_str);
+    // Nothing is logged when the command line is invalid: the sandbox is then unknown.
     // A log that cannot be opened must never stop an installation.
-    if let Err(error) = open_log(path, test_root.as_deref()) {
+    if args.is_ok()
+        && let Err(error) = open_log(path, test_root.as_deref())
+    {
         eprintln!("File logging is off: {error}");
     }
     match args.and_then(action) {
@@ -148,6 +173,22 @@ mod tests {
         assert_eq!(scan_test_root(&args(&["/DIR=", "--test-root", r"C:\sb"])), Some(PathBuf::from(r"C:\sb")));
         assert_eq!(scan_test_root(&args(&[r"--test-root=C:\sb", "/BAD"])), Some(PathBuf::from(r"C:\sb")));
         assert_eq!(scan_test_root(&args(&["/VERYSILENT"])), None);
+    }
+
+    #[test]
+    fn forwarded_arguments_are_absolute() {
+        let args = parse(["--test-root", r".\sb", r"/DIR=.\app", "/LOG=u.log", "/VERYSILENT"].map(OsString::from)).unwrap();
+        let forwarded = args.forwarded().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(forwarded[1], cwd.join("sb").into_os_string());
+        assert!(forwarded.iter().any(|arg| *arg == OsString::from(format!("/DIR={}", cwd.join("app").display()))));
+        assert!(forwarded.iter().any(|arg| *arg == OsString::from(format!("/LOG={}", cwd.join("u.log").display()))));
+    }
+
+    #[test]
+    fn a_missing_test_root_value_is_a_parse_error() {
+        assert!(parse(["--test-root"].map(OsString::from)).is_err());
+        assert!(parse(["--test-root", r"C:\sb", "--test-root"].map(OsString::from)).is_err());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fs_ops::is_reparse_point;
+use crate::fs_ops::{is_reparse_point, remove_dir, retry_busy};
 use crate::payload;
 
 pub(crate) const MANIFEST_FILE: &str = "install-manifest.json";
@@ -15,8 +15,15 @@ pub(crate) const MANIFEST_FILE: &str = "install-manifest.json";
 const INNO_FILES: [&str; 5] =
     ["lanterna.exe", "libmpv-2.dll", "third-party-notices.txt", "unins000.exe", "unins000.dat"];
 
+const PRODUCT: &str = "Lanterna";
+const SCHEMA: u32 = 1;
+const UNINSTALLER_FILE: &str = "lanterna-uninstall.exe";
+const PLAYER_FILE: &str = "lanterna.exe";
+
 #[derive(Deserialize, Serialize)]
 struct InstallManifest {
+    product: String,
+    schema: u32,
     version: String,
     files: Vec<String>,
 }
@@ -25,7 +32,7 @@ struct InstallManifest {
 /// the install, the manifest included.
 pub(crate) fn write_manifest(dir: &Path, payload: &payload::Manifest) -> io::Result<Vec<String>> {
     let mut files: Vec<String> = payload.files.iter().map(|entry| entry.path.clone()).collect();
-    let manifest = InstallManifest { version: payload.version.clone(), files: files.clone() };
+    let manifest = InstallManifest { product: PRODUCT.into(), schema: SCHEMA, version: payload.version.clone(), files: files.clone() };
     let json = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(dir.join(MANIFEST_FILE), json)?;
     files.push(MANIFEST_FILE.to_owned());
@@ -34,32 +41,55 @@ pub(crate) fn write_manifest(dir: &Path, payload: &payload::Manifest) -> io::Res
 
 /// The set of relative paths (lowercase, `/` separated) known to be ours.
 pub(crate) enum Owned {
+    /// A valid manifest written by this installer.
     Manifest(BTreeSet<String>),
+    /// An Inno Setup install registered for this very folder.
     Inno,
+    /// Lanterna files without a trustworthy manifest: only these file names.
+    Names(BTreeSet<String>),
     /// Nothing in the folder is ours.
     Nothing,
 }
 
 impl Owned {
-    /// Folders without a readable manifest are treated as an Inno install.
-    pub(crate) fn load(dir: &Path) -> Self {
+    /// A manifest tagged as Lanterna's, or `None` when it is missing, corrupt or foreign.
+    pub(crate) fn from_manifest(dir: &Path) -> Option<Self> {
         let manifest = fs::read(dir.join(MANIFEST_FILE)).ok()
-            .and_then(|bytes| serde_json::from_slice::<InstallManifest>(&bytes).ok());
-        match manifest {
-            Some(manifest) => Self::Manifest(manifest.files.iter().map(|file| file.to_lowercase()).collect()),
-            None => Self::Inno,
-        }
+            .and_then(|bytes| serde_json::from_slice::<InstallManifest>(&bytes).ok())
+            .filter(|manifest| manifest.product == PRODUCT && manifest.schema == SCHEMA)?;
+        Some(Self::Manifest(manifest.files.iter().map(|file| file.to_lowercase()).collect()))
+    }
+
+    /// Top-level Lanterna file names, plus the payload's own names when known.
+    pub(crate) fn names(payload: &[String]) -> Self {
+        Self::Names(payload.iter().map(|file| file.to_lowercase())
+            .chain([PLAYER_FILE.to_owned(), UNINSTALLER_FILE.to_owned()]).collect())
     }
 
     pub(crate) fn contains(&self, rel: &str) -> bool {
         let key = rel.to_lowercase();
         match self {
             Self::Nothing => false,
-            _ if key == MANIFEST_FILE => true,
-            Self::Manifest(files) => files.contains(&key),
+            Self::Manifest(files) => key == MANIFEST_FILE || key == UNINSTALLER_FILE || files.contains(&key),
+            Self::Names(names) => names.contains(&key),
             Self::Inno => INNO_FILES.contains(&key.as_str()) || key.starts_with("licenses/"),
         }
     }
+}
+
+/// Rejects a target below `dir` when an existing ancestor is a junction, symlink or file.
+pub(crate) fn check_ancestors(dir: &Path, target: &Path) -> io::Result<()> {
+    let mut ancestors: Vec<&Path> = target.ancestors().skip(1).take_while(|path| *path != dir).collect();
+    ancestors.reverse();
+    for path in ancestors {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => {}
+            Ok(_) => return Err(io::Error::other(format!("{} is not a plain folder", path.display()))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct Scan {
@@ -106,15 +136,22 @@ fn walk(dir: &Path, prefix: &str, owned: &Owned, scan: &mut Scan) -> io::Result<
 #[derive(Default)]
 pub(crate) struct Retired(Vec<(PathBuf, PathBuf)>);
 
+/// Moves the known files into `backup`. On failure everything is put back and, only if that
+/// worked completely, the backup folder is removed.
 pub(crate) fn retire(dir: &Path, backup: &Path, known: &[String]) -> io::Result<Retired> {
     let mut done = Retired::default();
     for rel in known {
         let (from, to) = (dir.join(rel), backup.join(rel));
-        let moved = fs::create_dir_all(to.parent().unwrap()).and_then(|()| fs::rename(&from, &to));
+        let moved = check_ancestors(dir, &from).and_then(|()| fs::create_dir_all(to.parent().unwrap()))
+            .and_then(|()| retry_busy(|| fs::rename(&from, &to)));
         match moved {
             Ok(()) => done.0.push((from, to)),
             Err(error) => {
-                done.restore();
+                if done.restore() {
+                    let _ = remove_dir(backup);
+                } else {
+                    log::error!("Some files stay in {}", backup.display());
+                }
                 return Err(error);
             }
         }
@@ -123,13 +160,17 @@ pub(crate) fn retire(dir: &Path, backup: &Path, known: &[String]) -> io::Result<
 }
 
 impl Retired {
-    pub(crate) fn restore(&self) {
+    /// Returns whether every file is back in place.
+    pub(crate) fn restore(&self) -> bool {
+        let mut all = true;
         for (from, to) in self.0.iter().rev() {
             let result = fs::create_dir_all(from.parent().unwrap()).and_then(|()| fs::rename(to, from));
             if let Err(error) = result {
+                all = false;
                 log::error!("Could not restore {} from {}: {error}", from.display(), to.display());
             }
         }
+        all
     }
 }
 
@@ -148,15 +189,18 @@ pub(crate) fn prune_empty(dir: &Path, rels: &[String]) {
 
 #[derive(Default)]
 pub(crate) struct Placed {
-    files: Vec<PathBuf>,
+    files: Vec<(PathBuf, String)>,
     dirs: Vec<PathBuf>,
 }
 
 impl Placed {
-    pub(crate) fn rollback(&self) {
-        for file in self.files.iter().rev() {
-            if let Err(error) = fs::remove_file(file) && error.kind() != io::ErrorKind::NotFound {
-                log::error!("Could not remove {}: {error}", file.display());
+    /// Moves the placed files into `failed` instead of deleting them in place.
+    pub(crate) fn rollback(&self, failed: &Path) {
+        for (file, rel) in self.files.iter().rev() {
+            let target = failed.join(rel);
+            let moved = fs::create_dir_all(target.parent().unwrap()).and_then(|()| fs::rename(file, &target));
+            if let Err(error) = moved {
+                log::error!("Could not move {} away: {error}", file.display());
             }
         }
         for dir in self.dirs.iter().rev() {
@@ -166,11 +210,12 @@ impl Placed {
 }
 
 /// Moves staged files into the install folder one by one, never replacing anything.
-pub(crate) fn place(stage: &Path, dir: &Path, files: &[String]) -> io::Result<Placed> {
+pub(crate) fn place(stage: &Path, dir: &Path, files: &[String], failed: &Path) -> io::Result<Placed> {
     let mut placed = Placed::default();
     for rel in files {
         let to = dir.join(rel);
         let result = (|| {
+            check_ancestors(dir, &to)?;
             let parent = to.parent().unwrap();
             let mut missing = Vec::new();
             let mut path = parent;
@@ -184,11 +229,11 @@ pub(crate) fn place(stage: &Path, dir: &Path, files: &[String]) -> io::Result<Pl
                 return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
             }
             fs::rename(stage.join(rel), &to)?;
-            placed.files.push(to);
+            placed.files.push((to, rel.clone()));
             Ok(())
         })();
         if let Err(error) = result {
-            placed.rollback();
+            placed.rollback(failed);
             return Err(error);
         }
     }

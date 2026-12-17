@@ -23,7 +23,7 @@ use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERI
     FOLDERID_RoamingAppData};
 
 use fs_ops::{Scratch, directory_exists, missing_ok, operation_lock, remove_dir};
-use ownership::{MANIFEST_FILE, Owned, Placed, Retired};
+use ownership::{Owned, Placed, Retired};
 use payload::Manifest;
 pub use registry::Registry;
 use registry::{INNO_KEY, PRODUCT_KEY, Removal, UNINSTALL_KEY, Value};
@@ -318,13 +318,13 @@ impl Engine {
     fn install_locked(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
-        let layout = self.inspect_install_dir()?;
         let retire_inno = self.registered_here(INNO_KEY)?;
         self_delete::clean_stale(&self.paths.temp_dir, None);
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
         let manifest = payload::extract(data, stage.path())?;
         let files = ownership::write_manifest(stage.path(), &manifest)?;
+        let layout = self.inspect_install_dir(&files)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
         let desktop = Shortcut::prepare(self.paths.desktop_dir.join(LINK), dir, options.desktop_shortcut)?;
 
@@ -378,21 +378,20 @@ impl Engine {
             Layout::Shared { known, owned } => {
                 for rel in files {
                     let target = dir.join(rel);
+                    ownership::check_ancestors(dir, &target)?;
                     if fs::symlink_metadata(&target).is_ok() && !owned.contains(rel) {
                         return Err(io::Error::other(format!("{} already exists and is not part of Lanterna", target.display())));
                     }
                 }
                 let backup = parent.join(format!("{name}.old-{}", random_id()?));
                 fs::create_dir(&backup)?;
-                let retired = ownership::retire(dir, &backup, &known).map_err(|error| {
-                    let _ = remove_dir(&backup);
-                    swap_error(dir, error)
-                })?;
-                match ownership::place(stage, dir, files) {
+                let retired = ownership::retire(dir, &backup, &known).map_err(|error| swap_error(dir, error))?;
+                let failed = parent.join(format!("{name}.failed-{}", random_id()?));
+                match ownership::place(stage, dir, files, &failed) {
                     Ok(placed) => Ok(Swap::Shared { backup, retired, placed, old_known: known }),
                     Err(error) => {
-                        retired.restore();
-                        let _ = remove_dir(&backup);
+                        keep_or_remove(&retired, &backup);
+                        let _ = remove_dir(&failed);
                         Err(swap_error(dir, error))
                     }
                 }
@@ -418,10 +417,13 @@ impl Engine {
                 }
             }
             Swap::Shared { backup, retired, placed, .. } => {
-                placed.rollback();
-                retired.restore();
-                if let Err(error) = remove_dir(&backup) {
-                    log::warn!("Could not remove {}: {error}", backup.display());
+                let failed = random_id().map(|id| parent.join(format!("{name}.failed-{id}")));
+                if let Ok(failed) = failed {
+                    placed.rollback(&failed);
+                    keep_or_remove(&retired, &backup);
+                    let _ = remove_dir(&failed);
+                } else {
+                    keep_or_remove(&retired, &backup);
                 }
             }
         }
@@ -464,6 +466,8 @@ impl Engine {
             if installed.canonicalize().is_ok_and(|path| path == current) {
                 fs::create_dir_all(&self.paths.temp_dir)?;
                 log::info!("Continuing from a copy in {}", self.paths.temp_dir.display());
+                let args: Vec<OsString> = args.into_iter().collect();
+                log::info!("Arguments for the copy: {args:?}");
                 return self_delete::relaunch(&current, &self.paths.temp_dir, args);
             }
         }
@@ -471,31 +475,28 @@ impl Engine {
         if let Err(error) = std::env::set_current_dir(&self.paths.temp_dir) {
             log::warn!("Could not leave the install folder: {error}");
         }
-        if let Ok(exe) = std::env::current_exe() {
-            self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
-        }
         self.uninstall(options)
     }
 
     fn uninstall_locked(&self, options: UninstallOptions) -> io::Result<()> {
-        let layout = self.inspect_install_dir()?;
+        let layout = self.inspect_install_dir(&[])?;
         self.clean_old()?;
+        if let Ok(exe) = std::env::current_exe() {
+            self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
+        }
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
         let removed = match layout {
             Layout::Absent => Removed::Nothing,
             Layout::Whole => {
                 let removed = parent.join(format!("{name}.old-{}", random_id()?));
-                fs::rename(dir, &removed).map_err(|error| swap_error(dir, error))?;
+                fs_ops::retry_busy(|| fs::rename(dir, &removed)).map_err(|error| swap_error(dir, error))?;
                 Removed::Whole(removed)
             }
             Layout::Shared { known, .. } => {
                 let backup = parent.join(format!("{name}.old-{}", random_id()?));
                 fs::create_dir(&backup)?;
-                let retired = ownership::retire(dir, &backup, &known).map_err(|error| {
-                    let _ = remove_dir(&backup);
-                    swap_error(dir, error)
-                })?;
+                let retired = ownership::retire(dir, &backup, &known).map_err(|error| swap_error(dir, error))?;
                 Removed::Shared { backup, retired, known }
             }
         };
@@ -512,8 +513,7 @@ impl Engine {
             match removed {
                 Removed::Whole(old) => restore_old(dir, Some(&old)),
                 Removed::Shared { backup, retired, .. } => {
-                    retired.restore();
-                    let _ = remove_dir(&backup);
+                    keep_or_remove(&retired, &backup);
                 }
                 Removed::Nothing => {}
             }
@@ -548,7 +548,7 @@ impl Engine {
         Ok(())
     }
 
-    fn inspect_install_dir(&self) -> io::Result<Layout> {
+    fn inspect_install_dir(&self, payload: &[String]) -> io::Result<Layout> {
         let dir = &self.paths.install_dir;
         if !directory_exists(dir)? {
             return Ok(Layout::Absent);
@@ -556,9 +556,16 @@ impl Engine {
         if fs::read_dir(dir)?.next().is_none() {
             return Ok(Layout::Whole);
         }
-        let ours = dir.join(PLAYER).is_file() || dir.join(MANIFEST_FILE).is_file()
-            || self.registered_here(UNINSTALL_KEY)? || self.registered_here(INNO_KEY)?;
-        let owned = if ours { Owned::load(dir) } else { Owned::Nothing };
+        // Inno's file set applies only to a folder registered by Inno Setup for this very location.
+        let owned = if self.registered_here(INNO_KEY)? {
+            Owned::Inno
+        } else if let Some(owned) = Owned::from_manifest(dir) {
+            owned
+        } else if dir.join(PLAYER).is_file() || self.registered_here(UNINSTALL_KEY)? {
+            Owned::names(payload)
+        } else {
+            Owned::Nothing
+        };
         let scan = ownership::scan(dir, &owned)?;
         Ok(if scan.foreign { Layout::Shared { known: scan.known, owned } } else { Layout::Whole })
     }
@@ -625,6 +632,9 @@ pub(crate) fn normalize(path: &Path) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let Some(text) = absolute.to_str() else { return Ok(absolute) };
     let plain = if let Some(rest) = strip_prefix_ignore_case(text, r"\\?\UNC\") {
+        if rest.starts_with(r"?\") || rest.starts_with(r".\") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Unsupported path: {text}")));
+        }
         format!(r"\\{rest}")
     } else if let Some(rest) = strip_prefix_ignore_case(text, r"\\?\") {
         let drive = rest.as_bytes();
@@ -638,7 +648,12 @@ pub(crate) fn normalize(path: &Path) -> io::Result<PathBuf> {
         return Ok(absolute);
     };
     // Dots are resolved again now that the path is no longer verbatim.
-    std::path::absolute(plain)
+    let result = std::path::absolute(plain)?;
+    let left = result.to_string_lossy();
+    if left.starts_with(r"\\?\") || left.starts_with(r"\\.\") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Unsupported path: {text}")));
+    }
+    Ok(result)
 }
 
 pub(crate) fn path_key(path: &Path) -> io::Result<PathBuf> {
@@ -647,6 +662,17 @@ pub(crate) fn path_key(path: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn is_inside(path: &Path, root: &Path) -> io::Result<bool> {
     Ok(path_key(path)?.starts_with(path_key(root)?))
+}
+
+/// Deletes the backup only when every file in it went back; otherwise keeps it and says where.
+fn keep_or_remove(retired: &Retired, backup: &Path) {
+    if retired.restore() {
+        if let Err(error) = remove_dir(backup) {
+            log::warn!("Could not remove {}: {error}", backup.display());
+        }
+    } else {
+        log::error!("Some Lanterna files could not be restored. Look in {}", backup.display());
+    }
 }
 
 fn swap_error(dir: &Path, error: io::Error) -> io::Error {

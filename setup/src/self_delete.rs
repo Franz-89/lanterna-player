@@ -15,6 +15,7 @@ use crate::win::com_error;
 
 pub(crate) const STALE_PREFIX: &str = "Lanterna-uninstall-";
 pub(crate) const WAIT_FLAG: &str = "--wait-handle";
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
 const WAIT_MILLISECONDS: u32 = 120_000;
 
 /// Copies `exe` into a new folder under `temp_dir` and starts the copy hidden. The copy receives an
@@ -65,7 +66,9 @@ pub(crate) fn clean_stale(temp_dir: &Path, keep: Option<&OsStr>) {
         let name = entry.file_name();
         let is_copy = name.to_str().and_then(|name| name.strip_prefix(STALE_PREFIX))
             .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        if is_copy && keep != Some(name.as_os_str())
+        let old = entry.metadata().and_then(|meta| meta.modified()).ok()
+            .and_then(|time| time.elapsed().ok()).is_some_and(|age| age > STALE_AFTER);
+        if is_copy && old && keep != Some(name.as_os_str())
             && entry.file_type().is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
         {
             let _ = fs::remove_dir_all(entry.path());

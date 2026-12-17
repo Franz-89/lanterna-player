@@ -73,3 +73,20 @@ pub(crate) fn operation_lock(temp: &Path) -> io::Result<File> {
         .open(temp.join("Lanterna-Setup.lock"))
         .map_err(|error| io::Error::new(error.kind(), format!("Cannot acquire the Lanterna setup lock: {error}")))
 }
+
+/// Retries briefly while another process still holds a file (sharing or access violations).
+pub(crate) fn retry_busy(mut action: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let mut result = action();
+    for _ in 0..20 {
+        match &result {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied
+                || matches!(error.raw_os_error(), Some(5 | 32 | 33)) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                result = action();
+            }
+            _ => break,
+        }
+    }
+    result
+}

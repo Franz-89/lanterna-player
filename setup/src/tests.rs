@@ -244,6 +244,11 @@ fn verbatim_and_device_paths_are_normalised() {
     assert!(path_key(Path::new(r"\\.\C:\Users")).is_err());
     assert!(path_key(Path::new(r"\\?\GLOBALROOT\Device\x")).is_err());
     assert!(path_key(Path::new(r"\\?\Volume{1234}\x")).is_err());
+    for bypass in [r"\\?\UNC\?\C:\Users\Alice\AppData\Roaming\Lanterna", r"\\?\UNC\.\C:\Users",
+        r"\\?\UNC\?\UNC\server\share", r"\\?\\?\C:\x"]
+    {
+        assert!(normalize(Path::new(bypass)).is_err(), "{bypass}");
+    }
 
     // A verbatim /DIR cannot slip past the protected-directory checks.
     let mut paths = Paths::sandbox(Path::new(r"C:\Users\Alice\Sandbox"));
@@ -314,4 +319,43 @@ fn ownership_tells_our_files_from_others() {
     fs::remove_file(dir.join("keep.txt")).unwrap();
     fs::create_dir(dir.join("empty")).unwrap();
     assert!(ownership::scan(dir, &Owned::Inno).unwrap().foreign);
+}
+
+#[test]
+fn only_a_lanterna_manifest_claims_files() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-manifest-").unwrap();
+    let dir = scratch.path();
+    let manifest = |text: &str| fs::write(dir.join(ownership::MANIFEST_FILE), text).unwrap();
+    manifest("not json");
+    assert!(Owned::from_manifest(dir).is_none());
+    manifest(r#"{"files":["a.txt"]}"#);
+    assert!(Owned::from_manifest(dir).is_none());
+    manifest(r#"{"product":"Other","schema":1,"version":"1.0.0","files":["a.txt"]}"#);
+    assert!(Owned::from_manifest(dir).is_none());
+    manifest(r#"{"product":"Lanterna","schema":1,"version":"1.0.0","files":["A.txt"]}"#);
+    let owned = Owned::from_manifest(dir).unwrap();
+    assert!(owned.contains("a.txt") && owned.contains("lanterna-uninstall.exe"));
+    assert!(!owned.contains("unins000.exe") && !owned.contains("licenses/x.txt"));
+    // Without a manifest, a plain Lanterna folder owns only the payload's names.
+    let names = Owned::names(&["Extra.dll".into()]);
+    assert!(names.contains("lanterna.exe") && names.contains("extra.dll") && names.contains("lanterna-uninstall.exe"));
+    assert!(!names.contains("unins000.exe") && !names.contains("licenses/x.txt")
+        && !names.contains(ownership::MANIFEST_FILE));
+}
+
+#[test]
+fn reparse_point_ancestors_are_refused() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-junction-").unwrap();
+    let dir = scratch.path().join("app");
+    let outside = scratch.path().join("outside");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    assert!(ownership::check_ancestors(&dir, &dir.join("licenses").join("a.txt")).is_ok());
+    let status = std::process::Command::new("cmd").args(["/C", "mklink", "/J"])
+        .arg(dir.join("licenses")).arg(&outside).output().unwrap().status;
+    assert!(status.success());
+    assert!(ownership::check_ancestors(&dir, &dir.join("licenses").join("a.txt")).is_err());
+    fs::write(dir.join("plain"), "x").unwrap();
+    assert!(ownership::check_ancestors(&dir, &dir.join("plain").join("a.txt")).is_err());
+    fs::remove_dir(dir.join("licenses")).unwrap();
 }
