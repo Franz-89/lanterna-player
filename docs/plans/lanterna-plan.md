@@ -298,9 +298,11 @@
 
 ### 3.K Release 0.3.0
 
-- [ ] Versione 0.3.0, installer costruito e provato, release `v0.3.0` su GitHub; un'app 0.2.0 si aggiorna da sola alla 0.3.0
+- [x] Versione 0.3.0, installer costruito e provato, release `v0.3.0` su GitHub; un'app 0.2.0 si aggiorna da sola alla 0.3.0
   - Requisiti dell'updater (0.2.0 e attuale, identici): release "latest" non draft e non prerelease, tag `vX.Y.Z`; un solo asset necessario, `Lanterna-Setup-0.3.0-x64.exe`, con campo `digest` `sha256:<hex>` (lo genera GitHub al caricamento dell'asset), URL sotto `https://github.com/Franz-89/lanterna-player/releases/download/`, massimo 200 MiB. Nessun file `.sha256` o firma. Costruzione: `powershell -File installer\build.ps1` (non firmato).
-- [ ] Sito: lingue disponibili e dimensione dell'installer aggiornate, verificato online
+- [x] Sito: lingue disponibili e dimensione dell'installer aggiornate, verificato online
+- Release `v0.3.0` pubblicata il 17 dicembre 2026 (installer non firmato, 17,8 MB, digest SHA-256 di GitHub verificato). La 0.2.0 Inno reale si è aggiornata da sola alla 0.3.0 alla chiusura dell'app. Sito verificato online: v0.3.0 · 17.8 MB, link all'asset v0.3.0, riga delle 10 lingue.
+- Difetto trovato nell'aggiornamento automatico reale: l'installer ereditava dall'app 0.2.0 la cartella di installazione come cartella di lavoro e non riusciva a cancellare `Lanterna.old-<id>` (la cartella resta finché un'installazione o disinstallazione successiva non la toglie). Corretto dopo la 0.3.0 (#75): l'installer esce dalla cartella prima di sostituirla e l'app avvia l'installer dalla cartella degli aggiornamenti.
 
 ### 3.L Trasmissione alla TV: base comune e DLNA
 
