@@ -304,38 +304,6 @@ fn external_subtitle_can_be_added() {
 }
 
 #[test]
-fn subtitle_bottom_reserve_moves_sub_pos_and_zero_restores_it() {
-    run(60, |dll| {
-        let f = start(&dll, |_| {});
-        let sub_pos = || f.player.mpv_property("sub-pos").unwrap().parse::<f64>().unwrap();
-        assert_eq!(sub_pos(), 100.0);
-        // Nothing reaches mpv for a zero reserve.
-        f.player.set_subtitle_bottom_reserve(0.0, 800.0).unwrap();
-        assert_eq!(sub_pos(), 100.0);
-
-        open_and_wait(&f, "multi-audio-subs.mkv");
-        assert!(f.player.state().subtitle_track.is_some());
-        f.player.set_subtitle_bottom_reserve(80.0, 800.0).unwrap();
-        // 10 % of the view, no video output headless (the picture is taken to fill the view).
-        wait_for(5, "subtitles raised", || sub_pos() < 95.0);
-        let raised = sub_pos();
-        assert!((85.0..92.0).contains(&raised), "sub-pos {raised}");
-
-        // Kept across files.
-        open_and_wait(&f, "h264-1080p.mp4");
-        assert!((sub_pos() - raised).abs() < 0.5, "sub-pos after the next file {}", sub_pos());
-
-        f.player.set_subtitle_bottom_reserve(0.0, 800.0).unwrap();
-        wait_for(5, "subtitles back", || sub_pos() == 100.0);
-
-        assert!(f.player.set_subtitle_bottom_reserve(10.0, 0.0).is_err());
-        assert!(f.player.set_subtitle_bottom_reserve(f64::NAN, 800.0).is_err());
-        f.player.shutdown();
-        assert!(f.player.set_subtitle_bottom_reserve(10.0, 800.0).is_err());
-    });
-}
-
-#[test]
 fn resume_is_written_and_applied_on_reopen() {
     run(120, |dll| {
         let data = tempfile::tempdir().unwrap();

@@ -658,10 +658,11 @@ impl Player {
         Ok(self.inner.add_subtitle_file(Path::new(&path))?)
     }
 
-    /// Keeps the bottom `reserve` points of a view `view_height` points tall free of subtitles (the
-    /// control bar); 0 puts them back. Cheap: meant for every step of the bar's animation.
-    pub fn set_subtitle_bottom_reserve(&self, reserve: f64, view_height: f64) -> Res<()> {
-        Ok(self.inner.set_subtitle_bottom_reserve(reserve, view_height)?)
+    /// Keeps subtitles above a strip `inset_px` tall at the bottom of a window `window_height_px`
+    /// tall (both in the video view's backing pixels); `None` puts them back. Cheap: meant for
+    /// every step of the control bar's animation, skipping unchanged values on the caller's side.
+    pub fn set_subtitle_bottom_inset(&self, inset_px: Option<u32>, window_height_px: u32) -> Res<()> {
+        Ok(self.inner.set_subtitle_bottom_inset(inset_px, window_height_px)?)
     }
 
     pub fn next_chapter(&self) -> Res<()> {

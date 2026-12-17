@@ -43,14 +43,14 @@ final class ControlsController: NSObject {
         link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
     /// Keeps the subtitles above the bar while it is shown.
     private lazy var subtitleLift = SubtitleLift(
-        send: { [weak self] reserve, height in
+        send: { [weak self] inset, height in
             do {
-                try self?.player?.player?.setSubtitleBottomReserve(reserve: reserve, viewHeight: height)
+                try self?.player?.player?.setSubtitleBottomInset(insetPx: inset, windowHeightPx: height)
             } catch {
                 Log.error("cannot move the subtitles: \(error)")
             }
         },
-        viewHeight: { [weak self] in self?.window.contentView?.bounds.height ?? 0 },
+        viewMetrics: { [weak self] in (self?.window.contentView?.bounds.height ?? 0, self?.window.backingScaleFactor ?? 1) },
         link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
 
     init(window: PlayerWindow) {

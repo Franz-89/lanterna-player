@@ -3,29 +3,39 @@ import XCTest
 
 final class SubtitleLiftTests: XCTestCase {
     private var clock: CFTimeInterval = 100
-    private var sent: [(Double, Double)] = []
+    private var sent: [(UInt32?, UInt32)] = []
 
-    private func make(height: CGFloat = 600) -> SubtitleLift {
+    private func make(height: CGFloat = 600, scale: CGFloat = 2, link: Bool = false) -> SubtitleLift {
         SubtitleLift(
-            send: { [unowned self] reserve, h in sent.append((reserve, h)) }, viewHeight: { height },
-            link: { _, _ in nil }, now: { [unowned self] in clock })
+            send: { [unowned self] inset, h in sent.append((inset, h)) }, viewMetrics: { (height, scale) },
+            link: { target, selector in link ? NSView().displayLink(target: target, selector: selector) : nil },
+            now: { [unowned self] in clock })
     }
 
-    func testReserveCoversTheBarItsMarginAndAGap() {
-        XCTAssertEqual(SubtitleLift.fullReserve(pip: false), Theme.barH + Theme.barMargin + SubtitleLift.gap)
-        XCTAssertEqual(SubtitleLift.fullReserve(pip: true), Theme.pipBarH + Theme.pipBarMargin + SubtitleLift.gap)
-        XCTAssertEqual(SubtitleLift.reserve(progress: 0.5, pip: false), Double(SubtitleLift.fullReserve(pip: false)) / 2)
-        XCTAssertEqual(SubtitleLift.reserve(progress: 2, pip: true), Double(SubtitleLift.fullReserve(pip: true)))
+    private func full(pip: Bool = false, scale: CGFloat = 2) -> UInt32 {
+        UInt32((SubtitleLift.fullInset(pip: pip) * scale).rounded())
+    }
+
+    func testInsetCoversTheBarItsMarginAndAGapInBackingPixels() {
+        XCTAssertEqual(SubtitleLift.gap, 8)
+        XCTAssertEqual(SubtitleLift.fullInset(pip: false), Theme.barH + Theme.barMargin + SubtitleLift.gap)
+        XCTAssertEqual(SubtitleLift.fullInset(pip: true), Theme.pipBarH + Theme.pipBarMargin + SubtitleLift.gap)
+        XCTAssertEqual(SubtitleLift.inset(progress: 1, pip: false, scale: 2), full())
+        XCTAssertEqual(SubtitleLift.inset(progress: 0.5, pip: false, scale: 1), UInt32((SubtitleLift.fullInset(pip: false) / 2).rounded()))
+        XCTAssertEqual(SubtitleLift.inset(progress: 2, pip: true, scale: 2), full(pip: true))
+        XCTAssertNil(SubtitleLift.inset(progress: 0, pip: false, scale: 2))
+        XCTAssertNil(SubtitleLift.inset(progress: -1, pip: false, scale: 2))
     }
 
     func testWithoutADisplayLinkItJumpsToTheEnd() {
         let lift = make()
         lift.setShown(true)
         XCTAssertEqual(lift.progress, 1)
-        XCTAssertEqual(sent.last?.0, Double(SubtitleLift.fullReserve(pip: false)))
-        XCTAssertEqual(sent.last?.1, 600)
+        XCTAssertEqual(sent.last?.0, full())
+        XCTAssertEqual(sent.last?.1, 1200, "the view height is in backing pixels")
         lift.setShown(false, animated: false)
-        XCTAssertEqual(sent.last?.0, 0)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertNil(sent.last?.0, "nil once the bar is gone")
     }
 
     func testNothingIsSentWhileTheBarStaysHidden() {
@@ -36,35 +46,34 @@ final class SubtitleLiftTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
     }
 
-    func testPipAndResizeResendOnlyWhenSomethingIsReserved() {
+    func testPipAndResizeResendOnlyWhenSomethingChanges() {
         let lift = make()
         lift.setShown(true, animated: false)
         lift.setPip(true)
-        XCTAssertEqual(sent.last?.0, Double(SubtitleLift.fullReserve(pip: true)))
+        XCTAssertEqual(sent.last?.0, full(pip: true))
         let count = sent.count
         lift.viewResized()
-        XCTAssertEqual(sent.count, count, "same height: nothing new")
+        XCTAssertEqual(sent.count, count, "same height and inset: nothing new")
     }
 
-    func testAnimationFollowsTheEaseOutOfTheFade() {
-        // A lift whose display link exists: steps are driven by hand.
-        let lift = SubtitleLift(
-            send: { [unowned self] reserve, h in sent.append((reserve, h)) }, viewHeight: { 600 },
-            link: { target, selector in NSView().displayLink(target: target, selector: selector) },
-            now: { [unowned self] in clock })
+    func testAnimationFollowsTheEaseOutOfTheFadeAndSkipsRepeatedValues() {
+        let lift = make(link: true)
         lift.setShown(true)
         clock += Theme.fadeIn / 2
         lift.step()
         XCTAssertEqual(lift.progress, Motion.easeOutCubic(0.5), accuracy: 1e-9)
+        let mid = sent.count
+        lift.step()
+        XCTAssertEqual(sent.count, mid, "same time, same rounded value: not sent again")
         clock += Theme.fadeIn
         lift.step()
         XCTAssertEqual(lift.progress, 1)
-        XCTAssertEqual(sent.last?.0, Double(SubtitleLift.fullReserve(pip: false)))
-        // Hiding brings it back to 0 on the fade-out.
+        XCTAssertEqual(sent.last?.0, full())
+        // Hiding brings it back to nothing on the fade-out.
         lift.setShown(false)
         clock += Theme.fadeOut
         lift.step()
         XCTAssertEqual(lift.progress, 0)
-        XCTAssertEqual(sent.last?.0, 0)
+        XCTAssertNil(sent.last?.0)
     }
 }
