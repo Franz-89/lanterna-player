@@ -341,7 +341,17 @@ impl Inner {
             let weak = weak.clone();
             move |_| {
                 alive(&weak, |i| {
-                    i.sync_audio_view();
+                    i.audio_window_changed();
+                    i.sync_bar();
+                    i.apply_controls();
+                })
+            }
+        });
+        self.window.connect_maximized_notify({
+            let weak = weak.clone();
+            move |_| {
+                alive(&weak, |i| {
+                    i.audio_window_changed();
                     i.sync_bar();
                     i.apply_controls();
                 })
@@ -581,7 +591,7 @@ impl Inner {
         }
         // Before the first video frame the layer stays undrawn (it would delay that frame), unless
         // the empty state is what is waiting to be seen.
-        if shown || self.s.borrow().ready {
+        if shown || self.s.borrow().ready || self.is_audio() {
             self.layer.queue_draw();
         }
     }
@@ -674,7 +684,7 @@ impl Inner {
                 || m.panel_t > 0.0
         });
         let empty = self.layer.read(|m| m.empty);
-        if shown && (empty || self.s.borrow().ready) {
+        if shown && (empty || self.s.borrow().ready || self.is_audio()) {
             self.layer.queue_draw();
         }
     }
@@ -837,6 +847,11 @@ impl Inner {
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.video.new_file();
+        // mpv would keep a forced ratio for the next file, however it was opened (the folder
+        // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
+        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+            self.controller.set_aspect_override(None);
+        }
         self.s.borrow_mut().video_size = (info.video_width, info.video_height);
         self.sync_media_kind(info);
         self.refit_pip();
@@ -936,6 +951,10 @@ impl Inner {
     }
 
     fn pop_glyph(self: &Rc<Self>, playing: bool) {
+        // The audio window has no picture to flash it over.
+        if self.is_audio() {
+            return;
+        }
         self.layer.with(|m| {
             m.glyph_playing = playing;
             m.glyph_progress = 0.0;
@@ -1778,7 +1797,12 @@ impl Inner {
 
     /// First click of a possible double click on the video: pause once the double-click time passed.
     fn on_video_click(self: &Rc<Self>, presses: i32, x: f64, y: f64) {
-        if presses != 1 || !self.s.borrow().wanted || self.s.borrow().window_dragged {
+        // In the audio window a click on the cover or the texts is not a pause, as on Windows.
+        if presses != 1
+            || !self.s.borrow().wanted
+            || self.s.borrow().audio
+            || self.s.borrow().window_dragged
+        {
             return;
         }
         if self.on_header(x, y) {

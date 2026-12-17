@@ -188,7 +188,8 @@ impl Inner {
             Command::SeekSecs(secs) => self.seek_by(secs),
             Command::SeekStep(d) => self.seek_by(f64::from(d) * f64::from(settings.seek_step_secs)),
             Command::FrameOrMinute(d) => {
-                if st.paused {
+                // Frames exist only in a video; a paused song seeks a minute, as on Windows.
+                if st.paused && !self.is_audio() {
                     self.controller.frame_step(d > 0);
                     self.osd(
                         if d > 0 {
