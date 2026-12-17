@@ -86,6 +86,8 @@ fn main() -> glib::ExitCode {
         move |app, files, _| show(app, &session, files.first(), measure, has_file)
     });
     app.connect_shutdown(move |_| {
+        // The preview worker has its own mpv: stop it before anything else frees libmpv.
+        ui::stop_previews();
         // Free the renderer while the GL context still exists, then stop the player.
         if let Some(video) = session.video.take() {
             video.release();
