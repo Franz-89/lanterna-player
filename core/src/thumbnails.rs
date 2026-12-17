@@ -1,4 +1,4 @@
-//! Seek-preview thumbnails.
+//! Seek-preview thumbnails and embedded cover art.
 //!
 //! A second, headless libmpv instance (`vo=image`, JPEG output, `frames=1`) is driven from one
 //! worker thread. For every request it plays a single frame starting at the wanted time
@@ -16,20 +16,30 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, Result};
+use crate::formats::MediaKind;
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
+use crate::player::{media_kind_from_tracks, parse_tracks};
+use crate::tracks::TrackKind;
 use crate::util::file_key;
 
 /// Width/granularity of a cached thumbnail in seconds.
 pub const BUCKET_SECS: u64 = 5;
 const JOB_TIMEOUT: Duration = Duration::from_secs(15);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+const HOOK_PRELOADED: &str = "on_preloaded";
 static INSTANCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy)]
+enum Request {
+    Thumbnail(u64),
+    CoverArt,
+}
 
 struct Job {
     path: PathBuf,
     out: PathBuf,
-    start: u64,
-    tx: Sender<Result<PathBuf>>,
+    request: Request,
+    tx: Sender<Result<Option<PathBuf>>>,
 }
 
 struct Queue {
@@ -46,7 +56,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Produces and caches JPEG thumbnails.
+/// Produces and caches JPEG thumbnails and embedded cover art.
 pub struct ThumbnailGenerator {
     cache_dir: PathBuf,
     inner: Arc<Inner>,
@@ -83,6 +93,7 @@ impl ThumbnailGenerator {
             }
             other => other,
         })?;
+        mpv.hook_add(HOOK_PRELOADED, 1)?;
         let inner = Arc::new(Inner { queue: Mutex::new(Queue { jobs: VecDeque::new(), stop: false }), cv: Condvar::new() });
         let worker = Arc::clone(&inner);
         let handle = std::thread::Builder::new()
@@ -104,10 +115,26 @@ impl ThumbnailGenerator {
             return Err(CoreError::InvalidArgument(format!("invalid time: {secs}")));
         }
         let start = (secs as u64 / BUCKET_SECS) * BUCKET_SECS;
+        self.request(path, Request::Thumbnail(start))?
+            .ok_or_else(|| CoreError::Io(format!("no frame produced at {start}s")))
+    }
+
+    /// Returns a cached JPEG from an embedded cover or the path to a sibling cover image.
+    /// Returns `None` for video files and for audio files without a cover. Shares the thumbnail
+    /// worker and its cancellation rules.
+    pub fn cover_art(&self, path: &Path) -> Result<Option<PathBuf>> {
+        self.request(path, Request::CoverArt)
+    }
+
+    fn request(&self, path: &Path, request: Request) -> Result<Option<PathBuf>> {
         let key = file_key(path)?;
-        let out = self.cache_dir.join(&key).join(format!("{start:08}.jpg"));
+        let name = match request {
+            Request::Thumbnail(start) => format!("{start:08}.jpg"),
+            Request::CoverArt => "cover.jpg".to_string(),
+        };
+        let out = self.cache_dir.join(key).join(name);
         if out.is_file() {
-            return Ok(out);
+            return Ok(Some(out));
         }
         let (tx, rx) = channel();
         {
@@ -124,7 +151,7 @@ impl ThumbnailGenerator {
                 }
             }
             q.jobs = kept;
-            q.jobs.push_back(Job { path: path.to_path_buf(), out, start, tx });
+            q.jobs.push_back(Job { path: path.to_path_buf(), out, request, tx });
         }
         self.inner.cv.notify_one();
         match rx.recv_timeout(WAIT_TIMEOUT) {
@@ -174,21 +201,44 @@ fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
     }
 }
 
-fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> {
+fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<PathBuf>> {
     if job.out.is_file() {
-        return Ok(job.out.clone());
+        return Ok(Some(job.out.clone()));
     }
     let frame = work.join("00000001.jpg");
     let _ = std::fs::remove_file(&frame);
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
-    mpv.command(&["loadfile", path, "replace", "-1", &format!("start={}", job.start)])?;
+    let options = match job.request {
+        Request::Thumbnail(start) => format!("start={start}"),
+        // mpv keeps still images on screen after rendering the frame unless their duration is set.
+        Request::CoverArt => "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1".to_string(),
+    };
+    mpv.command(&["loadfile", path, "replace", "-1", &options])?;
     let began = Instant::now();
+    let mut started = false;
+    let mut cover = None;
     loop {
         match mpv.wait_event(Duration::from_millis(100)) {
-            MpvEvent::EndFile { reason: EndFileReason::Error, error } => {
-                return Err(CoreError::Io(format!("cannot decode file: {}", error.unwrap_or_default())));
+            MpvEvent::StartFile => started = true,
+            MpvEvent::Hook { id, .. } => {
+                if started && matches!(job.request, Request::CoverArt) {
+                    cover = Some(select_cover(mpv));
+                }
+                mpv.hook_continue(id)?;
             }
-            MpvEvent::EndFile { .. } => break,
+            MpvEvent::EndFile { reason, error } if started => {
+                // In both cases with no cover to decode, mpv ends with all tracks disabled.
+                match cover.transpose()? {
+                    Some(CoverSource::Video) => return Ok(None),
+                    Some(CoverSource::Folder) => return Ok(folder_cover(&job.path)),
+                    Some(CoverSource::Embedded) => {}
+                    None if reason == EndFileReason::Error => {
+                        return Err(CoreError::Io(format!("cannot decode file: {}", error.unwrap_or_default())));
+                    }
+                    None => {}
+                }
+                break;
+            }
             MpvEvent::Shutdown => return Err(CoreError::Shutdown),
             _ => {}
         }
@@ -202,11 +252,49 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
         }
     }
     if !frame.is_file() {
-        return Err(CoreError::Io(format!("no frame produced at {}s", job.start)));
+        return match job.request {
+            Request::Thumbnail(_) => Ok(None),
+            Request::CoverArt => Ok(folder_cover(&job.path)),
+        };
     }
     if let Some(dir) = job.out.parent() {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::rename(&frame, &job.out)?;
-    Ok(job.out.clone())
+    Ok(Some(job.out.clone()))
+}
+
+enum CoverSource {
+    Video,
+    Folder,
+    Embedded,
+}
+
+fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
+    let tracks = parse_tracks(&mpv.get_property_node("track-list")?);
+    if media_kind_from_tracks(&tracks) == MediaKind::Video {
+        return Ok(CoverSource::Video);
+    }
+    if let Some(track) = tracks.iter().find(|t| t.kind == TrackKind::Video && t.albumart && !t.external) {
+        mpv.set_property_string("file-local-options/vid", &track.id.to_string())?;
+        return Ok(CoverSource::Embedded);
+    }
+    Ok(CoverSource::Folder)
+}
+
+fn folder_cover(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let stems = ["cover", "folder", "front", "albumart"];
+    let extensions = ["jpg", "jpeg", "png"];
+    std::fs::read_dir(dir).ok()?
+        .filter_map(|entry| {
+            let candidate = entry.ok()?.path();
+            let stem = candidate.file_stem()?.to_str()?;
+            let extension = candidate.extension()?.to_str()?;
+            let priority = stems.iter().position(|name| stem.eq_ignore_ascii_case(name))?;
+            (extensions.iter().any(|name| extension.eq_ignore_ascii_case(name)) && candidate.is_file())
+                .then_some((priority, candidate))
+        })
+        .min()
+        .map(|(_, path)| path)
 }

@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 pub mod error;
+pub mod formats;
 pub mod mpv;
 pub mod player;
 pub mod playlist;
@@ -17,6 +18,7 @@ pub mod view360;
 mod util;
 
 pub use error::{CoreError, Result};
+pub use formats::MediaKind;
 pub use player::{
     Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
 };

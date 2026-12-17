@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Generates the synthetic test videos in samples/ (git-ignored) with ffmpeg.
-# Needs an ffmpeg build with libx264 and libx265. Works in Git Bash, macOS and Linux.
+# Generates the synthetic test media in samples/ (git-ignored) with ffmpeg.
+# Needs an ffmpeg build with libx264, libx265, libmp3lame and libopus. Works in Git Bash, macOS and Linux.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -44,6 +44,16 @@ ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=fre
 
 # Damaged file: the first 1.5 MB of the H.264 sample.
 head -c 1500000 h264-1080p.mp4 > truncated.mp4
+
+# --- Audio samples ------------------------------------------------------------------------------
+mkdir -p audio/flac-folder
+ffmpeg "${q[@]}" -f lavfi -i testsrc=size=300x300:rate=1 -frames:v 1 -c:v mjpeg -update 1 audio/flac-folder/cover.jpg
+ffmpeg "${q[@]}" -f lavfi -i sine=frequency=440:duration=5 -i audio/flac-folder/cover.jpg \
+  -map 0:a -map 1:v -c:a libmp3lame -c:v copy -disposition:v attached_pic -id3v2_version 3 \
+  -metadata title="Test Tone" -metadata artist=Lanterna -metadata album=Samples audio/cover-embedded.mp3
+ffmpeg "${q[@]}" -f lavfi -i sine=frequency=660:duration=5 -c:a flac audio/flac-folder/track.flac
+ffmpeg "${q[@]}" -f lavfi -i sine=frequency=880:duration=5 -c:a libopus audio/no-cover.opus
+ffmpeg "${q[@]}" -f lavfi -i anullsrc=r=24000:cl=mono -t 1500 -c:a aac -b:a 24k -f mp4 audio/audiobook.m4b
 
 # --- 360-degree samples -------------------------------------------------------------------------
 # A labelled cube (N, E, S, W, UP, DOWN faces with grid and timecode) becomes an equirectangular
