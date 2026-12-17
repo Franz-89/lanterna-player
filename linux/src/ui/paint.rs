@@ -44,6 +44,9 @@ impl Font {
     pub const BODY: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Normal };
     pub const CAPTION: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
     pub const OSD: Font = Font { size: theme::FONT_OSD, weight: pango::Weight::Semibold };
+    pub const BUTTON: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
+    pub const EMPTY_NAME: Font = Font { size: theme::FONT_EMPTY_NAME, weight: pango::Weight::Light };
+    pub const EMPTY_HINT: Font = Font { size: theme::FONT_BODY + 1.0, weight: pango::Weight::Normal };
 }
 
 /// What a cached texture is for.
@@ -52,6 +55,8 @@ pub enum Key {
     Glass { w: u32, h: u32, radius: u32, tint: u32, scale: i32 },
     Icon { icon: Icon, size: u32, color: u32, scale: i32 },
     Medallion { d: u32, fill: u32, scale: i32 },
+    Lantern { scale: i32 },
+    Face { w: u32, h: u32, scale: i32 },
 }
 
 pub type Cache = HashMap<Key, gdk::Texture>;
@@ -200,6 +205,21 @@ impl<'a> Painter<'a> {
         let t = make();
         cache.insert(key, t.clone());
         t
+    }
+
+    /// The lantern picture of the empty state, `theme::LANTERN_SIZE` square, at `r`.
+    pub fn lantern(&self, r: Rect) {
+        let scale = self.widget.scale_factor().max(1);
+        let t = self.cached(Key::Lantern { scale }, || raster::lantern(scale));
+        self.snap.append_texture(&t, &graphene_rect(r));
+    }
+
+    /// The amber face of a text button.
+    pub fn face(&self, r: Rect) {
+        let scale = self.widget.scale_factor().max(1);
+        let key = Key::Face { w: r.w.to_bits(), h: r.h.to_bits(), scale };
+        let t = self.cached(key, || raster::face(r.w, r.h, scale));
+        self.snap.append_texture(&t, &graphene_rect(r));
     }
 
     pub fn focus(&self, r: Rect, radius: f32) {

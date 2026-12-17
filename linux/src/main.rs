@@ -159,7 +159,7 @@ fn fail_measure(app: &adw::Application, measure: bool) {
 fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, measure: bool, has_file: bool) {
     let title = window::title_for(file);
     if let Some(existing) = app.active_window() {
-        existing.set_title(Some(&title));
+        // The title follows the file once it has loaded (a file that fails must not rename the window).
         existing.present();
         if let Some(path) = file.and_then(|f| f.path()) {
             session.controller.open(path);
@@ -194,7 +194,7 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     let startup_thread = session.startup.clone();
     let quit_app = app.clone();
     let initial = window::initial_size(session.controller.settings().window.as_ref(), window::first_monitor_size());
-    let (window, sizing, parts) = window::build(app, &title, video.widget(), initial, move || {
+    let (window, sizing, parts) = window::build(app, &title, video.widget(), initial, has_file, move || {
         timing::mark_window();
         if measure && !has_file {
             // Nothing to play: report and leave without ever creating the player.

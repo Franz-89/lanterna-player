@@ -8,7 +8,7 @@ use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
 
 use crate::theme;
-use crate::ui::{Layer, Parts};
+use crate::ui::{Empty, Layer, Parts};
 
 pub const APP_TITLE: &str = "Lanterna";
 
@@ -143,6 +143,7 @@ pub fn build(
     title: &str,
     video: &impl IsA<gtk::Widget>,
     initial: Initial,
+    has_file: bool,
     on_first_paint: impl Fn() + 'static,
 ) -> (adw::ApplicationWindow, Rc<Sizing>, Parts) {
     let header = adw::HeaderBar::new();
@@ -155,6 +156,10 @@ pub fn build(
     let video: gtk::Widget = video.clone().upcast();
     let overlay = gtk::Overlay::new();
     // The controls layer goes under the header bar, which fades with it.
+    // The empty state (no file yet) is under the controls layer, which draws its error messages.
+    let empty = Empty::new();
+    empty.set_shown(!has_file);
+    overlay.add_overlay(&empty);
     let layer = Layer::new();
     overlay.add_overlay(&layer);
     overlay.add_overlay(&header);
@@ -175,28 +180,32 @@ pub fn build(
     let fired = Rc::new(Cell::new(false));
     let on_first_paint = Rc::new(on_first_paint);
     let attach_overlay = overlay.clone();
+    let reveal_empty = empty.clone();
     let paint_sizing = sizing.clone();
     window.connect_map(move |window| {
         let Some(clock) = window.frame_clock() else { return };
         let (window, sizing) = (window.clone(), paint_sizing.clone());
         let (fired, on_first_paint) = (fired.clone(), on_first_paint.clone());
         let (overlay, video) = (attach_overlay.clone(), video.clone());
+        let empty = reveal_empty.clone();
         clock.connect_after_paint(move |_| {
             if !fired.replace(true) {
                 // Defer so the handler is not running inside the frame clock's own dispatch.
                 let on_first_paint = on_first_paint.clone();
                 let (overlay, video) = (overlay.clone(), video.clone());
+                let empty = empty.clone();
                 let (window, sizing) = (window.clone(), sizing.clone());
                 glib::idle_add_local_once(move || {
                     sizing.at_first_paint.set(Some((window.width(), window.height())));
                     on_first_paint();
                     overlay.set_child(Some(&video));
+                    empty.reveal();
                 });
             }
         });
     });
     window.present();
-    (window, sizing, Parts { overlay, header, layer })
+    (window, sizing, Parts { overlay, header, layer, empty })
 }
 
 /// Fullscreen as on Windows: F11, F and Enter toggle it, Escape leaves it, and a double click on

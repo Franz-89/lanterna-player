@@ -237,6 +237,14 @@ fn draw_icon(pen: &Pen, icon: Icon) {
                 pen.corner((0.42 * sx, 0.42 * sy), -0.26 * sx, -0.26 * sy);
             }
         }
+        Icon::Folder => {
+            pen.polygon_path(&[(-0.44, -0.31), (-0.15, -0.31), (-0.04, -0.19), (0.44, -0.19), (0.44, 0.32), (-0.44, 0.32)]);
+            pen.cr.close_path();
+            pen.cr.set_line_cap(cairo::LineCap::Round);
+            pen.cr.set_line_join(cairo::LineJoin::Round);
+            pen.cr.set_line_width(LINE * pen.size);
+            let _ = pen.cr.stroke();
+        }
         Icon::Windowed => {
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 pen.corner((0.16 * sx, 0.16 * sy), 0.28 * sx, 0.28 * sy);
@@ -258,6 +266,69 @@ pub fn icon(icon: Icon, size: f32, color: Color, scale: i32) -> gdk::Texture {
     draw_icon(&pen, icon);
     let _ = cr.pop_group_to_source();
     let _ = cr.paint_with_alpha(f64::from(color.a));
+    drop(cr);
+    texture_from(s)
+}
+
+/// Soft round light: `inner` at the centre fading to nothing at `radius` (same colour, so the
+/// fade does not go grey).
+fn glow(cr: &cairo::Context, cx: f32, cy: f32, radius: f32, inner: Color) {
+    let g = cairo::RadialGradient::new(f64::from(cx), f64::from(cy), 0.0, f64::from(cx), f64::from(cy), f64::from(radius));
+    g.add_color_stop_rgba(0.0, f64::from(inner.r), f64::from(inner.g), f64::from(inner.b), f64::from(inner.a));
+    g.add_color_stop_rgba(1.0, f64::from(inner.r), f64::from(inner.g), f64::from(inner.b), 0.0);
+    let _ = cr.set_source(g);
+    cr.arc(f64::from(cx), f64::from(cy), f64::from(radius), 0.0, 2.0 * PI);
+    let _ = cr.fill();
+}
+
+/// Hairline rim of a shape, from the glass gradient.
+fn rim(cr: &cairo::Context, r: Rect, radius: f32, scale: i32) {
+    let w = (1.0 / scale as f32).max(0.75);
+    rrect_path(cr, r.inflate(-w / 2.0, -w / 2.0), (radius - w / 2.0).max(0.0));
+    cr.set_line_width(f64::from(w));
+    let _ = cr.set_source(vertical_gradient(r, theme::RIM));
+    let _ = cr.stroke();
+}
+
+/// The amber lantern of the empty state (a `LANTERN_SIZE` square), as on Windows: a glow, the
+/// bow, the amber lens with its hot core, and the domed cap and base.
+pub fn lantern(scale: i32) -> gdk::Texture {
+    use theme::{CREAM, HONEY, WARM};
+    let size = theme::LANTERN_SIZE;
+    let (s, cr) = surface(size, size, scale);
+    let cx = size / 2.0;
+    glow(&cr, cx, 111.0, 110.0, theme::WARM_GLOW);
+    glow(&cr, cx, 99.0, 50.0, WARM.with_alpha(0.26));
+    stroke_rrect(&cr, Rect::new(cx - 11.0, theme::LANTERN_TOP, 22.0, 26.0), 11.0, 2.6, WARM);
+    let lens = Rect::new(cx - 21.0, 73.0, 42.0, 53.0);
+    rrect_path(&cr, lens, 10.0);
+    let _ = cr.set_source(vertical_gradient(lens, [HONEY.faded(0.50), WARM.faded(0.15), WARM.faded(0.40), HONEY.faded(0.80)]));
+    let _ = cr.fill();
+    stroke_rrect(&cr, lens, 10.0, 2.0, WARM);
+    fill_rrect(&cr, Rect::new(cx - 16.0, 82.0, 2.0, 23.0), 1.0, CREAM.faded(0.60));
+    glow(&cr, cx, 101.0, 31.0, WARM.faded(0.85));
+    fill_rrect(&cr, Rect::new(cx - 5.5, 87.0, 11.0, 25.0), 5.5, CREAM);
+    fill_rrect(&cr, Rect::new(cx - 2.5, 92.0, 5.0, 18.0), 2.5, theme::TEXT);
+    for y in [67.0, theme::LANTERN_BASE - 9.0] {
+        let cap = Rect::new(cx - 25.0, y, 50.0, 9.0);
+        rrect_path(&cr, cap, 4.5);
+        let _ = cr.set_source(vertical_gradient(cap, [CREAM, WARM, WARM, HONEY]));
+        let _ = cr.fill();
+        rim(&cr, cap, 4.5, scale);
+    }
+    drop(cr);
+    texture_from(s)
+}
+
+/// The amber face of the "open file" button: a `w` x `h` pill with its rim.
+pub fn face(w: f32, h: f32, scale: i32) -> gdk::Texture {
+    use theme::{CREAM, HONEY, WARM};
+    let (s, cr) = surface(w, h, scale);
+    let body = Rect::new(0.0, 0.0, w, h);
+    rrect_path(&cr, body, h / 2.0);
+    let _ = cr.set_source(vertical_gradient(body, [CREAM, WARM, WARM, HONEY]));
+    let _ = cr.fill();
+    rim(&cr, body, h / 2.0, scale);
     drop(cr);
     texture_from(s)
 }

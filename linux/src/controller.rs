@@ -236,6 +236,8 @@ pub enum Update {
     Failed(String),
     /// The playback state changed: [`Controller::state`].
     State,
+    /// A file is being opened: the empty state gives way to the video.
+    Opening,
     /// A file was loaded: [`Controller::media`] and [`Controller::tracks`].
     Loaded(MediaInfo),
     /// The track list changed: [`Controller::tracks`].
@@ -490,6 +492,7 @@ impl Controller {
     /// (it opens at that moment); after, it is queued with every other command, so a seek or a
     /// next-file right after it cannot reach the previous file.
     pub fn open(&self, path: PathBuf) {
+        self.notify(&Update::Opening);
         if let Some(path) = (self.request_open)(path) {
             self.open_now(path);
         }
