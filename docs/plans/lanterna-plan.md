@@ -253,12 +253,13 @@
 - Cambio nell'app: voce "Lingua" nel pannello impostazioni, effetto immediato senza riavvio (pannelli ridisegnati, menu, pulsanti della barra delle applicazioni e nomi per l'accessibilità ricostruiti). L'app aggiorna anche il valore nel registro e i nomi dei tipi di file in Esplora risorse (`Lanterna.VideoFile`, `Lanterna.AudioFile`, `Capabilities`), così installer e aggiornamenti restano nella stessa lingua.
 - Traduzioni fatte da Codex (regole globali), partendo dal file italiano; i termini "Lanterna" e i nomi dei formati non si traducono.
 - Peso stimato: qualche decina di KB nell'eseguibile, nessuna differenza misurabile nell'avvio.
+- Ordine cambiato: le traduzioni prima della scelta all'avvio, perché i test della scelta usano le lingue vere.
 
 - [x] Nucleo: `Settings.ui_language` con lettura, scrittura e test
 - [x] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
+- [x] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
 - [ ] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
-- [ ] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
-- [ ] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file
+- [ ] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file (i messaggi prodotti in sottofondo si traducono quando si mostrano, non quando partono)
 - [ ] Verifica: test e clippy; prova reale di ogni lingua con catture (testi tagliati o sovrapposti, caratteri cinesi, giapponesi e coreani); cambio di lingua con un video aperto; avvio invariato
 
 ### 3.J Nuovo installer in Rust
