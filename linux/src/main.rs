@@ -3,6 +3,7 @@
 mod controller;
 mod gl;
 mod input;
+mod menu;
 mod startup;
 mod strings;
 mod theme;

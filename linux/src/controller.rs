@@ -54,6 +54,7 @@ enum Raw {
     Ended(EndReason),
     Error(String),
     Screenshot(bool),
+    SubtitlesLoaded(bool),
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -248,6 +249,8 @@ pub enum Update {
     Error(String),
     /// A screenshot was asked for: it was saved (true) or not.
     Screenshot(bool),
+    /// A subtitle file was added: it was (true) or not.
+    SubtitlesLoaded(bool),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -452,6 +455,7 @@ impl Controller {
                 Raw::Error(_) if self.closing.get() => {}
                 Raw::Error(message) => self.notify(&Update::Error(message)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
+                Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
             }
         }
     }
@@ -594,6 +598,22 @@ impl Controller {
         self.speed_override.set(Some((speed, Instant::now())));
         self.run("speed", Some("speed"), move |p| p.set_speed(speed));
         self.notify(&Update::State);
+    }
+
+    /// Forces the display aspect ratio (`None`: the file's own).
+    pub fn set_aspect_override(&self, ratio: Option<f64>) {
+        self.run("aspect ratio", Some("aspect"), move |p| p.set_aspect_override(ratio));
+    }
+
+    /// Adds an external subtitle file and selects it; the result comes back as
+    /// [`Update::SubtitlesLoaded`].
+    pub fn add_subtitle_file(&self, path: PathBuf) {
+        let bridge = self.bridge.clone();
+        self.run("load subtitles", None, move |p| {
+            let result = p.add_subtitle_file(&path);
+            bridge.push(Raw::SubtitlesLoaded(result.is_ok()));
+            result
+        });
     }
 
     /// Selects an audio track and shows it in the state at once.

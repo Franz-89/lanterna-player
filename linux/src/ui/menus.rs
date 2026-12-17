@@ -1,0 +1,364 @@
+//! The menus: one model (`crate::menu`) shown as the context menu (right click, Shift+F10 or the
+//! Menu key) and as the menu button of the title bar. Native GNOME popovers (`GtkPopoverMenu`),
+//! not custom-drawn: the radio and check items are stateful `GAction`s, and the model is rebuilt
+//! from the player just before either menu opens.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use lanterna_core::TrackKind;
+
+use super::{Inner, alive};
+use crate::menu::{self, Action, Aspect, Entry, MenuState, TrackItem};
+use crate::{strings, theme};
+
+/// Subtitle formats mpv reads.
+const SUBTITLE_SUFFIXES: [&str; 8] = ["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
+
+type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant)>;
+
+/// State of a radio action with nothing checked.
+const NONE_I64: i64 = i64::MIN;
+
+pub(super) struct Menus {
+    button: gtk::MenuButton,
+    context: gtk::PopoverMenu,
+    actions: gio::SimpleActionGroup,
+}
+
+/// Action name and target of an entry.
+fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
+    match action {
+        Action::Audio(id) => ("player.audio", Some(id.to_variant())),
+        Action::Subtitle(id) => ("player.subtitle", Some(id.unwrap_or(-1).to_variant())),
+        Action::LoadSubtitles => ("player.load-subtitles", None),
+        Action::Speed(v) => ("player.speed", Some(v.to_variant())),
+        Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
+        Action::OpenFile => ("player.open", None),
+        Action::OpenSettings => ("player.settings", None),
+        Action::OpenAbout => ("player.about", None),
+    }
+}
+
+fn menu_item(label: &str, action: &Action, enabled: bool, accel: Option<&str>) -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(label), None);
+    // An action that is never enabled greys the item out (a placeholder or a choice that needs a file).
+    let (name, target) = if enabled { route(action) } else { ("player.disabled", None) };
+    item.set_action_and_target_value(Some(name), target.as_ref());
+    if let Some(accel) = accel {
+        // Only shown next to the label: the key handler of the window runs the shortcut.
+        item.set_attribute_value("accel", Some(&accel.to_variant()));
+    }
+    item
+}
+
+/// The model as a `GMenu`: every separator starts a new section.
+fn fill(entries: &[Entry]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let mut section = gio::Menu::new();
+    for entry in entries {
+        match entry {
+            Entry::Separator => {
+                menu.append_section(None, &section);
+                section = gio::Menu::new();
+            }
+            Entry::Item { action, label, enabled, accel, .. } => section.append_item(&menu_item(label, action, *enabled, *accel)),
+            Entry::Submenu { label, enabled: true, items } => section.append_item(&gio::MenuItem::new_submenu(Some(label), &fill(items))),
+            // A disabled submenu is a greyed-out item.
+            Entry::Submenu { label, enabled: false, .. } => section.append_item(&menu_item(label, &Action::OpenAbout, false, None)),
+        }
+    }
+    menu.append_section(None, &section);
+    menu
+}
+
+fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
+    for entry in entries {
+        match entry {
+            Entry::Item { action, checked: true, radio: true, .. } => out.push(*action),
+            Entry::Submenu { items, .. } => checked_targets(items, out),
+            _ => {}
+        }
+    }
+}
+
+fn subtitles_dialog() -> gtk::FileDialog {
+    let subs = gtk::FileFilter::new();
+    subs.set_name(Some(strings::SUBTITLE_FILES));
+    for ext in SUBTITLE_SUFFIXES {
+        subs.add_suffix(ext);
+    }
+    let all = gtk::FileFilter::new();
+    all.set_name(Some(strings::ALL_FILES));
+    all.add_pattern("*");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&subs);
+    filters.append(&all);
+    gtk::FileDialog::builder().title(strings::LOAD_SUBTITLES_TITLE).modal(true).filters(&filters).default_filter(&subs).build()
+}
+
+impl Inner {
+    /// Creates the actions, the context menu and the menu button of the header bar.
+    pub(super) fn install_menus(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let actions = gio::SimpleActionGroup::new();
+        let stateful = |name: &str, ty: &glib::VariantTy, initial: glib::Variant, run: Handler| {
+            let action = gio::SimpleAction::new_stateful(name, Some(ty), &initial);
+            let weak = weak.clone();
+            action.connect_activate(move |action, param| {
+                let Some(param) = param else { return };
+                action.set_state(param);
+                alive(&weak, |i| run(i, param));
+            });
+            actions.add_action(&action);
+        };
+        stateful(
+            "audio",
+            glib::VariantTy::INT64,
+            NONE_I64.to_variant(),
+            Box::new(|i, p| {
+                if let Some(id) = p.get::<i64>() {
+                    i.pick_audio(id);
+                }
+            }),
+        );
+        stateful(
+            "subtitle",
+            glib::VariantTy::INT64,
+            NONE_I64.to_variant(),
+            Box::new(|i, p| {
+                if let Some(id) = p.get::<i64>() {
+                    i.pick_subtitle((id >= 0).then_some(id));
+                }
+            }),
+        );
+        stateful(
+            "speed",
+            glib::VariantTy::DOUBLE,
+            (-1.0f64).to_variant(),
+            Box::new(|i, p| {
+                if let Some(v) = p.get::<f64>() {
+                    i.controller.set_speed(v);
+                    i.osd(&strings::speed(v), theme::OSD_HOLD);
+                }
+            }),
+        );
+        stateful(
+            "aspect",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                if let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) {
+                    i.s.borrow_mut().aspect = a;
+                    i.controller.set_aspect_override(a.ratio());
+                    i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
+                }
+            }),
+        );
+        let plain = |name: &str, enabled: bool, run: fn(&Rc<Inner>)| {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(enabled);
+            let weak = weak.clone();
+            action.connect_activate(move |_, _| alive(&weak, run));
+            actions.add_action(&action);
+        };
+        plain("open", true, |i| i.open_dialog());
+        plain("load-subtitles", true, |i| i.load_subtitles_dialog());
+        // The settings and about panels come with the next step: until then the items are greyed.
+        plain("settings", false, |_| {});
+        plain("about", false, |_| {});
+        let disabled = gio::SimpleAction::new("disabled", None);
+        disabled.set_enabled(false);
+        actions.add_action(&disabled);
+        self.window.insert_action_group("player", Some(&actions));
+
+        let context = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        context.set_parent(&self.overlay);
+        context.set_has_arrow(false);
+        context.set_halign(gtk::Align::Start);
+        self.watch_popover(context.upcast_ref());
+
+        let button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            // Empty until the first refresh; it gives the button its popover.
+            .menu_model(&gio::Menu::new())
+            .primary(true)
+            .tooltip_text(strings::MENU_BUTTON)
+            .build();
+        button.add_css_class("lanterna-menu-button");
+        button.update_property(&[gtk::accessible::Property::Label(strings::MENU_BUTTON)]);
+        button.set_create_popup_func({
+            let weak = weak.clone();
+            move |_| alive(&weak, |i| i.refresh_menu())
+        });
+        if let Some(popover) = button.popover() {
+            popover.set_halign(gtk::Align::End);
+            self.watch_popover(&popover);
+        }
+        self.header.pack_end(&button);
+
+        let _ = self.menus.set(Menus { button, context, actions });
+        self.refresh_menu();
+
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_SECONDARY);
+        click.connect_pressed({
+            let weak = weak.clone();
+            move |_, _, x, y| {
+                alive(&weak, |i| {
+                    if !i.on_header(x, y) {
+                        i.popup_context_menu(x, y);
+                    }
+                })
+            }
+        });
+        self.overlay.add_controller(click);
+    }
+
+    /// The controls stay and the keys belong to the menu while a popover is open.
+    fn watch_popover(self: &Rc<Self>, popover: &gtk::Popover) {
+        let weak = Rc::downgrade(self);
+        popover.connect_map({
+            let weak = weak.clone();
+            move |_| {
+                alive(&weak, |i| {
+                    i.s.borrow_mut().popover_open = true;
+                    i.activity();
+                })
+            }
+        });
+        popover.connect_closed(move |popover| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().popover_open = false;
+                // The focus must not stay on an item of the closed menu: the key handler would
+                // take that for a menu that still wants the keys.
+                if gtk::prelude::RootExt::focus(&i.window).is_some_and(|w| w.is_ancestor(popover) || w == *popover.upcast_ref::<gtk::Widget>()) {
+                    gtk::prelude::GtkWindowExt::set_focus(&i.window, None::<&gtk::Widget>);
+                }
+                // The idle countdown starts again from here.
+                i.activity();
+            })
+        });
+    }
+
+    /// Rebuilds the model from the player, and the states of the radio actions with it.
+    pub(super) fn refresh_menu(self: &Rc<Self>) {
+        let Some(menus) = self.menus.get() else { return };
+        let st = self.controller.state();
+        let tracks = self.controller.tracks();
+        let of = |kind: TrackKind| -> Vec<TrackItem> {
+            tracks
+                .iter()
+                .filter(|t| t.kind == kind)
+                .map(|t| TrackItem { id: t.id, label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id) })
+                .collect()
+        };
+        let (wanted, aspect) = {
+            let s = self.s.borrow();
+            (s.wanted, s.aspect)
+        };
+        let state = MenuState {
+            has_media: wanted,
+            audio: of(TrackKind::Audio),
+            audio_current: st.audio_track,
+            subtitles: of(TrackKind::Subtitle),
+            subtitle_current: st.subtitle_track,
+            speed: st.speed,
+            aspect,
+        };
+        let entries = menu::build(&state);
+        // A new model each time: GTK keeps the pages of the submenus it has built when items are
+        // removed, and complains about duplicate pages when the same ones are added back.
+        let model = fill(&entries);
+        menus.context.set_menu_model(Some(&model));
+        menus.button.set_menu_model(Some(&model));
+        let set = |name: &str, state: glib::Variant| {
+            if let Some(action) = menus.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_state(&state);
+            }
+        };
+        set("audio", NONE_I64.to_variant());
+        set("subtitle", NONE_I64.to_variant());
+        set("speed", (-1.0f64).to_variant());
+        set("aspect", String::new().to_variant());
+        let mut checked = Vec::new();
+        checked_targets(&entries, &mut checked);
+        for action in &checked {
+            if let (name, Some(target)) = route(action) {
+                set(name.trim_start_matches("player."), target);
+            }
+        }
+        if let Some(action) = menus.actions.lookup_action("load-subtitles").and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(wanted);
+        }
+    }
+
+    /// Opens the context menu with its corner at `(x, y)` (overlay coordinates).
+    pub(super) fn popup_context_menu(self: &Rc<Self>, x: f64, y: f64) {
+        let Some(menus) = self.menus.get() else { return };
+        self.refresh_menu();
+        menus.context.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        menus.context.popup();
+    }
+
+    /// The keyboard way in (Shift+F10, the Menu key): at the pointer, or the middle of the video.
+    pub(super) fn popup_context_menu_from_keyboard(self: &Rc<Self>) {
+        let at = self.s.borrow().mouse;
+        let (x, y) = at.map_or((f64::from(self.overlay.width()) / 2.0, f64::from(self.overlay.height()) / 2.0), |(x, y)| (f64::from(x), f64::from(y)));
+        self.popup_context_menu(x, y);
+    }
+
+    fn pick_audio(self: &Rc<Self>, id: i64) {
+        let label = self
+            .controller
+            .tracks()
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.id == id)
+            .map(|t| strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id));
+        self.controller.select_audio(id);
+        if let Some(label) = label {
+            self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
+        }
+    }
+
+    fn pick_subtitle(self: &Rc<Self>, id: Option<i64>) {
+        let text = match id {
+            Some(id) => {
+                self.s.borrow_mut().last_subtitle = Some(id);
+                let tracks = self.controller.tracks();
+                let label = tracks
+                    .iter()
+                    .find(|t| t.kind == TrackKind::Subtitle && t.id == id)
+                    .map_or_else(String::new, |t| strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id));
+                strings::subtitle_track(&label)
+            }
+            None => {
+                if let Some(current) = self.controller.state().subtitle_track {
+                    self.s.borrow_mut().last_subtitle = Some(current);
+                }
+                strings::SUBTITLES_OFF.to_string()
+            }
+        };
+        self.controller.select_subtitle(id);
+        self.osd(&text, theme::OSD_HOLD);
+        self.sync_bar();
+    }
+
+    fn load_subtitles_dialog(self: &Rc<Self>) {
+        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        subtitles_dialog().open(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().dialog_open = false;
+                match result.map(|file| file.path()) {
+                    Ok(Some(path)) => i.controller.add_subtitle_file(path),
+                    Ok(None) => i.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR),
+                    Err(_) => {}
+                }
+            })
+        });
+    }
+}
