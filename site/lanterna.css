@@ -1308,3 +1308,19 @@
   @media (prefers-reduced-motion: reduce) {
     .lp-win *, .kbd-deck *, .lt-settings * { transition: none; }
   }
+
+  /* From the speed comparison down: each section as tall as its content, with fixed gaps between its
+     parts, so a tall screen adds no air inside the section (the hero and playback keep their screens) */
+  main > :is(#speed, #features, #controls, #download, #faq) { height: auto; min-height: 0; }
+  main > :is(#speed, #features, #controls, #download, #faq) > .wrap { height: auto; flex: none; }
+  #speed .race-box, #speed .race-box[class] { margin-block: clamp(32px,4svh,48px) 0; }
+  #features > .wrap { display: flex; flex-direction: column; row-gap: var(--s-4, 24px); }
+  #features .group > .grid, #features > .wrap > .grid { flex: none; align-self: stretch; }
+  @media (min-width: 1280px) { #features .panel { --p-h: 320px; } }
+  #controls .kbd-deck { flex: none; }
+  #download .grid { flex: none; }
+  #faq .grid { flex: none; }
+  #faq .faq { align-self: start; align-content: start; }
+  #faq .faq__item { padding-block: 12px; }
+  #faq .faq__item p { margin-top: 4px; }
+  #speed .mo-wh .mo-w { transition-duration: 420ms; }
