@@ -336,8 +336,12 @@
 
 ### 6.C Distribuzione
 
+- Nella macchina virtuale si fanno pacchetto e integrazione continua; la prova su un PC Linux vero e quella HDR richiedono hardware e restano all'utente.
+- [ ] Passo 21: pacchetto Flatpak (manifesto per Flathub con runtime GNOME, libmpv e FFmpeg costruiti come moduli, metadati AppStream, licenze installate e mostrate in Informazioni), provato nella macchina virtuale.
+- [ ] Passo 22: integrazione continua su GitHub Actions per x86_64 (compilazione, clippy, test e formato di `linux/`, più la costruzione del Flatpak), senza toccare i flussi esistenti.
+- [ ] Passo 23: verifica della fase 6.C (installazione del Flatpak da zero nella macchina virtuale, giro completo, documentazione).
+- [ ] Prova su un PC Linux vero, a cura dell'utente: percorso video ottimizzato (`LANTERNA_VIDEO=offload`), X11 nativo, decodifica hardware, scala frazionaria, pacchetto Flatpak.
 - [ ] Uscita HDR vera (da provare su un PC con schermo HDR, vedi la sezione HDR della specifica): stato di colore PQ/BT.2020 su dmabuf in offload (`GdkDmabufTextureBuilder::set_color_state`) e sul percorso GtkGLArea, mpv con `target-trc=pq`, `target-prim=bt.2020` e framebuffer a 16 bit, verifica che GTK segnali la superficie al compositore, scelta di tornare all'SDR se non va
-- [ ] Da dettagliare: Flatpak (Flathub), build e test x86_64 su GitHub Actions, prova su un PC Linux vero (percorso ottimizzato, X11 nativo), licenze
 
 ### 6.D Allineamento con Windows
 
