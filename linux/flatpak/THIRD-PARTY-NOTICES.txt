@@ -20,7 +20,9 @@ libass 0.17.5              ISC                 https://github.com/libass/libass/
 uchardet 0.0.8             MPL-1.1 / GPL-2.0+ / LGPL-2.1+ (used under LGPL-2.1+)   https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
 
 Rust crates linked into the lanterna executable (gtk4, libadwaita, glib, toml, libc and their
-dependencies, as listed in linux/Cargo.lock): MIT or MIT/Apache-2.0.
+dependencies, as listed in linux/Cargo.lock) are under permissive or weak-copyleft licences: MIT OR
+Apache-2.0 (most), MIT, ISC, Unlicense OR MIT, Apache-2.0 WITH LLVM-exception, Unicode-3.0 and
+MPL-2.0 (one crate); each crate's own licence is in its source on crates.io.
 
 Everything else (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva,
 libdrm, Mesa, PipeWire, PulseAudio, glibc) comes from the GNOME 51 Flatpak runtime, which carries

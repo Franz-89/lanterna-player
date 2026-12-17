@@ -74,15 +74,26 @@
     <dbus type="user">org.mpris.MediaPlayer2.lanterna</dbus>
     <mediatype>video/matroska</mediatype>
     <mediatype>video/x-matroska</mediatype>
+    <mediatype>video/matroska-3d</mediatype>
     <mediatype>video/mp4</mediatype>
     <mediatype>video/x-m4v</mediatype>
     <mediatype>video/quicktime</mediatype>
-    <mediatype>video/webm</mediatype>
+    <mediatype>video/3gpp</mediatype>
+    <mediatype>video/3gpp2</mediatype>
     <mediatype>video/vnd.avi</mediatype>
     <mediatype>video/x-msvideo</mediatype>
+    <mediatype>video/webm</mediatype>
+    <mediatype>video/x-ms-wmv</mediatype>
+    <mediatype>application/vnd.ms-asf</mediatype>
+    <mediatype>video/x-ms-asf</mediatype>
+    <mediatype>video/x-flv</mediatype>
     <mediatype>video/mp2t</mediatype>
     <mediatype>video/mpeg</mediatype>
     <mediatype>video/ogg</mediatype>
+    <mediatype>video/x-ogm+ogg</mediatype>
+    <mediatype>application/mxf</mediatype>
+    <mediatype>application/vnd.rn-realmedia</mediatype>
+    <mediatype>video/dv</mediatype>
   </provides>
 
   <releases>

@@ -6,8 +6,10 @@ change the module in the manifest and rebuild, or put your own libmpv.so.2 first
 
 The other libraries (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva, libdrm, Mesa,
 PipeWire, PulseAudio, glibc) are part of the GNOME 51 Flatpak runtime (org.gnome.Platform), which ships its own
-licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable
-(gtk4, libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) are MIT or MIT/Apache-2.0.
+licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable (gtk4,
+libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) are under permissive or weak-
+copyleft licences: MIT OR Apache-2.0 (most), MIT, ISC, Unlicense OR MIT, Apache-2.0 WITH LLVM-exception,
+Unicode-3.0 and MPL-2.0 (one crate); each crate's own licence is in its source on crates.io.
 
 Component (licence)                                      Source
 mpv 0.42.0 (LGPL-2.1-or-later, -Dgpl=false)              https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
