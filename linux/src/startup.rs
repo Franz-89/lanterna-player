@@ -26,8 +26,6 @@ pub enum Event {
     Ready(Arc<Player>),
     /// The player could not be created.
     StartupFailed(String),
-    /// Playback failed or was reported as an error by mpv.
-    Error(String),
 }
 
 /// What the main thread tells the start-up thread.
@@ -36,10 +34,6 @@ enum Message {
     Primary(bool),
     /// The window has been painted for the first time: the player may be created.
     WindowPainted,
-    /// The video renderer is attached: files can be opened now. Carries the file requested so far.
-    RendererAttached(Option<PathBuf>),
-    /// Open this file (a later request than the one in `RendererAttached`).
-    Open(PathBuf),
     /// The application is shutting down: stop without creating or opening anything.
     Quit,
 }
@@ -61,7 +55,7 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// Starts creating the player. `file` is opened once the renderer has been attached
+    /// Starts creating the player. `file` is handed back by [`Startup::renderer_attached`] once the renderer is attached
     /// ([`Startup::renderer_attached`]): mpv refuses to start video without a render context.
     pub fn begin(file: Option<PathBuf>, settings: Settings, listener: Arc<dyn PlayerListener>) -> Startup {
         let (to_thread, messages) = mpsc::channel();
@@ -95,22 +89,25 @@ impl Startup {
         let _ = self.to_thread.send(Message::WindowPainted);
     }
 
-    /// The video renderer is attached: the requested file may be opened (on the start-up thread).
-    pub fn renderer_attached(&self) {
+    /// The video renderer is attached: files may be opened from now on. Returns the file requested
+    /// meanwhile, which the caller opens (through the controller's command queue, so it stays
+    /// ordered with every later command).
+    pub fn renderer_attached(&self) -> Option<PathBuf> {
         let mut requests = self.requests.borrow_mut();
         requests.attached = true;
-        let _ = self.to_thread.send(Message::RendererAttached(requests.pending.take()));
+        requests.pending.take()
     }
 
     /// Asks to open `path` (the command-line file, or one forwarded by a second launch). Before the
-    /// renderer is attached it is only remembered, replacing any earlier request; after, it is
-    /// queued behind earlier ones on the start-up thread.
-    pub fn request_open(&self, path: PathBuf) {
+    /// renderer is attached it is only remembered, replacing any earlier request, and `None` comes
+    /// back; after, the path comes back for the caller to open.
+    pub fn request_open(&self, path: PathBuf) -> Option<PathBuf> {
         let mut requests = self.requests.borrow_mut();
         if requests.attached {
-            let _ = self.to_thread.send(Message::Open(path));
+            Some(path)
         } else {
             requests.pending = Some(path);
+            None
         }
     }
 
@@ -125,7 +122,7 @@ impl Startup {
     }
 }
 
-/// The start-up thread: waits for the window, creates the player, then opens requested files.
+/// The start-up thread: waits for the window, creates the player.
 fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Settings, listener: Arc<dyn PlayerListener>) {
     // A second launch only hands its file over to the first one and exits: it must not start anything.
     if !matches!(messages.recv(), Ok(Message::Primary(true))) {
@@ -145,23 +142,7 @@ fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Sett
         player.shutdown();
         return;
     }
-    post(Event::Ready(player.clone()));
-    let mut open = |path: PathBuf| {
-        if quitting.load(Ordering::SeqCst) {
-            return;
-        }
-        if let Err(e) = player.open(&path) {
-            post(Event::Error(format!("cannot open {}: {e}", path.display())));
-        }
-    };
-    while let Ok(message) = messages.recv() {
-        match message {
-            Message::RendererAttached(file) => file.into_iter().for_each(&mut open),
-            Message::Open(path) => open(path),
-            Message::Quit => return,
-            _ => {}
-        }
-    }
+    post(Event::Ready(player));
 }
 
 fn create_player(settings: Settings, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>, String> {

@@ -446,6 +446,7 @@ dependencies = [
  "lanterna-core",
  "libadwaita",
  "libc",
+ "toml",
 ]
 
 [[package]]

@@ -51,7 +51,7 @@ fn main() -> glib::ExitCode {
     let has_file = file.is_some();
 
     // The player thread starts here and creates the player once the window has painted.
-    let (settings, config_dir) = controller::load_settings();
+    let (settings, config_dir, invalid_file) = controller::load_settings();
     let bridge = Bridge::new();
     let startup = Rc::new(Startup::begin(file, settings.clone(), bridge.listener()));
     let controller = Controller::new(
@@ -62,6 +62,7 @@ fn main() -> glib::ExitCode {
         },
         settings,
         config_dir,
+        invalid_file,
         !measure,
     );
 
@@ -158,14 +159,14 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
         existing.set_title(Some(&title));
         existing.present();
         if let Some(path) = file.and_then(|f| f.path()) {
-            session.startup.request_open(path);
+            session.controller.open(path);
         }
         return;
     }
 
     let quit_app = app.clone();
     let fail_app = app.clone();
-    let startup = session.startup.clone();
+    let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
     let video = VideoView::new(
         move || {
             if timing::mark_first_frame() && measure {
@@ -177,7 +178,11 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
                 });
             }
         },
-        move || startup.renderer_attached(),
+        move || {
+            if let Some(path) = attach_startup.renderer_attached() {
+                attach_controller.open_now(path);
+            }
+        },
         move |_| fail_measure(&fail_app, measure),
     );
     *session.video.borrow_mut() = Some(video.clone());
@@ -235,10 +240,10 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     });
     startup::connect(move |event| match event {
         Event::Ready(player) => {
-            video.set_player(player.clone());
-            controller.set_player(player);
+            // The controller first: attaching the renderer opens the first file through its queue.
+            controller.set_player(player.clone());
+            video.set_player(player);
         }
         Event::StartupFailed(message) => controller.set_failed(message),
-        Event::Error(message) => controller.report_error(message),
     });
 }

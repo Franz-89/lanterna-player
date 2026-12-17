@@ -20,7 +20,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::glib;
 use lanterna_core::{
@@ -32,6 +32,9 @@ use crate::timing;
 
 /// Quiet time after the last volume change before the settings file is written.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+
+/// How long a command's value wins over a state from the core that has not caught up.
+const OVERRIDE_FOR: Duration = Duration::from_secs(2);
 
 /// mpv's volume range (percent); above 100 amplifies.
 const VOLUME_MAX: f64 = 130.0;
@@ -193,16 +196,18 @@ impl Worker {
         if q.closed {
             return;
         }
-        match key.and_then(|k| q.jobs.iter_mut().find(|j| j.key == Some(k))) {
-            Some(existing) => existing.run = run,
-            None => q.jobs.push_back(QueuedJob { key, run }),
+        // The newer command replaces the older one with the same key and goes to the back, so it
+        // keeps its order against unkeyed commands (seek A, seek +10, seek B must end at B + 10).
+        if let Some(key) = key {
+            q.jobs.retain(|j| j.key != Some(key));
         }
+        q.jobs.push_back(QueuedJob { key, run });
         drop(q);
         wake.notify_one();
     }
 
-    /// Stops after the command in progress; queued ones are dropped.
-    fn close(&mut self) {
+    /// Drops the queued commands and tells the thread to stop after the one in progress.
+    fn close(&self) {
         let (queue, wake) = &*self.shared;
         {
             let mut q = lock(queue);
@@ -210,6 +215,10 @@ impl Worker {
             q.jobs.clear();
         }
         wake.notify_one();
+    }
+
+    /// Waits for the thread to end.
+    fn join(&mut self) {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -241,16 +250,22 @@ type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
 pub struct Controller {
     me: Weak<Controller>,
     bridge: Arc<Bridge>,
-    open_file: Box<dyn Fn(PathBuf)>,
+    /// Records a request to open a file; gives the path back once the renderer is attached.
+    request_open: Box<dyn Fn(PathBuf) -> Option<PathBuf>>,
     player: RefCell<Option<Arc<Player>>>,
     worker: RefCell<Option<Worker>>,
     state: RefCell<PlaybackState>,
-    /// The volume is known (from the player or from the user), so it can be saved.
-    volume_known: Cell<bool>,
+    /// Volume and mute the user just asked for: a state from the core that predates the command
+    /// must not flip the interface back. Dropped when the core catches up, or after `OVERRIDE_FOR`.
+    volume_override: Cell<Option<(f64, Instant)>>,
+    mute_override: Cell<Option<(bool, Instant)>>,
     media: RefCell<Option<MediaInfo>>,
     tracks: RefCell<Vec<Track>>,
     settings: RefCell<Settings>,
     config_dir: PathBuf,
+    /// The settings file on disk could not be parsed; it is moved to `settings.toml.bad` before the
+    /// first save, as the core does.
+    invalid_file: Cell<bool>,
     /// Settings are written (not in `--measure` runs).
     persist: bool,
     /// The window is closing: the renderer goes away under a playing file, and mpv then reports a
@@ -265,39 +280,58 @@ fn session_language() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty())
 }
 
-/// Loads the settings (creating the file with defaults for the session language on first run).
-pub fn load_settings() -> (Settings, PathBuf) {
+/// Reads the settings without touching the disk: a missing file gives the defaults for the session
+/// language, an unreadable one too (reported by the flag, so the first save can set it aside as
+/// the core does). The file is only written by [`Controller::save_on_close`] and the volume save,
+/// so `--measure` runs and a second launch that only forwards its file never create or rewrite it.
+pub fn load_settings() -> (Settings, PathBuf, bool) {
     let config_dir = default_dirs().config_dir;
     let language = session_language();
-    let settings = Settings::load_with_language(&config_dir, language.as_deref()).unwrap_or_else(|e| {
-        eprintln!("lanterna: cannot load settings: {e}");
-        Settings::for_language(language.as_deref())
-    });
-    (settings, config_dir)
+    let path = config_dir.join("settings.toml");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str::<Settings>(&text) {
+            Ok(settings) => (settings, config_dir, false),
+            Err(e) => {
+                eprintln!("lanterna: invalid settings file {}: {e}", path.display());
+                (Settings::for_language(language.as_deref()), config_dir, true)
+            }
+        },
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("lanterna: cannot read {}: {e}", path.display());
+            }
+            (Settings::for_language(language.as_deref()), config_dir, false)
+        }
+    }
 }
 
 impl Controller {
-    /// `open_file` is how a file reaches the player (start-up thread queue); `persist` is false in
+    /// `request_open` is [`crate::startup::Startup::request_open`]; `persist` is false in
     /// `--measure` runs, which must not touch the user's settings.
     pub fn new(
         bridge: Arc<Bridge>,
-        open_file: impl Fn(PathBuf) + 'static,
+        request_open: impl Fn(PathBuf) -> Option<PathBuf> + 'static,
         settings: Settings,
         config_dir: PathBuf,
+        invalid_file: bool,
         persist: bool,
     ) -> Rc<Controller> {
+        let mut settings = settings;
+        settings.volume = settings.volume.min(VOLUME_MAX as u32);
         let controller = Rc::new_cyclic(|me| Controller {
             me: me.clone(),
             bridge,
-            open_file: Box::new(open_file),
+            request_open: Box::new(request_open),
             player: RefCell::new(None),
             worker: RefCell::new(None),
             state: RefCell::new(PlaybackState { volume: f64::from(settings.volume), speed: 1.0, ..PlaybackState::default() }),
-            volume_known: Cell::new(false),
+            volume_override: Cell::new(None),
+            mute_override: Cell::new(None),
             media: RefCell::new(None),
             tracks: RefCell::new(Vec::new()),
             settings: RefCell::new(settings),
             config_dir,
+            invalid_file: Cell::new(invalid_file),
             persist,
             closing: Cell::new(false),
             subscribers: RefCell::new(Vec::new()),
@@ -367,19 +401,27 @@ impl Controller {
         if let Some(source) = self.save_timer.borrow_mut().take() {
             source.remove();
         }
-        if let Some(mut worker) = self.worker.borrow_mut().take() {
+        // Locals first: no RefCell borrow is held while mpv shuts down. The worker is told to stop,
+        // then the player shuts down (which makes a command still waiting on mpv return), and only
+        // then is the worker joined, so a blocked command cannot freeze the exit.
+        let worker = self.worker.borrow_mut().take();
+        let player = self.player.borrow_mut().take();
+        if let Some(worker) = &worker {
             worker.close();
         }
-        if let Some(player) = self.player.borrow_mut().take() {
+        if let Some(player) = player {
             player.shutdown();
+        }
+        if let Some(mut worker) = worker {
+            worker.join();
         }
     }
 
     fn drain(&self) {
         for raw in self.bridge.take() {
             match raw {
-                Raw::State(state) => {
-                    self.volume_known.set(true);
+                Raw::State(mut state) => {
+                    self.keep_user_values(&mut state);
                     *self.state.borrow_mut() = state;
                     self.notify(&Update::State);
                 }
@@ -392,9 +434,29 @@ impl Controller {
                     *self.tracks.borrow_mut() = tracks;
                     self.notify(&Update::Tracks);
                 }
+                Raw::Ended(_) if self.closing.get() => {}
                 Raw::Ended(reason) => self.notify(&Update::Ended(reason)),
                 Raw::Error(_) if self.closing.get() => {}
                 Raw::Error(message) => self.notify(&Update::Error(message)),
+            }
+        }
+    }
+
+    /// Replaces volume and mute in a state from the core by the user's latest choice while the core
+    /// has not reported it yet.
+    fn keep_user_values(&self, state: &mut PlaybackState) {
+        if let Some((volume, since)) = self.volume_override.get() {
+            if (state.volume - volume).abs() < 0.5 || since.elapsed() > OVERRIDE_FOR {
+                self.volume_override.set(None);
+            } else {
+                state.volume = volume;
+            }
+        }
+        if let Some((muted, since)) = self.mute_override.get() {
+            if state.muted == muted || since.elapsed() > OVERRIDE_FOR {
+                self.mute_override.set(None);
+            } else {
+                state.muted = muted;
             }
         }
     }
@@ -414,8 +476,21 @@ impl Controller {
         }
     }
 
+    /// Opens a file. Before the video renderer is attached only the latest request is remembered
+    /// (it opens at that moment); after, it is queued with every other command, so a seek or a
+    /// next-file right after it cannot reach the previous file.
     pub fn open(&self, path: PathBuf) {
-        (self.open_file)(path);
+        if let Some(path) = (self.request_open)(path) {
+            self.open_now(path);
+        }
+    }
+
+    /// Queues the opening of `path` (the renderer is attached).
+    pub fn open_now(&self, path: PathBuf) {
+        let bridge = self.bridge.clone();
+        self.run("open", None, move |p| {
+            p.open(&path).inspect_err(|e| bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display()))))
+        });
     }
 
     pub fn toggle_pause(&self) {
@@ -439,7 +514,7 @@ impl Controller {
     pub fn set_volume(&self, volume: f64) {
         let volume = if volume.is_finite() { volume.clamp(0.0, VOLUME_MAX) } else { return };
         self.state.borrow_mut().volume = volume;
-        self.volume_known.set(true);
+        self.volume_override.set(Some((volume, Instant::now())));
         self.settings.borrow_mut().volume = volume.round() as u32;
         self.run("volume", Some("volume"), move |p| p.set_volume(volume));
         self.schedule_save();
@@ -448,6 +523,7 @@ impl Controller {
 
     pub fn set_muted(&self, muted: bool) {
         self.state.borrow_mut().muted = muted;
+        self.mute_override.set(Some((muted, Instant::now())));
         self.run("mute", Some("mute"), move |p| p.set_muted(muted));
         self.notify(&Update::State);
     }
@@ -489,6 +565,9 @@ impl Controller {
         if !self.persist {
             return;
         }
+        if self.invalid_file.replace(false) {
+            let _ = std::fs::rename(self.config_dir.join("settings.toml"), self.config_dir.join("settings.toml.bad"));
+        }
         if let Err(e) = self.settings.borrow().save(&self.config_dir) {
             eprintln!("lanterna: cannot save settings: {e}");
         }
@@ -502,9 +581,6 @@ impl Controller {
         }
         {
             let mut settings = self.settings.borrow_mut();
-            if self.volume_known.get() {
-                settings.volume = self.state.borrow().volume.round().clamp(0.0, VOLUME_MAX) as u32;
-            }
             if window.is_some() {
                 settings.window = window;
             }
