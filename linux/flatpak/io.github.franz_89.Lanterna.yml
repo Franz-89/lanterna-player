@@ -1,0 +1,244 @@
+# Flatpak manifest for Lanterna (how to build and install it: the Linux section of README.md).
+#
+# Runtime: GNOME 51, the newest on Flathub; the app needs GTK >= 4.20 and libadwaita >= 1.8.
+# libmpv and FFmpeg are built here as LGPL modules (mpv with -Dgpl=false, FFmpeg without
+# --enable-gpl/--enable-nonfree), like the Windows and Mac builds and like Flathub's mpv and Celluloid:
+# the runtime's own FFmpeg is the patent-free subset, and the codecs-extra extension is not something
+# an app can depend on for libavcodec's full decoder set. GTK, HarfBuzz, FreeType, FriBidi, dav1d,
+# libva, libdrm, Mesa and PipeWire/PulseAudio come from the runtime.
+app-id: io.github.franz_89.Lanterna
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: lanterna
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  # Folder playlist (next/previous file in the same folder) and the subtitles next to a video need to
+  # list the video's folder; videos live anywhere (home, other disks, network mounts). Read-only.
+  - --filesystem=host:ro
+  # Ctrl+S saves the frame to Pictures/Lanterna.
+  - --filesystem=xdg-pictures/Lanterna:create
+  # Media keys and GNOME's media controls (MPRIS).
+  - --own-name=org.mpris.MediaPlayer2.lanterna
+  # GtkApplication inhibits sleep and the screen saver while a file plays; inside the sandbox GTK goes
+  # through the Inhibit portal, so no access to org.gnome.SessionManager is needed.
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+modules:
+  - name: libass
+    config-opts:
+      - --disable-static
+    post-install:
+      - install -Dm644 COPYING /app/share/lanterna/licenses/libass-COPYING
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+        x-checker-data:
+          type: anitya
+          project-id: 1560
+          stable-only: true
+          url-template: https://github.com/libass/libass/releases/download/$version/libass-$version.tar.xz
+
+  - name: uchardet
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_STATIC=0
+      - -DBUILD_BINARY=0
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    post-install:
+      - install -Dm644 COPYING /app/share/lanterna/licenses/uchardet-COPYING
+    sources:
+      - type: archive
+        url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+        sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+        x-checker-data:
+          type: anitya
+          project-id: 9265
+          stable-only: true
+          url-template: https://www.freedesktop.org/software/uchardet/releases/uchardet-$version.tar.xz
+
+  - name: ffmpeg
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --disable-programs
+      - --disable-doc
+      - --disable-debug
+      - --disable-network
+      - --disable-avdevice
+      - --disable-devices
+      # Decoding only; PNG and JPEG encoders are what mpv's screenshots use.
+      - --disable-encoders
+      - --enable-encoder=png,mjpeg
+      - --disable-muxers
+      - --enable-libdav1d
+      - --enable-vaapi
+      - --enable-libdrm
+      - --enable-vulkan
+    post-install:
+      - install -Dm644 COPYING.LGPLv2.1 /app/share/lanterna/licenses/FFmpeg-COPYING.LGPLv2.1
+      - install -Dm644 LICENSE.md /app/share/lanterna/licenses/FFmpeg-LICENSE.md
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        sha256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+        x-checker-data:
+          type: anitya
+          project-id: 5405
+          stable-only: true
+          url-template: https://ffmpeg.org/releases/ffmpeg-$version.tar.xz
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+    post-install:
+      - install -Dm644 ../LICENSE /app/share/lanterna/licenses/libplacebo-LICENSE
+      - install -Dm644 ../3rdparty/fast_float/LICENSE-MIT /app/share/lanterna/licenses/fast_float-LICENSE-MIT
+    sources:
+      # The git source brings the submodules libplacebo needs (glad, jinja, fast_float).
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+
+  # mpv's DRM support (needed for VA-API through the DRM render node, the way mpv finds the VA-API
+  # display under the render API) requires libdisplay-info, which is not in the runtime.
+  - name: libdisplay-info
+    buildsystem: meson
+    cleanup:
+      - /bin
+    post-install:
+      - install -Dm644 ../LICENSE /app/share/lanterna/licenses/libdisplay-info-LICENSE
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+        sha256: 43b180baa143e2035654759d84e2b2f5ee77d5fe817c423838c7fe59c0d68459
+        x-checker-data:
+          type: json
+          url: https://gitlab.freedesktop.org/api/v4/projects/emersion%2Flibdisplay-info/releases
+          version-query: .[0].tag_name
+          url-query: .[0].assets.links[] | select(.name | test("^libdisplay-info-\\Q\($version)\\E\\.tar\\.xz$")) | .direct_asset_url
+    modules:
+      # Only the PNP id list, read while building libdisplay-info.
+      - name: hwdata
+        buildsystem: autotools
+        cleanup:
+          - '*'
+        sources:
+          - type: archive
+            archive-type: tar
+            url: https://api.github.com/repos/vcrhonek/hwdata/tarball/v0.414
+            sha256: 9e0f07fdc6c10582664eed4f924ad534b3ac7bdf172a70307b8a50b006e0bc74
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      # LGPL libmpv only: no mpv executable, no scripting, no disc or capture inputs.
+      - -Dgpl=false
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dtests=false
+      - -Dfuzzers=false
+      - -Dbuild-date=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dcplugins=disabled
+      - -Dlibarchive=disabled
+      - -Dlibbluray=disabled
+      - -Ddvdnav=disabled
+      - -Dcdda=disabled
+      - -Ddvbin=disabled
+      - -Dlibavdevice=disabled
+      - -Dvapoursynth=disabled
+      - -Drubberband=disabled
+      - -Dalsa=disabled
+      - -Dopenal=disabled
+      - -Dsdl2-audio=disabled
+      - -Dsdl2-video=disabled
+      - -Dsdl2-gamepad=disabled
+      - -Dsixel=disabled
+      # What Lanterna uses: OpenGL through the render API (EGL on Wayland), VA-API hardware decoding,
+      # PipeWire or PulseAudio output, subtitles with libass and uchardet.
+      - -Dgl=enabled
+      - -Degl=enabled
+      - -Dwayland=enabled
+      - -Ddrm=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+      - -Dvaapi-wayland=enabled
+      - -Dpipewire=enabled
+      - -Dpulse=enabled
+      - -Duchardet=enabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+    post-install:
+      - install -Dm644 ../LICENSE.LGPL /app/share/lanterna/licenses/mpv-LICENSE.LGPL
+      - install -Dm644 ../Copyright /app/share/lanterna/licenses/mpv-Copyright
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+        x-checker-data:
+          type: anitya
+          project-id: 5348
+          stable-only: true
+          url-template: https://github.com/mpv-player/mpv/archive/v$version.tar.gz
+
+  - name: lanterna
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/lanterna/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo --offline build --release --locked --manifest-path linux/Cargo.toml
+      - install -Dm755 linux/target/release/lanterna /app/bin/lanterna
+      - install -Dm644 linux/data/io.github.franz_89.Lanterna.desktop -t /app/share/applications
+      - install -Dm644 linux/data/io.github.franz_89.Lanterna.metainfo.xml -t /app/share/metainfo
+      - |
+        for d in linux/data/icons/hicolor/*/apps; do
+          install -Dm644 "$d/io.github.franz_89.Lanterna.png" "/app/share/icons/hicolor/${d#linux/data/icons/hicolor/}/io.github.franz_89.Lanterna.png"
+        done
+      # What the About panel lists and opens (it looks in ../share/lanterna next to the executable).
+      - install -Dm644 linux/flatpak/licenses-README.txt /app/share/lanterna/licenses/README.txt
+      - install -Dm644 linux/flatpak/THIRD-PARTY-NOTICES.txt /app/share/lanterna/THIRD-PARTY-NOTICES.txt
+    sources:
+      # Local builds use the checkout; a Flathub manifest replaces this with a git source (url, tag,
+      # commit) of the release. core/ is a path dependency, so the whole repository is the source.
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - linux/target
+          - core/target
+          - samples
+          - video
+          - site
+          - macos
+          - windows
+          - prototypes
+          - installer
+          - .flatpak-builder
+      - cargo-sources.json
