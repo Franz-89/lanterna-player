@@ -54,9 +54,12 @@ final class PlayerWindow: NSWindow {
 
     override var canBecomeKey: Bool { true }
 
-    /// Fixes the window's aspect ratio to the video's and, the first time and only if the user has not
-    /// resized the window, resizes it to ~70 % of the screen's visible frame, keeping the centre.
-    func fit(toVideo size: NSSize) {
+    /// Fixes the window's aspect ratio to the video's and sizes the window for it. With a fixed size
+    /// setting (Metà, Originale, Doppia) every video is sized and the window keeps its centre (or is centred
+    /// on the screen before any position is known); with Personalizzata only the first video fits ~70 % of the
+    /// screen's visible frame, and only if the user has not resized the window. Audio files, zoomed,
+    /// fullscreen and compact windows are never resized by this.
+    func fit(toVideo size: NSSize, mode: WindowSize, isAudio: Bool) {
         guard size.width > 0, size.height > 0 else { return }
         videoSize = size
         applyAspect()
@@ -65,25 +68,43 @@ final class PlayerWindow: NSWindow {
             refitPip()
             return
         }
-        guard !sizedForVideo else { return }
-        sizedForVideo = true
-        guard !userResized, !styleMask.contains(.fullScreen), let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        guard !isAudio, !isZoomed, !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
         var frame: NSRect
-        var center = NSPoint(x: area.midX, y: area.midY)
-        if let restored = restoredFrame {
-            // Same place and size as last time; a video of another shape is fitted inside that size.
-            let box = contentRect(forFrameRect: restored).size
-            let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
-            frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
-            center = NSPoint(x: restored.midX, y: restored.midY)
+        if let scale = WindowSizing.scale(for: mode) {
+            let chrome = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.minimumContentSize)).size
+            let extra = NSSize(width: chrome.width - Theme.minimumContentSize.width, height: chrome.height - Theme.minimumContentSize.height)
+            let available = NSSize(width: area.width - extra.width, height: area.height - extra.height)
+            let content = WindowSizing.contentSize(
+                video: size, scale: scale, backing: screen.backingScaleFactor, available: available, minimum: Theme.minimumContentSize)
+            let outer = NSSize(width: content.width + extra.width, height: content.height + extra.height)
+            // Without a remembered position (first launch) the window opens centred on the screen.
+            let center = placed ? NSPoint(x: self.frame.midX, y: self.frame.midY) : NSPoint(x: area.midX, y: area.midY)
+            frame = WindowSizing.frame(around: center, outer: outer, in: area)
+            sizedForVideo = true
         } else {
-            let content = Geometry.fittedContentSize(video: size, in: area.size, fraction: Theme.initialWindowFraction)
-            frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
+            guard !sizedForVideo else { return }
+            sizedForVideo = true
+            guard !userResized else { return }
+            var center = NSPoint(x: area.midX, y: area.midY)
+            if let restored = restoredFrame {
+                // Same place and size as last time; a video of another shape is fitted inside that size.
+                let box = contentRect(forFrameRect: restored).size
+                let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+                frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
+                center = NSPoint(x: restored.midX, y: restored.midY)
+            } else {
+                let content = Geometry.fittedContentSize(video: size, in: area.size, fraction: Theme.initialWindowFraction)
+                frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
+            }
+            frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
         }
-        frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
         guard frame != self.frame else { return }
         setFrame(frame, display: true)
     }
+
+    /// Whether the window already has a position of its own: restored from the last launch, or sized for a video.
+    private var placed: Bool { restoredFrame != nil || sizedForVideo }
 
     private var videoSize: NSSize?
     private var aspectLocked = true

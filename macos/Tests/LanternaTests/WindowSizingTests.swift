@@ -1,0 +1,80 @@
+import XCTest
+@testable import Lanterna
+
+final class WindowSizingTests: XCTestCase {
+    private let minimum = NSSize(width: 320, height: 180)
+    private let big = NSSize(width: 10_000, height: 10_000)
+
+    func testScalesPerMode() {
+        XCTAssertEqual(WindowSizing.scale(for: .half), 0.5)
+        XCTAssertEqual(WindowSizing.scale(for: .original), 1)
+        XCTAssertEqual(WindowSizing.scale(for: .double), 2)
+        XCTAssertNil(WindowSizing.scale(for: .custom))
+    }
+
+    func testOriginalIsOneVideoPixelPerBackingPixel() {
+        let video = NSSize(width: 1920, height: 1080)
+        XCTAssertEqual(WindowSizing.contentSize(video: video, scale: 1, backing: 2, available: big, minimum: minimum), NSSize(width: 960, height: 540))
+        XCTAssertEqual(WindowSizing.contentSize(video: video, scale: 1, backing: 1, available: big, minimum: minimum), video)
+    }
+
+    func testHalfAndDouble() {
+        let video = NSSize(width: 1280, height: 720)
+        XCTAssertEqual(WindowSizing.contentSize(video: video, scale: 0.5, backing: 2, available: big, minimum: minimum), NSSize(width: 320, height: 180))
+        XCTAssertEqual(WindowSizing.contentSize(video: video, scale: 2, backing: 2, available: big, minimum: minimum), video)
+        XCTAssertEqual(WindowSizing.contentSize(video: video, scale: 2, backing: 1, available: big, minimum: minimum), NSSize(width: 2560, height: 1440))
+    }
+
+    func testClampedToTheWorkAreaKeepingTheAspectRatio() {
+        let video = NSSize(width: 3840, height: 2160)
+        let size = WindowSizing.contentSize(video: video, scale: 1, backing: 1, available: NSSize(width: 1400, height: 800), minimum: minimum)
+        XCTAssertEqual(size, NSSize(width: 1400, height: 788))
+        // A shorter work area makes the height the limit.
+        let wide = WindowSizing.contentSize(video: video, scale: 1, backing: 1, available: NSSize(width: 2000, height: 800), minimum: minimum)
+        XCTAssertEqual(wide, NSSize(width: 1422, height: 800))
+    }
+
+    func testNeverBelowTheMinimum() {
+        let size = WindowSizing.contentSize(video: NSSize(width: 160, height: 90), scale: 1, backing: 2, available: big, minimum: minimum)
+        XCTAssertEqual(size, NSSize(width: 320, height: 180))
+        // A tall video: the width limit is the one that binds.
+        let tall = WindowSizing.contentSize(video: NSSize(width: 100, height: 400), scale: 0.5, backing: 2, available: big, minimum: minimum)
+        XCTAssertEqual(tall, NSSize(width: 320, height: 1280))
+    }
+
+    func testTheWorkAreaWinsWhenTheMinimumCannotFit() {
+        let size = WindowSizing.contentSize(video: NSSize(width: 100, height: 400), scale: 1, backing: 1, available: NSSize(width: 1000, height: 300), minimum: minimum)
+        XCTAssertEqual(size, NSSize(width: 75, height: 300))
+    }
+
+    func testCentreIsKept() {
+        let work = NSRect(x: 0, y: 0, width: 1600, height: 900)
+        let frame = WindowSizing.frame(around: NSPoint(x: 800, y: 450), outer: NSSize(width: 400, height: 200), in: work)
+        XCTAssertEqual(frame, NSRect(x: 600, y: 350, width: 400, height: 200))
+    }
+
+    func testMovedBackInsideTheWorkArea() {
+        let work = NSRect(x: 0, y: 25, width: 1600, height: 875)
+        let right = WindowSizing.frame(around: NSPoint(x: 1500, y: 500), outer: NSSize(width: 600, height: 300), in: work)
+        XCTAssertEqual(right.maxX, 1600)
+        XCTAssertEqual(right.midY, 500)
+        let low = WindowSizing.frame(around: NSPoint(x: 800, y: 40), outer: NSSize(width: 600, height: 300), in: work)
+        XCTAssertEqual(low.minY, 25)
+        let left = WindowSizing.frame(around: NSPoint(x: 10, y: 500), outer: NSSize(width: 600, height: 300), in: work)
+        XCTAssertEqual(left.minX, 0)
+    }
+
+    func testFirstLaunchCentresOnTheScreen() {
+        // No saved position: the caller passes the work area's centre.
+        let work = NSRect(x: 0, y: 25, width: 1600, height: 875)
+        let frame = WindowSizing.frame(around: NSPoint(x: work.midX, y: work.midY), outer: NSSize(width: 960, height: 562), in: work)
+        XCTAssertEqual(frame.midX, work.midX, accuracy: 0.5)
+        XCTAssertEqual(frame.midY, work.midY, accuracy: 0.5)
+    }
+
+    func testAWindowBiggerThanTheWorkAreaStartsAtItsCorner() {
+        let work = NSRect(x: 100, y: 50, width: 800, height: 600)
+        let frame = WindowSizing.frame(around: NSPoint(x: 500, y: 350), outer: NSSize(width: 1000, height: 700), in: work)
+        XCTAssertEqual(frame.origin, NSPoint(x: 100, y: 50))
+    }
+}
