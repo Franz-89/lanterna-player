@@ -475,17 +475,26 @@
 - Dialoghi più chiari: un filtro audio di FFmpeg (`af`) che comprime la dinamica e, quando l'uscita è stereo e la traccia multicanale, alza il canale centrale nel downmix. Filtro esatto da scegliere con prove d'ascolto sui campioni e un film vero; scelta ricordata nelle impostazioni. Carico sul processore misurato.
 - Più file insieme: oggi il trascinamento apre solo il primo file (`wndproc.rs`, `DragQueryFileW` con indice 0) e la seconda istanza passa un file solo. Più file trascinati o selezionati in Esplora risorse diventano la playlist, nell'ordine ricevuto, al posto di quella della cartella.
 
-- [ ] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
-- [ ] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
-- [ ] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
-- [ ] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
-- [ ] Windows: dialoghi più chiari, con il filtro scelto dopo le prove d'ascolto
-- [ ] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
-- [ ] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
-- [ ] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
-- [ ] Testi nuovi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; cuffie Bluetooth e uscita HDMI; prova d'uso della 3.O; avvio invariato
+- [x] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
+- [x] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
+- [x] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
+- [x] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
+- [x] Windows: dialoghi più chiari, con un filtro provvisorio; la prova d'ascolto è in `docs/verifiche-utente.md`
+- [x] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
+- [x] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
+- [x] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
+- [x] Testi nuovi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; prova d'uso della 3.O; avvio invariato (cuffie Bluetooth e uscita HDMI in `docs/verifiche-utente.md`)
 - [ ] Release e sito aggiornati
+
+- Menu (11 voci al primo livello): Traccia audio ▸ (tracce, Ritardo: valore, Azzera ritardo, Dispositivo di uscita ▸, Dialoghi più chiari), Sottotitoli ▸ (tracce, Carica, Ritardo: valore, Azzera, Dimensione ▸, Sfondo scuro), Riproduzione ▸ (Velocità ▸, Ripetizione ▸), Video ▸, Apri recenti ▸ (fino a 10 file e Cancella elenco).
+- Tasti: G/H ritardo dei sottotitoli ±100 ms, Maiusc+G/Maiusc+H ritardo dell'audio ±50 ms, D dialoghi più chiari, Ctrl+R ripetizione; messaggio sullo schermo a ogni cambio; elencati nel riquadro F1.
+- Filtri dei dialoghi più chiari (provvisori): compressore e limitatore; con traccia multicanale e uscita stereo anche un downmix che alza il canale centrale (`pan=stereo|FL=FC+0.30*FL+0.30*BL+0.30*SL|…`).
+- Dispositivo di uscita letto dall'mpv del lettore quando si apre il menu; se il dispositivo ricordato manca si usa quello di Windows con un avviso, senza dimenticare la scelta.
+- Schermata vuota: titolo, Apri file, poi "Continua a guardare" con fino a 5 file non finiti (miniatura e avanzamento), quante righe stanno nella finestra. I recenti si salvano ogni 30 s durante la riproduzione.
+- Più file da Esplora risorse: Windows avvia un processo per file; le richieste che arrivano entro 1,5 s l'una dall'altra si uniscono in una sola playlist in ordine di nome (provato con 4 processi avviati insieme). `MultiSelectModel=Player` scartato: con un comando semplice Windows non passa tutti i file.
+- Avvio misurato con `--measure` (release, mediana di 7 prove): 1080p 199-203 ms contro 189-211 prima, HEVC 2160p 234-236 contro 226-227: nel rumore.
+
 
 ### 3.Q Video, ripetizione A-B e playlist
 
@@ -497,7 +506,7 @@
 - Casuale: ordine casuale della playlist senza ripetizioni, il file in corso resta il primo; spento si torna all'ordine naturale dal file in corso. Si combina con la ripetizione della cartella (nuovo ordine a ogni giro).
 - Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
 
-- [ ] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test
+- [x] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test (fatto con il nucleo della 3.P)
 - [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
 - [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
 - [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo

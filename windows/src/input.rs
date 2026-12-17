@@ -35,6 +35,10 @@ pub enum Command {
     PreviousFile,
     CycleSubtitles,
     CycleAudio,
+    SubtitleDelay(i64),
+    AudioDelay(i64),
+    ToggleClearerDialogue,
+    CycleRepeat,
     OpenFile,
     Screenshot,
     Quit,
@@ -231,6 +235,7 @@ pub static BINDINGS: &[Binding] = &[
     ),
     row_char('[', C::SpeedStep(-1), T::Playback, Text::ShortcutSpeedDown),
     row_char(']', C::SpeedStep(1), T::Playback, Text::ShortcutSpeedUp),
+    row(letter('R'), Ctrl, C::CycleRepeat, T::Playback, Text::ShortcutRepeat),
     row(
         VK_BACK,
         Plain,
@@ -332,6 +337,9 @@ pub static BINDINGS: &[Binding] = &[
         T::Volume,
         Text::ShortcutCycleAudio,
     ),
+    row(letter('G'), Shift, C::AudioDelay(-50), T::Volume, Text::ShortcutAudioDelay),
+    row(letter('H'), Shift, C::AudioDelay(50), T::Volume, Text::ShortcutAudioDelay),
+    row(letter('D'), Plain, C::ToggleClearerDialogue, T::Volume, Text::ClearerDialogue),
     // Subtitles
     row(
         letter('S'),
@@ -340,6 +348,8 @@ pub static BINDINGS: &[Binding] = &[
         T::Subtitles,
         Text::ShortcutCycleSubtitles,
     ),
+    row(letter('G'), Plain, C::SubtitleDelay(-100), T::Subtitles, Text::ShortcutSubDelay),
+    row(letter('H'), Plain, C::SubtitleDelay(100), T::Subtitles, Text::ShortcutSubDelay),
     // Window
     row_when(
         VK_RETURN,
@@ -569,6 +579,13 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     caps
 }
 
+/// Adds menu shortcuts from the same bindings shown by F1.
+pub fn menu_keys(label: &str, commands: &[Command]) -> String {
+    let keys: Vec<_> = commands.iter().filter_map(|cmd| BINDINGS.iter().find(|b| b.command == *cmd))
+        .map(|b| caps(b, false).join("+")).collect();
+    strings::menu_shortcut(label, &keys.join(" / "))
+}
+
 fn vk_name(vk: VIRTUAL_KEY, spoken: bool) -> String {
     let arrow = |symbol: &str, word: Text| {
         if spoken {
@@ -662,7 +679,7 @@ mod tests {
         assert_eq!(map_key(key('F'), CTRL, false), None);
         assert_eq!(map_key(key('K'), CTRL, false), None);
         assert_eq!(map_key(VK_PRIOR, CTRL, false), None);
-        assert_eq!(map_key(key('R'), CTRL, false), None);
+        assert_eq!(map_key(key('R'), Mods { alt: true, ..NONE }, false), None);
         assert_eq!(map_key(VK_RETURN, Mods { alt: true, ..NONE }, false), Some(Command::ToggleFullscreen));
         assert_eq!(map_key(key('F'), Mods { alt: true, ..NONE }, false), None);
     }
@@ -747,6 +764,17 @@ mod tests {
         assert_eq!(map_key(VK_F1, NONE, false), Some(Command::ShowShortcuts));
         assert_eq!(map_key(VK_F1, NONE, true), Some(Command::ShowShortcuts));
         assert_eq!(map_key(VK_F1, CTRL, false), None);
+    }
+
+    #[test]
+    fn playback_preference_shortcuts_use_the_expected_modifiers() {
+        for (letter, sub, audio) in [('G', -100, -50), ('H', 100, 50)] {
+            assert_eq!(map_key(key(letter), NONE, false), Some(Command::SubtitleDelay(sub)));
+            assert_eq!(map_key(key(letter), SHIFT, false), Some(Command::AudioDelay(audio)));
+        }
+        assert_eq!(map_key(key('D'), NONE, false), Some(Command::ToggleClearerDialogue));
+        assert_eq!(map_key(key('R'), CTRL, false), Some(Command::CycleRepeat));
+        assert_eq!(map_key(key('R'), NONE, false), Some(Command::ResetView));
     }
 
     #[test]

@@ -110,6 +110,16 @@ pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
     format_text(key, values)
 }
 
+/// Formats a signed delay with the current language's millisecond unit.
+pub fn delay_ms(ms: i64) -> String {
+    let signed = match ms.cmp(&0) {
+        std::cmp::Ordering::Less => format!("\u{2212}{}", ms.unsigned_abs()),
+        std::cmp::Ordering::Equal => "0".into(),
+        std::cmp::Ordering::Greater => format!("+{ms}"),
+    };
+    text_with(Key::DelayMs, &[("value", &signed)])
+}
+
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
     let mut rest = text(key);
     let mut output = String::with_capacity(rest.len());

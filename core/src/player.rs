@@ -431,6 +431,20 @@ impl Player {
         s.load(&path, Some(playlist))
     }
 
+    /// Replaces the playlist with an ordered selection without reloading: the file that is playing
+    /// stays current. Used to grow a selection while its first file is already playing.
+    pub fn set_selection(&self, paths: &[PathBuf]) -> Result<()> {
+        let s = self.alive()?;
+        let mut f = lock(&s.file);
+        let current = f.playlist.as_ref().and_then(|p| p.current()).map(Path::to_path_buf);
+        let present: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
+        let mut playlist = FolderPlaylist::from_selection(present, current.as_deref());
+        playlist.set_repeat(f.repeat);
+        playlist.set_shuffle(f.shuffle);
+        f.playlist = Some(playlist);
+        Ok(())
+    }
+
     /// Sets playlist repeat for the current and future playlists. The shell handles
     /// [`Repeat::File`] through mpv's `loop-file`.
     pub fn set_repeat(&self, repeat: Repeat) -> Result<()> {
@@ -711,6 +725,15 @@ impl Player {
         // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
         let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
         Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+    }
+
+    /// Audio output devices mpv currently lists, as `(name, description)`. Read from the player's own
+    /// instance, so no second libmpv is needed; an error or an empty list means "unknown".
+    pub fn audio_devices(&self) -> Result<Vec<(String, String)>> {
+        let node = self.alive()?.mpv.get_property_node("audio-device-list")?;
+        Ok(node.as_array().unwrap_or_default().iter().filter_map(|device| {
+            Some((device.get("name")?.as_str()?.to_owned(), device.get("description")?.as_str()?.to_owned()))
+        }).collect())
     }
 
     /// Runs an mpv command (for example `screenshot-to-file`), for diagnostics and tests.
