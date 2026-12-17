@@ -14,7 +14,7 @@ use crate::input::{self, Command, Key, Mods};
 use crate::{strings, util};
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
-fn to_key(key: gdk::Key) -> Option<Key> {
+fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
     Some(match key {
         gdk::Key::space => Key::Space,
         gdk::Key::Return | gdk::Key::KP_Enter => Key::Enter,
@@ -29,8 +29,19 @@ fn to_key(key: gdk::Key) -> Option<Key> {
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
         gdk::Key::F11 => Key::F11,
         gdk::Key::Print => Key::Print,
-        other => Key::Char(other.to_unicode().filter(|c| !c.is_control())?.to_lowercase().next()?),
+        other => {
+            let c = other.to_unicode().filter(|c| !c.is_control())?;
+            let c = if c.is_ascii() { c } else { latin_for(keycode)? };
+            Key::Char(c.to_lowercase().next()?)
+        }
     })
+}
+
+/// The Latin letter on the same hardware key, for layouts without Latin letters.
+fn latin_for(keycode: u32) -> Option<char> {
+    let keys = gdk::Display::default()?.map_keycode(keycode)?;
+    let chars: Vec<Option<char>> = keys.iter().map(|(_, k)| k.to_unicode()).collect();
+    input::first_latin(&chars)
 }
 
 fn mods_of(state: gdk::ModifierType) -> Mods {
@@ -43,14 +54,18 @@ fn mods_of(state: gdk::ModifierType) -> Mods {
 
 impl Inner {
     /// A key went down on the window. Returns whether it was used.
-    pub(super) fn on_key(self: &Rc<Self>, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+    pub(super) fn on_key(self: &Rc<Self>, key: gdk::Key, keycode: u32, state: gdk::ModifierType) -> glib::Propagation {
+        // A menu or a text field that has the focus keeps its keys (Space, Enter, arrows, Esc).
+        if self.s.borrow().popover_open || self.key_target_is_own() {
+            return glib::Propagation::Proceed;
+        }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
         let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
         self.activity();
         if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
             return glib::Propagation::Proceed;
         }
-        let Some(k) = to_key(key) else { return glib::Propagation::Proceed };
+        let Some(k) = to_key(key, keycode) else { return glib::Propagation::Proceed };
         let (wanted, focus) = {
             let s = self.s.borrow();
             (s.wanted, s.focus.is_some())
@@ -78,6 +93,12 @@ impl Inner {
         }
         self.execute(cmd);
         glib::Propagation::Stop
+    }
+
+    /// The focused widget takes text or lives in a popover: it handles the keys itself.
+    fn key_target_is_own(&self) -> bool {
+        let Some(w) = gtk::prelude::RootExt::focus(&self.window) else { return false };
+        w.is::<gtk::Editable>() || w.ancestor(gtk::Popover::static_type()).is_some() || w.is::<gtk::Popover>()
     }
 
     pub(super) fn on_key_released(&self, key: gdk::Key) {
@@ -284,7 +305,14 @@ impl Inner {
         let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
         let stamp = glib::DateTime::now_local().ok().and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok()).map(|s| s.to_string());
         let stamp = stamp.unwrap_or_else(|| "now".to_string());
-        self.controller.screenshot(dir.join(format!("{base} {stamp}.png")));
+        // Two shots in one second must not overwrite each other.
+        let mut path = dir.join(format!("{base} {stamp}.png"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{base} {stamp} ({n}).png"));
+            n += 1;
+        }
+        self.controller.screenshot(path);
     }
 
     // ------------------------------------------------------------------ keyboard focus

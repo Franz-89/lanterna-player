@@ -109,6 +109,13 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
     }
 }
 
+/// The Latin character a key stands for when the layout is not Latin (Russian, Greek...): the
+/// first ASCII letter, digit or punctuation among the characters the same hardware key gives in
+/// the layout's groups and levels. Shortcuts then follow the physical key, as on Windows.
+pub fn first_latin(candidates: &[Option<char>]) -> Option<char> {
+    candidates.iter().flatten().copied().find(|c| c.is_ascii_graphic()).map(|c| c.to_ascii_lowercase())
+}
+
 /// Holding a key repeats the press: only the commands that make sense repeated follow it (seeking
 /// and the volume); toggles ignore the repeats.
 pub fn repeats(cmd: Command) -> bool {
@@ -216,6 +223,15 @@ mod tests {
         assert_eq!(map_key(c('s'), CTRL, false), Some(Command::Screenshot));
         assert_eq!(map_key(Key::Print, NONE, false), Some(Command::Screenshot));
         assert_eq!(map_key(c(','), CTRL, false), Some(Command::OpenSettings));
+    }
+
+    #[test]
+    fn non_latin_layouts_use_the_latin_key_of_the_same_position() {
+        // Russian: the key of Q gives "й", then Latin q in the other group.
+        assert_eq!(first_latin(&[Some('й'), Some('Й'), Some('q'), Some('Q')]), Some('q'));
+        assert_eq!(first_latin(&[Some('ς'), None, Some('W')]), Some('w'));
+        assert_eq!(first_latin(&[Some('й'), None]), None);
+        assert_eq!(first_latin(&[]), None);
     }
 
     #[test]

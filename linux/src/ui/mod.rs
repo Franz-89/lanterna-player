@@ -346,9 +346,9 @@ impl Inner {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed({
             let weak = weak.clone();
-            move |_, key, _, state| {
+            move |_, key, keycode, state| {
                 let mut result = glib::Propagation::Proceed;
-                alive(&weak, |i| result = i.on_key(key, state));
+                alive(&weak, |i| result = i.on_key(key, keycode, state));
                 result
             }
         });
@@ -755,6 +755,8 @@ impl Inner {
             return;
         }
         self.s.borrow_mut().controls_visible = false;
+        // Space and Enter must not reach a control that can no longer be seen.
+        self.focus_clear();
         self.set_hot(None);
         self.apply_controls();
         self.animate(Target::Controls, 0.0, theme::FADE_OUT);
