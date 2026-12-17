@@ -391,8 +391,14 @@
 
 ### 3.M Release 0.4.0
 
-- [ ] Versione 0.4.0, installer costruito e provato, release `v0.4.0` su GitHub; aggiornamento automatico dalla 0.3.0
-- [ ] Sito: trasmissione alla TV descritta, dimensione dell'installer aggiornata, verificato online
+- [x] Versione 0.4.0, installer costruito e provato, release `v0.4.0` su GitHub; aggiornamento automatico dalla 0.3.0
+- [x] Sito: trasmissione alla TV descritta, dimensione dell'installer aggiornata, verificato online
+
+- Release `v0.4.0` pubblicata come Latest: `Lanterna-Setup-0.4.0-x64.exe`, 18,8 MB (circa 1 MB in più della 0.3.0), SHA-256 `1426fe1d…5a01` uguale a quello costruito in locale; note in `docs/release-notes/v0.4.0.md`.
+- `installer\test-install.ps1` nella sandbox: 92/92 controlli passati. Tutti i test del workspace passano e clippy è pulito.
+- Il test `running_uninstaller_removes_everything_including_itself` falliva dopo l'unione di 4e0ef0c: il processo del test restava con la cartella corrente dentro la cartella temporanea della sandbox. Corretto solo il test, il disinstallatore era giusto.
+- Aggiornamento automatico provato sulla Lanterna installata dell'utente: dalla 0.3.0 alla 0.4.0 da solo, alla chiusura.
+- Sito online: schede "Cast to your TV" e "TV quality", domanda sulla TV, download 0.4.0 da 18,8 MB letto dalla release; controllato anche a 390 px di larghezza, niente esce dai bordi.
 
 ### 3.N Google Cast
 
