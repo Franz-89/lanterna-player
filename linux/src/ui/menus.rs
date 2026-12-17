@@ -373,6 +373,7 @@ impl Inner {
             projection,
             is_360,
             pip: crate::window::is_pip(),
+            audio_file: self.is_audio(),
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are

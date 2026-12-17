@@ -213,6 +213,128 @@ pub fn bar_rect(client_w: f32, client_h: f32, panel_t: f32, pip: bool) -> Rect {
     )
 }
 
+// ---------------------------------------------------------------------------------- audio window
+
+/// Side of the square cover in the compact audio window, whose content area is `h` tall.
+pub fn audio_cover_side(h: f32) -> f32 {
+    (h - 2.0 * theme::AUDIO_PAD).max(0.0)
+}
+
+/// Width of the bar in the compact audio window (content area `w` x `h`): what the cover and the
+/// three paddings leave.
+pub fn audio_bar_width(w: f32, h: f32) -> f32 {
+    (w - 3.0 * theme::AUDIO_PAD - audio_cover_side(h)).max(0.0)
+}
+
+/// The bar of the compact audio window in content coordinates: bottom right, one padding from
+/// the edges.
+pub fn audio_bar_rect(w: f32, h: f32) -> Rect {
+    let bar_w = audio_bar_width(w, h);
+    Rect::new(
+        (w - theme::AUDIO_PAD - bar_w).round().max(0.0),
+        (h - theme::AUDIO_PAD - theme::AUDIO_BAR_H).round(),
+        bar_w,
+        theme::AUDIO_BAR_H,
+    )
+}
+
+/// Controls of the compact audio window, panel-local, for a bar `width` wide: the seek row on top
+/// (elapsed time, track, total), then previous, play / pause, next on the left and mute and
+/// volume on the right. Same numbers as the Windows app.
+pub fn compute_audio_layout(width: f32) -> Vec<(WidgetId, Rect)> {
+    use theme::*;
+    let time_y = 14.0;
+    let controls_y = 46.0;
+    let button = |x: f32, side: f32| Rect::new(x, controls_y - side / 2.0, side, side);
+    let small = 28.0;
+    let play = 36.0;
+    let pad = 8.0;
+    let elapsed = Rect::new(pad, time_y - 10.0, 47.0, 20.0);
+    let total = Rect::new(width - pad - 54.0, time_y - 10.0, 54.0, 20.0);
+    let seek_x = elapsed.right() + 8.0;
+    let vol_w = (width - 148.0).clamp(34.0, VOLUME_W);
+    let vol_x = width - pad - vol_w;
+    vec![
+        (WidgetId::Elapsed, elapsed),
+        (
+            WidgetId::Seek,
+            Rect::new(
+                seek_x,
+                time_y - SEEK_TRACK_H / 2.0,
+                (total.x - seek_x - 8.0).max(1.0),
+                SEEK_TRACK_H,
+            ),
+        ),
+        (WidgetId::Total, total),
+        (WidgetId::Previous, button(pad, small)),
+        (WidgetId::PlayPause, button(pad + small, play)),
+        (WidgetId::Next, button(pad + small + play, small)),
+        (WidgetId::Mute, button(vol_x - small - 6.0, small)),
+        (
+            WidgetId::Volume,
+            Rect::new(
+                vol_x,
+                controls_y - VOLUME_TRACK_H / 2.0,
+                vol_w,
+                VOLUME_TRACK_H,
+            ),
+        ),
+    ]
+}
+
+/// Where the cover and the texts of an audio file sit, in content coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioGeometry {
+    /// The block the cover and the texts live in.
+    pub bounds: Rect,
+    /// Block-local rectangles.
+    pub cover: Rect,
+    pub title: Rect,
+    pub details: Option<Rect>,
+    /// Full screen: the texts are centred under the cover.
+    pub centered: bool,
+}
+
+/// Cover, title and details for a content area `w` x `h`. `compact` is the small window (cover at
+/// the left, texts above the bar); otherwise the full-screen view (big cover centred, texts under
+/// it, above the bar). `details` tells whether there is a second line.
+pub fn audio_geometry(w: f32, h: f32, compact: bool, details: bool) -> AudioGeometry {
+    let pad = theme::AUDIO_PAD;
+    let title_h = 26.0;
+    let details_h = 20.0;
+    if compact {
+        let side = audio_cover_side(h);
+        let bounds = Rect::new(pad, pad, (w - 2.0 * pad).max(0.0), side);
+        let x = side + pad;
+        let text_w = (bounds.w - x).max(0.0);
+        return AudioGeometry {
+            bounds,
+            cover: Rect::new(0.0, 0.0, side, side),
+            title: Rect::new(
+                x,
+                if details { 6.0 } else { 6.0 + details_h / 2.0 },
+                text_w,
+                title_h,
+            ),
+            details: details.then_some(Rect::new(x, 6.0 + title_h, text_w, details_h)),
+            centered: false,
+        };
+    }
+    let side = w.min(h) * theme::AUDIO_COVER_FRACTION;
+    let width = (w - 2.0 * pad).clamp(side, side.max(560.0));
+    let title_y = side + 12.0;
+    let height = title_y + title_h + if details { details_h } else { 0.0 };
+    let bottom = h - theme::BAR_H - 2.0 * theme::BAR_MARGIN;
+    let y = ((h - side) / 2.0).min(bottom - height).max(0.0);
+    AudioGeometry {
+        bounds: Rect::new((w - width) / 2.0, y, width, height),
+        cover: Rect::new((width - side) / 2.0, 0.0, side, side),
+        title: Rect::new(0.0, title_y, width, title_h),
+        details: details.then_some(Rect::new(0.0, title_y + title_h, width, details_h)),
+        centered: true,
+    }
+}
+
 /// Strip at the bottom of the window, in physical pixels, that subtitles must stay above while the
 /// bar is `controls_t` shown: the bar, its margin and a small gap, scaled by the fade so the
 /// subtitles move with it. `None` when the bar is gone.
@@ -553,5 +675,69 @@ mod tests {
         assert_eq!(settle(1.0), 1.0);
         assert!(settle(0.95) > 1.0);
         assert!((0..=100).all(|i| settle(i as f32 / 100.0) <= 1.025));
+    }
+
+    #[test]
+    fn audio_controls_fit_in_the_bar_at_the_minimum_width() {
+        let h = theme::AUDIO_CLIENT_H as f32;
+        let width = audio_bar_width(theme::AUDIO_MIN_W as f32, h);
+        let layout = compute_audio_layout(width);
+        for (i, (id, r)) in layout.iter().enumerate() {
+            assert!(
+                r.x >= 0.0 && r.right() <= width && r.y >= 0.0 && r.bottom() <= theme::AUDIO_BAR_H,
+                "{id:?} leaves the bar: {r:?}"
+            );
+            for (other, s) in &layout[..i] {
+                assert!(
+                    r.right() <= s.x || s.right() <= r.x || r.bottom() <= s.y || s.bottom() <= r.y,
+                    "{id:?} overlaps {other:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn audio_bar_and_cover_share_the_window_width() {
+        let (w, h) = (440.0, 160.0);
+        let side = audio_cover_side(h);
+        assert_eq!(side, 128.0);
+        let bar = audio_bar_rect(w, h);
+        assert_eq!(bar.w, 264.0);
+        assert_eq!(bar.right(), w - theme::AUDIO_PAD);
+        assert_eq!(bar.bottom(), h - theme::AUDIO_PAD);
+        // The cover (at the left padding) and the bar never touch.
+        assert!(theme::AUDIO_PAD + side + theme::AUDIO_PAD <= bar.x);
+        // Wider windows give the extra width to the bar.
+        assert!(audio_bar_rect(600.0, h).w > bar.w);
+    }
+
+    #[test]
+    fn compact_audio_texts_sit_right_of_the_cover_and_above_the_bar() {
+        let (w, h) = (440.0, 160.0);
+        let g = audio_geometry(w, h, true, true);
+        assert!(!g.centered);
+        assert_eq!(g.cover.w, g.cover.h);
+        assert!(g.title.x >= g.cover.right());
+        let details = g.details.unwrap();
+        // In content coordinates the details end above the bar's top edge.
+        assert!(g.bounds.y + details.bottom() <= audio_bar_rect(w, h).y);
+        // Without a second line the title takes its place.
+        let single = audio_geometry(w, h, true, false);
+        assert!(single.details.is_none());
+        assert!(single.title.y > g.title.y);
+    }
+
+    #[test]
+    fn fullscreen_audio_centres_a_big_cover_above_the_bar() {
+        let (w, h) = (1920.0, 1080.0);
+        let g = audio_geometry(w, h, false, true);
+        assert!(g.centered);
+        assert_eq!(g.cover.w, h * theme::AUDIO_COVER_FRACTION);
+        assert!((g.bounds.x + g.bounds.w / 2.0 - w / 2.0).abs() < 0.5);
+        let bar_top = bar_rect(w, h, 0.0, false).y;
+        assert!(g.bounds.bottom() <= bar_top);
+        // A short window pushes the block up instead of under the bar.
+        let short = audio_geometry(800.0, 300.0, false, true);
+        assert!(short.bounds.y >= 0.0);
     }
 }

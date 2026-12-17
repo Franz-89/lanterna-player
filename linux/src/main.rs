@@ -6,6 +6,8 @@ mod inhibit;
 mod input;
 mod look360;
 mod menu;
+#[cfg(test)]
+mod mime;
 mod mpris;
 mod portal;
 mod startup;
@@ -27,9 +29,13 @@ use crate::startup::{Event, Startup};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
+use lanterna_core::{MediaKind, formats};
 
 /// Longest a `--measure` run with a file may take before it reports and quits.
 const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
+
+/// How long an audio file's window gets to be drawn before `--measure` reports.
+const MEASURE_AUDIO_SETTLE: Duration = Duration::from_millis(400);
 
 /// How long after the window is painted the desktop integrations start if no video frame came.
 const DESKTOP_FALLBACK: Duration = Duration::from_secs(2);
@@ -265,6 +271,18 @@ fn show(
         session.controller.settings().window.as_ref(),
         window::first_monitor_size(),
     );
+    // A music file opens the small player window at once, so the window does not open as a big
+    // video window and shrink. A video opened later gets the size the window would have had.
+    let remembered_width = window::set_audio_dir(session.controller.config_dir());
+    let initial = if file
+        .and_then(|f| f.path())
+        .is_some_and(|p| formats::kind_of_path(&p) == Some(MediaKind::Audio))
+    {
+        window::prime_audio(&initial, remembered_width);
+        window::audio_initial(remembered_width, window::first_monitor_size())
+    } else {
+        initial
+    };
     let (late_app, late_session) = (app.clone(), session.clone());
     let (window, sizing, parts) =
         window::build(app, &title, video.widget(), initial, has_file, move || {
@@ -302,6 +320,7 @@ fn show(
     window.connect_close_request({
         let controller = session.controller.clone();
         move |window| {
+            window::persist_audio_width();
             controller.save_on_close(Some(window::capture_geometry(window)));
             glib::Propagation::Proceed
         }
@@ -313,7 +332,22 @@ fn show(
         move |_, update| match update {
             Update::Loaded(info) => {
                 sizing.fit_to_video(&window, (info.video_width, info.video_height));
-                window.set_title(Some(&window::media_title(info)));
+                let title = window::media_title(info);
+                window.set_title(Some(&if info.kind == MediaKind::Audio {
+                    strings::audio_window_title(&title, info.artist.as_deref())
+                } else {
+                    title
+                }));
+                if measure && info.kind == MediaKind::Audio {
+                    // No video frame ever comes: the compact window being drawn ends the run.
+                    let quit_app = quit_app.clone();
+                    glib::timeout_add_local_once(MEASURE_AUDIO_SETTLE, move || {
+                        if timing::mark_first_frame() {
+                            timing::emit();
+                        }
+                        quit_app.quit();
+                    });
+                }
             }
             Update::Failed(message) | Update::Error(message) => {
                 eprintln!("lanterna: {message}");

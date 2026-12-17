@@ -214,6 +214,7 @@ text_functions! {
     acc_volume => AccVolume,
     acc_windowed => AccWindowed,
     all_files => AllFiles,
+    audio_files => AudioFiles,
     app_name => AppName,
     aspect_auto => AspectAuto,
     compass_east => CompassEast,
@@ -229,6 +230,7 @@ text_functions! {
     last_file => LastFile,
     load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
+    media_files => MediaFiles,
     menu_360 => Menu360,
     menu_about => MenuAbout,
     menu_aspect => MenuAspect,
@@ -383,6 +385,27 @@ pub fn aspect_ratio(label: &str) -> String {
 
 pub fn audio_track(label: &str) -> String {
     format_text(Key::AudioTrack, &[("label", label)])
+}
+
+/// Window title of an audio file: "Title – Artist", or the title alone without an artist.
+pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
+    match artist.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(artist) => format_text(
+            Key::AudioWindowTitle,
+            &[("title", title), ("artist", artist)],
+        ),
+        None => title.to_owned(),
+    }
+}
+
+/// The line under the title of an audio file: "Artist · Album", or whichever of the two exists.
+pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
+    let artist = artist.unwrap_or_default().trim();
+    let album = album.unwrap_or_default().trim();
+    match (artist, album) {
+        ("", part) | (part, "") => part.to_owned(),
+        _ => format_text(Key::AudioDetails, &[("artist", artist), ("album", album)]),
+    }
 }
 
 /// The interface languages in selector order, written in their own languages.
@@ -718,6 +741,8 @@ mod tests {
                 subtitle_track("Track"),
                 aspect_ratio("16:9"),
                 audio_track("Track"),
+                audio_window_title("Title", Some("Artist")),
+                audio_details(Some("Artist"), Some("Album")),
                 track_label(Some("Title"), Some("eng"), 1),
                 track_label(None, None, 4),
             ];

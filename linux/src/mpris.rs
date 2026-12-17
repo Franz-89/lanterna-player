@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use lanterna_core::{MediaInfo, ThumbnailGenerator, mpv::MpvLib};
+use lanterna_core::{MediaInfo, MediaKind, ThumbnailGenerator, mpv::MpvLib};
 
 use crate::controller::{Controller, Update};
 use crate::{startup, window};
@@ -151,6 +151,9 @@ pub struct TrackMeta {
     pub url: String,
     pub length_us: i64,
     pub art_url: Option<String>,
+    /// Artist and album of a music file (from its tags).
+    pub artist: Option<String>,
+    pub album: Option<String>,
 }
 
 /// The `Metadata` dictionary (`NoTrack` and nothing else when there is no file).
@@ -165,8 +168,12 @@ pub fn metadata(track: Option<&TrackMeta>) -> HashMap<String, glib::Variant> {
             map.insert("mpris:length".to_owned(), t.length_us.to_variant());
         }
         map.insert("xesam:title".to_owned(), t.title.to_variant());
-        // An empty list: GNOME shows "Unknown artist" when the key is missing.
-        map.insert("xesam:artist".to_owned(), Vec::<String>::new().to_variant());
+        // An empty list when there is no artist: GNOME shows "Unknown artist" when the key is missing.
+        let artists: Vec<&str> = t.artist.as_deref().into_iter().collect();
+        map.insert("xesam:artist".to_owned(), artists.to_variant());
+        if let Some(album) = &t.album {
+            map.insert("xesam:album".to_owned(), album.to_variant());
+        }
         map.insert("xesam:url".to_owned(), t.url.to_variant());
         if let Some(art) = &t.art_url {
             map.insert("mpris:artUrl".to_owned(), art.to_variant());
@@ -242,14 +249,51 @@ fn cache_dir() -> PathBuf {
 
 /// Makes the picture with a short-lived generator (as the Mac does), so no extra player stays
 /// around. Runs on a worker thread.
-fn make_art(libmpv: &Path, dir: &Path, file: &Path, secs: f64) -> Result<PathBuf, String> {
+fn make_art(
+    libmpv: &Path,
+    dir: &Path,
+    file: &Path,
+    secs: f64,
+    token: u64,
+) -> Result<PathBuf, String> {
     let lib = MpvLib::load(libmpv).map_err(|e| e.to_string())?;
     let generator = ThumbnailGenerator::new(lib, dir).map_err(|e| e.to_string())?;
     let out = generator
         .thumbnail_at(file, secs)
         .map_err(|e| e.to_string());
     generator.shutdown();
-    out
+    claim(dir, &out?, token)
+}
+
+/// Makes a picture the generator cached in `cache` this request's own: renamed to a name no other
+/// request uses, so a late worker for the same file can never delete the one now announced. A
+/// picture outside the cache (a cover image beside the music) is the user's file: returned as it is.
+fn claim(cache: &Path, picture: &Path, token: u64) -> Result<PathBuf, String> {
+    let (Ok(root), Ok(real)) = (cache.canonicalize(), picture.canonicalize()) else {
+        return Ok(picture.to_path_buf());
+    };
+    if !real.starts_with(&root) {
+        return Ok(picture.to_path_buf());
+    }
+    let own = real.with_file_name(format!("art-{}-{token}.jpg", std::process::id()));
+    std::fs::rename(&real, &own).map_err(|e| e.to_string())?;
+    Ok(own)
+}
+
+/// Finds the cover of a music file (embedded, or an image beside it) with a short-lived generator.
+/// An embedded cover is written into `dir`; a folder image is named where it is. Runs on a worker
+/// thread. `None` when the file has no cover.
+fn make_cover(
+    libmpv: &Path,
+    dir: &Path,
+    file: &Path,
+    token: u64,
+) -> Result<Option<PathBuf>, String> {
+    let lib = MpvLib::load(libmpv).map_err(|e| e.to_string())?;
+    let generator = ThumbnailGenerator::new(lib, dir).map_err(|e| e.to_string())?;
+    let out = generator.cover_art(file).map_err(|e| e.to_string());
+    generator.shutdown();
+    out?.map(|picture| claim(dir, &picture, token)).transpose()
 }
 
 /// Removes every picture (dot-folders are a generator's work area while it runs).
@@ -264,11 +308,27 @@ fn clean_cache() {
     }
 }
 
-/// Deletes the folder of one picture, unless `keep` lives in it.
+/// Deletes one picture this service made, unless it is `keep`. Only a plain file that really lies
+/// inside the cache (symbolic links and `..` resolved) is ever removed; a cover image beside the
+/// music, or any folder, is never touched. The picture's folder goes too once it is empty.
 fn remove_art(picture: &Path, keep: Option<&Path>) {
-    let Some(dir) = picture.parent() else { return };
-    if dir.starts_with(cache_dir()) && keep.and_then(Path::parent) != Some(dir) {
-        let _ = std::fs::remove_dir_all(dir);
+    remove_art_in(&cache_dir(), picture, keep);
+}
+
+fn remove_art_in(cache: &Path, picture: &Path, keep: Option<&Path>) {
+    if keep == Some(picture) {
+        return;
+    }
+    let (Ok(root), Ok(real)) = (cache.canonicalize(), picture.canonicalize()) else {
+        return;
+    };
+    if real == root || !real.starts_with(&root) || !real.is_file() {
+        return;
+    }
+    let _ = std::fs::remove_file(&real);
+    if let Some(dir) = real.parent().filter(|d| *d != root) {
+        // Fails (and keeps it) when anything else is still in there.
+        let _ = std::fs::remove_dir(dir);
     }
 }
 
@@ -497,6 +557,16 @@ impl Inner {
             url: gio::File::for_path(&path).uri().to_string(),
             length_us: to_micros(info.duration),
             art_url: None,
+            artist: info
+                .artist
+                .clone()
+                .map(|a| a.trim().to_owned())
+                .filter(|a| !a.is_empty()),
+            album: info
+                .album
+                .clone()
+                .map(|a| a.trim().to_owned())
+                .filter(|a| !a.is_empty()),
         });
         *self.track_path.borrow_mut() = Some(info.path.clone());
         *self.art_file.borrow_mut() = None;
@@ -731,6 +801,10 @@ impl Inner {
     fn request_art(self: &Rc<Self>, info: &MediaInfo) {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
+        if info.kind == MediaKind::Audio {
+            self.request_cover(generation, info);
+            return;
+        }
         let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {
             return;
         };
@@ -741,7 +815,8 @@ impl Inner {
         );
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let made = gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs)).await;
+            let made =
+                gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs, generation)).await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
                 Ok(Ok(picture)) => inner.art_ready(generation, picture),
@@ -751,14 +826,38 @@ impl Inner {
         });
     }
 
-    /// Deletes a picture nobody will use, unless it is the file's own (the same video opened again).
+    /// The cover of a music file is the picture the media controls show.
+    fn request_cover(self: &Rc<Self>, generation: u64, info: &MediaInfo) {
+        let (libmpv, dir, file) = (
+            startup::libmpv_path(),
+            cache_dir(),
+            PathBuf::from(&info.path),
+        );
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let made =
+                gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file, generation)).await;
+            let Some(inner) = weak.upgrade() else { return };
+            match made {
+                Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
+                // No cover: the controls show their own placeholder.
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(e)) => eprintln!("lanterna: media controls: no cover: {e}"),
+            }
+        });
+    }
+
+    /// Deletes a picture nobody will use, unless it is the one the controls show or announced.
     fn drop_stale_art(&self, picture: &Path) {
         let announced = self.announced_art.borrow().clone();
         let current = self.art_file.borrow().clone();
-        for keep in [announced, current].iter().flatten() {
-            if keep.parent() == picture.parent() {
-                return;
-            }
+        // Every request has its own file, so only the very file in use must stay.
+        if [announced, current]
+            .iter()
+            .flatten()
+            .any(|keep| keep == picture)
+        {
+            return;
         }
         remove_art(picture, None);
     }
@@ -793,6 +892,8 @@ mod tests {
             url: "file:///tmp/clip.mkv".into(),
             length_us: 90_500_000,
             art_url: Some("file:///tmp/a.jpg".into()),
+            artist: None,
+            album: None,
         }
     }
 
@@ -856,6 +957,75 @@ mod tests {
             Some("clip.mkv")
         );
         assert_eq!(m["mpris:trackid"].type_().as_str(), "o");
+    }
+
+    #[test]
+    fn a_song_names_its_artist_and_album() {
+        let mut t = track();
+        // A video names no artist: an empty list, and no album key.
+        let video = metadata(Some(&t));
+        assert_eq!(video["xesam:artist"].get::<Vec<String>>(), Some(vec![]));
+        assert!(!video.contains_key("xesam:album"));
+        t.artist = Some("Ada".into());
+        t.album = Some("First".into());
+        let song = metadata(Some(&t));
+        assert_eq!(
+            song["xesam:artist"].get::<Vec<String>>(),
+            Some(vec!["Ada".to_owned()])
+        );
+        assert_eq!(
+            song["xesam:album"].get::<String>().as_deref(),
+            Some("First")
+        );
+    }
+
+    #[test]
+    fn cleanup_removes_only_files_made_in_the_cache() {
+        let base = std::env::temp_dir().join(format!("lanterna-mpris-{}", std::process::id()));
+        let cache = base.join("cache");
+        let music = base.join("music");
+        std::fs::create_dir_all(cache.join("key")).unwrap();
+        std::fs::create_dir_all(&music).unwrap();
+        let cover = music.join("cover.jpg");
+        std::fs::write(&cover, "x").unwrap();
+        std::fs::write(music.join("song.mp3"), "x").unwrap();
+        // A path that starts with the cache's name but climbs out of it, and the folder itself.
+        let sneaky = cache.join("..").join("music").join("cover.jpg");
+        remove_art_in(&cache, &sneaky, None);
+        remove_art_in(&cache, &cover, None);
+        remove_art_in(&cache, &music, None);
+        remove_art_in(&cache, &cache, None);
+        assert!(cover.exists() && music.join("song.mp3").exists() && cache.exists());
+        // The picture in use stays; a made one goes, its folder only when empty.
+        let own = cache.join("key").join("art-1-1.jpg");
+        let other = cache.join("key").join("art-1-2.jpg");
+        std::fs::write(&own, "x").unwrap();
+        std::fs::write(&other, "x").unwrap();
+        remove_art_in(&cache, &own, Some(&own));
+        assert!(own.exists());
+        remove_art_in(&cache, &other, Some(&own));
+        assert!(!other.exists() && cache.join("key").exists());
+        remove_art_in(&cache, &own, None);
+        assert!(!cache.join("key").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cached_picture_is_renamed_for_its_request_and_a_folder_cover_is_left() {
+        let base = std::env::temp_dir().join(format!("lanterna-claim-{}", std::process::id()));
+        let cache = base.join("cache");
+        std::fs::create_dir_all(cache.join("key")).unwrap();
+        std::fs::create_dir_all(base.join("music")).unwrap();
+        let cached = cache.join("key").join("cover.jpg");
+        std::fs::write(&cached, "x").unwrap();
+        let mine = claim(&cache, &cached, 7).unwrap();
+        assert!(mine.ends_with(format!("art-{}-7.jpg", std::process::id())) && mine.exists());
+        assert!(!cached.exists());
+        let beside = base.join("music").join("cover.jpg");
+        std::fs::write(&beside, "x").unwrap();
+        assert_eq!(claim(&cache, &beside, 8).unwrap(), beside);
+        assert!(beside.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

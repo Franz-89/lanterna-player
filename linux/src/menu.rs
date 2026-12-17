@@ -108,6 +108,8 @@ pub struct MenuState {
     pub is_360: bool,
     /// The compact Picture-in-Picture window is on: no panels there.
     pub pip: bool,
+    /// The open file is audio: no aspect ratio, 360 view or Picture-in-Picture.
+    pub audio_file: bool,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -279,19 +281,19 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Submenu {
             label: strings::menu_aspect().into(),
-            enabled: s.has_media,
+            enabled: s.has_media && !s.audio_file,
             items: aspects,
         },
         Entry::Submenu {
             label: strings::menu_360().into(),
-            enabled: s.has_media,
+            enabled: s.has_media && !s.audio_file,
             items: spherical,
         },
         Entry::Separator,
         plain(
             Action::TogglePip,
             strings::picture_in_picture(),
-            s.has_media,
+            s.has_media && !s.audio_file,
             Some("i"),
         ),
         Entry::Separator,
@@ -339,6 +341,7 @@ mod tests {
             projection: None,
             is_360: false,
             pip: false,
+            audio_file: false,
         }
     }
 
@@ -425,6 +428,39 @@ mod tests {
         assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
         assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
         assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
+    }
+
+    #[test]
+    fn an_audio_file_has_no_aspect_360_or_picture_in_picture() {
+        let disabled = |e: &Entry| match e {
+            Entry::Submenu { enabled, .. } | Entry::Item { enabled, .. } => !enabled,
+            Entry::Separator => false,
+        };
+        let mut s = state();
+        let video = build(&s);
+        s.audio_file = true;
+        let audio = build(&s);
+        let titles = [
+            strings::menu_aspect(),
+            strings::menu_360(),
+            strings::picture_in_picture(),
+        ];
+        let named = |entries: &[Entry]| -> Vec<bool> {
+            entries
+                .iter()
+                .filter(|e| match e {
+                    Entry::Submenu { label, .. } => titles.contains(&label.as_str()),
+                    Entry::Item {
+                        action: Action::TogglePip,
+                        ..
+                    } => true,
+                    _ => false,
+                })
+                .map(disabled)
+                .collect()
+        };
+        assert_eq!(named(&video), vec![false; 3]);
+        assert_eq!(named(&audio), vec![true; 3]);
     }
 
     #[test]

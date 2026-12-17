@@ -60,6 +60,16 @@ impl Inner {
         self.pip_changed(false);
     }
 
+    /// An audio file opens while the compact video window is on: it ends without giving the window
+    /// back (the audio window does, later, from the same saved geometry).
+    pub(super) fn leave_pip_for_audio(self: &Rc<Self>) {
+        if !window::is_pip() {
+            return;
+        }
+        window::pip_into_audio(&self.window, &self.header);
+        self.pip_changed(false);
+    }
+
     /// The video changed shape (a new file, another aspect from the menu): the compact window
     /// keeps its width and follows.
     pub(super) fn refit_pip(&self) {
