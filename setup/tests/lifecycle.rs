@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lanterna_setup::registry::{self, Entry, PRODUCT_KEY, UNINSTALL_KEY, Value};
-use lanterna_setup::{Engine, Environment, InstallOptions, Paths, Registry, UninstallOptions, payload, random_id};
+use lanterna_setup::{Engine, Environment, InstallOptions, Paths, Progress, Registry, UninstallOptions, cli, payload,
+    random_id, run_silent_install};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
@@ -246,6 +248,8 @@ fn inno_install_in_a_shared_folder_is_migrated_without_touching_others() {
     fs::write(dir.join("portable-notes.txt"), "mine").unwrap();
     sandbox.set(registry::INNO_KEY,
         "InstallLocation", Value::String(dir.display().to_string()));
+    sandbox.set(registry::INNO_KEY, "UninstallString",
+        Value::String(format!("\"{}\"", dir.join("unins000.exe").display())));
     engine.install_silent(FIXTURE, None).unwrap();
     assert_eq!(fs::read(dir.join("portable-notes.txt")).unwrap(), b"mine");
     assert!(!dir.join("unins000.exe").exists() && !dir.join("unins000.dat").exists());
@@ -254,6 +258,283 @@ fn inno_install_in_a_shared_folder_is_migrated_without_touching_others() {
     engine.uninstall(UninstallOptions::default()).unwrap();
     assert_eq!(fs::read(dir.join("portable-notes.txt")).unwrap(), b"mine");
     assert!(!dir.join("lanterna.exe").exists());
+}
+
+#[test]
+fn install_reports_progress_in_order() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    let mut events = Vec::new();
+    engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| events.push(event)).unwrap();
+    assert!(matches!(events.first(), Some(Progress::Extract { done: 0, .. })));
+    let extracts: Vec<_> = events.iter().filter_map(|event| match event {
+        Progress::Extract { done, total } => Some((*done, *total)),
+        _ => None,
+    }).collect();
+    assert!(extracts.windows(2).all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 == pair[1].1));
+    let (done, total) = *extracts.last().unwrap();
+    assert!(total > 0 && done == total);
+    assert_eq!(events.last(), Some(&Progress::Finishing));
+    assert_eq!(events.iter().filter(|event| **event == Progress::Finishing).count(), 1);
+    // Nothing runs from this folder, so no app is asked to close.
+    assert!(!events.contains(&Progress::ClosingApp));
+
+    let mut events = Vec::new();
+    engine.uninstall_with_progress(UninstallOptions::default(), &mut |event| events.push(event)).unwrap();
+    assert_eq!(events, [Progress::Finishing]);
+    assert!(!paths.install_dir.exists());
+}
+
+#[test]
+fn cancelling_before_the_swap_leaves_the_install_untouched() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    let before = fs::read(paths.install_dir.join("lanterna.exe")).unwrap();
+    let mut upgrade = FIXTURE.to_vec();
+    let version = upgrade.windows(5).position(|bytes| bytes == b"0.0.0").unwrap();
+    upgrade[version..version + 5].copy_from_slice(b"0.1.0");
+    let cancel = engine.cancel_handle();
+    let result = engine.install_with_progress(&upgrade, &InstallOptions::default(), &mut |event| {
+        if matches!(event, Progress::Extract { .. }) {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), before);
+    assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
+    // The flag is consumed, so the next attempt works.
+    engine.install(&upgrade, &InstallOptions::default()).unwrap();
+}
+
+/// Starts a copy of a system console program as the installed `lanterna.exe`.
+fn start_fake_app(install_dir: &Path) -> std::process::Child {
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let exe = install_dir.join("lanterna.exe");
+    fs::copy(system.join("System32").join("ping.exe"), &exe).unwrap();
+    Command::new(&exe).args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap()
+}
+
+#[test]
+fn a_program_that_does_not_close_stops_the_update_before_the_swap() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    let engine = engine.with_close_timeout(Duration::from_secs(3));
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    let mut app = start_fake_app(&paths.install_dir);
+    let marker = paths.install_dir.join("marker.txt");
+    fs::write(&marker, "x").unwrap();
+    let mut events = Vec::new();
+    let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| events.push(event));
+    let still_alive = app.try_wait().unwrap().is_none();
+    app.kill().unwrap();
+    app.wait().unwrap();
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("still running"), "{error}");
+    assert!(still_alive, "the update must never force-kill a program");
+    assert!(events.contains(&Progress::ClosingApp));
+    assert!(!events.contains(&Progress::Finishing));
+    // The old install is exactly as it was, and no leftovers remain.
+    assert!(marker.is_file());
+    assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
+}
+
+fn seed_inno(sandbox: &Sandbox, paths: &Paths, trailing_slash: bool) {
+    let dir = &paths.install_dir;
+    fs::create_dir_all(dir.join("licenses")).unwrap();
+    for file in ["lanterna.exe", "libmpv-2.dll", "unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt",
+        "licenses/README.txt"]
+    {
+        fs::write(dir.join(file), "inno").unwrap();
+    }
+    let location = dir.display().to_string() + if trailing_slash { "\\" } else { "" };
+    sandbox.set(registry::INNO_KEY, "InstallLocation", Value::String(location));
+    sandbox.set(registry::INNO_KEY, "DisplayName", Value::String("Lanterna".into()));
+    sandbox.set(registry::INNO_KEY, "UninstallString", Value::String(format!("\"{}\"", dir.join("unins000.exe").display())));
+}
+
+#[test]
+fn inno_migration_keeps_the_choices_and_leaves_one_uninstall_entry() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    seed_inno(&sandbox, &paths, true);
+    sandbox.set(PRODUCT_KEY, "AutoUpdate", Value::Dword(0));
+    sandbox.set(PRODUCT_KEY, "Language", Value::String("it".into()));
+    fs::create_dir_all(&paths.desktop_dir).unwrap();
+    fs::write(paths.desktop_dir.join("Lanterna.lnk"), "old shortcut").unwrap();
+
+    engine.install_silent(FIXTURE, Some("en")).unwrap();
+    for file in ["unins000.exe", "unins000.dat"] {
+        assert!(!paths.install_dir.join(file).exists(), "{file} must be gone");
+    }
+    assert!(paths.install_dir.join("lanterna.exe").is_file());
+    assert!(paths.install_dir.join("lanterna-uninstall.exe").is_file() || paths.install_dir.join("install-manifest.json").is_file());
+    assert!(!sandbox.registry.key_exists(registry::INNO_KEY).unwrap());
+    assert!(sandbox.registry.key_exists(UNINSTALL_KEY).unwrap());
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "AutoUpdate").unwrap(), Some(Value::Dword(0)));
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "Language").unwrap(), Some(Value::String("it".into())));
+    check_shortcut(&paths.desktop_dir.join("Lanterna.lnk"), &paths.install_dir);
+    check_shortcut(&paths.start_menu_dir.join("Lanterna.lnk"), &paths.install_dir);
+}
+
+#[test]
+fn inno_migration_without_a_desktop_shortcut_creates_none() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    seed_inno(&sandbox, &paths, false);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists());
+    assert!(!sandbox.registry.key_exists(registry::INNO_KEY).unwrap());
+    assert!(!paths.install_dir.join("unins000.exe").exists());
+}
+
+#[test]
+fn an_inno_entry_for_another_folder_is_left_alone() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    sandbox.set(registry::INNO_KEY, "InstallLocation", Value::String(
+        sandbox.root.join("Elsewhere").display().to_string()));
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(sandbox.registry.key_exists(registry::INNO_KEY).unwrap());
+    assert!(paths.install_dir.join("lanterna.exe").is_file());
+}
+
+#[test]
+fn inno_silent_command_line_keeps_the_previous_choices() {
+    let root = std::env::temp_dir().join(format!("LanternaSetupTest-{}", random_id().unwrap()));
+    let environment = Environment::test(&root).unwrap();
+    let sandbox = Sandbox { root: environment.test_root.clone().unwrap(), registry: environment.registry.clone() };
+    let paths = environment.paths.clone();
+    let args = |list: &[&str]| cli::parse(["--test-root", sandbox.root.to_str().unwrap()].into_iter()
+        .chain(list.iter().copied()).map(std::ffi::OsString::from)).unwrap();
+    let inno = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"];
+
+    // Fresh machine: no desktop shortcut, updates on.
+    run_silent_install(&args(&inno), FIXTURE).unwrap();
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists());
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "AutoUpdate").unwrap(), Some(Value::Dword(1)));
+
+    // The user turned updates off and chose a language: both survive, and no shortcut appears.
+    sandbox.set(PRODUCT_KEY, "AutoUpdate", Value::Dword(0));
+    sandbox.set(PRODUCT_KEY, "Language", Value::String("it".into()));
+    run_silent_install(&args(&inno), FIXTURE).unwrap();
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "AutoUpdate").unwrap(), Some(Value::Dword(0)));
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "Language").unwrap(), Some(Value::String("it".into())));
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists());
+
+    // An existing desktop shortcut is kept.
+    fs::create_dir_all(&paths.desktop_dir).unwrap();
+    fs::write(paths.desktop_dir.join("Lanterna.lnk"), "old").unwrap();
+    run_silent_install(&args(&inno), FIXTURE).unwrap();
+    check_shortcut(&paths.desktop_dir.join("Lanterna.lnk"), &paths.install_dir);
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "AutoUpdate").unwrap(), Some(Value::Dword(0)));
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "Language").unwrap(), Some(Value::String("it".into())));
+}
+
+#[test]
+fn only_lanternas_own_inno_uninstaller_is_retired() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    let dir = &paths.install_dir;
+    seed_inno(&sandbox, &paths, false);
+    // Another Inno app was installed here first: its uninstaller is unins000, Lanterna's is unins001.
+    fs::remove_file(dir.join("unins000.exe")).unwrap();
+    fs::remove_file(dir.join("unins000.dat")).unwrap();
+    for file in ["unins000.exe", "unins000.dat", "unins001.exe", "unins001.dat"] {
+        fs::write(dir.join(file), "x").unwrap();
+    }
+    sandbox.set(registry::INNO_KEY, "UninstallString",
+        Value::String(format!("\"{}\"", dir.join("unins001.exe").display())));
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(dir.join("unins000.exe").is_file() && dir.join("unins000.dat").is_file());
+    assert!(!dir.join("unins001.exe").exists() && !dir.join("unins001.dat").exists());
+    assert!(!sandbox.registry.key_exists(registry::INNO_KEY).unwrap());
+    assert!(dir.join("lanterna.exe").is_file());
+}
+
+#[test]
+fn an_inno_uninstall_string_outside_the_folder_leaves_the_entry_alone() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    seed_inno(&sandbox, &paths, false);
+    sandbox.set(registry::INNO_KEY, "UninstallString",
+        Value::String(format!("\"{}\"", sandbox.root.join("Elsewhere").join("unins000.exe").display())));
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(sandbox.registry.key_exists(registry::INNO_KEY).unwrap());
+    assert!(paths.install_dir.join("unins000.exe").is_file());
+}
+
+#[test]
+fn progress_stops_before_the_swap() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    fs::write(paths.install_dir.join("lanterna.exe"), "old").unwrap();
+    let mut events = Vec::new();
+    engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+        if event == Progress::Finishing {
+            // The last event arrives while the old files are still in place.
+            assert_eq!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), b"old");
+        }
+        events.push(event);
+    }).unwrap();
+    assert_eq!(events.last(), Some(&Progress::Finishing));
+}
+
+fn upgrade_fails_while_a_file_is_held(shared: bool) {
+    let (sandbox, paths, engine) = shared_sandbox();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    if shared {
+        fs::write(paths.install_dir.join("keep.txt"), "mine").unwrap();
+    }
+    fs::write(paths.install_dir.join("lanterna.exe"), "old").unwrap();
+    let registered = sandbox.registry.get(UNINSTALL_KEY, "DisplayVersion").unwrap();
+    let mut held = None;
+    // A relaunched Lanterna would hold its executable open from this moment on.
+    let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+        if event == Progress::Finishing {
+            use std::os::windows::fs::OpenOptionsExt;
+            held = Some(fs::OpenOptions::new().read(true).share_mode(1)
+                .open(paths.install_dir.join("lanterna.exe")).unwrap());
+        }
+    });
+    assert!(result.is_err(), "the swap must fail while a file is in use");
+    drop(held);
+    assert_eq!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), b"old");
+    if shared {
+        assert_eq!(fs::read(paths.install_dir.join("keep.txt")).unwrap(), b"mine");
+    }
+    assert_eq!(sandbox.registry.get(UNINSTALL_KEY, "DisplayVersion").unwrap(), registered);
+    assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
+    // Once the file is free again the update goes through.
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    assert_ne!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), b"old");
+}
+
+#[test]
+fn a_file_held_during_the_swap_rolls_back_a_whole_folder() {
+    upgrade_fails_while_a_file_is_held(false);
+}
+
+#[test]
+fn a_file_held_during_the_swap_rolls_back_a_shared_folder() {
+    upgrade_fails_while_a_file_is_held(true);
+}
+
+#[test]
+fn a_junction_in_the_test_root_is_refused() {
+    let root = std::env::temp_dir().join(format!("LanternaSetupTest-{}", random_id().unwrap()));
+    let outside = std::env::temp_dir().join(format!("LanternaSetupTest-outside-{}", random_id().unwrap()));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(outside.join("Lanterna")).unwrap();
+    fs::write(outside.join("Lanterna").join("lanterna.exe"), "real").unwrap();
+    let junction = root.join("Programs");
+    let status = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&junction).arg(&outside)
+        .stdout(Stdio::null()).status().unwrap();
+    assert!(status.success());
+    let sandbox = Sandbox { root: root.clone(), registry: Registry::sandbox(&random_id().unwrap()).unwrap() };
+    let paths = sandbox_paths(&root);
+    let engine = Engine::new(paths, sandbox.registry.clone()).unwrap().with_test_root(root.clone());
+    assert!(engine.install(FIXTURE, &InstallOptions::default()).is_err());
+    assert_eq!(fs::read(outside.join("Lanterna").join("lanterna.exe")).unwrap(), b"real");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(outside.join("Lanterna")).unwrap().count(), 1);
+    assert!(engine.uninstall(UninstallOptions::default()).is_err());
+    assert!(outside.join("Lanterna").join("lanterna.exe").is_file());
+    // rmdir removes the junction itself, not the folder it points to.
+    fs::remove_dir(&junction).unwrap();
+    fs::remove_dir_all(&outside).unwrap();
 }
 
 #[test]

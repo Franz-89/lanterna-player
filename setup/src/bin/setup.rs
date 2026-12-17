@@ -3,7 +3,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use lanterna_setup::{Engine, cli};
+use lanterna_setup::{cli, run_silent_install};
 
 const PAYLOAD: &[u8] = include_bytes!(env!("LANTERNA_EMBEDDED_PAYLOAD"));
 
@@ -15,7 +15,7 @@ fn main() -> ExitCode {
         if cfg!(lanterna_fixture) {
             return Err(io::Error::other("This build contains the test payload. Build with LANTERNA_PAYLOAD to install Lanterna."));
         }
-        Engine::for_environment(args.test_root.as_deref(), args.dir)?.install_silent(PAYLOAD, args.language.as_deref())?;
+        run_silent_install(&args, PAYLOAD)?;
         Ok(())
     })
 }

@@ -5,6 +5,7 @@ pub mod registry;
 
 mod fs_ops;
 mod ownership;
+mod restart;
 mod self_delete;
 mod win;
 
@@ -15,6 +16,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use lanterna_core::Settings;
 use lanterna_kit::strings::{Key, Lang, text_in};
@@ -211,9 +215,36 @@ fn choose_silent(previous: PreviousChoices, requested: Option<&str>, windows: &[
     }
 }
 
+/// What an install or uninstall is doing, for a progress display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Bytes of file contents written so far, out of all of them.
+    Extract { done: u64, total: u64 },
+    /// A running Lanterna is being asked to close.
+    ClosingApp,
+    /// The new files are in place: shortcuts and registry entries are being written.
+    Finishing,
+}
+
+/// How long a running Lanterna gets to close before the update gives up.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Extract progress is reported at most this often (about 60 times a second).
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(16);
+
+/// The silent install exactly as the setup program runs it: the engine for the requested
+/// environment, with the user's previous choices kept.
+pub fn run_silent_install(args: &cli::Args, payload: &[u8]) -> io::Result<Manifest> {
+    Engine::for_environment(args.test_root.as_deref(), args.dir.clone())?
+        .install_silent(payload, args.language.as_deref())
+}
+
 pub struct Engine {
     paths: Paths,
     registry: Registry,
+    cancel: Arc<AtomicBool>,
+    close_timeout: Duration,
+    /// Set in test mode: every folder the engine touches must really lie below it.
+    test_root: Option<PathBuf>,
 }
 
 impl Engine {
@@ -236,7 +267,20 @@ impl Engine {
                 return Err(io::Error::other(format!("{} overlaps Lanterna user data", dir.display())));
             }
         }
-        Ok(Self { paths, registry })
+        Ok(Self { paths, registry, cancel: Arc::default(), close_timeout: CLOSE_TIMEOUT, test_root: None })
+    }
+
+    /// A flag that cancels the running install while it extracts or closes the app. Once the new
+    /// files start replacing the old ones the flag is ignored. An install that was cancelled clears it.
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+
+    /// Changes how long a running Lanterna gets to close.
+    #[must_use]
+    pub fn with_close_timeout(mut self, timeout: Duration) -> Self {
+        self.close_timeout = timeout;
+        self
     }
 
     /// Builds the engine for the real user, or for a sandbox when `test_root` is set.
@@ -261,7 +305,47 @@ impl Engine {
                 }
             }
         }
-        Self::new(paths, registry)
+        let mut engine = Self::new(paths, registry)?;
+        engine.test_root = test_root;
+        Ok(engine)
+    }
+
+    /// Makes the engine treat `root` as a test root (see `for_environment`).
+    #[must_use]
+    pub fn with_test_root(mut self, root: PathBuf) -> Self {
+        self.test_root = Some(root);
+        self
+    }
+
+    /// In test mode, refuses folders that reach outside the test root through a junction or
+    /// symbolic link: the check is on the real, resolved location, not on the spelling of the path.
+    fn check_sandbox(&self) -> io::Result<()> {
+        let Some(root) = &self.test_root else { return Ok(()) };
+        let real_root = fs::canonicalize(root)?;
+        let paths = &self.paths;
+        for path in [&paths.install_dir, &paths.start_menu_dir, &paths.desktop_dir, &paths.roaming_data_dir,
+            &paths.local_data_dir, &paths.settings_dir, &paths.temp_dir]
+        {
+            // Every existing folder between the root and the path must be a plain one.
+            let mut ancestors: Vec<&Path> = path.ancestors().take_while(|ancestor| is_inside(ancestor, root).unwrap_or(false)
+                && path_key(ancestor).ok() != path_key(root).ok()).collect();
+            ancestors.reverse();
+            for ancestor in &ancestors {
+                match fs::symlink_metadata(ancestor) {
+                    Ok(meta) if fs_ops::is_reparse_point(&meta) => return Err(io::Error::other(format!(
+                        "In test mode {} must not be a junction or link", ancestor.display()))),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                    Err(error) => return Err(error),
+                }
+            }
+            let existing = path.ancestors().find(|ancestor| ancestor.exists()).unwrap_or(path);
+            if !fs::canonicalize(existing)?.starts_with(&real_root) {
+                return Err(io::Error::other(format!(
+                    "In test mode {} resolves outside the test root", path.display())));
+            }
+        }
+        Ok(())
     }
 
     pub fn paths(&self) -> &Paths {
@@ -307,27 +391,77 @@ impl Engine {
         let options = self.silent_options(language)?;
         log::info!("Installer language: {}. Association language: {}.",
             options.install.language, options.association_language);
-        self.install_locked(data, &options.install)
+        self.install_locked(data, &options.install, &mut |_| {})
     }
 
     pub fn install(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
-        let _lock = operation_lock(&self.paths.temp_dir)?;
-        self.install_locked(data, options)
+        self.install_with_progress(data, options, &mut |_| {})
     }
 
-    fn install_locked(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
+    pub fn install_with_progress(&self, data: &[u8], options: &InstallOptions,
+        on_progress: &mut dyn FnMut(Progress)) -> io::Result<Manifest>
+    {
+        let _lock = operation_lock(&self.paths.temp_dir)?;
+        self.install_locked(data, options, on_progress)
+    }
+
+    fn check_cancelled(&self) -> io::Result<()> {
+        if self.cancel.swap(false, Ordering::SeqCst) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "The installation was cancelled"));
+        }
+        Ok(())
+    }
+
+    /// Closes a running Lanterna that uses the files the swap will replace. `on_progress` is called
+    /// only before the swap; it must not panic.
+    fn close_running_app(&self, layout: &Layout, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+        let dir = &self.paths.install_dir;
+        let files = match layout {
+            Layout::Absent => return Ok(()),
+            Layout::Whole => restart::replaceable_files(dir, None)?,
+            Layout::Shared { known, .. } => restart::replaceable_files(dir, Some(known))?,
+        };
+        // Nothing outside the install folder is ever registered.
+        if let Some(outside) = files.iter().find(|file| !is_inside(file, dir).unwrap_or(false)) {
+            return Err(io::Error::other(format!("{} is outside the install folder", outside.display())));
+        }
+        restart::close_users(&files, &dir.join(PLAYER), self.close_timeout, &mut || on_progress(Progress::ClosingApp))
+    }
+
+    fn install_locked(&self, data: &[u8], options: &InstallOptions, on_progress: &mut dyn FnMut(Progress))
+        -> io::Result<Manifest>
+    {
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
-        let retire_inno = self.registered_here(INNO_KEY)?;
+        self.check_sandbox()?;
+        let retire_inno = self.inno_uninstaller()?.is_some();
         self_delete::clean_stale(&self.paths.temp_dir, None);
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
-        let manifest = payload::extract(data, stage.path())?;
+        let mut last = None::<Instant>;
+        let manifest = payload::extract_with(data, stage.path(), &mut |done, total| {
+            self.check_cancelled()?;
+            if done >= total || last.is_none_or(|time| time.elapsed() >= PROGRESS_INTERVAL) {
+                last = Some(Instant::now());
+                on_progress(Progress::Extract { done, total });
+            }
+            Ok(())
+        })?;
         let files = ownership::write_manifest(stage.path(), &manifest)?;
         let layout = self.inspect_install_dir(&files)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
         let desktop = Shortcut::prepare(self.paths.desktop_dir.join(LINK), dir, options.desktop_shortcut)?;
 
+        self.check_cancelled()?;
+        self.close_running_app(&layout, on_progress)?;
+        // The folder may have changed while the app was closing: what is ours is decided again.
+        let layout = self.inspect_install_dir(&files)?;
+        self.check_sandbox()?;
+        // Last chance to cancel and the last progress event: the swap below cannot be interrupted,
+        // and a callback that panicked after it would leave the old registrations behind.
+        // The callback must not panic; a UI should only forward the event through a channel.
+        self.check_cancelled()?;
+        on_progress(Progress::Finishing);
         let swap = self.swap_in(layout, stage.path(), &files)?;
         // Whatever the swap did not move is leftover staging that the guard removes.
         drop(stage);
@@ -448,8 +582,14 @@ impl Engine {
     }
 
     pub fn uninstall(&self, options: UninstallOptions) -> io::Result<()> {
+        self.uninstall_with_progress(options, &mut |_| {})
+    }
+
+    pub fn uninstall_with_progress(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress))
+        -> io::Result<()>
+    {
         let _lock = operation_lock(&self.paths.temp_dir)?;
-        self.uninstall_locked(options)
+        self.uninstall_locked(options, on_progress)
     }
 
     /// Uninstall for the binary. Started from the install folder, the uninstaller copies itself into
@@ -478,8 +618,12 @@ impl Engine {
         self.uninstall(options)
     }
 
-    fn uninstall_locked(&self, options: UninstallOptions) -> io::Result<()> {
+    fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+        self.check_sandbox()?;
         let layout = self.inspect_install_dir(&[])?;
+        self.close_running_app(&layout, on_progress)?;
+        let layout = self.inspect_install_dir(&[])?;
+        on_progress(Progress::Finishing);
         self.clean_old()?;
         if let Ok(exe) = std::env::current_exe() {
             self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
@@ -557,8 +701,8 @@ impl Engine {
             return Ok(Layout::Whole);
         }
         // Inno's file set applies only to a folder registered by Inno Setup for this very location.
-        let owned = if self.registered_here(INNO_KEY)? {
-            Owned::Inno
+        let owned = if let Some(uninstaller) = self.inno_uninstaller()? {
+            Owned::Inno(uninstaller)
         } else if let Some(owned) = Owned::from_manifest(dir) {
             owned
         } else if dir.join(PLAYER).is_file() || self.registered_here(UNINSTALL_KEY)? {
@@ -568,6 +712,23 @@ impl Engine {
         };
         let scan = ownership::scan(dir, &owned)?;
         Ok(if scan.foreign { Layout::Shared { known: scan.known, owned } } else { Layout::Whole })
+    }
+
+    /// The uninstaller files of Lanterna's own Inno install in this folder: the key must be
+    /// registered for this folder and its `UninstallString` must name an `unins###.exe` inside it.
+    fn inno_uninstaller(&self) -> io::Result<Option<std::collections::BTreeSet<String>>> {
+        if !self.registered_here(INNO_KEY)? {
+            return Ok(None);
+        }
+        let Some(Value::String(command)) = self.registry.get(INNO_KEY, "UninstallString")? else {
+            log::warn!("The Inno Setup entry has no UninstallString: its uninstaller is left alone");
+            return Ok(None);
+        };
+        let found = ownership::inno_uninstaller(&command, &self.paths.install_dir);
+        if found.is_none() {
+            log::warn!("The Inno Setup uninstaller {command} is not in the install folder: it is left alone");
+        }
+        Ok(found)
     }
 
     fn registered_here(&self, key: &str) -> io::Result<bool> {

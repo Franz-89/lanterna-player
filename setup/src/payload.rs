@@ -94,7 +94,14 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn copy_hashed(mut reader: impl Read, mut writer: impl Write) -> io::Result<(u64, String)> {
+fn copy_hashed(reader: impl Read, writer: impl Write) -> io::Result<(u64, String)> {
+    copy_hashed_with(reader, writer, &mut |_| Ok(()))
+}
+
+/// Copies and hashes, calling `on_chunk` with the size of every chunk just written.
+fn copy_hashed_with(mut reader: impl Read, mut writer: impl Write,
+    on_chunk: &mut dyn FnMut(u64) -> io::Result<()>) -> io::Result<(u64, String)>
+{
     let mut sha = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     let mut size = 0;
@@ -107,6 +114,7 @@ fn copy_hashed(mut reader: impl Read, mut writer: impl Write) -> io::Result<(u64
         writer.write_all(bytes)?;
         sha.update(bytes);
         size += count as u64;
+        on_chunk(count as u64)?;
     }
 }
 
@@ -207,14 +215,29 @@ fn read_manifest(reader: &mut impl Read) -> io::Result<Manifest> {
 }
 
 /// Extracts and checks every entry in an existing, empty staging directory.
-pub fn extract(mut reader: impl Read, dest: &Path) -> io::Result<Manifest> {
+pub fn extract(reader: impl Read, dest: &Path) -> io::Result<Manifest> {
+    extract_with(reader, dest, &mut |_, _| Ok(()))
+}
+
+/// Like `extract`, calling `on_chunk(done, total)` in bytes after every chunk of file contents.
+/// An error from the callback stops the extraction and is returned.
+pub fn extract_with(mut reader: impl Read, dest: &Path,
+    on_chunk: &mut dyn FnMut(u64, u64) -> io::Result<()>) -> io::Result<Manifest>
+{
     if is_reparse_point(&fs::symlink_metadata(dest)?) || fs::read_dir(dest)?.next().is_some() {
         return Err(invalid("payload destination must be an empty staging directory"));
     }
     let manifest = read_manifest(&mut reader)?;
+    let total = manifest.files.iter().fold(0u64, |sum, entry| sum.saturating_add(entry.size));
+    let mut done = 0u64;
     let mut decoder = XzReader::new_mem_limit(BufReader::new(reader), false, 128 * 1024);
+    on_chunk(0, total)?;
     for entry in &manifest.files {
-        io_with_path(extract_file(&mut decoder, dest, entry), &entry.path)?;
+        let mut chunk = |count: u64| {
+            done += count;
+            on_chunk(done, total)
+        };
+        io_with_path(extract_file(&mut decoder, dest, entry, &mut chunk), &entry.path)?;
     }
     if decoder.read(&mut [0])? != 0 || decoder.into_inner().read(&mut [0])? != 0 {
         return Err(invalid("trailing data after payload contents"));
@@ -222,10 +245,12 @@ pub fn extract(mut reader: impl Read, dest: &Path) -> io::Result<Manifest> {
     Ok(manifest)
 }
 
-fn extract_file(reader: &mut impl Read, dest: &Path, entry: &Entry) -> io::Result<()> {
+fn extract_file(reader: &mut impl Read, dest: &Path, entry: &Entry,
+    on_chunk: &mut dyn FnMut(u64) -> io::Result<()>) -> io::Result<()>
+{
     let path: PathBuf = dest.join(&entry.path);
     fs::create_dir_all(path.parent().unwrap())?;
     let output = File::create_new(path)?;
-    let (size, hash) = copy_hashed(reader.take(entry.size), output)?;
+    let (size, hash) = copy_hashed_with(reader.take(entry.size), output, on_chunk)?;
     verify(entry, size, &hash)
 }
