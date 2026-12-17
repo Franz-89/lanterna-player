@@ -14,7 +14,7 @@ mod video;
 mod window;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -52,11 +52,18 @@ fn main() -> glib::ExitCode {
         .collect();
     // A file argument is a path or a URI (the desktop file passes `%U`, so a file manager sends
     // `file://...`). Only local files can be played: any other URI is reported once the window exists.
-    let file: Option<Option<PathBuf>> = args
-        .iter()
-        .skip(1)
-        .find(|arg| !arg.starts_with('-'))
-        .map(|arg| gio::File::for_commandline_arg(arg).path());
+    let file: Option<Option<PathBuf>> =
+        args.iter()
+            .skip(1)
+            .find(|arg| !arg.starts_with('-'))
+            .map(|arg| {
+                // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
+                if Path::new(arg).exists() {
+                    Some(PathBuf::from(arg))
+                } else {
+                    gio::File::for_commandline_arg(arg).path()
+                }
+            });
     let has_file = file.is_some();
     let file = file.flatten();
 

@@ -25,7 +25,11 @@ refresh_caches() {
 prune() { rmdir "$1" 2>/dev/null || true; }
 
 uninstall() {
-  rm -f "$BIN_DIR/lanterna" "$APPS_DIR/$APP_ID.desktop"
+  # The binary only when it is a regular file: a symlink there is the user's own and stays.
+  if [ -f "$BIN_DIR/lanterna" ] && [ ! -L "$BIN_DIR/lanterna" ]; then
+    rm -f "$BIN_DIR/lanterna"
+  fi
+  rm -f "$APPS_DIR/$APP_ID.desktop"
   for size in "${SIZES[@]}"; do
     rm -f "$ICONS_DIR/${size}x${size}/apps/$APP_ID.png"
     prune "$ICONS_DIR/${size}x${size}/apps"
@@ -55,7 +59,14 @@ install_app() {
   mkdir -p "$BIN_DIR" "$APPS_DIR"
   install -m 755 "$binary" "$BIN_DIR/lanterna"
   # The launcher gets the full path: a desktop session does not always have ~/.local/bin in PATH.
-  sed "s|^Exec=lanterna |Exec=$BIN_DIR/lanterna |" "$LINUX/data/$APP_ID.desktop" >"$APPS_DIR/$APP_ID.desktop"
+  # Desktop entry quoting: the argument is double-quoted, with " ` $ \ escaped by a backslash that is
+  # itself doubled (the file is read twice), and % doubled so it is not taken for a field code.
+  local quoted
+  quoted=$(printf '%s' "$BIN_DIR/lanterna" | sed -e 's/\\/\\\\\\\\/g' -e 's/"/\\\\"/g' -e 's/`/\\\\`/g' -e 's/\$/\\\\$/g' -e 's/%/%%/g')
+  {
+    grep -v '^Exec=' "$LINUX/data/$APP_ID.desktop"
+    printf 'Exec="%s" %%U\n' "$quoted"
+  } >"$APPS_DIR/$APP_ID.desktop"
   chmod 644 "$APPS_DIR/$APP_ID.desktop"
   for size in "${SIZES[@]}"; do
     mkdir -p "$ICONS_DIR/${size}x${size}/apps"
