@@ -10,6 +10,7 @@ mod menu;
 mod mime;
 mod mpris;
 mod portal;
+mod session_end;
 mod startup;
 mod strings;
 mod theme;
@@ -147,6 +148,8 @@ fn main() -> glib::ExitCode {
         move |app, files, _| show(app, &session, files.first(), measure, has_file)
     });
     app.connect_shutdown(move |_| {
+        // Whatever started the exit, the cleanup below has a deadline until it is done.
+        session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
         ui::stop_previews();
         if let Some(desktop) = session.desktop.take() {
@@ -160,27 +163,23 @@ fn main() -> glib::ExitCode {
         // Before the player: the start-up thread must not create or open anything from here on.
         session.startup.quit();
         session.controller.shutdown();
+        session_end::cleanup_done();
     });
-
-    // SIGTERM and SIGINT close the window like the close button does, so size and volume are saved.
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        let app = app.clone();
-        on_unix_signal(signal, move || match app.active_window() {
-            Some(window) => window.close(),
-            None => app.quit(),
-        });
-    }
 
     // Another instance already running means this process only forwards its file and exits.
     if app.register(gio::Cancellable::NONE).is_ok() {
         startup.decide(!app.is_remote());
+        // Only the instance that stays alive persists anything: a forwarding one has stale data.
+        if !app.is_remote() {
+            session_end::install(&app, &controller);
+        }
     }
     app.run_with_args(&args)
 }
 
 /// Runs `handler` on the main loop whenever the process gets `signal`. The glib bindings do not
 /// wrap `g_unix_signal_add`, so it is called directly; the handler lives as long as the process.
-fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
+pub(crate) fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
     unsafe extern "C" fn trampoline(data: *mut std::ffi::c_void) -> std::ffi::c_int {
         // SAFETY: `data` is the leaked `Box<Box<dyn Fn()>>` made below, never freed; the source
         // is attached to the default context, so this runs on the main thread that created it.
