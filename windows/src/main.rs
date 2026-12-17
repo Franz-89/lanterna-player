@@ -17,9 +17,7 @@ mod look360;
 mod menu;
 mod single;
 mod smtc;
-mod strings;
 mod taskbar;
-mod theme;
 mod timing;
 mod ui;
 mod uia;
@@ -32,6 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lanterna_core::{Dirs, Settings, default_dirs};
+use lanterna_kit::{strings, theme};
 use windows::Win32::Foundation::HINSTANCE;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -121,6 +120,10 @@ fn main() {
         log::warn!("cannot load settings: {e}");
         Settings::for_language(language.as_deref())
     });
+    // Before any window, menu or text exists: setting, installer value, Windows languages, English.
+    let (lang, source) = util::interface_language(settings.ui_language.as_deref());
+    strings::set_language(lang);
+    log::info!("interface language: {} (from {})", lang.code(), source.label());
 
     if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
         log::error!("fatal: {e}");

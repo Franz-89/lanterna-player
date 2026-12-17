@@ -65,13 +65,18 @@ impl App {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    // Live: the core re-applies what it can to the current file and the next ones.
-                    let new = self.settings.clone();
-                    self.engine.run("update settings", move |p| p.update_settings(new));
+                    if change.row != RowId::UiLanguage {
+                        // Live: the core re-applies what it can to the current file and the next ones.
+                        let new = self.settings.clone();
+                        self.engine.run("update settings", move |p| p.update_settings(new));
+                    }
                     if !self.opts.measure
                         && let Err(e) = self.settings.save(&self.config_dir)
                     {
                         log::warn!("cannot save settings: {e}");
+                    }
+                    if change.row == RowId::UiLanguage {
+                        self.change_ui_language();
                     }
                 }
             }

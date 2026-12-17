@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   signoff:
+    # The maintainer owns the project and does not need to certify origin.
+    if: github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

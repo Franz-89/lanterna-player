@@ -6,10 +6,11 @@ use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 use super::anim::settle;
 use super::bottom_bar::{self, BarMode};
-use super::gfx::{Canvas, Gfx, Panel, Result};
+use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
 use super::thumb::CoverArt;
 use super::{ThumbBitmap, Ui, compass, empty};
+use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::util::Rect;
 
@@ -95,6 +96,7 @@ pub(super) struct Scene {
     lantern: Panel,
     empty: Panel,
     empty_widgets: Widgets,
+    empty_language: Option<Lang>,
     top: Panel,
     title: String,
     title_width: f32,
@@ -120,6 +122,7 @@ impl Scene {
             lantern: Panel::new(&gfx, &gfx.root)?,
             empty: Panel::new(&gfx, &gfx.root)?,
             empty_widgets: Widgets::default(),
+            empty_language: None,
             top: Panel::new(&gfx, &gfx.root)?,
             title: String::new(),
             title_width: 0.0,
@@ -150,6 +153,15 @@ impl Scene {
         self.preview(ui)?;
         self.settings(ui)?;
         self.gfx.commit()
+    }
+
+    pub fn refresh_text_formats(&mut self) -> Result<()> {
+        self.gfx.fonts = Fonts::new()?;
+        self.title.clear();
+        self.title_width = 0.0;
+        self.message.clear();
+        self.bar_widgets.painted.clear();
+        Ok(())
     }
 
     fn audio(&mut self, ui: &Ui) -> Result<()> {
@@ -210,10 +222,12 @@ impl Scene {
             self.lantern.set_scale_about_center(k, g * s, g * s)?;
             self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
             let widgets = &ui.empty_widgets;
-            let changed = self.empty_widgets.changed(widgets);
+            let language = strings::language();
+            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language);
             self.empty.paint(&self.gfx, (w, h), s, changed, |c| empty::draw(c, widgets))?;
             if changed {
                 self.empty_widgets.painted.clone_from(widgets);
+                self.empty_language = Some(language);
             }
             self.empty_widgets.sync(&self.gfx, &self.empty, s, widgets)?;
             ui.empty_dirty.set(false);

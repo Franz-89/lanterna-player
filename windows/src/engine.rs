@@ -20,6 +20,7 @@ use lanterna_core::formats::MediaKind;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use crate::strings::Key;
 use crate::timing;
 
 /// Posted to the main window when `Events` has something to drain.
@@ -41,9 +42,9 @@ pub enum CoreEvent {
     Ready,
     /// The player could not be created.
     Failed(String),
-    /// Text for the on-screen display, from a worker thread.
-    Notice(String),
-    /// Update notice for the on-screen display (shown for 4 s), from a worker thread.
+    /// String key for the on-screen display, from a worker thread.
+    Notice(Key),
+    /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
     /// The worker finished shutting the player down.
     ShutdownDone,
@@ -308,8 +309,8 @@ impl Engine {
     pub fn run_notify(
         &self,
         what: &'static str,
-        ok: String,
-        failed: &'static str,
+        ok: Key,
+        failed: Key,
         f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static,
     ) {
         let events = Arc::clone(&self.events);
@@ -319,7 +320,7 @@ impl Engine {
                 Ok(()) => events.push(CoreEvent::Notice(ok)),
                 Err(e) => {
                     log::warn!("{what}: {e}");
-                    events.push(CoreEvent::Notice(failed.to_string()));
+                    events.push(CoreEvent::Notice(failed));
                 }
             }),
         );

@@ -28,7 +28,7 @@ use crate::engine::{CoreEvent, Engine, Events};
 use crate::input::{self, Command, Mods};
 use crate::look360::{Inertia, Sample};
 use crate::menu::{self, Aspect};
-use crate::strings;
+use crate::strings::{self, Key};
 use crate::theme;
 use crate::timing;
 use crate::ui::anim::{Animator, Target};
@@ -40,6 +40,8 @@ use crate::util::{fmt_time, wide};
 use crate::window::{self, WindowState};
 
 mod integrations;
+mod language;
+mod osd;
 mod audio;
 mod look_ui;
 mod menu_ui;
@@ -47,6 +49,8 @@ mod pip;
 mod about_ui;
 mod settings_ui;
 mod uia_bridge;
+
+use self::osd::Osd;
 
 /// A file was chosen in the open dialog.
 pub const WM_FILE_PICKED: u32 = WM_APP + 2;
@@ -147,6 +151,7 @@ pub struct App {
     /// A fit inherited from an audio-to-video transition that waits for the window to restore.
     video_fit_pending: Option<VideoFit>,
     integrations: integrations::Integrations,
+    language_updates: language::LanguageUpdates,
 
     // context menu, overlays and window modes
     pending_menu: Option<menu::Anchor>,
@@ -186,6 +191,7 @@ pub struct App {
     scrub: Option<f64>,
     seek_shown: Option<(f64, Instant)>,
     osd_alpha: f32,
+    osd_message: Option<Osd>,
     glyph_progress: f32,
 
     // thumbnails
@@ -311,6 +317,7 @@ impl App {
             center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
+            language_updates: language::LanguageUpdates::default(),
             pending_menu: None,
             menu_open: false,
             aspect: Aspect::Auto,
@@ -341,6 +348,7 @@ impl App {
             scrub: None,
             seek_shown: None,
             osd_alpha: 0.0,
+            osd_message: None,
             glyph_progress: 1.0,
             thumbs: None,
             cover: None,
@@ -502,7 +510,7 @@ impl App {
         let events = Arc::clone(&self.events);
         let spawned = std::thread::Builder::new().name("lanterna-update".into()).spawn(move || {
             if need_version && let Some(ver) = crate::update::check_startup_version(&data_dir) {
-                events.push(CoreEvent::UpdateNotice(strings::updated_to(&ver)));
+                events.push(CoreEvent::UpdateNotice(ver));
             }
             if need_feed {
                 crate::update::check_and_download(&data_dir);
@@ -797,6 +805,9 @@ impl App {
             match target {
                 Target::Controls => self.with_ui(|ui| ui.set_controls(v)),
                 Target::Osd => {
+                    if v <= 0.0 && self.osd_alpha > 0.0 {
+                        self.osd_message = None;
+                    }
                     self.osd_alpha = v;
                     self.with_ui(|ui| ui.set_osd_opacity(v));
                 }
@@ -839,13 +850,14 @@ impl App {
 
     // ------------------------------------------------------------------ OSD
 
-    pub fn osd(&mut self, text: &str) {
-        self.osd_for(text, theme::OSD_HOLD);
+    fn osd(&mut self, message: impl Into<Osd>) {
+        self.osd_for(message, theme::OSD_HOLD);
     }
 
     /// Like [`App::osd`], staying visible for `hold` before fading out.
-    fn osd_for(&mut self, text: &str, hold: Duration) {
-        self.with_ui(|ui| ui.set_osd_text(text));
+    fn osd_for(&mut self, message: impl Into<Osd>, hold: Duration) {
+        self.osd_message = Some(message.into());
+        self.refresh_osd();
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
         let hold = (theme::OSD_FADE_IN + hold).as_millis() as u32;
         // SAFETY: plain timer call; re-arming restarts the hold.
@@ -853,6 +865,13 @@ impl App {
             SetTimer(Some(self.hwnd), TIMER_OSD, hold, None);
         }
         self.flush();
+    }
+
+    fn refresh_osd(&mut self) {
+        if let Some(message) = &self.osd_message {
+            let text = message.text();
+            self.with_ui(|ui| ui.set_osd_text(&text));
+        }
     }
 
     pub fn on_osd_timer(&mut self) {
@@ -1020,11 +1039,11 @@ impl App {
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
                     self.loading = false;
-                    self.osd_for(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
+                    self.osd_for(Key::ErrorEngine, theme::OSD_HOLD_ERROR);
                     self.after_media_change();
                 }
-                CoreEvent::Notice(text) => self.osd(&text),
-                CoreEvent::UpdateNotice(text) => self.osd_for(&text, theme::OSD_HOLD_UPDATE),
+                CoreEvent::Notice(key) => self.osd(key),
+                CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
                 CoreEvent::ShutdownDone => self.destroy_window(),
             }
         }
@@ -1125,10 +1144,10 @@ impl App {
             }
         }
         if let Some(pos) = resumed {
-            self.osd(&strings::resume(pos));
+            self.osd(Osd::Resume(pos));
         }
         if !audio && projection.is_unsupported() {
-            self.osd(strings::OSD_360_UNSUPPORTED);
+            self.osd(Key::Osd360Unsupported);
         }
         self.after_media_change();
         self.activity();
@@ -1166,7 +1185,7 @@ impl App {
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
         self.set_window_title();
-        self.osd_for(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+        self.osd_for(Key::ErrorOpen, theme::OSD_HOLD_ERROR);
         self.after_media_change();
         if !self.opts.measure {
             self.trigger_update_tasks(false);
@@ -1234,8 +1253,8 @@ impl App {
     fn load_subtitles(&mut self, path: PathBuf) {
         self.engine.run_notify(
             "load subtitles",
-            strings::SUBTITLES_LOADED.to_string(),
-            strings::SUBTITLES_FAILED,
+            Key::SubtitlesLoaded,
+            Key::SubtitlesFailed,
             move |p| p.add_subtitle_file(&path),
         );
     }
@@ -1568,7 +1587,7 @@ impl App {
             self.engine.run("unmute", |p| p.set_muted(false));
         }
         self.sync_bar();
-        self.osd(&strings::volume(v));
+        self.osd(Osd::Volume(v));
     }
 
     /// Shows or hides the seek tooltip according to the pointer.
@@ -1601,7 +1620,7 @@ impl App {
             && let Some((i, c)) = info.chapters.iter().enumerate().rev().find(|(_, c)| c.start <= secs + 0.001)
             && !c.title.is_empty()
         {
-            text = format!("{text}  \u{b7}  {}", strings::chapter(i, &c.title));
+            text = strings::chapter_tooltip(&text, &strings::chapter(i, &c.title));
         }
         let with_thumb = !self.win.audio && self.info.as_ref().is_some_and(|i| i.video_width > 0)
             && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
@@ -1787,10 +1806,10 @@ impl App {
                         self.seek_relative(f64::from(d) * 60.0);
                     } else if d > 0 {
                         self.engine.run("frame step", |p| p.frame_step());
-                        self.osd(strings::FRAME_FORWARD);
+                        self.osd(Key::FrameForward);
                     } else {
                         self.engine.run("frame back step", |p| p.frame_back_step());
-                        self.osd(strings::FRAME_BACK);
+                        self.osd(Key::FrameBack);
                     }
                 } else {
                     self.seek_relative(f64::from(d) * 60.0);
@@ -1805,7 +1824,7 @@ impl App {
                 self.st.muted = muted;
                 self.engine.run("mute", move |p| p.set_muted(muted));
                 self.sync_bar();
-                self.osd(if muted { strings::MUTED } else { strings::UNMUTED });
+                self.osd(if muted { Key::Muted } else { Key::Unmuted });
             }
             Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
@@ -1840,13 +1859,13 @@ impl App {
 
     fn seek_relative(&mut self, secs: f64) {
         self.engine.run("seek", move |p| p.seek_relative(secs));
-        self.osd(&strings::seek_offset(secs));
+        self.osd(Osd::SeekOffset(secs));
     }
 
     fn set_speed(&mut self, v: f64) {
         self.st.speed = v;
         self.engine.run("speed", move |p| p.set_speed(v));
-        self.osd(&strings::speed(v));
+        self.osd(Osd::Speed(v));
     }
 
     fn step_chapter(&mut self, delta: i32) {
@@ -1867,13 +1886,13 @@ impl App {
         } else {
             current.saturating_sub(1)
         };
-        let text = strings::chapter(target, &info.chapters[target].title);
+        let title = info.chapters[target].title.clone();
         if delta > 0 {
             self.engine.run("next chapter", |p| p.next_chapter());
         } else {
             self.engine.run("previous chapter", |p| p.previous_chapter());
         }
-        self.osd(&text);
+        self.osd(Osd::Chapter(target, title));
     }
 
     fn step_file(&mut self, forward: bool) {
@@ -1882,7 +1901,7 @@ impl App {
             None => true,
         };
         if at_edge {
-            self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE });
+            self.osd(if forward { Key::LastFile } else { Key::FirstFile });
             return;
         }
         if self.win.audio {
@@ -1897,7 +1916,7 @@ impl App {
         let Some(info) = self.info.as_ref() else { return };
         let subs: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
         if subs.is_empty() {
-            self.osd(strings::NO_SUBTITLES);
+            self.osd(Key::NoSubtitles);
             return;
         }
         let current = self.st.subtitle_track.and_then(|id| subs.iter().position(|t| t.id == id));
@@ -1907,32 +1926,30 @@ impl App {
             Some(i) if i + 1 < subs.len() => Some(i + 1),
             Some(_) => None,
         };
-        let (target, text) = match next {
-            Some(i) => {
-                let t = subs[i];
-                (Some(t.id), strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)))
-            }
-            None => (None, strings::SUBTITLES_OFF.to_string()),
-        };
+        let track = next.map(|i| subs[i].clone());
+        let target = track.as_ref().map(|t| t.id);
         self.st.subtitle_track = target;
         self.engine.run("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();
-        self.osd(&text);
+        match track {
+            Some(track) => self.osd(Osd::SubtitleTrack(Some(track))),
+            None => self.osd(Key::SubtitlesOff),
+        }
     }
 
     fn cycle_audio(&mut self) {
         let Some(info) = self.info.as_ref() else { return };
         let audio: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
         if audio.is_empty() {
-            self.osd(strings::NO_AUDIO_TRACKS);
+            self.osd(Key::NoAudioTracks);
             return;
         }
         let current = self.st.audio_track.and_then(|id| audio.iter().position(|t| t.id == id));
-        let t = audio[current.map_or(0, |i| (i + 1) % audio.len())];
-        let (id, text) = (t.id, strings::audio_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)));
+        let track = audio[current.map_or(0, |i| (i + 1) % audio.len())].clone();
+        let id = track.id;
         self.st.audio_track = Some(id);
         self.engine.run("audio track", move |p| p.select_audio(id));
-        self.osd(&text);
+        self.osd(Osd::AudioTrack(Some(track)));
     }
 
     fn screenshot(&mut self) {
@@ -1940,13 +1957,13 @@ impl App {
             return;
         }
         let Some(dir) = dialogs::screenshots_dir() else {
-            self.osd(strings::SCREENSHOT_FAILED);
+            self.osd(Key::ScreenshotFailed);
             return;
         };
         let base = sanitize_file_name(&self.title);
-        let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
+        let base = if base.is_empty() { strings::app_name().to_string() } else { base };
         let path = dir.join(format!("{base} {}.png", local_timestamp()));
-        self.engine.run_notify("screenshot", strings::SCREENSHOT_SAVED.to_string(), strings::SCREENSHOT_FAILED, move |p| {
+        self.engine.run_notify("screenshot", Key::ScreenshotSaved, Key::ScreenshotFailed, move |p| {
             std::fs::create_dir_all(&dir)?;
             p.screenshot(&path)
         });
