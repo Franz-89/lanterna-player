@@ -46,11 +46,11 @@ impl Aspect {
 
     pub fn label(self) -> &'static str {
         match self {
-            Aspect::Auto => strings::ASPECT_AUTO,
-            Aspect::Wide16x9 => "16:9",
-            Aspect::Standard4x3 => "4:3",
-            Aspect::Cinema21x9 => "21:9",
-            Aspect::Square => "1:1",
+            Aspect::Auto => strings::aspect_auto(),
+            Aspect::Wide16x9 => strings::text(strings::Key::AspectWide16x9),
+            Aspect::Standard4x3 => strings::text(strings::Key::AspectStandard4x3),
+            Aspect::Cinema21x9 => strings::text(strings::Key::AspectCinema21x9),
+            Aspect::Square => strings::text(strings::Key::AspectSquare),
         }
     }
 }
@@ -74,6 +74,7 @@ pub enum Action {
     TogglePip,
     OpenFile,
     OpenSettings,
+    Screenshot,
     OpenAbout,
 }
 
@@ -87,6 +88,7 @@ pub struct TrackItem {
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
     pub has_media: bool,
+    pub audio_mode: bool,
     pub audio: Vec<TrackItem>,
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,
@@ -105,10 +107,10 @@ pub struct MenuState {
 fn projection_choices() -> [(Option<ProjectionOverride>, &'static str); 4] {
     let mono = StereoLayout::Mono;
     [
-        (None, strings::PROJECTION_AUTO),
-        (Some(ProjectionOverride::Equirectangular { stereo: mono }), strings::PROJECTION_ON),
-        (Some(ProjectionOverride::Equirectangular180 { stereo: mono }), strings::PROJECTION_ON_180),
-        (Some(ProjectionOverride::Flat), strings::PROJECTION_OFF),
+        (None, strings::projection_auto()),
+        (Some(ProjectionOverride::Equirectangular { stereo: mono }), strings::projection_on()),
+        (Some(ProjectionOverride::Equirectangular180 { stereo: mono }), strings::projection_on_180()),
+        (Some(ProjectionOverride::Flat), strings::projection_off()),
     ]
 }
 
@@ -127,52 +129,40 @@ fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool)
     Entry::Item { action, label: label.into(), checked, radio: false, enabled }
 }
 
-fn speed_label(v: f64) -> String {
-    if (v - 1.0).abs() < 1e-9 {
-        return strings::SPEED_NORMAL.to_string();
-    }
-    let mut t = format!("{v:.2}");
-    while t.ends_with('0') {
-        t.pop();
-    }
-    if t.ends_with('.') {
-        t.pop();
-    }
-    format!("{}\u{d7}", t.replace('.', ","))
-}
-
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
+    let video = s.has_media && !s.audio_mode;
     let audio: Vec<Entry> = if s.audio.is_empty() {
-        vec![plain(Action::Audio(0), strings::MENU_NO_TRACKS, false, false)]
+        vec![plain(Action::Audio(0), strings::menu_no_tracks(), false, false)]
     } else {
         s.audio.iter().map(|t| radio(Action::Audio(t.id), t.label.clone(), s.audio_current == Some(t.id))).collect()
     };
-    let mut subtitles = vec![radio(Action::Subtitle(None), strings::SUBTITLES_NONE, s.subtitle_current.is_none())];
+    let mut subtitles = vec![radio(Action::Subtitle(None), strings::subtitles_none(), s.subtitle_current.is_none())];
     subtitles.extend(s.subtitles.iter().map(|t| radio(Action::Subtitle(Some(t.id)), t.label.clone(), s.subtitle_current == Some(t.id))));
     subtitles.push(Entry::Separator);
-    subtitles.push(plain(Action::LoadSubtitles, strings::LOAD_SUBTITLES, false, s.has_media));
-    let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
+    subtitles.push(plain(Action::LoadSubtitles, strings::load_subtitles(), false, s.has_media));
+    let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
     let mut spherical: Vec<Entry> = projection_choices()
         .into_iter()
         .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
         .collect();
     spherical.push(Entry::Separator);
-    spherical.push(plain(Action::ResetView, format!("{}\tR", strings::RESET_VIEW), false, s.is_360));
+    spherical.push(plain(Action::ResetView, strings::menu_shortcut(strings::reset_view(), "R"), false, s.is_360));
     vec![
-        Entry::Submenu { label: strings::MENU_AUDIO.into(), enabled: !s.audio.is_empty(), items: audio },
-        Entry::Submenu { label: strings::MENU_SUBTITLES.into(), enabled: s.has_media, items: subtitles },
-        Entry::Submenu { label: strings::MENU_SPEED.into(), enabled: s.has_media, items: speeds },
-        Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: s.has_media, items: aspects },
-        Entry::Submenu { label: strings::MENU_360.into(), enabled: s.has_media, items: spherical },
+        Entry::Submenu { label: strings::menu_audio().into(), enabled: !s.audio.is_empty(), items: audio },
+        Entry::Submenu { label: strings::menu_subtitles().into(), enabled: s.has_media, items: subtitles },
+        Entry::Submenu { label: strings::menu_speed().into(), enabled: s.has_media, items: speeds },
+        Entry::Submenu { label: strings::menu_aspect().into(), enabled: video, items: aspects },
+        Entry::Submenu { label: strings::menu_360().into(), enabled: video, items: spherical },
         Entry::Separator,
-        plain(Action::ToggleTopmost, strings::ALWAYS_ON_TOP, s.topmost || s.pip, !s.pip),
-        plain(Action::TogglePip, format!("{}\tI", strings::PICTURE_IN_PICTURE), s.pip, s.has_media),
+        plain(Action::ToggleTopmost, strings::always_on_top(), s.topmost || s.pip, !s.pip),
+        plain(Action::TogglePip, strings::menu_shortcut(strings::picture_in_picture(), "I"), s.pip, video),
         Entry::Separator,
-        plain(Action::OpenFile, format!("{}\tCtrl+O", strings::MENU_OPEN_FILE), false, true),
-        plain(Action::OpenSettings, format!("{}\tCtrl+,", strings::MENU_SETTINGS), false, true),
-        plain(Action::OpenAbout, strings::MENU_ABOUT, false, true),
+        plain(Action::OpenFile, strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"), false, true),
+        plain(Action::OpenSettings, strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"), false, true),
+        plain(Action::Screenshot, strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"), false, video),
+        plain(Action::OpenAbout, strings::menu_about(), false, true),
     ]
 }
 
@@ -351,19 +341,19 @@ mod tests {
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
-        assert_eq!(checked_labels(&entries[1]), vec![strings::SUBTITLES_NONE]);
-        assert_eq!(checked_labels(&entries[2]), vec![strings::SPEED_NORMAL]);
+        assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
+        assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
         assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
     }
 
     #[test]
     fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
         let mut s = state();
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_AUTO]);
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_auto()]);
         s.projection = Some(ProjectionOverride::Flat);
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_OFF]);
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_off()]);
         s.projection = Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::Mono });
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_ON_180]);
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_on_180()]);
         let reset_enabled = |s: &MenuState| match &build(s)[4] {
             Entry::Submenu { items, .. } => items.iter().any(|i| matches!(i, Entry::Item { action: Action::ResetView, enabled: true, .. })),
             _ => false,
@@ -402,10 +392,10 @@ mod tests {
 
     #[test]
     fn speed_labels_and_mnemonics() {
-        assert_eq!(speed_label(1.0), strings::SPEED_NORMAL);
-        assert_eq!(speed_label(0.75), "0,75\u{d7}");
-        assert_eq!(speed_label(1.5), "1,5\u{d7}");
-        assert_eq!(speed_label(2.0), "2\u{d7}");
+        assert_eq!(strings::speed_label(1.0), strings::speed_normal());
+        assert_eq!(strings::speed_label(0.75), "0,75\u{d7}");
+        assert_eq!(strings::speed_label(1.5), "1,5\u{d7}");
+        assert_eq!(strings::speed_label(2.0), "2\u{d7}");
         assert_eq!(menu_text("Rock & Roll"), "Rock && Roll");
         assert_eq!(Aspect::Cinema21x9.ratio(), Some(21.0 / 9.0));
         assert_eq!(Aspect::Auto.ratio(), None);

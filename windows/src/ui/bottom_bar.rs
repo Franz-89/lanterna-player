@@ -2,6 +2,7 @@
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph, hit_test, track_segments};
+use crate::strings;
 use crate::theme;
 use crate::util::{Rect, fmt_time};
 
@@ -31,6 +32,8 @@ pub enum BarMode {
     Full,
     /// Picture-in-Picture: restore, play/pause and close only.
     Pip,
+    /// Two rows of controls to the right of the cover in the compact audio window.
+    Audio,
 }
 
 impl BarMode {
@@ -38,6 +41,7 @@ impl BarMode {
         match self {
             BarMode::Full => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
+            BarMode::Audio => theme::AUDIO_BAR_H,
         }
     }
 
@@ -45,6 +49,7 @@ impl BarMode {
         match self {
             BarMode::Full => theme::BAR_MARGIN,
             BarMode::Pip => theme::PIP_BAR_MARGIN,
+            BarMode::Audio => theme::AUDIO_PAD,
         }
     }
 }
@@ -59,6 +64,29 @@ pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
             (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
             (WidgetId::PlayPause, btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE)),
             (WidgetId::Close, btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE)),
+        ];
+    }
+    if mode == BarMode::Audio {
+        let time_y = 14.0;
+        let controls_y = 46.0;
+        let button = |x, side| Rect::new(x, controls_y - side / 2.0, side, side);
+        let small = 28.0;
+        let play = 36.0;
+        let pad = 8.0;
+        let elapsed = Rect::new(pad, time_y - 10.0, 47.0, 20.0);
+        let total = Rect::new(width - pad - 54.0, time_y - 10.0, 54.0, 20.0);
+        let seek_x = elapsed.right() + 8.0;
+        let vol_w = (width - 148.0).clamp(34.0, VOLUME_W);
+        let vol_x = width - pad - vol_w;
+        return vec![
+            (WidgetId::Elapsed, elapsed),
+            (WidgetId::Seek, Rect::new(seek_x, time_y - SEEK_TRACK_H / 2.0, (total.x - seek_x - 8.0).max(1.0), SEEK_TRACK_H)),
+            (WidgetId::Total, total),
+            (WidgetId::Previous, button(pad, small)),
+            (WidgetId::PlayPause, button(pad + small, play)),
+            (WidgetId::Next, button(pad + small + play, small)),
+            (WidgetId::Mute, button(vol_x - small - 6.0, small)),
+            (WidgetId::Volume, Rect::new(vol_x, controls_y - VOLUME_TRACK_H / 2.0, vol_w, VOLUME_TRACK_H)),
         ];
     }
     // Least important elements go first: volume, then previous/next/mute, then the times.
@@ -202,15 +230,24 @@ impl BottomBar {
             w.kind = Kind::Label { text: fmt_time(v.position), right_aligned: true };
         });
         set(self, WidgetId::Total, &|w| {
-            let text = if v.show_remaining { format!("\u{2212}{}", fmt_time(dur - v.position)) } else { fmt_time(dur) };
+            let text = if v.show_remaining { strings::remaining_time(dur - v.position) } else { fmt_time(dur) };
             w.enabled = v.has_media;
             w.kind = Kind::Label { text, right_aligned: false };
         });
         set(self, WidgetId::Seek, &|w| {
             w.enabled = v.has_media && dur > 0.0;
+            // time-pos arrives many times a second: move the knob and the buffered fill only by a
+            // visible amount (a quarter dip, under half a pixel up to 200% scale), so an unchanged
+            // picture costs no redraw. Matters in the audio window, where the bar never hides.
+            let min_step = 0.25 / w.rect.w.max(1.0);
             if let Some(s) = w.slider_mut() {
-                s.value = frac(v.position);
-                s.buffered = frac(v.buffered).max(s.value);
+                let (value, buffered) = (frac(v.position), frac(v.buffered));
+                if (value - s.value).abs() >= min_step || value == 0.0 || value == 1.0 {
+                    s.value = value;
+                }
+                if (buffered - s.buffered).abs() >= min_step || buffered <= s.value {
+                    s.buffered = buffered.max(s.value);
+                }
                 s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
             }
         });
@@ -366,6 +403,20 @@ mod tests {
 
     fn rect_of(l: &[(WidgetId, Rect)], id: WidgetId) -> Option<Rect> {
         l.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+    }
+
+    #[test]
+    fn audio_controls_fit_at_minimum_width() {
+        let cover = theme::AUDIO_CLIENT_H as f32 - 2.0 * theme::AUDIO_PAD;
+        let width = theme::AUDIO_MIN_W as f32 - cover - 3.0 * theme::AUDIO_PAD;
+        let layout = compute_layout(width, BarMode::Audio);
+        for (i, (id, r)) in layout.iter().enumerate() {
+            assert!(r.x >= 0.0 && r.right() <= width && r.y >= 0.0 && r.bottom() <= theme::AUDIO_BAR_H);
+            for (other, s) in &layout[..i] {
+                assert!(r.right() <= s.x || s.right() <= r.x || r.bottom() <= s.y || s.bottom() <= r.y,
+                    "{id:?} overlaps {other:?}");
+            }
+        }
     }
 
     #[test]

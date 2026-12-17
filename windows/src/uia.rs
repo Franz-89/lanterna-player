@@ -23,7 +23,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
     UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRect, UiaReturnRawElementProvider,
+    UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, UiaReturnRawElementProvider,
     UiaRootObjectId,
 };
 use windows::core::{BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement};
@@ -40,6 +40,8 @@ pub enum ElemId {
     Bar(WidgetId),
     /// The 360 compass (a "reset view" button).
     Compass,
+    AudioTitle,
+    AudioDetails,
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`.
@@ -62,6 +64,8 @@ impl ElemId {
             ElemId::Root => 0,
             ElemId::Bar(w) => 100 + w as i32,
             ElemId::Compass => 150,
+            ElemId::AudioTitle => 151,
+            ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::Row(i) => 300 + i as i32,
@@ -509,6 +513,22 @@ pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let provider = root(hwnd.0 as isize);
     // SAFETY: the provider outlives the call; UI Automation takes its own reference.
     Some(unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) })
+}
+
+/// Whether any UI Automation client is listening, so callers can skip work that only feeds events.
+pub fn clients_are_listening() -> bool {
+    // SAFETY: plain query.
+    unsafe { UiaClientsAreListening() }.as_bool()
+}
+
+/// Tells listening clients that the name of `id` changed, so cached names are dropped.
+pub fn raise_name_changed(hwnd: HWND, id: ElemId, old: &str, new: &str) {
+    let provider= if id == ElemId::Root { root(hwnd.0 as isize) } else { element(hwnd.0 as isize, id) };
+    let (old, new) = (VARIANT::from(old), VARIANT::from(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe { UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_NamePropertyId, &old, &new) } {
+        log::debug!("cannot raise the name change event: {e}");
+    }
 }
 
 /// Tells listening clients that the keyboard focus moved to `id`.

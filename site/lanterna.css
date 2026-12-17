@@ -963,6 +963,7 @@
   /* Shared type and controls */
   .nav .nav__logo { display: inline-flex; gap: 9px; align-items: center; font-weight: 600; }
   .nav__logo img { object-fit: contain; }
+  .tm { font-size: .5em; font-weight: 500; vertical-align: super; line-height: 0; margin-left: .1em; opacity: .8; }
   .nav .nav__logo { position: relative; }
   .nav .nav__logo::before { content: ""; position: absolute; inset: -10px -4px; }
   #playlist, #settings { scroll-margin-top: 96px; }

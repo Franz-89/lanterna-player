@@ -23,6 +23,9 @@ pub struct Track {
     pub default: bool,
     pub forced: bool,
     pub external: bool,
+    /// The video track is an attached cover image.
+    #[serde(default)]
+    pub albumart: bool,
 }
 
 /// Preferences driving the choice.
@@ -139,6 +142,15 @@ fn choose_auto_subtitle<'a>(subs: &[&'a Track], audio: Option<&Track>, prefs: &T
 mod tests {
     use super::*;
 
+    #[test]
+    fn older_tracks_deserialize_without_albumart() {
+        let track: Track = serde_json::from_str(
+            r#"{"id":1,"kind":"Video","default":false,"forced":false,"external":false}"#,
+        )
+        .unwrap();
+        assert!(!track.albumart);
+    }
+
     fn t(id: i64, kind: TrackKind, lang: &str, default: bool, forced: bool) -> Track {
         Track {
             id,
@@ -149,6 +161,7 @@ mod tests {
             default,
             forced,
             external: false,
+            albumart: false,
         }
     }
     fn a(id: i64, lang: &str, default: bool) -> Track {

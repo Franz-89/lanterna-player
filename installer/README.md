@@ -1,15 +1,23 @@
 # Windows installer
 
-Per-user installer built with [Inno Setup 6](https://jrsoftware.org/isinfo.php). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`.
+Per-user installer written in Rust (crate `setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. Inno Setup is no longer used to build it; it keeps the Inno command line (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR= /LOG= /LANG=`).
 
 ## Build
 
 ```powershell
-powershell -File installer\build.ps1            # version from windows\Cargo.toml
-powershell -File installer\build.ps1 -Version 0.1.1
+powershell -File installer\build.ps1                       # version from windows\Cargo.toml
+powershell -File installer\build.ps1 -Version 0.2.1 -OutDir C:\temp\out
 ```
 
-The script builds `lanterna.exe` in release mode, checks that `libmpv-2.dll` is next to it (and that `vendor\libmpv\licenses\README.txt` exists, otherwise it fails early) and compiles `lanterna.iss` with `ISCC.exe`. Output: `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned).
+The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it fails early), then:
+
+1. `cargo build --release -p lanterna -p lanterna-setup` (`lanterna.exe`, `lanterna-uninstall.exe`, `lanterna-pack.exe`);
+2. assembles `target\installer\stage`: `lanterna.exe`, `libmpv-2.dll`, `lanterna-uninstall.exe`, `licenses\` and `THIRD-PARTY-NOTICES.txt`;
+3. signs `lanterna.exe` and `lanterna-uninstall.exe` when a certificate is given;
+4. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
+5. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
+
+Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed. `lanterna.iss` and `gui-lib.ps1` are the old Inno files, kept only until the cleanup step.
 
 ## What it registers
 
@@ -28,7 +36,7 @@ The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app se
 libmpv is an LGPL build made by `windows/tools/build-libmpv.sh`. The installer ships:
 
 - `{app}\licenses\` with the licence texts from `vendor\libmpv\licenses\` (`README.txt` lists every component, its version, licence and source URL);
-- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/main/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
+- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
 
 Both are removed on uninstall. Never ship a GPL libmpv build.
 
@@ -39,7 +47,15 @@ Both are removed on uninstall. Never ship a GPL libmpv build.
 
 ## Test
 
-`installer\test-install.ps1` runs a silent install, launches the installed app with the registered command, upgrades over the running app and uninstalls. It checks files, shortcut, registry entries and that `UserChoice` stays unchanged, that the licence files are installed and removed again, then leaves the machine clean.
+`installer\test-install.ps1` builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
+
+- install (files, licences, uninstaller, version in the uninstall entry), shortcuts and AppUserModelID, registration of ProgIDs, `OpenWithProgids`, `SupportedTypes`, Capabilities, `AutoUpdate` and `Language` for every extension in `core/src/formats.rs`;
+- launch of the sandbox `lanterna.exe` with the registered command (`--profile-dir` in a temp folder), and its closing by PID;
+- upgrade over the running app (closed by Restart Manager, version updated, user data kept, `AutoUpdate = 0` and the absent desktop shortcut kept, unrelated file in the folder kept);
+- uninstall (files, shortcut and registry removed, other programs' `.ext` keys and user data kept);
+- migration from a fake Inno Setup 0.2.0 layout, and the Inno switches `/SILENT /LANG=it`.
+
+The real `UserChoice` default handlers are only read, to prove they never change. Not covered in the sandbox: a silent update started by a genuine installed 0.2.0 app (done in the final verification on the real install).
 
 ## TODO
 

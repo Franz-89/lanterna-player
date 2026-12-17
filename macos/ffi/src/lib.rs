@@ -5,18 +5,19 @@
 //!
 //! Swift-facing API (names are the Swift names):
 //!
-//! - Records and enums: `PlaybackState`, `MediaInfo`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
-//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
+//! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`.
 //! - Error: `LanternaError` (thrown by every fallible call).
 //! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
-//! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`.
+//! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
-//!   `initialView(projection:)`.
+//!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
+//!   `isMediaFile(path:)`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,6 +96,8 @@ pub struct Track {
     pub default: bool,
     pub forced: bool,
     pub external: bool,
+    /// The video track is an attached cover image.
+    pub albumart: bool,
 }
 
 impl From<lc::Track> for Track {
@@ -108,6 +111,7 @@ impl From<lc::Track> for Track {
             default: t.default,
             forced: t.forced,
             external: t.external,
+            albumart: t.albumart,
         }
     }
 }
@@ -287,11 +291,31 @@ impl From<lc::ViewState> for ViewState {
     }
 }
 
+/// Kind of a media file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaKind {
+    Video,
+    Audio,
+}
+
+impl From<lc::MediaKind> for MediaKind {
+    fn from(k: lc::MediaKind) -> Self {
+        match k {
+            lc::MediaKind::Video => MediaKind::Video,
+            lc::MediaKind::Audio => MediaKind::Audio,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MediaInfo {
     pub path: String,
     pub duration: f64,
     pub title: Option<String>,
+    /// Based on the actual tracks. Cover images do not count as video.
+    pub kind: MediaKind,
+    pub artist: Option<String>,
+    pub album: Option<String>,
     /// 0 when the file has no video.
     pub video_width: u32,
     pub video_height: u32,
@@ -309,6 +333,9 @@ impl From<lc::MediaInfo> for MediaInfo {
             path: m.path,
             duration: m.duration,
             title: m.title,
+            kind: m.kind.into(),
+            artist: m.artist,
+            album: m.album,
             video_width: m.video_width,
             video_height: m.video_height,
             tracks: m.tracks.into_iter().map(Into::into).collect(),
@@ -436,6 +463,39 @@ impl From<WindowGeometry> for lc::WindowGeometry {
     }
 }
 
+/// How the window is sized when opening a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WindowSize {
+    Half,
+    Original,
+    Double,
+    Custom,
+}
+
+impl From<lc::settings::WindowSize> for WindowSize {
+    fn from(w: lc::settings::WindowSize) -> Self {
+        use lc::settings::WindowSize as W;
+        match w {
+            W::Half => WindowSize::Half,
+            W::Original => WindowSize::Original,
+            W::Double => WindowSize::Double,
+            W::Custom => WindowSize::Custom,
+        }
+    }
+}
+
+impl From<WindowSize> for lc::settings::WindowSize {
+    fn from(w: WindowSize) -> Self {
+        use lc::settings::WindowSize as W;
+        match w {
+            WindowSize::Half => W::Half,
+            WindowSize::Original => W::Original,
+            WindowSize::Double => W::Double,
+            WindowSize::Custom => W::Custom,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Settings {
     pub audio_languages: Vec<String>,
@@ -446,6 +506,11 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
+    pub auto_update: Option<bool>,
+    /// Interface language code; `None` until chosen in the app.
+    pub ui_language: Option<String>,
+    pub window_size: WindowSize,
     pub window: Option<WindowGeometry>,
 }
 
@@ -460,6 +525,9 @@ impl From<lc::Settings> for Settings {
             hardware_decoding: s.hardware_decoding,
             seek_step_secs: s.seek_step_secs,
             volume_step: s.volume_step,
+            auto_update: s.auto_update,
+            ui_language: s.ui_language,
+            window_size: s.window_size.into(),
             window: s.window.map(Into::into),
         }
     }
@@ -476,6 +544,9 @@ impl From<Settings> for lc::Settings {
             hardware_decoding: s.hardware_decoding,
             seek_step_secs: s.seek_step_secs,
             volume_step: s.volume_step,
+            auto_update: s.auto_update,
+            ui_language: s.ui_language,
+            window_size: s.window_size.into(),
             window: s.window.map(Into::into),
         }
     }
@@ -793,6 +864,12 @@ impl ThumbnailGenerator {
         Ok(path_string(&self.inner.thumbnail_at(Path::new(&path), secs)?))
     }
 
+    /// Path of the JPEG cover art of an audio file, extracting it when it is not cached. `None` for
+    /// video files and for audio files without a cover.
+    pub fn cover_art(&self, path: String) -> Res<Option<String>> {
+        Ok(self.inner.cover_art(Path::new(&path))?.map(|p| path_string(&p)))
+    }
+
     pub fn shutdown(&self) {
         self.inner.shutdown();
     }
@@ -830,4 +907,28 @@ pub fn initial_view(projection: Projection) -> ViewState {
 #[uniffi::export]
 pub fn os_language() -> String {
     lc::os_language()
+}
+
+/// Extensions treated as video, lowercase without the dot.
+#[uniffi::export]
+pub fn video_extensions() -> Vec<String> {
+    lc::formats::VIDEO_EXTENSIONS.iter().map(|e| e.to_string()).collect()
+}
+
+/// Extensions treated as audio, lowercase without the dot.
+#[uniffi::export]
+pub fn audio_extensions() -> Vec<String> {
+    lc::formats::AUDIO_EXTENSIONS.iter().map(|e| e.to_string()).collect()
+}
+
+/// Kind of media a path is by its extension, `None` when it is not a media file.
+#[uniffi::export]
+pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
+    lc::formats::kind_of_path(Path::new(&path)).map(Into::into)
+}
+
+/// Whether the path has a video or audio extension.
+#[uniffi::export]
+pub fn is_media_file(path: String) -> bool {
+    lc::formats::is_media_file(Path::new(&path))
 }

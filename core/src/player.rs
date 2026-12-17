@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::formats::MediaKind;
 use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::FolderPlaylist;
 use crate::projection::{self, Projection, ProjectionOverride};
-use crate::resume::{ResumeRules, ResumeStore};
+use crate::resume::{AUDIO_MIN_RESUME_DURATION, ResumeRules, ResumeStore};
 use crate::settings::Settings;
 use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks};
 use crate::view360::ViewState;
@@ -107,6 +108,10 @@ pub struct MediaInfo {
     pub path: String,
     pub duration: f64,
     pub title: Option<String>,
+    /// Based on the actual tracks. Cover images do not count as video.
+    pub kind: MediaKind,
+    pub artist: Option<String>,
+    pub album: Option<String>,
     /// 0 when the file has no video.
     pub video_width: u32,
     pub video_height: u32,
@@ -187,12 +192,11 @@ struct FileCtx {
     playlist: Option<FolderPlaylist>,
     key: Option<String>,
     loaded: bool,
+    kind: Option<MediaKind>,
     /// Resume target just applied; saves are skipped until the position gets there.
     guard: Option<(f64, Instant)>,
     seek_flag: bool,
     eof_notified: bool,
-    /// Resume position passed to `loadfile` as `start=`.
-    resume_start: Option<f64>,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
     pending: Option<MediaInfo>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
@@ -268,6 +272,7 @@ impl Player {
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
+            opt("audio-display", "no"),
             opt("hwdec", if config.settings.hardware_decoding { "auto-safe" } else { "no" }),
             opt("osc", "no"),
             opt("osd-level", "0"),
@@ -795,14 +800,11 @@ impl Shared {
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let p = path_str(path)?;
         self.save_resume();
-        let key = file_key(path).ok();
-        let start = self.resume_start(key.as_deref());
         {
             let mut f = lock(&self.file);
             f.loaded = false;
-            f.key = key;
-            f.guard = start.map(|s| (s, Instant::now()));
-            f.resume_start = start;
+            f.key = None;
+            f.guard = None;
             f.pending = None;
             f.chosen = None;
             f.detect = spawn_detection(path);
@@ -818,17 +820,7 @@ impl Shared {
             v.override_ = None;
             v.detected = None;
         }
-        let result = match start {
-            // The position goes in as a per-file option: no seek after loading.
-            Some(secs) => self.mpv.command(&["loadfile", p, "replace", "-1", &format!("start={secs:.3}")]),
-            None => self.mpv.command(&["loadfile", p, "replace"]),
-        };
-        if result.is_err() {
-            let mut f = lock(&self.file);
-            f.guard = None;
-            f.resume_start = None;
-        }
-        result
+        self.mpv.command(&["loadfile", p, "replace"])
     }
 
     /// Waits for the detection started by `load`, makes the result the file's metadata and puts mpv
@@ -968,13 +960,25 @@ impl Shared {
         }
     }
 
-    /// Stored position to start from, if resuming is on and the entry passes the rules.
-    fn resume_start(&self, key: Option<&str>) -> Option<f64> {
-        if !lock(&self.settings).remember_position {
+    fn resume_rules(&self, kind: MediaKind) -> ResumeRules {
+        match kind {
+            MediaKind::Audio => ResumeRules { min_duration: AUDIO_MIN_RESUME_DURATION, ..self.rules },
+            MediaKind::Video => self.rules,
+        }
+    }
+
+    /// Sets the per-file start position before playback can produce its first frame.
+    fn apply_resume(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
+        let rules = self.resume_rules(info.kind);
+        if !lock(&self.settings).remember_position || info.duration < rules.min_duration {
             return None;
         }
-        let entry = lock(&self.resume).get(key?).cloned()?;
-        self.rules.should_resume(entry.position, entry.duration).then_some(entry.position)
+        let start = lock(&self.resume).resume_position(key?, &rules)?;
+        if let Err(e) = self.mpv.set_property_string("file-local-options/start", &format!("{start:.3}")) {
+            log::warn!("cannot set the resume position: {e}");
+            return None;
+        }
+        Some(start)
     }
 
     fn track_prefs(&self) -> TrackPrefs {
@@ -1027,8 +1031,12 @@ impl Shared {
         let choice = self.apply_choice(&tracks);
         let path = self.mpv.get_property_string("path").unwrap_or_default();
         let projection = self.prepare_projection();
-        let info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        let key = file_key(Path::new(&info.path)).ok();
+        info.resume_position = self.apply_resume(key.as_deref(), &info);
         let mut f = lock(&self.file);
+        f.key = key;
+        f.guard = info.resume_position.map(|s| (s, Instant::now()));
         f.pending = Some(info);
         f.chosen = Some(choice);
     }
@@ -1047,16 +1055,16 @@ impl Shared {
         if !lock(&self.settings).remember_position {
             return;
         }
-        let (key, position, duration) = {
+        let (key, kind, position, duration) = {
             let f = lock(&self.file);
             if !f.loaded || f.eof_notified || f.guard.is_some() {
                 return;
             }
-            let Some(key) = f.key.clone() else { return };
+            let (Some(key), Some(kind)) = (f.key.clone(), f.kind) else { return };
             let st = lock(&self.state);
-            (key, st.position, st.duration)
+            (key, kind, st.position, st.duration)
         };
-        if !(duration > 0.0 && position.is_finite() && position >= 0.0) {
+        if !(self.resume_rules(kind).accepts_duration(duration) && position.is_finite() && position >= 0.0) {
             return;
         }
         let mut r = lock(&self.resume);
@@ -1275,9 +1283,9 @@ impl Shared {
     /// at once, without a single call into mpv that could wait for the video output.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
-        let (pending, resume_start, key, observed, mut chosen) = {
+        let (pending, key, observed, mut chosen) = {
             let mut f = lock(&self.file);
-            (f.pending.take(), f.resume_start, f.key.clone(), f.observed_tracks.clone(), f.chosen.take())
+            (f.pending.take(), f.key.clone(), f.observed_tracks.clone(), f.chosen.take())
         };
         let mut info = pending.unwrap_or_else(|| {
             // The hook did not run (it always should): read what is needed now and choose the tracks late.
@@ -1299,7 +1307,7 @@ impl Shared {
         if info.path.is_empty() {
             info.path = lock(&self.state).path.clone().unwrap_or_default();
         }
-        if info.video_width == 0 && info.tracks.iter().any(|t| t.kind == TrackKind::Video) {
+        if info.video_width == 0 && info.kind == MediaKind::Video {
             // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
             info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
             info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
@@ -1309,6 +1317,7 @@ impl Shared {
             let mut f = lock(&self.file);
             f.loaded = true;
             f.key = key;
+            f.kind = Some(info.kind);
             f.eof_notified = false;
             f.tracks = info.tracks.clone();
         }
@@ -1317,7 +1326,7 @@ impl Shared {
             if info.duration > 0.0 {
                 st.duration = info.duration;
             }
-            if let Some(start) = resume_start {
+            if let Some(start) = info.resume_position {
                 st.position = start;
             }
             if let Some(c) = chosen {
@@ -1325,7 +1334,6 @@ impl Shared {
                 st.subtitle_track = c.subtitle;
             }
         }
-        info.resume_position = resume_start;
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
     }
 
@@ -1392,11 +1400,20 @@ fn track_id(v: &MpvNode) -> Option<i64> {
 
 fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, projection: Projection) -> MediaInfo {
     let chapters = mpv.get_property_node("chapter-list").map(|n| parse_chapters(&n)).unwrap_or_default();
+    let metadata = mpv.get_property_node("metadata").unwrap_or(MpvNode::None);
+    let tags: Vec<_> = match &metadata {
+        MpvNode::Map(pairs) => pairs.iter().filter_map(|(key, value)| Some((key.as_str(), value.as_str()?))).collect(),
+        _ => Vec::new(),
+    };
+    let (artist, album) = artist_and_album(&tags);
     let (w, h) = video_size_from_tracks(list);
     MediaInfo {
         path,
         duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
         title: mpv.get_property_string("media-title").ok().filter(|t| !t.is_empty()),
+        kind: media_kind_from_tracks(&tracks),
+        artist: artist.map(str::to_owned),
+        album: album.map(str::to_owned),
         video_width: w,
         video_height: h,
         tracks,
@@ -1405,6 +1422,22 @@ fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, 
         projection,
         loaded_at: Instant::now(),
     }
+}
+
+pub(crate) fn media_kind_from_tracks(tracks: &[Track]) -> MediaKind {
+    if tracks.iter().any(|t| t.kind == TrackKind::Video && !t.albumart) {
+        MediaKind::Video
+    } else {
+        MediaKind::Audio
+    }
+}
+
+fn artist_and_album<'a>(tags: &[(&str, &'a str)]) -> (Option<&'a str>, Option<&'a str>) {
+    let find = |name| {
+        tags.iter().find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_empty()).map(|(_, value)| *value)
+    };
+    let artist = find("artist").or_else(|| find("album_artist")).or_else(|| find("album artist"));
+    (artist, find("album"))
 }
 
 fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
@@ -1443,6 +1476,7 @@ pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
                 default: flag("default"),
                 forced: flag("forced"),
                 external: flag("external"),
+                albumart: flag("albumart"),
             })
         })
         .collect()
@@ -1501,6 +1535,33 @@ mod tests {
         assert!(t[0].default);
         assert!(t[1].forced && t[1].external);
         assert_eq!(parse_tracks(&MpvNode::None), vec![]);
+    }
+
+    #[test]
+    fn only_a_real_video_track_makes_media_video() {
+        let list = MpvNode::Array(vec![
+            map(vec![("type", MpvNode::String("audio".into())), ("id", MpvNode::Int(1))]),
+            map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(1)), ("albumart", MpvNode::Flag(true))]),
+            map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(2))]),
+        ]);
+        let tracks = parse_tracks(&list);
+        assert!(tracks[1].albumart);
+        assert!(!tracks[2].albumart);
+        assert_eq!(media_kind_from_tracks(&[]), MediaKind::Audio);
+        assert_eq!(media_kind_from_tracks(&tracks[..1]), MediaKind::Audio);
+        assert_eq!(media_kind_from_tracks(&tracks[..2]), MediaKind::Audio);
+        assert_eq!(media_kind_from_tracks(&tracks), MediaKind::Video);
+    }
+
+    #[test]
+    fn metadata_prefers_artist_then_album_artist_and_ignores_empty_tags() {
+        let tags = [("ALBUM_ARTIST", "Various"), ("ARTIST", "Lanterna"), ("Album", "Samples")];
+        assert_eq!(artist_and_album(&tags), (Some("Lanterna"), Some("Samples")));
+        let tags = [("Artist", ""), ("Album Artist", "Compilation"), ("ALBUM", "")];
+        assert_eq!(artist_and_album(&tags), (Some("Compilation"), None));
+        let tags = [("album artist", "Other"), ("ALBUM_ARTIST", "Various")];
+        assert_eq!(artist_and_album(&tags), (Some("Various"), None));
+        assert_eq!(artist_and_album(&[("title", "Test Tone")]), (None, None));
     }
 
     #[test]

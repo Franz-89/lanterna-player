@@ -109,7 +109,7 @@ pub struct Taskbar {
     next: HICON,
     play: HICON,
     pause: HICON,
-    last: Option<ThumbState>,
+    last: Option<(ThumbState, strings::Lang)>,
     gate: ProgressGate,
 }
 
@@ -145,9 +145,9 @@ impl Taskbar {
             dwFlags: THBF_DISABLED,
         };
         let buttons = [
-            button(BUTTON_PREVIOUS, t.previous, strings::ACC_PREVIOUS),
-            button(BUTTON_PLAY_PAUSE, t.play, strings::ACC_PLAY),
-            button(BUTTON_NEXT, t.next, strings::ACC_NEXT),
+            button(BUTTON_PREVIOUS, t.previous, strings::acc_previous()),
+            button(BUTTON_PLAY_PAUSE, t.play, strings::acc_play()),
+            button(BUTTON_NEXT, t.next, strings::acc_next()),
         ];
         // SAFETY: the array outlives the call.
         unsafe { t.list.ThumbBarAddButtons(hwnd, &buttons)? };
@@ -181,10 +181,10 @@ impl Taskbar {
 
     /// Brings the buttons in line with `state` (only when something changed).
     pub fn update(&mut self, state: ThumbState) {
-        if self.last == Some(state) {
+        let current = (state, strings::language());
+        if self.last == Some(current) {
             return;
         }
-        self.last = Some(state);
         let button = |id: u32, icon: HICON, text: &str, enabled: bool| THUMBBUTTON {
             dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
             iId: id,
@@ -194,18 +194,20 @@ impl Taskbar {
             dwFlags: flags(enabled),
         };
         let buttons = [
-            button(BUTTON_PREVIOUS, self.previous, strings::ACC_PREVIOUS, state.can_previous),
+            button(BUTTON_PREVIOUS, self.previous, strings::acc_previous(), state.can_previous),
             button(
                 BUTTON_PLAY_PAUSE,
                 if state.playing { self.pause } else { self.play },
-                if state.playing { strings::ACC_PAUSE } else { strings::ACC_PLAY },
+                if state.playing { strings::acc_pause() } else { strings::acc_play() },
                 state.has_media,
             ),
-            button(BUTTON_NEXT, self.next, strings::ACC_NEXT, state.can_next),
+            button(BUTTON_NEXT, self.next, strings::acc_next(), state.can_next),
         ];
         // SAFETY: the array outlives the call.
         if let Err(e) = unsafe { self.list.ThumbBarUpdateButtons(self.hwnd, &buttons) } {
             log::debug!("cannot update the taskbar buttons: {e}");
+        } else {
+            self.last = Some(current);
         }
     }
 }
