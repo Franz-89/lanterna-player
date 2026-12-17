@@ -98,6 +98,7 @@ final class ControlsView: NSView {
     /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
     func setSettingsProgress(_ progress: CGFloat) {
         settingsProgress = progress
+        audio.alphaValue = SettingsLayout.barDim(progress: progress)
         layoutChildren()
         if isShown { bottomBar.alphaValue = shownAlpha }
     }
