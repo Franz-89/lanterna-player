@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// again, the window title, the empty state, the controls' accessibility names and the open panels take the
     /// new texts; context menus, the Dock menu and on-screen messages are made from `Strings` when shown.
     private func languageChanged() {
+        AppLanguagePreference.apply(setting: controller?.settings?.uiLanguage)
         Strings.setLanguage(InterfaceLanguage.resolve(controller?.settings))
         menu.install()
         empty.refreshLanguage()

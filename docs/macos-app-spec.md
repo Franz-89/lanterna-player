@@ -195,13 +195,13 @@ Port of the Windows About panel (`docs/windows-app-spec.md`, "About panel") with
 - Choice at launch (`InterfaceLanguage`): core `Settings.uiLanguage`, then the first macOS preferred language that maps to a bundled one (any `pt-*` is pt-BR; `zh-Hans*`/`zh-CN`/`zh-SG` are zh-Hans; Traditional Chinese never matches), then English.
 - Settings panel: first row "Lingua" (stepper): "Automatica", then each language in its own name. Picking one saves `uiLanguage` and applies at once: menu bar rebuilt, window title, empty state, accessibility names and open panels refreshed; context menus, Dock menu and OSD are built from `Strings` when shown. "Automatica" clears the setting.
 - Audio and subtitle language names follow the interface language.
-- `Info.plist` lists the 10 `CFBundleLocalizations` (development region en). System dialogs (the Open panel's buttons) follow macOS's own language, not the app's choice.
+- `Info.plist` lists the 10 `CFBundleLocalizations` (development region en). Items macOS adds by itself (app menu "Quit and Keep Windows", Window-menu tiling entries, the Open panel) are localized by AppKit at launch from the per-app `AppleLanguages` preference, so `AppLanguagePreference` writes the chosen code there (when the choice changes, and at launch when a language is chosen) and they follow from the next launch; "Automatica" removes the key. At launch "Automatica" leaves it alone, so a per-app language set in System Settings stays. Because the override changes `Locale.preferredLanguages`, `SystemLanguage` reads the user's global `AppleLanguages` list instead (for "Automatica" and for the first-run language passed to the core).
 
 ## Persistence
 
 - Window frame (core `WindowGeometry`, in AppKit global screen coordinates in points, rounded; `maximized` means zoomed) and volume restored on the next launch; resume, track choice and folder playlist come from the core.
 - The settings file lives in `~/Library/Application Support/Lanterna` and is never shared with Windows. A saved frame that is no longer at least half visible on a connected screen, or is smaller than the minimum size, is ignored and the default size is used.
-- First-run audio and subtitle languages come from the macOS language: the app passes `Locale.preferredLanguages.first` (e.g. "it-IT") to `loadSettings(dir:language:)` (core `Settings::load_with_language`), because an app started from Finder or the Dock usually has no `LANG`. An existing `settings.toml` is never changed by it.
+- First-run audio and subtitle languages come from the macOS language: the app passes the first of `SystemLanguage.preferred` (e.g. "it-IT") to `loadSettings(dir:language:)` (core `Settings::load_with_language`), because an app started from Finder or the Dock usually has no `LANG`. An existing `settings.toml` is never changed by it.
 - 4.A uses the settings defaults; there is no settings window until 4.B (the TOML file can be edited by hand).
 - All interface text, including menu items AppKit would otherwise name (Hide, Quit, Window…), comes from `Strings.swift` in the interface language (see "Interface languages").
 
