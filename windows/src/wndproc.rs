@@ -12,21 +12,22 @@ use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUS
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW, IDC_SIZEALL, LoadCursorW, MINMAXINFO,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEALL, LoadCursorW, MINMAXINFO, SC_MAXIMIZE,
     PostMessageW, PostQuitMessage, SIZE_MINIMIZED, SendMessageW, SetCursor, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
-    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_GETOBJECT, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN,
-    WM_TIMER,
+    WM_SYSCOMMAND, WM_TIMER, WM_QUERYENDSESSION, WM_ENDSESSION,
 };
 
 use crate::app::{
-    self, DEFER_SIZE, TIMER_ANIM, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD,
-    TIMER_THUMB, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_THUMB, with_app,
+    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_THUMB, with_app,
 };
 use crate::engine::WM_CORE;
 use crate::menu;
-use crate::smtc::{self, WM_SMTC};
+use crate::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::util::{hiword, loword, point_of, wheel_delta};
 use crate::{single, taskbar, theme, uia, window};
 
@@ -131,11 +132,26 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 window::constrain_aspect(&mut *(lp.0 as *mut RECT), wp.0 as u32, window::pip_aspect(), min);
                 LRESULT(1)
             }
+            WM_NCHITTEST if window::audio_framed() => {
+                let hit = DefWindowProcW(hwnd, msg, wp, lp);
+                match hit.0 as u32 {
+                    HTTOP | HTBOTTOM => LRESULT(HTBORDER as isize),
+                    HTTOPLEFT | HTBOTTOMLEFT => LRESULT(HTLEFT as isize),
+                    HTTOPRIGHT | HTBOTTOMRIGHT => LRESULT(HTRIGHT as isize),
+                    _ => hit,
+                }
+            }
+            WM_SYSCOMMAND if window::audio_framed() && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE => LRESULT(0),
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let (w, h) = if window::pip_active() {
                     let w = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
                     (w, (w as f32 / window::pip_aspect()).ceil() as i32)
+                } else if window::audio_framed() && window::normal(hwnd) {
+                    // Not while maximized: the max track size would also clamp the maximized height.
+                    let size = window::audio_outer_size(window::dpi_of(hwnd), theme::AUDIO_MIN_W);
+                    info.ptMaxTrackSize.y = size.1;
+                    size
                 } else {
                     window::min_outer_size(window::dpi_of(hwnd))
                 };
@@ -163,6 +179,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 call(app::App::on_enter_size_move);
                 LRESULT(0)
             }
+            WM_EXITSIZEMOVE => {
+                if window::audio_framed() {
+                    call(app::App::on_exit_size_move);
+                }
+                LRESULT(0)
+            }
             WM_CORE => {
                 call(app::App::on_core_events);
                 LRESULT(0)
@@ -187,6 +209,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 if let Some(key) = smtc::key_of(wp) {
                     call(|a| a.on_media_key(key));
                 }
+                LRESULT(0)
+            }
+            WM_SMTC_THUMBNAIL => {
+                call(|a| a.on_smtc_thumbnail_ready());
                 LRESULT(0)
             }
             WM_COPYDATA => match single::decode(lp) {
@@ -226,6 +252,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_OSD => call(app::App::on_osd_timer),
                     TIMER_THUMB => call(app::App::on_thumb_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
+                    TIMER_UPDATE => call(app::App::on_update_timer),
+                    TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),
+                    TIMER_CAST_TICK => call(app::App::on_cast_tick),
+                    TIMER_CAST_RECAST => call(app::App::on_cast_recast_timer),
                     TIMER_MEASURE | TIMER_MEASURE_LIMIT => call(app::App::on_measure_timer),
                     _ => {}
                 }
@@ -316,6 +346,14 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_CLOSE => {
                 if with_app(app::App::close_requested).is_err() {
                     let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            // Never block a shutdown; the state is saved when WM_ENDSESSION confirms it.
+            WM_QUERYENDSESSION => LRESULT(1),
+            WM_ENDSESSION => {
+                if wp.0 != 0 {
+                    let _ = with_app(|a| a.end_session(lp.0 as u32));
                 }
                 LRESULT(0)
             }

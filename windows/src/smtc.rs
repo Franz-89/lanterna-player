@@ -2,14 +2,19 @@
 //! screen. The system calls back on a thread-pool thread, so button presses are only posted to the
 //! UI thread as a window message.
 
+use std::cell::RefCell;
+use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use lanterna_core::formats::MediaKind;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
     SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
     SystemMediaTransportControlsTimelineProperties,
 };
+use windows::Storage::{StorageFile, Streams::RandomAccessStreamReference};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -17,6 +22,7 @@ use windows::core::HSTRING;
 
 /// Posted to the main window when a media key or the flyout asks for something.
 pub const WM_SMTC: u32 = WM_APP + 5;
+pub const WM_SMTC_THUMBNAIL: u32 = WM_APP + 7;
 
 /// `wParam` of [`WM_SMTC`] for a seek request; the position (milliseconds) is in [`SEEK_MS`].
 const KEY_SEEK: usize = 100;
@@ -53,12 +59,16 @@ pub enum Status {
     Stopped,
 }
 
+type ThumbnailSlot = Arc<Mutex<Option<RandomAccessStreamReference>>>;
+
 pub struct Smtc {
+    hwnd: HWND,
     controls: SystemMediaTransportControls,
     buttons: Option<(bool, bool)>,
     status: Option<Status>,
     button_token: i64,
     seek_token: i64,
+    thumbnail: RefCell<Option<ThumbnailSlot>>,
 }
 
 fn ticks(secs: f64) -> TimeSpan {
@@ -120,19 +130,77 @@ impl Smtc {
             }
             Ok(())
         }))?;
-        Ok(Smtc { controls, buttons: None, status: None, button_token, seek_token })
+        Ok(Smtc { hwnd, controls, buttons: None, status: None, button_token, seek_token, thumbnail: RefCell::new(None) })
     }
 
-    /// Title shown in the flyout; the file name when the media has none.
-    pub fn set_title(&self, title: &str) {
+    /// Metadata shown in the flyout.
+    pub fn set_metadata(&self, kind: MediaKind, title: &str, artist: Option<&str>, album: Option<&str>) {
         let result = (|| {
             let updater = self.controls.DisplayUpdater()?;
-            updater.SetType(MediaPlaybackType::Video)?;
-            updater.VideoProperties()?.SetTitle(&HSTRING::from(title))?;
+            match kind {
+                MediaKind::Video => {
+                    updater.SetType(MediaPlaybackType::Video)?;
+                    updater.VideoProperties()?.SetTitle(&HSTRING::from(title))?;
+                }
+                MediaKind::Audio => {
+                    updater.SetType(MediaPlaybackType::Music)?;
+                    let music = updater.MusicProperties()?;
+                    music.SetTitle(&HSTRING::from(title))?;
+                    music.SetArtist(&HSTRING::from(artist.unwrap_or_default()))?;
+                    music.SetAlbumTitle(&HSTRING::from(album.unwrap_or_default()))?;
+                }
+            }
             updater.Update()
         })();
         if let Err(e) = result {
-            log::debug!("cannot update the now-playing title: {e}");
+            log::debug!("cannot update the now-playing metadata: {e}");
+        }
+    }
+
+    pub fn set_thumbnail(&self, path: Option<&Path>) {
+        // Every request owns its result slot. Once replaced, a late completion can only
+        // write to its old slot, which the UI can no longer read.
+        let previous = self.thumbnail.borrow_mut().take();
+        let Some(path) = path else {
+            if previous.is_some() {
+                self.apply_thumbnail(None);
+            }
+            return;
+        };
+        let slot: ThumbnailSlot = Arc::default();
+        let result = Arc::clone(&slot);
+        let raw = self.hwnd.0 as isize;
+        let started = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str())).and_then(|op| {
+            op.when(move |file| match file.and_then(|file| RandomAccessStreamReference::CreateFromFile(&file)) {
+                Ok(thumbnail) => {
+                    *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(thumbnail);
+                    // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_SMTC_THUMBNAIL, WPARAM(0), LPARAM(0));
+                    }
+                }
+                Err(e) => log::debug!("cannot open the now-playing cover: {e}"),
+            })
+        });
+        match started {
+            Ok(()) => *self.thumbnail.borrow_mut() = Some(slot),
+            Err(e) => log::debug!("cannot request the now-playing cover: {e}"),
+        }
+    }
+
+    pub fn on_thumbnail_ready(&self) {
+        let thumbnail = self.thumbnail.borrow().as_ref().and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if let Some(thumbnail) = thumbnail {
+            self.apply_thumbnail(Some(&thumbnail));
+        }
+    }
+
+    fn apply_thumbnail(&self, thumbnail: Option<&RandomAccessStreamReference>) {
+        if let Err(e) = self.controls.DisplayUpdater().and_then(|updater| {
+            updater.SetThumbnail(thumbnail)?;
+            updater.Update()
+        }) {
+            log::debug!("cannot update the now-playing cover: {e}");
         }
     }
 

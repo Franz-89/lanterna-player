@@ -4,29 +4,31 @@
 //! the application (`app.rs`). All geometry here is in device-independent pixels unless a name
 //! ends in `_px`.
 
-pub mod anim;
+mod audio;
 pub mod bottom_bar;
 pub mod compass;
 pub mod empty;
-pub mod gfx;
 mod scene;
 pub mod settings_panel;
 pub mod about_panel;
 pub mod thumb;
-pub mod widgets;
+
+pub use lanterna_kit::{anim, gfx, widgets};
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
 use self::compass::CompassView;
-use self::gfx::Result;
+use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
-use self::widgets::{Widget, WidgetId};
+use self::thumb::{CoverArt, Image};
+use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
 use crate::util::Rect;
 
@@ -44,6 +46,21 @@ struct ThumbBitmap {
     bitmap: ID2D1Bitmap,
     w: u32,
     h: u32,
+}
+
+impl ThumbBitmap {
+    fn new(gfx: &Gfx, image: &Image) -> Result<Self> {
+        let Image { width: w, height: h, bgra } = image;
+        let pitch = w * 4;
+        Ok(Self { bitmap: gfx.bitmap_from_bgra(*w, *h, bgra, pitch)?, w: *w, h: *h })
+    }
+}
+
+#[derive(Default)]
+struct AudioView {
+    details: String,
+    cover: Option<Arc<CoverArt>>,
+    dirty: Cell<bool>,
 }
 
 /// The settings overlay while it is open or fading out.
@@ -67,8 +84,11 @@ pub struct Ui {
     controls_t: f32,
     empty_visible: bool,
     title: String,
+    audio: Option<AudioView>,
     osd_text: String,
     osd_alpha: f32,
+    /// Permanent line over the video while casting to a TV; empty otherwise.
+    status: String,
     playing: bool,
     glyph_progress: f32,
     thumb: Option<ThumbBitmap>,
@@ -91,8 +111,8 @@ impl Ui {
         let mut ui = Ui {
             hwnd, scale, client_px, scene: RefCell::new(None),
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
-            controls_t: 0.0, empty_visible: false, title: String::new(),
-            osd_text: String::new(), osd_alpha: 0.0, playing: false, glyph_progress: 1.0,
+            controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
+            osd_text: String::new(), osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
             compass: None, compass_hot: false, compass_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
@@ -116,7 +136,7 @@ impl Ui {
             // launches have no playback restart to wait for. Explicit settings
             // and scrubbing requests must also work during a slow open.
             if !crate::timing::first_frame_done() && !self.empty_visible
-                && self.settings.is_none() && self.tooltip_view.is_none()
+                && self.settings.is_none() && self.tooltip_view.is_none() && self.audio.is_none()
             {
                 return Ok(());
             }
@@ -134,6 +154,9 @@ impl Ui {
             self.client_px = client_px;
             self.layout();
             self.empty_dirty.set(true);
+            if let Some(audio) = &self.audio {
+                audio.dirty.set(true);
+            }
         }
         Ok(())
     }
@@ -142,7 +165,7 @@ impl Ui {
     /// animating): the bar, tooltip and centred feedback lay out within it.
     pub fn content_width_px(&self) -> f32 {
         let full = self.client_px.0 as f32;
-        if self.bar.mode == BarMode::Pip {
+        if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
             return full;
         }
         let reserve = (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t();
@@ -155,7 +178,12 @@ impl Ui {
     }
 
     fn layout(&mut self) {
-        let mut width = bar_width(self.content_width_dip(), self.bar.mode);
+        let mut width = if self.bar.mode == BarMode::Audio {
+            let (w, h) = self.client_dip();
+            (w - 3.0 * theme::AUDIO_PAD - audio::cover_side(h)).max(0.0)
+        } else {
+            bar_width(self.content_width_dip(), self.bar.mode)
+        };
         if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
             width = width.max(theme::BAR_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
         }
@@ -168,8 +196,13 @@ impl Ui {
     pub fn bar_rect_px(&self) -> Rect {
         let s = self.scale;
         let w = self.bar.width * s;
+        let x = if self.bar.mode == BarMode::Audio {
+            self.client_px.0 as f32 - theme::AUDIO_PAD * s - w
+        } else {
+            (self.content_width_px() - w) / 2.0
+        };
         Rect::new(
-            ((self.content_width_px() - w) / 2.0).round().max(0.0),
+            x.round().max(0.0),
             (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s).round(),
             w, self.bar.mode.height() * s,
         )
@@ -194,6 +227,52 @@ impl Ui {
             self.layout();
         }
         Ok(())
+    }
+
+    pub fn set_audio_mode(&mut self, on: bool, compact: bool) {
+        let mode = if on && compact { BarMode::Audio } else { BarMode::Full };
+        if self.audio.is_some() == on && (!on || self.bar.mode == mode) {
+            return;
+        }
+        self.audio = on.then(|| self.audio.take().unwrap_or_default());
+        if let Some(audio) = &self.audio {
+            audio.dirty.set(true);
+        }
+        self.bar.set_mode(mode);
+        self.layout();
+    }
+
+    pub fn set_audio_details(&mut self, details: &str) {
+        if let Some(audio) = &mut self.audio
+            && audio.details != details
+        {
+            details.clone_into(&mut audio.details);
+            audio.dirty.set(true);
+        }
+    }
+
+    pub fn set_audio_cover(&mut self, cover: Option<Arc<CoverArt>>) {
+        if let Some(audio) = &mut self.audio {
+            audio.cover = cover;
+            audio.dirty.set(true);
+        }
+    }
+
+    fn audio_layout(&self) -> Option<audio::Layout> {
+        let audio = self.audio.as_ref()?;
+        Some(audio::Layout::new(self.client_dip(), self.bar.mode == BarMode::Audio, !audio.details.is_empty()))
+    }
+
+    /// Audio labels and their client-pixel bounds.
+    pub fn audio_label(&self, details: bool) -> Option<(&str, Rect)> {
+        let layout = self.audio_layout()?;
+        let (text, r) = if details {
+            (&self.audio.as_ref()?.details, layout.details?)
+        } else {
+            (&self.title, layout.title)
+        };
+        let s = self.scale;
+        (!text.is_empty()).then_some((text, Rect::new((layout.bounds.x + r.x) * s, (layout.bounds.y + r.y) * s, r.w * s, r.h * s)))
     }
 
     /// Shows the compass at this view, or hides it (`None`). True when the picture changed.
@@ -250,12 +329,35 @@ impl Ui {
     }
 
     pub fn set_title(&mut self, title: &str) -> Result<()> {
+        if let Some(audio) = &self.audio
+            && self.title != title
+        {
+            audio.dirty.set(true);
+        }
         title.clone_into(&mut self.title);
         Ok(())
     }
 
     pub fn draw_empty(&self) -> Result<()> {
         self.empty_dirty.set(true);
+        Ok(())
+    }
+
+    pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
+        if let Some(Widget { kind: Kind::TextButton { label }, .. }) = self.widget_mut(WidgetId::OpenFile) {
+            *label = crate::strings::open_file();
+        }
+        if let Some(settings) = &mut self.settings {
+            settings.model.rows = rows;
+        }
+        if let Some(audio) = &self.audio {
+            audio.dirty.set(true);
+        }
+        self.compass_dirty.set(true);
+        self.tooltip_dirty.set(true);
+        if let Some(scene) = self.scene.get_mut() {
+            scene.refresh_text_formats()?;
+        }
         Ok(())
     }
 
@@ -270,6 +372,15 @@ impl Ui {
     pub fn set_osd_text(&mut self, text: &str) -> Result<()> {
         text.clone_into(&mut self.osd_text);
         Ok(())
+    }
+
+    /// Sets the permanent status line (empty hides it). True when it changed.
+    pub fn set_status(&mut self, text: &str) -> bool {
+        if self.status == text {
+            return false;
+        }
+        text.clone_into(&mut self.status);
+        true
     }
 
     pub fn set_osd_opacity(&mut self, v: f32) -> Result<()> {
@@ -298,17 +409,14 @@ impl Ui {
         }
     }
 
-    pub fn set_thumb(&mut self, image: Option<(u32, u32, &[u8])>) -> Result<()> {
+    pub fn set_thumb(&mut self, image: Option<&Image>) -> Result<()> {
         self.thumb = match image {
-            Some((w, h, px)) if w > 0 && h > 0 => {
-                let Some(pitch) = w.checked_mul(4).filter(|&p| u64::from(p) * u64::from(h) <= px.len() as u64) else {
-                    return Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG));
-                };
+            Some(image) => {
                 let scene = match self.scene.get_mut() {
                     Some(scene) => scene,
                     slot => slot.insert(Scene::new(self.hwnd)?),
                 };
-                Some(ThumbBitmap { bitmap: scene.gfx.bitmap_from_bgra(w, h, px, pitch)?, w, h })
+                Some(ThumbBitmap::new(&scene.gfx, image)?)
             }
             _ => None,
         };
@@ -479,7 +587,32 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strings::{self, Lang};
     use lanterna_core::Settings;
+
+    #[test]
+    fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
+        let mut ui = Ui::new(HWND::default(), 1.0, (800, 350)).unwrap();
+        let settings = Settings { audio_languages: vec!["fr".into()], ..Settings::default() };
+        ui.open_settings(settings_panel::rows_for(&settings, true)).unwrap();
+        ui.set_settings_t(1.0).unwrap();
+        let model = &mut ui.settings.as_mut().unwrap().model;
+        model.focus = settings_panel::Stop::Row(2);
+        model.scroll_by(40.0);
+        let scroll = model.scroll;
+        ui.empty_widgets[0].hover_t = 0.5;
+
+        strings::set_language(Lang::De);
+        ui.refresh_language(settings_panel::rows_for(&settings, true)).unwrap();
+
+        assert_eq!(ui.settings_t(), 1.0);
+        let model = &ui.settings.as_ref().unwrap().model;
+        assert_eq!(model.scroll, scroll);
+        assert_eq!(model.focus, settings_panel::Stop::Row(2));
+        assert_eq!(model.rows[1].selected_label(), "Französisch");
+        assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
+        assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
+    }
 
     #[test]
     fn layout_is_available_without_a_graphics_device() {
@@ -503,13 +636,15 @@ mod tests {
             assert!(y + open.h * s / 2.0 <= client.1 as f32);
             assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
 
-            ui.open_settings(settings_panel::rows_for(&Settings::default())).unwrap();
+            ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
             for part in [Part::Close, Part::Previous(0), Part::Next(0)] {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             }
-            ui.settings.as_mut().unwrap().model.scroll_by(1000.0);
-            let part = Part::Segment(6, 2);
+            let model = &mut ui.settings.as_mut().unwrap().model;
+            model.scroll_by(1000.0);
+            let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+            let part = Part::Segment(last_segmented_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             assert_eq!(ui.settings_hit(client.0 - 1, 25), None);

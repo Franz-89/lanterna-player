@@ -1,11 +1,17 @@
-# Builds the release binary and the Inno Setup installer.
-# Usage: powershell -File installer\build.ps1 [-Version 0.1.1]   (default: version in windows\Cargo.toml)
+# Builds the release binaries and the Rust installer (crate setup/), without Inno Setup.
+# Usage: powershell -File installer\build.ps1 [-Version 0.2.1] [-OutDir <folder>]
+#   -Version: default is the version in windows\Cargo.toml (it is recorded in the payload and shown
+#             as the installed version).
+#   -OutDir:  where Lanterna-Setup-<version>-x64.exe is written (default installer\dist).
+# Steps: cargo build (lanterna.exe, lanterna-uninstall.exe, lanterna-pack.exe) -> staging folder with
+# the program files -> optional signing -> lanterna-pack makes the payload -> lanterna-setup is built
+# again with the payload embedded (LANTERNA_PAYLOAD) -> optional signing of the setup.
 # Code signing (optional): pass -CertThumbprint <sha1 of a code-signing certificate in the user's store>
 # or -PfxPath <file.pfx> (password in the LANTERNA_SIGN_PFX_PASSWORD environment variable). The same
 # values can come from LANTERNA_SIGN_THUMBPRINT / LANTERNA_SIGN_PFX. Without them nothing is signed.
 param(
     [string]$Version,
-    [string]$Iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+    [string]$OutDir,
     [string]$CertThumbprint = $env:LANTERNA_SIGN_THUMBPRINT,
     [string]$PfxPath = $env:LANTERNA_SIGN_PFX,
     [string]$TimestampUrl = 'http://timestamp.digicert.com'
@@ -19,20 +25,39 @@ if (-not $Version) {
     if (-not $m) { throw 'No version found in windows\Cargo.toml' }
     $Version = $m.Matches[0].Groups[1].Value
 }
-if (-not (Test-Path $Iscc)) {
-    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $Iscc = $cmd.Source } else { throw "ISCC.exe not found (Inno Setup 6). Looked at: $Iscc" }
-}
+if (-not $OutDir) { $OutDir = Join-Path $root 'installer\dist' }
 
 if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
-cargo build --release -p lanterna
+
+# A payload left in the environment would make this first build embed it.
+Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
+cargo build --release -p lanterna -p lanterna-setup
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-foreach ($f in 'target\release\lanterna.exe', 'target\release\libmpv-2.dll') {
-    if (-not (Test-Path $f)) { throw "Missing $f" }
+$release = Join-Path $root 'target\release'
+foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
+    if (-not (Test-Path (Join-Path $release $f))) { throw "Missing $release\$f" }
+}
+# FFmpeg's shared libraries (libmpv and ffmpeg.exe use them); their names carry the major version.
+$ffmpegDlls = foreach ($lib in 'avcodec', 'avformat', 'avutil', 'avfilter', 'swscale', 'swresample') {
+    $dll = Get-ChildItem (Join-Path $release "$lib-*.dll") -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $dll) { throw "Missing $release\$lib-*.dll" }
+    $dll.Name
 }
 
-$isccArgs = @("/DAppVersion=$Version", "/DBuildDir=$root\target\release")
+# Staging folder: the program files, licences and the uninstaller.
+$work = Join-Path $root 'target\installer'
+$stage = Join-Path $work 'stage'
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force $stage | Out-Null
+foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe') + $ffmpegDlls) {
+    Copy-Item (Join-Path $release $f) $stage
+}
+# Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
+Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
+Copy-Item 'installer\THIRD-PARTY-NOTICES.txt' $stage
 
+$signtool = $null
+$signArgs = @()
 if ($CertThumbprint -or $PfxPath) {
     # Newest signtool.exe from the Windows SDK.
     $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
@@ -46,19 +71,37 @@ if ($CertThumbprint -or $PfxPath) {
         $signArgs += @('/f', (Resolve-Path $PfxPath).Path)
         if ($env:LANTERNA_SIGN_PFX_PASSWORD) { $signArgs += @('/p', $env:LANTERNA_SIGN_PFX_PASSWORD) }
     }
-    # The program itself, before it is packed into the setup.
-    & $signtool.FullName @signArgs 'target\release\lanterna.exe'
-    if ($LASTEXITCODE -ne 0) { throw 'Signing lanterna.exe failed' }
-    # ISCC signs the setup and the uninstaller through the "lanternasign" tool ($f is the quoted file).
-    # Quotes are written as Inno's $q: Windows PowerShell mangles literal quotes inside native arguments.
-    $quoted = ($signArgs | ForEach-Object { if ($_ -match '\s') { '$q' + $_ + '$q' } else { $_ } }) -join ' '
-    $isccArgs += @('/DSign', ('/Slanternasign=$q' + $signtool.FullName + '$q ' + $quoted + ' $f'))
     'Signing enabled with ' + $signtool.FullName
 }
+function Sign-File($path) {
+    if (-not $signtool) { return }
+    & $signtool.FullName @signArgs $path
+    if ($LASTEXITCODE -ne 0) { throw "Signing $path failed" }
+}
+# The program and the uninstaller, before they are packed into the setup.
+Sign-File (Join-Path $stage 'lanterna.exe')
+Sign-File (Join-Path $stage 'lanterna-uninstall.exe')
 
-& $Iscc @isccArgs "installer\lanterna.iss"
-if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+# The payload: the manifest with hashes and the compressed files.
+$payload = Join-Path $work 'lanterna.payload'
+& (Join-Path $release 'lanterna-pack.exe') --out $payload --version $Version $stage
+if ($LASTEXITCODE -ne 0) { throw 'lanterna-pack failed' }
 
-$out = Join-Path $root "installer\dist\Lanterna-Setup-$Version-x64.exe"
+# The setup embeds the payload at build time. setup\build.rs reruns when LANTERNA_PAYLOAD or the file changes.
+$env:LANTERNA_PAYLOAD = $payload
+try {
+    cargo build --release -p lanterna-setup
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build of the setup failed' }
+} finally {
+    Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
+}
+
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+$out = Join-Path $OutDir "Lanterna-Setup-$Version-x64.exe"
+Copy-Item (Join-Path $release 'lanterna-setup.exe') $out -Force
+Sign-File $out
+
 $size = (Get-Item $out).Length
-"Installer: $out ({0:N1} MB)" -f ($size / 1MB)
+$hash = (Get-FileHash $out -Algorithm SHA256).Hash
+"Installer: $out ({0:N1} MB, $size bytes)" -f ($size / 1MB)
+"SHA-256:   $hash"

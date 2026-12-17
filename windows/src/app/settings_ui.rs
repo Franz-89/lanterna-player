@@ -9,7 +9,7 @@ use super::App;
 use crate::input::Mods;
 use crate::theme;
 use crate::ui::anim::Target;
-use crate::ui::settings_panel::{self, Outcome, PanelKey};
+use crate::ui::settings_panel::{self, Outcome, PanelKey, RowId};
 
 /// Dip scrolled per wheel notch.
 pub(super) const WHEEL_STEP: f32 = 48.0;
@@ -30,7 +30,7 @@ impl App {
         self.settings_open = true;
         self.about_open = false;
         self.focus_clear();
-        let rows = settings_panel::rows_for(&self.settings);
+        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
         self.update_tooltip();
@@ -62,13 +62,21 @@ impl App {
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
-                    // Live: the core re-applies what it can to the current file and the next ones.
-                    let new = self.settings.clone();
-                    self.engine.run("update settings", move |p| p.update_settings(new));
+                    if change.row == RowId::WindowSize {
+                        self.refit_current_video();
+                    }
+                    if change.row != RowId::UiLanguage {
+                        // Live: the core re-applies what it can to the current file and the next ones.
+                        let new = self.settings.clone();
+                        self.engine.run("update settings", move |p| p.update_settings(new));
+                    }
                     if !self.opts.measure
                         && let Err(e) = self.settings.save(&self.config_dir)
                     {
                         log::warn!("cannot save settings: {e}");
+                    }
+                    if change.row == RowId::UiLanguage {
+                        self.change_ui_language();
                     }
                 }
             }

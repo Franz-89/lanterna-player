@@ -67,6 +67,14 @@ pub const TOP_SHADE: [Color; 4] = [
 ];
 
 // ---- bottom bar
+pub const AUDIO_CLIENT_W: u32 = 440;
+pub const AUDIO_CLIENT_H: u32 = 160;
+pub const AUDIO_MIN_W: u32 = 360;
+pub const AUDIO_PAD: f32 = 16.0;
+pub const AUDIO_BAR_H: f32 = 66.0;
+pub const AUDIO_COVER_RADIUS: f32 = 10.0;
+pub const AUDIO_COVER_FRACTION: f32 = 0.40;
+
 pub const BAR_MAX_W: f32 = 960.0;
 pub const BAR_H: f32 = 60.0;
 pub const BAR_MARGIN: f32 = 16.0;
@@ -177,6 +185,7 @@ pub const OSD_FADE_IN: Duration = Duration::from_millis(150);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
 /// Error messages stay long enough to be read.
 pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
+pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
 /// Animated return of a 360 view to its initial direction.
 pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);

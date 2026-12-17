@@ -1,5 +1,5 @@
 //! Widget model of the retained-mode UI layer: plain data plus hit testing and the geometry of
-//! sliders. Drawing lives in [`super::bottom_bar`] and [`super::empty`].
+//! sliders. The player draws these widgets in its bottom bar and empty state.
 
 use crate::util::Rect;
 
@@ -15,6 +15,8 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// Opens the list of TVs (shown only when one is known).
+    Cast,
     Fullscreen,
     OpenFile,
     /// Picture-in-Picture only: back to the normal window.
@@ -34,6 +36,7 @@ pub mod glyph {
     pub const VOLUME_LOW: char = '\u{E993}';
     pub const MUTE: char = '\u{E74F}';
     pub const SUBTITLES: char = '\u{E7F0}';
+    pub const TV: char = '\u{E7F4}';
     pub const FULLSCREEN: char = '\u{E740}';
     pub const WINDOWED: char = '\u{E73F}';
     pub const FOLDER: char = '\u{ED25}';
@@ -157,7 +160,7 @@ pub fn track_segments(ticks: &[f32]) -> Vec<(f32, f32)> {
     out
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 impl Widget {
     pub fn slider(&self) -> Option<&Slider> {
         match &self.kind {

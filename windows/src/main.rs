@@ -8,20 +8,21 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod cast;
 mod dialogs;
 mod engine;
+mod firewall;
 mod input;
 mod logging;
 mod look360;
 mod menu;
 mod single;
 mod smtc;
-mod strings;
 mod taskbar;
-mod theme;
 mod timing;
 mod ui;
 mod uia;
+mod update;
 mod util;
 mod window;
 mod wndproc;
@@ -30,6 +31,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lanterna_core::{Dirs, Settings, default_dirs};
+use lanterna_kit::{strings, theme};
 use windows::Win32::Foundation::HINSTANCE;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -119,6 +121,10 @@ fn main() {
         log::warn!("cannot load settings: {e}");
         Settings::for_language(language.as_deref())
     });
+    // Before any window, menu or text exists: setting, installer value, Windows languages, English.
+    let (lang, source) = util::interface_language(settings.ui_language.as_deref());
+    strings::set_language(lang);
+    log::info!("interface language: {} (from {})", lang.code(), source.label());
 
     if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
         log::error!("fatal: {e}");
@@ -148,6 +154,7 @@ fn run(
         let _ = boot_tx.send(BootParams {
             wid: container.0 as i64,
             settings: settings.clone(),
+            config_dir: dirs.config_dir.clone(),
             data_dir: dirs.data_dir.clone(),
             file: args.file.clone(),
             mpv_options: args.mpv_options.clone(),
@@ -183,9 +190,16 @@ fn run(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        drop(app::take());
+        let exit_update = app::take().map(|app| {
+            let info = app.exit_update_info();
+            drop(app);
+            info
+        });
         if com {
             CoUninitialize();
+        }
+        if let Some((data_dir, enabled, false)) = exit_update {
+            update::install_on_exit(&data_dir, enabled);
         }
     }
     Ok(())

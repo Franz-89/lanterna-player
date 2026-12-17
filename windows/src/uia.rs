@@ -6,6 +6,8 @@
 
 use std::ffi::c_void;
 
+use lanterna_kit::uia::{null, options, unavailable};
+
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
@@ -16,14 +18,14 @@ use windows::Win32::UI::Accessibility::{
     IRawElementProviderSimple, IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
     IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
     NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
-    ProviderOptions, ProviderOptions_ServerSideProvider, ProviderOptions_UseComThreading, ToggleState, ToggleState_Off,
+    ProviderOptions, ToggleState, ToggleState_Off,
     ToggleState_On, UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
     UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
     UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId,
     UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
     UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRect, UiaReturnRawElementProvider,
+    UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, UiaReturnRawElementProvider,
     UiaRootObjectId,
 };
 use windows::core::{BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement};
@@ -40,6 +42,8 @@ pub enum ElemId {
     Bar(WidgetId),
     /// The 360 compass (a "reset view" button).
     Compass,
+    AudioTitle,
+    AudioDetails,
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`.
@@ -62,6 +66,8 @@ impl ElemId {
             ElemId::Root => 0,
             ElemId::Bar(w) => 100 + w as i32,
             ElemId::Compass => 150,
+            ElemId::AudioTitle => 151,
+            ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::Row(i) => 300 + i as i32,
@@ -165,11 +171,6 @@ pub fn navigate(
     }
 }
 
-/// `UIA_E_ELEMENTNOTAVAILABLE`.
-fn unavailable() -> Error {
-    Error::from_hresult(windows::core::HRESULT(0x8004_0201u32 as i32))
-}
-
 /// Runs `f` on the application state, failing the UI Automation call when it is busy or gone.
 fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
     with_app(f).map_err(|e| match e {
@@ -179,11 +180,6 @@ fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
 
 fn info_of(id: ElemId) -> Result<Info> {
     query(|a| a.uia_info(id))?.ok_or_else(unavailable)
-}
-
-/// A null return value (UI Automation expects S_OK and a null pointer).
-fn null<T>() -> Result<T> {
-    Err(Error::empty())
 }
 
 fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
@@ -202,10 +198,6 @@ fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
         SafeArrayUnaccessData(sa)?;
         Ok(sa)
     }
-}
-
-fn options() -> ProviderOptions {
-    ProviderOptions(ProviderOptions_ServerSideProvider.0 | ProviderOptions_UseComThreading.0)
 }
 
 fn element(hwnd: isize, id: ElemId) -> IRawElementProviderSimple {
@@ -509,6 +501,22 @@ pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let provider = root(hwnd.0 as isize);
     // SAFETY: the provider outlives the call; UI Automation takes its own reference.
     Some(unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) })
+}
+
+/// Whether any UI Automation client is listening, so callers can skip work that only feeds events.
+pub fn clients_are_listening() -> bool {
+    // SAFETY: plain query.
+    unsafe { UiaClientsAreListening() }.as_bool()
+}
+
+/// Tells listening clients that the name of `id` changed, so cached names are dropped.
+pub fn raise_name_changed(hwnd: HWND, id: ElemId, old: &str, new: &str) {
+    let provider= if id == ElemId::Root { root(hwnd.0 as isize) } else { element(hwnd.0 as isize, id) };
+    let (old, new) = (VARIANT::from(old), VARIANT::from(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe { UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_NamePropertyId, &old, &new) } {
+        log::debug!("cannot raise the name change event: {e}");
+    }
 }
 
 /// Tells listening clients that the keyboard focus moved to `id`.

@@ -4,7 +4,9 @@
 
 #![deny(unsafe_code)]
 
+pub mod cast;
 pub mod error;
+pub mod formats;
 pub mod mpv;
 pub mod player;
 pub mod playlist;
@@ -16,7 +18,12 @@ pub mod tracks;
 pub mod view360;
 mod util;
 
+pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
+pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
+pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
+pub use cast::{CastError, CastMedia, CastMode, CastPlan, CastPrefs, DeviceProfile, EncoderCaps, decide as decide_cast};
 pub use error::{CoreError, Result};
+pub use formats::MediaKind;
 pub use player::{
     Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
 };

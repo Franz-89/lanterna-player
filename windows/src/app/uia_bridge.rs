@@ -33,6 +33,10 @@ impl App {
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
                 {
+                    if self.win.audio {
+                        out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
+                        out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
+                    }
                     out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
                 if self.compass_state().is_some() {
@@ -66,6 +70,30 @@ impl App {
         }
     }
 
+    /// Names of every exposed element, for detecting what a language change renamed.
+    pub fn uia_names(&mut self) -> Vec<(ElemId, String)> {
+        let mut out = Vec::new();
+        let mut pending = vec![ElemId::Root];
+        while let Some(id) = pending.pop() {
+            if let Some(info) = self.uia_info(id) {
+                out.push((id, info.name));
+            }
+            pending.extend(self.uia_children(id));
+        }
+        out
+    }
+
+    /// Raises a name change for each element whose name differs from the `before` snapshot.
+    pub fn uia_announce_renames(&mut self, before: &[(ElemId, String)]) {
+        for (id, name) in self.uia_names() {
+            if let Some((_, old)) = before.iter().find(|(b, _)| *b == id)
+                && *old != name
+            {
+                uia::raise_name_changed(self.hwnd, id, old, &name);
+            }
+        }
+    }
+
     pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
         match id {
             ElemId::Root => None,
@@ -74,7 +102,7 @@ impl App {
             ElemId::AboutClose | ElemId::AboutVersion | ElemId::AboutLicences | ElemId::AboutNotices | ElemId::AboutItem(_) => {
                 Some(ElemId::AboutPane)
             }
-            ElemId::Bar(_) | ElemId::Compass | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
+            ElemId::Bar(_) | ElemId::Compass | ElemId::AudioTitle | ElemId::AudioDetails | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
         }
     }
 
@@ -92,24 +120,26 @@ impl App {
 
     fn bar_name(&self, w: &Widget) -> String {
         match w.id {
-            WidgetId::PlayPause => if self.st.paused { strings::ACC_PLAY } else { strings::ACC_PAUSE }.to_string(),
-            WidgetId::Previous => strings::ACC_PREVIOUS.to_string(),
-            WidgetId::Next => strings::ACC_NEXT.to_string(),
+            WidgetId::PlayPause => if self.st.paused { strings::acc_play() } else { strings::acc_pause() }.to_string(),
+            WidgetId::Previous => strings::acc_previous().to_string(),
+            WidgetId::Next => strings::acc_next().to_string(),
             WidgetId::Elapsed | WidgetId::Total => {
                 let text = match &w.kind {
                     Kind::Label { text, .. } => text.as_str(),
                     _ => "",
                 };
-                format!("{}: {text}", if w.id == WidgetId::Elapsed { strings::ACC_ELAPSED } else { strings::ACC_TOTAL })
+                let label = if w.id == WidgetId::Elapsed { strings::acc_elapsed() } else { strings::acc_total() };
+                strings::accessibility_time(label, text)
             }
-            WidgetId::Seek => strings::ACC_SEEK.to_string(),
-            WidgetId::Mute => if self.st.muted { strings::ACC_UNMUTE } else { strings::ACC_MUTE }.to_string(),
-            WidgetId::Volume => strings::ACC_VOLUME.to_string(),
-            WidgetId::Subtitles => strings::ACC_SUBTITLES.to_string(),
-            WidgetId::Fullscreen => if self.win.fullscreen { strings::ACC_WINDOWED } else { strings::ACC_FULLSCREEN }.to_string(),
-            WidgetId::OpenFile => strings::OPEN_FILE.to_string(),
-            WidgetId::Restore => strings::PIP_RESTORE.to_string(),
-            WidgetId::Close => strings::PIP_CLOSE.to_string(),
+            WidgetId::Seek => strings::acc_seek().to_string(),
+            WidgetId::Mute => if self.st.muted { strings::acc_unmute() } else { strings::acc_mute() }.to_string(),
+            WidgetId::Volume => strings::acc_volume().to_string(),
+            WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
+            WidgetId::Fullscreen => if self.win.fullscreen { strings::acc_windowed() } else { strings::acc_fullscreen() }.to_string(),
+            WidgetId::OpenFile => strings::open_file().to_string(),
+            WidgetId::Restore => strings::pip_restore().to_string(),
+            WidgetId::Close => strings::pip_close().to_string(),
         }
     }
 
@@ -155,7 +185,7 @@ impl App {
     fn compass_info(&self) -> Option<Info> {
         let (heading, fov) = self.compass_state()?;
         let r = self.compass_rect_px()?;
-        let mut info = Info::new(strings::RESET_VIEW, Role::Button, "Compass");
+        let mut info = Info::new(strings::reset_view(), Role::Button, "Compass");
         info.rect = self.screen_rect(r);
         info.offscreen = !self.controls_visible;
         info.invoke = true;
@@ -188,19 +218,19 @@ impl App {
         let focus_row = |i: usize| focus == Stop::Row(i);
         let mut info = match id {
             ElemId::SettingsPane => {
-                let mut i = Info::new(strings::SETTINGS_TITLE, Role::Pane, "SettingsPanel");
+                let mut i = Info::new(strings::settings_title(), Role::Pane, "SettingsPanel");
                 i.rect = self.screen_rect(panel_rect);
                 return Some(i);
             }
             ElemId::SettingsClose => {
-                let mut i = Info::new(strings::SETTINGS_CLOSE, Role::Button, "SettingsClose");
+                let mut i = Info::new(strings::settings_close(), Role::Button, "SettingsClose");
                 i.invoke = true;
                 i.focused = focus == Stop::Close;
                 i
             }
             ElemId::Row(i) => {
                 let row = rows.get(i)?;
-                let mut info = Info::new(row.label, Role::Group, format!("Setting{i}"));
+                let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
                 match &row.control {
                     Control::Switch { on } => {
                         info.role = Role::CheckBox;
@@ -211,7 +241,7 @@ impl App {
                         info.role = Role::Button;
                         info.invoke = true;
                         info.value = Some(row.selected_label());
-                        info.help = Some(row.selected_label());
+                        info.help = row.hint.map(str::to_string).or_else(|| info.value.clone());
                     }
                     Control::Segmented { .. } => {}
                 }
@@ -221,7 +251,7 @@ impl App {
             ElemId::Segment(i, j) => {
                 let row = rows.get(i)?;
                 let Control::Segmented { options, selected } = &row.control else { return None };
-                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{i}Choice{j}"));
+                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
                 info.selected = Some(*selected == j);
                 info.focused = focus_row(i) && *selected == j;
                 info
@@ -253,13 +283,13 @@ impl App {
         let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
         let spec = match id {
             ElemId::AboutPane => {
-                let mut i = Info::new(strings::MENU_ABOUT, Role::Pane, "AboutPanel");
+                let mut i = Info::new(strings::menu_about(), Role::Pane, "AboutPanel");
                 i.rect = self.screen_rect(ui.settings_rect_px());
                 return Some(i);
             }
             ElemId::AboutVersion => {
                 let r = a.version_rect();
-                let mut i = Info::new(format!("{} {}", strings::ABOUT_VERSION, a.version), Role::Text, "AboutVersion");
+                let mut i = Info::new(strings::about_version_label(&a.version), Role::Text, "AboutVersion");
                 i.rect = to_screen(r);
                 i.offscreen = !a.is_visible(r);
                 return Some(i);
@@ -271,9 +301,9 @@ impl App {
                 i.offscreen = !a.is_visible(r);
                 return Some(i);
             }
-            ElemId::AboutClose => (about_panel::Part::Close, strings::ABOUT_CLOSE, "AboutClose"),
-            ElemId::AboutLicences => (about_panel::Part::Licences, strings::ABOUT_OPEN_LICENSES, "AboutLicences"),
-            ElemId::AboutNotices => (about_panel::Part::Notices, strings::ABOUT_OPEN_NOTICES, "AboutNotices"),
+            ElemId::AboutClose => (about_panel::Part::Close, strings::about_close(), "AboutClose"),
+            ElemId::AboutLicences => (about_panel::Part::Licences, strings::about_open_licenses(), "AboutLicences"),
+            ElemId::AboutNotices => (about_panel::Part::Notices, strings::about_open_notices(), "AboutNotices"),
             _ => return None,
         };
         let (part, name, auto) = spec;
@@ -292,6 +322,13 @@ impl App {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
             ElemId::Compass => self.compass_info(),
+            ElemId::AudioTitle | ElemId::AudioDetails => {
+                let details = id == ElemId::AudioDetails;
+                let (text, r) = self.ui.as_ref()?.audio_label(details)?;
+                let mut info = Info::new(text, Role::Text, if details { "AudioDetails" } else { "AudioTitle" });
+                info.rect = self.screen_rect(r);
+                Some(info)
+            }
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
@@ -329,6 +366,13 @@ impl App {
         }
         if self.compass_hit(p.x, p.y) {
             return Some(ElemId::Compass);
+        }
+        if self.win.audio && let Some(ui) = &self.ui {
+            for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
+                if ui.audio_label(details).is_some_and(|(_, r)| r.contains(p.x as f32, p.y as f32)) {
+                    return Some(id);
+                }
+            }
         }
         self.hit(p.x, p.y).map(ElemId::Bar)
     }
@@ -398,6 +442,10 @@ impl App {
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
         let done = match id {
+            ElemId::Bar(WidgetId::Seek) if self.cast_active() && self.view_duration() > 0.0 => {
+                self.cast_seek_to(value);
+                true
+            }
             ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
                 let target = value.clamp(0.0, self.st.duration);
                 self.engine.run_keyed("seek", move |p| p.seek_absolute(target));
