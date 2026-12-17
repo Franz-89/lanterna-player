@@ -6,14 +6,14 @@
 //!
 //! Frames are drawn on the main loop as soon as mpv has one, with a GL context of our own made
 //! from the window's surface. A buffer is used again only after GTK has let go of every texture
-//! made from it. Any failure, before or after the first frame, is reported once, from the main
+//! made from it, and only once the compositor has finished reading it. Any failure, before or after the first frame, is reported once, from the main
 //! loop, through `on_unavailable`; the view then stops drawing and its owner switches paths.
 
 use std::cell::{Cell, RefCell};
 use std::os::fd::AsRawFd;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
@@ -21,6 +21,7 @@ use gtk::gdk;
 use lanterna_core::{Player, RenderHost};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use gtk::glib::SignalHandlerId;
 use super::{Hooks, VideoFrame};
 use crate::gl::GlLoader;
 
@@ -59,6 +60,11 @@ struct Inner {
     fail_test: FailTest,
     hooks: Hooks,
     on_unavailable: Rc<dyn Fn(String)>,
+    /// Watches the window surface's scale, to draw again at the new resolution.
+    scale_watch: RefCell<Option<(gdk::Surface, SignalHandlerId)>>,
+    /// Video track to select again when the renderer attaches after a release (freeing mpv's
+    /// renderer turns the video off).
+    restore_video: RefCell<Option<String>>,
 }
 
 impl OffloadView {
@@ -101,6 +107,8 @@ impl OffloadView {
             fail_test,
             hooks,
             on_unavailable: Rc::new(on_unavailable),
+            scale_watch: RefCell::new(None),
+            restore_video: RefCell::new(None),
         });
         let weak = Rc::downgrade(&inner);
         inner.picture.connect_realize(move |_| {
@@ -114,20 +122,7 @@ impl OffloadView {
                 inner.release();
             }
         });
-        let (resized, redraw) = (Rc::downgrade(&inner), Rc::downgrade(&inner));
-        frame.set_handlers(
-            Some(Rc::new(move || {
-                if let Some(inner) = resized.upgrade() {
-                    // The buffers have the old size: draw again at the new one.
-                    inner.schedule_render();
-                }
-            })),
-            Some(Rc::new(move || {
-                if let Some(inner) = redraw.upgrade() {
-                    inner.render();
-                }
-            })),
-        );
+        inner.install_handlers();
         OffloadView { inner }
     }
 
@@ -153,10 +148,30 @@ impl OffloadView {
 }
 
 impl Inner {
+    /// Hooks the frame's resize and redraw requests to this path (again after a release).
+    fn install_handlers(self: &Rc<Self>) {
+        let Some(frame) = self.frame.upgrade() else { return };
+        let (resized, redraw) = (Rc::downgrade(self), Rc::downgrade(self));
+        frame.set_handlers(
+            Some(Rc::new(move || {
+                if let Some(inner) = resized.upgrade() {
+                    // The buffers have the old size: draw again at the new one.
+                    inner.schedule_render();
+                }
+            })),
+            Some(Rc::new(move || {
+                if let Some(inner) = redraw.upgrade() {
+                    inner.render();
+                }
+            })),
+        );
+    }
+
     fn realized(self: &Rc<Self>) {
         if self.failed.get() {
             return;
         }
+        self.install_handlers();
         match self.setup() {
             Ok(()) => self.try_attach(),
             Err(reason) => self.fail(reason),
@@ -165,12 +180,20 @@ impl Inner {
 
     /// Creates the context and the buffers, then checks the whole chain once with a black buffer
     /// before mpv is involved, so a refusal shows up before playback starts.
-    fn setup(&self) -> Result<(), String> {
+    fn setup(self: &Rc<Self>) -> Result<(), String> {
         let display = self.picture.display();
         if !display.type_().name().starts_with("GdkWayland") {
             return Err("it needs a Wayland session".into());
         }
         let surface = self.picture.native().and_then(|n| n.surface()).ok_or("no window surface")?;
+        let weak = Rc::downgrade(self);
+        let watch = surface.connect_scale_notify(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                // A paused frame must be drawn again at the new resolution too.
+                inner.schedule_render();
+            }
+        });
+        *self.scale_watch.borrow_mut() = Some((surface.clone(), watch));
         let context = surface.create_gl_context().map_err(|e| format!("no OpenGL context: {e}"))?;
         context.realize().map_err(|e| format!("no OpenGL context: {e}"))?;
         context.make_current();
@@ -211,6 +234,11 @@ impl Inner {
         match player.attach_gl_renderer(host) {
             Ok(()) => {
                 self.attached.set(true);
+                if let Some(track) = self.restore_video.take()
+                    && let Err(e) = player.set_mpv_property("vid", &track)
+                {
+                    eprintln!("lanterna: cannot turn the video back on: {e}");
+                }
                 self.schedule_render();
                 (self.hooks.attached)();
             }
@@ -294,18 +322,17 @@ impl Inner {
             .map_err(|e| format!("cannot draw the video: {e}"))?;
         targets.finish(index);
 
-        let memory = targets.buffer(index).memory.clone();
-        let waker = Waker { frame: self.frame.clone().into(), starved: self.starved.clone() };
-        let builder = builder(&self.picture.display(), &memory);
-        // SAFETY: the release function keeps `memory`, and so the descriptors, alive until GTK has
-        // dropped the texture.
-        let texture = unsafe {
-            builder.build_with_release_func(move || {
-                drop(memory);
-                waker.wake();
-            })
-        }
-        .map_err(|e| format!("GTK refuses the buffer: {e}"))?;
+        let buffer = targets.buffer(index);
+        let builder = builder(&self.picture.display(), &buffer.memory);
+        let held = buffer.hold();
+        let release = Release { held: held.clone(), frame: self.frame.clone().into(), starved: self.starved.clone() };
+        // SAFETY: the buffer counts the texture as a user until the release function runs, and the
+        // ring frees no memory (descriptors included) that is still counted.
+        let texture = unsafe { builder.build_with_release_func(move || release.run()) }.map_err(|e| {
+            // No texture, so GTK will never call the release function.
+            held.fetch_sub(1, Ordering::AcqRel);
+            format!("GTK refuses the buffer: {e}")
+        })?;
 
         let frames = self.frames.get() + 1;
         self.frames.set(frames);
@@ -332,7 +359,15 @@ impl Inner {
         if self.attached.replace(false)
             && let Some(player) = self.player.borrow().as_ref()
         {
+            if let Ok(track) = player.mpv_property("vid")
+                && track != "no"
+            {
+                *self.restore_video.borrow_mut() = Some(track);
+            }
             player.detach_renderer();
+        }
+        if let Some((surface, watch)) = self.scale_watch.borrow_mut().take() {
+            surface.disconnect(watch);
         }
         if let Some(targets) = self.targets.borrow_mut().take() {
             targets.release();
@@ -365,18 +400,21 @@ fn builder(display: &gdk::Display, memory: &Memory) -> gdk::DmabufTextureBuilder
     builder
 }
 
-/// Asks for a redraw when GTK gives a buffer back to a ring that had none free.
-struct Waker {
+/// What GTK's release function does, on whatever thread GTK runs it: one user less for the
+/// buffer (the memory itself is freed later, on the main thread), and a redraw if the ring had no
+/// free buffer.
+struct Release {
+    held: Arc<AtomicIsize>,
     frame: SendWeakRef<VideoFrame>,
     starved: Arc<AtomicBool>,
 }
 
-impl Waker {
-    fn wake(self) {
-        if !self.starved.swap(false, Ordering::AcqRel) {
-            return;
+impl Release {
+    fn run(self) {
+        self.held.fetch_sub(1, Ordering::AcqRel);
+        if self.starved.swap(false, Ordering::AcqRel) {
+            redraw_later(self.frame);
         }
-        redraw_later(self.frame);
     }
 }
 

@@ -4,10 +4,17 @@
 //!
 //! libgbm and every EGL extension are looked up at run time, so the binary still starts where they
 //! are missing; the caller then uses the `GtkGLArea` path instead.
+//!
+//! Everything here lives on the main thread. GTK may let go of a texture on another thread; it
+//! then only lowers the buffer's use count, and the buffer is freed on the main thread later.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+use gtk::glib;
 
 use crate::gl::{self as glfn, GlLoader};
 
@@ -56,17 +63,21 @@ const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
 
 // dma-buf (linux/dma-buf.h).
 const DMA_BUF_SYNC_WRITE: u32 = 2;
-const DMA_BUF_IOCTL_IMPORT_SYNC_FILE: u64 = ioc_write(b'b', 3, size_of::<ImportSyncFile>());
+const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: u64 = ioc(3, b'b', 2, size_of::<SyncFile>());
+const DMA_BUF_IOCTL_IMPORT_SYNC_FILE: u64 = ioc(1, b'b', 3, size_of::<SyncFile>());
+/// Longest wait for the compositor to finish reading a buffer when the GPU cannot wait for it.
+const READ_WAIT_MS: c_int = 20;
 
+/// `struct dma_buf_export_sync_file` and `struct dma_buf_import_sync_file` (same layout).
 #[repr(C)]
-struct ImportSyncFile {
+struct SyncFile {
     flags: u32,
     fd: i32,
 }
 
-/// `_IOW(ty, nr, size)` of the Linux ioctl encoding.
-const fn ioc_write(ty: u8, nr: u8, size: usize) -> u64 {
-    (1 << 30) | ((size as u64) << 16) | ((ty as u64) << 8) | nr as u64
+/// `_IOC(dir, ty, nr, size)` of the Linux ioctl encoding (dir 1 = write, 3 = read and write).
+const fn ioc(dir: u64, ty: u8, nr: u8, size: usize) -> u64 {
+    (dir << 30) | ((size as u64) << 16) | ((ty as u64) << 8) | nr as u64
 }
 
 /// `name` from the `dlopen` handle `lib`, typed as the function pointer type `F`.
@@ -163,11 +174,6 @@ struct Device {
     _fd: OwnedFd,
 }
 
-// SAFETY: the device is only used to create and destroy buffers; GBM allows both from any thread
-// (a buffer may be freed on the thread where GTK lets go of its last texture).
-unsafe impl Send for Device {}
-unsafe impl Sync for Device {}
-
 impl Drop for Device {
     fn drop(&mut self) {
         // SAFETY: `raw` came from `gbm_create_device` and every buffer holds an `Arc` to this device.
@@ -176,7 +182,7 @@ impl Drop for Device {
 }
 
 impl Device {
-    fn open(gbm: Gbm, path: &CStr) -> Result<Arc<Device>, String> {
+    fn open(gbm: Gbm, path: &CStr) -> Result<Rc<Device>, String> {
         // SAFETY: `path` is NUL-terminated; the result is checked.
         let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd < 0 {
@@ -189,11 +195,11 @@ impl Device {
         if raw.is_null() {
             return Err(format!("no GBM device on {}", path.to_string_lossy()));
         }
-        Ok(Arc::new(Device { gbm, raw, _fd: fd }))
+        Ok(Rc::new(Device { gbm, raw, _fd: fd }))
     }
 
     /// A `width` x `height` XRGB8888 buffer with one of `modifiers`.
-    fn allocate(self: &Arc<Self>, width: u32, height: u32, modifiers: &[u64]) -> Result<Memory, String> {
+    fn allocate(self: &Rc<Self>, width: u32, height: u32, modifiers: &[u64]) -> Result<Memory, String> {
         let gbm = self.gbm;
         // Scan-out first, so the compositor can put the buffer straight on a display plane; some
         // drivers refuse that flag with explicit modifiers.
@@ -236,20 +242,16 @@ pub struct Plane {
     pub stride: u32,
 }
 
-/// One GPU buffer. GTK holds an `Arc` to it for as long as a texture made from it is alive, so the
-/// memory and its descriptors outlive every user.
+/// One GPU buffer and its descriptors. Owned by the ring on the main thread; freed only once no
+/// texture made from it is left (see [`Buffer::held`]).
 pub struct Memory {
-    device: Arc<Device>,
+    device: Rc<Device>,
     bo: *mut c_void,
     pub width: u32,
     pub height: u32,
     pub modifier: u64,
     pub planes: Vec<Plane>,
 }
-
-// SAFETY: the buffer object is only destroyed (see `Device`); descriptors are plain integers.
-unsafe impl Send for Memory {}
-unsafe impl Sync for Memory {}
 
 impl Drop for Memory {
     fn drop(&mut self) {
@@ -267,6 +269,7 @@ type QueryModifiers = unsafe extern "C" fn(*mut c_void, i32, i32, *mut u64, *mut
 type CreateSync = unsafe extern "C" fn(*mut c_void, u32, *const i32) -> *mut c_void;
 type DestroySync = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
 type DupFenceFd = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
+type WaitSync = unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> i32;
 type QueryDisplayAttrib = unsafe extern "C" fn(*mut c_void, i32, *mut isize) -> u32;
 type QueryDeviceString = unsafe extern "C" fn(*mut c_void, i32) -> *const c_char;
 type ProcAddress = unsafe extern "C" fn(*const c_char) -> *mut c_void;
@@ -279,6 +282,8 @@ struct Egl {
     query_modifiers: QueryModifiers,
     /// `EGL_ANDROID_native_fence_sync`, when present.
     fence: Option<(CreateSync, DestroySync, DupFenceFd)>,
+    /// `EGL_KHR_wait_sync` (the GPU waits for a fence), when present with native fences.
+    wait_sync: Option<WaitSync>,
     /// The render node of the GPU the display runs on, when EGL says.
     render_node: Option<CString>,
 }
@@ -338,6 +343,12 @@ impl Egl {
         } else {
             None
         };
+        let wait_sync = match lookup(c"eglWaitSyncKHR") {
+            Some(f) if fence.is_some() && has_extension(&display_extensions, "EGL_KHR_wait_sync") => {
+                Some(unsafe { std::mem::transmute::<*mut c_void, WaitSync>(f) })
+            }
+            _ => None,
+        };
         let render_node = if has_extension(&extensions(std::ptr::null_mut()), "EGL_EXT_device_query") {
             match (lookup(c"eglQueryDisplayAttribEXT"), lookup(c"eglQueryDeviceStringEXT")) {
                 (Some(attrib), Some(string)) => unsafe {
@@ -356,7 +367,7 @@ impl Egl {
         } else {
             None
         };
-        Ok(Egl { display, create_image, destroy_image, query_modifiers, fence, render_node })
+        Ok(Egl { display, create_image, destroy_image, query_modifiers, fence, wait_sync, render_node })
     }
 
     /// The XRGB8888 modifiers EGL can import, with their "external only" flag.
@@ -428,30 +439,58 @@ impl Gl {
 
 /// A buffer with the GL objects that let mpv draw into it.
 pub struct Buffer {
-    pub memory: Arc<Memory>,
+    pub memory: Memory,
+    /// Textures made from this buffer that GTK has not released yet. GTK's release callback
+    /// lowers it from whatever thread it runs on; zero (or less) means free.
+    held: Arc<AtomicIsize>,
     image: *mut c_void,
     texture: u32,
     pub fbo: u32,
 }
 
 impl Buffer {
-    /// Nobody but the ring holds the memory: GTK and the compositor are done with it.
+    /// GTK and the compositor are done with the buffer.
     fn is_free(&self) -> bool {
-        Arc::strong_count(&self.memory) == 1
+        self.held.load(Ordering::Acquire) <= 0
+    }
+
+    /// Counts one more texture made from this buffer. The caller lowers the returned count by one
+    /// when GTK releases that texture, or at once if the texture could not be made.
+    pub fn hold(&self) -> Arc<AtomicIsize> {
+        self.held.fetch_add(1, Ordering::AcqRel);
+        self.held.clone()
+    }
+}
+
+/// Memory GTK still uses after its buffer left the ring (new size, or shutdown).
+struct Retired {
+    /// Kept only to be dropped (freed) once `held` reaches zero.
+    _memory: Memory,
+    held: Arc<AtomicIsize>,
+}
+
+impl Retired {
+    fn in_use(&self) -> bool {
+        self.held.load(Ordering::Acquire) > 0
     }
 }
 
 /// The render targets of the offload path, for the GL context that was current at creation. Every
 /// method needs that context current.
 pub struct Targets {
-    device: Arc<Device>,
+    device: Rc<Device>,
     egl: Egl,
     gl: Gl,
     modifiers: Vec<u64>,
     size: (u32, u32),
     buffers: Vec<Buffer>,
+    /// Freed (on this thread) once GTK has released them.
+    retired: Vec<Retired>,
     /// The GPU's end-of-frame fence is handed to the buffer; false after a failure (then glFinish).
     import_fence: bool,
+    /// Before drawing into a buffer again the GPU waits for the compositor's reads; false after a
+    /// failure (then the CPU waits, briefly).
+    gpu_wait: bool,
 }
 
 impl Targets {
@@ -467,25 +506,30 @@ impl Targets {
             return Err("GTK and EGL share no XRGB8888 layout".into());
         }
         let import_fence = egl.fence.is_some();
-        Ok(Targets { device, egl, gl, modifiers, size: (0, 0), buffers: Vec::new(), import_fence })
+        let gpu_wait = egl.wait_sync.is_some();
+        let buffers = Vec::new();
+        Ok(Targets { device, egl, gl, modifiers, size: (0, 0), buffers, retired: Vec::new(), import_fence, gpu_wait })
     }
 
     /// Description for the log: node, layout and sync method.
     pub fn describe(&self) -> String {
         let modifier = self.buffers.first().map_or(MOD_INVALID, |b| b.memory.modifier);
         let sync = if self.import_fence { "fence" } else { "glFinish" };
-        format!("XR24 modifier {modifier:#x}, sync by {sync}")
+        let wait = if self.gpu_wait { "GPU" } else { "CPU" };
+        format!("XR24 modifier {modifier:#x}, sync by {sync}, reads awaited by the {wait}")
     }
 
     /// A free buffer of `width` x `height`, allocating one if needed; `None` when GTK still holds
     /// all of them (a release will ask for the redraw again).
     pub fn acquire(&mut self, width: u32, height: u32) -> Result<Option<usize>, String> {
+        self.retired.retain(Retired::in_use);
         if self.size != (width, height) {
-            // Buffers GTK still shows stay alive through its references; only ours go.
-            self.drop_buffers();
+            // Buffers GTK still shows wait in `retired`.
+            self.retire_buffers();
             self.size = (width, height);
         }
         if let Some(i) = self.buffers.iter().position(Buffer::is_free) {
+            self.wait_for_readers(i);
             return Ok(Some(i));
         }
         if self.buffers.len() >= MAX_BUFFERS {
@@ -502,7 +546,7 @@ impl Targets {
     }
 
     fn create(&self, width: u32, height: u32) -> Result<Buffer, String> {
-        let memory = Arc::new(self.device.allocate(width, height, &self.modifiers)?);
+        let memory = self.device.allocate(width, height, &self.modifiers)?;
         let attributes = import_attributes(&memory);
         let (gl, egl) = (&self.gl, &self.egl);
         // SAFETY: the attribute list is EGL_NONE-terminated and its descriptors are open; the
@@ -531,9 +575,9 @@ impl Targets {
             (gl.framebuffer_texture)(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
             let status = (gl.framebuffer_status)(FRAMEBUFFER);
             (gl.bind_framebuffer)(FRAMEBUFFER, 0);
-            let buffer = Buffer { memory, image, texture, fbo };
+            let buffer = Buffer { memory, held: Arc::new(AtomicIsize::new(0)), image, texture, fbo };
             if status != FRAMEBUFFER_COMPLETE {
-                self.destroy(buffer);
+                self.delete_gl_objects(&buffer);
                 return Err(format!("the buffer cannot be drawn into (framebuffer status {status:#x})"));
             }
             Ok(buffer)
@@ -587,12 +631,54 @@ impl Targets {
             }
             OwnedFd::from_raw_fd(fd)
         };
-        let request = ImportSyncFile { flags: DMA_BUF_SYNC_WRITE, fd: fd.as_raw_fd() };
+        let request = SyncFile { flags: DMA_BUF_SYNC_WRITE, fd: fd.as_raw_fd() };
         // SAFETY: `dmabuf` is an open dmabuf descriptor and `request` matches the ioctl's struct.
         unsafe { libc::ioctl(dmabuf, DMA_BUF_IOCTL_IMPORT_SYNC_FILE as _, &request) == 0 }
     }
 
-    fn destroy(&self, buffer: Buffer) {
+    /// Before mpv draws into a buffer again, makes sure the compositor (or GTK) is done reading it.
+    /// Drivers with implicit sync would wait anyway; others (NVIDIA) need it said.
+    fn wait_for_readers(&mut self, index: usize) {
+        let dmabuf = self.buffers[index].memory.planes[0].fd.as_raw_fd();
+        if self.gpu_wait {
+            if self.gpu_wait_for(dmabuf) {
+                return;
+            }
+            eprintln!("lanterna: the GPU cannot wait for the compositor; the CPU waits instead");
+            self.gpu_wait = false;
+        }
+        let mut poll = libc::pollfd { fd: dmabuf, events: libc::POLLOUT, revents: 0 };
+        // SAFETY: one valid `pollfd`; a dmabuf is writable once every fence on it has signalled.
+        unsafe { libc::poll(&mut poll, 1, READ_WAIT_MS) };
+    }
+
+    /// Makes the GPU wait, before the next commands, for every fence on `dmabuf` (readers too).
+    fn gpu_wait_for(&self, dmabuf: RawFd) -> bool {
+        let (Some((create, destroy, _)), Some(wait)) = (self.egl.fence, self.egl.wait_sync) else { return false };
+        // "About to write": the sync file waits for readers and writers.
+        let mut request = SyncFile { flags: DMA_BUF_SYNC_WRITE, fd: -1 };
+        // SAFETY: `dmabuf` is an open dmabuf and `request` matches the ioctl's struct.
+        if unsafe { libc::ioctl(dmabuf, DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _, &mut request) } != 0 || request.fd < 0 {
+            return false;
+        }
+        // SAFETY: the ioctl returned a new descriptor that nothing else owns.
+        let fence = unsafe { OwnedFd::from_raw_fd(request.fd) };
+        let attributes = [EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fence.as_raw_fd(), EGL_NONE];
+        // SAFETY: the context is current. On success EGL owns the descriptor (and closes it with
+        // the sync object); on failure it is still ours and closes when `fence` drops.
+        unsafe {
+            let sync = create(self.egl.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes.as_ptr());
+            if sync.is_null() {
+                return false;
+            }
+            let _ = fence.into_raw_fd();
+            let waited = wait(self.egl.display, sync, 0) == 1;
+            destroy(self.egl.display, sync);
+            waited
+        }
+    }
+
+    fn delete_gl_objects(&self, buffer: &Buffer) {
         let gl = &self.gl;
         // SAFETY: the context is current and the objects belong to it; the image to its display.
         unsafe {
@@ -602,15 +688,29 @@ impl Targets {
         }
     }
 
-    fn drop_buffers(&mut self) {
+    /// Deletes the ring's GL objects; memory GTK still uses moves to `retired`, the rest is freed.
+    fn retire_buffers(&mut self) {
         for buffer in std::mem::take(&mut self.buffers) {
-            self.destroy(buffer);
+            self.delete_gl_objects(&buffer);
+            if !buffer.is_free() {
+                self.retired.push(Retired { _memory: buffer.memory, held: buffer.held });
+            }
         }
     }
 
-    /// Frees every GL object. The memory GTK still uses goes when GTK lets go of it.
+    /// Frees every GL object (context current). Memory GTK still uses is freed on this thread once
+    /// GTK releases it.
     pub fn release(mut self) {
-        self.drop_buffers();
+        self.retire_buffers();
+        let mut retired = std::mem::take(&mut self.retired);
+        retired.retain(Retired::in_use);
+        if retired.is_empty() {
+            return;
+        }
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            retired.retain(Retired::in_use);
+            if retired.is_empty() { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+        });
     }
 }
 
@@ -633,6 +733,8 @@ mod tests {
     fn ioctl_number_matches_the_kernel_header() {
         // _IOW('b', 3, struct dma_buf_import_sync_file) from linux/dma-buf.h.
         assert_eq!(DMA_BUF_IOCTL_IMPORT_SYNC_FILE, 0x4008_6203);
+        // _IOWR('b', 2, struct dma_buf_export_sync_file).
+        assert_eq!(DMA_BUF_IOCTL_EXPORT_SYNC_FILE, 0xC008_6202);
         assert_eq!(FOURCC_XRGB8888, 0x3432_5258);
     }
 
