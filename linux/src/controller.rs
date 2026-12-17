@@ -553,7 +553,9 @@ impl Controller {
     /// Opens a file. Before the video renderer is attached only the latest request is remembered
     /// (it opens at that moment); after, it is queued with every other command, so a seek or a
     /// next-file right after it cannot reach the previous file.
+    /// A document portal path (Flatpak) becomes the file's real path, so its folder can be listed.
     pub fn open(&self, path: PathBuf) {
+        let path = crate::portal::host_path(path);
         self.notify(&Update::Opening);
         if let Some(path) = (self.request_open)(path) {
             self.open_now(path);
