@@ -1,20 +1,41 @@
 //! Compile-time UI string tables and formatting for the active interface language.
 
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::util::fmt_time;
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
+#[cfg(not(test))]
 static ACTIVE: AtomicU8 = AtomicU8::new(Lang::It as u8);
 
+// Tests run in parallel threads: each keeps its own active language so that
+// switching it in one test cannot affect the others.
+#[cfg(test)]
+thread_local! {
+    static ACTIVE: std::cell::Cell<u8> = const { std::cell::Cell::new(Lang::It as u8) };
+}
+
+#[cfg(not(test))]
 #[allow(dead_code, reason = "Language selection is introduced in step 5")]
 pub fn set_language(lang: Lang) {
     ACTIVE.store(lang as u8, Ordering::Relaxed);
 }
 
+#[cfg(test)]
+pub fn set_language(lang: Lang) {
+    ACTIVE.with(|active| active.set(lang as u8));
+}
+
+#[cfg(not(test))]
 pub fn language() -> Lang {
     Lang::ALL[usize::from(ACTIVE.load(Ordering::Relaxed))]
+}
+
+#[cfg(test)]
+pub fn language() -> Lang {
+    Lang::ALL[usize::from(ACTIVE.with(std::cell::Cell::get))]
 }
 
 pub fn text(key: Key) -> &'static str {
@@ -405,12 +426,21 @@ mod tests {
         assert_eq!(about_component_spoken("x", "1", "A \u{b7} B"), "x, 1, A \u{b7} B");
     }
 
-    /// Serialises tests that change the global language.
-    static LANGUAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    fn language_list_and_codes() {
+        let mut codes: Vec<&str> = Lang::ALL.iter().map(|lang| lang.code()).collect();
+        codes.sort_unstable();
+        let mut expected = ["it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko"];
+        expected.sort_unstable();
+        assert_eq!(codes, expected);
+        for &lang in Lang::ALL {
+            assert_eq!(Lang::from_code(lang.code()), Some(lang));
+        }
+        assert_eq!(Lang::from_code("xx"), None);
+    }
 
     #[test]
     fn every_language_formats_every_function_without_leftover_braces() {
-        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let original = language();
         for &lang in Lang::ALL {
             set_language(lang);
