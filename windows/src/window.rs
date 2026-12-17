@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lanterna_core::WindowGeometry;
+use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -38,7 +39,7 @@ pub struct WindowState {
     pub audio_size_pending: bool,
     saved_style: isize,
     saved_place: WINDOWPLACEMENT,
-    /// The user moved, resized, maximised or restored geometry: do not auto-fit to the video.
+    /// The user moved, resized, maximised or restored geometry: skip the Custom mode auto-fit.
     pub user_shaped: bool,
     /// What to restore when leaving Picture-in-Picture; `Some` while the compact window is active.
     pip: Option<PipSaved>,
@@ -354,8 +355,26 @@ pub fn fit_client_size(video: (u32, u32), available: (i32, i32), fraction: f32, 
     (w.min(available.0.max(1)), h.min(available.1.max(1)))
 }
 
-/// Resizes and centres the window so the video fills about 70 % of the work area.
-pub fn fit_to_video(hwnd: HWND, video: (u32, u32)) {
+/// Scales video pixels to client pixels, subject to the minimum size and available work area.
+pub fn scaled_client_size(video: (u32, u32), scale: f32, available: (i32, i32), min: (i32, i32)) -> (i32, i32) {
+    let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
+    let (aw, ah) = (available.0.max(0), available.1.max(0));
+    let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
+    let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
+    // The work area takes precedence if the minimum cannot fit at the video's aspect ratio.
+    let scale = f64::from(scale).max(minimum).min(maximum);
+    ((vw * scale).round() as i32, (vh * scale).round() as i32)
+}
+
+/// Places an outer window around a centre while keeping it inside the work area.
+pub fn place_around_center(center: (i32, i32), outer: (i32, i32), work: RECT) -> (i32, i32) {
+    let x = (center.0 - outer.0 / 2).clamp(work.left, (work.right - outer.0).max(work.left));
+    let y = (center.1 - outer.1 / 2).clamp(work.top, (work.bottom - outer.1).max(work.top));
+    (x, y)
+}
+
+/// Resizes the normal window for a video, using the work area of its current monitor.
+pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_monitor: bool) {
     let dpi = dpi_of(hwnd);
     // SAFETY: plain Win32 queries with valid pointers.
     unsafe {
@@ -373,10 +392,27 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32)) {
             (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,
             (theme::MIN_CLIENT_H as f32 * dpi as f32 / 96.0) as i32,
         );
-        let (cw, ch) = fit_client_size(video, avail, theme::FIT_FRACTION, min);
+        let scale = match mode {
+            WindowSize::Half => Some(0.5),
+            WindowSize::Original => Some(1.0),
+            WindowSize::Double => Some(2.0),
+            WindowSize::Custom => None,
+        };
+        let (cw, ch) = match scale {
+            Some(scale) => scaled_client_size(video, scale, avail, min),
+            None => fit_client_size(video, avail, theme::FIT_FRACTION, min),
+        };
         let (ow, oh) = (cw + fw, ch + fh);
-        let x = work.left + ((work.right - work.left) - ow) / 2;
-        let y = work.top + ((work.bottom - work.top) - oh) / 2;
+        let (x, y) = if center_on_monitor || mode == WindowSize::Custom {
+            (work.left + ((work.right - work.left) - ow) / 2, work.top + ((work.bottom - work.top) - oh) / 2)
+        } else {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_err() {
+                return;
+            }
+            let center = (r.left + (r.right - r.left) / 2, r.top + (r.bottom - r.top) / 2);
+            place_around_center(center, (ow, oh), work)
+        };
         let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
@@ -637,6 +673,37 @@ mod tests {
 
     fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
         RECT { left: l, top: t, right: r, bottom: b }
+    }
+
+    #[test]
+    fn scales_video_in_physical_pixels() {
+        let min = (480, 270);
+        assert_eq!(scaled_client_size((1920, 1080), 1.0, (2560, 1400), min), (1920, 1080));
+        assert_eq!(scaled_client_size((1920, 1080), 0.5, (2560, 1400), min), (960, 540));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (4000, 2400), min), (3840, 2160));
+        assert_eq!(scaled_client_size((640, 360), 0.5, (2560, 1400), min), min);
+        assert_eq!(scaled_client_size((640, 480), 0.5, (2560, 1400), min), (480, 360));
+    }
+
+    #[test]
+    fn scaled_video_fits_with_its_aspect_ratio() {
+        let min = (480, 270);
+        assert_eq!(scaled_client_size((3840, 2160), 1.0, (1920, 1040), min), (1849, 1040));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (1920, 1080), min), (1920, 1080));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (1700, 1040), min), (1700, 956));
+        assert_eq!(scaled_client_size((640, 360), 0.5, (400, 250), min), (400, 225));
+    }
+
+    #[test]
+    fn placement_preserves_the_center_unless_it_hits_a_work_area_edge() {
+        let work = rect(-1000, 40, 0, 840);
+        let outer = (400, 300);
+        assert_eq!(place_around_center((-500, 440), outer, work), (-700, 290));
+        assert_eq!(place_around_center((-950, 440), outer, work), (-1000, 290));
+        assert_eq!(place_around_center((-50, 440), outer, work), (-400, 290));
+        assert_eq!(place_around_center((-500, 80), outer, work), (-700, 40));
+        assert_eq!(place_around_center((-500, 800), outer, work), (-700, 540));
+        assert_eq!(place_around_center((-950, 800), outer, work), (-1000, 540));
     }
 
     #[test]

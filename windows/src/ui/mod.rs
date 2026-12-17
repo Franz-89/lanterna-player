@@ -588,8 +588,10 @@ mod tests {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             }
-            ui.settings.as_mut().unwrap().model.scroll_by(1000.0);
-            let part = Part::Segment(6, 2);
+            let model = &mut ui.settings.as_mut().unwrap().model;
+            model.scroll_by(1000.0);
+            let volume_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::VolumeStep).unwrap();
+            let part = Part::Segment(volume_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             assert_eq!(ui.settings_hit(client.0 - 1, 25), None);

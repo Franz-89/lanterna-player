@@ -215,7 +215,7 @@ impl App {
                         info.role = Role::Button;
                         info.invoke = true;
                         info.value = Some(row.selected_label());
-                        info.help = Some(row.selected_label());
+                        info.help = row.hint.map(str::to_string).or_else(|| info.value.clone());
                     }
                     Control::Segmented { .. } => {}
                 }

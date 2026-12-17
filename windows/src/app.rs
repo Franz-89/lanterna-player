@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, ProjectionOverride, SeekPrecision, Settings, TrackKind, ViewState};
 use lanterna_core::formats::MediaKind;
+use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -82,6 +83,12 @@ enum Drag {
     Volume,
 }
 
+#[derive(Clone, Copy)]
+struct VideoFit {
+    size: (u32, u32),
+    center_on_monitor: bool,
+}
+
 /// Left button pressed on the video, not yet a click or a window drag.
 #[derive(Debug, Clone, Copy)]
 struct VideoPress {
@@ -136,7 +143,9 @@ pub struct App {
     anim_timer: bool,
     win: WindowState,
     audio_resize_start: Option<u32>,
-    video_fit_pending: Option<(u32, u32)>,
+    center_first_video: bool,
+    /// A fit inherited from an audio-to-video transition that waits for the window to restore.
+    video_fit_pending: Option<VideoFit>,
     integrations: integrations::Integrations,
 
     // context menu, overlays and window modes
@@ -274,6 +283,7 @@ impl App {
         let AppInit { hwnd, container, opts, settings, config_dir, data_dir, libmpv, engine, events, win } = init;
         let loading = opts.file.is_some();
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
+        let center_first_video = settings.window.is_none();
         App {
             hwnd,
             container,
@@ -298,6 +308,7 @@ impl App {
             anim_timer: false,
             win,
             audio_resize_start: None,
+            center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
             pending_menu: None,
@@ -533,10 +544,11 @@ impl App {
                 window::fit_to_audio(self.hwnd, &mut self.win);
             }
         } else {
-            if !self.win.fullscreen && self.video_fit_pending.is_some() && window::normal(self.hwnd)
-                && let Some(size) = self.video_fit_pending.take()
+            if self.video_fit_pending.is_some()
+                && self.can_fit_video()
+                && let Some(fit) = self.video_fit_pending.take()
             {
-                window::fit_to_video(self.hwnd, size);
+                self.apply_video_fit(fit);
             }
             let (w, h) = self.client();
             // SAFETY: moving our own child window.
@@ -546,6 +558,30 @@ impl App {
         }
         self.after_geometry_change();
         self.redraw_all();
+    }
+
+    fn can_fit_video(&self) -> bool {
+        !self.win.fullscreen && !self.win.is_pip() && window::normal(self.hwnd)
+    }
+
+    fn apply_video_fit(&self, fit: VideoFit) {
+        window::fit_to_video(self.hwnd, fit.size, self.settings.window_size, fit.center_on_monitor);
+    }
+
+    fn refit_current_video(&mut self) {
+        if self.settings.window_size == WindowSize::Custom {
+            self.video_fit_pending = None;
+            return;
+        }
+        if self.win.audio || !self.can_fit_video() {
+            return;
+        }
+        if let Some(info) = &self.info
+            && info.video_width > 0 && info.video_height > 0
+        {
+            self.video_fit_pending = None;
+            self.apply_video_fit(VideoFit { size: (info.video_width, info.video_height), center_on_monitor: false });
+        }
     }
 
     fn after_geometry_change(&mut self) {
@@ -1041,6 +1077,7 @@ impl App {
         self.thumb_shown_for = None;
         let audio = info.kind == MediaKind::Audio;
         let was_audio = self.win.audio;
+        let center_on_monitor = !audio && std::mem::take(&mut self.center_first_video);
         if was_audio || audio {
             self.clear_cover();
             self.invalidate_audio_metadata();
@@ -1076,15 +1113,16 @@ impl App {
             }
         } else if self.win.is_pip() {
             window::refit_pip(self.hwnd, self.display_aspect());
-        } else if (was_audio || self.video_fit_pending.is_some()) && vw > 0 && vh > 0 {
-            if !self.win.fullscreen && window::normal(self.hwnd) {
-                self.video_fit_pending = None;
-                window::fit_to_video(self.hwnd, (vw, vh));
-            } else {
-                self.video_fit_pending = Some((vw, vh));
+        } else if vw > 0 && vh > 0 {
+            let fit = VideoFit { size: (vw, vh), center_on_monitor };
+            let from_audio = self.video_fit_pending.take().is_some() || was_audio;
+            // Custom keeps a window the user shaped; the fixed sizes always apply.
+            let keep_user_shape = self.settings.window_size == WindowSize::Custom && self.win.user_shaped;
+            if self.can_fit_video() && (from_audio || !keep_user_shape) {
+                self.apply_video_fit(fit);
+            } else if from_audio {
+                self.video_fit_pending = Some(fit);
             }
-        } else if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 && window::normal(self.hwnd) {
-            window::fit_to_video(self.hwnd, (vw, vh));
         }
         if let Some(pos) = resumed {
             self.osd(&strings::resume(pos));

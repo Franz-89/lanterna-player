@@ -3,6 +3,7 @@
 //! feeds it the current values and applies the [`Change`]s it reports.
 
 use lanterna_core::{Settings, SubtitleMode};
+use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::glyph;
@@ -18,6 +19,7 @@ pub enum RowId {
     SubtitleMode,
     RememberPosition,
     HardwareDecoding,
+    WindowSize,
     SeekStep,
     VolumeStep,
     AutoUpdate,
@@ -63,7 +65,15 @@ impl Row {
     }
 
     fn height(&self) -> f32 {
-        if matches!(self.control, Control::Switch { .. }) { theme::SETTINGS_SWITCH_ROW_H } else { theme::SETTINGS_ROW_H }
+        if matches!(self.control, Control::Switch { .. }) {
+            theme::SETTINGS_SWITCH_ROW_H
+        } else {
+            theme::SETTINGS_ROW_H + self.hint_height()
+        }
+    }
+
+    fn hint_height(&self) -> f32 {
+        if self.hint.is_some() { 18.0 } else { 0.0 }
     }
 }
 
@@ -128,6 +138,12 @@ pub const LANGUAGES: [(&str, &str); 10] = [
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
+const WINDOW_SIZES: [(WindowSize, &str); 4] = [
+    (WindowSize::Half, strings::WINDOW_SIZE_HALF),
+    (WindowSize::Original, strings::WINDOW_SIZE_ORIGINAL),
+    (WindowSize::Double, strings::WINDOW_SIZE_DOUBLE),
+    (WindowSize::Custom, strings::WINDOW_SIZE_CUSTOM),
+];
 
 /// Choices of a language row (the languages, then "Nessuna") and the one matching `current`
 /// (the first preferred language). An unknown current language is listed first.
@@ -184,6 +200,15 @@ pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
         Row { id: RowId::RememberPosition, label: strings::SETTING_REMEMBER, hint: Some(strings::SETTING_REMEMBER_HINT), control: Control::Switch { on: s.remember_position } },
         Row { id: RowId::HardwareDecoding, label: strings::SETTING_HWDEC, hint: Some(strings::SETTING_HWDEC_HINT), control: Control::Switch { on: s.hardware_decoding } },
         Row {
+            id: RowId::WindowSize,
+            label: strings::SETTING_WINDOW_SIZE,
+            hint: Some(strings::SETTING_WINDOW_SIZE_HINT),
+            control: Control::Stepper {
+                options: WINDOW_SIZES.iter().map(|(_, label)| (*label).into()).collect(),
+                selected: WINDOW_SIZES.iter().position(|(size, _)| *size == s.window_size).unwrap_or(1),
+            },
+        },
+        Row {
             id: RowId::SeekStep,
             label: strings::SETTING_SEEK_STEP,
             hint: None,
@@ -219,6 +244,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SubtitleMode => s.subtitle_mode = MODES.get(c.index).copied().unwrap_or_default(),
         RowId::RememberPosition => s.remember_position = c.index == 1,
         RowId::HardwareDecoding => s.hardware_decoding = c.index == 1,
+        RowId::WindowSize => s.window_size = WINDOW_SIZES.get(c.index).map(|(size, _)| *size).unwrap_or_default(),
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::AutoUpdate => s.auto_update = Some(c.index == 1),
@@ -279,9 +305,10 @@ impl SettingsPanel {
     /// Rectangle of the control of row `i` (scrolled), panel-local dip.
     pub fn control_rect(&self, i: usize) -> Rect {
         let top = self.row_top(i) - self.scroll;
-        match self.rows[i].control {
+        let row = &self.rows[i];
+        match row.control {
             Control::Switch { .. } => Rect::new(theme::SETTINGS_PAD, top, Self::inner_w(), theme::SETTINGS_SWITCH_ROW_H - 6.0),
-            _ => Rect::new(theme::SETTINGS_PAD, top + 25.0, Self::inner_w(), theme::SETTINGS_CONTROL_H),
+            _ => Rect::new(theme::SETTINGS_PAD, top + 25.0 + row.hint_height(), Self::inner_w(), theme::SETTINGS_CONTROL_H),
         }
     }
 
@@ -479,6 +506,9 @@ impl SettingsPanel {
         let radius = theme::CONTROL_RADIUS;
         if !matches!(row.control, Control::Switch { .. }) {
             c.text(row.label, Rect::new(r.x, top, r.w, 21.0), &c.fonts.body, theme::TEXT);
+            if let Some(hint) = row.hint {
+                c.text(hint, Rect::new(r.x, top + 21.0, r.w, row.hint_height()), &c.fonts.note, theme::TEXT_DIM);
+            }
             c.fill_rrect(r, radius, theme::BUTTON_BG);
             c.stroke_rrect(r, radius, c.hairline(), theme::BUTTON_BORDER);
             c.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, theme::Color::black(0.15));
@@ -574,10 +604,14 @@ mod tests {
         assert_eq!(rows[2].selected(), 1);
         assert_eq!(rows[3].selected(), 0);
         assert_eq!(rows[4].selected(), 1);
-        assert_eq!(rows[5].selected_label(), "10 s");
-        assert_eq!(rows[6].selected_label(), "2 %");
-        assert_eq!(rows[7].selected(), 0);
-        assert_eq!(rows[7].label, strings::SETTING_AUTO_UPDATE);
+        assert_eq!(rows[5].id, RowId::WindowSize);
+        assert_eq!(rows[5].label, strings::SETTING_WINDOW_SIZE);
+        assert_eq!(rows[5].hint, Some(strings::SETTING_WINDOW_SIZE_HINT));
+        assert_eq!(rows[5].selected_label(), strings::WINDOW_SIZE_ORIGINAL);
+        assert_eq!(rows[6].selected_label(), "10 s");
+        assert_eq!(rows[7].selected_label(), "2 %");
+        assert_eq!(rows[8].selected(), 0);
+        assert_eq!(rows[8].label, strings::SETTING_AUTO_UPDATE);
     }
 
     #[test]
@@ -619,6 +653,18 @@ mod tests {
     }
 
     #[test]
+    fn window_size_choices_update_the_settings_and_the_stepper() {
+        let mut s = Settings::default();
+        for (index, (size, label)) in WINDOW_SIZES.into_iter().enumerate() {
+            let change = Change { row: RowId::WindowSize, index };
+            assert!(apply_change(&mut s, change));
+            assert_eq!(s.window_size, size);
+            assert_eq!(rows_for(&s, true)[5].selected_label(), label);
+            assert!(!apply_change(&mut s, change));
+        }
+    }
+
+    #[test]
     fn keyboard_moves_focus_and_changes_values() {
         let mut p = panel();
         assert_eq!(p.focus, Stop::Row(0));
@@ -628,12 +674,17 @@ mod tests {
         p.key(PanelKey::Tab { backwards: true });
         assert_eq!(p.focus, Stop::Close, "Shift+Tab wraps through the close button");
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(7), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(8), "and then to the last row");
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::AutoUpdate, index: 0 }));
         p.key(PanelKey::Up);
-        assert_eq!(p.focus, Stop::Row(6));
+        assert_eq!(p.focus, Stop::Row(7));
         assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::VolumeStep, index: 0 }));
         assert_eq!(p.key(PanelKey::Left), Outcome::None, "segmented rows do not wrap");
+        p.key(PanelKey::Up);
+        p.key(PanelKey::Up);
+        assert_eq!(p.focus, Stop::Row(5));
+        assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::WindowSize, index: 0 }));
+        assert_eq!(p.key(PanelKey::Left), Outcome::Changed(Change { row: RowId::WindowSize, index: 3 }));
         p.focus = Stop::Row(3);
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::RememberPosition, index: 0 }));
         assert_eq!(p.key(PanelKey::Right), Outcome::Changed(Change { row: RowId::RememberPosition, index: 1 }));
@@ -677,11 +728,11 @@ mod tests {
     #[test]
     fn focusing_a_hidden_row_scrolls_it_into_view() {
         let mut p = SettingsPanel::new(rows_for(&Settings::default(), true), 300.0);
-        for _ in 0..6 {
+        for _ in 0..p.rows.len() - 1 {
             p.key(PanelKey::Down);
+            let Stop::Row(i) = p.focus else { panic!("a row has the focus") };
+            let r = p.control_rect(i);
+            assert!(r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0, "focused row {r:?} is visible");
         }
-        let Stop::Row(i) = p.focus else { panic!("a row has the focus") };
-        let r = p.control_rect(i);
-        assert!(r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0, "focused row {r:?} is visible");
     }
 }

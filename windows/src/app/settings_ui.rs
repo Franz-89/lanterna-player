@@ -9,7 +9,7 @@ use super::App;
 use crate::input::Mods;
 use crate::theme;
 use crate::ui::anim::Target;
-use crate::ui::settings_panel::{self, Outcome, PanelKey};
+use crate::ui::settings_panel::{self, Outcome, PanelKey, RowId};
 
 /// Dip scrolled per wheel notch.
 pub(super) const WHEEL_STEP: f32 = 48.0;
@@ -62,6 +62,9 @@ impl App {
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
+                    if change.row == RowId::WindowSize {
+                        self.refit_current_video();
+                    }
                     // Live: the core re-applies what it can to the current file and the next ones.
                     let new = self.settings.clone();
                     self.engine.run("update settings", move |p| p.update_settings(new));
