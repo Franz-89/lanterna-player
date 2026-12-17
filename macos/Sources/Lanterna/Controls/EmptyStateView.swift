@@ -46,6 +46,14 @@ final class EmptyStateView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The interface language changed: the hint and the button take the new text (the name is the same everywhere).
+    func refreshLanguage() {
+        name.stringValue = Strings.appName
+        hint.stringValue = Strings.emptyHint
+        hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
+        button.refreshLanguage()
+    }
+
     private func centred(_ rect: CGRect, _ field: NSTextField) -> CGRect {
         let h = ceil(field.intrinsicContentSize.height)
         return CGRect(x: rect.minX, y: rect.midY - h / 2, width: rect.width, height: h)
@@ -154,6 +162,18 @@ final class EmptyButton: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        layoutContent()
+    }
+
+    /// The label takes the new language; the icon and the label stay centred as a pair.
+    func refreshLanguage() {
+        label.stringValue = Strings.openFile
+        setAccessibilityLabel(Strings.openFile)
+        layoutContent()
+    }
+
+    private func layoutContent() {
+        let newSize = bounds.size
         let textW = ceil(label.intrinsicContentSize.width), h = ceil(label.intrinsicContentSize.height)
         let x = (newSize.width - (textW + 26)) / 2
         icon.frame = CGRect(x: x, y: 0, width: 18, height: newSize.height)

@@ -95,6 +95,13 @@ final class ControlsView: NSView {
         layoutChildren()
     }
 
+    /// The interface language changed: the accessibility names of the controls are set again.
+    func refreshLanguage() {
+        bottomBar.refreshLanguage()
+        compass.refreshLanguage()
+        videoArea.refreshLanguage()
+    }
+
     /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
     func setSettingsProgress(_ progress: CGFloat) {
         settingsProgress = progress

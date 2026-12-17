@@ -107,6 +107,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
+        controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
+    }
+
+    /// The user picked another interface language: it applies at once, with no restart. The menu bar is built
+    /// again, the window title, the empty state, the controls' accessibility names and the open panels take the
+    /// new texts; context menus, the Dock menu and on-screen messages are made from `Strings` when shown.
+    private func languageChanged() {
+        Strings.setLanguage(InterfaceLanguage.resolve(controller?.settings))
+        menu.install()
+        empty.refreshLanguage()
+        controls.refreshLanguage()
+        if let info = controls.info {
+            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            window.title = info.kind == .audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+        } else {
+            window.title = Strings.appName
+        }
     }
 
     private func playerReady(_ result: Result<Startup.Ready, Error>) {

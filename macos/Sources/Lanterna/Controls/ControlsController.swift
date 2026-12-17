@@ -26,6 +26,8 @@ final class ControlsController: NSObject {
     private var settingsPanel: SettingsController?
     /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
     var onSettingsProgress: ((CGFloat) -> Void)?
+    /// Called after the user picked another interface language in the settings (the choice is saved).
+    var onLanguageChanged: (() -> Void)?
     /// The position being dragged to, shown on the bar while the player is still catching up.
     private var scrub: Double?
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
@@ -365,8 +367,17 @@ final class ControlsController: NSObject {
             if open { showControls() } else { lastActivity = Date() }
             reschedule()
         }
+        created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         settingsPanel = created
         return created
+    }
+
+    /// The interface language changed: every text this controller owns is set again in the new language
+    /// (the bar names, the compass, the empty state's neighbours, the open panels, the audio details).
+    func refreshLanguage() {
+        view.refreshLanguage()
+        settingsPanel?.languageChanged()
+        if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }
 
     // MARK: Showing and hiding

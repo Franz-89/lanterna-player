@@ -28,6 +28,8 @@ final class SettingsController: NSObject {
     var onProgress: ((CGFloat) -> Void)?
     /// Called when the panel opens or starts to close.
     var onOpenChanged: ((Bool) -> Void)?
+    /// Called after the user picked another interface language (already saved in the settings).
+    var onLanguageChanged: (() -> Void)?
 
     init(window: PlayerWindow, player: @escaping () -> PlayerController?, resources: URL? = Bundle.main.resourceURL) {
         self.window = window
@@ -111,6 +113,12 @@ final class SettingsController: NSObject {
         animate(to: 0)
     }
 
+    /// The interface language changed: the panels that exist are redrawn in the new language.
+    func languageChanged() {
+        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: SettingsRows.rows(for: settings)) }
+        aboutPanel?.refreshLanguage()
+    }
+
     /// The window changed size: the panel keeps its inset from the right and fills the height.
     func windowResized() {
         let height = SettingsLayout.panelFrame(client: host?.bounds.size ?? .zero).height
@@ -188,7 +196,10 @@ final class SettingsController: NSObject {
         case .close: close()
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }
-            if SettingsRows.apply(change, to: &settings) { player.updateSettings(settings) }
+            if SettingsRows.apply(change, to: &settings) {
+                player.updateSettings(settings)
+                if change.row == .uiLanguage { onLanguageChanged?() }
+            }
         }
     }
 

@@ -408,9 +408,9 @@
 - Ordine: prima l'unione (serve il nucleo nuovo), poi dimensione della finestra e audio in parallelo, per ultime le lingue (toccano tutti i testi, anche quelli nuovi).
 
 - [x] Unione di `initial-development` e nucleo esposto via FFI (tipo di media, artista, album, copertina, formati, `window_size`, `ui_language`, `auto_update`)
-- [ ] Dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata)
-- [ ] Audio: finestra compatta, copertina, schermo intero audio, funzioni video disattivate, Now Playing come musica, filtri di «Apri», tipi di documento audio e nuovi formati video
-- [ ] Lingue dell'interfaccia: 10 lingue dagli stessi file di Windows, scelta all'avvio e cambio immediato dalle impostazioni
+- [x] Dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata)
+- [x] Audio: finestra compatta, copertina, schermo intero audio, funzioni video disattivate, Now Playing come musica, filtri di «Apri», tipi di documento audio e nuovi formati video
+- [x] Lingue dell'interfaccia: 10 lingue dagli stessi file di Windows, scelta all'avvio e cambio immediato dalle impostazioni
 
 ## Fase 5 — Rilascio
 

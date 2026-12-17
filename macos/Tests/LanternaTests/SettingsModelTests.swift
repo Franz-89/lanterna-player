@@ -22,13 +22,14 @@ final class SettingsModelTests: XCTestCase {
             $0.rememberPosition = false; $0.seekStepSecs = 10; $0.volumeStep = 2
         })
         XCTAssertEqual(rows.map(\.id), SettingsRowID.allCases)
-        XCTAssertEqual(rows[0].selectedLabel, "Francese")
-        XCTAssertEqual(rows[1].selectedLabel, Strings.noLanguage)
-        XCTAssertEqual(rows[2].selected, 1)
-        XCTAssertEqual(rows[3].selected, 0)
-        XCTAssertEqual(rows[5].selectedLabel, Strings.windowSizeOriginal)
-        XCTAssertEqual(rows[6].selectedLabel, "10 s")
-        XCTAssertEqual(rows[7].selectedLabel, "2 %")
+        XCTAssertEqual(rows[0].selectedLabel, Strings.settingUiLanguageAuto)
+        XCTAssertEqual(rows[1].selectedLabel, "Francese")
+        XCTAssertEqual(rows[2].selectedLabel, Strings.noLanguage)
+        XCTAssertEqual(rows[3].selected, 1)
+        XCTAssertEqual(rows[4].selected, 0)
+        XCTAssertEqual(rows[6].selectedLabel, Strings.windowSizeOriginal)
+        XCTAssertEqual(rows[7].selectedLabel, "10 s")
+        XCTAssertEqual(rows[8].selectedLabel, "2 %")
     }
 
     func testUnknownLanguageIsKeptAndListedFirst() {
@@ -75,10 +76,10 @@ final class SettingsModelTests: XCTestCase {
         _ = p.key(.tab(backwards: true)); _ = p.key(.tab(backwards: true))
         XCTAssertEqual(p.focus, .close)
         _ = p.key(.tab(backwards: true))
-        XCTAssertEqual(p.focus, .row(7))
+        XCTAssertEqual(p.focus, .row(8))
         XCTAssertEqual(p.key(.left), .changed(SettingsChange(row: .volumeStep, index: 0)))
         XCTAssertEqual(p.key(.left), .none)
-        p.focus = .row(3)
+        p.focus = .row(4)
         XCTAssertEqual(p.key(.activate), .changed(SettingsChange(row: .rememberPosition, index: 0)))
         XCTAssertEqual(p.key(.right), .changed(SettingsChange(row: .rememberPosition, index: 1)))
         p.focus = .close
@@ -89,22 +90,22 @@ final class SettingsModelTests: XCTestCase {
     func testSteppersWrapAndTheMouseHidesTheFocusRing() {
         var p = panel()
         p.focusVisible = true
-        let last = p.rows[0].optionCount - 1
-        XCTAssertEqual(p.click(.previous(0)), .changed(SettingsChange(row: .audioLanguage, index: last)))
+        let last = p.rows[1].optionCount - 1
+        XCTAssertEqual(p.click(.previous(1)), .changed(SettingsChange(row: .audioLanguage, index: last)))
         XCTAssertFalse(p.focusVisible)
-        XCTAssertEqual(p.click(.next(0)), .changed(SettingsChange(row: .audioLanguage, index: 0)))
-        XCTAssertEqual(p.click(.segment(2, 2)), .changed(SettingsChange(row: .subtitleMode, index: 2)))
-        XCTAssertEqual(p.click(.segment(2, 2)), .none)
+        XCTAssertEqual(p.click(.next(1)), .changed(SettingsChange(row: .audioLanguage, index: 0)))
+        XCTAssertEqual(p.click(.segment(3, 2)), .changed(SettingsChange(row: .subtitleMode, index: 2)))
+        XCTAssertEqual(p.click(.segment(3, 2)), .none)
         XCTAssertEqual(p.click(.close), .close)
     }
 
     func testHitTestingFollowsTheScrollAndIgnoresRowsUnderTheHeader() {
-        var p = panel(height: 300)
-        let seg = p.parts().first { $0.part == .segment(2, 1) }!.rect
-        XCTAssertEqual(p.hit(seg.midX, seg.midY), .segment(2, 1))
+        var p = panel(height: 420)
+        let seg = p.parts().first { $0.part == .segment(3, 1) }!.rect
+        XCTAssertEqual(p.hit(seg.midX, seg.midY), .segment(3, 1))
         XCTAssertGreaterThan(p.maxScroll, 100)
         p.scrollBy(30)
-        XCTAssertEqual(p.hit(seg.midX, seg.midY - p.scroll), .segment(2, 1))
+        XCTAssertEqual(p.hit(seg.midX, seg.midY - p.scroll), .segment(3, 1))
         XCTAssertNil(p.hit(seg.midX, seg.midY))
         p.scrollBy(seg.midY - p.scroll - Theme.settingsHeaderH + 4)
         XCTAssertNil(p.hit(seg.midX, seg.midY - p.scroll))
@@ -224,14 +225,14 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         XCTAssertEqual(value.accessibilityValue() as? String, "Italiano")
         // Pressing through accessibility steps the value, like the pointer does.
         XCTAssertTrue(next.accessibilityPerformPress())
-        XCTAssertEqual(panel.model.rows[0].selectedLabel, "Inglese")
+        XCTAssertEqual(panel.model.rows[1].selectedLabel, "Inglese")
     }
 
     func testClickingAChevronChangesTheValueAndNeverClosesThePanel() throws {
         let (window, panel, outcomes) = makePanel()
         // The next chevron of the first row: 132 from the top of the window, 313 from the left of the panel.
         let point = NSPoint(x: panel.frame.minX + 313, y: window.contentView!.bounds.height - 132)
-        for expected in ["Inglese", "Francese"] {
+        for expected in ["Italiano", "English"] {
             panel.content.mouseDown(with: event(.leftMouseDown, window, at: point))
             panel.content.mouseUp(with: event(.leftMouseUp, window, at: point))
             XCTAssertEqual(panel.model.rows[0].selectedLabel, expected)

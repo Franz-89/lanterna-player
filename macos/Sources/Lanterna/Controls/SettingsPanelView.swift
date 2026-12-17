@@ -61,6 +61,16 @@ final class SettingsPanelView: NSView {
     /// Replaces the rows (the panel opens again) and starts at the first row.
     func reset(model: SettingsPanelModel) {
         content.model = model
+        setAccessibilityLabel(Strings.settingsTitle)
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    /// The interface language changed while the panel is open: the rows and the fixed texts are in the new
+    /// language, the scroll position and the focus stay.
+    func refreshLanguage(rows: [SettingsRow]) {
+        content.model.rows = rows
+        setAccessibilityLabel(Strings.settingsTitle)
         content.needsDisplay = true
         content.refreshAccessibility()
     }

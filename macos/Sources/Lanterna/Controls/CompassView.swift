@@ -31,6 +31,15 @@ final class CompassView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The interface language changed: the name and the spoken heading are said again in the new language.
+    func refreshLanguage() {
+        setAccessibilityLabel(Strings.resetView)
+        if let state = dial.state {
+            setAccessibilityValue(
+                Strings.compassValue(heading: Look360.headingDegrees(state.yaw), fov: Look360.fovDegrees(state.fov)))
+        }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         withoutActions { glass.frame = bounds }
