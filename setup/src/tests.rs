@@ -1,0 +1,205 @@
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+
+use super::*;
+use crate::registry::Entry;
+
+const INNO: &str = include_str!("../../installer/lanterna.iss");
+const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
+
+#[test]
+fn command_line_accepts_inno_flags() {
+    let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from));
+    let args = parse(&[
+        "/vErYsIlEnT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LANG=pt-BR",
+        r"/LOG=C:\some folder\install.log", r"/DIR=C:\some folder\Lanterna",
+        "/UNKNOWN", "/UNRECOGNIZED=anything",
+    ]).unwrap();
+    assert!(args.silent);
+    assert_eq!(args.language.as_deref(), Some("pt-BR"));
+    assert_eq!(args.log.as_deref(), Some(Path::new(r"C:\some folder\install.log")));
+    assert_eq!(args.dir.as_deref(), Some(Path::new(r"C:\some folder\Lanterna")));
+    assert!(parse(&["/SILENT", "/LOG"]).unwrap().silent);
+    assert_eq!(parse(&["/LOG"]).unwrap().log, None);
+    assert_eq!(parse(&[]).unwrap(), cli::Args::default());
+    assert!(parse(&["/DIR="]).is_err());
+    assert!(parse(&["/LANG"]).is_err());
+}
+
+#[test]
+fn silent_defaults_and_preservation() {
+    let windows = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for (tags, expected) in [
+        (&["it-IT"][..], "it"), (&["pt-PT"], "pt-BR"), (&["zh-CN"], "zh-Hans"),
+        (&["nl-NL", "fr-CA"], "fr"), (&["zh-Hant-HK"], "en"), (&[], "en"),
+    ] {
+        let options = choose_silent(PreviousChoices::default(), None, &windows(tags));
+        assert_eq!(options.install.language, expected);
+        assert_eq!(options.association_language, expected);
+        assert!(options.install.auto_update);
+        assert!(!options.install.desktop_shortcut);
+    }
+    let previous = PreviousChoices {
+        desktop: true, auto_update: Some(false),
+        registry_language: Some("it".into()), app_language: Some("zh-Hans-CN".into()),
+    };
+    let options = choose_silent(previous, Some("english"), &windows(&["fr-FR"]));
+    assert!(!options.install.auto_update);
+    assert!(options.install.desktop_shortcut);
+    assert_eq!(options.install.language, "it");
+    assert_eq!(options.association_language, "zh-Hans");
+    let previous = PreviousChoices { app_language: Some("xx".into()), registry_language: Some("es".into()),
+        ..PreviousChoices::default() };
+    assert_eq!(choose_silent(previous, None, &windows(&["de-DE"])).association_language, "es");
+    let previous = PreviousChoices { registry_language: Some("zz".into()), ..PreviousChoices::default() };
+    let options = choose_silent(previous, None, &windows(&["ja-JP"]));
+    assert_eq!(options.install.language, "zz");
+    assert_eq!(options.association_language, "ja");
+    assert_eq!(choose_silent(PreviousChoices::default(), Some("italian"), &[]).install.language, "it");
+}
+
+#[test]
+fn pack_round_trip_and_reject_corruption() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-payload-").unwrap();
+    let source = scratch.path().join("input");
+    let nested = source.join("licenses").join("más");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("license.txt"), b"abc").unwrap();
+    fs::write(source.join("empty.dat"), b"").unwrap();
+    fs::write(source.join("ffmpeg.exe"), b"future payload file").unwrap();
+    let out = scratch.path().join("test.payload");
+    let manifest = payload::pack(&source, &out, "1.2.3").unwrap();
+    assert_eq!(manifest.files.len(), 3);
+    let known = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(manifest.files[2].sha256, known);
+    let bytes = fs::read(&out).unwrap();
+    let stage = Scratch::new(scratch.path(), "extract-").unwrap();
+    assert_eq!(payload::extract(bytes.as_slice(), stage.path()).unwrap(), manifest);
+    for entry in &manifest.files {
+        assert_eq!(fs::read(source.join(&entry.path)).unwrap(), fs::read(stage.path().join(&entry.path)).unwrap());
+    }
+    let mut bad_hash = bytes.clone();
+    let index = bad_hash.windows(known.len()).position(|slice| slice == known.as_bytes()).unwrap();
+    bad_hash[index] = b'0';
+    assert!(extract_error(scratch.path(), &bad_hash).contains("SHA-256 mismatch"));
+    assert!(!extract_error(scratch.path(), &bytes[..bytes.len() - 3]).is_empty());
+    let mut trailing = bytes;
+    trailing.push(0);
+    assert!(extract_error(scratch.path(), &trailing).contains("trailing data"));
+}
+
+#[test]
+fn payload_rejects_windows_aliases_and_traversal() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-paths-").unwrap();
+    let old = b"lanterna.exe";
+    let at = FIXTURE.windows(old.len()).position(|bytes| bytes == old).unwrap();
+    for path in [b"../test1.exe", b"COM1.abc.exe", b"test:abc.exe", b"test.exe    ", b"/foo/bar.exe"] {
+        let mut bytes = FIXTURE.to_vec();
+        bytes[at..at + path.len()].copy_from_slice(path);
+        assert!(extract_error(scratch.path(), &bytes).contains("invalid payload path"));
+    }
+    assert!(!scratch.path().join("test1.exe").exists());
+}
+
+fn extract_error(root: &Path, bytes: &[u8]) -> String {
+    let stage = Scratch::new(root, "bad-").unwrap();
+    payload::extract(bytes, stage.path()).unwrap_err().to_string()
+}
+
+fn inno_registry() -> impl Iterator<Item = &'static str> {
+    INNO.lines().skip_while(|line| *line != "[Registry]")
+        .skip(1).take_while(|line| !line.starts_with('[')).filter(|line| line.starts_with("Root: HKA;"))
+}
+
+fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let (_, part) = line.split_once(&format!("{name}: "))?;
+    let text = part.split(';').next().unwrap();
+    Some(text.strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or(text))
+}
+
+fn expand(text: &str, dir: &Path, options: &InstallOptions) -> String {
+    text.replace("\"\"", "\"")
+        .replace("{#ProgID}", "Lanterna.VideoFile")
+        .replace("{#AudioProgID}", "Lanterna.AudioFile")
+        .replace("{#AppExe}", "lanterna.exe")
+        .replace("{#AppName}", "Lanterna")
+        .replace("{app}", &dir.display().to_string())
+        .replace("{cm:FileTypeName}", &options.file_type_video)
+        .replace("{cm:AudioFileTypeName}", &options.file_type_audio)
+        .replace("{cm:AppDescription}", &options.app_description)
+}
+
+#[test]
+fn registry_plan_matches_inno_and_uninstall_metadata() {
+    let dir = Path::new(r"C:\Users\Test with spaces\Lanterna");
+    let options = InstallOptions {
+        auto_update: false, language: "ja".into(), file_type_video: "Video".into(),
+        file_type_audio: "Audio".into(), app_description: "Player".into(), ..InstallOptions::default()
+    };
+    let mut expected = BTreeSet::new();
+    for line in inno_registry() {
+        let Some(name) = field(line, "ValueName") else { continue };
+        if field(line, "Tasks") == Some("autoupdate") {
+            continue;
+        }
+        let key = expand(field(line, "Subkey").unwrap(), dir, &options);
+        let mut data = expand(field(line, "ValueData").unwrap(), dir, &options);
+        if key.ends_with(r"\DefaultIcon") {
+            // The new engine quotes icon paths as specified for paths that may contain commas.
+            let (exe, index) = data.rsplit_once(',').unwrap();
+            data = format!(r#""{exe}",{index}"#);
+        }
+        let value = match field(line, "ValueType").unwrap() {
+            "string" => Value::String(data),
+            "dword" => Value::Dword(data.parse().unwrap()),
+            kind => panic!("unexpected Inno registry type {kind}"),
+        };
+        assert!(expected.insert(Entry { key, name: name.into(), value }));
+    }
+    expected.insert(Entry { key: PRODUCT_KEY.into(), name: "Language".into(), value: Value::String("ja".into()) });
+    let uninstall = format!(r#""{}\lanterna-uninstall.exe""#, dir.display());
+    for (name, value) in [
+        ("DisplayName", Value::String("Lanterna".into())),
+        ("DisplayVersion", Value::String("1.2.3".into())),
+        ("Publisher", Value::String("Lanterna".into())),
+        ("DisplayIcon", Value::String(format!(r#""{}\lanterna.exe",0"#, dir.display()))),
+        ("InstallLocation", Value::String(dir.display().to_string())),
+        ("UninstallString", Value::String(uninstall.clone())),
+        ("QuietUninstallString", Value::String(format!("{uninstall} /VERYSILENT"))),
+        ("EstimatedSize", Value::Dword(43)),
+        ("NoModify", Value::Dword(1)),
+        ("NoRepair", Value::Dword(1)),
+    ] {
+        expected.insert(Entry { key: UNINSTALL_KEY.into(), name: name.into(), value });
+    }
+    let actual = registry::install_plan(dir, &options, "1.2.3", 43);
+    assert_eq!(actual.len(), expected.len());
+    assert_eq!(actual.into_iter().collect::<BTreeSet<_>>(), expected);
+}
+
+#[test]
+fn uninstall_plan_matches_inno_ownership_flags() {
+    let options = InstallOptions::default();
+    let dir = Path::new(r"C:\Test\Lanterna");
+    let mut expected = BTreeSet::new();
+    for line in inno_registry() {
+        let key = expand(field(line, "Subkey").unwrap(), dir, &options);
+        let removal = match field(line, "Flags") {
+            Some("uninsdeletevalue") => Removal::Value(key, expand(field(line, "ValueName").unwrap(), dir, &options)),
+            Some("uninsdeletekey") => Removal::Tree(key),
+            Some("uninsdeletekeyifempty") => Removal::EmptyKey(key),
+            _ => continue,
+        };
+        expected.insert(removal);
+    }
+    expected.insert(Removal::Value(PRODUCT_KEY.into(), "Language".into()));
+    expected.insert(Removal::Tree(UNINSTALL_KEY.into()));
+    let actual = registry::uninstall_plan();
+    assert_eq!(actual.len(), expected.len());
+    assert_eq!(actual.iter().cloned().collect::<BTreeSet<_>>(), expected);
+    let empty = actual.iter().position(|op| *op == Removal::EmptyKey(PRODUCT_KEY.into())).unwrap();
+    assert!(actual[..empty].contains(&Removal::Value(PRODUCT_KEY.into(), "Language".into())));
+    assert!(actual[..empty].contains(&Removal::Tree(r"Software\Lanterna\Capabilities".into())));
+}

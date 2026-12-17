@@ -1,6 +1,6 @@
 [workspace]
-members = ["core", "windows"]
-exclude = ["prototypes"]
+members = ["core", "windows", "setup"]
+exclude = ["prototypes", "setup/vendor/lzma-rust2"]
 resolver = "3"
 
 [profile.release]
