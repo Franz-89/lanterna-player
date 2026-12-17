@@ -8,7 +8,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, WAIT_OBJECT_0};
@@ -22,6 +22,13 @@ use crate::fs_ops::is_reparse_point;
 use crate::win::{wide, win32};
 
 const POLL: Duration = Duration::from_millis(100);
+
+/// Coordinates a cancellation with the moment the shutdown starts.
+#[derive(Default)]
+struct ShutdownGate {
+    started: bool,
+    stopped: bool,
+}
 
 /// Set while a shutdown worker runs, so two shutdowns never overlap.
 static SHUTDOWN_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -214,11 +221,21 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
     let published = Arc::new(AtomicU32::new(0));
     let (sender, receiver) = mpsc::channel();
     let worker_handle = Arc::clone(&published);
+    let gate = Arc::new(Mutex::new(ShutdownGate::default()));
+    let worker_gate = Arc::clone(&gate);
     std::thread::spawn(move || {
         let result = (|| {
             let session = Session::start()?;
             worker_handle.store(session.0, Ordering::SeqCst);
             session.register_processes(&processes)?;
+            {
+                // Cancelling while the resources were still being registered must not close anything.
+                let mut state = worker_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state.stopped {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped before the shutdown"));
+                }
+                state.started = true;
+            }
             // SAFETY: the session is owned by this thread and lives until the end of this closure.
             let status = unsafe { RmShutdown(session.0, 0, None) };
             log::info!("Restart Manager shutdown returned {}", status.0);
@@ -233,10 +250,25 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
         let remaining = deadline.saturating_duration_since(Instant::now());
         let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(|| still_running("timed out")));
         if let Some(error) = stop {
-            let session = published.load(Ordering::SeqCst);
-            if session != 0 {
-                // SAFETY: only asks the session of the worker, if it still runs, to stop.
-                let _ = unsafe { RmCancelCurrentTask(session) };
+            let started = {
+                let mut state = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.stopped = true;
+                state.started
+            };
+            if started {
+                // The task may not have begun yet, so ask again until the worker is done.
+                let give_up = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let session = published.load(Ordering::SeqCst);
+                    if session != 0 {
+                        // SAFETY: only asks the session of the worker, if it still runs, to stop.
+                        let _ = unsafe { RmCancelCurrentTask(session) };
+                    }
+                    match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < give_up => {}
+                        _ => break,
+                    }
+                }
             }
             return Err(error);
         }

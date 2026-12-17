@@ -5,6 +5,10 @@
     reason = "Use the Windows SDK names for UI Automation constants"
 )]
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use lanterna_kit::strings::{Key, text_in};
 use lanterna_kit::uia::{null, options, unavailable};
 use windows::Win32::Foundation::{E_ACCESSDENIED, HWND, LPARAM, LRESULT, WPARAM};
@@ -18,15 +22,24 @@ use windows::core::{
 
 use super::{Item, Kind, with_ui};
 
+thread_local! {
+    /// One provider for each child, so a client that keeps it can be disconnected when the child goes.
+    static PROVIDERS: RefCell<HashMap<isize, ComObject<Provider>>> = RefCell::new(HashMap::new());
+}
+
+/// Providers read the state of the UI thread, so they are not agile: COM calls them on the
+/// single-threaded apartment of the window and never on a thread of its own.
 #[implement(
     IRawElementProviderSimple,
     IInvokeProvider,
     IToggleProvider,
     IValueProvider,
-    IRangeValueProvider
+    IRangeValueProvider,
+    Agile = false
 )]
 struct Provider {
     hwnd: isize,
+    valid: AtomicBool,
 }
 
 impl Provider_Impl {
@@ -35,6 +48,9 @@ impl Provider_Impl {
     }
 
     fn info(&self) -> Result<(Item, lanterna_kit::strings::Lang)> {
+        if !self.valid.load(Ordering::SeqCst) {
+            return Err(unavailable());
+        }
         with_ui(|ui| {
             ui.children
                 .iter()
@@ -177,18 +193,38 @@ impl IRangeValueProvider_Impl for Provider_Impl {
     }
 }
 
+fn provider_for(hwnd: HWND) -> IRawElementProviderSimple {
+    PROVIDERS.with(|providers| {
+        providers
+            .borrow_mut()
+            .entry(hwnd.0 as isize)
+            .or_insert_with(|| {
+                ComObject::new(Provider {
+                    hwnd: hwnd.0 as isize,
+                    valid: AtomicBool::new(true),
+                })
+            })
+            .to_interface()
+    })
+}
+
 pub(super) fn answer(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if lp.0 as i32 != UiaRootObjectId {
         return None;
     }
-    let provider: IRawElementProviderSimple = ComObject::new(Provider {
-        hwnd: hwnd.0 as isize,
-    })
-    .to_interface();
+    let provider = provider_for(hwnd);
     Some(unsafe { UiaReturnRawElementProvider(hwnd, wp, lp, &provider) })
 }
 
+/// Ends the provider of a control that is being destroyed: calls fail from now on and clients
+/// that still hold it are disconnected.
 pub(super) fn disconnect(hwnd: HWND) {
+    let gone = PROVIDERS.with(|providers| providers.borrow_mut().remove(&(hwnd.0 as isize)));
+    if let Some(provider) = gone {
+        provider.valid.store(false, Ordering::SeqCst);
+        let simple: IRawElementProviderSimple = provider.to_interface();
+        let _ = unsafe { UiaDisconnectProvider(&simple) };
+    }
     unsafe {
         UiaReturnRawElementProvider(
             hwnd,
@@ -196,5 +232,76 @@ pub(super) fn disconnect(hwnd: HWND) {
             LPARAM(0),
             None::<&IRawElementProviderSimple>,
         );
+    }
+}
+
+/// A change that clients of UI Automation have to hear about, raised once the UI state is not borrowed.
+pub(super) enum Change {
+    Value { hwnd: HWND, old: String, new: String },
+    Name { hwnd: HWND },
+    Toggle { hwnd: HWND, on: bool },
+    Announce { hwnd: HWND, text: String },
+}
+
+pub(super) fn raise(change: Change) {
+    if !unsafe { UiaClientsAreListening() }.as_bool() {
+        return;
+    }
+    match change {
+        Change::Value { hwnd, old, new } => {
+            let _ = unsafe {
+                UiaRaiseAutomationPropertyChangedEvent(
+                    &provider_for(hwnd),
+                    UIA_ValueValuePropertyId,
+                    &VARIANT::from(old.as_str()),
+                    &VARIANT::from(new.as_str()),
+                )
+            };
+        }
+        Change::Name { hwnd } => {
+            let provider = provider_for(hwnd);
+            if let Some(name) = with_ui(|ui| {
+                ui.children
+                    .iter()
+                    .find(|child| child.hwnd == hwnd)
+                    .map(|child| match child.item.kind {
+                        Kind::Value => text_in(ui.setup.lang, Key::SettingUiLanguage).to_owned(),
+                        _ => child.item.name.clone(),
+                    })
+            })
+            .flatten()
+            {
+                let _ = unsafe {
+                    UiaRaiseAutomationPropertyChangedEvent(
+                        &provider,
+                        UIA_NamePropertyId,
+                        &VARIANT::default(),
+                        &VARIANT::from(name.as_str()),
+                    )
+                };
+            }
+        }
+        Change::Toggle { hwnd, on } => {
+            let state = if on { ToggleState_On } else { ToggleState_Off };
+            let _ = unsafe {
+                UiaRaiseAutomationPropertyChangedEvent(
+                    &provider_for(hwnd),
+                    UIA_ToggleToggleStatePropertyId,
+                    &VARIANT::default(),
+                    &VARIANT::from(state.0),
+                )
+            };
+        }
+        Change::Announce { hwnd, text } => {
+            let _ = unsafe {
+                UiaRaiseNotificationEvent(
+                    &provider_for(hwnd),
+                    NotificationKind_ActionCompleted,
+                    NotificationProcessing_ImportantMostRecent,
+                    &BSTR::from(text),
+                    &BSTR::from("LanternaSetupPage"),
+                )
+            };
+        }
     }
 }

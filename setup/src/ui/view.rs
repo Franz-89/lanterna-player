@@ -155,9 +155,10 @@ impl Scene {
                     theme::TEXT,
                 );
                 if let Some(old) = installed {
-                    let versions = old
-                        .as_ref()
-                        .map_or_else(|| version.clone(), |old| format!("{old} → {version}"));
+                    let versions = match old {
+                        Some(old) if old != version => format!("{old} → {version}"),
+                        _ => version.clone(),
+                    };
                     scene.paragraph(
                         fonts,
                         Id::Version,
@@ -209,7 +210,9 @@ impl Scene {
                     theme::TEXT_DIM,
                 )?;
                 scene.glass = Some(Rect::new(INSET, top, width, bottom + 12.0 - top));
-                if installed.is_some() {
+                if installed.as_ref().is_some_and(|old| old.as_ref() == Some(version)) {
+                    Key::SetupReinstall
+                } else if installed.is_some() {
                     Key::SetupUpdate
                 } else {
                     Key::SetupInstall
@@ -338,7 +341,7 @@ impl Scene {
                     theme::TEXT,
                 )?;
                 let top = y + 12.0;
-                let summary = if *finish_actions {
+                let summary: String = if *finish_actions {
                     tr(Key::SetupFinishActionsFailed).into()
                 } else if error
                     .get_ref()
@@ -355,7 +358,9 @@ impl Scene {
                         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
                             tr(Key::SetupErrorPayload).into()
                         }
-                        _ => error.to_string(),
+                        io::ErrorKind::AlreadyExists => tr(Key::SetupErrorForeign).into(),
+                        // The English detail of the engine is in the log, not on this page.
+                        _ => tr(Key::SetupErrorGeneric).into(),
                     }
                 };
                 let mut y = scene.paragraph(

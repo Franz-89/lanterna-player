@@ -18,7 +18,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use lanterna_core::Settings;
@@ -243,6 +243,70 @@ fn choose_silent(previous: PreviousChoices, requested: Option<&str>, windows: &[
     }
 }
 
+const IDLE: u8 = 0;
+const CANCEL_REQUESTED: u8 = 1;
+const COMMITTED: u8 = 2;
+
+/// Lets another thread cancel an install or uninstall. One atomic state decides whether the
+/// cancellation or the commit to the file swap came first, so they can never both succeed.
+#[derive(Clone, Debug, Default)]
+pub struct CancelHandle(Arc<AtomicU8>);
+
+impl CancelHandle {
+    /// Asks the operation to stop. False when it has already committed to the file swap.
+    pub fn request(&self) -> bool {
+        match self.0.compare_exchange(IDLE, CANCEL_REQUESTED, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) | Err(CANCEL_REQUESTED) => true,
+            Err(_) => false,
+        }
+    }
+
+    /// Whether the operation went past the point where it can still be cancelled.
+    pub fn is_committed(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == COMMITTED
+    }
+
+    /// Makes an engine that already went through a swap cancellable again.
+    fn begin(&self) {
+        let _ = self.0.compare_exchange(COMMITTED, IDLE, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// The error for an accepted cancellation, which is used up so that the engine can run again.
+    fn consume(&self) -> io::Error {
+        self.0.store(IDLE, Ordering::SeqCst);
+        cancelled()
+    }
+
+    fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == CANCEL_REQUESTED
+    }
+
+    fn commit(&self) -> bool {
+        matches!(self.0.compare_exchange(IDLE, COMMITTED, Ordering::SeqCst, Ordering::SeqCst), Ok(_) | Err(COMMITTED))
+    }
+}
+
+/// The error of an operation that stopped because it was cancelled.
+#[derive(Debug)]
+struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The setup operation was cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, Cancelled)
+}
+
+/// Whether `error` says the operation was cancelled by the user.
+pub fn is_cancelled(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Cancelled>())
+}
+
 /// What an install or uninstall is doing, for a progress display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
@@ -269,7 +333,7 @@ pub fn run_silent_install(args: &cli::Args, payload: &[u8]) -> io::Result<Manife
 pub struct Engine {
     paths: Paths,
     registry: Registry,
-    cancel: Arc<AtomicBool>,
+    cancel: CancelHandle,
     close_timeout: Duration,
     /// Set in test mode: every folder the engine touches must really lie below it.
     test_root: Option<PathBuf>,
@@ -295,13 +359,13 @@ impl Engine {
                 return Err(io::Error::other(format!("{} overlaps Lanterna user data", dir.display())));
             }
         }
-        Ok(Self { paths, registry, cancel: Arc::default(), close_timeout: CLOSE_TIMEOUT, test_root: None })
+        Ok(Self { paths, registry, cancel: CancelHandle::default(), close_timeout: CLOSE_TIMEOUT, test_root: None })
     }
 
-    /// A flag that cancels the running install while it extracts or closes the app. Once the new
-    /// files start replacing the old ones the flag is ignored. An install that was cancelled clears it.
-    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancel)
+    /// A handle that cancels the running install or uninstall while it extracts or closes the app.
+    /// Once the operation has committed to replacing the files, cancelling is refused.
+    pub fn cancel_handle(&self) -> CancelHandle {
+        self.cancel.clone()
     }
 
     /// Changes how long a running Lanterna gets to close.
@@ -456,10 +520,15 @@ impl Engine {
     }
 
     fn check_cancelled(&self) -> io::Result<()> {
-        if self.cancel.swap(false, Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "The setup operation was cancelled"));
+        if self.cancel.is_requested() {
+            return Err(self.cancel.consume());
         }
         Ok(())
+    }
+
+    /// The point of no return: from here on a cancellation is refused. Fails when one was accepted first.
+    fn commit(&self) -> io::Result<()> {
+        if self.cancel.commit() { Ok(()) } else { Err(self.cancel.consume()) }
     }
 
     /// Closes a running Lanterna that uses the files the swap will replace. `on_progress` is called
@@ -482,6 +551,7 @@ impl Engine {
     fn install_locked(&self, data: &[u8], options: &InstallOptions, interactive: bool, on_progress: &mut dyn FnMut(Progress))
         -> io::Result<Manifest>
     {
+        self.cancel.begin();
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
         self.check_sandbox()?;
@@ -511,7 +581,7 @@ impl Engine {
         // Last chance to cancel and the last progress event: the swap below cannot be interrupted,
         // and a callback that panicked after it would leave the old registrations behind.
         // The callback must not panic; a UI should only forward the event through a channel.
-        self.check_cancelled()?;
+        self.commit()?;
         on_progress(Progress::Finishing);
         let swap = self.swap_in(layout, stage.path(), &files)?;
         // Whatever the swap did not move is leftover staging that the guard removes.
@@ -569,7 +639,8 @@ impl Engine {
                     let target = dir.join(rel);
                     ownership::check_ancestors(dir, &target)?;
                     if fs::symlink_metadata(&target).is_ok() && !owned.contains(rel) {
-                        return Err(io::Error::other(format!("{} already exists and is not part of Lanterna", target.display())));
+                        return Err(io::Error::new(io::ErrorKind::AlreadyExists,
+                            format!("{} already exists and is not part of Lanterna", target.display())));
                     }
                 }
                 let backup = parent.join(format!("{name}.old-{}", random_id()?));
@@ -667,6 +738,11 @@ impl Engine {
     fn prepare_uninstall(&self, args: impl IntoIterator<Item = OsString>, wait_handle: Option<usize>) -> io::Result<bool> {
         if let Some(handle) = wait_handle {
             self_delete::wait_for_exit(handle)?;
+            // A running copy cannot delete itself, so each copy removes the old ones, also when the
+            // user cancels and nothing else would clean up.
+            if let Ok(exe) = std::env::current_exe() {
+                self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
+            }
         } else {
             let current = std::env::current_exe()?.canonicalize()?;
             let installed = self.paths.install_dir.join(UNINSTALLER);
@@ -690,12 +766,13 @@ impl Engine {
     }
 
     fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+        self.cancel.begin();
         self.check_sandbox()?;
         let layout = self.inspect_install_dir(&[])?;
         self.check_cancelled()?;
         self.close_running_app(&layout, on_progress)?;
         let layout = self.inspect_install_dir(&[])?;
-        self.check_cancelled()?;
+        self.commit()?;
         on_progress(Progress::Finishing);
         self.clean_old()?;
         if let Ok(exe) = std::env::current_exe() {

@@ -6,8 +6,6 @@ mod accessibility;
 use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,7 +18,7 @@ use lanterna_kit::window::{client_size, dpi_of, load_icon, style_frame};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, InvalidateRect,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PAINTSTRUCT,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromRect, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -41,7 +39,7 @@ use windows::core::{BOOL, Error, PCWSTR, w};
 use super::model::{Mode, Operation, Page, Setup};
 use super::view::{HEIGHT, Id, Interaction, Item, Kind, Scene, WIDTH};
 use crate::win::{Apartment, com_error};
-use crate::{Engine, Progress, rolled_back};
+use crate::{CancelHandle, Engine, Progress, is_cancelled, rolled_back};
 
 const CLASS: PCWSTR = w!("LanternaSetupWindow");
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
@@ -49,11 +47,10 @@ const EX_STYLE: WINDOW_EX_STYLE = WS_EX_APPWINDOW;
 const WORK_EVENT: u32 = WM_APP + 1;
 const CONTROL_EVENT: u32 = WM_APP + 2;
 const TIMER: usize = 1;
-const CANCELLABLE: u8 = 0;
-const CANCELLED: u8 = 1;
-const COMMITTING: u8 = 2;
 
 thread_local! {
+    /// How much the layout is shrunk so that it fits the work area of the monitor.
+    static FIT: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
 }
 
@@ -66,20 +63,19 @@ enum Event {
     },
 }
 
+
 struct Job {
     receiver: Receiver<Event>,
-    phase: Arc<AtomicU8>,
-    cancel: Arc<AtomicBool>,
+    cancel: CancelHandle,
+
     worker: JoinHandle<()>,
 }
 
 impl Job {
     fn start(hwnd: HWND, engine: Engine, mode: Mode, operation: Operation) -> io::Result<Self> {
         let (sender, receiver) = mpsc::channel();
-        let phase = Arc::new(AtomicU8::new(CANCELLABLE));
         let cancel = engine.cancel_handle();
-        let worker_phase = Arc::clone(&phase);
-        let worker_cancel = Arc::clone(&cancel);
+        let worker_cancel = cancel.clone();
         let handle = hwnd.0 as usize;
         let worker = thread::Builder::new()
             .name("lanterna-setup-worker".into())
@@ -97,25 +93,7 @@ impl Job {
                         };
                     }
                 };
-                // Set when the engine announced the file swap, which a late cancellation cannot stop.
-                let committed = std::cell::Cell::new(false);
-                let mut progress = |event| {
-                    if event == Progress::Finishing {
-                        committed.set(true);
-                    }
-                    if event == Progress::Finishing
-                        && worker_phase.compare_exchange(
-                            CANCELLABLE,
-                            COMMITTING,
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                        ) == Err(CANCELLED)
-                    {
-                        // Close won the race. Set the engine flag before its last cancellation check.
-                        worker_cancel.store(true, Ordering::SeqCst);
-                    }
-                    send(Event::Progress(event));
-                };
+                let mut progress = |event| send(Event::Progress(event));
                 let result = match (mode, operation) {
                     (Mode::Install { data, .. }, Operation::Install(options)) => {
                         log::info!("Installer language: {}.", options.language);
@@ -130,9 +108,11 @@ impl Job {
                         "The setup operation did not match the selected page",
                     )),
                 };
-                let phase = worker_phase.load(Ordering::SeqCst);
-                let cancelled = phase == CANCELLED && result.is_err() && !committed.get();
-                let unchanged = (phase != COMMITTING && !committed.get()) || result.as_ref().is_err_and(rolled_back);
+                // The engine decides, with one atomic state, whether it committed to the swap or
+                // accepted the cancellation, and says so in the error.
+                let committed = worker_cancel.is_committed();
+                let cancelled = result.as_ref().is_err_and(is_cancelled);
+                let unchanged = !committed || result.as_ref().is_err_and(rolled_back);
                 if cancelled {
                     log::info!("The setup operation was cancelled before the file swap");
                 } else if let Err(error) = &result {
@@ -146,23 +126,14 @@ impl Job {
             })?;
         Ok(Self {
             receiver,
-            phase,
             cancel,
             worker,
         })
     }
 
+    /// True when the engine accepted the cancellation, false when it is too late.
     fn request_cancel(&self) -> bool {
-        if self
-            .phase
-            .compare_exchange(CANCELLABLE, CANCELLED, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            self.cancel.store(true, Ordering::SeqCst);
-            true
-        } else {
-            false
-        }
+        self.cancel.request()
     }
 }
 
@@ -185,6 +156,10 @@ struct Ui {
     scene: Scene,
     children: Vec<Child>,
     keyboard_focus: bool,
+    /// The child that had the focus when the window was deactivated.
+    last_focus: Option<HWND>,
+    /// Changes for UI Automation clients, raised when the state is no longer borrowed.
+    pending: Vec<accessibility::Change>,
     started: Option<Instant>,
     animate: bool,
     closed: bool,
@@ -208,8 +183,26 @@ impl Ui {
         self.sync_children(scale)?;
         if reset_focus {
             self.focus_page();
+            self.announce_page();
         }
         self.paint()
+    }
+
+    /// Tells screen readers what the new page is, since no control got a name change for it.
+    fn announce_page(&mut self) {
+        let named = |id| {
+            self.children
+                .iter()
+                .find(|child| child.item.id == id)
+                .map(|child| (child.hwnd, child.item.name.clone()))
+        };
+        if let Some((hwnd, heading)) = named(Id::Heading) {
+            let text = match named(Id::Detail) {
+                Some((_, detail)) => format!("{heading}. {detail}"),
+                None => heading,
+            };
+            self.pending.push(accessibility::Change::Announce { hwnd, text });
+        }
     }
 
     fn focus_page(&self) {
@@ -227,6 +220,7 @@ impl Ui {
     }
 
     fn sync_children(&mut self, scale: f32) -> windows::core::Result<()> {
+        let pending = &mut self.pending;
         self.children.retain(|child| {
             let keep = self.scene.items.iter().any(|item| item.id == child.item.id);
             if !keep {
@@ -240,7 +234,7 @@ impl Ui {
                 .iter_mut()
                 .find(|child| child.item.id == item.id)
             {
-                child.sync(item, scale)?;
+                child.sync(item, scale, pending)?;
             } else {
                 self.children
                     .push(Child::create(self.hwnd, self.instance, item, scale)?);
@@ -421,7 +415,8 @@ impl Ui {
             if let Some(job) = self.job.take() {
                 let _ = job.worker.join();
             }
-            if cancelled {
+            // Only an explicit cancellation closes silently; any other result is shown.
+            if cancelled || self.fatal.is_some() {
                 return self.destroy();
             }
             self.started = None;
@@ -440,7 +435,7 @@ impl Ui {
                     .iter_mut()
                     .find(|child| child.item.id == Id::Progress)
             {
-                child.sync(item, client_dips(self.hwnd).1)?;
+                child.sync(item, client_dips(self.hwnd).1, &mut self.pending)?;
             }
             return self.paint();
         }
@@ -480,7 +475,17 @@ impl Ui {
             }
             key if key == VK_RETURN.0 => {
                 if !repeated {
-                    self.primary()?;
+                    // Enter presses the focused button, and the primary action from anywhere else.
+                    let focus = unsafe { GetFocus() };
+                    let pressed = self
+                        .children
+                        .iter()
+                        .find(|child| child.hwnd == focus && matches!(child.item.kind, Kind::Button))
+                        .map(|child| child.item.id);
+                    match pressed {
+                        Some(id) => self.activate(id)?,
+                        None => self.primary()?,
+                    }
                 }
             }
             key if key == VK_ESCAPE.0 => {
@@ -555,7 +560,12 @@ impl Child {
         Ok(child)
     }
 
-    fn sync(&mut self, item: &Item, scale: f32) -> windows::core::Result<()> {
+    fn sync(
+        &mut self,
+        item: &Item,
+        scale: f32,
+        changes: &mut Vec<accessibility::Change>,
+    ) -> windows::core::Result<()> {
         let old = &self.item;
         let [x, y, w, h] = pixels(item, scale);
         // Child positions must also be reapplied when only the monitor DPI changes.
@@ -567,6 +577,23 @@ impl Child {
             }
         }
         self.update_value(item.kind);
+        let hwnd = self.hwnd;
+        if old.name != item.name {
+            if matches!(item.kind, Kind::Value) {
+                changes.push(accessibility::Change::Value {
+                    hwnd,
+                    old: old.name.clone(),
+                    new: item.name.clone(),
+                });
+            }
+            // For the language control the name is the label of the setting, in the new language.
+            changes.push(accessibility::Change::Name { hwnd });
+        }
+        if let (Kind::Toggle(before), Kind::Toggle(after)) = (old.kind, item.kind)
+            && before != after
+        {
+            changes.push(accessibility::Change::Toggle { hwnd, on: after });
+        }
         self.item = item.clone();
         Ok(())
     }
@@ -600,8 +627,43 @@ fn pixels(item: &Item, scale: f32) -> [i32; 4] {
     ]
 }
 
+/// The factor that shrinks the whole layout when the page, at the scale of the monitor, would not
+/// fit in its work area. `non_client` is the size of the frame around a zero-sized client area.
+fn fit_factor(dpi: u32, work: (i32, i32), non_client: (i32, i32)) -> f32 {
+    let scale = dpi as f32 / 96.0;
+    let wide = (work.0 - non_client.0) as f32 / (WIDTH * scale);
+    let high = (work.1 - non_client.1) as f32 / (HEIGHT * scale);
+    wide.min(high).clamp(0.25, 1.0)
+}
+
+/// The outer size of the frame for the page at `dpi`, and the fit factor that makes it fit `work`.
+fn frame_size(dpi: u32, work: (i32, i32)) -> windows::core::Result<((i32, i32), f32)> {
+    let mut frame = RECT::default();
+    unsafe { AdjustWindowRectExForDpi(&mut frame, STYLE, false, EX_STYLE, dpi)? };
+    let non_client = (frame.right - frame.left, frame.bottom - frame.top);
+    let fit = fit_factor(dpi, work, non_client);
+    let scale = dpi as f32 / 96.0 * fit;
+    Ok((
+        (
+            non_client.0 + (WIDTH * scale).round() as i32,
+            non_client.1 + (HEIGHT * scale).round() as i32,
+        ),
+        fit,
+    ))
+}
+
+fn work_size(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info.rcWork)
+}
+
 fn client_dips(hwnd: HWND) -> ((f32, f32), f32) {
-    let scale = dpi_of(hwnd) as f32 / 96.0;
+    let scale = dpi_of(hwnd) as f32 / 96.0 * FIT.get();
     let (w, h) = client_size(hwnd);
     ((w as f32 / scale, h as f32 / scale), scale)
 }
@@ -669,17 +731,27 @@ fn with_ui<T>(f: impl FnOnce(&mut Ui) -> T) -> Option<T> {
 }
 
 fn dispatch(f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
-    with_ui(|ui| {
+    let changes = with_ui(|ui| {
         if !ui.closed
             && let Err(error) = f(ui)
         {
             ui.fatal = Some(error);
-            if let Some(job) = &ui.job {
-                job.request_cancel();
+            // The worker keeps posting to this window until it ends, so the window stays until the
+            // completion arrives (a cancellation is refused once the file swap began).
+            match &ui.job {
+                Some(job) => {
+                    job.request_cancel();
+                }
+                None => {
+                    let _ = ui.destroy();
+                }
             }
-            let _ = ui.destroy();
         }
+        std::mem::take(&mut ui.pending)
     });
+    for change in changes.unwrap_or_default() {
+        accessibility::raise(change);
+    }
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -696,18 +768,57 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_DPICHANGED => {
             // The suggested frame preserves the client area in DIPs on the new monitor.
             let rect = unsafe { &*(lp.0 as *const RECT) };
+            let dpi = (wp.0 & 0xffff) as u32;
+            let work = work_size(unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) });
+            let (mut x, mut y, mut w, mut h) = (
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            );
+            if let Some(work) = work
+                && let Ok(((fw, fh), fit)) =
+                    frame_size(dpi, (work.right - work.left, work.bottom - work.top))
+            {
+                // Keep the page inside the work area of the new monitor, shrunk when it must be.
+                FIT.set(fit);
+                (w, h) = (fw, fh);
+                x = x.clamp(work.left, (work.right - w).max(work.left));
+                y = y.clamp(work.top, (work.bottom - h).max(work.top));
+            }
             let _ = unsafe {
-                SetWindowPos(
-                    hwnd,
-                    None,
-                    rect.left,
-                    rect.top,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )
+                SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER)
             };
             dispatch(|ui| ui.build_scene(false));
+        }
+        WM_ACTIVATE => {
+            let inactive = (wp.0 & 0xffff) as u32 == WA_INACTIVE;
+            // The default handler gives the focus to the frame, so the child comes after it.
+            let value = if inactive {
+                LRESULT(0)
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            };
+            dispatch(|ui| {
+                if inactive {
+                    let focus = unsafe { GetFocus() };
+                    ui.last_focus = ui.children.iter().find(|child| child.hwnd == focus).map(|child| child.hwnd);
+                } else {
+                    // Windows would give the focus to the frame itself, which has no keyboard actions.
+                    match ui.last_focus.take() {
+                        Some(hwnd) if ui.children.iter().any(|child| child.hwnd == hwnd) => {
+                            let _ = unsafe { SetFocus(Some(hwnd)) };
+                        }
+                        _ => ui.focus_page(),
+                    }
+                }
+                ui.paint()
+            });
+            return if inactive {
+                unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            } else {
+                value
+            };
         }
         WM_CLOSE => dispatch(Ui::close),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
@@ -744,51 +855,78 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     LRESULT(0)
 }
 
-fn create_window(instance: HINSTANCE, title: &str) -> windows::core::Result<HWND> {
-    // The cursor chooses the initial monitor. Both the client size and the frame use its DPI.
-    unsafe {
+/// The registered window class and the icons it owns, released together.
+struct WindowClass {
+    instance: HINSTANCE,
+    icons: [HICON; 2],
+}
+
+impl WindowClass {
+    fn register(instance: HINSTANCE) -> windows::core::Result<Self> {
+        let icons = unsafe {
+            [
+                load_icon(
+                    instance,
+                    GetSystemMetrics(SM_CXICON),
+                    GetSystemMetrics(SM_CYICON),
+                ),
+                load_icon(
+                    instance,
+                    GetSystemMetrics(SM_CXSMICON),
+                    GetSystemMetrics(SM_CYSMICON),
+                ),
+            ]
+        };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: load_icon(
-                instance,
-                GetSystemMetrics(SM_CXICON),
-                GetSystemMetrics(SM_CYICON),
-            ),
-            hIconSm: load_icon(
-                instance,
-                GetSystemMetrics(SM_CXSMICON),
-                GetSystemMetrics(SM_CYSMICON),
-            ),
-            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+            hIcon: icons[0],
+            hIconSm: icons[1],
+            hbrBackground: HBRUSH(unsafe { GetStockObject(BLACK_BRUSH) }.0),
             ..Default::default()
         };
-        if RegisterClassExW(&class) == 0 {
+        let owner = Self { instance, icons };
+        if unsafe { RegisterClassExW(&class) } == 0 {
+            // Dropping `owner` releases the icons, which no class owns yet.
             return Err(Error::from_thread());
         }
+        Ok(owner)
+    }
+}
+
+impl Drop for WindowClass {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnregisterClassW(CLASS, Some(self.instance));
+            for icon in self.icons {
+                let _ = DestroyIcon(icon);
+            }
+        }
+    }
+}
+
+fn create_window(instance: HINSTANCE, title: &str) -> windows::core::Result<HWND> {
+    // The cursor chooses the initial monitor. Both the client size and the frame use its DPI.
+    unsafe {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
         let mut dpi = GetDpiForSystem();
         let mut dpi_y = dpi;
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        let scale = dpi as f32 / 96.0;
-        let mut frame = RECT {
-            right: (WIDTH * scale).round() as i32,
-            bottom: (HEIGHT * scale).round() as i32,
-            ..Default::default()
-        };
-        AdjustWindowRectExForDpi(&mut frame, STYLE, false, EX_STYLE, dpi)?;
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
-        let (x, y) = if GetMonitorInfoW(monitor, &mut info).as_bool() {
-            let work = info.rcWork;
+        let work = work_size(monitor);
+        let (full, fit) = frame_size(
+            dpi,
+            work.map_or((i32::MAX, i32::MAX), |work| {
+                (work.right - work.left, work.bottom - work.top)
+            }),
+        )?;
+        FIT.set(fit);
+        let (w, h) = full;
+        let (x, y) = if let Some(work) = work {
             (
                 (work.left + (work.right - work.left - w) / 2).max(work.left),
                 (work.top + (work.bottom - work.top - h) / 2).max(work.top),
@@ -828,6 +966,7 @@ fn run_window(
     if !unsafe { InitCommonControlsEx(&controls) }.as_bool() {
         return Err(Error::from_thread());
     }
+    let _class = WindowClass::register(instance)?;
     let hwnd = create_window(instance, text_in(setup.lang, setup.mode.title()))?;
     style_frame(hwnd);
     strings::set_language(setup.lang);
@@ -854,6 +993,8 @@ fn run_window(
             scene,
             children: Vec::new(),
             keyboard_focus: false,
+            last_focus: None,
+            pending: Vec::new(),
             started: None,
             animate: false,
             closed: false,
@@ -944,5 +1085,23 @@ pub(super) fn run(
             }
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_shrunk_to_fit_a_small_work_area() {
+        // 1080p at 250 %: the work area is about 1920 x 1040 pixels, the frame needs 25 % more than that.
+        let fit = fit_factor(240, (1920, 1040), (16, 39));
+        assert!(fit < 1.0 && fit > 0.5, "{fit}");
+        let scale = 2.5 * fit;
+        assert!((HEIGHT * scale).round() as i32 + 39 <= 1040);
+        assert!((WIDTH * scale).round() as i32 + 16 <= 1920);
+        // Enough room: nothing changes.
+        assert_eq!(fit_factor(96, (1920, 1040), (16, 39)), 1.0);
+        assert_eq!(fit_factor(144, (2560, 1400), (16, 39)), 1.0);
     }
 }

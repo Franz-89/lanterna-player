@@ -214,3 +214,6 @@ setup_error_busy = "Les fichiers de Lanterna sont toujours en cours d’utilisat
 setup_error_space = "L’espace disque est insuffisant."
 setup_error_payload = "Les fichiers d’installation sont endommagés."
 setup_error_restart = "Impossible de vérifier si les fichiers de Lanterna sont en cours d’utilisation."
+setup_reinstall = "Réinstaller"
+setup_error_foreign = "Un fichier présent dans le dossier d’installation ne fait pas partie de Lanterna."
+setup_error_generic = "L’installation n’a pas pu être terminée. Consultez le journal pour plus de détails."

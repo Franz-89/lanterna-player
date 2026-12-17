@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lanterna_setup::registry::{self, Entry, PRODUCT_KEY, UNINSTALL_KEY, Value};
@@ -295,13 +294,13 @@ fn cancelling_before_the_swap_leaves_the_install_untouched() {
     let cancel = engine.cancel_handle();
     let result = engine.install_with_progress(&upgrade, &InstallOptions::default(), &mut |event| {
         if matches!(event, Progress::Extract { .. }) {
-            cancel.store(true, Ordering::SeqCst);
+            assert!(cancel.request());
         }
     });
     assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), before);
     assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
-    // The flag is consumed, so the next attempt works.
+    // The cancellation is used up, so the next attempt works.
     engine.install(&upgrade, &InstallOptions::default()).unwrap();
 }
 
