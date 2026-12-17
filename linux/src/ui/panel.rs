@@ -9,8 +9,8 @@ use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Font, Painter};
 use super::settings::{Control, Part, Row, SettingsPanel, Stop};
-use crate::theme::{self, Color};
 use crate::strings;
+use crate::theme::{self, Color};
 
 /// What the panel slot shows.
 pub enum Panel {
@@ -63,12 +63,25 @@ struct Frame<'a> {
 
 /// Title, close button, separator and clipped scroll area shared by both panels.
 fn frame(p: &Painter, f: Frame, content: impl FnOnce()) {
-    let Frame { title, close_bg, close_focused, height, max_scroll, scroll } = f;
+    let Frame {
+        title,
+        close_bg,
+        close_focused,
+        height,
+        max_scroll,
+        scroll,
+    } = f;
     let w = theme::SETTINGS_W;
     let x = theme::SETTINGS_PAD;
     let head = theme::SETTINGS_HEADER_H;
     let inner = w - 2.0 * x;
-    p.text(title, Rect::new(x, 18.0, inner - 44.0, 36.0), Align::Left, Font::TITLE, theme::TEXT);
+    p.text(
+        title,
+        Rect::new(x, 18.0, inner - 44.0, 36.0),
+        Align::Left,
+        Font::TITLE,
+        theme::TEXT,
+    );
     let close = Rect::new(w - x - 36.0, 18.0, 36.0, 36.0);
     p.fill_rrect(close, close.h / 2.0, close_bg.unwrap_or(theme::BUTTON_BG));
     p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
@@ -77,7 +90,11 @@ fn frame(p: &Painter, f: Frame, content: impl FnOnce()) {
     if close_focused {
         p.focus(close, close.h / 2.0);
     }
-    p.fill_rrect(Rect::new(x, head - 10.0, inner, p.hairline), 0.0, theme::BUTTON_BORDER);
+    p.fill_rrect(
+        Rect::new(x, head - 10.0, inner, p.hairline),
+        0.0,
+        theme::BUTTON_BORDER,
+    );
 
     let viewport = (height - head - 8.0).max(0.0);
     p.push_clip(Rect::new(0.0, head, w, viewport));
@@ -102,26 +119,27 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
         max_scroll: s.max_scroll(),
         scroll: s.scroll,
     };
-    frame(
-        p,
-        f,
-        || {
-            for (i, row) in s.rows.iter().enumerate() {
-                let top = s.row_top(i) - s.scroll;
-                if top < s.height && top + row.height() > theme::SETTINGS_HEADER_H {
-                    draw_row(p, s, i, row);
-                }
+    frame(p, f, || {
+        for (i, row) in s.rows.iter().enumerate() {
+            let top = s.row_top(i) - s.scroll;
+            if top < s.height && top + row.height() > theme::SETTINGS_HEADER_H {
+                draw_row(p, s, i, row);
             }
-            let foot_top = s.row_top(s.rows.len()) - s.scroll;
-            p.text(
-                strings::SETTINGS_FOOTNOTE,
-                Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, SettingsPanel::inner_w(), 40.0),
-                Align::Left,
-                Font::NOTE,
-                theme::TEXT_DIM,
-            );
-        },
-    );
+        }
+        let foot_top = s.row_top(s.rows.len()) - s.scroll;
+        p.text(
+            strings::SETTINGS_FOOTNOTE,
+            Rect::new(
+                theme::SETTINGS_PAD,
+                foot_top + 4.0,
+                SettingsPanel::inner_w(),
+                40.0,
+            ),
+            Align::Left,
+            Font::NOTE,
+            theme::TEXT_DIM,
+        );
+    });
 }
 
 fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
@@ -131,7 +149,13 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
     let focused = s.focus_visible && s.focus == Stop::Row(i);
     let radius = theme::CONTROL_RADIUS;
     if !matches!(row.control, Control::Switch { .. }) {
-        p.text(row.label, Rect::new(r.x, top, r.w, 21.0), Align::Left, Font::BODY, theme::TEXT);
+        p.text(
+            row.label,
+            Rect::new(r.x, top, r.w, 21.0),
+            Align::Left,
+            Font::BODY,
+            theme::TEXT,
+        );
         p.fill_rrect(r, radius, theme::BUTTON_BG);
         p.stroke_rrect(r, radius, p.hairline, theme::BUTTON_BORDER);
         p.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
@@ -144,36 +168,79 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
             if let Some(bg) = hl(Part::Toggle(i)) {
                 p.fill_rrect(r.inflate(8.0, 0.0), radius, bg.faded(0.55));
             }
-            p.text(row.label, Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0), Align::Left, Font::BODY, theme::TEXT);
+            p.text(
+                row.label,
+                Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0),
+                Align::Left,
+                Font::BODY,
+                theme::TEXT,
+            );
             if let Some(h) = row.hint {
-                p.text(h, Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0), Align::Left, Font::NOTE, theme::TEXT_DIM);
+                p.text(
+                    h,
+                    Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0),
+                    Align::Left,
+                    Font::NOTE,
+                    theme::TEXT_DIM,
+                );
             }
-            let pill = Rect::new(r.right() - theme::SWITCH_W, r.center().1 - theme::SWITCH_H / 2.0, theme::SWITCH_W, theme::SWITCH_H);
+            let pill = Rect::new(
+                r.right() - theme::SWITCH_W,
+                r.center().1 - theme::SWITCH_H / 2.0,
+                theme::SWITCH_W,
+                theme::SWITCH_H,
+            );
             let rad = pill.h / 2.0;
             if *on {
-                p.wash(pill, rad, [theme::CREAM, theme::WARM, theme::WARM, theme::HONEY]);
+                p.wash(
+                    pill,
+                    rad,
+                    [theme::CREAM, theme::WARM, theme::WARM, theme::HONEY],
+                );
             } else {
                 p.fill_rrect(pill, rad, theme::SELECTED_BG);
             }
             p.rim(pill, rad);
-            let kx = if *on { pill.right() - rad } else { pill.x + rad };
+            let kx = if *on {
+                pill.right() - rad
+            } else {
+                pill.x + rad
+            };
             let ky = pill.center().1;
             p.fill_circle(kx, ky + 1.0, rad - 2.0, Color::black(0.22));
-            p.fill_circle(kx, ky, rad - 3.0, if *on { theme::INK } else { theme::TEXT });
+            p.fill_circle(
+                kx,
+                ky,
+                rad - 3.0,
+                if *on { theme::INK } else { theme::TEXT },
+            );
             if focused {
                 p.focus(pill, rad);
             }
         }
         Control::Stepper { options, selected } => {
             let arrow = SettingsPanel::stepper_arrow_w();
-            for (part, x, icon) in [(Part::Previous(i), r.x, Icon::ChevronLeft), (Part::Next(i), r.right() - arrow, Icon::ChevronRight)] {
+            for (part, x, icon) in [
+                (Part::Previous(i), r.x, Icon::ChevronLeft),
+                (Part::Next(i), r.right() - arrow, Icon::ChevronRight),
+            ] {
                 let button = Rect::new(x, r.y, arrow, r.h);
-                p.fill_rrect(button.inflate(-4.0, -4.0), radius - 4.0, hl(part).unwrap_or(theme::BUTTON_BG));
+                p.fill_rrect(
+                    button.inflate(-4.0, -4.0),
+                    radius - 4.0,
+                    hl(part).unwrap_or(theme::BUTTON_BG),
+                );
                 let (cx, cy) = button.center();
                 p.icon(icon, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
             }
             let value = options.get(*selected).map_or("", String::as_str);
-            p.text(value, Rect::new(r.x + arrow, r.y, r.w - 2.0 * arrow, r.h), Align::Center, Font::BUTTON, theme::TEXT);
+            p.text(
+                value,
+                Rect::new(r.x + arrow, r.y, r.w - 2.0 * arrow, r.h),
+                Align::Center,
+                Font::BUTTON,
+                theme::TEXT,
+            );
         }
         Control::Segmented { options, selected } => {
             let w = r.w / options.len().max(1) as f32;
@@ -181,7 +248,14 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 let seg = Rect::new(r.x + w * j as f32, r.y, w, r.h);
                 let face = seg.inflate(-3.0, -3.0);
                 if j == *selected {
-                    p.fill_rrect(Rect { y: face.y + 1.5, ..face }, radius - 3.0, Color::black(0.30));
+                    p.fill_rrect(
+                        Rect {
+                            y: face.y + 1.5,
+                            ..face
+                        },
+                        radius - 3.0,
+                        Color::black(0.30),
+                    );
                     p.fill_rrect(face, radius - 3.0, theme::SELECTED_BG);
                     p.wash(face, radius - 3.0, theme::GLASS_LIGHT);
                     p.rim(face, radius - 3.0);
@@ -189,7 +263,17 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 if let Some(bg) = hl(Part::Segment(i, j)) {
                     p.fill_rrect(face, radius - 3.0, bg);
                 }
-                p.text(label, seg, Align::Center, Font::BUTTON, if j == *selected { theme::TEXT } else { theme::TEXT_DIM });
+                p.text(
+                    label,
+                    seg,
+                    Align::Center,
+                    Font::BUTTON,
+                    if j == *selected {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                );
             }
         }
     }
@@ -201,7 +285,10 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
 const LANTERN_K: f32 = 0.62;
 
 pub fn draw_about(p: &Painter, a: &AboutPanel) {
-    let close_bg = highlight(a.hot == Some(AboutPart::Close), a.pressed == Some(AboutPart::Close));
+    let close_bg = highlight(
+        a.hot == Some(AboutPart::Close),
+        a.pressed == Some(AboutPart::Close),
+    );
     let f = Frame {
         title: strings::MENU_ABOUT,
         close_bg,
@@ -219,19 +306,52 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
         // The lantern of the empty state, scaled down, centred on the panel.
         let k = LANTERN_K;
         p.snap.save();
-        p.translate(theme::SETTINGS_W / 2.0 - theme::LANTERN_SIZE / 2.0 * k, 84.0 - sy - theme::LANTERN_TOP * k);
+        p.translate(
+            theme::SETTINGS_W / 2.0 - theme::LANTERN_SIZE / 2.0 * k,
+            84.0 - sy - theme::LANTERN_TOP * k,
+        );
         p.snap.scale(k, k);
-        p.lantern(Rect::new(0.0, 0.0, theme::LANTERN_SIZE, theme::LANTERN_SIZE));
+        p.lantern(Rect::new(
+            0.0,
+            0.0,
+            theme::LANTERN_SIZE,
+            theme::LANTERN_SIZE,
+        ));
         p.snap.restore();
 
-        p.text(strings::APP_NAME, Rect::new(x, 140.0 - sy, iw, 44.0), Align::Center, Font::EMPTY_NAME, theme::TEXT);
-        p.text(&format!("{} {}", strings::ABOUT_VERSION, a.version), a.version_rect(), Align::Center, Font::EMPTY_HINT, theme::TEXT_DIM);
-        p.text(strings::ABOUT_TAGLINE, Rect::new(x, 212.0 - sy, iw, 24.0), Align::Center, Font::EMPTY_HINT, theme::TEXT);
+        p.text(
+            strings::APP_NAME,
+            Rect::new(x, 140.0 - sy, iw, 44.0),
+            Align::Center,
+            Font::EMPTY_NAME,
+            theme::TEXT,
+        );
+        p.text(
+            &format!("{} {}", strings::ABOUT_VERSION, a.version),
+            a.version_rect(),
+            Align::Center,
+            Font::EMPTY_HINT,
+            theme::TEXT_DIM,
+        );
+        p.text(
+            strings::ABOUT_TAGLINE,
+            Rect::new(x, 212.0 - sy, iw, 24.0),
+            Align::Center,
+            Font::EMPTY_HINT,
+            theme::TEXT,
+        );
 
         let radius = theme::CONTROL_RADIUS;
-        for (part, label) in [(AboutPart::Licences, strings::ABOUT_OPEN_LICENSES), (AboutPart::Notices, strings::ABOUT_OPEN_NOTICES)] {
+        for (part, label) in [
+            (AboutPart::Licences, strings::ABOUT_OPEN_LICENSES),
+            (AboutPart::Notices, strings::ABOUT_OPEN_NOTICES),
+        ] {
             let Some(r) = a.part_rect(part) else { continue };
-            p.fill_rrect(r, radius, highlight(a.hot == Some(part), a.pressed == Some(part)).unwrap_or(theme::BUTTON_BG));
+            p.fill_rrect(
+                r,
+                radius,
+                highlight(a.hot == Some(part), a.pressed == Some(part)).unwrap_or(theme::BUTTON_BG),
+            );
             p.stroke_rrect(r, radius, p.hairline, theme::BUTTON_BORDER);
             p.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
             p.text(label, r, Align::Center, Font::BUTTON, theme::TEXT);
@@ -240,11 +360,27 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
             }
         }
 
-        p.fill_rrect(Rect::new(x, l.separator_y - sy, iw, p.hairline), 0.0, theme::BUTTON_BORDER);
-        p.text(strings::ABOUT_COMPONENTS, Rect::new(x, l.heading_y - sy, iw, 22.0), Align::Left, Font::BODY, theme::TEXT);
+        p.fill_rrect(
+            Rect::new(x, l.separator_y - sy, iw, p.hairline),
+            0.0,
+            theme::BUTTON_BORDER,
+        );
+        p.text(
+            strings::ABOUT_COMPONENTS,
+            Rect::new(x, l.heading_y - sy, iw, 22.0),
+            Align::Left,
+            Font::BODY,
+            theme::TEXT,
+        );
 
         if a.components.is_empty() {
-            p.text(strings::ABOUT_NO_LICENSES, a.item_rect(0), Align::Left, Font::NOTE, theme::TEXT_DIM);
+            p.text(
+                strings::ABOUT_NO_LICENSES,
+                a.item_rect(0),
+                Align::Left,
+                Font::NOTE,
+                theme::TEXT_DIM,
+            );
             return;
         }
         for (i, comp) in a.components.iter().enumerate() {
@@ -252,8 +388,20 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
             if !a.is_visible(r) {
                 continue;
             }
-            p.text(&comp.name, Rect::new(r.x, r.y + 3.0, r.w, 20.0), Align::Left, Font::BODY, theme::TEXT);
-            p.text(&comp.detail(), Rect::new(r.x, r.y + 22.0, r.w, 18.0), Align::Left, Font::NOTE, theme::TEXT_DIM);
+            p.text(
+                &comp.name,
+                Rect::new(r.x, r.y + 3.0, r.w, 20.0),
+                Align::Left,
+                Font::BODY,
+                theme::TEXT,
+            );
+            p.text(
+                &comp.detail(),
+                Rect::new(r.x, r.y + 22.0, r.w, 18.0),
+                Align::Left,
+                Font::NOTE,
+                theme::TEXT_DIM,
+            );
         }
     });
 }

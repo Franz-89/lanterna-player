@@ -5,9 +5,9 @@
 
 use std::cell::RefCell;
 
-use gtk::{gdk, glib};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{gdk, glib};
 
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
@@ -118,7 +118,9 @@ mod imp {
     impl WidgetImpl for Layer {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             self.parent_size_allocate(width, height, baseline);
-            self.model.borrow_mut().sync_geometry(width as f32, height as f32);
+            self.model
+                .borrow_mut()
+                .sync_geometry(width as f32, height as f32);
             let on_resize = self.on_resize.borrow().clone();
             if let Some(f) = on_resize {
                 f();
@@ -208,7 +210,11 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
 fn draw_panel(p: &Painter, panel: &Panel, t: f32, at: Rect) {
     let slide = (1.0 - layout::settle(t)) * theme::SETTINGS_SLIDE;
     p.snap.push_opacity(f64::from(t));
-    p.glass(Rect::new(at.x + slide, at.y, at.w, at.h), theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
+    p.glass(
+        Rect::new(at.x + slide, at.y, at.w, at.h),
+        theme::SETTINGS_RADIUS,
+        theme::SETTINGS_BG,
+    );
     p.snap.save();
     p.translate(at.x + slide, at.y);
     panel.draw(p);
@@ -236,7 +242,11 @@ fn draw_widget(p: &Painter, w: &Widget) {
             } else {
                 theme::ICON
             };
-            let size = if is_play { theme::PLAY_ICON_SIZE } else { theme::ICON_SIZE };
+            let size = if is_play {
+                theme::PLAY_ICON_SIZE
+            } else {
+                theme::ICON_SIZE
+            };
             // The visual centre of the triangular play glyph is left of its box centre.
             let (cx, cy) = r.center();
             let dx = if *icon == Icon::Play { 1.0 } else { 0.0 };
@@ -245,13 +255,30 @@ fn draw_widget(p: &Painter, w: &Widget) {
                 p.fill_circle(cx, cy + 13.0, 1.6, theme::WARM);
             }
         }
-        Kind::Label { text, right_aligned } => {
+        Kind::Label {
+            text,
+            right_aligned,
+        } => {
             draw_hover(p, w);
-            let color = if w.enabled && *right_aligned { theme::TEXT } else { theme::TEXT_DIM };
+            let color = if w.enabled && *right_aligned {
+                theme::TEXT
+            } else {
+                theme::TEXT_DIM
+            };
             if w.pressed && w.clickable {
                 p.fill_rrect(r, radius, theme::PRESSED_BG);
             }
-            p.text(text, r, if *right_aligned { Align::Right } else { Align::Left }, Font::BODY, color);
+            p.text(
+                text,
+                r,
+                if *right_aligned {
+                    Align::Right
+                } else {
+                    Align::Left
+                },
+                Font::BODY,
+                color,
+            );
         }
         Kind::Slider(s) => {
             let expanded = if w.pressed { 1.0 } else { w.hover_t };
@@ -274,7 +301,12 @@ fn draw_hover(p: &Painter, w: &Widget) {
     }
     let r = w.rect;
     p.fill_rrect(r, r.h / 2.0, theme::HOVER_BG.faded(w.hover_t));
-    p.stroke_rrect(r, r.h / 2.0, p.hairline, theme::BUTTON_BORDER.faded(w.hover_t));
+    p.stroke_rrect(
+        r,
+        r.h / 2.0,
+        p.hairline,
+        theme::BUTTON_BORDER.faded(w.hover_t),
+    );
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -298,10 +330,18 @@ fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, expanded: f32
         p.push_clip(Rect::new(x0, track.y, x1 - x0, track.h));
         p.fill_rrect(track, th / 2.0, theme::SLIDER_REST.faded(dim));
         if buffered_x > x0 {
-            p.fill_rrect(Rect::new(track.x, track.y, buffered_x - track.x, track.h), th / 2.0, theme::SLIDER_BUFFERED.faded(dim));
+            p.fill_rrect(
+                Rect::new(track.x, track.y, buffered_x - track.x, track.h),
+                th / 2.0,
+                theme::SLIDER_BUFFERED.faded(dim),
+            );
         }
         if played_x > x0 {
-            p.fill_rrect(Rect::new(track.x, track.y, played_x - track.x, track.h), th / 2.0, theme::SLIDER_PLAYED.faded(dim));
+            p.fill_rrect(
+                Rect::new(track.x, track.y, played_x - track.x, track.h),
+                th / 2.0,
+                theme::SLIDER_PLAYED.faded(dim),
+            );
         }
         p.pop();
     }
@@ -317,14 +357,22 @@ fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
     let g = layout::tooltip_geometry(tip.anchor_x, bar_y, w, text_w, tip.aspect, tip.with_thumb);
     p.glass(g.body, g.radius, theme::FLOATING_GLASS);
     if let Some(area) = g.image {
-        let inner = (g.radius - theme::TOOLTIP_PAD).min(area.w / 2.0).min(area.h / 2.0);
+        let inner = (g.radius - theme::TOOLTIP_PAD)
+            .min(area.w / 2.0)
+            .min(area.h / 2.0);
         match &tip.thumb {
             Some(texture) => p.image(texture, area, inner),
             None => p.fill_rrect(area, inner, theme::THUMB_PLACEHOLDER),
         }
         p.stroke_rrect(area, inner, p.hairline, theme::BUTTON_BORDER);
     }
-    p.text(&tip.text, g.caption, Align::Center, Font::CAPTION, theme::TEXT);
+    p.text(
+        &tip.text,
+        g.caption,
+        Align::Center,
+        Font::CAPTION,
+        theme::TEXT,
+    );
 }
 
 fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
@@ -337,7 +385,11 @@ fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
     p.snap.scale(k, k);
     let d = theme::GLYPH_DIAMETER;
     p.glass(Rect::new(-d / 2.0, -d / 2.0, d, d), d / 2.0, theme::GLASS);
-    let (icon, dx) = if m.glyph_playing { (Icon::Pause, 0.0) } else { (Icon::Play, 1.5) };
+    let (icon, dx) = if m.glyph_playing {
+        (Icon::Pause, 0.0)
+    } else {
+        (Icon::Play, 1.5)
+    };
     p.icon(icon, dx, 0.0, theme::GLYPH_ICON_SIZE, theme::TEXT);
     p.snap.restore();
     p.snap.pop();
@@ -356,9 +408,25 @@ fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
         theme::OSD_TOP
     };
     let a = m.osd_alpha;
-    let body = Rect::new((w - width) / 2.0, top - 5.0 * (1.0 - layout::settle(a)), width, hgt);
+    let body = Rect::new(
+        (w - width) / 2.0,
+        top - 5.0 * (1.0 - layout::settle(a)),
+        width,
+        hgt,
+    );
     p.snap.push_opacity(f64::from(a));
     p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
-    p.text(&m.osd_text, Rect::new(body.x + theme::OSD_PAD_X, body.y, (width - 2.0 * theme::OSD_PAD_X).max(0.0), hgt), Align::Center, Font::OSD, theme::TEXT);
+    p.text(
+        &m.osd_text,
+        Rect::new(
+            body.x + theme::OSD_PAD_X,
+            body.y,
+            (width - 2.0 * theme::OSD_PAD_X).max(0.0),
+            hgt,
+        ),
+        Align::Center,
+        Font::OSD,
+        theme::TEXT,
+    );
     p.snap.pop();
 }

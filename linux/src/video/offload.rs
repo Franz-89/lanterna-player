@@ -15,15 +15,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
+use gtk::gdk;
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
-use gtk::gdk;
 use lanterna_core::{Player, RenderHost};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
-use gtk::glib::SignalHandlerId;
 use super::{Hooks, VideoFrame};
 use crate::gl::GlLoader;
+use gtk::glib::SignalHandlerId;
 
 /// Test switch: `LANTERNA_OFFLOAD_FAIL=gbm` (no libgbm, see `dmabuf`), `import` (GTK refuses the
 /// buffer) or `frame` (a failure after 90 frames, mid-playback).
@@ -70,7 +70,11 @@ struct Inner {
 impl OffloadView {
     /// Creates the widgets inside `frame`; `on_unavailable` runs once, from the main loop, if this
     /// path cannot show video.
-    pub fn new(frame: &VideoFrame, hooks: Hooks, on_unavailable: impl Fn(String) + 'static) -> OffloadView {
+    pub fn new(
+        frame: &VideoFrame,
+        hooks: Hooks,
+        on_unavailable: impl Fn(String) + 'static,
+    ) -> OffloadView {
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Fill)
             .can_shrink(true)
@@ -150,7 +154,9 @@ impl OffloadView {
 impl Inner {
     /// Hooks the frame's resize and redraw requests to this path (again after a release).
     fn install_handlers(self: &Rc<Self>) {
-        let Some(frame) = self.frame.upgrade() else { return };
+        let Some(frame) = self.frame.upgrade() else {
+            return;
+        };
         let (resized, redraw) = (Rc::downgrade(self), Rc::downgrade(self));
         frame.set_handlers(
             Some(Rc::new(move || {
@@ -185,7 +191,11 @@ impl Inner {
         if !display.type_().name().starts_with("GdkWayland") {
             return Err("it needs a Wayland session".into());
         }
-        let surface = self.picture.native().and_then(|n| n.surface()).ok_or("no window surface")?;
+        let surface = self
+            .picture
+            .native()
+            .and_then(|n| n.surface())
+            .ok_or("no window surface")?;
         let weak = Rc::downgrade(self);
         let watch = surface.connect_scale_notify(move |_| {
             if let Some(inner) = weak.upgrade() {
@@ -194,13 +204,19 @@ impl Inner {
             }
         });
         *self.scale_watch.borrow_mut() = Some((surface.clone(), watch));
-        let context = surface.create_gl_context().map_err(|e| format!("no OpenGL context: {e}"))?;
-        context.realize().map_err(|e| format!("no OpenGL context: {e}"))?;
+        let context = surface
+            .create_gl_context()
+            .map_err(|e| format!("no OpenGL context: {e}"))?;
+        context
+            .realize()
+            .map_err(|e| format!("no OpenGL context: {e}"))?;
         context.make_current();
         *self.context.borrow_mut() = Some(context);
         let loader = Arc::new(GlLoader::for_current_context());
         let formats = display.dmabuf_formats();
-        let formats: Vec<(u32, u64)> = (0..formats.n_formats()).map(|i| formats.format(i)).collect();
+        let formats: Vec<(u32, u64)> = (0..formats.n_formats())
+            .map(|i| formats.format(i))
+            .collect();
         let targets = Targets::new(&loader, &formats)?;
         *self.loader.borrow_mut() = Some(loader);
         let mut slot = self.targets.borrow_mut();
@@ -224,13 +240,19 @@ impl Inner {
         if self.attached.get() || self.failed.get() || !self.picture.is_realized() {
             return;
         }
-        let (Some(player), Some(loader)) = (self.player.borrow().clone(), self.loader.borrow().clone()) else {
+        let (Some(player), Some(loader)) =
+            (self.player.borrow().clone(), self.loader.borrow().clone())
+        else {
             return;
         };
         if let Some(context) = self.context.borrow().as_ref() {
             context.make_current();
         }
-        let host = Arc::new(Host { loader, frame: self.frame.clone().into(), redraw_pending: self.redraw_pending.clone() });
+        let host = Arc::new(Host {
+            loader,
+            frame: self.frame.clone().into(),
+            redraw_pending: self.redraw_pending.clone(),
+        });
         match player.attach_gl_renderer(host) {
             Ok(()) => {
                 self.attached.set(true);
@@ -261,7 +283,11 @@ impl Inner {
 
     /// The size of the buffers: the widget in device pixels (fractional scales included).
     fn target_size(&self) -> (u32, u32) {
-        let scale = self.picture.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
+        let scale = self
+            .picture
+            .native()
+            .and_then(|n| n.surface())
+            .map_or(1.0, |s| s.scale());
         let px = |logical: i32| (f64::from(logical.max(0)) * scale).ceil() as u32;
         (px(self.picture.width()), px(self.picture.height()))
     }
@@ -291,16 +317,22 @@ impl Inner {
     /// Draws mpv's current frame into a free buffer and wraps it as a texture for GTK. `None` when
     /// there is nothing to draw into yet, or every buffer is still in use.
     fn draw(&self) -> Result<Option<(gdk::Texture, bool)>, String> {
-        let Some(player) = self.player.borrow().clone() else { return Ok(None) };
+        let Some(player) = self.player.borrow().clone() else {
+            return Ok(None);
+        };
         let (width, height) = self.target_size();
         if width == 0 || height == 0 {
             return Ok(None);
         }
         let context = self.context.borrow();
-        let Some(context) = context.as_ref() else { return Ok(None) };
+        let Some(context) = context.as_ref() else {
+            return Ok(None);
+        };
         context.make_current();
         let mut targets = self.targets.borrow_mut();
-        let Some(targets) = targets.as_mut() else { return Ok(None) };
+        let Some(targets) = targets.as_mut() else {
+            return Ok(None);
+        };
         let index = match targets.acquire(width, height)? {
             Some(index) => index,
             None => {
@@ -325,19 +357,26 @@ impl Inner {
         let buffer = targets.buffer(index);
         let builder = builder(&self.picture.display(), &buffer.memory);
         let held = buffer.hold();
-        let release = Release { held: held.clone(), frame: self.frame.clone().into(), starved: self.starved.clone() };
+        let release = Release {
+            held: held.clone(),
+            frame: self.frame.clone().into(),
+            starved: self.starved.clone(),
+        };
         // SAFETY: the buffer counts the texture as a user until the release function runs, and the
         // ring frees no memory (descriptors included) that is still counted.
-        let texture = unsafe { builder.build_with_release_func(move || release.run()) }.map_err(|e| {
-            // No texture, so GTK will never call the release function.
-            held.fetch_sub(1, Ordering::AcqRel);
-            format!("GTK refuses the buffer: {e}")
-        })?;
+        let texture =
+            unsafe { builder.build_with_release_func(move || release.run()) }.map_err(|e| {
+                // No texture, so GTK will never call the release function.
+                held.fetch_sub(1, Ordering::AcqRel);
+                format!("GTK refuses the buffer: {e}")
+            })?;
 
         let frames = self.frames.get() + 1;
         self.frames.set(frames);
         if self.fail_test == FailTest::Frame && frames == FAIL_AFTER_FRAMES {
-            return Err(format!("test failure after {frames} frames (LANTERNA_OFFLOAD_FAIL=frame)"));
+            return Err(format!(
+                "test failure after {frames} frames (LANTERNA_OFFLOAD_FAIL=frame)"
+            ));
         }
         Ok(Some((texture, new_frame)))
     }

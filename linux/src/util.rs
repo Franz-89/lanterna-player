@@ -2,7 +2,11 @@
 
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
 pub fn fmt_time(secs: f64) -> String {
-    let t = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
+    let t = if secs.is_finite() && secs > 0.0 {
+        secs as u64
+    } else {
+        0
+    };
     if t >= 3600 {
         format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
     } else {
@@ -12,9 +16,23 @@ pub fn fmt_time(secs: f64) -> String {
 
 /// A name safe for a file: characters other files cannot hold become `_`, at most 60 characters.
 pub fn sanitize_file_name(s: &str) -> String {
-    let cleaned: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     let trimmed = cleaned.trim().trim_end_matches('.').to_string();
-    trimmed.chars().take(60).collect::<String>().trim().to_string()
+    trimmed
+        .chars()
+        .take(60)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]

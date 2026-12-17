@@ -27,7 +27,10 @@ pub fn pick_dropped(paths: &[PathBuf]) -> Option<&Path> {
 pub fn dropped_paths(value: &glib::Value) -> (Vec<PathBuf>, usize) {
     if let Ok(list) = value.get::<gdk::FileList>() {
         let files = list.files();
-        return (files.iter().filter_map(gio::File::path).collect(), files.len());
+        return (
+            files.iter().filter_map(gio::File::path).collect(),
+            files.len(),
+        );
     }
     match value.get::<gio::File>() {
         Ok(file) => (file.path().into_iter().collect(), 1),
@@ -70,7 +73,10 @@ mod tests {
         for ext in ["mkv", "mp4", "webm", "avi", "mov"] {
             assert!(list.contains(&ext), "{ext}");
         }
-        assert!(list.iter().all(|e| !e.starts_with('.') && *e == e.to_lowercase()));
+        assert!(
+            list.iter()
+                .all(|e| !e.starts_with('.') && *e == e.to_lowercase())
+        );
     }
 
     #[test]

@@ -41,24 +41,69 @@ pub struct Font {
 }
 
 impl Font {
-    pub const BODY: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Normal };
-    pub const CAPTION: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
-    pub const OSD: Font = Font { size: theme::FONT_OSD, weight: pango::Weight::Semibold };
-    pub const BUTTON: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
-    pub const TITLE: Font = Font { size: theme::FONT_TITLE, weight: pango::Weight::Semibold };
-    pub const NOTE: Font = Font { size: theme::FONT_SMALL, weight: pango::Weight::Normal };
-    pub const EMPTY_NAME: Font = Font { size: theme::FONT_EMPTY_NAME, weight: pango::Weight::Light };
-    pub const EMPTY_HINT: Font = Font { size: theme::FONT_BODY + 1.0, weight: pango::Weight::Normal };
+    pub const BODY: Font = Font {
+        size: theme::FONT_BODY,
+        weight: pango::Weight::Normal,
+    };
+    pub const CAPTION: Font = Font {
+        size: theme::FONT_BODY,
+        weight: pango::Weight::Semibold,
+    };
+    pub const OSD: Font = Font {
+        size: theme::FONT_OSD,
+        weight: pango::Weight::Semibold,
+    };
+    pub const BUTTON: Font = Font {
+        size: theme::FONT_BODY,
+        weight: pango::Weight::Semibold,
+    };
+    pub const TITLE: Font = Font {
+        size: theme::FONT_TITLE,
+        weight: pango::Weight::Semibold,
+    };
+    pub const NOTE: Font = Font {
+        size: theme::FONT_SMALL,
+        weight: pango::Weight::Normal,
+    };
+    pub const EMPTY_NAME: Font = Font {
+        size: theme::FONT_EMPTY_NAME,
+        weight: pango::Weight::Light,
+    };
+    pub const EMPTY_HINT: Font = Font {
+        size: theme::FONT_BODY + 1.0,
+        weight: pango::Weight::Normal,
+    };
 }
 
 /// What a cached texture is for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
-    Glass { w: u32, h: u32, radius: u32, tint: u32, scale: i32 },
-    Icon { icon: Icon, size: u32, color: u32, scale: i32 },
-    Medallion { d: u32, fill: u32, scale: i32 },
-    Lantern { scale: i32 },
-    Face { w: u32, h: u32, scale: i32 },
+    Glass {
+        w: u32,
+        h: u32,
+        radius: u32,
+        tint: u32,
+        scale: i32,
+    },
+    Icon {
+        icon: Icon,
+        size: u32,
+        color: u32,
+        scale: i32,
+    },
+    Medallion {
+        d: u32,
+        fill: u32,
+        scale: i32,
+    },
+    Lantern {
+        scale: i32,
+    },
+    Face {
+        w: u32,
+        h: u32,
+        scale: i32,
+    },
 }
 
 pub type Cache = HashMap<Key, gdk::Texture>;
@@ -81,9 +126,18 @@ pub struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
-    pub fn new(snap: &'a gtk::Snapshot, widget: &'a gtk::Widget, cache: &'a RefCell<Cache>) -> Painter<'a> {
+    pub fn new(
+        snap: &'a gtk::Snapshot,
+        widget: &'a gtk::Widget,
+        cache: &'a RefCell<Cache>,
+    ) -> Painter<'a> {
         let hairline = 1.0 / widget.scale_factor().max(1) as f32;
-        Painter { snap, widget, cache, hairline }
+        Painter {
+            snap,
+            widget,
+            cache,
+            hairline,
+        }
     }
 
     pub fn fill_rrect(&self, r: Rect, radius: f32, c: Color) {
@@ -101,7 +155,11 @@ impl<'a> Painter<'a> {
     }
 
     pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, c: Color) {
-        self.fill_rrect(Rect::new(cx - radius, cy - radius, 2.0 * radius, 2.0 * radius), radius, c);
+        self.fill_rrect(
+            Rect::new(cx - radius, cy - radius, 2.0 * radius, 2.0 * radius),
+            radius,
+            c,
+        );
     }
 
     /// Border drawn inside `r`.
@@ -110,13 +168,17 @@ impl<'a> Painter<'a> {
             return;
         }
         let rgba = rgba(c);
-        self.snap.append_border(&rounded(r, radius), &[width; 4], &[rgba, rgba, rgba, rgba]);
+        self.snap
+            .append_border(&rounded(r, radius), &[width; 4], &[rgba, rgba, rgba, rgba]);
     }
 
     /// Vertical four-stop wash (positions 0, .24, .68, 1 as on Windows) clipped to a rounded rect.
     pub fn wash(&self, r: Rect, radius: f32, colors: [Color; 4]) {
-        let stops: Vec<gsk::ColorStop> =
-            [0.0, 0.24, 0.68, 1.0].iter().zip(colors).map(|(p, c)| gsk::ColorStop::new(*p, rgba(c))).collect();
+        let stops: Vec<gsk::ColorStop> = [0.0, 0.24, 0.68, 1.0]
+            .iter()
+            .zip(colors)
+            .map(|(p, c)| gsk::ColorStop::new(*p, rgba(c)))
+            .collect();
         let rect = graphene_rect(r);
         let clip = radius > 0.0;
         if clip {
@@ -142,13 +204,22 @@ impl<'a> Painter<'a> {
         let radius = radius.clamp(0.0, r.w.min(r.h) / 2.0);
         let narrow = 2.0 * radius + MIDDLE;
         let tex = |w: f32| {
-            let key = Key::Glass { w: w.to_bits(), h: r.h.to_bits(), radius: radius.to_bits(), tint: bits(tint), scale };
+            let key = Key::Glass {
+                w: w.to_bits(),
+                h: r.h.to_bits(),
+                radius: radius.to_bits(),
+                tint: bits(tint),
+                scale,
+            };
             self.cached(key, || raster::glass(w, r.h, radius, tint, scale))
         };
         let (top, height) = (r.y - pad, r.h + 2.0 * pad);
         if r.w < narrow + 1.0 || radius <= 0.0 {
             let w = r.w.round().max(1.0);
-            self.snap.append_texture(&tex(w), &graphene_rect(Rect::new(r.x - pad, top, w + 2.0 * pad, height)));
+            self.snap.append_texture(
+                &tex(w),
+                &graphene_rect(Rect::new(r.x - pad, top, w + 2.0 * pad, height)),
+            );
             return;
         }
         let texture = tex(narrow);
@@ -163,14 +234,16 @@ impl<'a> Painter<'a> {
         self.snap.append_texture(&texture, &full(r.x - pad));
         self.pop();
         self.push_clip(right);
-        self.snap.append_texture(&texture, &full(r.x + r.w + pad - tw));
+        self.snap
+            .append_texture(&texture, &full(r.x + r.w + pad - tw));
         self.pop();
         // The middle columns are all alike: stretch a few of them across the gap.
         self.push_clip(Rect::new(r.x + radius, top, mid_w, height));
         let k = mid_w / MIDDLE;
         self.translate(r.x + radius - cap * k, top);
         self.snap.scale(k, 1.0);
-        self.snap.append_texture(&texture, &graphene_rect(Rect::new(0.0, 0.0, tw, height)));
+        self.snap
+            .append_texture(&texture, &graphene_rect(Rect::new(0.0, 0.0, tw, height)));
         self.pop();
         self.snap.restore();
     }
@@ -178,7 +251,11 @@ impl<'a> Painter<'a> {
     /// The disc behind the play button.
     pub fn medallion(&self, r: Rect, fill: Color) {
         let scale = self.widget.scale_factor().max(1);
-        let key = Key::Medallion { d: r.h.to_bits(), fill: bits(fill), scale };
+        let key = Key::Medallion {
+            d: r.h.to_bits(),
+            fill: bits(fill),
+            scale,
+        };
         let texture = self.cached(key, || raster::medallion(r.h, fill, scale));
         self.snap.append_texture(&texture, &graphene_rect(r));
     }
@@ -189,10 +266,18 @@ impl<'a> Painter<'a> {
             return;
         }
         let scale = self.widget.scale_factor().max(1);
-        let key = Key::Icon { icon, size: size.to_bits(), color: bits(c), scale };
+        let key = Key::Icon {
+            icon,
+            size: size.to_bits(),
+            color: bits(c),
+            scale,
+        };
         let texture = self.cached(key, || raster::icon(icon, size, c, scale));
         let ext = size + 2.0 * raster::ICON_PAD;
-        self.snap.append_texture(&texture, &graphene_rect(Rect::new(cx - ext / 2.0, cy - ext / 2.0, ext, ext)));
+        self.snap.append_texture(
+            &texture,
+            &graphene_rect(Rect::new(cx - ext / 2.0, cy - ext / 2.0, ext, ext)),
+        );
     }
 
     fn cached(&self, key: Key, make: impl FnOnce() -> gdk::Texture) -> gdk::Texture {
@@ -219,7 +304,11 @@ impl<'a> Painter<'a> {
     /// The amber face of a text button.
     pub fn face(&self, r: Rect) {
         let scale = self.widget.scale_factor().max(1);
-        let key = Key::Face { w: r.w.to_bits(), h: r.h.to_bits(), scale };
+        let key = Key::Face {
+            w: r.w.to_bits(),
+            h: r.h.to_bits(),
+            scale,
+        };
         let t = self.cached(key, || raster::face(r.w, r.h, scale));
         self.snap.append_texture(&t, &graphene_rect(r));
     }
@@ -231,7 +320,11 @@ impl<'a> Painter<'a> {
         }
         let [top, side, bottom, _] = theme::RIM;
         let (top, side, bottom) = (rgba(top), rgba(side), rgba(bottom));
-        self.snap.append_border(&rounded(r, radius), &[self.hairline; 4], &[top, side, bottom, side]);
+        self.snap.append_border(
+            &rounded(r, radius),
+            &[self.hairline; 4],
+            &[top, side, bottom, side],
+        );
     }
 
     pub fn focus(&self, r: Rect, radius: f32) {

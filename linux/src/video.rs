@@ -115,7 +115,11 @@ impl VideoView {
 
 impl Inner {
     fn hooks(self: &Rc<Self>) -> Hooks {
-        let (frame, attached, failure) = (Rc::downgrade(self), Rc::downgrade(self), Rc::downgrade(self));
+        let (frame, attached, failure) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
         Hooks {
             new_frame: Rc::new(move || {
                 if let Some(inner) = frame.upgrade() {

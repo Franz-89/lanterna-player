@@ -30,7 +30,10 @@ impl Color {
     }
     /// Scales the alpha (used for disabled and animated states).
     pub fn faded(self, k: f32) -> Color {
-        Color { a: self.a * k, ..self }
+        Color {
+            a: self.a * k,
+            ..self
+        }
     }
 }
 
@@ -61,13 +64,22 @@ pub const FLOATING_GLASS: Color = GLASS.with_alpha(0.78);
 pub const SHADOW_PAD: f32 = 16.0;
 pub const SHADOW_DROP: f32 = 4.0;
 pub const GLASS_LIGHT: [Color; 4] = [
-    Color::white(0.16), Color::white(0.045), Color::white(0.0), Color::white(0.055),
+    Color::white(0.16),
+    Color::white(0.045),
+    Color::white(0.0),
+    Color::white(0.055),
 ];
 pub const RIM: [Color; 4] = [
-    Color::white(0.61), Color::white(0.26), Color::white(0.11), Color::white(0.30),
+    Color::white(0.61),
+    Color::white(0.26),
+    Color::white(0.11),
+    Color::white(0.30),
 ];
 pub const TOP_SHADE: [Color; 4] = [
-    Color::black(0.77), Color::black(0.64), Color::black(0.30), Color::black(0.0),
+    Color::black(0.77),
+    Color::black(0.64),
+    Color::black(0.30),
+    Color::black(0.0),
 ];
 
 // ---- bottom bar

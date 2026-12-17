@@ -122,7 +122,12 @@ impl Inner {
             self.fail("the OpenGL context lacks basic functions".into());
             return;
         };
-        *self.gl.borrow_mut() = Some(Gl { loader, get_integerv, clear_color, clear });
+        *self.gl.borrow_mut() = Some(Gl {
+            loader,
+            get_integerv,
+            clear_color,
+            clear,
+        });
         self.try_attach();
     }
 
@@ -130,9 +135,10 @@ impl Inner {
         if self.attached.get() || !self.area.is_realized() {
             return;
         }
-        let (Some(player), Some(loader)) =
-            (self.player.borrow().clone(), self.gl.borrow().as_ref().map(|gl| gl.loader.clone()))
-        else {
+        let (Some(player), Some(loader)) = (
+            self.player.borrow().clone(),
+            self.gl.borrow().as_ref().map(|gl| gl.loader.clone()),
+        ) else {
             return;
         };
         self.area.make_current();

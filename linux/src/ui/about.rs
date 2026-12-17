@@ -30,7 +30,11 @@ impl Component {
     /// Everything on one line, for assistive technology.
     pub fn spoken(&self) -> String {
         let detail = self.detail().replace(" \u{b7} ", ", ");
-        if detail.is_empty() { self.name.clone() } else { format!("{}, {detail}", self.name) }
+        if detail.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}, {detail}", self.name)
+        }
     }
 }
 
@@ -58,10 +62,18 @@ fn parse_line(line: &str) -> Option<Component> {
         return None;
     }
     // A commit id is too long to read: keep its start.
-    let version = if version.len() >= 20 && version.chars().all(|c| c.is_ascii_hexdigit()) { &version[..7] } else { version };
+    let version = if version.len() >= 20 && version.chars().all(|c| c.is_ascii_hexdigit()) {
+        &version[..7]
+    } else {
+        version
+    };
     // "MIT; Rust crates ..." and "LGPL-2.1-or-later, -Dgpl=false" are long: the first licence says enough.
     let licence = inside.split([',', ';']).next().unwrap_or(inside).trim();
-    Some(Component { name: name.to_string(), version: version.to_string(), licence: licence.to_string() })
+    Some(Component {
+        name: name.to_string(),
+        version: version.to_string(),
+        licence: licence.to_string(),
+    })
 }
 
 /// A clickable part of the panel.
@@ -120,11 +132,23 @@ pub(super) struct Layout {
 }
 
 impl AboutPanel {
-    pub fn new(components: Vec<Component>, has_licences: bool, has_notices: bool, height: f32) -> AboutPanel {
+    pub fn new(
+        components: Vec<Component>,
+        has_licences: bool,
+        has_notices: bool,
+        height: f32,
+    ) -> AboutPanel {
         let mut p = AboutPanel {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            components, has_licences, has_notices, scroll: 0.0, height, hot: None, pressed: None,
-            focus: Part::Close, focus_visible: false,
+            components,
+            has_licences,
+            has_notices,
+            scroll: 0.0,
+            height,
+            hot: None,
+            pressed: None,
+            focus: Part::Close,
+            focus_visible: false,
         };
         p.focus = p.stops()[1.min(p.stops().len() - 1)];
         p
@@ -135,7 +159,12 @@ impl AboutPanel {
     }
 
     pub fn close_rect() -> Rect {
-        Rect::new(theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
+        Rect::new(
+            theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0,
+            18.0,
+            36.0,
+            36.0,
+        )
     }
 
     pub(super) fn layout(&self) -> Layout {
@@ -151,7 +180,13 @@ impl AboutPanel {
         let licences = button(self.has_licences);
         let notices = button(self.has_notices);
         let separator_y = y + 6.0;
-        Layout { licences, notices, separator_y, heading_y: separator_y + 14.0, list_y: separator_y + 14.0 + 30.0 }
+        Layout {
+            licences,
+            notices,
+            separator_y,
+            heading_y: separator_y + 14.0,
+            list_y: separator_y + 14.0 + 30.0,
+        }
     }
 
     /// The text lines of the list: one per component, or the fallback when there are none.
@@ -164,7 +199,11 @@ impl AboutPanel {
     }
 
     pub fn item_h(&self) -> f32 {
-        if self.components.is_empty() { 30.0 } else { ITEM_H }
+        if self.components.is_empty() {
+            30.0
+        } else {
+            ITEM_H
+        }
     }
 
     pub fn content_height(&self) -> f32 {
@@ -197,7 +236,12 @@ impl AboutPanel {
     /// Rectangle of a part, scrolled (the close button is fixed).
     pub fn part_rect(&self, part: Part) -> Option<Rect> {
         let l = self.layout();
-        let shift = |r: Option<Rect>| r.map(|r| Rect { y: r.y - self.scroll, ..r });
+        let shift = |r: Option<Rect>| {
+            r.map(|r| Rect {
+                y: r.y - self.scroll,
+                ..r
+            })
+        };
         match part {
             Part::Close => Some(Self::close_rect()),
             Part::Licences => shift(l.licences),
@@ -207,12 +251,22 @@ impl AboutPanel {
 
     /// Rectangle of the version line (scrolled).
     pub fn version_rect(&self) -> Rect {
-        Rect::new(theme::SETTINGS_PAD, 186.0 - self.scroll, Self::inner_w(), 22.0)
+        Rect::new(
+            theme::SETTINGS_PAD,
+            186.0 - self.scroll,
+            Self::inner_w(),
+            22.0,
+        )
     }
 
     /// Rectangle of list entry `i` (scrolled).
     pub fn item_rect(&self, i: usize) -> Rect {
-        Rect::new(theme::SETTINGS_PAD, self.layout().list_y + i as f32 * self.item_h() - self.scroll, Self::inner_w(), self.item_h())
+        Rect::new(
+            theme::SETTINGS_PAD,
+            self.layout().list_y + i as f32 * self.item_h() - self.scroll,
+            Self::inner_w(),
+            self.item_h(),
+        )
     }
 
     /// True when a scrolled rectangle shows at least partly under the header.
@@ -221,13 +275,19 @@ impl AboutPanel {
     }
 
     pub fn parts(&self) -> Vec<(Part, Rect)> {
-        [Part::Close, Part::Licences, Part::Notices].into_iter().filter_map(|p| self.part_rect(p).map(|r| (p, r))).collect()
+        [Part::Close, Part::Licences, Part::Notices]
+            .into_iter()
+            .filter_map(|p| self.part_rect(p).map(|r| (p, r)))
+            .collect()
     }
 
     /// The part under a panel-local point; controls scrolled under the header are not clickable there.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
         let in_rows = y >= theme::SETTINGS_HEADER_H && y < self.height - 8.0;
-        self.parts().into_iter().find(|(p, r)| r.contains(x, y) && (*p == Part::Close || in_rows)).map(|(p, _)| p)
+        self.parts()
+            .into_iter()
+            .find(|(p, r)| r.contains(x, y) && (*p == Part::Close || in_rows))
+            .map(|(p, _)| p)
     }
 
     pub fn stops(&self) -> Vec<Part> {
@@ -243,7 +303,12 @@ impl AboutPanel {
     }
 
     fn scroll_to_focus(&mut self) {
-        let Some(r) = self.part_rect(self.focus).filter(|_| self.focus != Part::Close) else { return };
+        let Some(r) = self
+            .part_rect(self.focus)
+            .filter(|_| self.focus != Part::Close)
+        else {
+            return;
+        };
         let (top, h) = (r.y + self.scroll, r.h);
         if top - self.scroll < theme::SETTINGS_HEADER_H {
             self.scroll = top - theme::SETTINGS_HEADER_H - 10.0;
@@ -288,7 +353,6 @@ impl AboutPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
 
     const README: &str = "libmpv-2.dll for Lanterna (Windows x64), built from unmodified source releases\n\
 Component (licence)                                      Source\n\
@@ -306,7 +370,14 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
     fn the_readme_lines_become_components() {
         let c = comps();
         assert_eq!(c.len(), 5, "intro and header lines are skipped");
-        assert_eq!(c[0], Component { name: "mpv".into(), version: "0.42.0".into(), licence: "LGPL-2.1-or-later".into() });
+        assert_eq!(
+            c[0],
+            Component {
+                name: "mpv".into(),
+                version: "0.42.0".into(),
+                licence: "LGPL-2.1-or-later".into()
+            }
+        );
         assert_eq!(c[2].version, "d1af466", "commit ids are shortened");
         assert_eq!(c[3].licence, "MPL-1.1 / GPL-2.0+ / LGPL-2.1+");
         assert_eq!(c[4].licence, "MIT");
@@ -318,11 +389,17 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
     #[test]
     fn buttons_follow_what_is_available() {
         let both = AboutPanel::new(comps(), true, true, 700.0);
-        assert_eq!(both.stops(), vec![Part::Close, Part::Licences, Part::Notices]);
+        assert_eq!(
+            both.stops(),
+            vec![Part::Close, Part::Licences, Part::Notices]
+        );
         assert_eq!(both.focus, Part::Licences, "the first button has the focus");
         let none = AboutPanel::new(Vec::new(), false, false, 700.0);
         assert_eq!(none.stops(), vec![Part::Close]);
-        assert_eq!(none.item_texts(), vec![strings::ABOUT_NO_LICENSES.to_string()]);
+        assert_eq!(
+            none.item_texts(),
+            vec![strings::ABOUT_NO_LICENSES.to_string()]
+        );
         let only_notes = AboutPanel::new(comps(), false, true, 700.0);
         assert!(only_notes.part_rect(Part::Licences).is_none());
         assert_eq!(only_notes.part_rect(Part::Notices).unwrap().y, 250.0);
@@ -355,7 +432,10 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
         p.focus = Part::Close;
         p.key(PanelKey::Tab { backwards: false });
         let r = p.part_rect(Part::Licences).unwrap();
-        assert!(r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0, "{r:?}");
+        assert!(
+            r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0,
+            "{r:?}"
+        );
     }
 
     #[test]

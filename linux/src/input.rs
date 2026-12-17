@@ -51,7 +51,9 @@ pub enum Command {
     /// Ctrl+, : the settings panel.
     OpenSettings,
     /// Tab / Shift+Tab: move the keyboard focus ring.
-    MoveFocus { backwards: bool },
+    MoveFocus {
+        backwards: bool,
+    },
     /// Space / Enter on a focused control.
     ActivateFocused,
 }
@@ -113,13 +115,24 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
 /// first ASCII letter, digit or punctuation among the characters the same hardware key gives in
 /// the layout's groups and levels. Shortcuts then follow the physical key, as on Windows.
 pub fn first_latin(candidates: &[Option<char>]) -> Option<char> {
-    candidates.iter().flatten().copied().find(|c| c.is_ascii_graphic()).map(|c| c.to_ascii_lowercase())
+    candidates
+        .iter()
+        .flatten()
+        .copied()
+        .find(|c| c.is_ascii_graphic())
+        .map(|c| c.to_ascii_lowercase())
 }
 
 /// Holding a key repeats the press: only the commands that make sense repeated follow it (seeking
 /// and the volume); toggles ignore the repeats.
 pub fn repeats(cmd: Command) -> bool {
-    matches!(cmd, Command::SeekStep(_) | Command::SeekSecs(_) | Command::VolumeStep(_) | Command::FrameOrMinute(_))
+    matches!(
+        cmd,
+        Command::SeekStep(_)
+            | Command::SeekSecs(_)
+            | Command::VolumeStep(_)
+            | Command::FrameOrMinute(_)
+    )
 }
 
 /// Commands that also work with nothing open.
@@ -183,10 +196,26 @@ impl WheelSteps {
 mod tests {
     use super::*;
 
-    const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
-    const SHIFT: Mods = Mods { ctrl: false, shift: true, alt: false };
-    const CTRL: Mods = Mods { ctrl: true, shift: false, alt: false };
-    const ALT: Mods = Mods { ctrl: false, shift: false, alt: true };
+    const NONE: Mods = Mods {
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
+    const SHIFT: Mods = Mods {
+        ctrl: false,
+        shift: true,
+        alt: false,
+    };
+    const CTRL: Mods = Mods {
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+    const ALT: Mods = Mods {
+        ctrl: false,
+        shift: false,
+        alt: true,
+    };
 
     fn c(ch: char) -> Key {
         Key::Char(ch)
@@ -196,25 +225,58 @@ mod tests {
     fn follows_the_specification_table() {
         assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
         assert_eq!(map_key(c('k'), NONE, false), Some(Command::TogglePause));
-        assert_eq!(map_key(c('f'), NONE, false), Some(Command::ToggleFullscreen));
-        assert_eq!(map_key(Key::F11, NONE, false), Some(Command::ToggleFullscreen));
-        assert_eq!(map_key(Key::Enter, NONE, false), Some(Command::ToggleFullscreen));
-        assert_eq!(map_key(Key::Enter, ALT, false), Some(Command::ToggleFullscreen));
-        assert_eq!(map_key(Key::Escape, NONE, false), Some(Command::LeaveFullscreen));
+        assert_eq!(
+            map_key(c('f'), NONE, false),
+            Some(Command::ToggleFullscreen)
+        );
+        assert_eq!(
+            map_key(Key::F11, NONE, false),
+            Some(Command::ToggleFullscreen)
+        );
+        assert_eq!(
+            map_key(Key::Enter, NONE, false),
+            Some(Command::ToggleFullscreen)
+        );
+        assert_eq!(
+            map_key(Key::Enter, ALT, false),
+            Some(Command::ToggleFullscreen)
+        );
+        assert_eq!(
+            map_key(Key::Escape, NONE, false),
+            Some(Command::LeaveFullscreen)
+        );
         assert_eq!(map_key(Key::Left, NONE, false), Some(Command::SeekStep(-1)));
         assert_eq!(map_key(Key::Right, NONE, false), Some(Command::SeekStep(1)));
-        assert_eq!(map_key(Key::Left, SHIFT, false), Some(Command::FrameOrMinute(-1)));
-        assert_eq!(map_key(Key::Right, SHIFT, false), Some(Command::FrameOrMinute(1)));
+        assert_eq!(
+            map_key(Key::Left, SHIFT, false),
+            Some(Command::FrameOrMinute(-1))
+        );
+        assert_eq!(
+            map_key(Key::Right, SHIFT, false),
+            Some(Command::FrameOrMinute(1))
+        );
         assert_eq!(map_key(c('j'), NONE, false), Some(Command::SeekSecs(-10.0)));
         assert_eq!(map_key(c('l'), NONE, false), Some(Command::SeekSecs(10.0)));
         assert_eq!(map_key(Key::Up, NONE, false), Some(Command::VolumeStep(1)));
-        assert_eq!(map_key(Key::Down, NONE, false), Some(Command::VolumeStep(-1)));
+        assert_eq!(
+            map_key(Key::Down, NONE, false),
+            Some(Command::VolumeStep(-1))
+        );
         assert_eq!(map_key(c('m'), NONE, false), Some(Command::ToggleMute));
         assert_eq!(map_key(c('['), NONE, false), Some(Command::SpeedStep(-1)));
         assert_eq!(map_key(c(']'), NONE, false), Some(Command::SpeedStep(1)));
-        assert_eq!(map_key(Key::Backspace, NONE, false), Some(Command::SpeedReset));
-        assert_eq!(map_key(Key::PageUp, NONE, false), Some(Command::PreviousChapter));
-        assert_eq!(map_key(Key::PageDown, NONE, false), Some(Command::NextChapter));
+        assert_eq!(
+            map_key(Key::Backspace, NONE, false),
+            Some(Command::SpeedReset)
+        );
+        assert_eq!(
+            map_key(Key::PageUp, NONE, false),
+            Some(Command::PreviousChapter)
+        );
+        assert_eq!(
+            map_key(Key::PageDown, NONE, false),
+            Some(Command::NextChapter)
+        );
         assert_eq!(map_key(c('n'), NONE, false), Some(Command::NextFile));
         assert_eq!(map_key(c('p'), NONE, false), Some(Command::PreviousFile));
         assert_eq!(map_key(c('s'), NONE, false), Some(Command::CycleSubtitles));
@@ -228,7 +290,10 @@ mod tests {
     #[test]
     fn non_latin_layouts_use_the_latin_key_of_the_same_position() {
         // Russian: the key of Q gives "й", then Latin q in the other group.
-        assert_eq!(first_latin(&[Some('й'), Some('Й'), Some('q'), Some('Q')]), Some('q'));
+        assert_eq!(
+            first_latin(&[Some('й'), Some('Й'), Some('q'), Some('Q')]),
+            Some('q')
+        );
         assert_eq!(first_latin(&[Some('ς'), None, Some('W')]), Some('w'));
         assert_eq!(first_latin(&[Some('й'), None]), None);
         assert_eq!(first_latin(&[]), None);
@@ -257,17 +322,34 @@ mod tests {
 
     #[test]
     fn focus_changes_what_space_and_enter_do() {
-        assert_eq!(map_key(Key::Space, NONE, true), Some(Command::ActivateFocused));
-        assert_eq!(map_key(Key::Enter, NONE, true), Some(Command::ActivateFocused));
-        assert_eq!(map_key(Key::Tab, NONE, false), Some(Command::MoveFocus { backwards: false }));
-        assert_eq!(map_key(Key::Tab, SHIFT, false), Some(Command::MoveFocus { backwards: true }));
+        assert_eq!(
+            map_key(Key::Space, NONE, true),
+            Some(Command::ActivateFocused)
+        );
+        assert_eq!(
+            map_key(Key::Enter, NONE, true),
+            Some(Command::ActivateFocused)
+        );
+        assert_eq!(
+            map_key(Key::Tab, NONE, false),
+            Some(Command::MoveFocus { backwards: false })
+        );
+        assert_eq!(
+            map_key(Key::Tab, SHIFT, false),
+            Some(Command::MoveFocus { backwards: true })
+        );
         // Other keys do not depend on the focus.
         assert_eq!(map_key(c('m'), NONE, true), Some(Command::ToggleMute));
     }
 
     #[test]
     fn only_seeking_and_volume_repeat() {
-        for cmd in [Command::SeekStep(1), Command::SeekSecs(-10.0), Command::VolumeStep(-1), Command::FrameOrMinute(1)] {
+        for cmd in [
+            Command::SeekStep(1),
+            Command::SeekSecs(-10.0),
+            Command::VolumeStep(-1),
+            Command::FrameOrMinute(1),
+        ] {
             assert!(repeats(cmd), "{cmd:?}");
         }
         for cmd in [
@@ -329,7 +411,11 @@ mod tests {
         assert_eq!(w.push(15.0 / per), 1, "45 px is one step");
         assert_eq!(w.push(35.0 / per), 1, "5 px left over plus 35 px");
         assert_eq!(w.push(10.0 / per), 0);
-        assert_eq!(w.push(-30.0 / per), 0, "the other way drops the 10 px left over");
+        assert_eq!(
+            w.push(-30.0 / per),
+            0,
+            "the other way drops the 10 px left over"
+        );
         assert_eq!(w.push(-10.0 / per), -1);
         w.push(30.0 / per);
         w.reset();

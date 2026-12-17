@@ -1,7 +1,7 @@
 //! What the controls show: the bar's widgets and how a playback view fills them (mirrors
 //! windows/src/ui/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
 
-use super::layout::{Rect, WidgetId, compute_layout, shape_of, Shape};
+use super::layout::{Rect, Shape, WidgetId, compute_layout, shape_of};
 use crate::util::fmt_time;
 
 /// Vector icons drawn by `icons.rs`; the shapes follow the Segoe Fluent Icons glyphs of Windows.
@@ -122,26 +122,44 @@ pub struct Bar {
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
-    Kind::Slider(Slider { value: 0.0, buffered: 0.0, ticks: Vec::new(), track_h, track_hover_h: hover_h })
+    Kind::Slider(Slider {
+        value: 0.0,
+        buffered: 0.0,
+        ticks: Vec::new(),
+        track_h,
+        track_hover_h: hover_h,
+    })
 }
 
 impl Bar {
     pub fn new() -> Bar {
         use crate::theme::*;
-        let label = |right_aligned: bool| Kind::Label { text: String::new(), right_aligned };
+        let label = |right_aligned: bool| Kind::Label {
+            text: String::new(),
+            right_aligned,
+        };
         let widgets = vec![
             Widget::new(WidgetId::Previous, Kind::Icon(Icon::Previous)),
             Widget::new(WidgetId::PlayPause, Kind::Icon(Icon::Play)),
             Widget::new(WidgetId::Next, Kind::Icon(Icon::Next)),
             Widget::new(WidgetId::Elapsed, label(true)),
             Widget::new(WidgetId::Seek, slider(SEEK_TRACK_H, SEEK_TRACK_HOVER_H)),
-            Widget { clickable: true, ..Widget::new(WidgetId::Total, label(false)) },
+            Widget {
+                clickable: true,
+                ..Widget::new(WidgetId::Total, label(false))
+            },
             Widget::new(WidgetId::Mute, Kind::Icon(Icon::VolumeHigh)),
-            Widget::new(WidgetId::Volume, slider(VOLUME_TRACK_H, VOLUME_TRACK_H + 2.0)),
+            Widget::new(
+                WidgetId::Volume,
+                slider(VOLUME_TRACK_H, VOLUME_TRACK_H + 2.0),
+            ),
             Widget::new(WidgetId::Subtitles, Kind::Icon(Icon::Subtitles)),
             Widget::new(WidgetId::Fullscreen, Kind::Icon(Icon::Fullscreen)),
         ];
-        let mut bar = Bar { widgets, width: 0.0 };
+        let mut bar = Bar {
+            widgets,
+            width: 0.0,
+        };
         bar.set_width(BAR_MAX_W);
         bar
     }
@@ -180,14 +198,24 @@ impl Bar {
 
     /// Ids of the widgets Tab can reach, in order.
     pub fn focus_order(&self) -> Vec<WidgetId> {
-        self.widgets.iter().filter(|w| w.is_interactive()).map(|w| w.id).collect()
+        self.widgets
+            .iter()
+            .filter(|w| w.is_interactive())
+            .map(|w| w.id)
+            .collect()
     }
 
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
     pub fn apply_view(&mut self, v: &BarView) -> bool {
         let before = self.widgets.clone();
         let dur = v.duration.max(0.0);
-        let frac = |t: f64| if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let frac = |t: f64| {
+            if dur > 0.0 {
+                (t / dur).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
         let set = |bar: &mut Bar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
             if let Some(w) = bar.widget_mut(id) {
                 f(w);
@@ -200,12 +228,22 @@ impl Bar {
         set(self, WidgetId::Previous, &|w| w.enabled = v.has_previous);
         set(self, WidgetId::Next, &|w| w.enabled = v.has_next);
         set(self, WidgetId::Elapsed, &|w| {
-            w.kind = Kind::Label { text: fmt_time(v.position), right_aligned: true };
+            w.kind = Kind::Label {
+                text: fmt_time(v.position),
+                right_aligned: true,
+            };
         });
         set(self, WidgetId::Total, &|w| {
-            let text = if v.show_remaining && dur > 0.0 { format!("\u{2212}{}", fmt_time(dur - v.position)) } else { fmt_time(dur) };
+            let text = if v.show_remaining && dur > 0.0 {
+                format!("\u{2212}{}", fmt_time(dur - v.position))
+            } else {
+                fmt_time(dur)
+            };
             w.enabled = v.has_media;
-            w.kind = Kind::Label { text, right_aligned: false };
+            w.kind = Kind::Label {
+                text,
+                right_aligned: false,
+            };
         });
         set(self, WidgetId::Seek, &|w| {
             w.enabled = v.has_media && dur > 0.0;
@@ -229,7 +267,11 @@ impl Bar {
         });
         set(self, WidgetId::Volume, &|w| {
             if let Some(s) = w.slider_mut() {
-                s.value = if v.muted { 0.0 } else { (v.volume / 100.0).clamp(0.0, 1.0) as f32 };
+                s.value = if v.muted {
+                    0.0
+                } else {
+                    (v.volume / 100.0).clamp(0.0, 1.0) as f32
+                };
             }
         });
         set(self, WidgetId::Subtitles, &|w| {
@@ -237,7 +279,11 @@ impl Bar {
             w.active = v.subtitles_on;
         });
         set(self, WidgetId::Fullscreen, &|w| {
-            w.kind = Kind::Icon(if v.fullscreen { Icon::Windowed } else { Icon::Fullscreen });
+            w.kind = Kind::Icon(if v.fullscreen {
+                Icon::Windowed
+            } else {
+                Icon::Fullscreen
+            });
         });
         before != self.widgets
     }
@@ -277,40 +323,76 @@ mod tests {
         assert_eq!(seek.ticks, vec![0.0, 0.5]);
         assert!(!bar.widget(WidgetId::Previous).unwrap().enabled);
         assert!(bar.widget(WidgetId::Next).unwrap().enabled);
-        assert_eq!(bar.widget(WidgetId::PlayPause).unwrap().kind, Kind::Icon(Icon::Pause));
+        assert_eq!(
+            bar.widget(WidgetId::PlayPause).unwrap().kind,
+            Kind::Icon(Icon::Pause)
+        );
         v.paused = true;
         v.show_remaining = true;
         assert!(bar.apply_view(&v));
-        assert_eq!(bar.widget(WidgetId::PlayPause).unwrap().kind, Kind::Icon(Icon::Play));
+        assert_eq!(
+            bar.widget(WidgetId::PlayPause).unwrap().kind,
+            Kind::Icon(Icon::Play)
+        );
         match &bar.widget(WidgetId::Total).unwrap().kind {
             Kind::Label { text, .. } => assert_eq!(text, "\u{2212}01:30"),
             k => panic!("unexpected {k:?}"),
         }
         v.muted = true;
         bar.apply_view(&v);
-        assert_eq!(bar.widget(WidgetId::Mute).unwrap().kind, Kind::Icon(Icon::Mute));
-        assert_eq!(bar.widget(WidgetId::Volume).unwrap().slider().unwrap().value, 0.0);
+        assert_eq!(
+            bar.widget(WidgetId::Mute).unwrap().kind,
+            Kind::Icon(Icon::Mute)
+        );
+        assert_eq!(
+            bar.widget(WidgetId::Volume)
+                .unwrap()
+                .slider()
+                .unwrap()
+                .value,
+            0.0
+        );
     }
 
     #[test]
     fn hit_testing_picks_enabled_interactive_widgets_only() {
         let mut bar = Bar::new();
-        bar.apply_view(&BarView { has_media: true, duration: 100.0, has_next: true, ..BarView::default() });
+        bar.apply_view(&BarView {
+            has_media: true,
+            duration: 100.0,
+            has_next: true,
+            ..BarView::default()
+        });
         let play = bar.widget(WidgetId::PlayPause).unwrap().rect;
         let (px, py) = play.center();
         assert_eq!(bar.hit(px, py), Some(WidgetId::PlayPause));
         let prev = bar.widget(WidgetId::Previous).unwrap().rect;
-        assert_eq!(bar.hit(prev.center().0, prev.center().1), None, "previous is disabled");
+        assert_eq!(
+            bar.hit(prev.center().0, prev.center().1),
+            None,
+            "previous is disabled"
+        );
         let elapsed = bar.widget(WidgetId::Elapsed).unwrap().rect;
-        assert_eq!(bar.hit(elapsed.center().0, elapsed.center().1), None, "the elapsed label is inert");
+        assert_eq!(
+            bar.hit(elapsed.center().0, elapsed.center().1),
+            None,
+            "the elapsed label is inert"
+        );
         let total = bar.widget(WidgetId::Total).unwrap().rect;
-        assert_eq!(bar.hit(total.center().0, total.center().1), Some(WidgetId::Total));
+        assert_eq!(
+            bar.hit(total.center().0, total.center().1),
+            Some(WidgetId::Total)
+        );
     }
 
     #[test]
     fn no_duration_disables_seeking() {
         let mut bar = Bar::new();
-        bar.apply_view(&BarView { has_media: true, duration: 0.0, ..BarView::default() });
+        bar.apply_view(&BarView {
+            has_media: true,
+            duration: 0.0,
+            ..BarView::default()
+        });
         assert!(!bar.widget(WidgetId::Seek).unwrap().enabled);
         let r = bar.widget(WidgetId::Seek).unwrap().rect;
         assert_eq!(bar.hit(r.center().0, r.center().1), None);
