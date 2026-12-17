@@ -1,5 +1,5 @@
 //! Widget model of the retained-mode UI layer: plain data plus hit testing and the geometry of
-//! sliders. Drawing lives in [`super::bottom_bar`] and [`super::empty`].
+//! sliders. The player draws these widgets in its bottom bar and empty state.
 
 use crate::util::Rect;
 
@@ -157,7 +157,7 @@ pub fn track_segments(ticks: &[f32]) -> Vec<(f32, f32)> {
     out
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 impl Widget {
     pub fn slider(&self) -> Option<&Slider> {
         match &self.kind {

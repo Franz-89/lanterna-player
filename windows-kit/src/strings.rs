@@ -1,38 +1,38 @@
 //! Compile-time UI string tables and formatting for the active interface language.
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::util::fmt_time;
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 static ACTIVE: AtomicU8 = AtomicU8::new(Lang::It as u8);
 
 // Tests run in parallel threads: each keeps its own active language so that
 // switching it in one test cannot affect the others.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ACTIVE: std::cell::Cell<u8> = const { std::cell::Cell::new(Lang::It as u8) };
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub fn set_language(lang: Lang) {
     ACTIVE.store(lang as u8, Ordering::Relaxed);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_language(lang: Lang) {
     ACTIVE.with(|active| active.set(lang as u8));
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub fn language() -> Lang {
     Lang::ALL[usize::from(ACTIVE.load(Ordering::Relaxed))]
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn language() -> Lang {
     Lang::ALL[usize::from(ACTIVE.with(std::cell::Cell::get))]
 }

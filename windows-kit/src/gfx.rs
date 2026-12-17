@@ -33,7 +33,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
-use windows::core::{Interface, PCWSTR};
+use windows_core::{Interface, PCWSTR};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::theme::{self, Color};
@@ -236,7 +236,7 @@ impl Gfx {
                 )
             };
             if create(D3D_DRIVER_TYPE_HARDWARE, &mut dev).is_err() {
-                log::warn!("hardware D3D11 device unavailable, using WARP");
+                log::warn!(target: "lanterna::ui::gfx", "hardware D3D11 device unavailable, using WARP");
                 create(D3D_DRIVER_TYPE_WARP, &mut dev)?;
             }
             let d3d = dev.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
