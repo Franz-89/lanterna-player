@@ -1,8 +1,8 @@
 //! Player start-up on a background thread, and the bridge that carries the core's callbacks to the
 //! GLib main loop.
 //!
-//! The thread is spawned at the very beginning of `main`, so loading libmpv and creating the player
-//! overlap with GTK's own start-up. The core calls its listener from its own threads; every call is
+//! The thread is spawned at the very beginning of `main` but waits for the window's first paint
+//! before loading libmpv and creating the player, so the window is not slowed down. The core calls its listener from its own threads; every call is
 //! turned into an [`Event`] and delivered on the main thread, where the UI lives.
 
 use std::cell::RefCell;
@@ -37,6 +37,8 @@ enum Message {
     Primary(bool),
     /// The video renderer is attached: the file can be opened now.
     RendererAttached,
+    /// The window has been painted for the first time: the player may be created.
+    WindowPainted,
 }
 
 /// Handle on the start-up thread.
@@ -50,15 +52,21 @@ impl Startup {
     pub fn begin(file: Option<PathBuf>) -> Startup {
         let (to_thread, messages) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("lanterna-startup".into()).spawn(move || {
-            let player = match create_player() {
-                Ok(player) => player,
-                Err(message) => return post(Event::StartupFailed(message)),
-            };
             // A second launch only hands its file over to the first one and exits: it must not
             // start anything.
             if !matches!(messages.recv(), Ok(Message::Primary(true))) {
                 return;
             }
+            // The window comes first: loading libmpv and creating the player while GTK builds the
+            // window delayed its first paint by about 150 ms in the VM, and the first video frame
+            // cannot come earlier anyway (the renderer is attached once the window has painted).
+            if !matches!(messages.recv(), Ok(Message::WindowPainted)) {
+                return;
+            }
+            let player = match create_player() {
+                Ok(player) => player,
+                Err(message) => return post(Event::StartupFailed(message)),
+            };
             post(Event::Ready(player.clone()));
             let Some(file) = file else { return };
             if matches!(messages.recv(), Ok(Message::RendererAttached))
@@ -76,6 +84,11 @@ impl Startup {
     /// Tells the thread whether this process is the primary instance.
     pub fn decide(&self, primary: bool) {
         let _ = self.to_thread.send(Message::Primary(primary));
+    }
+
+    /// The window has been painted: the player is created now.
+    pub fn window_painted(&self) {
+        let _ = self.to_thread.send(Message::WindowPainted);
     }
 
     /// The video renderer is attached: the first file may be opened (on the start-up thread).

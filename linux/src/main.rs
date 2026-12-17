@@ -45,7 +45,7 @@ fn main() -> glib::ExitCode {
     let file = args.iter().skip(1).find(|arg| !arg.starts_with('-')).map(PathBuf::from);
     let has_file = file.is_some();
 
-    // The player comes up in parallel with GTK from here on.
+    // The player thread starts here and creates the player once the window has painted.
     let startup = Rc::new(Startup::begin(file));
 
     let app = adw::Application::builder()
@@ -126,9 +126,11 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     );
     *session.video.borrow_mut() = Some(video.clone());
 
+    let startup_thread = session.startup.clone();
     let quit_app = app.clone();
     let window = window::build(app, &title, video.widget(), move || {
         timing::mark_window();
+        startup_thread.window_painted();
         if measure && !has_file {
             timing::emit();
             quit_app.quit();

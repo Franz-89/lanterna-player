@@ -43,7 +43,7 @@ The Linux player: a native Rust app built with GTK4 and libadwaita on top of `la
 ## Startup (must match Windows and Mac)
 
 - `--measure` prints the same `LANTERNA_TIMING` line (window visible, file loaded, first frame, ms from process start).
-- Player creation and file opening start on a background thread at the beginning of `main`, in parallel with GTK start-up; the window is presented before the first frame; black background from the first frame, dark style forced (`AdwStyleManager` force dark), no white flash.
+- Player creation and file opening run on a background thread started at the beginning of `main`; on Linux that thread waits for the window's first paint before loading libmpv (in the VM, doing it in parallel with GTK start-up delayed the window by ~150 ms), and the video widget is added to the window after that first paint; the window is presented before the first frame; black background from the first frame, dark style forced (`AdwStyleManager` force dark), no white flash.
 - Never block the GTK main loop on mpv: core listener callbacks hop to the main loop (`glib::MainContext` channel, coalescing state updates).
 - Single instance through `GApplication` (`HANDLES_OPEN`): opening a file while running reuses the window.
 
