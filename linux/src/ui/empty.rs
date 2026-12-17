@@ -90,9 +90,32 @@ mod imp {
         const NAME: &'static str = "LanternaEmptyState";
         type Type = super::Empty;
         type ParentType = gtk::Widget;
+        // Re-implemented over the widget's own, for the bounds of the button.
+        type Interfaces = (gtk::Accessible,);
+
+        fn class_init(klass: &mut Self::Class) {
+            // To a screen reader the empty state is its button ("Apri file", as on Windows); the
+            // action lets assistive technology press it as Space and Enter do.
+            klass.set_accessible_role(gtk::AccessibleRole::Button);
+            klass.install_action("empty.open", None, |this, _, _| this.activate_open());
+        }
     }
 
     impl ObjectImpl for Empty {}
+
+    impl AccessibleImpl for Empty {
+        /// The button, not the whole area the empty state covers.
+        fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
+            let (x, y, _, _) = self.parent_bounds()?;
+            let r = self.obj().button_rect();
+            Some((
+                x + r.x.round() as i32,
+                y + r.y.round() as i32,
+                r.w.round() as i32,
+                r.h.round() as i32,
+            ))
+        }
+    }
 
     impl WidgetImpl for Empty {
         /// Only the button takes the pointer; elsewhere the window behaves as without the layer.
@@ -182,6 +205,7 @@ impl Empty {
         empty.set_vexpand(true);
         empty.set_focusable(true);
         empty.set_can_focus(true);
+        empty.update_property(&[gtk::accessible::Property::Label(strings::OPEN_FILE)]);
         empty.connect_controllers();
         empty
     }

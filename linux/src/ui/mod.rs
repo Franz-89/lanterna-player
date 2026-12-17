@@ -5,6 +5,7 @@
 //! shows, hit-tests the pointer against the bar, runs the fades from the frame clock (only while
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
+mod a11y;
 mod about;
 mod anim;
 mod commands;
@@ -344,6 +345,15 @@ impl Inner {
 
         // The window changed size: the panel and the bar fit it again, and the subtitles keep their
         // place above the bar (the strip is in pixels of the new height).
+        // A screen reader set the seek or volume slider.
+        self.layer.connect_a11y_value({
+            let weak = weak.clone();
+            move |id, value| {
+                let mut taken = false;
+                alive(&weak, |i| taken = i.a11y_value(id, value));
+                taken
+            }
+        });
         self.layer.connect_resized({
             let weak = weak.clone();
             move || {
@@ -1625,6 +1635,33 @@ impl Inner {
             WidgetId::Close => self.window.close(),
             WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
         }
+    }
+
+    /// A screen reader set the value of a slider (seconds for the seek bar, percent for the
+    /// volume): the same as dragging it there. Returns whether the value was taken.
+    fn a11y_value(self: &Rc<Self>, id: WidgetId, value: f64) -> bool {
+        if !self.s.borrow().wanted || !value.is_finite() {
+            return false;
+        }
+        match id {
+            WidgetId::Seek => {
+                let duration = self.controller.state().duration;
+                if duration <= 0.0 {
+                    return false;
+                }
+                let t = value.clamp(0.0, duration);
+                self.controller.seek_absolute(t);
+                self.s.borrow_mut().seek_shown = Some((t, Instant::now()));
+            }
+            WidgetId::Volume => {
+                let v = value.clamp(0.0, 100.0).round();
+                self.controller.set_volume(v);
+                self.osd(&strings::volume(v), theme::OSD_HOLD);
+            }
+            _ => return false,
+        }
+        self.sync_bar();
+        true
     }
 
     /// Subtitles off when on; otherwise the last track used, or the first one.

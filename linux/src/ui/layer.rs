@@ -2,13 +2,18 @@
 //! bottom bar, the centre play/pause glyph and the OSD pill. It takes no input (the controls
 //! coordinator hit-tests the pointer events of the window against the model) and only redraws when
 //! the model changes, so playback costs it nothing.
+//!
+//! It is also the parent, in the accessibility tree, of the objects that describe the drawn
+//! controls to a screen reader (`a11y.rs`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
+use super::a11y;
 use super::compass::{self, CompassView};
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
@@ -54,6 +59,8 @@ pub struct Model {
     pub tooltip: Option<Tooltip>,
     /// The panel in the side slot (settings or about) and how far it has slid in: 0 gone, 1 shown.
     pub panel: Option<Panel>,
+    /// The panel is open (it may still be sliding in); false while it slides out.
+    pub panel_open: bool,
     pub panel_t: f32,
     /// Height of the header bar while it is on screen: the panel starts below it.
     pub panel_top: f32,
@@ -98,6 +105,7 @@ impl Default for Model {
             focused: None,
             tooltip: None,
             panel: None,
+            panel_open: false,
             panel_t: 0.0,
             panel_top: 0.0,
             pip: false,
@@ -118,6 +126,16 @@ mod imp {
         pub cache: RefCell<Cache>,
         /// Told when the layer is given a new size.
         pub on_resize: RefCell<Option<std::rc::Rc<dyn Fn()>>>,
+        /// The accessible objects of the controls, once something asked for them.
+        pub a11y: RefCell<Option<a11y::Tree>>,
+        /// The first of them, for `first_accessible_child` (which GTK may call while the tree is
+        /// being updated, so it is kept apart).
+        pub a11y_first: RefCell<Option<gtk::Accessible>>,
+        pub a11y_started: Cell<bool>,
+        /// An update of the accessible objects is queued.
+        pub a11y_queued: Cell<bool>,
+        /// A screen reader set the value of a slider.
+        pub on_value: RefCell<Option<a11y::ValueFn>>,
     }
 
     #[glib::object_subclass]
@@ -125,9 +143,19 @@ mod imp {
         const NAME: &'static str = "LanternaControlsLayer";
         type Type = super::Layer;
         type ParentType = gtk::Widget;
+        // Re-implemented over the widget's own, for the children that are not widgets.
+        type Interfaces = (gtk::Accessible,);
     }
 
     impl ObjectImpl for Layer {}
+
+    impl AccessibleImpl for Layer {
+        fn first_accessible_child(&self) -> Option<gtk::Accessible> {
+            // Assistive technology is looking: from now on the controls are described.
+            self.obj().start_a11y();
+            self.a11y_first.borrow().clone()
+        }
+    }
 
     impl WidgetImpl for Layer {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
@@ -139,6 +167,7 @@ mod imp {
             if let Some(f) = on_resize {
                 f();
             }
+            self.obj().queue_a11y();
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -169,7 +198,65 @@ impl Layer {
 
     /// Reads or changes the model; the caller asks for the redraw.
     pub fn with<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
-        f(&mut self.imp().model.borrow_mut())
+        let r = f(&mut self.imp().model.borrow_mut());
+        self.queue_a11y();
+        r
+    }
+
+    /// `f` runs when a screen reader sets the value of the seek or volume slider; it returns
+    /// whether the value was taken.
+    pub fn connect_a11y_value(&self, f: impl Fn(WidgetId, f64) -> bool + 'static) {
+        *self.imp().on_value.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// Starts describing the controls to assistive technology (once). Called when a screen reader
+    /// asks for the layer's children and when the keyboard moves the focus ring, which is how a
+    /// screen reader user goes through the controls; before that nothing is built.
+    pub fn start_a11y(&self) {
+        let imp = self.imp();
+        if imp.a11y_started.replace(true) {
+            return;
+        }
+        let weak = self.downgrade();
+        let on_value: a11y::ValueFn = Rc::new(move |id, v| {
+            let f = weak
+                .upgrade()
+                .and_then(|l| l.imp().on_value.borrow().clone());
+            f.is_some_and(|f| f(id, v))
+        });
+        *imp.a11y.borrow_mut() = Some(a11y::Tree::new(on_value));
+        self.sync_a11y();
+    }
+
+    /// Queues an update of the accessible objects (coalesced to one per main loop turn).
+    fn queue_a11y(&self) {
+        let imp = self.imp();
+        if !imp.a11y_started.get() || imp.a11y_queued.replace(true) {
+            return;
+        }
+        let weak = self.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(layer) = weak.upgrade() {
+                layer.sync_a11y();
+            }
+        });
+    }
+
+    fn sync_a11y(&self) {
+        let imp = self.imp();
+        imp.a11y_queued.set(false);
+        let specs = {
+            let model = imp.model.borrow();
+            a11y::describe(&model, self.width() as f32, self.height() as f32)
+        };
+        let Ok(mut tree) = imp.a11y.try_borrow_mut() else {
+            // Re-entered from GTK while updating: the queued update catches up.
+            self.queue_a11y();
+            return;
+        };
+        if let Some(tree) = tree.as_mut() {
+            tree.sync(&specs, self.upcast_ref(), &imp.a11y_first);
+        }
     }
 
     /// `f` runs whenever the layer gets a new size (not while the model is borrowed).
