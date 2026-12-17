@@ -117,7 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ready.controller.onFileLoaded = { [weak self] info in
             if let self { renderer?.fileLoaded(hasVideo: info.videoWidth > 0, headroom: videoView.edrHeadroom) }
             self?.nowPlaying?.fileLoaded(info)
-            self?.window.fit(toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)))
+            self?.window.fit(
+                toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
+                mode: self?.controller?.settings?.windowSize ?? .original, isAudio: info.kind == .audio)
             self?.window.title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             self?.showEmptyState(false)
             self?.controls.fileLoaded(info)
