@@ -29,7 +29,8 @@
 ## Fase 5: lancio
 - [x] Comprare un dominio (`lanternaplayer.com`, internet.bs) e collegarlo a GitHub Pages (DNS, dominio verificato, HTTPS)
 - [x] Aggiungere al sito il download per macOS (.dmg universale, macOS 14+)
-- [ ] Ricompilare l'installer Windows con la libmpv LGPL e sostituirlo nella bozza
+- [x] Ricompilare l'installer Windows con la libmpv LGPL e sostituirlo nella bozza (commit 6a4154b del repo lanterna, 17,8 MB)
+- Lo script di build di libmpv è pubblicato in `libmpv/` di questo repo: tenerlo allineato a `windows/tools/build-libmpv.sh`
 - [ ] Creare sul Mac `Lanterna-0.1.0-macOS-universal.dmg` e caricarlo nella bozza
 - [ ] Pubblicare la release 0.1.0
 - [ ] Unire la PR #1 su `main` (README completo sulla pagina del repo)
