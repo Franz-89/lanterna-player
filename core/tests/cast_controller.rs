@@ -27,6 +27,19 @@ fn sample(name: &str) -> PathBuf {
     repo_root().join("samples").join(name)
 }
 
+/// Returns early from a test when a sample or ffmpeg is missing, as the other test files do: machines
+/// that have not run `tools/make-samples.sh` (the Linux CI) still run every other test.
+macro_rules! require_samples {
+    ($($name:expr),+) => {
+        for name in [$($name),+] {
+            if !sample(name).is_file() || !ffmpeg().is_file() {
+                eprintln!("SKIPPED: {} or {} is missing", sample(name).display(), ffmpeg().display());
+                return;
+            }
+        }
+    };
+}
+
 fn ffmpeg() -> PathBuf {
     #[cfg(windows)]
     {
@@ -163,6 +176,7 @@ fn set_uri_body(fake: &Fake) -> String {
 
 #[test]
 fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
     let file = sample("h264-1080p.mp4");
     let plan = c.cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default()).unwrap();
@@ -191,6 +205,7 @@ fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
 
 #[test]
 fn start_position_seeks_after_loading() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 12.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "seek", |a| a.iter().any(|x| x == "Seek"));
@@ -235,6 +250,7 @@ fn mkv_media() -> CastMedia {
 
 #[test]
 fn embedded_ass_subtitle_is_extracted_to_srt_with_ffmpeg() {
+    require_samples!("multi-audio-subs.mkv");
     if !ffmpeg().is_file() {
         eprintln!("SKIPPED: {} not found", ffmpeg().display());
         return;
@@ -256,6 +272,7 @@ fn embedded_ass_subtitle_is_extracted_to_srt_with_ffmpeg() {
 
 #[test]
 fn failing_subtitle_extraction_casts_without_subtitles_and_reports_it() {
+    require_samples!("multi-audio-subs.mkv");
     let (fake, c, rec) = setup(5000, PathBuf::from("Z:/no/such/ffmpeg.exe"));
     let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
     c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv"), 0.0), &prefs).expect("cast() itself succeeds");
@@ -266,6 +283,7 @@ fn failing_subtitle_extraction_casts_without_subtitles_and_reports_it() {
 
 #[test]
 fn watchdog_fires_when_the_tv_never_fetches_the_url() {
+    require_samples!("h264-1080p.mp4");
     let (_fake, c, rec) = setup(300, ffmpeg());
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
     rec.wait("no_connection", |e| *e == Ev::NoConnection);
@@ -275,6 +293,7 @@ fn watchdog_fires_when_the_tv_never_fetches_the_url() {
 
 #[test]
 fn watchdog_stays_quiet_when_the_tv_fetches_the_url() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(500, ffmpeg());
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
@@ -286,6 +305,7 @@ fn watchdog_stays_quiet_when_the_tv_fetches_the_url() {
 
 #[test]
 fn stop_returns_the_last_position_and_stops_the_tv() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
     fake.state.lock().unwrap().rel_secs = 42;
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
@@ -299,6 +319,7 @@ fn stop_returns_the_last_position_and_stops_the_tv() {
 
 #[test]
 fn controls_reach_the_tv_and_seek_is_remembered() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
@@ -350,6 +371,7 @@ fn assert_ts_prefix(bytes: &[u8]) {
 
 #[test]
 fn remux_plan_is_served_as_a_live_mpeg_ts_with_the_live_features() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
     // The fake TV accepts MP4, MKV, MP3 only: an AVI file needs a remux (video copied, audio kept).
     let mut avi = mp4_media();
@@ -427,6 +449,7 @@ fn convert_plan_is_served_live_with_a_hardware_encoder() {
 
 #[test]
 fn audio_only_file_that_needs_a_remux_is_served_as_adts() {
+    require_samples!("audio/no-cover.opus");
     let file = sample("audio/no-cover.opus");
     if !file.is_file() || !ffmpeg().is_file() {
         eprintln!("SKIPPED: ffmpeg or the sample is missing");
@@ -455,6 +478,7 @@ fn audio_only_file_that_needs_a_remux_is_served_as_adts() {
 
 #[test]
 fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
     let mut m = mp4_media();
     m.subtitles = vec![SubtitleStream { id: 1, ff_index: Some(2), codec: SubCodec::Pgs, external: false, external_path: None, default: false }];
@@ -471,6 +495,7 @@ fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
 
 #[test]
 fn disconnect_stops_the_tv_and_closes_the_controller() {
+    require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
     c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
@@ -482,6 +507,7 @@ fn disconnect_stops_the_tv_and_closes_the_controller() {
 
 #[test]
 fn audio_only_file_is_cast_directly_as_a_music_track_with_its_cover() {
+    require_samples!("audio/cover-embedded.mp3");
     let file = sample("audio/cover-embedded.mp3");
     if !file.is_file() {
         eprintln!("SKIPPED: {} not found", file.display());
