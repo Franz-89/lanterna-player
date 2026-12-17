@@ -282,7 +282,13 @@ impl Player {
             opt("terminal", "no"),
         ];
         match config.wid {
-            _ if config.render_api => options.push(opt("vo", "libmpv")),
+            _ if config.render_api => {
+                options.push(opt("vo", "libmpv"));
+                // Direct rendering needs `glFenceSync`, which the render API hides from libmpv
+                // (see `no_fence_sync` in `mpv.rs`). It only ever turns on by itself with
+                // OpenGL 4.4 on AMD or NVIDIA when decoding in software.
+                options.push(opt("vd-lavc-dr", "no"));
+            }
             Some(wid) => options.push(opt("wid", &wid.to_string())),
             None => {
                 options.push(opt("vo", "null"));
