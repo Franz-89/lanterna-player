@@ -7,7 +7,7 @@ use super::*;
 use crate::registry::Entry;
 use std::path::PathBuf;
 
-const INNO: &str = include_str!("../../installer/lanterna.iss");
+const INNO: &str = include_str!("../testdata/inno-registry.txt");
 const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
 
 #[test]
