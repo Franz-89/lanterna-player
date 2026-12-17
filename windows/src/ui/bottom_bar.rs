@@ -336,9 +336,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             }
         }
         Kind::TextButton { label } => {
-            let face = if w.pressed { r.inflate(-2.0, -1.0) } else { r };
-            c.wash(face, face.h / 2.0, [theme::CREAM, theme::WARM, theme::WARM, theme::HONEY])?;
-            c.rim(face, face.h / 2.0)?;
+            lanterna_kit::controls::draw_honey_face(c, r, false, w.pressed)?;
             let label_w = c.fonts.measure(label, &c.fonts.button);
             let x = r.center().0 - (label_w + 26.0) / 2.0;
             c.icon(glyph::FOLDER, Rect::new(x, r.y, 18.0, r.h), theme::ICON_SIZE, theme::INK);

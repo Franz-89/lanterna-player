@@ -19,6 +19,26 @@ use crate::win::{wide, win32};
 const RM_STATUS_RUNNING: u32 = 1;
 const POLL: Duration = Duration::from_millis(100);
 
+/// Failure to check for programs using the installation.
+#[derive(Debug)]
+pub(crate) struct ManagerError(io::Error);
+
+impl std::fmt::Display for ManagerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for ManagerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+fn manager_error(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), ManagerError(error))
+}
+
 /// Executables and libraries of the install that the swap replaces. `only` limits the list to
 /// these relative paths (any case, `/` separated), for a folder shared with other files.
 pub(crate) fn replaceable_files(dir: &Path, only: Option<&[String]>) -> io::Result<Vec<PathBuf>> {
@@ -116,18 +136,21 @@ impl Drop for Session {
 
 /// Closes the programs that use `files`. `on_closing` runs once, when there is something to close.
 /// Fails, leaving everything untouched, when a program is still running after `timeout`.
-pub(crate) fn close_users(files: &[PathBuf], timeout: Duration, on_closing: &mut dyn FnMut()) -> io::Result<()> {
+pub(crate) fn close_users(files: &[PathBuf], timeout: Duration, on_closing: &mut dyn FnMut(),
+    check_cancelled: impl Fn() -> io::Result<()>) -> io::Result<()>
+{
     if files.is_empty() {
         return Ok(());
     }
-    let session = Session::start()?;
-    session.register(files)?;
-    let users = session.users()?;
+    let session = Session::start().map_err(manager_error)?;
+    session.register(files).map_err(manager_error)?;
+    let users = session.users().map_err(manager_error)?;
     if users.is_empty() {
         return Ok(());
     }
     log::info!("Closing before the update: {}", users.join(", "));
     on_closing();
+    check_cancelled()?;
     let deadline = Instant::now() + timeout;
     let handle = session.0;
     let (sender, receiver) = mpsc::channel();
@@ -138,23 +161,33 @@ pub(crate) fn close_users(files: &[PathBuf], timeout: Duration, on_closing: &mut
         log::info!("Restart Manager shutdown returned {}", status.0);
         let _ = sender.send(win32(status));
     });
-    let result = match receiver.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(_) => {
+    let result = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(||
+            io::Error::new(io::ErrorKind::TimedOut, "timed out")));
+        if let Some(error) = stop {
             // SAFETY: cancels the shutdown of the session still owned by this function.
             let _ = unsafe { RmCancelCurrentTask(handle) };
-            let _ = receiver.recv_timeout(Duration::from_secs(5));
-            Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"))
+            break Err(error);
+        }
+        match receiver.recv_timeout(remaining.min(POLL)) {
+            Ok(result) => break result,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(io::Error::other("Restart Manager stopped unexpectedly")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     };
     let _ = worker.join();
     if let Err(error) = result {
+        if error.kind() == io::ErrorKind::Interrupted {
+            return Err(error);
+        }
         let left = session.users();
         log::info!("After the failed shutdown still using the files: {left:?}");
         return Err(still_running(&left.unwrap_or(users), &error));
     }
     // The programs asked to close may need a moment to leave.
     loop {
+        check_cancelled()?;
         let left = session.users().unwrap_or_default();
         if left.is_empty() {
             return Ok(());

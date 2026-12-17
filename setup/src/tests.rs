@@ -11,6 +11,21 @@ const INNO: &str = include_str!("../../installer/lanterna.iss");
 const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
 
 #[test]
+fn cancelling_at_finishing_still_prevents_the_file_swap() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-finishing-").unwrap();
+    let engine = Engine::for_environment(Some(scratch.path()), None).unwrap();
+    let cancel = engine.cancel_handle();
+    let error = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+        if event == Progress::Finishing {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!engine.paths().install_dir.exists());
+    assert_eq!(fs::read_dir(engine.paths().install_dir.parent().unwrap()).unwrap().count(), 0);
+}
+
+#[test]
 fn command_line_accepts_inno_flags() {
     let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from));
     let args = parse(&[
