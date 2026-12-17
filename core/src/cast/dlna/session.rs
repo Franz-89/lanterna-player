@@ -63,6 +63,8 @@ struct St {
     poke: bool,
     force_state: bool,
     shutdown: bool,
+    /// Counts the loads queued: a load that fails while a newer one exists is not an error.
+    load_seq: u64,
 }
 
 struct Shared {
@@ -116,7 +118,7 @@ impl CastSession {
         let shared = Arc::new(Shared {
             renderer: Arc::new(renderer),
             listener,
-            st: Mutex::new(St { queue: VecDeque::new(), loaded: false, poke: false, force_state: false, shutdown: false }),
+            st: Mutex::new(St { queue: VecDeque::new(), loaded: false, poke: false, force_state: false, shutdown: false, load_seq: 0 }),
             worker_cv: Condvar::new(),
             poll_cv: Condvar::new(),
             down: AtomicBool::new(false),
@@ -147,6 +149,7 @@ impl CastSession {
                 self.shared.down.store(true, Ordering::SeqCst);
             }
             Command::Load { .. } => {
+                g.load_seq += 1;
                 g.queue.clear();
                 g.queue.push_back(cmd);
             }
@@ -214,24 +217,25 @@ impl Drop for CastSession {
 
 fn worker(sh: Arc<Shared>) {
     loop {
-        let cmd = {
+        let (cmd, seq) = {
             let mut g = lock(&sh.st);
             loop {
                 if g.shutdown {
                     return;
                 }
                 if let Some(c) = g.queue.pop_front() {
-                    break c;
+                    break (c, g.load_seq);
                 }
                 g = sh.worker_cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         };
-        run(&sh, cmd);
+        run(&sh, cmd, seq);
         sh.poke();
     }
 }
 
-fn run(sh: &Shared, cmd: Command) {
+/// `seq` is the number of the newest load queued when `cmd` was taken from the queue.
+fn run(sh: &Shared, cmd: Command, seq: u64) {
     let r = &sh.renderer;
     let fail = |kind: CommandKind, res: Result<(), DlnaError>| {
         if let Err(e) = res {
@@ -242,14 +246,27 @@ fn run(sh: &Shared, cmd: Command) {
         Command::Load { url, didl, start_at } => {
             // A renderer that is already stopped answers 701: nothing to report.
             let _ = r.stop();
+            // The TV refusing an item that a newer load already replaced is not an error: the newer load decides.
+            let superseded = || lock(&sh.st).load_seq != seq;
             if let Err(e) = r.set_uri(&url, &didl) {
+                if superseded() {
+                    log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
+                    return;
+                }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
             }
             sh.set_loaded(true, true);
             if let Err(e) = r.play() {
+                if superseded() {
+                    log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
+                    return;
+                }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
+            }
+            if superseded() {
+                return;
             }
             if !sh.quiet() {
                 sh.listener.loaded();

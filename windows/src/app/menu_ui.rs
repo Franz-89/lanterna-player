@@ -26,7 +26,7 @@ impl App {
 
     /// Menu at a screen position (right click).
     pub fn request_menu_at(&mut self, screen: (i32, i32)) {
-        self.post_menu_request(Anchor { x: screen.0, y: screen.1, avoid: None });
+        self.post_menu_request(Anchor { x: screen.0, y: screen.1, avoid: None, cast: false });
     }
 
     /// Menu opening above a control of the bar.
@@ -43,7 +43,7 @@ impl App {
             let _ = ClientToScreen(self.hwnd, &mut br);
         }
         let avoid = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-        self.post_menu_request(Anchor { x: br.x, y: tl.y, avoid: Some(avoid) });
+        self.post_menu_request(Anchor { x: br.x, y: tl.y, avoid: Some(avoid), cast: id == WidgetId::Cast });
     }
 
     /// Menu from the keyboard (menu key, Shift+F10): at the middle of the window.
@@ -84,6 +84,7 @@ impl App {
             is_360: self.is_360(),
             topmost: self.topmost,
             pip: self.win.is_pip(),
+            cast: self.cast_menu_state(),
         }
     }
 
@@ -91,6 +92,10 @@ impl App {
     pub fn take_menu(&mut self) -> Option<(Vec<Entry>, Anchor)> {
         let anchor = self.pending_menu.take()?;
         self.menu_open = true;
+        if anchor.cast {
+            return Some((menu::build_cast(&self.cast_menu_state()), anchor));
+        }
+        self.search_before_menu(false);
         Some((menu::build(&self.menu_state()), anchor))
     }
 
@@ -108,12 +113,14 @@ impl App {
             Action::Audio(id) => {
                 self.st.audio_track = Some(id);
                 self.engine.run("audio track", move |p| p.select_audio(id));
+                self.cast_tracks_changed();
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
             Action::Subtitle(id) => {
                 self.st.subtitle_track = id;
                 self.engine.run("subtitle track", move |p| p.select_subtitle(id));
                 self.sync_bar();
+                self.cast_tracks_changed();
                 match id {
                     Some(id) => self.osd(Osd::SubtitleTrack(self.track_for_notice(TrackKind::Subtitle, id))),
                     None => self.osd(Key::SubtitlesOff),
@@ -142,6 +149,7 @@ impl App {
             Action::OpenSettings => self.execute(Command::OpenSettings),
             Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),
+            Action::CastTo(_) | Action::CastStop | Action::CastSearch => self.cast_menu_action(action),
         }
     }
 }

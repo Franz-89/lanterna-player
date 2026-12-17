@@ -15,6 +15,8 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// Opens the list of TVs (shown only when one is known).
+    Cast,
     Fullscreen,
     OpenFile,
     /// Picture-in-Picture only: back to the normal window.
@@ -34,6 +36,7 @@ pub mod glyph {
     pub const VOLUME_LOW: char = '\u{E993}';
     pub const MUTE: char = '\u{E74F}';
     pub const SUBTITLES: char = '\u{E7F0}';
+    pub const TV: char = '\u{E7F4}';
     pub const FULLSCREEN: char = '\u{E740}';
     pub const WINDOWED: char = '\u{E73F}';
     pub const FOLDER: char = '\u{ED25}';

@@ -48,6 +48,8 @@ pub enum CoreEvent {
     UpdateNotice(String),
     /// The worker finished shutting the player down.
     ShutdownDone,
+    /// Something happened with TV casting (a search finished, the TV reported, ...).
+    Cast(crate::cast::CastEvent),
 }
 
 /// Queue of events for the UI thread.
@@ -83,8 +85,12 @@ impl Events {
     pub fn push(&self, ev: CoreEvent) {
         {
             let mut q = lock(&self.queue);
-            // Only the newest playback state matters.
+            // Only the newest playback state matters; so does the newest position of the TV.
             if let (CoreEvent::State(_), Some(last @ CoreEvent::State(_))) = (&ev, q.last_mut()) {
+                *last = ev;
+            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if crate::cast::replaces_position(new, old))
+                && let Some(last) = q.last_mut()
+            {
                 *last = ev;
             } else {
                 q.push(ev);

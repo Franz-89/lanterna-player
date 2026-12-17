@@ -87,6 +87,8 @@ pub struct Ui {
     audio: Option<AudioView>,
     osd_text: String,
     osd_alpha: f32,
+    /// Permanent line over the video while casting to a TV; empty otherwise.
+    status: String,
     playing: bool,
     glyph_progress: f32,
     thumb: Option<ThumbBitmap>,
@@ -110,7 +112,7 @@ impl Ui {
             hwnd, scale, client_px, scene: RefCell::new(None),
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
-            osd_text: String::new(), osd_alpha: 0.0, playing: false, glyph_progress: 1.0,
+            osd_text: String::new(), osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
             compass: None, compass_hot: false, compass_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
@@ -370,6 +372,15 @@ impl Ui {
     pub fn set_osd_text(&mut self, text: &str) -> Result<()> {
         text.clone_into(&mut self.osd_text);
         Ok(())
+    }
+
+    /// Sets the permanent status line (empty hides it). True when it changed.
+    pub fn set_status(&mut self, text: &str) -> bool {
+        if self.status == text {
+            return false;
+        }
+        text.clone_into(&mut self.status);
+        true
     }
 
     pub fn set_osd_opacity(&mut self, v: f32) -> Result<()> {
@@ -632,8 +643,8 @@ mod tests {
             }
             let model = &mut ui.settings.as_mut().unwrap().model;
             model.scroll_by(1000.0);
-            let volume_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::VolumeStep).unwrap();
-            let part = Part::Segment(volume_row, 2);
+            let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+            let part = Part::Segment(last_segmented_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             assert_eq!(ui.settings_hit(client.0 - 1, 25), None);

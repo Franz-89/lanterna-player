@@ -224,6 +224,22 @@ fn idle_session_drops_quickly() {
 }
 
 #[test]
+fn a_load_replaced_meanwhile_is_not_an_error_but_the_current_one_is() {
+    let fake = Fake::start();
+    fake.state.lock().unwrap().set_uri_delay = Duration::from_millis(300);
+    fake.fault("SetAVTransportURI", 716, "Resource not found");
+    let (s, rec) = session(&fake);
+    s.load("http://h/1", "<DIDL-Lite/>", None);
+    thread::sleep(Duration::from_millis(100)); // the first one is on its way to the TV
+    s.load("http://h/2", "<DIDL-Lite/>", None);
+    let load_errors = |e: &[Ev]| e.iter().filter(|x| matches!(x, Ev::Error(CommandKind::Load, _))).count();
+    rec.wait_for("the failure of the current load", |e| load_errors(e) >= 1);
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(load_errors(&rec.events()), 1, "{:?}", rec.events());
+    assert_eq!(fake.body_of("SetAVTransportURI").len(), 2);
+}
+
+#[test]
 fn unreachable_renderer_reports_a_poll_error_once() {
     let fake = Fake::start();
     let mut r = renderer(&fake);

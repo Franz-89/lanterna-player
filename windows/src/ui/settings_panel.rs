@@ -3,6 +3,7 @@
 //! feeds it the current values and applies the [`Change`]s it reports.
 
 use lanterna_core::{Settings, SubtitleMode};
+use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
@@ -25,6 +26,7 @@ pub enum RowId {
     VolumeStep = 7,
     AutoUpdate = 8,
     UiLanguage = 9,
+    CastQuality = 10,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +170,13 @@ const WINDOW_SIZES: [(WindowSize, WindowSizeLabel); 4] = [
     (WindowSize::Custom, strings::window_size_custom),
 ];
 
+const CAST_QUALITIES: [(Quality, Key); 4] = [
+    (Quality::Auto, Key::CastQualityAuto),
+    (Quality::P1080, Key::CastQuality1080),
+    (Quality::P720, Key::CastQuality720),
+    (Quality::P2160, Key::CastQuality2160),
+];
+
 /// Choices of a language row (the languages, then the option for no preference) and the one matching `current`
 /// (the first preferred language). An unknown current language is listed first.
 pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
@@ -265,6 +274,15 @@ pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
             hint: Some(strings::setting_auto_update_hint()),
             control: Control::Switch { on: auto_update },
         },
+        Row {
+            id: RowId::CastQuality,
+            label: strings::text(Key::SettingCastQuality),
+            hint: Some(strings::text(Key::SettingCastQualityHint)),
+            control: segmented(
+                CAST_QUALITIES.iter().map(|(_, key)| strings::text(*key).to_string()).collect(),
+                CAST_QUALITIES.iter().position(|(q, _)| *q == s.cast_quality).unwrap_or(0),
+            ),
+        },
     ]
 }
 
@@ -286,6 +304,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::AutoUpdate => s.auto_update = Some(c.index == 1),
+        RowId::CastQuality => s.cast_quality = CAST_QUALITIES.get(c.index).map(|(q, _)| *q).unwrap_or_default(),
     }
     *s != before
 }
@@ -737,6 +756,22 @@ mod tests {
     }
 
     #[test]
+    fn the_cast_quality_row_writes_and_reads_the_settings() {
+        let mut s = Settings::default();
+        let row = |s: &Settings| rows_for(s, true).into_iter().find(|r| r.id == RowId::CastQuality).unwrap();
+        assert_eq!(row(&s).selected_label(), "Auto");
+        assert_eq!(row(&s).option_count(), 4);
+        for (index, (quality, label)) in [(1, (Quality::P1080, "1080p")), (2, (Quality::P720, "720p")), (3, (Quality::P2160, "4K"))] {
+            assert!(apply_change(&mut s, Change { row: RowId::CastQuality, index }));
+            assert_eq!(s.cast_quality, quality);
+            assert_eq!(row(&s).selected_label(), label);
+        }
+        assert!(!apply_change(&mut s, Change { row: RowId::CastQuality, index: 3 }), "no change, no save");
+        assert!(apply_change(&mut s, Change { row: RowId::CastQuality, index: 0 }));
+        assert_eq!(s.cast_quality, Quality::Auto);
+    }
+
+    #[test]
     fn changes_are_written_to_the_settings() {
         let mut s = Settings::default();
         assert!(apply_change(&mut s, Change { row: RowId::SeekStep, index: 1 }));
@@ -779,7 +814,10 @@ mod tests {
         p.key(PanelKey::Tab { backwards: true });
         assert_eq!(p.focus, Stop::Close, "Shift+Tab wraps through the close button");
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(9), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(10), "and then to the last row");
+        assert_eq!(p.key(PanelKey::Right), Outcome::Changed(Change { row: RowId::CastQuality, index: 1 }));
+        p.key(PanelKey::Up);
+        assert_eq!(p.focus, Stop::Row(9));
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::AutoUpdate, index: 0 }));
         p.key(PanelKey::Up);
         assert_eq!(p.focus, Stop::Row(8));

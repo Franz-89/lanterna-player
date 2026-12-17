@@ -14,7 +14,9 @@ use windows::Win32::UI::Shell::{
     FOLDERID_Pictures, FileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, IFileOpenDialog, KF_FLAG_DEFAULT,
     SHGetKnownFolderPath, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDOK, IDYES, MB_ICONINFORMATION, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNO, MessageBoxW, PostMessageW,
+};
 use windows::core::PCWSTR;
 
 use crate::strings;
@@ -25,6 +27,22 @@ use crate::util::wide;
 pub enum PickKind {
     Media,
     Subtitles,
+}
+
+/// Buttons of [`ask`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buttons {
+    OkCancel,
+    YesNo,
+}
+
+/// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
+pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
+    let (text, title) = (wide(text), wide(strings::app_name()));
+    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::OkCancel { MB_OKCANCEL } else { MB_YESNO };
+    // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
+    let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
+    answer == IDOK || answer == IDYES
 }
 
 /// Subtitle formats mpv reads.

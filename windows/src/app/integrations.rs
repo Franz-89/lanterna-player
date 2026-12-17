@@ -157,7 +157,7 @@ impl App {
 
     /// A media key or the "now playing" flyout asked for something.
     pub fn on_media_key(&mut self, key: MediaKey) {
-        if !self.has_media {
+        if !self.has_media || self.cast_media_key(key) {
             return;
         }
         match key {

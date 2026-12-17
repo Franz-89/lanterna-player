@@ -135,6 +135,7 @@ impl App {
             WidgetId::Mute => if self.st.muted { strings::acc_unmute() } else { strings::acc_mute() }.to_string(),
             WidgetId::Volume => strings::acc_volume().to_string(),
             WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
             WidgetId::Fullscreen => if self.win.fullscreen { strings::acc_windowed() } else { strings::acc_fullscreen() }.to_string(),
             WidgetId::OpenFile => strings::open_file().to_string(),
             WidgetId::Restore => strings::pip_restore().to_string(),
@@ -441,6 +442,10 @@ impl App {
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
         let done = match id {
+            ElemId::Bar(WidgetId::Seek) if self.cast_active() && self.view_duration() > 0.0 => {
+                self.cast_seek_to(value);
+                true
+            }
             ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
                 let target = value.clamp(0.0, self.st.duration);
                 self.engine.run_keyed("seek", move |p| p.seek_absolute(target));

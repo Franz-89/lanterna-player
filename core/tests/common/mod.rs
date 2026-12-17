@@ -20,6 +20,8 @@ pub struct FakeState {
     pub rel_secs: u32,
     pub volume: u32,
     pub log: Vec<(String, String)>,
+    /// Time `SetAVTransportURI` takes to answer.
+    pub set_uri_delay: Duration,
 }
 
 pub struct Fake {
@@ -145,6 +147,10 @@ fn handle(mut conn: TcpStream, port: u16, state: Arc<Mutex<FakeState>>, delay: A
     let _ = port;
     if action != "GetTransportInfo" && action != "GetPositionInfo" {
         state.lock().unwrap().log.push((action.clone(), body.clone()));
+    }
+    if action == "SetAVTransportURI" {
+        let d = state.lock().unwrap().set_uri_delay;
+        thread::sleep(d);
     }
     if let Some((code, desc)) = faults.lock().unwrap().get(&action).cloned() {
         let f = format!("<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>{code}</errorCode><errorDescription>{desc}</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>");

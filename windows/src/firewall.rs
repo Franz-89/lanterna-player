@@ -1,7 +1,6 @@
 //! Windows Firewall helper for DLNA casting: a read-only status query (COM) and a one-prompt UAC
 //! request that adds an inbound allow rule for the player (the per-user install cannot do it at
-//! install time). The UI calls these later, hence the `dead_code` allowance.
-#![allow(dead_code)]
+//! install time). The cast flow in `cast.rs` calls them before the TV may read from Lanterna.
 
 use std::net::IpAddr;
 use std::path::Path;
@@ -85,6 +84,7 @@ fn add_rule_arguments(exe: &str) -> Result<String, String> {
 }
 
 /// The netsh command that removes our rule (for the uninstaller; needs elevation, not run here).
+#[allow(dead_code, reason = "documents the command the uninstaller runs; covered by a test")]
 pub fn remove_rule_command() -> String {
     format!("netsh advfirewall firewall delete rule name=\"{RULE_NAME}\"")
 }

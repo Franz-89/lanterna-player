@@ -8,6 +8,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod cast;
 mod dialogs;
 mod engine;
 mod firewall;

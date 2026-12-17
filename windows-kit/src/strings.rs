@@ -105,6 +105,11 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
     TEXT[lang as usize][key as usize]
 }
 
+/// The text of `key` with its `{name}` placeholders replaced by `values`.
+pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
+    format_text(key, values)
+}
+
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
     let mut rest = text(key);
     let mut output = String::with_capacity(rest.len());

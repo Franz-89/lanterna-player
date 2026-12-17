@@ -1,5 +1,6 @@
 //! The casting decision: direct, remux or convert, for one file on one device.
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::device::DeviceProfile;
@@ -80,8 +81,9 @@ pub enum Reason {
     HdrToneMapFlat(Hdr),
 }
 
-/// Quality setting of the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Quality setting of the user (stored in the settings as `auto`, `p1080`, `p720`, `p2160`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Quality {
     #[default]
     Auto,

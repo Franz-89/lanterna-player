@@ -22,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app::{
-    self, DEFER_SIZE, TIMER_ANIM, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD,
-    TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_THUMB, with_app,
+    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_THUMB, with_app,
 };
 use crate::engine::WM_CORE;
 use crate::menu;
@@ -253,6 +253,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_THUMB => call(app::App::on_thumb_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
                     TIMER_UPDATE => call(app::App::on_update_timer),
+                    TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),
+                    TIMER_CAST_TICK => call(app::App::on_cast_tick),
+                    TIMER_CAST_RECAST => call(app::App::on_cast_recast_timer),
                     TIMER_MEASURE | TIMER_MEASURE_LIMIT => call(app::App::on_measure_timer),
                     _ => {}
                 }

@@ -104,6 +104,9 @@ pub(super) struct Scene {
     bar_widgets: Widgets,
     glyph: Panel,
     playing: bool,
+    status: Glass,
+    status_msg: String,
+    status_width: f32,
     osd: Glass,
     message: String,
     message_width: f32,
@@ -130,6 +133,9 @@ impl Scene {
             bar_widgets: Widgets::default(),
             glyph: Panel::new(&gfx, &gfx.root)?,
             playing: false,
+            status: Glass::new(&gfx)?,
+            status_msg: String::new(),
+            status_width: 0.0,
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
@@ -160,6 +166,7 @@ impl Scene {
         self.title.clear();
         self.title_width = 0.0;
         self.message.clear();
+        self.status_msg.clear();
         self.bar_widgets.painted.clear();
         Ok(())
     }
@@ -318,6 +325,32 @@ impl Scene {
             self.playing = ui.playing;
             self.glyph.set_offset((cw - g) * s / 2.0, (ch - g) * s / 2.0)?;
             self.glyph.set_scale_about_center(0.78 + 0.32 * settle(p), g * s, g * s)?;
+        }
+        let has_status = !ui.status.is_empty();
+        self.status.back.set_opacity(if has_status { 1.0 } else { 0.0 })?;
+        if has_status {
+            let changed = self.status_msg != ui.status;
+            if changed {
+                self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
+            }
+            let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
+            let width = (self.status_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            // Centred over the video; below the message line where that is taken (audio window, small window).
+            let y = if ui.bar.mode == BarMode::Pip {
+                8.0 + h + 8.0
+            } else if ui.audio.is_some() {
+                theme::OSD_TOP + h + 8.0
+            } else {
+                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0)
+            };
+            self.status.place(&self.gfx, s, Rect::new((cw - width) / 2.0, y, width, h), h / 2.0, theme::FLOATING_GLASS)?;
+            self.status.front.paint(&self.gfx, (width, h), s, changed, |c| {
+                c.text(&ui.status, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
+                Ok(())
+            })?;
+            if changed {
+                self.status_msg.clone_from(&ui.status);
+            }
         }
         let alpha = ui.osd_alpha;
         self.osd.back.set_opacity(alpha)?;

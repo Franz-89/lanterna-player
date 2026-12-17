@@ -43,6 +43,7 @@ mod integrations;
 mod language;
 mod osd;
 mod audio;
+mod cast_ui;
 mod look_ui;
 mod menu_ui;
 mod pip;
@@ -70,6 +71,12 @@ pub const TIMER_MEASURE: usize = 6;
 pub const TIMER_MEASURE_LIMIT: usize = 7;
 pub const TIMER_INTEGRATE: usize = 8;
 pub const TIMER_UPDATE: usize = 9;
+/// First and then periodic search for TVs.
+pub const TIMER_CAST_SEARCH: usize = 10;
+/// Once a second while casting: hints and stop detection.
+pub const TIMER_CAST_TICK: usize = 11;
+/// A quiet moment after the last audio or subtitle track change: the TV is loaded again then.
+pub const TIMER_CAST_RECAST: usize = 12;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -152,6 +159,8 @@ pub struct App {
     video_fit_pending: Option<VideoFit>,
     integrations: integrations::Integrations,
     language_updates: language::LanguageUpdates,
+    /// The TVs found and the cast mode.
+    cast: crate::cast::CastState,
 
     // context menu, overlays and window modes
     pending_menu: Option<menu::Anchor>,
@@ -318,6 +327,7 @@ impl App {
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
             language_updates: language::LanguageUpdates::default(),
+            cast: crate::cast::CastState::new(),
             pending_menu: None,
             menu_open: false,
             aspect: Aspect::Auto,
@@ -385,10 +395,14 @@ impl App {
             self.show_controls();
         } else if !self.opts.measure {
             // If no file is opened, check for updates 10 s after startup.
+            // (The search for TVs starts below in every case.)
             // SAFETY: plain timer call on our own window.
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_UPDATE, 10_000, None);
             }
+        }
+        if !self.opts.measure {
+            self.schedule_cast_search();
         }
         self.redraw_all();
     }
@@ -443,13 +457,17 @@ impl App {
         self.save_settings();
         // SAFETY: plain window calls on our own window.
         unsafe {
-            for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE] {
+            for id in [
+                TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE,
+                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST,
+            ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
+        self.cast_shutdown();
         if self.engine_ready || self.has_media {
             self.engine.shutdown();
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
@@ -683,18 +701,26 @@ impl App {
     // ------------------------------------------------------------------ drawing
 
     fn bar_view(&self) -> BarView {
-        let pos = self.scrub.or_else(|| self.seek_shown.map(|(t, _)| t)).unwrap_or(self.st.position);
+        // While casting the bar shows the TV: its position, state and volume.
+        let tv = self.cast.active.as_ref();
+        let local_pos = self.scrub.or_else(|| self.seek_shown.map(|(t, _)| t)).unwrap_or(self.st.position);
+        let pos = match tv {
+            Some(a) => self.scrub.unwrap_or(a.machine.position()),
+            None => local_pos,
+        };
         BarView {
             has_media: self.has_media,
             position: pos,
-            duration: self.st.duration,
-            buffered: self.st.buffered,
-            paused: self.st.paused,
-            volume: self.st.volume,
-            muted: self.st.muted,
+            duration: self.view_duration(),
+            buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
+            paused: tv.map_or(self.st.paused, |a| a.machine.phase() == crate::cast::Phase::Paused),
+            volume: tv.map_or(self.st.volume, |a| a.volume),
+            muted: tv.map_or(self.st.muted, |a| a.muted_from.is_some()),
             has_previous: self.folder.is_some_and(|(i, _)| i > 0),
             has_next: self.folder.is_some_and(|(i, n)| i + 1 < n),
             subtitles_on: self.st.subtitle_track.is_some(),
+            cast_available: self.cast_available(),
+            casting: tv.is_some(),
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
             chapters: self.info.as_ref().map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
@@ -705,6 +731,10 @@ impl App {
         let view = self.bar_view();
         if self.ui.as_mut().is_some_and(|ui| ui.apply_bar_view(&view)) {
             self.dirty_bar = true;
+        }
+        let status = self.cast_status_text();
+        if self.ui.as_mut().is_some_and(|ui| ui.set_status(&status)) {
+            self.needs_commit = true;
         }
     }
 
@@ -1045,6 +1075,7 @@ impl App {
                 CoreEvent::Notice(key) => self.osd(key),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
                 CoreEvent::ShutdownDone => self.destroy_window(),
+                CoreEvent::Cast(event) => self.on_cast_event(event),
             }
         }
         self.flush();
@@ -1060,7 +1091,7 @@ impl App {
             log::debug!("selected tracks: audio {:?}, subtitle {:?}", self.st.audio_track, self.st.subtitle_track);
         }
         if self.has_media && old.paused != self.st.paused {
-            if !self.st.eof_reached {
+            if !self.st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!self.st.paused);
             }
             if self.st.paused {
@@ -1085,6 +1116,7 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        self.cast_file_loaded(&info.path);
         self.has_media = true;
         self.loading = false;
         let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
@@ -1231,6 +1263,7 @@ impl App {
     // ------------------------------------------------------------------ opening files
 
     pub fn open_path(&mut self, path: PathBuf) {
+        self.cast_leave_for_new_file();
         if self.win.audio {
             self.clear_cover();
         }
@@ -1279,7 +1312,7 @@ impl App {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
         }
         if self.has_media && !self.win.audio {
-            self.engine.run("toggle pause", |p| p.toggle_pause());
+            self.execute(Command::TogglePause);
         }
     }
 
@@ -1537,6 +1570,10 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.request_menu_from_button(WidgetId::Subtitles),
+            WidgetId::Cast => {
+                self.search_before_menu(true);
+                self.request_menu_from_button(WidgetId::Cast);
+            }
             WidgetId::Fullscreen => self.execute(Command::ToggleFullscreen),
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.request_close(),
@@ -1557,11 +1594,21 @@ impl App {
     }
 
     fn scrub_to(&mut self, x_px: i32, release: bool) {
-        let dur = self.st.duration;
+        let dur = self.view_duration();
         if dur <= 0.0 {
             return;
         }
         let target = f64::from(self.slider_fraction(WidgetId::Seek, x_px)) * dur;
+        if self.cast_active() {
+            // The TV jumps once, when the knob is released.
+            if release {
+                self.cast_seek_to(target);
+            } else {
+                self.scrub = Some(target);
+                self.sync_bar();
+            }
+            return;
+        }
         let precision = if release { SeekPrecision::Exact } else { SeekPrecision::Keyframes };
         self.engine.run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
         if release {
@@ -1579,6 +1626,9 @@ impl App {
     }
 
     fn set_volume(&mut self, v: f64, unmute: bool) {
+        if self.cast_active() {
+            return self.cast_set_volume(v);
+        }
         let v = v.clamp(0.0, 130.0);
         self.st.volume = v;
         self.engine.run_keyed("volume", move |p| p.set_volume(v));
@@ -1595,7 +1645,7 @@ impl App {
         let over_seek = self.controls_visible
             && self.mouse_inside
             && (self.drag == Drag::Seek || (self.drag == Drag::None && self.pressed.is_none() && self.hover == Some(WidgetId::Seek)));
-        let dur = self.st.duration;
+        let dur = self.view_duration();
         if !over_seek || dur <= 0.0 {
             if self.last_tooltip.take().is_some() {
                 self.with_ui(|ui| {
@@ -1775,6 +1825,10 @@ impl App {
         if !works_without_media && !self.has_media {
             return;
         }
+        // While casting the transport commands go to the TV.
+        if self.cast_command(&cmd) {
+            return;
+        }
         match cmd {
             Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
             Command::ToggleFullscreen => {
@@ -1904,6 +1958,7 @@ impl App {
             self.osd(if forward { Key::LastFile } else { Key::FirstFile });
             return;
         }
+        self.cast_leave_for_new_file();
         if self.win.audio {
             self.clear_cover();
         }
@@ -1931,6 +1986,7 @@ impl App {
         self.st.subtitle_track = target;
         self.engine.run("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();
+        self.cast_tracks_changed();
         match track {
             Some(track) => self.osd(Osd::SubtitleTrack(Some(track))),
             None => self.osd(Key::SubtitlesOff),
@@ -1949,6 +2005,7 @@ impl App {
         let id = track.id;
         self.st.audio_track = Some(id);
         self.engine.run("audio track", move |p| p.select_audio(id));
+        self.cast_tracks_changed();
         self.osd(Osd::AudioTrack(Some(track)));
     }
 

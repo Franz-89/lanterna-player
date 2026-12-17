@@ -4,11 +4,24 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cast::Quality;
 use crate::error::{CoreError, Result};
 use crate::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
 pub const SETTINGS_FILE: &str = "settings.toml";
+
+/// Most TVs remembered in the settings.
+pub const MAX_KNOWN_TVS: usize = 8;
+
+/// A TV that was found on the network once.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct KnownTv {
+    /// URL of the device description.
+    pub location: String,
+    pub udn: String,
+    pub name: String,
+}
 
 /// When to show subtitles automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -67,6 +80,13 @@ pub struct Settings {
     pub ui_language: Option<String>,
     #[serde(default)]
     pub window_size: WindowSize,
+    /// Quality of the video sent to a TV when it has to be converted.
+    #[serde(default)]
+    pub cast_quality: Quality,
+    /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
+    /// TV does not answer the network search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cast_known_tvs: Vec<KnownTv>,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,6 +117,8 @@ impl Settings {
             auto_update: None,
             ui_language: None,
             window_size: WindowSize::default(),
+            cast_quality: Quality::default(),
+            cast_known_tvs: Vec::new(),
             window: None,
         }
     }
@@ -211,6 +233,33 @@ mod tests {
         assert_eq!(s.window_size, WindowSize::Original);
         assert_eq!(s.seek_step_secs, 5);
         assert!(s.remember_position);
+    }
+
+    #[test]
+    fn known_tvs_round_trip_and_old_files_load() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
+        let tv = |n: &str| KnownTv { location: format!("http://192.168.50.9:1819/{n}"), udn: format!("uuid:{n}"), name: n.into() };
+        let s = Settings { cast_known_tvs: vec![tv("a"), tv("b")], ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_known_tvs, vec![tv("a"), tv("b")]);
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
+        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
+    }
+
+    #[test]
+    fn cast_quality_round_trips_and_defaults_to_auto() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto);
+        for quality in [Quality::Auto, Quality::P1080, Quality::P720, Quality::P2160] {
+            let s = Settings { cast_quality: quality, ..Settings::default() };
+            s.save(dir.path()).unwrap();
+            assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, quality);
+        }
+        std::fs::write(dir.path().join(SETTINGS_FILE), "cast_quality = \"p720\"\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::P720);
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto, "old files without the key");
     }
 
     #[test]

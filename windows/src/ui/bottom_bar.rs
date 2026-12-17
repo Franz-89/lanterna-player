@@ -19,6 +19,10 @@ pub struct BarView {
     pub has_previous: bool,
     pub has_next: bool,
     pub subtitles_on: bool,
+    /// A TV is known: the cast button is shown.
+    pub cast_available: bool,
+    /// The window is a remote control for a TV.
+    pub casting: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
     /// Chapter start times in seconds.
@@ -54,8 +58,14 @@ impl BarMode {
     }
 }
 
-/// Panel-local rectangles for a bar `width` dip wide.
+/// Panel-local rectangles for a bar `width` dip wide, without the cast button.
+#[cfg(test)]
 pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
+    compute_layout_with(width, mode, false)
+}
+
+/// Like [`compute_layout`]; `cast` adds the cast button (full bar only, never at the cost of the seek bar).
+pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(WidgetId, Rect)> {
     use theme::*;
     let cy = mode.height() / 2.0;
     let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
@@ -118,6 +128,11 @@ pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
     out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
     rx -= BAR_GAP + BUTTON_SIZE;
     out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    // Room for it only once the bar is a button wider than the narrow layout needs.
+    if cast && width >= BAR_NARROW_W + BUTTON_SIZE + BAR_GAP {
+        rx -= BAR_GAP + BUTTON_SIZE;
+        out.push((WidgetId::Cast, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    }
     if show_volume {
         rx -= 8.0 + VOLUME_W;
         out.push((WidgetId::Volume, Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H)));
@@ -145,6 +160,8 @@ pub struct BottomBar {
     pub widgets: Vec<Widget>,
     pub width: f32,
     pub mode: BarMode,
+    /// The cast button takes part in the layout.
+    cast: bool,
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
@@ -165,11 +182,12 @@ impl BottomBar {
             Widget::new(WidgetId::Mute, icon(glyph::VOLUME_HIGH, theme::ICON_SIZE)),
             Widget::new(WidgetId::Volume, slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0)),
             Widget::new(WidgetId::Subtitles, icon(glyph::SUBTITLES, theme::ICON_SIZE)),
+            Widget::new(WidgetId::Cast, icon(glyph::TV, theme::ICON_SIZE)),
             Widget::new(WidgetId::Fullscreen, icon(glyph::FULLSCREEN, theme::ICON_SIZE)),
             Widget::new(WidgetId::Restore, icon(glyph::WINDOWED, theme::ICON_SIZE)),
             Widget::new(WidgetId::Close, icon(glyph::CLOSE, theme::ICON_SIZE)),
         ];
-        let mut bar = BottomBar { widgets, width: 0.0, mode: BarMode::Full };
+        let mut bar = BottomBar { widgets, width: 0.0, mode: BarMode::Full, cast: false };
         bar.set_width(theme::BAR_MAX_W);
         bar
     }
@@ -189,7 +207,7 @@ impl BottomBar {
     /// Re-lays out the widgets for a bar `width` dip wide.
     pub fn set_width(&mut self, width: f32) {
         self.width = width;
-        let layout = compute_layout(width, self.mode);
+        let layout = compute_layout_with(width, self.mode, self.cast);
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
@@ -213,6 +231,10 @@ impl BottomBar {
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
     pub fn apply_view(&mut self, v: &BarView) -> bool {
         let before = self.widgets.clone();
+        if self.cast != v.cast_available {
+            self.cast = v.cast_available;
+            self.set_width(self.width);
+        }
         let dur = v.duration.max(0.0);
         let frac = |t: f64| if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let set = |bar: &mut BottomBar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
@@ -273,6 +295,7 @@ impl BottomBar {
             w.enabled = v.has_media;
             w.active = v.subtitles_on;
         });
+        set(self, WidgetId::Cast, &|w| w.active = v.casting);
         set(self, WidgetId::Fullscreen, &|w| {
             w.kind = Kind::IconButton {
                 glyph: if v.fullscreen { glyph::WINDOWED } else { glyph::FULLSCREEN },
@@ -454,6 +477,55 @@ mod tests {
                 assert!(rect_of(&l, id).is_some(), "{id:?} dropped at width {width}");
             }
         }
+    }
+
+    #[test]
+    fn the_cast_button_sits_left_of_subtitles_without_overlap_or_squeezing_the_seek_bar() {
+        for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
+            let width = width as f32;
+            let l = compute_layout_with(width, BarMode::Full, true);
+            let mut ordered: Vec<_> = l.iter().collect();
+            ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+            let mut prev_right = 0.0f32;
+            for (id, r) in &ordered {
+                assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+                assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
+                prev_right = r.right();
+            }
+            assert!(rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0, "seek bar too short at width {width}");
+            if let Some(cast) = rect_of(&l, WidgetId::Cast) {
+                let subtitles = rect_of(&l, WidgetId::Subtitles).unwrap();
+                assert!(cast.right() <= subtitles.x);
+                assert_eq!(cast.y, subtitles.y);
+            }
+        }
+        assert!(rect_of(&compute_layout_with(900.0, BarMode::Full, true), WidgetId::Cast).is_some());
+        assert!(rect_of(&compute_layout_with(900.0, BarMode::Full, false), WidgetId::Cast).is_none());
+        assert!(rect_of(&compute_layout_with(300.0, BarMode::Full, true), WidgetId::Cast).is_none(), "dropped when narrow");
+        assert!(rect_of(&compute_layout_with(184.0, BarMode::Pip, true), WidgetId::Cast).is_none());
+        assert!(rect_of(&compute_layout_with(500.0, BarMode::Audio, true), WidgetId::Cast).is_none());
+    }
+
+    #[test]
+    fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
+        let mut bar = BottomBar::new();
+        bar.set_width(900.0);
+        assert!(!bar.widget(WidgetId::Cast).unwrap().visible, "no TV known");
+        let mut v = BarView { has_media: true, duration: 60.0, cast_available: true, ..BarView::default() };
+        assert!(bar.apply_view(&v));
+        assert!(bar.widget(WidgetId::Cast).unwrap().visible);
+        assert!(!bar.widget(WidgetId::Cast).unwrap().active);
+        assert!(bar.focus_order().contains(&WidgetId::Cast));
+        v.casting = true;
+        assert!(bar.apply_view(&v));
+        assert!(bar.widget(WidgetId::Cast).unwrap().active);
+        bar.set_width(840.0);
+        assert!(bar.widget(WidgetId::Cast).unwrap().visible, "a resize keeps it");
+        v.cast_available = false;
+        v.casting = false;
+        assert!(bar.apply_view(&v));
+        assert!(!bar.widget(WidgetId::Cast).unwrap().visible);
+        assert!(!bar.focus_order().contains(&WidgetId::Cast));
     }
 
     #[test]

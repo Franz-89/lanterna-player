@@ -76,12 +76,34 @@ pub enum Action {
     OpenSettings,
     Screenshot,
     OpenAbout,
+    /// Start casting to the TV with this id.
+    CastTo(u64),
+    CastStop,
+    CastSearch,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackItem {
     pub id: i64,
     pub label: String,
+}
+
+/// A TV in the cast list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CastDeviceItem {
+    pub id: u64,
+    pub name: String,
+    /// Shown after the name; empty when the model adds nothing.
+    pub model: String,
+}
+
+/// What the cast list needs to know.
+#[derive(Debug, Clone, Default)]
+pub struct CastMenu {
+    pub devices: Vec<CastDeviceItem>,
+    /// The window is a remote control for a TV.
+    pub casting: bool,
+    pub searching: bool,
 }
 
 /// Everything the menu needs to know about the player.
@@ -101,6 +123,7 @@ pub struct MenuState {
     pub is_360: bool,
     pub topmost: bool,
     pub pip: bool,
+    pub cast: CastMenu,
 }
 
 /// The choices of the 360 submenu, in display order.
@@ -127,6 +150,28 @@ fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
 
 fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool) -> Entry {
     Entry::Item { action, label: label.into(), checked, radio: false, enabled }
+}
+
+/// The entries of the cast list: the TVs (or a stop entry while casting), then the search.
+pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if c.casting {
+        entries.push(plain(Action::CastStop, strings::text(strings::Key::MenuCastStop), false, true));
+    } else if c.devices.is_empty() {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastNone), false, false));
+    } else {
+        for d in &c.devices {
+            let label = if d.model.is_empty() { d.name.clone() } else { strings::menu_shortcut(&d.name, &d.model) };
+            entries.push(plain(Action::CastTo(d.id), label, false, true));
+        }
+    }
+    entries.push(Entry::Separator);
+    if c.searching {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastSearching), false, false));
+    } else {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastSearch), false, true));
+    }
+    entries
 }
 
 /// The entries of the menu for `s`, in display order.
@@ -158,6 +203,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         Entry::Separator,
         plain(Action::ToggleTopmost, strings::always_on_top(), s.topmost || s.pip, !s.pip),
         plain(Action::TogglePip, strings::menu_shortcut(strings::picture_in_picture(), "I"), s.pip, video),
+        Entry::Submenu { label: strings::text(strings::Key::MenuCast).into(), enabled: s.has_media, items: build_cast(&s.cast) },
         Entry::Separator,
         plain(Action::OpenFile, strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"), false, true),
         plain(Action::OpenSettings, strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"), false, true),
@@ -176,6 +222,8 @@ pub struct Anchor {
     pub y: i32,
     /// When set, the menu opens above and to the left of `(x, y)` and avoids this screen rectangle.
     pub avoid: Option<RECT>,
+    /// The list of TVs opens instead of the context menu (the cast button was pressed).
+    pub cast: bool,
 }
 
 /// `&` starts a mnemonic in menu strings: double it so track titles show literally.
@@ -377,7 +425,8 @@ mod tests {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
         assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
-        assert!(matches!(&entries[10], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
+        assert!(matches!(&entries[11], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
+        assert!(matches!(&entries[8], Entry::Submenu { enabled: false, .. }), "the cast list needs a file");
         assert!(matches!(entries.last(), Some(Entry::Item { action: Action::OpenAbout, enabled: true, .. })), "About is the last entry");
     }
 
@@ -388,6 +437,52 @@ mod tests {
         let entries = build(&s);
         assert!(matches!(&entries[6], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
         assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, checked: true, .. }));
+    }
+
+    fn cast_menu(devices: &[(u64, &str, &str)]) -> CastMenu {
+        CastMenu {
+            devices: devices.iter().map(|(id, name, model)| CastDeviceItem { id: *id, name: (*name).into(), model: (*model).into() }).collect(),
+            ..CastMenu::default()
+        }
+    }
+
+    #[test]
+    fn the_cast_list_shows_tvs_with_their_model_then_the_search() {
+        let entries = build_cast(&cast_menu(&[(7, "Salotto", "OLED55C31LA"), (9, "Camera", "")]));
+        assert_eq!(entries.len(), 4);
+        let Entry::Item { action: Action::CastTo(7), label, enabled: true, .. } = &entries[0] else { panic!("{:?}", entries[0]) };
+        assert_eq!(label, &strings::menu_shortcut("Salotto", "OLED55C31LA"));
+        assert!(matches!(&entries[1], Entry::Item { action: Action::CastTo(9), label, .. } if label == "Camera"));
+        assert_eq!(entries[2], Entry::Separator);
+        assert!(matches!(&entries[3], Entry::Item { action: Action::CastSearch, enabled: true, .. }));
+    }
+
+    #[test]
+    fn the_cast_list_says_when_nothing_was_found_or_it_is_searching() {
+        let mut c = cast_menu(&[]);
+        let entries = build_cast(&c);
+        assert!(matches!(&entries[0], Entry::Item { enabled: false, label, .. } if label == strings::text(strings::Key::MenuCastNone)));
+        c.searching = true;
+        assert!(matches!(build_cast(&c).last(), Some(Entry::Item { action: Action::CastSearch, enabled: false, label, .. }) if label == strings::text(strings::Key::MenuCastSearching)));
+    }
+
+    #[test]
+    fn while_casting_the_list_offers_to_stop() {
+        let mut c = cast_menu(&[(1, "TV", "")]);
+        c.casting = true;
+        let entries = build_cast(&c);
+        assert!(matches!(&entries[0], Entry::Item { action: Action::CastStop, enabled: true, .. }));
+        assert!(!entries.iter().any(|e| matches!(e, Entry::Item { action: Action::CastTo(_), .. })));
+    }
+
+    #[test]
+    fn the_context_menu_has_the_cast_list_after_picture_in_picture() {
+        let mut s = state();
+        s.cast = cast_menu(&[(1, "TV", "")]);
+        let entries = build(&s);
+        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, .. }));
+        let Entry::Submenu { enabled: true, items, .. } = &entries[8] else { panic!("{:?}", entries[8]) };
+        assert!(matches!(&items[0], Entry::Item { action: Action::CastTo(1), .. }));
     }
 
     #[test]

@@ -353,6 +353,8 @@ pub struct CastController {
     relay: Arc<Relay>,
     /// Bumped by every load and stop; a watchdog of an older generation gives up.
     generation: Arc<AtomicU64>,
+    /// Bumped by every stop and disconnect: a cast that began before one does not publish or load.
+    epoch: AtomicU64,
     /// Something was sent to the TV and not stopped since.
     casting: AtomicBool,
     down: AtomicBool,
@@ -382,6 +384,7 @@ impl CastController {
             listener,
             relay,
             generation: Arc::new(AtomicU64::new(0)),
+            epoch: AtomicU64::new(0),
             casting: AtomicBool::new(false),
             down: AtomicBool::new(false),
         })
@@ -406,6 +409,7 @@ impl CastController {
         if self.down.load(Ordering::SeqCst) {
             return Err(CastError::Disconnected);
         }
+        let epoch = self.epoch.load(Ordering::SeqCst);
         let plan = decide(media, &self.profile, prefs, &self.config.encoders)?;
         let mut source = source;
         let served = match plan.mode {
@@ -443,6 +447,11 @@ impl CastController {
         item.album_art_url = source.cover.take().map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
 
         let start_at = (source.start_at > MIN_START_AT).then_some(source.start_at);
+        if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
+            // Stopped while this was being prepared: do not load it.
+            self.server.clear();
+            return Err(CastError::Disconnected);
+        }
         self.relay.begin(source.start_at);
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let baseline = self.server.requests_served();
@@ -471,6 +480,7 @@ impl CastController {
     /// resume locally from there.
     pub fn stop(&self) -> Option<f64> {
         let position = self.relay.finish();
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
         if self.casting.swap(false, Ordering::SeqCst) {
             self.session.stop();
@@ -490,6 +500,7 @@ impl CastController {
             return;
         }
         self.relay.finish();
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
         if self.casting.swap(false, Ordering::SeqCst) {
             // Shutting the session down drops queued commands, so the stop goes out directly.
