@@ -155,6 +155,50 @@
     <mediatype>application/mxf</mediatype>
     <mediatype>application/vnd.rn-realmedia</mediatype>
     <mediatype>video/dv</mediatype>
+    <mediatype>video/mj2</mediatype>
+    <mediatype>video/x-nsv</mediatype>
+    <mediatype>video/vnd.radgamettools.bink</mediatype>
+    <mediatype>audio/mpeg</mediatype>
+    <mediatype>audio/x-mp3</mediatype>
+    <mediatype>audio/mp2</mediatype>
+    <mediatype>audio/mp4</mediatype>
+    <mediatype>audio/x-m4a</mediatype>
+    <mediatype>audio/x-m4b</mediatype>
+    <mediatype>audio/x-m4r</mediatype>
+    <mediatype>audio/aac</mediatype>
+    <mediatype>audio/flac</mediatype>
+    <mediatype>audio/x-flac</mediatype>
+    <mediatype>audio/vnd.wave</mediatype>
+    <mediatype>audio/x-wav</mediatype>
+    <mediatype>audio/x-aiff</mediatype>
+    <mediatype>audio/x-aifc</mediatype>
+    <mediatype>audio/basic</mediatype>
+    <mediatype>audio/ogg</mediatype>
+    <mediatype>audio/x-vorbis+ogg</mediatype>
+    <mediatype>audio/x-opus+ogg</mediatype>
+    <mediatype>audio/x-speex+ogg</mediatype>
+    <mediatype>audio/x-speex</mediatype>
+    <mediatype>audio/x-ms-wma</mediatype>
+    <mediatype>audio/x-ape</mediatype>
+    <mediatype>audio/x-wavpack</mediatype>
+    <mediatype>audio/x-tta</mediatype>
+    <mediatype>audio/x-tak</mediatype>
+    <mediatype>audio/x-musepack</mediatype>
+    <mediatype>application/x-shorten</mediatype>
+    <mediatype>audio/matroska</mediatype>
+    <mediatype>audio/x-matroska</mediatype>
+    <mediatype>audio/ac3</mediatype>
+    <mediatype>audio/vnd.dts</mediatype>
+    <mediatype>audio/vnd.dts.hd</mediatype>
+    <mediatype>audio/AMR</mediatype>
+    <mediatype>audio/AMR-WB</mediatype>
+    <mediatype>audio/vnd.rn-realaudio</mediatype>
+    <mediatype>audio/x-pn-realaudio</mediatype>
+    <mediatype>audio/x-dsf</mediatype>
+    <mediatype>audio/x-dff</mediatype>
+    <mediatype>audio/webm</mediatype>
+    <mediatype>audio/x-gsm</mediatype>
+    <mediatype>audio/x-voc</mediatype>
   </provides>
 
   <releases>

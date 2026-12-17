@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use lanterna_core::{MediaInfo, ThumbnailGenerator, mpv::MpvLib};
+use lanterna_core::{MediaInfo, MediaKind, ThumbnailGenerator, mpv::MpvLib};
 
 use crate::controller::{Controller, Update};
 use crate::{startup, window};
@@ -151,6 +151,9 @@ pub struct TrackMeta {
     pub url: String,
     pub length_us: i64,
     pub art_url: Option<String>,
+    /// Artist and album of a music file (from its tags).
+    pub artist: Option<String>,
+    pub album: Option<String>,
 }
 
 /// The `Metadata` dictionary (`NoTrack` and nothing else when there is no file).
@@ -165,8 +168,12 @@ pub fn metadata(track: Option<&TrackMeta>) -> HashMap<String, glib::Variant> {
             map.insert("mpris:length".to_owned(), t.length_us.to_variant());
         }
         map.insert("xesam:title".to_owned(), t.title.to_variant());
-        // An empty list: GNOME shows "Unknown artist" when the key is missing.
-        map.insert("xesam:artist".to_owned(), Vec::<String>::new().to_variant());
+        // An empty list when there is no artist: GNOME shows "Unknown artist" when the key is missing.
+        let artists: Vec<&str> = t.artist.as_deref().into_iter().collect();
+        map.insert("xesam:artist".to_owned(), artists.to_variant());
+        if let Some(album) = &t.album {
+            map.insert("xesam:album".to_owned(), album.to_variant());
+        }
         map.insert("xesam:url".to_owned(), t.url.to_variant());
         if let Some(art) = &t.art_url {
             map.insert("mpris:artUrl".to_owned(), art.to_variant());
@@ -248,6 +255,17 @@ fn make_art(libmpv: &Path, dir: &Path, file: &Path, secs: f64) -> Result<PathBuf
     let out = generator
         .thumbnail_at(file, secs)
         .map_err(|e| e.to_string());
+    generator.shutdown();
+    out
+}
+
+/// Finds the cover of a music file (embedded, or an image beside it) with a short-lived generator.
+/// An embedded cover is written into `dir`; a folder image is named where it is. Runs on a worker
+/// thread. `None` when the file has no cover.
+fn make_cover(libmpv: &Path, dir: &Path, file: &Path) -> Result<Option<PathBuf>, String> {
+    let lib = MpvLib::load(libmpv).map_err(|e| e.to_string())?;
+    let generator = ThumbnailGenerator::new(lib, dir).map_err(|e| e.to_string())?;
+    let out = generator.cover_art(file).map_err(|e| e.to_string());
     generator.shutdown();
     out
 }
@@ -497,6 +515,16 @@ impl Inner {
             url: gio::File::for_path(&path).uri().to_string(),
             length_us: to_micros(info.duration),
             art_url: None,
+            artist: info
+                .artist
+                .clone()
+                .map(|a| a.trim().to_owned())
+                .filter(|a| !a.is_empty()),
+            album: info
+                .album
+                .clone()
+                .map(|a| a.trim().to_owned())
+                .filter(|a| !a.is_empty()),
         });
         *self.track_path.borrow_mut() = Some(info.path.clone());
         *self.art_file.borrow_mut() = None;
@@ -731,6 +759,10 @@ impl Inner {
     fn request_art(self: &Rc<Self>, info: &MediaInfo) {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
+        if info.kind == MediaKind::Audio {
+            self.request_cover(generation, info);
+            return;
+        }
         let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {
             return;
         };
@@ -747,6 +779,26 @@ impl Inner {
                 Ok(Ok(picture)) => inner.art_ready(generation, picture),
                 Ok(Err(e)) => eprintln!("lanterna: media controls: no picture: {e}"),
                 Err(_) => {}
+            }
+        });
+    }
+
+    /// The cover of a music file is the picture the media controls show.
+    fn request_cover(self: &Rc<Self>, generation: u64, info: &MediaInfo) {
+        let (libmpv, dir, file) = (
+            startup::libmpv_path(),
+            cache_dir(),
+            PathBuf::from(&info.path),
+        );
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let made = gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file)).await;
+            let Some(inner) = weak.upgrade() else { return };
+            match made {
+                Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
+                // No cover: the controls show their own placeholder.
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(e)) => eprintln!("lanterna: media controls: no cover: {e}"),
             }
         });
     }
@@ -793,6 +845,8 @@ mod tests {
             url: "file:///tmp/clip.mkv".into(),
             length_us: 90_500_000,
             art_url: Some("file:///tmp/a.jpg".into()),
+            artist: None,
+            album: None,
         }
     }
 
@@ -856,6 +910,26 @@ mod tests {
             Some("clip.mkv")
         );
         assert_eq!(m["mpris:trackid"].type_().as_str(), "o");
+    }
+
+    #[test]
+    fn a_song_names_its_artist_and_album() {
+        let mut t = track();
+        // A video names no artist: an empty list, and no album key.
+        let video = metadata(Some(&t));
+        assert_eq!(video["xesam:artist"].get::<Vec<String>>(), Some(vec![]));
+        assert!(!video.contains_key("xesam:album"));
+        t.artist = Some("Ada".into());
+        t.album = Some("First".into());
+        let song = metadata(Some(&t));
+        assert_eq!(
+            song["xesam:artist"].get::<Vec<String>>(),
+            Some(vec!["Ada".to_owned()])
+        );
+        assert_eq!(
+            song["xesam:album"].get::<String>().as_deref(),
+            Some("First")
+        );
     }
 
     #[test]

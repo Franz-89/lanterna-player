@@ -38,6 +38,38 @@ pub struct Tooltip {
     pub aspect: f32,
 }
 
+/// What an audio file adds to the window: the cover and the texts, and (in the compact window)
+/// where the content starts below the header bar.
+#[derive(Clone, Default)]
+pub struct AudioView {
+    /// The small player window; false in full screen.
+    pub compact: bool,
+    /// Height of the header bar above the content in the compact window (0 in full screen).
+    pub top: f32,
+    pub title: String,
+    /// "Artist · Album", or whichever exists; empty when neither does.
+    pub details: String,
+    /// The cover, or None for the lantern.
+    pub cover: Option<gdk::Texture>,
+}
+
+impl AudioView {
+    /// The geometry of the cover and texts within a layer `w` x `h`.
+    pub fn geometry(&self, w: f32, h: f32) -> layout::AudioGeometry {
+        layout::audio_geometry(
+            w,
+            (h - self.top).max(0.0),
+            self.compact,
+            !self.details.is_empty(),
+        )
+    }
+
+    /// Where the block of the cover and texts is, in layer coordinates.
+    pub fn origin(&self, g: &layout::AudioGeometry) -> (f32, f32) {
+        (g.bounds.x, g.bounds.y + self.top)
+    }
+}
+
 /// Everything the layer draws. Written by the coordinator, read by `snapshot`.
 pub struct Model {
     pub bar: Bar,
@@ -73,13 +105,44 @@ pub struct Model {
     /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
     /// onto the sphere); empty otherwise.
     pub subtitle: String,
+    /// An audio file is open: its cover and texts are drawn, and the compact window has its own bar.
+    pub audio: Option<AudioView>,
 }
 
 impl Model {
+    /// The compact audio window is on screen.
+    pub fn audio_compact(&self) -> bool {
+        self.audio.as_ref().is_some_and(|a| a.compact)
+    }
+
+    /// The bar in layer coordinates, without the slide of its fade.
+    pub fn bar_rect(&self, w: f32, h: f32) -> Rect {
+        match self.audio.as_ref().filter(|a| a.compact) {
+            Some(a) => {
+                let r = layout::audio_bar_rect(w, (h - a.top).max(0.0));
+                Rect::new(r.x, r.y + a.top, r.w, r.h)
+            }
+            None => layout::bar_rect(w, h, self.panel_t, self.pip),
+        }
+    }
+
+    /// Width of the room the bar, tooltip and feedback keep to: the side panel overlays the
+    /// compact audio window instead of narrowing it.
+    pub fn content_width(&self, w: f32) -> f32 {
+        if self.audio_compact() {
+            w
+        } else {
+            layout::content_width(w, self.panel_t)
+        }
+    }
+
     /// Brings what depends on the layer's size and on the side panel back in line: the width of
     /// the bar and the height of the panel.
     pub fn sync_geometry(&mut self, w: f32, h: f32) {
-        let bar_w = layout::bar_width_with_panel(w, self.panel_t, self.pip);
+        let bar_w = match self.audio.as_ref().filter(|a| a.compact) {
+            Some(a) => layout::audio_bar_width(w, (h - a.top).max(0.0)),
+            None => layout::bar_width_with_panel(w, self.panel_t, self.pip),
+        };
         if self.bar.width != bar_w {
             self.bar.set_width(bar_w);
         }
@@ -112,6 +175,7 @@ impl Default for Model {
             compass: None,
             compass_hot: false,
             subtitle: String::new(),
+            audio: None,
         }
     }
 }
@@ -294,22 +358,34 @@ impl Layer {
 
 fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     // The bar, the tooltip and the centred feedback keep to the room left of the side panel.
-    let cw = layout::content_width(w, m.panel_t);
+    let cw = m.content_width(w);
     if !m.subtitle.is_empty() {
         draw_subtitle(p, m, cw, h);
     }
+    if let Some(audio) = m.audio.as_ref().filter(|_| m.wanted) {
+        // The open settings dim the cover like the rest of the window.
+        p.snap.push_opacity(f64::from(1.0 - 0.58 * m.panel_t));
+        draw_audio(p, audio, w, h);
+        p.snap.pop();
+    }
     if m.wanted && m.controls_t > 0.0 {
         let t = m.controls_t;
+        let compact = m.audio_compact();
         p.snap.push_opacity(f64::from(t));
-        if m.header_visible {
+        if m.header_visible && !compact {
             p.wash(Rect::new(0.0, 0.0, w, theme::TOP_H), 0.0, theme::TOP_SHADE);
         }
-        let r = layout::bar_rect(w, h, m.panel_t, m.pip);
+        let r = m.bar_rect(w, h);
         let slide = (1.0 - layout::settle(t)) * theme::BAR_SLIDE;
         p.snap.save();
         p.translate(r.x, r.y + slide);
         let body = Rect::new(0.0, 0.0, r.w, r.h);
-        p.glass(body, body.h / 2.0, theme::GLASS);
+        let radius = if compact {
+            theme::AUDIO_BAR_RADIUS
+        } else {
+            body.h / 2.0
+        };
+        p.glass(body, radius, theme::GLASS);
         for widget in m.bar.widgets.iter().filter(|w| w.visible) {
             draw_widget(p, widget);
         }
@@ -337,6 +413,26 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     if let Some(panel) = m.panel.as_ref().filter(|_| m.panel_t > 0.0) {
         draw_panel(p, panel, m.panel_t, layout::panel_rect(w, h, m.panel_top));
     }
+}
+
+/// The cover of an audio file with its title and details: at the left of the bar in the compact
+/// window, big and centred in full screen.
+fn draw_audio(p: &Painter, audio: &AudioView, w: f32, h: f32) {
+    let g = audio.geometry(w, h);
+    let (x, y) = audio.origin(&g);
+    p.snap.save();
+    p.translate(x, y);
+    p.audio_cover(g.cover, audio.cover.as_ref());
+    let align = if g.centered {
+        Align::Center
+    } else {
+        Align::Left
+    };
+    p.text(&audio.title, g.title, align, Font::TITLE, theme::TEXT);
+    if let Some(r) = g.details {
+        p.text(&audio.details, r, align, Font::NOTE, theme::TEXT_DIM);
+    }
+    p.snap.restore();
 }
 
 /// The side panel: a glass body that slides in from the right while it fades.

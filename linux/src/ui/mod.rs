@@ -8,6 +8,7 @@
 mod a11y;
 mod about;
 mod anim;
+mod audio;
 mod commands;
 mod compass;
 mod empty;
@@ -106,6 +107,8 @@ struct State {
     /// The open file, for the previews; None for a file without video.
     media_path: Option<std::path::PathBuf>,
     has_video: bool,
+    /// The open file is audio: the compact player window, and no video tools.
+    audio: bool,
     thumb_aspect: f32,
     /// Second mpv that makes the previews, created on the first hover.
     thumbs: Option<ThumbWorker>,
@@ -245,6 +248,7 @@ impl Controls {
                 chapter_titles: Vec::new(),
                 media_path: None,
                 has_video: false,
+                audio: false,
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,
                 thumb_cache: ThumbCache::textures(),
@@ -337,6 +341,7 @@ impl Inner {
             let weak = weak.clone();
             move |_| {
                 alive(&weak, |i| {
+                    i.sync_audio_view();
                     i.sync_bar();
                     i.apply_controls();
                 })
@@ -358,6 +363,7 @@ impl Inner {
             let weak = weak.clone();
             move || {
                 alive(&weak, |i| {
+                    i.audio_resized();
                     i.sync_panel_geometry();
                     i.sync_subtitle_inset();
                 })
@@ -582,6 +588,7 @@ impl Inner {
 
     /// The file could not be played: back to the empty state, as when the app starts.
     fn reset_to_empty(self: &Rc<Self>) {
+        self.leave_audio();
         self.forget_projection();
         self.cancel_click();
         self.hide_tooltip();
@@ -796,12 +803,15 @@ impl Inner {
             }
             Update::Failed(_) => {
                 self.osd(strings::error_engine(), theme::OSD_HOLD_ERROR);
+                window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
                 self.osd(strings::error_open(), theme::OSD_HOLD_ERROR);
                 if !self.s.borrow().wanted {
+                    // The window may have been made the audio one for a file that did not open.
+                    window::leave_audio(&self.window, &self.header);
                     self.set_empty(true);
                 }
             }
@@ -828,6 +838,7 @@ impl Inner {
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.video.new_file();
         self.s.borrow_mut().video_size = (info.video_width, info.video_height);
+        self.sync_media_kind(info);
         self.refit_pip();
         self.on_media_projection(info.projection);
         // The new file starts with the player's own subtitle place: say where they belong again.
@@ -841,7 +852,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
-            s.has_video = info.video_width > 0;
+            s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
             if info.video_width > 0 && info.video_height > 0 {
                 s.thumb_aspect = info.video_width as f32 / info.video_height as f32;
             }
@@ -875,6 +886,7 @@ impl Inner {
         self.sync_subtitle_inset();
         self.redraw();
         self.schedule_idle();
+        self.request_cover(info);
     }
 
     fn on_state(self: &Rc<Self>) {
@@ -995,8 +1007,10 @@ impl Inner {
     fn can_auto_hide(&self) -> bool {
         let st = self.controller.state();
         let s = self.s.borrow();
+        // The audio window keeps its controls and the cursor: they are the player.
         s.controls_visible
             && s.wanted
+            && !s.audio
             && !st.paused
             && !st.eof_reached
             && !s.popover_open
@@ -1005,13 +1019,8 @@ impl Inner {
 
     /// The bar in layer coordinates, within the room the side panel leaves.
     fn bar_rect(&self) -> layout::Rect {
-        let (t, pip) = self.layer.read(|m| (m.panel_t, m.pip));
-        layout::bar_rect(
-            self.layer.width() as f32,
-            self.layer.height() as f32,
-            t,
-            pip,
-        )
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        self.layer.read(|m| m.bar_rect(w, h))
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -1544,13 +1553,21 @@ impl Inner {
                 lanterna_core::default_dirs().data_dir.join("thumbnails"),
             )
         });
-        worker.request(ThumbRequest { path, bucket });
+        worker.request(ThumbRequest {
+            path,
+            bucket,
+            cover: false,
+        });
     }
 
     /// A preview arrived from the worker.
     fn on_thumb(self: &Rc<Self>, result: ThumbResult) {
         let image = match result {
             ThumbResult::Ready(image) => image,
+            ThumbResult::Cover { path, image } => {
+                self.on_cover(path, image);
+                return;
+            }
             ThumbResult::Failed { path, bucket } => {
                 let retry_view = {
                     let mut s = self.s.borrow_mut();

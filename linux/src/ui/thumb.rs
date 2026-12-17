@@ -37,6 +37,8 @@ pub fn bucket_of(secs: f64) -> u64 {
 pub struct ThumbRequest {
     pub path: PathBuf,
     pub bucket: u64,
+    /// The cover of an audio file instead of a frame (the bucket is then unused).
+    pub cover: bool,
 }
 
 /// A decoded preview: premultiplied BGRA rows of `width * 4` bytes.
@@ -166,6 +168,11 @@ pub enum ThumbResult {
     Failed {
         path: PathBuf,
         bucket: u64,
+    },
+    /// The cover of an audio file, cut square; `None` when the file has no cover.
+    Cover {
+        path: PathBuf,
+        image: Option<ThumbImage>,
     },
 }
 
@@ -308,6 +315,31 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         let Some(g) = generator.as_ref() else {
             continue;
         };
+        if request.cover {
+            let image = g
+                .cover_art(&request.path)
+                .map_err(|e| e.to_string())
+                .and_then(|found| found.map(|p| decode_cover(&p)).transpose());
+            if lock(&shared.slot).latest.is_current(generation) {
+                if let Err(e) = &image {
+                    eprintln!("lanterna: cover unavailable: {e}");
+                }
+                deliver(ThumbResult::Cover {
+                    path: request.path,
+                    image: image
+                        .ok()
+                        .flatten()
+                        .map(|(width, height, bgra)| ThumbImage {
+                            path: PathBuf::new(),
+                            bucket: 0,
+                            width,
+                            height,
+                            bgra,
+                        }),
+                });
+            }
+            continue;
+        }
         let secs = (request.bucket * BUCKET_SECS) as f64;
         let produced = g
             .thumbnail_at(&request.path, secs)
@@ -355,9 +387,92 @@ fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((w as u32, h as u32, bgra))
 }
 
+/// Largest side of a cover kept for the window (a bigger one is shrunk): the cover is drawn at
+/// most as big as the full-screen view needs, so more pixels only cost memory.
+const COVER_MAX_SIDE: usize = 1024;
+
+/// Decodes a cover off the main thread, cut to its central square.
+fn decode_cover(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let (w, h, bgra) = decode(path)?;
+    let (side, square) = square_cover(&bgra, w as usize, h as usize, COVER_MAX_SIDE);
+    Ok((side as u32, side as u32, square))
+}
+
+/// The central square of premultiplied BGRA rows (`w * 4` bytes each), shrunk to at most `max`
+/// pixels a side by averaging blocks of pixels. Returns the side and the pixels.
+fn square_cover(bgra: &[u8], w: usize, h: usize, max: usize) -> (usize, Vec<u8>) {
+    let side = w.min(h);
+    if side == 0 {
+        return (0, Vec::new());
+    }
+    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
+    let out_side = side.min(max.max(1));
+    let mut out = vec![0u8; out_side * out_side * 4];
+    for oy in 0..out_side {
+        let (ya, yb) = (
+            oy * side / out_side,
+            ((oy + 1) * side / out_side).max(oy * side / out_side + 1),
+        );
+        for ox in 0..out_side {
+            let (xa, xb) = (
+                ox * side / out_side,
+                ((ox + 1) * side / out_side).max(ox * side / out_side + 1),
+            );
+            let mut sum = [0u32; 4];
+            for y in ya..yb {
+                let row = ((y0 + y) * w + x0) * 4;
+                for x in xa..xb {
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += u32::from(bgra[row + x * 4 + c]);
+                    }
+                }
+            }
+            let count = ((yb - ya) * (xb - xa)) as u32;
+            let at = (oy * out_side + ox) * 4;
+            for (c, total) in sum.iter().enumerate() {
+                out[at + c] = (total / count) as u8;
+            }
+        }
+    }
+    (out_side, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_cover_is_cut_to_its_central_square() {
+        // 4 x 2 pixels, each pixel's blue channel is its column.
+        let mut px = Vec::new();
+        for _row in 0..2 {
+            for col in 0..4u8 {
+                px.extend_from_slice(&[col, 0, 0, 255]);
+            }
+        }
+        let (side, out) = square_cover(&px, 4, 2, 1024);
+        assert_eq!(side, 2);
+        // Columns 1 and 2 remain.
+        assert_eq!([out[0], out[4]], [1, 2]);
+        assert_eq!(out.len(), 2 * 2 * 4);
+    }
+
+    #[test]
+    fn a_big_cover_is_shrunk_to_the_limit_by_averaging() {
+        // 4 x 4 pixels: left half 0, right half 200; shrunk to 2 x 2 keeps the halves.
+        let mut px = Vec::new();
+        for _row in 0..4 {
+            for col in 0..4 {
+                let v = if col < 2 { 0 } else { 200 };
+                px.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let (side, out) = square_cover(&px, 4, 4, 2);
+        assert_eq!(side, 2);
+        assert_eq!([out[0], out[4]], [0, 200]);
+        assert_eq!(out[3], 255);
+        assert_eq!(square_cover(&[], 0, 0, 2).0, 0);
+    }
 
     #[test]
     fn newest_request_wins() {

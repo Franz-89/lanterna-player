@@ -301,6 +301,35 @@ impl<'a> Painter<'a> {
         self.snap.append_texture(&t, &graphene_rect(r));
     }
 
+    /// The lantern of the empty state drawn so that its anchor (the middle of the lens, 90 px down
+    /// the picture) is at `(cx, cy)`, `scale` times its natural size.
+    pub fn lantern_at(&self, cx: f32, cy: f32, scale: f32) {
+        let g = theme::LANTERN_SIZE;
+        self.snap.save();
+        self.translate(cx, cy);
+        self.snap.scale(scale, scale);
+        self.translate(-g / 2.0, -90.0);
+        self.lantern(Rect::new(0.0, 0.0, g, g));
+        self.snap.restore();
+    }
+
+    /// The square cover of an audio file in `r` (rounded, with a hairline border); the lantern on
+    /// glass when there is none.
+    pub fn audio_cover(&self, r: Rect, art: Option<&gdk::Texture>) {
+        let radius = theme::AUDIO_COVER_RADIUS.min(r.w / 2.0);
+        if let Some(art) = art {
+            self.image(art, r, radius);
+        } else {
+            self.fill_rrect(r, radius, theme::FLOATING_GLASS);
+            self.wash(r, radius, theme::GLASS_LIGHT);
+            let (x, y) = r.center();
+            self.push_clip(r.inflate(-2.0, -2.0));
+            self.lantern_at(x, y, (r.w / 180.0).min(1.7));
+            self.pop();
+        }
+        self.stroke_rrect(r, radius, self.hairline, theme::BUTTON_BORDER);
+    }
+
     /// The amber face of a text button.
     pub fn face(&self, r: Rect) {
         let scale = self.widget.scale_factor().max(1);

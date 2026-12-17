@@ -173,6 +173,8 @@ impl Inner {
             // In the compact window full screen is not offered: the key takes the window back.
             Command::ToggleFullscreen if crate::window::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
+            // A cover has no picture to put in a small window, and nothing to take a picture of.
+            Command::TogglePip if self.is_audio() => {}
             Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
                 if crate::window::is_pip() {
@@ -231,6 +233,7 @@ impl Inner {
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
             Command::OpenFile => self.open_dialog(),
+            Command::Screenshot if self.is_audio() => {}
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),

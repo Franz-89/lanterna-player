@@ -39,6 +39,10 @@ use crate::util::fmt_time;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
     Bar(WidgetId),
+    /// The title of the audio file.
+    AudioTitle,
+    /// Its "Artist · Album" line.
+    AudioDetails,
     Compass,
     Settings,
     SettingsClose,
@@ -147,7 +151,30 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
     let panel = m.panel.as_ref().filter(|_| m.panel_open);
     if m.wanted {
         // Without a file the bar does not exist; the empty state is a widget of its own.
-        let bar = layout::bar_rect(w, h, m.panel_t, m.pip);
+        let bar = m.bar_rect(w, h);
+        if let Some(audio) = &m.audio {
+            let g = audio.geometry(w, h);
+            let (x, y) = audio.origin(&g);
+            let at = |r: Rect| Rect::new(x + r.x, y + r.y, r.w, r.h);
+            if !audio.title.is_empty() {
+                out.push(Spec::new(
+                    Key::AudioTitle,
+                    None,
+                    Role::Label,
+                    audio.title.clone(),
+                    at(g.title),
+                ));
+            }
+            if let Some(r) = g.details {
+                out.push(Spec::new(
+                    Key::AudioDetails,
+                    None,
+                    Role::Label,
+                    audio.details.clone(),
+                    at(r),
+                ));
+            }
+        }
         for widget in m.bar.widgets.iter().filter(|w| w.visible) {
             out.push(bar_spec(m, widget, bar, panel.is_some()));
         }
@@ -1066,6 +1093,35 @@ mod tests {
             ]
         );
         assert!(specs.iter().all(|s| s.role == Role::Button));
+    }
+
+    #[test]
+    fn the_audio_window_names_its_title_details_and_player_controls() {
+        let mut m = playing();
+        m.audio = Some(super::super::layer::AudioView {
+            compact: true,
+            top: 47.0,
+            title: "Song".into(),
+            details: "Artist \u{b7} Album".into(),
+            cover: None,
+        });
+        m.bar.set_audio(true);
+        m.bar.set_width(layout::audio_bar_width(440.0, 160.0));
+        let specs = describe(&m, 440.0, 207.0);
+        let title = find(&specs, Key::AudioTitle);
+        assert_eq!((title.role, title.name.as_str()), (Role::Label, "Song"));
+        let details = find(&specs, Key::AudioDetails);
+        assert_eq!(details.name, "Artist \u{b7} Album");
+        // Below the header bar, left of the bar.
+        let bar = m.bar_rect(440.0, 207.0);
+        assert!(title.bounds.y >= 47.0 && details.bounds.bottom() <= bar.y);
+        assert!(title.bounds.right() <= 440.0);
+        assert!(
+            specs
+                .iter()
+                .all(|s| s.key != Key::Bar(WidgetId::Fullscreen))
+        );
+        assert!(specs.iter().any(|s| s.key == Key::Bar(WidgetId::Volume)));
     }
 
     #[test]
