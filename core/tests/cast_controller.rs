@@ -1,0 +1,363 @@
+//! Integration tests of the cast controller (Direct mode) against the fake renderer of `common`
+//! and the real casting server, over sockets on 127.0.0.1.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use lanterna_core::cast::dlna::{CommandKind, DlnaError, TransportState};
+use lanterna_core::cast::{
+    AudioCodec, AudioStream, CastController, CastError, CastListener, CastMedia, CastMode, CastPrefs, CastSource, Container, ControllerConfig,
+    EncoderCaps, Hdr, SubAction, SubCodec, SubtitleStream, VideoCodec, VideoStream,
+};
+
+mod common;
+use common::*;
+
+const SINK: &str = "http-get:*:video/mp4:*,http-get:*:audio/mp4:*,http-get:*:audio/mpeg:*,http-get:*:video/x-matroska:*";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+fn sample(name: &str) -> PathBuf {
+    repo_root().join("samples").join(name)
+}
+
+fn ffmpeg() -> PathBuf {
+    repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Ev {
+    State(TransportState),
+    Position(Option<f64>),
+    Loaded,
+    Error(CommandKind),
+    SubUnavailable(String),
+    NoConnection,
+}
+
+#[derive(Default)]
+struct Rec(Mutex<Vec<Ev>>);
+
+impl Rec {
+    fn events(&self) -> Vec<Ev> {
+        self.0.lock().unwrap().clone()
+    }
+    fn has(&self, f: impl Fn(&Ev) -> bool) -> bool {
+        self.events().iter().any(f)
+    }
+    fn wait(&self, what: &str, f: impl Fn(&Ev) -> bool) {
+        let end = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < end {
+            if self.has(&f) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timeout waiting for {what}; events: {:?}", self.events());
+    }
+}
+
+impl CastListener for Rec {
+    fn state(&self, s: TransportState) {
+        self.0.lock().unwrap().push(Ev::State(s));
+    }
+    fn position(&self, t: Option<f64>, _d: Option<f64>) {
+        self.0.lock().unwrap().push(Ev::Position(t));
+    }
+    fn loaded(&self) {
+        self.0.lock().unwrap().push(Ev::Loaded);
+    }
+    fn error(&self, k: CommandKind, _e: DlnaError) {
+        self.0.lock().unwrap().push(Ev::Error(k));
+    }
+    fn subtitle_unavailable(&self, reason: String) {
+        self.0.lock().unwrap().push(Ev::SubUnavailable(reason));
+    }
+    fn no_connection(&self) {
+        self.0.lock().unwrap().push(Ev::NoConnection);
+    }
+}
+
+fn setup(connect_timeout_ms: u64, ffmpeg_path: PathBuf) -> (Fake, CastController, Arc<Rec>) {
+    let fake = Fake::start();
+    *fake.sink.lock().unwrap() = SINK.to_string();
+    let rec = Arc::new(Rec::default());
+    let mut cfg = ControllerConfig::new(ffmpeg_path);
+    cfg.connect_timeout = Duration::from_millis(connect_timeout_ms);
+    let c = CastController::connect(renderer(&fake), cfg, rec.clone()).expect("connect");
+    (fake, c, rec)
+}
+
+fn h264(width: u32, height: u32) -> VideoStream {
+    VideoStream { ff_index: Some(0), codec: VideoCodec::H264, profile: None, bit_depth: 8, width, height, fps: Some(30.0), hdr: Hdr::Sdr }
+}
+
+fn aac(id: i64, ff_index: i64, default: bool) -> AudioStream {
+    AudioStream { id, ff_index: Some(ff_index), codec: AudioCodec::Aac, channels: 2, default }
+}
+
+fn mp4_media() -> CastMedia {
+    CastMedia { container: Container::Mp4, duration: Some(30.0), video: Some(h264(1920, 1080)), audio: vec![aac(1, 1, true)], subtitles: Vec::new() }
+}
+
+fn source(path: &Path, start_at: f64) -> CastSource {
+    CastSource { path: path.to_path_buf(), title: "Test Film".into(), cover: None, start_at }
+}
+
+fn wait_actions(fake: &Fake, what: &str, f: impl Fn(&[String]) -> bool) {
+    let end = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < end {
+        if f(&fake.actions()) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timeout waiting for {what}; actions: {:?}", fake.actions());
+}
+
+/// GETs `url`; returns the status and the body.
+fn get(url: &str, range: Option<&str>) -> (u16, Vec<u8>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').unwrap();
+    let mut s = TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut req = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    if let Some(r) = range {
+        req.push_str(&format!("Range: {r}\r\n"));
+    }
+    s.write_all(format!("{req}\r\n").as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = s.read_to_end(&mut raw);
+    let pos = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("no head");
+    let status = String::from_utf8_lossy(&raw[..pos]).split(' ').nth(1).unwrap().parse().unwrap();
+    (status, raw[pos + 4..].to_vec())
+}
+
+/// The first URL in `body` that contains `marker` (the SOAP body is XML, but these URLs have no `&`).
+fn url_with(body: &str, marker: &str) -> Option<String> {
+    let at = body.find(marker)?;
+    let start = body[..at].rfind("http://")?;
+    let end = body[at..].find(['<', '"', ' ', '&']).map_or(body.len(), |e| at + e);
+    Some(body[start..end].to_string())
+}
+
+fn set_uri_body(fake: &Fake) -> String {
+    fake.body_of("SetAVTransportURI").pop().expect("SetAVTransportURI was sent")
+}
+
+#[test]
+fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    let file = sample("h264-1080p.mp4");
+    let plan = c.cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default()).unwrap();
+    assert_eq!(plan.mode, CastMode::Direct);
+    assert_eq!(plan.subtitles, SubAction::None);
+
+    wait_actions(&fake, "stop, set uri, play", |a| {
+        let i = |n: &str| a.iter().position(|x| x == n);
+        matches!((i("Stop"), i("SetAVTransportURI"), i("Play")), (Some(s), Some(u), Some(p)) if s < u && u < p)
+    });
+    rec.wait("loaded", |e| *e == Ev::Loaded);
+    let body = set_uri_body(&fake);
+    let url = url_with(&body, "/media/").expect("media URL in the request");
+    assert!(body.contains("&lt;dc:title&gt;Test Film&lt;/dc:title&gt;"), "{body}");
+    assert!(body.contains("object.item.videoItem") && body.contains("video/mp4") && body.contains("size=&quot;24309788&quot;"), "{body}");
+    assert!(body.contains("duration=&quot;0:00:30.000&quot;"), "{body}");
+    assert!(!body.contains("CaptionInfo"), "no subtitle chosen");
+    // The "TV" downloads the file from the server.
+    let (status, bytes) = get(&url, None);
+    assert_eq!(status, 200);
+    assert_eq!(bytes, std::fs::read(&file).unwrap());
+    let (status, bytes) = get(&url, Some("bytes=100-199"));
+    assert_eq!((status, bytes.len()), (206, 100));
+    assert!(!rec.has(|e| *e == Ev::NoConnection));
+}
+
+#[test]
+fn start_position_seeks_after_loading() {
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 12.0), &CastPrefs::default()).unwrap();
+    wait_actions(&fake, "seek", |a| a.iter().any(|x| x == "Seek"));
+    assert!(fake.body_of("Seek").pop().unwrap().contains("0:00:12"));
+}
+
+#[test]
+fn external_srt_is_converted_to_utf8_served_and_listed_in_the_didl() {
+    let dir = tempfile::tempdir().unwrap();
+    let media_file = dir.path().join("film.mp4");
+    std::fs::write(&media_file, vec![0u8; 4096]).unwrap();
+    let srt = dir.path().join("film.srt");
+    // Latin-1 "perche" with accent: not valid UTF-8.
+    std::fs::write(&srt, b"1\r\n00:00:01,000 --> 00:00:02,000\r\nperch\xE9 no\r\n").unwrap();
+    let mut media = mp4_media();
+    media.subtitles = vec![SubtitleStream { id: 1, ff_index: None, codec: SubCodec::Srt, external: true, external_path: Some(srt), default: false }];
+
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
+    let plan = c.cast(&media, source(&media_file, 0.0), &prefs).unwrap();
+    assert_eq!(plan.mode, CastMode::Direct);
+    assert_eq!(plan.subtitles, SubAction::Sidecar { track_id: 1, convert_to_srt: false });
+    wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
+    let body = set_uri_body(&fake);
+    let sub_url = url_with(&body, "/sub/").expect("subtitle URL in the DIDL");
+    assert!(body.contains("CaptionInfoEx"), "{body}");
+    let (status, bytes) = get(&sub_url, None);
+    assert_eq!(status, 200);
+    assert_eq!(bytes, "1\r\n00:00:01,000 --> 00:00:02,000\r\nperch\u{e9} no\r\n".as_bytes());
+    assert!(!rec.has(|e| matches!(e, Ev::SubUnavailable(_))));
+}
+
+fn mkv_media() -> CastMedia {
+    CastMedia {
+        container: Container::Matroska,
+        duration: Some(20.0),
+        video: Some(h264(1280, 720)),
+        audio: vec![aac(1, 1, true), aac(2, 2, true)],
+        subtitles: vec![SubtitleStream { id: 1, ff_index: Some(3), codec: SubCodec::Ass, external: false, external_path: None, default: true }],
+    }
+}
+
+#[test]
+fn embedded_ass_subtitle_is_extracted_to_srt_with_ffmpeg() {
+    if !ffmpeg().is_file() {
+        eprintln!("SKIPPED: {} not found", ffmpeg().display());
+        return;
+    }
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
+    let plan = c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv"), 0.0), &prefs).unwrap();
+    assert_eq!(plan.mode, CastMode::Direct);
+    assert_eq!(plan.subtitles, SubAction::Sidecar { track_id: 1, convert_to_srt: true });
+    wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
+    let body = set_uri_body(&fake);
+    assert!(body.contains("video/x-matroska"), "{body}");
+    let (status, bytes) = get(&url_with(&body, "/sub/").expect("subtitle URL"), None);
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(status, 200);
+    assert!(text.contains("-->") && text.contains("sottotitolo di prova"), "{text}");
+    assert!(!rec.has(|e| matches!(e, Ev::SubUnavailable(_))));
+}
+
+#[test]
+fn failing_subtitle_extraction_casts_without_subtitles_and_reports_it() {
+    let (fake, c, rec) = setup(5000, PathBuf::from("Z:/no/such/ffmpeg.exe"));
+    let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
+    c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv"), 0.0), &prefs).expect("cast() itself succeeds");
+    rec.wait("subtitle_unavailable", |e| matches!(e, Ev::SubUnavailable(_)));
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    assert!(!set_uri_body(&fake).contains("CaptionInfo"));
+}
+
+#[test]
+fn watchdog_fires_when_the_tv_never_fetches_the_url() {
+    let (_fake, c, rec) = setup(300, ffmpeg());
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    rec.wait("no_connection", |e| *e == Ev::NoConnection);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(rec.events().iter().filter(|e| **e == Ev::NoConnection).count(), 1, "fires once per load");
+}
+
+#[test]
+fn watchdog_stays_quiet_when_the_tv_fetches_the_url() {
+    let (fake, c, rec) = setup(500, ffmpeg());
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
+    let url = url_with(&set_uri_body(&fake), "/media/").unwrap();
+    assert_eq!(get(&url, Some("bytes=0-9")).0, 206);
+    thread::sleep(Duration::from_millis(900));
+    assert!(!rec.has(|e| *e == Ev::NoConnection), "{:?}", rec.events());
+}
+
+#[test]
+fn stop_returns_the_last_position_and_stops_the_tv() {
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    fake.state.lock().unwrap().rel_secs = 42;
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    rec.wait("position 42", |e| *e == Ev::Position(Some(42.0)));
+    let stops_before = fake.actions().iter().filter(|a| *a == "Stop").count();
+    assert_eq!(c.stop(), Some(42.0));
+    wait_actions(&fake, "second stop", |a| a.iter().filter(|x| *x == "Stop").count() > stops_before);
+    // Nothing is playing any more: stopping again has no position.
+    assert_eq!(c.stop(), None);
+}
+
+#[test]
+fn controls_reach_the_tv_and_seek_is_remembered() {
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    c.pause();
+    wait_actions(&fake, "pause", |a| a.iter().any(|x| x == "Pause"));
+    c.set_volume(35);
+    wait_actions(&fake, "volume", |a| a.iter().any(|x| x == "SetVolume"));
+    c.seek(25.0);
+    wait_actions(&fake, "seek", |a| a.iter().any(|x| x == "Seek"));
+    assert!(fake.body_of("Seek").pop().unwrap().contains("0:00:25"));
+}
+
+#[test]
+fn remux_and_convert_plans_are_not_supported_yet_and_send_nothing() {
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    // The fake TV accepts MP4, MKV, MP3 only: an AVI file needs a remux.
+    let mut avi = mp4_media();
+    avi.container = Container::Avi;
+    let err = c.cast(&avi, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err();
+    assert_eq!(err, CastError::NotYetSupported(CastMode::Remux));
+    // HEVC 4K is not in the cautious profile: it needs a conversion (an H.264 encoder is available).
+    let mut hevc = mp4_media();
+    hevc.video = Some(VideoStream { codec: VideoCodec::Hevc, ..h264(3840, 2160) });
+    let mut cfg = ControllerConfig::new(ffmpeg());
+    cfg.encoders = EncoderCaps { h264: true, hevc: false, hevc_10bit: false };
+    let c2 = CastController::connect(renderer(&fake), cfg, Arc::new(Rec::default())).unwrap();
+    let err = c2.cast(&hevc, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err();
+    assert_eq!(err, CastError::NotYetSupported(CastMode::Convert));
+    let sent: Vec<_> = fake.actions().into_iter().filter(|a| a != "GetProtocolInfo").collect();
+    assert!(sent.is_empty(), "nothing was sent to the TV: {sent:?}");
+}
+
+#[test]
+fn disconnect_stops_the_tv_and_closes_the_controller() {
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    let stops = fake.actions().iter().filter(|a| *a == "Stop").count();
+    c.disconnect();
+    assert!(fake.actions().iter().filter(|a| *a == "Stop").count() > stops, "the TV was stopped before shutting down");
+    assert_eq!(c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err(), CastError::Disconnected);
+}
+
+#[test]
+fn audio_only_file_is_cast_directly_as_a_music_track_with_its_cover() {
+    let file = sample("audio/cover-embedded.mp3");
+    if !file.is_file() {
+        eprintln!("SKIPPED: {} not found", file.display());
+        return;
+    }
+    let media = CastMedia {
+        container: Container::Mp3,
+        duration: Some(10.0),
+        video: None,
+        audio: vec![AudioStream { id: 1, ff_index: Some(0), codec: AudioCodec::Mp3, channels: 2, default: true }],
+        subtitles: Vec::new(),
+    };
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    let mut src = source(&file, 0.0);
+    src.cover = Some((b"\xFF\xD8cover".to_vec(), "image/jpeg".into()));
+    let plan = c.cast(&media, src, &CastPrefs::default()).unwrap();
+    assert_eq!(plan.mode, CastMode::Direct);
+    assert_eq!(plan.audio, lanterna_core::cast::AudioAction::Copy { track_id: 1 });
+    wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
+    let body = set_uri_body(&fake);
+    assert!(body.contains("object.item.audioItem.musicTrack"), "{body}");
+    assert!(body.contains("http-get:*:audio/mpeg:"), "{body}");
+    let cover = url_with(&body, "/cover/").expect("cover URL in the DIDL");
+    assert_eq!(get(&cover, None), (200, b"\xFF\xD8cover".to_vec()));
+    let (status, bytes) = get(&url_with(&body, "/media/").unwrap(), None);
+    assert_eq!((status, bytes), (200, std::fs::read(&file).unwrap()));
+}

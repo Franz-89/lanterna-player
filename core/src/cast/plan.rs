@@ -117,6 +117,24 @@ pub enum CastError {
     /// The video must be re-encoded but no usable encoder exists on this PC.
     #[error("no video encoder available for this file")]
     NoEncoder,
+    /// This way of sending the file is not implemented yet.
+    #[error("casting in {0:?} mode is not supported yet")]
+    NotYetSupported(CastMode),
+    /// The TV did not answer, or answered with a fault.
+    #[error("TV error: {0}")]
+    Dlna(#[from] super::dlna::DlnaError),
+    /// The local casting server could not start.
+    #[error("cannot start the casting server: {0}")]
+    Server(String),
+    /// The address of the TV could not be worked out from its description.
+    #[error("cannot find the address of the TV in {0}")]
+    BadRenderer(String),
+    /// The file to cast cannot be read.
+    #[error("cannot read the file: {0}")]
+    Io(String),
+    /// The controller was disconnected.
+    #[error("the casting session is closed")]
+    Disconnected,
 }
 
 /// Decides how `media` is sent to `device`.
@@ -210,6 +228,8 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
     } else {
         CastMode::Remux
     };
+    // Audio-only files that are not sent as they are use the device's remux container too (MPEG-TS with
+    // AAC); a dedicated audio output container, if one is wanted, is for the Remux step.
     let container = if mode == CastMode::Direct { media.container.clone() } else { device.remux_container.clone() };
     Ok(CastPlan { mode, video, audio, subtitles, container, reasons })
 }
@@ -310,14 +330,14 @@ mod tests {
     const H264_ONLY: EncoderCaps = EncoderCaps { h264: true, hevc: false, hevc_10bit: false };
 
     fn video(codec: VideoCodec, w: u32, h: u32, depth: u8, hdr: Hdr) -> VideoStream {
-        VideoStream { codec, profile: None, bit_depth: depth, width: w, height: h, fps: Some(24.0), hdr }
+        VideoStream { ff_index: None, codec, profile: None, bit_depth: depth, width: w, height: h, fps: Some(24.0), hdr }
     }
     fn audio(id: i64, codec: AudioCodec, channels: u8, default: bool) -> AudioStream {
-        AudioStream { id, codec, channels, default }
+        AudioStream { id, ff_index: None, codec, channels, default }
     }
     fn sub(id: i64, codec: SubCodec, external: bool, default: bool) -> SubtitleStream {
         let external_path = external.then(|| PathBuf::from("movie.ass"));
-        SubtitleStream { id, codec, external, external_path, default }
+        SubtitleStream { id, ff_index: None, codec, external, external_path, default }
     }
     fn media(container: Container, v: VideoStream, a: Vec<AudioStream>, s: Vec<SubtitleStream>) -> CastMedia {
         CastMedia { container, duration: Some(100.0), video: Some(v), audio: a, subtitles: s }
@@ -449,5 +469,25 @@ mod tests {
         let m = CastMedia { container: Container::Mp4, duration: Some(10.0), video: None, audio: vec![audio(1, AudioCodec::Aac, 2, true)], subtitles: vec![] };
         let p = decide(&m, &lg(), &CastPrefs::default(), &ALL).unwrap();
         assert_eq!((p.mode, p.audio), (CastMode::Direct, AudioAction::Copy { track_id: 1 }));
+    }
+
+    #[test]
+    fn mp3_flac_and_m4a_are_direct_on_the_lg_and_on_a_generic_profile() {
+        let generic = DeviceProfile::from_protocol_info(
+            "http-get:*:audio/mpeg:*,http-get:*:audio/x-flac:*,http-get:*:audio/mp4:*,http-get:*:audio/vnd.dlna.adts:*",
+        );
+        for (container, codec) in [(Container::Mp3, AudioCodec::Mp3), (Container::Flac, AudioCodec::Flac), (Container::Mp4, AudioCodec::Aac)] {
+            let m = CastMedia { container: container.clone(), duration: Some(10.0), video: None, audio: vec![audio(1, codec.clone(), 2, true)], subtitles: vec![] };
+            for (name, device) in [("lg", lg()), ("generic", generic.clone())] {
+                let p = decide(&m, &device, &CastPrefs::default(), &ALL).unwrap();
+                assert_eq!((p.mode, &p.audio), (CastMode::Direct, &AudioAction::Copy { track_id: 1 }), "{name} {container:?}");
+                assert_eq!(p.container, container);
+            }
+        }
+        // Opus in Ogg is not in the device's audio list: the audio is re-encoded (Remux), not Direct.
+        let opus = CastMedia { container: Container::Ogg, duration: Some(10.0), video: None, audio: vec![audio(1, AudioCodec::Opus, 2, true)], subtitles: vec![] };
+        let p = decide(&opus, &lg(), &CastPrefs::default(), &ALL).unwrap();
+        assert_eq!(p.mode, CastMode::Remux);
+        assert!(matches!(p.audio, AudioAction::Encode { codec: OutAudio::Aac, .. }));
     }
 }

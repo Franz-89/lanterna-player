@@ -79,17 +79,25 @@ impl DeviceProfile {
                 "video/x-flv" => {
                     containers.insert(Container::Flv);
                 }
-                "audio/vnd.dlna.adts" | "audio/mp4" | "audio/aac" | "audio/x-aac" | "audio/x-m4a" => {
+                "audio/vnd.dlna.adts" | "audio/aac" | "audio/x-aac" => {
                     audio.insert(AudioCodec::Aac);
+                    containers.insert(Container::Aac);
+                }
+                "audio/mp4" | "audio/x-m4a" => {
+                    audio.insert(AudioCodec::Aac);
+                    containers.insert(Container::Mp4);
                 }
                 "audio/mpeg" | "audio/mp3" | "audio/mpeg3" => {
                     audio.insert(AudioCodec::Mp3);
+                    containers.insert(Container::Mp3);
                 }
                 "audio/flac" | "audio/x-flac" => {
                     audio.insert(AudioCodec::Flac);
+                    containers.insert(Container::Flac);
                 }
                 "audio/x-ogg" | "audio/ogg" => {
                     audio.insert(AudioCodec::Vorbis);
+                    containers.insert(Container::Ogg);
                 }
                 "audio/opus" => {
                     audio.insert(AudioCodec::Opus);
@@ -102,9 +110,11 @@ impl DeviceProfile {
                 }
                 "audio/wav" | "audio/x-wav" | "audio/l16" => {
                     audio.insert(AudioCodec::Pcm);
+                    containers.insert(Container::Wav);
                 }
                 "audio/x-ms-wma" | "audio/wma" => {
                     audio.insert(AudioCodec::Wma);
+                    containers.insert(Container::Asf);
                 }
                 _ => {}
             }
@@ -176,6 +186,7 @@ fn lg_webos(model_name: &str) -> DeviceProfile {
         AudioCodec::Flac,
         AudioCodec::Pcm,
         AudioCodec::Wma,
+        AudioCodec::Vorbis,
     ]
     .into_iter()
     .collect();
@@ -191,6 +202,11 @@ fn lg_webos(model_name: &str) -> DeviceProfile {
             Container::Avi,
             Container::Asf,
             Container::Mpeg,
+            Container::Mp3,
+            Container::Flac,
+            Container::Wav,
+            Container::Aac,
+            Container::Ogg,
         ]
         .into_iter()
         .collect(),
@@ -246,6 +262,33 @@ http-get:*:video/x-msvideo:*,http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=AVC_
         assert_eq!((p.video[0].max_width, p.video[0].max_height, p.video[0].max_bit_depth), (1920, 1080, 8));
         assert_eq!(p.remux_container, Container::MpegTs);
         assert_eq!(p.max_channels, 6);
+    }
+
+    #[test]
+    fn protocol_info_audio_mime_types_give_audio_containers() {
+        for (mime, c) in [
+            ("audio/mpeg", Container::Mp3),
+            ("audio/mp3", Container::Mp3),
+            ("audio/mpeg3", Container::Mp3),
+            ("audio/x-flac", Container::Flac),
+            ("audio/flac", Container::Flac),
+            ("audio/wav", Container::Wav),
+            ("audio/x-wav", Container::Wav),
+            ("audio/L16;rate=44100;channels=2", Container::Wav),
+            ("audio/vnd.dlna.adts", Container::Aac),
+            ("audio/mp4", Container::Mp4),
+            ("audio/x-ogg", Container::Ogg),
+            ("audio/x-ms-wma", Container::Asf),
+            ("audio/wma", Container::Asf),
+        ] {
+            let p = DeviceProfile::from_protocol_info(&format!("http-get:*:{mime}:*"));
+            assert!(p.containers.contains(&c), "{mime} -> {c:?}");
+        }
+        let lg = DeviceProfile::from_protocol_info(LG_SINK);
+        for c in [Container::Mp3, Container::Flac, Container::Wav, Container::Aac, Container::Ogg] {
+            assert!(lg.containers.contains(&c), "{c:?}");
+            assert!(super::tests::lg().containers.contains(&c), "table {c:?}");
+        }
     }
 
     #[test]

@@ -2,6 +2,11 @@
 //!
 //! `cargo run -p lanterna-core --example dlna_cast -- <file> [--srt f] [--live] [--seek secs] [--name text] [--local-ip a.b.c.d]`
 //!
+//! With `--controller` the file is opened in a headless `Player` (libmpv from `vendor/libmpv`), described to the
+//! compatibility table and cast by `CastController`: `<file> --controller [--audio mpv-track-id] [--sub mpv-track-id]
+//! [--ffmpeg path] [--seek secs] [--name text] [--local-ip a.b.c.d]`. Without `--audio`/`--sub` the tracks mpv
+//! selected are used. It prints the plan and the events for 20 s, seeks after 5 s, then stops and prints the position.
+//!
 //! Discovery sends the SSDP search from `--local-ip`, the address of the LAN adapter (default
 //! `192.168.50.218`, the developer's PC; pass your own, because the default route may be a VPN). The first
 //! renderer found is used, or the first whose name contains `--name`. The file goes out directly (original
@@ -9,13 +14,16 @@
 //! for 20 seconds (a `--seek` is sent after 5 s), then stops the TV.
 
 use std::net::Ipv4Addr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use lanterna_core::cast::dlna::{CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, description, didl, ssdp};
 use lanterna_core::cast::http::{CastServer, ServerConfig, SidecarSub, local_ip_towards};
+use lanterna_core::cast::{CastController, CastListener, CastPrefs, CastSource, ControllerConfig};
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener};
 
 mod support;
 use support::{FfmpegTs, StderrLog, duration_of};
@@ -38,6 +46,110 @@ impl SessionListener for Printer {
     fn loaded(&self) {
         println!("[{:6.2}s] loaded (the TV is playing)", self.0.elapsed().as_secs_f64());
     }
+}
+
+struct ControllerPrinter(Instant);
+
+impl ControllerPrinter {
+    fn say(&self, text: String) {
+        println!("[{:6.2}s] {text}", self.0.elapsed().as_secs_f64());
+    }
+}
+
+impl CastListener for ControllerPrinter {
+    fn state(&self, s: TransportState) {
+        self.say(format!("state {s:?}"));
+    }
+    fn position(&self, t: Option<f64>, d: Option<f64>) {
+        self.say(format!("position {t:?} / {d:?}"));
+    }
+    fn loaded(&self) {
+        self.say("loaded (the TV is playing)".into());
+    }
+    fn error(&self, c: CommandKind, e: DlnaError) {
+        self.say(format!("ERROR {c:?}: {e}"));
+    }
+    fn subtitle_unavailable(&self, reason: String) {
+        self.say(format!("SUBTITLE UNAVAILABLE: {reason}"));
+    }
+    fn no_connection(&self) {
+        self.say("NO CONNECTION: the TV has not asked the server for the file (firewall or network?)".into());
+    }
+}
+
+/// Headless player events: only the load matters here.
+#[derive(Default)]
+struct LoadFlag(AtomicBool);
+
+impl PlayerListener for LoadFlag {
+    fn on_state_changed(&self, _state: PlaybackState) {}
+    fn on_file_loaded(&self, _info: MediaInfo) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    fn on_end_of_file(&self, _reason: EndReason) {}
+    fn on_error(&self, message: String) {
+        eprintln!("player error: {message}");
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("core/ has a parent").to_path_buf()
+}
+
+/// `--controller`: the file goes through the real chain (mpv description, table, server, session).
+fn run_controller(args: &[String], file: &str, info: description::RendererInfo, seek: Option<f64>) {
+    let root = repo_root();
+    let ffmpeg = flag(args, "--ffmpeg").map(PathBuf::from).unwrap_or_else(|| root.join("vendor").join("libmpv").join("ffmpeg.exe"));
+    let data = std::env::temp_dir().join("lanterna-dlna-cast-example");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let loaded = Arc::new(LoadFlag::default());
+    let player = Player::new(PlayerConfig::new(root.join("vendor").join("libmpv").join("libmpv-2.dll"), data), loaded.clone()).expect("headless player");
+    player.open(Path::new(file)).expect("open");
+    let t = Instant::now();
+    while !loaded.0.load(Ordering::SeqCst) {
+        assert!(t.elapsed() < Duration::from_secs(20), "the file did not load");
+        sleep(Duration::from_millis(20));
+    }
+    let media = player.cast_media().expect("cast_media");
+    let track = |name: &str| player.mpv_property(name).ok().and_then(|v| v.parse::<i64>().ok());
+    let id_flag = |name: &str| flag(args, name).map(|v| v.parse::<i64>().expect("track id"));
+    let prefs = CastPrefs { audio_track: id_flag("--audio").or_else(|| track("aid")), sub_track: id_flag("--sub").or_else(|| track("sid")), ..Default::default() };
+    println!("media: {media:?}");
+    println!("prefs: {prefs:?}");
+
+    let started = Instant::now();
+    let mut config = ControllerConfig::new(ffmpeg);
+    config.connect_timeout = Duration::from_secs(8);
+    let controller = CastController::connect(Renderer::new(info), config, Arc::new(ControllerPrinter(started))).expect("connect");
+    let title = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("Lanterna").to_string();
+    let source = CastSource { path: PathBuf::from(file), title, cover: None, start_at: 0.0 };
+    match controller.cast(&media, source, &prefs) {
+        Ok(plan) => {
+            println!("plan: mode {:?}", plan.mode);
+            println!("  video {:?}\n  audio {:?}\n  subtitles {:?}\n  container {:?}", plan.video, plan.audio, plan.subtitles, plan.container);
+            println!("  reasons {:?}", plan.reasons);
+        }
+        Err(e) => {
+            eprintln!("cast failed: {e}");
+            player.shutdown();
+            std::process::exit(1);
+        }
+    }
+    let mut seeked = seek.is_none();
+    while started.elapsed() < Duration::from_secs(20) {
+        sleep(Duration::from_millis(100));
+        if !seeked && started.elapsed() >= Duration::from_secs(5) {
+            seeked = true;
+            let t = seek.unwrap_or(0.0);
+            println!("[{:6.2}s] seeking to {t}s", started.elapsed().as_secs_f64());
+            controller.seek(t);
+        }
+    }
+    let position = controller.stop();
+    println!("[{:6.2}s] stopped; last position {position:?}", started.elapsed().as_secs_f64());
+    sleep(Duration::from_secs(1));
+    controller.disconnect();
+    player.shutdown();
 }
 
 fn mime_of(path: &str) -> &'static str {
@@ -63,7 +175,7 @@ fn main() {
     log::set_max_level(log::LevelFilter::Info);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(file) = args.first().filter(|a| !a.starts_with("--")).cloned() else {
-        eprintln!("usage: dlna_cast <file> [--srt f] [--live] [--seek secs] [--name text] [--local-ip a.b.c.d]");
+        eprintln!("usage: dlna_cast <file> [--srt f] [--live] [--seek secs] [--name text] [--local-ip a.b.c.d] [--controller [--audio id] [--sub id] [--ffmpeg path]]");
         std::process::exit(2);
     };
     let live = args.iter().any(|a| a == "--live");
@@ -89,6 +201,9 @@ fn main() {
         eprintln!("no matching renderer found");
         std::process::exit(1);
     };
+    if args.iter().any(|a| a == "--controller") {
+        return run_controller(&args, &file, info, seek);
+    }
     let renderer = Renderer::new(info);
     let sink = renderer.protocol_info().expect("GetProtocolInfo");
     let profile = renderer.info().profile(&sink);

@@ -16,6 +16,12 @@ pub enum Container {
     Mpeg,
     Ogg,
     Flv,
+    /// Audio-only containers.
+    Mp3,
+    Flac,
+    Wav,
+    /// Raw AAC (ADTS).
+    Aac,
     Other(String),
 }
 
@@ -76,6 +82,8 @@ pub enum SubCodec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoStream {
+    /// FFmpeg stream index in the file (`-map 0:<n>`), from mpv's `ff-index`.
+    pub ff_index: Option<i64>,
     pub codec: VideoCodec,
     pub profile: Option<String>,
     pub bit_depth: u8,
@@ -89,6 +97,8 @@ pub struct VideoStream {
 pub struct AudioStream {
     /// mpv track id.
     pub id: i64,
+    /// FFmpeg stream index in the file (`-map 0:<n>`), from mpv's `ff-index`.
+    pub ff_index: Option<i64>,
     pub codec: AudioCodec,
     pub channels: u8,
     pub default: bool,
@@ -98,6 +108,8 @@ pub struct AudioStream {
 pub struct SubtitleStream {
     /// mpv track id.
     pub id: i64,
+    /// FFmpeg stream index in the file (`-map 0:<n>`), from mpv's `ff-index`.
+    pub ff_index: Option<i64>,
     pub codec: SubCodec,
     pub external: bool,
     pub external_path: Option<PathBuf>,
@@ -146,6 +158,7 @@ impl CastMedia {
             let (Some(kind), Some(id)) = (text("type"), t.get("id").and_then(MpvNode::as_i64)) else { continue };
             let codec = text("codec").unwrap_or("");
             let profile = text("codec-profile");
+            let ff_index = t.get("ff-index").and_then(MpvNode::as_i64);
             match kind {
                 "video" if media.video.is_none() && !flag("albumart") => {
                     let hdr = if t.get("dolby-vision-profile").is_some() {
@@ -158,6 +171,7 @@ impl CastMedia {
                         }
                     };
                     media.video = Some(VideoStream {
+                        ff_index,
                         codec: video_codec(codec),
                         profile: profile.map(str::to_string),
                         // The codec profile ("Main 10", "High 10") covers files whose pixel format is not known yet.
@@ -172,12 +186,14 @@ impl CastMedia {
                 }
                 "audio" => media.audio.push(AudioStream {
                     id,
+                    ff_index,
                     codec: audio_codec(codec, profile),
                     channels: t.get("demux-channel-count").and_then(MpvNode::as_i64).unwrap_or(2).clamp(1, 255) as u8,
                     default: flag("default"),
                 }),
                 "sub" => media.subtitles.push(SubtitleStream {
                     id,
+                    ff_index,
                     codec: sub_codec(codec),
                     external: flag("external"),
                     external_path: text("external-filename").map(PathBuf::from),
@@ -212,6 +228,14 @@ pub fn container_from_format(format: &str) -> Container {
         Container::Ogg
     } else if has("flv") {
         Container::Flv
+    } else if has("mp3") {
+        Container::Mp3
+    } else if has("flac") {
+        Container::Flac
+    } else if has("wav") || has("w64") {
+        Container::Wav
+    } else if has("aac") {
+        Container::Aac
     } else {
         Container::Other(format.to_string())
     }
@@ -291,6 +315,13 @@ mod tests {
         assert_eq!(container_from_format("mov,mp4,m4a,3gp,3g2,mj2"), Container::Mp4);
         assert_eq!(container_from_format("mkv"), Container::Matroska);
         assert_eq!(container_from_format("mpegts"), Container::MpegTs);
+        // Names mpv 0.42 reports for audio files.
+        assert_eq!(container_from_format("mp3"), Container::Mp3);
+        assert_eq!(container_from_format("flac"), Container::Flac);
+        assert_eq!(container_from_format("ogg"), Container::Ogg);
+        assert_eq!(container_from_format("wav"), Container::Wav);
+        assert_eq!(container_from_format("aac"), Container::Aac);
+        assert_eq!(container_from_format("aiff"), Container::Other("aiff".into()));
         assert_eq!(container_from_format("xyz"), Container::Other("xyz".into()));
     }
 
@@ -307,13 +338,13 @@ mod tests {
     #[test]
     fn parses_a_track_list() {
         let list = MpvNode::Array(vec![
-            map(vec![("type", s("video")), ("id", MpvNode::Int(1)), ("codec", s("hevc")), ("codec-profile", s("Main 10")),
+            map(vec![("type", s("video")), ("id", MpvNode::Int(1)), ("ff-index", MpvNode::Int(0)), ("codec", s("hevc")), ("codec-profile", s("Main 10")),
                 ("demux-w", MpvNode::Int(3840)), ("demux-h", MpvNode::Int(2160)), ("demux-fps", MpvNode::Double(23.976))]),
             map(vec![("type", s("video")), ("id", MpvNode::Int(2)), ("codec", s("mjpeg")), ("albumart", MpvNode::Flag(true))]),
             map(vec![("type", s("audio")), ("id", MpvNode::Int(1)), ("codec", s("dts")), ("codec-profile", s("DTS-HD MA")),
                 ("demux-channel-count", MpvNode::Int(6)), ("default", MpvNode::Flag(true))]),
-            map(vec![("type", s("audio")), ("id", MpvNode::Int(2)), ("codec", s("aac")), ("demux-channel-count", MpvNode::Int(2))]),
-            map(vec![("type", s("sub")), ("id", MpvNode::Int(1)), ("codec", s("hdmv_pgs_subtitle"))]),
+            map(vec![("type", s("audio")), ("id", MpvNode::Int(2)), ("ff-index", MpvNode::Int(2)), ("codec", s("aac")), ("demux-channel-count", MpvNode::Int(2))]),
+            map(vec![("type", s("sub")), ("id", MpvNode::Int(1)), ("ff-index", MpvNode::Int(3)), ("codec", s("hdmv_pgs_subtitle"))]),
             map(vec![("type", s("sub")), ("id", MpvNode::Int(2)), ("codec", s("subrip")), ("external", MpvNode::Flag(true)),
                 ("external-filename", s("C:/m/movie.srt")), ("default", MpvNode::Flag(true))]),
             map(vec![("type", s("weird")), ("id", MpvNode::Int(9))]),
@@ -327,6 +358,8 @@ mod tests {
         assert_eq!(m.audio.len(), 2);
         assert_eq!((m.audio[0].codec.clone(), m.audio[0].channels, m.audio[0].default), (AudioCodec::DtsHd, 6, true));
         assert_eq!(m.audio[1].codec, AudioCodec::Aac);
+        assert_eq!((v.ff_index, m.audio[0].ff_index, m.audio[1].ff_index), (Some(0), None, Some(2)));
+        assert_eq!((m.subtitles[0].ff_index, m.subtitles[1].ff_index), (Some(3), None));
         assert!(m.subtitles[0].is_image() && !m.subtitles[0].is_text());
         assert!(m.subtitles[1].is_text() && m.subtitles[1].external);
         assert_eq!(m.subtitles[1].external_path.as_deref(), Some(std::path::Path::new("C:/m/movie.srt")));

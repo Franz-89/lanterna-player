@@ -1256,3 +1256,29 @@ fn cast_media_describes_the_loaded_file() {
         f.player.shutdown();
     });
 }
+
+#[test]
+fn cast_media_container_of_audio_samples() {
+    use lanterna_core::cast::{AudioCodec, Container};
+    let names = ["audio/cover-embedded.mp3", "audio/flac-folder/track.flac", "audio/audiobook.m4b", "audio/no-cover.opus"];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    run(90, move |dll| {
+        let f = start(&dll, |_| {});
+        let mut got = Vec::new();
+        for n in names {
+            open_and_wait(&f, n);
+            let format = f.player.mpv_property("file-format").unwrap();
+            let m = f.player.cast_media().unwrap();
+            eprintln!("{n}: file-format={format:?} -> {:?} audio={:?} video={:?}", m.container, m.audio.iter().map(|a| a.codec.clone()).collect::<Vec<_>>(), m.video.is_some());
+            assert!(m.video.is_none(), "cover art is not video: {n}");
+            got.push((m.container, m.audio[0].codec.clone()));
+        }
+        assert_eq!(got[0], (Container::Mp3, AudioCodec::Mp3));
+        assert_eq!(got[1], (Container::Flac, AudioCodec::Flac));
+        assert_eq!(got[2], (Container::Mp4, AudioCodec::Aac));
+        assert_eq!(got[3], (Container::Ogg, AudioCodec::Opus));
+        f.player.shutdown();
+    });
+}

@@ -28,7 +28,7 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
-const FEATURES_FILE: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+pub(crate) const FEATURES_FILE: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 const FEATURES_LIVE: &str = "DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
 /// Full URL of a served resource.
@@ -251,6 +251,8 @@ struct Inner {
     active: AtomicUsize,
     next_id: AtomicU64,
     next_n: AtomicU64,
+    /// Connections accepted from allowed peers (any request counts, valid or not).
+    requests: AtomicU64,
     state: Mutex<State>,
     /// Open connections (for shutdown) with the cancel flag of the resource they stream.
     conns: Mutex<HashMap<u64, ConnEntry>>,
@@ -301,6 +303,7 @@ impl CastServer {
             active: AtomicUsize::new(0),
             next_id: AtomicU64::new(0),
             next_n: AtomicU64::new(0),
+            requests: AtomicU64::new(0),
             state: Mutex::new(State::default()),
             conns: Mutex::new(HashMap::new()),
         });
@@ -316,6 +319,12 @@ impl CastServer {
     /// Base URL (`http://ip:port`).
     pub fn base_url(&self) -> &str {
         &self.inner.base
+    }
+
+    /// How many connections the allowed peers have opened since the server started. It only grows,
+    /// so a caller can tell whether the TV has asked for anything since a given moment.
+    pub fn requests_served(&self) -> u64 {
+        self.inner.requests.load(Ordering::SeqCst)
     }
 
     /// Serves a file with byte ranges, replacing the current media (and its subtitle).
@@ -443,6 +452,7 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
             let _ = stream.write_all(&build_head(403, &[("Content-Length", "0".into())]));
             continue;
         }
+        inner.requests.fetch_add(1, Ordering::SeqCst);
         if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             inner.active.fetch_sub(1, Ordering::SeqCst);
             log::warn!("cast http: too many connections, {} gets 503", peer.ip());
