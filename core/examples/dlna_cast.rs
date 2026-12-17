@@ -4,8 +4,9 @@
 //!
 //! With `--controller` the file is opened in a headless `Player` (libmpv from `vendor/libmpv`), described to the
 //! compatibility table and cast by `CastController`: `<file> --controller [--audio mpv-track-id] [--sub mpv-track-id]
-//! [--ffmpeg path] [--seek secs] [--name text] [--local-ip a.b.c.d]`. Without `--audio`/`--sub` the tracks mpv
-//! selected are used. It prints the plan and the events for 20 s, seeks after 5 s, then stops and prints the position.
+//! [--ffmpeg path] [--quality auto|720|1080|2160] [--seek secs] [--name text] [--local-ip a.b.c.d]`. Without
+//! `--audio`/`--sub` the tracks mpv selected are used. The encoders of this PC are probed first; the plan and the
+//! `ffmpeg` command line of every stream start (the TV can open several, on seeks) are printed. It prints the plan and the events for 20 s, seeks after 5 s, then stops and prints the position.
 //!
 //! Discovery sends the SSDP search from `--local-ip`, the address of the LAN adapter (default
 //! `192.168.50.218`, the developer's PC; pass your own, because the default route may be a VPN). The first
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::cast::dlna::{CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, description, didl, ssdp};
 use lanterna_core::cast::http::{CastServer, ServerConfig, SidecarSub, local_ip_towards};
-use lanterna_core::cast::{CastController, CastListener, CastPrefs, CastSource, ControllerConfig};
+use lanterna_core::cast::{CastController, CastListener, CastPrefs, CastSource, ControllerConfig, EncoderCaps, FfmpegObserver, Quality};
 use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener};
 
 mod support;
@@ -113,13 +114,27 @@ fn run_controller(args: &[String], file: &str, info: description::RendererInfo, 
     let media = player.cast_media().expect("cast_media");
     let track = |name: &str| player.mpv_property(name).ok().and_then(|v| v.parse::<i64>().ok());
     let id_flag = |name: &str| flag(args, name).map(|v| v.parse::<i64>().expect("track id"));
-    let prefs = CastPrefs { audio_track: id_flag("--audio").or_else(|| track("aid")), sub_track: id_flag("--sub").or_else(|| track("sid")), ..Default::default() };
+    let quality = match flag(args, "--quality").as_deref() {
+        None | Some("auto") => Quality::Auto,
+        Some("720") => Quality::P720,
+        Some("1080") => Quality::P1080,
+        Some("2160") => Quality::P2160,
+        Some(other) => panic!("--quality takes auto, 720, 1080 or 2160, not {other}"),
+    };
+    let prefs = CastPrefs { quality, audio_track: id_flag("--audio").or_else(|| track("aid")), sub_track: id_flag("--sub").or_else(|| track("sid")) };
     println!("media: {media:?}");
     println!("prefs: {prefs:?}");
 
     let started = Instant::now();
+    let probe_started = Instant::now();
+    let encoders = EncoderCaps::probe(&ffmpeg);
+    println!("encoders ({:.2}s): {encoders:?}", probe_started.elapsed().as_secs_f64());
     let mut config = ControllerConfig::new(ffmpeg);
+    config.encoders = encoders;
     config.connect_timeout = Duration::from_secs(8);
+    config.on_ffmpeg = Some(FfmpegObserver(Arc::new(move |info| {
+        println!("[{:6.2}s] ffmpeg ({:?}) from {:.2}s:\n  {}", started.elapsed().as_secs_f64(), info.pipeline, info.start, info.command_line);
+    })));
     let controller = CastController::connect(Renderer::new(info), config, Arc::new(ControllerPrinter(started))).expect("connect");
     let title = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("Lanterna").to_string();
     let source = CastSource { path: PathBuf::from(file), title, cover: None, start_at: 0.0 };

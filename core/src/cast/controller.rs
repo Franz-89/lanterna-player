@@ -1,8 +1,9 @@
 //! The casting controller: ties the compatibility table, the HTTP server and the DLNA session
 //! together. One controller drives one TV.
 //!
-//! Only [`CastMode::Direct`] is implemented: the file goes out as it is. Remux and Convert answer
-//! [`CastError::NotYetSupported`]; they will only add a `LiveSource` arm in [`CastController::cast`].
+//! [`CastMode::Direct`] serves the file as it is. Remux and Convert serve a live MPEG-TS stream made by
+//! `ffmpeg` ([`FfmpegSource`]) with an estimated length and byte seeking; an audio file that must be remuxed
+//! goes out as AAC in ADTS.
 //!
 //! `cast` can block for a while (extracting the subtitles of a long film reads the whole file), so
 //! call it from a worker thread. Everything else returns at once.
@@ -20,9 +21,10 @@ use std::time::{Duration, Instant};
 use super::device::DeviceProfile;
 use super::dlna::http_client::parse_url;
 use super::dlna::{CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, didl};
-use super::http::{CastServer, FEATURES_FILE, ServerConfig, SidecarSub, local_ip_towards};
+use super::http::{CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, ServerConfig, SidecarSub, local_ip_towards};
 use super::media::{AudioCodec, CastMedia, Container, SubCodec};
 use super::plan::{CastError, CastMode, CastPlan, CastPrefs, EncoderCaps, SubAction, decide};
+use super::transcode::{FfmpegSource, OpenInfo, estimate_len, is_audio_only, live_mime};
 
 /// Result alias of this module.
 pub type Result<T> = std::result::Result<T, CastError>;
@@ -32,13 +34,25 @@ const WATCHDOG_POLL: Duration = Duration::from_millis(50);
 /// Seeks to a position at or before this are not sent after loading (start from the beginning).
 const MIN_START_AT: f64 = 1.0;
 
+/// A callback told about every `ffmpeg` start.
+#[derive(Clone)]
+pub struct FfmpegObserver(pub Arc<dyn Fn(&OpenInfo) + Send + Sync>);
+
+impl std::fmt::Debug for FfmpegObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FfmpegObserver")
+    }
+}
+
 /// Settings of a controller.
 #[derive(Debug, Clone)]
 pub struct ControllerConfig {
     /// Path of `ffmpeg.exe` (subtitle conversion and extraction, later the live streams).
     pub ffmpeg: PathBuf,
-    /// Encoders available on this PC (for the Convert mode, not used yet).
+    /// Encoders available on this PC, from [`EncoderCaps::probe`] (probe once; the UI caches it).
     pub encoders: EncoderCaps,
+    /// Called every time `ffmpeg` is started for a live stream, with the command line (for logs and tools).
+    pub on_ffmpeg: Option<FfmpegObserver>,
     /// How long the TV may take to ask the server for the media after a load before
     /// [`CastListener::no_connection`] fires. Default 8 s.
     pub connect_timeout: Duration,
@@ -51,6 +65,7 @@ impl ControllerConfig {
         ControllerConfig {
             ffmpeg: ffmpeg.into(),
             encoders: EncoderCaps::default(),
+            on_ffmpeg: None,
             connect_timeout: Duration::from_secs(8),
             subtitle_timeout: Duration::from_secs(30),
         }
@@ -401,8 +416,20 @@ impl CastController {
                 let url = self.server.set_file(&source.path, mime, sub);
                 Served { url, mime: mime.to_string(), features: FEATURES_FILE, size: Some(size) }
             }
-            // The next step adds a LiveSource here (`server.set_live`) and nothing else changes.
-            mode @ (CastMode::Remux | CastMode::Convert) => return Err(CastError::NotYetSupported(mode)),
+            CastMode::Remux | CastMode::Convert => {
+                let file_size = std::fs::metadata(&source.path).map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?.len();
+                let sub = self.prepare_subtitle(&plan, media, &source);
+                let mut live = FfmpegSource::new(self.config.ffmpeg.clone(), &source.path, plan.clone(), media.clone(), self.config.encoders);
+                if let Some(observer) = self.config.on_ffmpeg.clone() {
+                    live = live.on_open(move |info| (observer.0)(info));
+                }
+                let mime = live_mime(media);
+                let features = if is_audio_only(media) { FEATURES_LIVE_AUDIO } else { FEATURES_LIVE };
+                let est_len = estimate_len(&plan, media, file_size);
+                let url = self.server.set_live_with(Box::new(live), mime, features, est_len, media.duration.unwrap_or(0.0), sub);
+                // The length is only an estimate: it is left out of the metadata.
+                Served { url, mime: mime.to_string(), features, size: None }
+            }
         };
 
         let mut item = if media.video.is_some() {
@@ -475,6 +502,10 @@ impl CastController {
     }
 
     fn prepare_subtitle(&self, plan: &CastPlan, media: &CastMedia, source: &CastSource) -> Option<SidecarSub> {
+        // Burnt-in subtitles are made by ffmpeg with the video: nothing to serve.
+        if matches!(plan.subtitles, SubAction::BurnIn { .. }) {
+            return None;
+        }
         let result = subtitle_source(media, &plan.subtitles).and_then(|src| src.map(|s| self.load_subtitle(&s, &source.path)).transpose());
         match result {
             Ok(srt) => srt.map(|srt| SidecarSub { srt }),

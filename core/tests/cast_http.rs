@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -370,4 +370,158 @@ fn requests_served_counts_allowed_peers_only() {
     let url = other.set_cover(b"x".to_vec(), "image/jpeg");
     assert_eq!(request(&url, "GET", None).status, 403);
     assert_eq!(other.requests_served(), 0);
+}
+
+// ---- end probe -------------------------------------------------------------------------------
+
+/// A live source that counts how often it is opened and closed, and where it was asked to start.
+#[derive(Default)]
+struct Counting {
+    opens: AtomicUsize,
+    closes: Arc<AtomicUsize>,
+    starts: Mutex<Vec<f64>>,
+}
+
+struct CountingReader {
+    closes: Arc<AtomicUsize>,
+    pos: u64,
+}
+
+impl Read for CountingReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // A live encoder: a steady trickle (at most 256 KB/s), never finished by itself. Faster, it could
+        // fill the whole estimated length (EST) into the socket buffers while a test waits.
+        std::thread::sleep(Duration::from_millis(2));
+        let n = buf.len().min(512);
+        for b in &mut buf[..n] {
+            *b = (self.pos % 251) as u8;
+            self.pos += 1;
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for CountingReader {
+    fn drop(&mut self) {
+        self.closes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct CountingSource(Arc<Counting>);
+
+impl LiveSource for CountingSource {
+    fn open(&self, start: f64) -> io::Result<Box<dyn Read + Send>> {
+        self.0.opens.fetch_add(1, Ordering::SeqCst);
+        self.0.starts.lock().unwrap().push(start);
+        Ok(Box::new(CountingReader { closes: self.0.closes.clone(), pos: 0 }))
+    }
+}
+
+fn wait_for(what: &str, f: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !f() && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(f(), "timeout waiting for {what}");
+}
+
+fn open_request(url: &str, range: &str) -> TcpStream {
+    let (hp, path) = host_port(url);
+    let mut s = TcpStream::connect(&hp).unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {hp}\r\nRange: {range}\r\n\r\n").as_bytes()).unwrap();
+    s
+}
+
+/// Reads the response head and then `n` body bytes.
+fn read_head_and_body(s: &mut TcpStream, n: usize) {
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+        let k = s.read(&mut chunk).unwrap();
+        assert!(k > 0, "closed before the head");
+        raw.extend_from_slice(&chunk[..k]);
+    }
+    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let mut body = raw.len() - head_end;
+    while body < n {
+        let k = s.read(&mut chunk).unwrap();
+        assert!(k > 0, "closed in the body");
+        body += k;
+    }
+}
+
+const EST: u64 = 1_000_000;
+
+#[test]
+fn an_end_probe_closed_by_the_tv_never_starts_the_producer() {
+    let srv = server();
+    let counting = Arc::new(Counting::default());
+    let url = srv.set_live(Box::new(CountingSource(counting.clone())), "video/mpeg", EST, 1000.0, None);
+    // The LG asks for the stream from ~90 % right after the start and closes the connection at once.
+    let s = open_request(&url, "bytes=900000-");
+    std::thread::sleep(Duration::from_millis(60));
+    drop(s);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 0, "the probe must not start ffmpeg");
+}
+
+#[test]
+fn a_probe_that_is_held_longer_starts_the_producer_and_it_is_dropped_when_the_tv_closes() {
+    let srv = server();
+    let counting = Arc::new(Counting::default());
+    let url = srv.set_live(Box::new(CountingSource(counting.clone())), "video/mpeg", EST, 1000.0, None);
+    let mut s = open_request(&url, "bytes=900000-");
+    // Held past the grace period: the stream starts from the byte-proportional time.
+    read_head_and_body(&mut s, 8192);
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(counting.starts.lock().unwrap().as_slice(), &[900.0]);
+    drop(s);
+    wait_for("the producer to be dropped", || counting.closes.load(Ordering::SeqCst) == 1);
+}
+
+#[test]
+fn a_probe_does_not_disturb_the_main_stream_nor_take_the_seek_hint() {
+    let srv = server();
+    let counting = Arc::new(Counting::default());
+    let url = srv.set_live(Box::new(CountingSource(counting.clone())), "video/mpeg", EST, 1000.0, None);
+    // Main stream from the start.
+    let mut main = open_request(&url, "bytes=0-");
+    read_head_and_body(&mut main, 8192);
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 1);
+    // Lanterna seeks to 100 s; before the TV's request for it arrives, the end probe comes and goes.
+    srv.seek_hint(100.0);
+    let probe = open_request(&url, "bytes=900000-");
+    std::thread::sleep(Duration::from_millis(60));
+    drop(probe);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 1, "no second producer for the probe");
+    assert_eq!(counting.closes.load(Ordering::SeqCst), 0, "the main stream is untouched");
+    // Still flowing.
+    let mut more = vec![0u8; 100_000];
+    main.read_exact(&mut more).unwrap();
+    // The seek request (byte of 100 s, 10 %) still gets its hint: the probe did not consume it.
+    let mut seek = open_request(&url, "bytes=100000-");
+    read_head_and_body(&mut seek, 4096);
+    assert_eq!(counting.starts.lock().unwrap().as_slice(), &[0.0, 100.0]);
+    drop(main);
+    drop(seek);
+    wait_for("both producers to be dropped", || counting.closes.load(Ordering::SeqCst) == 2);
+}
+
+#[test]
+fn a_seek_into_the_last_part_of_the_stream_uses_its_hint_without_waiting() {
+    let srv = server();
+    let counting = Arc::new(Counting::default());
+    let url = srv.set_live(Box::new(CountingSource(counting.clone())), "video/mpeg", EST, 1000.0, None);
+    // The user seeks to 920 s: the TV asks for the byte of 920 s, which is in the probe zone, but it is the
+    // hinted position, so the producer starts at once at exactly 920.
+    srv.seek_hint(920.0);
+    let t = Instant::now();
+    let mut s = open_request(&url, "bytes=921000-");
+    read_head_and_body(&mut s, 4096);
+    assert!(t.elapsed() < Duration::from_millis(300), "took {:?}", t.elapsed());
+    assert_eq!(counting.starts.lock().unwrap().as_slice(), &[920.0]);
+    drop(s);
+    wait_for("the producer to be dropped", || counting.closes.load(Ordering::SeqCst) == 1);
 }

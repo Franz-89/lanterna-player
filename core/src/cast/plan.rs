@@ -72,6 +72,12 @@ pub enum Reason {
     SubtitlesNotSupported,
     /// The copied video codec cannot be carried by the device's remux container.
     CannotRemux(VideoCodec),
+    /// HDR is turned into SDR by the AMD video processor: the transfer curve and colors are converted, but
+    /// bright highlights are clipped instead of rolled off.
+    HdrToneMapClipped(Hdr),
+    /// HDR is turned into SDR without any conversion of colors and brightness (no tone mapping filter is
+    /// available for this encoder): the picture may look flat and dark.
+    HdrToneMapFlat(Hdr),
 }
 
 /// Quality setting of the user.
@@ -81,6 +87,8 @@ pub enum Quality {
     Auto,
     P1080,
     P720,
+    /// Up to 4K: never upscales, so only a file that is 4K already goes out in 4K.
+    P2160,
 }
 
 /// Choices made in Lanterna.
@@ -93,12 +101,94 @@ pub struct CastPrefs {
     pub sub_track: Option<i64>,
 }
 
-/// Encoders available on this PC, filled at runtime by the Windows side.
+/// A hardware video encoder, in the order Lanterna prefers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HwEncoder {
+    /// AMD AMF (`h264_amf`, `hevc_amf`).
+    Amf,
+    /// NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`).
+    Nvenc,
+    /// The Windows Media Foundation encoder of the GPU (`h264_mf`, `hevc_mf`).
+    MediaFoundation,
+}
+
+impl HwEncoder {
+    /// Order of preference: AMF, then NVENC, then Media Foundation.
+    pub const PREFERRED: [HwEncoder; 3] = [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::MediaFoundation];
+
+    /// The FFmpeg encoder name for `codec`.
+    pub fn ffmpeg_name(self, codec: OutVideo) -> &'static str {
+        match (self, codec) {
+            (HwEncoder::Amf, OutVideo::H264) => "h264_amf",
+            (HwEncoder::Amf, OutVideo::Hevc) => "hevc_amf",
+            (HwEncoder::Nvenc, OutVideo::H264) => "h264_nvenc",
+            (HwEncoder::Nvenc, OutVideo::Hevc) => "hevc_nvenc",
+            (HwEncoder::MediaFoundation, OutVideo::H264) => "h264_mf",
+            (HwEncoder::MediaFoundation, OutVideo::Hevc) => "hevc_mf",
+        }
+    }
+}
+
+/// What one hardware encoder can do on this PC (each tested with a tiny encode).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HwSupport {
+    pub h264: bool,
+    pub hevc: bool,
+    /// HEVC Main10 (10-bit, p010).
+    pub hevc_10bit: bool,
+}
+
+impl HwSupport {
+    pub const NONE: HwSupport = HwSupport { h264: false, hevc: false, hevc_10bit: false };
+    pub const FULL: HwSupport = HwSupport { h264: true, hevc: true, hevc_10bit: true };
+    pub const H264_ONLY: HwSupport = HwSupport { h264: true, hevc: false, hevc_10bit: false };
+}
+
+/// Encoders available on this PC, filled by `transcode::probe` (the UI caches the result).
+///
+/// `h264`, `hevc` and `hevc_10bit` are the union over all encoders (what [`decide`] looks at); the
+/// per-encoder fields say which encoder does it, for the ffmpeg command line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EncoderCaps {
     pub h264: bool,
     pub hevc: bool,
     pub hevc_10bit: bool,
+    pub amf: HwSupport,
+    pub nvenc: HwSupport,
+    pub mf: HwSupport,
+}
+
+impl EncoderCaps {
+    /// Caps from the per-encoder results; the union fields are worked out here.
+    pub const fn new(amf: HwSupport, nvenc: HwSupport, mf: HwSupport) -> EncoderCaps {
+        EncoderCaps {
+            h264: amf.h264 || nvenc.h264 || mf.h264,
+            hevc: amf.hevc || nvenc.hevc || mf.hevc,
+            hevc_10bit: amf.hevc_10bit || nvenc.hevc_10bit || mf.hevc_10bit,
+            amf,
+            nvenc,
+            mf,
+        }
+    }
+
+    pub fn support(&self, encoder: HwEncoder) -> HwSupport {
+        match encoder {
+            HwEncoder::Amf => self.amf,
+            HwEncoder::Nvenc => self.nvenc,
+            HwEncoder::MediaFoundation => self.mf,
+        }
+    }
+
+    /// The preferred encoder able to produce `codec` (10-bit HEVC when `ten_bit`).
+    pub fn best(&self, codec: OutVideo, ten_bit: bool) -> Option<HwEncoder> {
+        HwEncoder::PREFERRED.into_iter().find(|e| {
+            let s = self.support(*e);
+            match codec {
+                OutVideo::H264 => s.h264,
+                OutVideo::Hevc => s.hevc && (!ten_bit || s.hevc_10bit),
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -150,7 +240,8 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
     // Audio: the TV plays the default (else first) track by itself; others need a remux.
     let tv_default = media.audio.iter().find(|a| a.default).or(media.audio.first());
     let chosen = prefs.audio_track.and_then(|id| media.audio.iter().find(|a| a.id == id)).or(tv_default);
-    let audio_copy = chosen.is_some_and(|a| audio_supported(a, device, &mut reasons));
+    // A file without audio has nothing to convert on that side.
+    let audio_copy = chosen.is_none_or(|a| audio_supported(a, device, &mut reasons));
     let audio_default = chosen.zip(tv_default).is_none_or(|(c, d)| c.id == d.id);
     if !audio_default {
         reasons.push(Reason::AudioTrackNotDefault);
@@ -295,6 +386,7 @@ fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: 
     let cap_height = match prefs.quality {
         Quality::Auto | Quality::P1080 => 1080,
         Quality::P720 => 720,
+        Quality::P2160 => 2160,
     };
     let (width, height) = if v.height <= cap_height {
         (even(v.width), even(v.height))
@@ -314,6 +406,12 @@ fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: 
     }
     if hdr {
         reasons.push(Reason::HdrToneMapped(v.hdr));
+        // Only the AMD video processor converts HDR to SDR (see `transcode`).
+        reasons.push(if enc.best(OutVideo::H264, false) == Some(HwEncoder::Amf) {
+            Reason::HdrToneMapClipped(v.hdr)
+        } else {
+            Reason::HdrToneMapFlat(v.hdr)
+        });
     }
     Ok(VideoAction::Encode { codec: OutVideo::H264, width, height, bit_depth: 8, hdr_out: Hdr::Sdr, tonemap: hdr })
 }
@@ -326,8 +424,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const ALL: EncoderCaps = EncoderCaps { h264: true, hevc: true, hevc_10bit: true };
-    const H264_ONLY: EncoderCaps = EncoderCaps { h264: true, hevc: false, hevc_10bit: false };
+    const ALL: EncoderCaps = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+    const H264_ONLY: EncoderCaps = EncoderCaps::new(HwSupport::H264_ONLY, HwSupport::NONE, HwSupport::NONE);
 
     fn video(codec: VideoCodec, w: u32, h: u32, depth: u8, hdr: Hdr) -> VideoStream {
         VideoStream { ff_index: None, codec, profile: None, bit_depth: depth, width: w, height: h, fps: Some(24.0), hdr }
@@ -357,6 +455,13 @@ mod tests {
         let p = decide(&h264_mp4(), &lg(), &CastPrefs::default(), &ALL).unwrap();
         assert_eq!((p.mode, p.video, p.audio, p.subtitles, p.container), (CastMode::Direct, VideoAction::Copy, AudioAction::Copy { track_id: 1 }, SubAction::None, Container::Mp4));
         assert!(p.reasons.is_empty());
+    }
+
+    #[test]
+    fn a_file_without_audio_can_be_direct() {
+        let m = media(Container::Mp4, video(VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10), vec![], vec![]);
+        let p = decide(&m, &lg(), &CastPrefs::default(), &ALL).unwrap();
+        assert_eq!((p.mode, p.audio), (CastMode::Direct, AudioAction::None));
     }
 
     #[test]

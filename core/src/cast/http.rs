@@ -29,7 +29,20 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) const FEATURES_FILE: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
-const FEATURES_LIVE: &str = "DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+/// DLNA features of a live MPEG-TS video stream (byte seeking on an estimated length).
+pub(crate) const FEATURES_LIVE: &str = "DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+/// DLNA features of a live AAC (ADTS) audio stream: no profile name, only byte seeking.
+pub(crate) const FEATURES_LIVE_AUDIO: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+
+/// Live requests starting from this share of the estimated length (percent) look like the TV probing
+/// the end of the stream (the LG asks for `bytes=90%-` right after the start).
+pub(crate) const PROBE_ZONE_PERCENT: u64 = 85;
+/// A probe-like request waits this long (watching the connection) before the producer is started: the
+/// TV usually closes the probe within that time, and then nothing is ever started.
+pub const PROBE_GRACE: Duration = Duration::from_millis(400);
+/// A fresh seek hint is taken by a request in the probe zone only if it is this close to the hinted
+/// position (percent of the estimated length).
+const HINT_MATCH_PERCENT: f64 = 3.0;
 
 /// Full URL of a served resource.
 pub type Url = String;
@@ -129,6 +142,21 @@ pub(crate) fn is_tail_probe(start: u64, est_len: u64) -> bool {
     est_len > 0 && start.saturating_mul(100) >= est_len.saturating_mul(99)
 }
 
+/// True when a live request starts in the last part of the stream, where the TV probes the end.
+pub(crate) fn is_probe_zone(start: u64, est_len: u64) -> bool {
+    est_len > 0 && start.saturating_mul(100) >= est_len.saturating_mul(PROBE_ZONE_PERCENT)
+}
+
+/// Whether a request for byte `start` is the answer to a seek that Lanterna sent to `hint_t`: its byte
+/// position is within [`HINT_MATCH_PERCENT`] of where that time maps.
+pub(crate) fn hint_matches(hint_t: f64, duration: f64, est_len: u64, start: u64) -> bool {
+    if duration <= 0.0 || est_len == 0 {
+        return false;
+    }
+    let hinted = hint_t.clamp(0.0, duration) / duration * est_len as f64;
+    (start as f64 - hinted).abs() <= est_len as f64 * HINT_MATCH_PERCENT / 100.0
+}
+
 /// Maps a start byte to a time. A hint younger than [`HINT_WINDOW`] (`hint_age`) wins.
 pub(crate) fn offset_to_time(duration: f64, est_len: u64, start: u64, hint: Option<(f64, Duration)>) -> f64 {
     if let Some((t, age)) = hint
@@ -154,6 +182,22 @@ fn reason(status: u16) -> &'static str {
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "Unknown",
+    }
+}
+
+/// Answers `status` and closes without serving. The request is drained first (at most 16 KiB, 100 ms):
+/// closing a socket with unread data makes Windows send a reset, and the client can lose the answer.
+fn refuse(mut stream: TcpStream, status: u16) {
+    let _ = stream.write_all(&build_head(status, &[("Content-Length", "0".into())]));
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let mut buf = [0u8; 4096];
+    let mut left: usize = 16 * 1024;
+    while left > 0 {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
     }
 }
 
@@ -213,7 +257,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone)]
 enum MediaKind {
     File(PathBuf),
-    Live { source: Arc<dyn LiveSource>, est_len: u64, duration: f64 },
+    Live { source: Arc<dyn LiveSource>, est_len: u64, duration: f64, features: &'static str },
 }
 
 #[derive(Clone)]
@@ -343,8 +387,23 @@ impl CastServer {
         duration: f64,
         subtitle: Option<SidecarSub>,
     ) -> Url {
-        let rel = self.inner.rel("stream", "ts");
-        let kind = MediaKind::Live { source: Arc::from(source), est_len, duration };
+        self.set_live_with(source, mime, FEATURES_LIVE, est_len, duration, subtitle)
+    }
+
+    /// Like [`CastServer::set_live`] with the `contentFeatures.dlna.org` value of the stream (for instance
+    /// an audio stream, which has no MPEG-TS profile name).
+    pub(crate) fn set_live_with(
+        &self,
+        source: Box<dyn LiveSource>,
+        mime: &str,
+        features: &'static str,
+        est_len: u64,
+        duration: f64,
+        subtitle: Option<SidecarSub>,
+    ) -> Url {
+        let ext = if features == FEATURES_LIVE_AUDIO { "aac" } else { "ts" };
+        let rel = self.inner.rel("stream", ext);
+        let kind = MediaKind::Live { source: Arc::from(source), est_len, duration, features };
         self.install_media(rel, mime, kind, subtitle)
     }
 
@@ -438,7 +497,7 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
         if inner.stopping.load(Ordering::SeqCst) {
             break;
         }
-        let mut stream = match conn {
+        let stream = match conn {
             Ok(s) => s,
             Err(e) => {
                 log::debug!("cast http accept failed: {e}");
@@ -449,14 +508,14 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         if !peer_allowed(&inner.allowed, peer.ip()) {
             log::warn!("cast http: refused connection from {} (403)", peer.ip());
-            let _ = stream.write_all(&build_head(403, &[("Content-Length", "0".into())]));
+            refuse(stream, 403);
             continue;
         }
         inner.requests.fetch_add(1, Ordering::SeqCst);
         if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             inner.active.fetch_sub(1, Ordering::SeqCst);
             log::warn!("cast http: too many connections, {} gets 503", peer.ip());
-            let _ = stream.write_all(&build_head(503, &[("Content-Length", "0".into())]));
+            refuse(stream, 503);
             continue;
         }
         let id = inner.next_id.fetch_add(1, Ordering::SeqCst);
@@ -585,8 +644,8 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
         }
         let out = match &m.kind {
             MediaKind::File(path) => serve_file(stream, &m, path, head_only, req.range.as_deref()),
-            MediaKind::Live { source, est_len, duration } => {
-                serve_live(inner, stream, &m, source, *est_len, *duration, head_only, req.range.as_deref())
+            MediaKind::Live { source, est_len, duration, features } => {
+                serve_live(inner, stream, &m, source, (*est_len, *duration, features), head_only, req.range.as_deref())
             }
         };
         return (out, rest.to_string());
@@ -687,14 +746,35 @@ fn serve_file(stream: &mut TcpStream, m: &Media, path: &Path, head_only: bool, r
     Outcome { status, bytes }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Watches a connection for up to `grace`: true when the peer closed it (or it broke), false when it is
+/// still open at the end or the resource was cancelled. Nothing is read from it (a peeked byte stays).
+fn peer_closes_within(stream: &mut TcpStream, grace: Duration, cancel: &AtomicBool) -> bool {
+    let step = Duration::from_millis(25);
+    let end = Instant::now() + grace;
+    let _ = stream.set_read_timeout(Some(step));
+    let mut probe = [0u8; 1];
+    let closed = loop {
+        match stream.peek(&mut probe) {
+            Ok(0) => break true,
+            Ok(_) => break false, // more data from the TV (pipelined request): not a close
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break true,
+        }
+        if cancel.load(Ordering::SeqCst) || Instant::now() >= end {
+            break false;
+        }
+    };
+    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+    closed
+}
+
 fn serve_live(
     inner: &Arc<Inner>,
     stream: &mut TcpStream,
     m: &Media,
     source: &Arc<dyn LiveSource>,
-    est_len: u64,
-    duration: f64,
+    (est_len, duration, features): (u64, f64, &'static str),
     head_only: bool,
     range: Option<&str>,
 ) -> Outcome {
@@ -707,15 +787,33 @@ fn serve_live(
     } else {
         (200, None)
     };
-    if stream.write_all(&build_head(status, &media_headers(m, FEATURES_LIVE, len, cr))).is_err() {
+    if stream.write_all(&build_head(status, &media_headers(m, features, len, cr))).is_err() {
         return Outcome { status, bytes: 0 };
     }
-    // Tail probe (to verify on the LG): the TV reads the end of the file to find the duration/index.
-    // Answer with the declared range headers but send nothing and do not start the producer.
+    // Tail probe: the TV reads the very end of the file to find the duration/index. Answer with the
+    // declared range headers but send nothing and do not start the producer.
     if head_only || len == 0 || is_tail_probe(start, est_len) {
         return Outcome { status, bytes: 0 };
     }
-    let hint = lock(&inner.state).hint.take().map(|(t, at)| (t, at.elapsed()));
+    // A seek hint belongs to the request it was made for. A request in the probe zone that is not near
+    // the hinted position is not that seek (it is the TV's end probe): it must not take the hint.
+    let probe_zone = is_probe_zone(start, est_len);
+    let hint = {
+        let mut st = lock(&inner.state);
+        match st.hint {
+            Some((t, at)) if at.elapsed() < HINT_WINDOW && (!probe_zone || hint_matches(t, duration, est_len, start)) => {
+                st.hint.take().map(|(t, at)| (t, at.elapsed()))
+            }
+            _ => None,
+        }
+    };
+    if probe_zone && hint.is_none() {
+        // Probably the end probe: the TV closes it within a moment, so do not start the producer yet.
+        if peer_closes_within(stream, PROBE_GRACE, &m.cancel) {
+            log::debug!("cast http: end probe from byte {start} closed by the TV, producer not started");
+            return Outcome { status, bytes: 0 };
+        }
+    }
     let t = offset_to_time(duration, est_len, start, hint);
     let mut reader = match source.open(t) {
         Ok(r) => r,
@@ -780,6 +878,20 @@ mod tests {
         assert_eq!(offset_to_time(100.0, 1000, 500, fresh), 30.0);
         assert_eq!(offset_to_time(100.0, 1000, 500, stale), 50.0);
         assert_eq!(offset_to_time(100.0, 0, 5, None), 0.0);
+    }
+
+    #[test]
+    fn probe_zone_and_hint_matching() {
+        assert!(is_probe_zone(850, 1000));
+        assert!(is_probe_zone(900, 1000));
+        assert!(!is_probe_zone(849, 1000));
+        assert!(!is_probe_zone(0, 0));
+        // A hint of 90 s on a 100 s stream is at 90 %: a request near that byte is the seek.
+        assert!(hint_matches(90.0, 100.0, 1000, 900));
+        assert!(hint_matches(90.0, 100.0, 1000, 925));
+        assert!(!hint_matches(90.0, 100.0, 1000, 950));
+        assert!(!hint_matches(10.0, 100.0, 1000, 900));
+        assert!(!hint_matches(10.0, 0.0, 1000, 900));
     }
 
     #[test]

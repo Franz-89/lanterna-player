@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::cast::dlna::{CommandKind, DlnaError, TransportState};
 use lanterna_core::cast::{
     AudioCodec, AudioStream, CastController, CastError, CastListener, CastMedia, CastMode, CastPrefs, CastSource, Container, ControllerConfig,
-    EncoderCaps, Hdr, SubAction, SubCodec, SubtitleStream, VideoCodec, VideoStream,
+    EncoderCaps, FfmpegObserver, Hdr, HwSupport, SubAction, SubCodec, SubtitleStream, VideoCodec, VideoStream,
 };
 
 mod common;
@@ -301,24 +301,162 @@ fn controls_reach_the_tv_and_seek_is_remembered() {
     assert!(fake.body_of("Seek").pop().unwrap().contains("0:00:25"));
 }
 
+/// GETs the first `n` bytes of `url` (a TV that reads a little and goes away).
+fn get_prefix(url: &str, range: Option<&str>, n: usize) -> (String, Vec<u8>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').unwrap();
+    let mut s = TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut req = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    if let Some(r) = range {
+        req.push_str(&format!("Range: {r}\r\n"));
+    }
+    s.write_all(format!("{req}\r\n").as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+            && raw.len() >= pos + 4 + n
+        {
+            let body = raw[pos + 4..pos + 4 + n].to_vec();
+            return (String::from_utf8_lossy(&raw[..pos]).to_string(), body);
+        }
+        match s.read(&mut chunk) {
+            Ok(0) | Err(_) => {
+                let pos = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("no head");
+                return (String::from_utf8_lossy(&raw[..pos]).to_string(), raw[pos + 4..].to_vec());
+            }
+            Ok(k) => raw.extend_from_slice(&chunk[..k]),
+        }
+    }
+}
+
+fn assert_ts_prefix(bytes: &[u8]) {
+    assert!(bytes.len() >= 188 * 10, "only {} bytes", bytes.len());
+    for (i, p) in bytes.as_chunks::<188>().0.iter().enumerate() {
+        assert_eq!(p[0], 0x47, "packet {i}");
+    }
+}
+
 #[test]
-fn remux_and_convert_plans_are_not_supported_yet_and_send_nothing() {
-    let (fake, c, _rec) = setup(5000, ffmpeg());
-    // The fake TV accepts MP4, MKV, MP3 only: an AVI file needs a remux.
+fn remux_plan_is_served_as_a_live_mpeg_ts_with_the_live_features() {
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    // The fake TV accepts MP4, MKV, MP3 only: an AVI file needs a remux (video copied, audio kept).
     let mut avi = mp4_media();
     avi.container = Container::Avi;
-    let err = c.cast(&avi, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err();
-    assert_eq!(err, CastError::NotYetSupported(CastMode::Remux));
-    // HEVC 4K is not in the cautious profile: it needs a conversion (an H.264 encoder is available).
-    let mut hevc = mp4_media();
-    hevc.video = Some(VideoStream { codec: VideoCodec::Hevc, ..h264(3840, 2160) });
+    let observed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = observed.clone();
     let mut cfg = ControllerConfig::new(ffmpeg());
-    cfg.encoders = EncoderCaps { h264: true, hevc: false, hevc_10bit: false };
-    let c2 = CastController::connect(renderer(&fake), cfg, Arc::new(Rec::default())).unwrap();
-    let err = c2.cast(&hevc, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err();
-    assert_eq!(err, CastError::NotYetSupported(CastMode::Convert));
-    let sent: Vec<_> = fake.actions().into_iter().filter(|a| a != "GetProtocolInfo").collect();
-    assert!(sent.is_empty(), "nothing was sent to the TV: {sent:?}");
+    cfg.on_ffmpeg = Some(FfmpegObserver(Arc::new(move |info| seen.lock().unwrap().push(info.command_line.clone()))));
+    let c2 = CastController::connect(renderer(&fake), cfg, rec.clone()).unwrap();
+    drop(c);
+    let file = sample("h264-1080p.mp4");
+    let plan = c2.cast(&avi, source(&file, 0.0), &CastPrefs::default()).unwrap();
+    assert_eq!(plan.mode, CastMode::Remux);
+    assert_eq!(plan.container, Container::MpegTs);
+
+    wait_actions(&fake, "stop, set uri, play", |a| a.iter().any(|x| x == "Play"));
+    let body = set_uri_body(&fake);
+    assert!(body.contains("video/mpeg"), "{body}");
+    assert!(body.contains("DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1"), "{body}");
+    assert!(body.contains("duration=&quot;0:00:30.000&quot;"), "{body}");
+    assert!(!body.contains("size=&quot;"), "the length is an estimate and stays out of the metadata: {body}");
+    let url = url_with(&body, "/stream/").expect("stream URL in the request");
+    assert!(url.ends_with(".ts"), "{url}");
+
+    // The "TV" reads the stream: the full length is announced, the bytes are MPEG-TS, ffmpeg was started.
+    let (head, bytes) = get_prefix(&url, None, 400_000);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let announced: u64 = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().trim().parse().unwrap();
+    assert!(announced > std::fs::metadata(&file).unwrap().len(), "estimate {announced} must exceed the file size");
+    assert!(head.contains("contentFeatures.dlna.org: DLNA.ORG_PN=MPEG_TS_HD_NA;"), "{head}");
+    assert_ts_prefix(&bytes);
+    // A seek: the byte of 15 s of 30 s. The hint of the controller makes ffmpeg start at exactly 20 s.
+    c2.seek(20.0);
+    let (head, bytes) = get_prefix(&url, Some(&format!("bytes={}-", announced / 2)), 200_000);
+    assert!(head.starts_with("HTTP/1.1 206"), "{head}");
+    assert_ts_prefix(&bytes);
+    let lines = observed.lock().unwrap().clone();
+    assert!(lines.iter().any(|l| !l.contains("-ss ")), "started from the beginning: {lines:?}");
+    assert!(lines.iter().any(|l| l.contains("-ss 20.000")), "seek hint used: {lines:?}");
+    assert!(lines.iter().all(|l| l.contains("-c:v copy")), "{lines:?}");
+    assert!(!rec.has(|e| *e == Ev::NoConnection));
+}
+
+#[test]
+fn convert_plan_is_served_live_with_a_hardware_encoder() {
+    let Some(file) = Some(sample("hevc10-hdr10-2160p.mp4")).filter(|f| f.is_file() && ffmpeg().is_file()) else {
+        eprintln!("SKIPPED: ffmpeg or the sample is missing");
+        return;
+    };
+    let caps = EncoderCaps::probe(&ffmpeg());
+    if !caps.h264 {
+        eprintln!("SKIPPED: no hardware H.264 encoder");
+        return;
+    }
+    let fake = Fake::start();
+    *fake.sink.lock().unwrap() = SINK.to_string();
+    let mut cfg = ControllerConfig::new(ffmpeg());
+    cfg.encoders = caps;
+    let c = CastController::connect(renderer(&fake), cfg, Arc::new(Rec::default())).unwrap();
+    // HEVC 4K HDR is not in the cautious profile: converted to 1080p SDR.
+    let mut hevc = mp4_media();
+    hevc.duration = Some(15.0);
+    hevc.audio = Vec::new();
+    hevc.video = Some(VideoStream { codec: VideoCodec::Hevc, bit_depth: 10, hdr: Hdr::Hdr10, ..h264(3840, 2160) });
+    let plan = c.cast(&hevc, source(&file, 0.0), &CastPrefs::default()).unwrap();
+    assert_eq!(plan.mode, CastMode::Convert);
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    let body = set_uri_body(&fake);
+    assert!(body.contains("video/mpeg") && body.contains("DLNA.ORG_PN=MPEG_TS_HD_NA"), "{body}");
+    let url = url_with(&body, "/stream/").expect("stream URL");
+    let (head, bytes) = get_prefix(&url, None, 500_000);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert_ts_prefix(&bytes);
+}
+
+#[test]
+fn audio_only_file_that_needs_a_remux_is_served_as_adts() {
+    let file = sample("audio/no-cover.opus");
+    if !file.is_file() || !ffmpeg().is_file() {
+        eprintln!("SKIPPED: ffmpeg or the sample is missing");
+        return;
+    }
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    let media = CastMedia {
+        container: Container::Ogg,
+        duration: Some(5.0),
+        video: None,
+        audio: vec![AudioStream { id: 1, ff_index: Some(0), codec: AudioCodec::Opus, channels: 2, default: true }],
+        subtitles: Vec::new(),
+    };
+    let plan = c.cast(&media, source(&file, 0.0), &CastPrefs::default()).unwrap();
+    assert_eq!(plan.mode, CastMode::Remux);
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    let body = set_uri_body(&fake);
+    assert!(body.contains("object.item.audioItem.musicTrack") && body.contains("audio/vnd.dlna.adts"), "{body}");
+    assert!(!body.contains("DLNA.ORG_PN=MPEG_TS"), "audio has no TS profile: {body}");
+    let url = url_with(&body, "/stream/").expect("stream URL");
+    assert!(url.ends_with(".aac"), "{url}");
+    let (head, bytes) = get_prefix(&url, None, 10_000);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(bytes[0] == 0xFF && bytes[1] & 0xF0 == 0xF0, "ADTS sync word");
+}
+
+#[test]
+fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
+    let (fake, c, rec) = setup(5000, ffmpeg());
+    let mut m = mp4_media();
+    m.subtitles = vec![SubtitleStream { id: 1, ff_index: Some(2), codec: SubCodec::Pgs, external: false, external_path: None, default: false }];
+    let mut cfg = ControllerConfig::new(ffmpeg());
+    cfg.encoders = EncoderCaps::new(HwSupport::H264_ONLY, HwSupport::NONE, HwSupport::NONE);
+    let c2 = CastController::connect(renderer(&fake), cfg, rec.clone()).unwrap();
+    drop(c);
+    let plan = c2.cast(&m, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs { sub_track: Some(1), ..Default::default() }).unwrap();
+    assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    assert!(!set_uri_body(&fake).contains("CaptionInfo"));
+    assert!(!rec.has(|e| matches!(e, Ev::SubUnavailable(_))), "burn-in is not a subtitle failure: {:?}", rec.events());
 }
 
 #[test]
