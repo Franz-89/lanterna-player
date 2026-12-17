@@ -52,6 +52,24 @@ if [ "$bundle" = yes ]; then
     source=(--source "$deps_lib/libmpv.2.dylib")
     # The licences of the bundled libraries (LGPL and permissive) travel with them.
     cp -R "$deps_lib/../licenses" "$app/Contents/Resources/Licenses"
+    # The notices file the About panel offers: the component lines of the README (name, version, licence, source).
+    if [ -f "$app/Contents/Resources/Licenses/README.txt" ]; then
+      {
+        cat <<'NOTICES'
+Lanterna - third-party notices
+==============================
+
+Lanterna plays video through libmpv. libmpv and the libraries below are bundled as separate dynamic
+libraries (Contents/Frameworks), built from unmodified source releases. libmpv, FFmpeg, libplacebo and FriBidi are
+under the GNU Lesser General Public License, version 2.1 or (at your option) any later version; you may replace
+them with your own builds. The full licence texts and the build notes are in the Licenses folder next to this file.
+
+Components (name, version, licence, source)
+-------------------------------------------
+NOTICES
+        grep -E 'https?://' "$app/Contents/Resources/Licenses/README.txt"
+      } > "$app/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
+    fi
   else
     echo "warning: no universal libmpv in $deps_lib, bundling Homebrew's (arm64 only, GPL): for local use only" >&2
     source=()

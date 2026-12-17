@@ -4,14 +4,24 @@ import AppKit
 /// settings, applies each change at once (the core re-applies what it can to the playing file and keeps the
 /// rest for the next one, and the file is written), plays the 260 ms fade and slide, and routes the keys and
 /// the clicks outside the panel while it is open. The panel itself is built the first time it opens.
+///
+/// The About panel uses the same overlay slot: opening one while the other is shown swaps the content in place
+/// (the panel stays open, no new animation), and closing, the keys and the outside click work for both.
 final class SettingsController: NSObject {
     private unowned let window: PlayerWindow
     private let player: () -> PlayerController?
     private var panel: SettingsPanelView?
+    private var aboutPanel: AboutPanelView?
+    /// The app's resources folder, where `Licenses` lives.
+    private let resources: URL?
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
+    enum Content { case settings, about }
+
     private(set) var isOpen = false
+    /// What the open (or closing) panel shows.
+    private(set) var content: Content = .settings
     /// 0 hidden, 1 shown: opacity, slide and the width taken from the video area.
     private(set) var progress: Double = 0
 
@@ -19,20 +29,29 @@ final class SettingsController: NSObject {
     /// Called when the panel opens or starts to close.
     var onOpenChanged: ((Bool) -> Void)?
 
-    init(window: PlayerWindow, player: @escaping () -> PlayerController?) {
+    init(window: PlayerWindow, player: @escaping () -> PlayerController?, resources: URL? = Bundle.main.resourceURL) {
         self.window = window
         self.player = player
+        self.resources = resources
         super.init()
     }
 
     private var host: NSView? { window.contentView }
 
+    /// The settings shortcut: closes the settings, or shows them (also over the About panel).
     func toggle() {
-        if isOpen { close() } else { open() }
+        if isOpen, content == .settings { close() } else { open() }
     }
 
+    /// The panel the user sees now.
+    private var activeView: NSView? { content == .settings ? panel : aboutPanel }
+
     func open() {
-        guard !isOpen, let host, let settings = player()?.settings else { return }
+        guard let host, let settings = player()?.settings else { return }
+        if isOpen, content == .settings { return }
+        content = .settings
+        aboutPanel?.isHidden = true
+        let wasOpen = isOpen
         isOpen = true
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
         let model = SettingsPanelModel(rows: SettingsRows.rows(for: settings), height: height)
@@ -48,8 +67,40 @@ final class SettingsController: NSObject {
         }
         view.isHidden = false
         place(view)
-        onOpenChanged?(true)
-        animate(to: 1)
+        if !wasOpen {
+            onOpenChanged?(true)
+            animate(to: 1)
+        }
+        window.makeFirstResponder(nil)
+    }
+
+    /// The "Informazioni su Lanterna" entries: shows the About panel (over the settings when they are open).
+    func openAbout() {
+        guard let host else { return }
+        if isOpen, content == .about { return }
+        panel?.isHidden = true
+        let wasOpen = isOpen
+        content = .about
+        isOpen = true
+        let height = SettingsLayout.panelFrame(client: host.bounds.size).height
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let model = AboutPanelModel(version: version, content: AboutContent.load(resources: resources), height: height)
+        let view: AboutPanelView
+        if let aboutPanel {
+            view = aboutPanel
+            view.reset(model: model)
+        } else {
+            view = AboutPanelView(model: model)
+            view.onOutcome = { [weak self] in self?.apply($0) }
+            host.addSubview(view)
+            aboutPanel = view
+        }
+        view.isHidden = false
+        place(view)
+        if !wasOpen {
+            onOpenChanged?(true)
+            animate(to: 1)
+        }
         window.makeFirstResponder(nil)
     }
 
@@ -62,9 +113,15 @@ final class SettingsController: NSObject {
 
     /// The window changed size: the panel keeps its inset from the right and fills the height.
     func windowResized() {
-        guard let panel else { return }
-        panel.setHeight(SettingsLayout.panelFrame(client: host?.bounds.size ?? .zero).height)
-        place(panel)
+        let height = SettingsLayout.panelFrame(client: host?.bounds.size ?? .zero).height
+        if let panel {
+            panel.setHeight(height)
+            place(panel)
+        }
+        if let aboutPanel {
+            aboutPanel.setHeight(height)
+            place(aboutPanel)
+        }
     }
 
     // MARK: Events
@@ -72,8 +129,10 @@ final class SettingsController: NSObject {
     /// A key while the panel is open. Returns whether the panel took it: Tab, the arrows, Space and Return move
     /// and change values, Esc closes; everything else keeps its normal meaning.
     func handleKey(_ event: NSEvent) -> Bool {
-        guard isOpen, let panel else { return false }
+        guard isOpen else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if content == .about { return handleAboutKey(event) }
+        guard let panel else { return false }
         switch event.keyCode {
         case 53: close()
         case 48: panel.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
@@ -87,9 +146,28 @@ final class SettingsController: NSObject {
         return true
     }
 
+    private func handleAboutKey(_ event: NSEvent) -> Bool {
+        guard let about = aboutPanel else { return false }
+        switch event.keyCode {
+        case 53: close()
+        case 48: about.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
+        case 123: about.handle(key: .left)
+        case 124: about.handle(key: .right)
+        case 125: about.handle(key: .down)
+        case 126: about.handle(key: .up)
+        case 49, 36, 76: about.handle(key: .activate)
+        case 116: about.handle(scroll: .page(-1))
+        case 121: about.handle(scroll: .page(1))
+        case 115: about.handle(scroll: .home)
+        case 119: about.handle(scroll: .end)
+        default: return false
+        }
+        return true
+    }
+
     /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
     func handleOutsideClick(_ event: NSEvent) -> Bool {
-        guard isOpen, let panel else { return false }
+        guard isOpen, let panel = activeView else { return false }
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
         // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
         if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
@@ -114,10 +192,25 @@ final class SettingsController: NSObject {
         }
     }
 
+    private func apply(_ outcome: AboutOutcome) {
+        switch outcome {
+        case .none: break
+        case .close: close()
+        case .openLicences:
+            if let folder = resources?.appendingPathComponent(AboutContent.folderName, isDirectory: true) { NSWorkspace.shared.open(folder) }
+        case .openNotices:
+            if let file = resources?.appendingPathComponent(AboutContent.folderName).appendingPathComponent(AboutContent.noticesName),
+                FileManager.default.fileExists(atPath: file.path)
+            {
+                NSWorkspace.shared.open(file)
+            }
+        }
+    }
+
     // MARK: Motion
 
     /// Puts the panel where it belongs for the current progress.
-    private func place(_ view: SettingsPanelView) {
+    private func place(_ view: NSView) {
         guard let host else { return }
         var frame = SettingsLayout.panelFrame(client: host.bounds.size)
         frame.origin.x += SettingsLayout.slide(progress: progress)
@@ -148,7 +241,10 @@ final class SettingsController: NSObject {
         setProgress(target)
         animation = nil
         stop()
-        if target == 0 { panel?.isHidden = true }
+        if target == 0 {
+            panel?.isHidden = true
+            aboutPanel?.isHidden = true
+        }
     }
 
     private func stop() {
@@ -158,7 +254,7 @@ final class SettingsController: NSObject {
 
     private func setProgress(_ value: Double) {
         progress = value
-        if let panel { place(panel) }
+        if let view = activeView { place(view) }
         onProgress?(CGFloat(value))
     }
 }
