@@ -38,7 +38,7 @@ foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'lanterna-uninstall.exe', 'lanter
     if (-not (Test-Path (Join-Path $release $f))) { throw "Missing $release\$f" }
 }
 
-# Staging folder: the same files the Inno [Files] section installed, plus the uninstaller.
+# Staging folder: the program files, licences and the uninstaller.
 $work = Join-Path $root 'target\installer'
 $stage = Join-Path $work 'stage'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }

@@ -5,7 +5,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 pub use lanterna_kit::util::{Rect, fmt_time, interface_language, os_languages, wide};
 
 /// AppUserModelID shared by the process (taskbar grouping, "now playing" name) and the installer's
-/// Start menu shortcut (`installer/lanterna.iss`).
+/// Start menu shortcut (formerly in the Inno Setup script).
 pub const APP_USER_MODEL_ID: &str = "Lanterna.Player";
 
 /// The user's first preferred UI language (`it-IT`), falling back to the regional format locale.
