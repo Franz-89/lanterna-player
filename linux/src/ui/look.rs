@@ -35,6 +35,12 @@ impl Inner {
         self.s.borrow().projection.is_360()
     }
 
+    /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
+    /// instead (as on Windows, where the compass and the drag look go with the full window).
+    pub(super) fn drag_looks_around(&self) -> bool {
+        self.is_360() && !crate::window::is_pip()
+    }
+
     fn seconds(&self) -> f64 {
         self.s.borrow().epoch.elapsed().as_secs_f64()
     }

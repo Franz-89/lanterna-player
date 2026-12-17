@@ -60,7 +60,8 @@ impl Inner {
     /// The video changed shape (a new file, another aspect from the menu): the compact window
     /// keeps its width and follows.
     pub(super) fn refit_pip(&self) {
-        if window::is_pip() {
+        // Audio only has no shape to follow.
+        if window::is_pip() && self.s.borrow().video_size != (0, 0) {
             window::refit_pip(&self.window, self.display_aspect());
         }
     }

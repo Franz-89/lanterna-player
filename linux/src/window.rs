@@ -146,7 +146,7 @@ pub fn pip_size(aspect: f32, width: i32, max_h: Option<i32>) -> (i32, i32) {
         w = ((max_h as f32 * aspect).round() as i32).max(min_w);
         h = (w as f32 / aspect).round() as i32;
     }
-    (w, h.max(1))
+    (w, h.max(PIP_MIN_H))
 }
 
 /// What Picture-in-Picture remembers of the window it replaced.
@@ -161,6 +161,10 @@ struct PipSaved {
 #[derive(Debug, Default)]
 struct PipState {
     saved: Option<PipSaved>,
+    /// Counts the sessions: a size settling that belongs to an earlier one stops.
+    session: u32,
+    /// Aspect the compact window was last fitted to.
+    aspect: f32,
 }
 
 impl PipState {
@@ -170,11 +174,13 @@ impl PipState {
             return false;
         }
         self.saved = Some(PipSaved { size, maximized });
+        self.session += 1;
         true
     }
 
     /// Ends PiP: what to give the window back.
     fn end(&mut self) -> Option<PipSaved> {
+        self.session += 1;
         self.saved.take()
     }
 
@@ -203,6 +209,7 @@ pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspec
     if !PIP.with(|p| p.borrow_mut().begin(normal, window.is_maximized())) {
         return;
     }
+    PIP.with(|p| p.borrow_mut().aspect = aspect);
     window.add_css_class("lanterna-pip");
     header.set_visible(false);
     window.set_size_request(theme::PIP_MIN_W as i32, PIP_MIN_H);
@@ -219,10 +226,12 @@ pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspec
         // window had before (its answer can arrive after our request): ask for the compact size
         // until the window has kept it for a few ticks.
         let window = window.clone();
+        let session = PIP.with(|p| p.borrow().session);
         let (mut tries, mut stable) = (0, 0);
         glib::timeout_add_local(PIP_SETTLE_STEP, move || {
             tries += 1;
-            if !is_pip() || tries > PIP_SETTLE_TRIES {
+            // Stops with the session it belongs to (left, or entered again) and after a while.
+            if PIP.with(|p| p.borrow().session) != session || tries > PIP_SETTLE_TRIES {
                 return glib::ControlFlow::Break;
             }
             if window.is_maximized() || window.is_fullscreen() {
@@ -230,15 +239,19 @@ pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspec
             }
             if (window.width(), window.height()) == (w, h) {
                 stable += 1;
-                return if stable >= PIP_STABLE_TICKS {
+                // Kept for a few ticks: the late answer of the compositor did not undo it.
+                if stable >= PIP_STABLE_TICKS {
                     glib::ControlFlow::Break
                 } else {
                     glib::ControlFlow::Continue
-                };
+                }
+            } else if stable > 0 {
+                // It had the compact size and now has another: the user resized it. Leave it.
+                glib::ControlFlow::Break
+            } else {
+                window.set_default_size(w, h);
+                glib::ControlFlow::Continue
             }
-            stable = 0;
-            window.set_default_size(w, h);
-            glib::ControlFlow::Continue
         });
     }
 }
@@ -259,6 +272,16 @@ pub fn leave_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
 
 /// The video changed shape while in Picture-in-Picture: keeps the width, follows the aspect.
 pub fn refit_pip(window: &adw::ApplicationWindow, aspect: f32) {
+    // Only when the shape changed: a file of the same shape leaves the window as the user has it.
+    let changed = PIP.with(|p| {
+        let mut p = p.borrow_mut();
+        let changed = (p.aspect - aspect).abs() > 0.001;
+        p.aspect = aspect;
+        changed
+    });
+    if !changed {
+        return;
+    }
     let width = window.width().max(theme::PIP_MIN_W as i32);
     let (w, h) = pip_size(
         aspect,
@@ -607,7 +630,9 @@ mod tests {
 
     #[test]
     fn absurd_aspects_are_clamped() {
-        assert_eq!(pip_size(100.0, 400, None), (400, 100));
+        // Very wide videos keep a usable height (the picture is letterboxed).
+        assert_eq!(pip_size(100.0, 400, None), (400, PIP_MIN_H));
+        assert_eq!(pip_size(4.0, 400, None), (400, PIP_MIN_H));
         assert_eq!(pip_size(0.0, 400, None), (400, 1600));
     }
 
@@ -626,6 +651,19 @@ mod tests {
         assert!(pip.end().is_none());
         assert!(pip.begin((900, 500), false));
         assert_eq!(pip.end().unwrap().size, (900, 500));
+    }
+
+    #[test]
+    fn each_pip_session_has_its_own_number() {
+        let mut pip = PipState::default();
+        let before = pip.session;
+        pip.begin((900, 500), false);
+        let during = pip.session;
+        pip.end();
+        pip.begin((900, 500), false);
+        assert!(during != before && pip.session != during);
+        // A settling that started in an earlier session sees the number change and stops.
+        assert!(pip.session > during);
     }
 
     #[test]

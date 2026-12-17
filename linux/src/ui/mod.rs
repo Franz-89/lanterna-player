@@ -1683,7 +1683,7 @@ impl Inner {
             s.window_dragged = true;
         }
         self.cancel_click();
-        if self.is_360() {
+        if self.drag_looks_around() {
             // 360 video: the drag turns the view, starting from the point of the press.
             self.begin_look((fx, fy));
             self.look_move(x, y);
