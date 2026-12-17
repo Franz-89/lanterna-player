@@ -38,6 +38,17 @@ pub enum Buttons {
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
 pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
+    match crate::confirm::show(owner, text, buttons) {
+        Ok(answer) => answer,
+        Err(e) => {
+            log::warn!("cannot show the dialog, using the system one: {e}");
+            system_ask(owner, text, buttons)
+        }
+    }
+}
+
+/// The system message box, for when the dialog of the application cannot be created.
+fn system_ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     let (text, title) = (wide(text), wide(strings::app_name()));
     let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::OkCancel { MB_OKCANCEL } else { MB_YESNO };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.

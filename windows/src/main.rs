@@ -9,6 +9,7 @@
 
 mod app;
 mod cast;
+mod confirm;
 mod dialogs;
 mod engine;
 mod firewall;
@@ -53,6 +54,12 @@ struct Args {
     profile_dir: Option<PathBuf>,
     mpv_options: Vec<(String, String)>,
     dpi: Option<u32>,
+    /// Debug builds: show the confirmation dialogs and quit.
+    #[cfg(debug_assertions)]
+    debug_ask: bool,
+    /// Debug builds: interface language of `--debug-ask`.
+    #[cfg(debug_assertions)]
+    debug_lang: Option<String>,
 }
 
 impl Args {
@@ -63,6 +70,10 @@ impl Args {
             match a.to_string_lossy().as_ref() {
                 "--measure" => out.measure = true,
                 "--verbose" => out.verbose = true,
+                #[cfg(debug_assertions)]
+                "--debug-ask" => out.debug_ask = true,
+                #[cfg(debug_assertions)]
+                "--debug-lang" => out.debug_lang = it.next().and_then(|v| v.into_string().ok()),
                 "--profile-dir" => out.profile_dir = it.next().map(PathBuf::from),
                 "--dpi" => out.dpi = it.next().and_then(|v| v.to_string_lossy().parse().ok()).filter(|d| (48..=480).contains(d)),
                 "--mpv-opt" => {
@@ -92,6 +103,12 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(id.as_ptr()));
     }
     let args = Args::parse(std::env::args_os().skip(1));
+    #[cfg(debug_assertions)]
+    if args.debug_ask {
+        strings::set_language(util::interface_language(args.debug_lang.as_deref()).0);
+        confirm::debug_show();
+        return;
+    }
     // A second launch hands its file to the running window and leaves before loading anything.
     let instance_key = single::instance_key(args.profile_dir.as_deref());
     let _instance = if args.measure {

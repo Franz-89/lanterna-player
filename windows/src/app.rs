@@ -49,6 +49,7 @@ mod menu_ui;
 mod pip;
 mod about_ui;
 mod settings_ui;
+mod shortcuts_ui;
 mod uia_bridge;
 
 use self::osd::Osd;
@@ -170,6 +171,8 @@ pub struct App {
     /// A side panel is open (the settings, or the About panel when `about_open`).
     settings_open: bool,
     about_open: bool,
+    /// The keyboard shortcuts panel takes the overlay slot (F1).
+    shortcuts_open: bool,
     dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
 
@@ -350,6 +353,7 @@ impl App {
             topmost: false,
             settings_open: false,
             about_open: false,
+            shortcuts_open: false,
             dirty_settings: false,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
             info: None,
@@ -1873,6 +1877,7 @@ impl App {
                 | Command::VolumeStep(_)
                 | Command::ToggleMute
                 | Command::OpenSettings
+                | Command::ShowShortcuts
                 | Command::ShowMenu
         );
         if !works_without_media && !self.has_media {
@@ -1904,6 +1909,7 @@ impl App {
             }
             Command::ShowMenu => self.request_menu_at_keyboard_spot(),
             Command::OpenSettings => self.toggle_settings(),
+            Command::ShowShortcuts => self.toggle_shortcuts(),
             Command::TogglePip => self.toggle_pip(),
             Command::SeekSecs(s) => self.seek_relative(s),
             Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
