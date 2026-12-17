@@ -9,9 +9,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use gtk::glib;
@@ -57,7 +57,11 @@ pub struct Startup {
 impl Startup {
     /// Starts creating the player. `file` is handed back by [`Startup::renderer_attached`] once the renderer is attached
     /// ([`Startup::renderer_attached`]): mpv refuses to start video without a render context.
-    pub fn begin(file: Option<PathBuf>, settings: Settings, listener: Arc<dyn PlayerListener>) -> Startup {
+    pub fn begin(
+        file: Option<PathBuf>,
+        settings: Settings,
+        listener: Arc<dyn PlayerListener>,
+    ) -> Startup {
         let (to_thread, messages) = mpsc::channel();
         let quitting = Arc::new(AtomicBool::new(false));
         let thread_quitting = quitting.clone();
@@ -67,13 +71,18 @@ impl Startup {
         let thread = match spawned {
             Ok(handle) => Some(handle),
             Err(e) => {
-                post(Event::StartupFailed(format!("cannot start the player thread: {e}")));
+                post(Event::StartupFailed(format!(
+                    "cannot start the player thread: {e}"
+                )));
                 None
             }
         };
         Startup {
             to_thread,
-            requests: RefCell::new(Requests { pending: file, attached: false }),
+            requests: RefCell::new(Requests {
+                pending: file,
+                attached: false,
+            }),
             quitting,
             thread: RefCell::new(thread),
         }
@@ -123,7 +132,12 @@ impl Startup {
 }
 
 /// The start-up thread: waits for the window, creates the player.
-fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Settings, listener: Arc<dyn PlayerListener>) {
+fn run(
+    messages: &mpsc::Receiver<Message>,
+    quitting: &AtomicBool,
+    settings: Settings,
+    listener: Arc<dyn PlayerListener>,
+) {
     // A second launch only hands its file over to the first one and exits: it must not start anything.
     if !matches!(messages.recv(), Ok(Message::Primary(true))) {
         return;
@@ -147,10 +161,14 @@ fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Sett
 
 /// The libmpv to load: the system one, or the one named by `LANTERNA_MPV_DLL`.
 pub fn libmpv_path() -> PathBuf {
-    std::env::var_os("LANTERNA_MPV_DLL").map_or_else(|| PathBuf::from(LIBMPV_DEFAULT), PathBuf::from)
+    std::env::var_os("LANTERNA_MPV_DLL")
+        .map_or_else(|| PathBuf::from(LIBMPV_DEFAULT), PathBuf::from)
 }
 
-fn create_player(settings: Settings, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>, String> {
+fn create_player(
+    settings: Settings,
+    listener: Arc<dyn PlayerListener>,
+) -> Result<Arc<Player>, String> {
     let mut config = PlayerConfig::new(libmpv_path(), default_dirs().data_dir);
     config.settings = settings;
     config.render_api = true;

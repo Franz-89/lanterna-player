@@ -17,7 +17,9 @@ static EMITTED: AtomicBool = AtomicBool::new(false);
 /// Milliseconds the process has existed according to the kernel (start time from `/proc`,
 /// 10 ms resolution), or 0 when it cannot be read.
 fn elapsed_since_process_start_ms() -> i64 {
-    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else { return 0 };
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0;
+    };
     // The command name (field 2) may contain spaces; fields resume after its closing parenthesis.
     // `starttime` is field 22, i.e. the 20th field after the parenthesis (state is the first).
     let Some(start_ticks) = stat
@@ -27,7 +29,10 @@ fn elapsed_since_process_start_ms() -> i64 {
     else {
         return 0;
     };
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: `now` is a valid out-parameter and the clock id is a constant.
     let ok = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } == 0;
     // SAFETY: plain query with a constant argument.
@@ -46,7 +51,9 @@ pub fn init() {
 
 /// Milliseconds since process creation.
 pub fn now_ms() -> i64 {
-    ORIGIN.get().map_or(0, |(at, offset)| offset + i64::try_from(at.elapsed().as_millis()).unwrap_or(0))
+    ORIGIN.get().map_or(0, |(at, offset)| {
+        offset + i64::try_from(at.elapsed().as_millis()).unwrap_or(0)
+    })
 }
 
 /// The window has been painted for the first time (first call only).
@@ -63,7 +70,9 @@ pub fn mark_loaded() {
 /// drawn before the file is loaded (the black one) do not count.
 pub fn mark_first_frame() -> bool {
     LOADED_MS.load(Ordering::Relaxed) >= 0
-        && FIRST_FRAME_MS.compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        && FIRST_FRAME_MS
+            .compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
 }
 
 /// Writes the timing line to stdout and appends it to `timings.log` in the data directory.
@@ -81,7 +90,11 @@ pub fn emit() {
     );
     let dir = lanterna_core::default_dirs().data_dir;
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("timings.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("timings.log"))
+    {
         let _ = writeln!(f, "{line}");
     }
     println!("{line}");

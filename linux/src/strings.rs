@@ -127,7 +127,11 @@ pub fn volume(percent: f64) -> String {
 
 pub fn seek_offset(secs: f64) -> String {
     let s = secs.round() as i64;
-    if s >= 0 { format!("+{s} s") } else { format!("\u{2212}{} s", -s) }
+    if s >= 0 {
+        format!("+{s} s")
+    } else {
+        format!("\u{2212}{} s", -s)
+    }
 }
 
 pub fn speed(factor: f64) -> String {
@@ -146,7 +150,11 @@ pub fn resume(secs: f64) -> String {
 }
 
 pub fn chapter(index: usize, title: &str) -> String {
-    if title.is_empty() { format!("Capitolo {}", index + 1) } else { format!("Capitolo {}: {title}", index + 1) }
+    if title.is_empty() {
+        format!("Capitolo {}", index + 1)
+    } else {
+        format!("Capitolo {}: {title}", index + 1)
+    }
 }
 
 pub fn subtitle_track(label: &str) -> String {
@@ -193,7 +201,9 @@ pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
     if let Some(l) = lang {
         let name = language_name(l).map_or_else(|| l.to_uppercase(), str::to_string);
         return match title {
-            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) => format!("{name} ({t})"),
+            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) => {
+                format!("{name} ({t})")
+            }
             _ => name,
         };
     }
@@ -213,7 +223,10 @@ mod tests {
         assert_eq!(window_title(Some("Film")), "Film \u{2014} Lanterna");
         assert_eq!(field_of_view(75), "Campo visivo 75\u{b0}");
         assert_eq!(heading(90), "Direzione 90\u{b0}");
-        assert_eq!(compass_help(90, 75), "Direzione 90\u{b0}, campo visivo 75\u{b0}");
+        assert_eq!(
+            compass_help(90, 75),
+            "Direzione 90\u{b0}, campo visivo 75\u{b0}"
+        );
         assert_eq!(volume(79.6), "Volume 80 %");
         assert_eq!(seek_offset(5.0), "+5 s");
         assert_eq!(seek_offset(-10.0), "\u{2212}10 s");
@@ -228,7 +241,10 @@ mod tests {
     #[test]
     fn track_labels() {
         assert_eq!(track_label(None, Some("ita"), 1), "Italiano");
-        assert_eq!(track_label(Some("Commento"), Some("eng"), 2), "Inglese (Commento)");
+        assert_eq!(
+            track_label(Some("Commento"), Some("eng"), 2),
+            "Inglese (Commento)"
+        );
         assert_eq!(track_label(Some("Italiano"), Some("ita"), 2), "Italiano");
         assert_eq!(track_label(None, Some("xyz"), 3), "XYZ");
         assert_eq!(track_label(None, None, 4), "Traccia 4");

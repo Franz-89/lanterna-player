@@ -28,18 +28,26 @@ impl GlLoader {
     /// Picks the lookup function that matches the current GL context. Call with the context current.
     pub fn for_current_context() -> GlLoader {
         if let Some(glx) = glx_lookup() {
-            return GlLoader { get_proc_address: Some(glx) };
+            return GlLoader {
+                get_proc_address: Some(glx),
+            };
         }
         let egl = open(&[c"libEGL.so.1"]);
-        GlLoader { get_proc_address: egl.and_then(|lib| symbol(lib, c"eglGetProcAddress")).map(|p| {
-            // SAFETY: `eglGetProcAddress` has this signature in EGL 1.0 and later.
-            unsafe { std::mem::transmute::<*mut c_void, GetProcAddress>(p) }
-        }) }
+        GlLoader {
+            get_proc_address: egl
+                .and_then(|lib| symbol(lib, c"eglGetProcAddress"))
+                .map(|p| {
+                    // SAFETY: `eglGetProcAddress` has this signature in EGL 1.0 and later.
+                    unsafe { std::mem::transmute::<*mut c_void, GetProcAddress>(p) }
+                }),
+        }
     }
 
     /// Address of the GL function `name`, or 0 when it does not exist.
     pub fn address(&self, name: &str) -> usize {
-        let Ok(name) = CString::new(name) else { return 0 };
+        let Ok(name) = CString::new(name) else {
+            return 0;
+        };
         if let Some(lookup) = self.get_proc_address {
             // SAFETY: `name` is a valid NUL-terminated string and the lookup function is a loader
             // entry point that tolerates unknown names.

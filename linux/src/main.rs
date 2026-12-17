@@ -18,11 +18,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use adw::prelude::*;
-use gtk::{gio, glib};
 use crate::controller::{Bridge, Controller, Update};
 use crate::startup::{Event, Startup};
 use crate::video::VideoView;
+use adw::prelude::*;
+use gtk::{gio, glib};
 
 /// Longest a `--measure` run with a file may take before it reports and quits.
 const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
@@ -50,7 +50,11 @@ fn main() -> glib::ExitCode {
             !is_measure
         })
         .collect();
-    let file = args.iter().skip(1).find(|arg| !arg.starts_with('-')).map(PathBuf::from);
+    let file = args
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .map(PathBuf::from);
     let has_file = file.is_some();
 
     // The player thread starts here and creates the player once the window has painted.
@@ -158,7 +162,13 @@ fn fail_measure(app: &adw::Application, measure: bool) {
 
 /// Shows the window, creating it on first use; later calls (a second launch handing over a file)
 /// reuse it.
-fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, measure: bool, has_file: bool) {
+fn show(
+    app: &adw::Application,
+    session: &Session,
+    file: Option<&gio::File>,
+    measure: bool,
+    has_file: bool,
+) {
     let title = window::title_for(file);
     if let Some(existing) = app.active_window() {
         // The title follows the file once it has loaded (a file that fails must not rename the window).
@@ -195,17 +205,21 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
 
     let startup_thread = session.startup.clone();
     let quit_app = app.clone();
-    let initial = window::initial_size(session.controller.settings().window.as_ref(), window::first_monitor_size());
-    let (window, sizing, parts) = window::build(app, &title, video.widget(), initial, has_file, move || {
-        timing::mark_window();
-        if measure && !has_file {
-            // Nothing to play: report and leave without ever creating the player.
-            timing::emit();
-            quit_app.quit();
-        } else {
-            startup_thread.window_painted();
-        }
-    });
+    let initial = window::initial_size(
+        session.controller.settings().window.as_ref(),
+        window::first_monitor_size(),
+    );
+    let (window, sizing, parts) =
+        window::build(app, &title, video.widget(), initial, has_file, move || {
+            timing::mark_window();
+            if measure && !has_file {
+                // Nothing to play: report and leave without ever creating the player.
+                timing::emit();
+                quit_app.quit();
+            } else {
+                startup_thread.window_painted();
+            }
+        });
 
     if measure && has_file {
         // The measure must end even when no frame is ever drawn (no GL, a file that fails to
@@ -235,9 +249,11 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
         move |_, update| match update {
             Update::Loaded(info) => {
                 sizing.fit_to_video(&window, (info.video_width, info.video_height));
-                let name = info.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| {
-                    window::title_for(Some(&gio::File::for_path(&info.path)))
-                });
+                let name = info
+                    .title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| window::title_for(Some(&gio::File::for_path(&info.path))));
                 window.set_title(Some(&name));
             }
             Update::Failed(message) | Update::Error(message) => {

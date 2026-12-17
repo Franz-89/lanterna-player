@@ -17,7 +17,13 @@ pub enum Aspect {
 }
 
 impl Aspect {
-    pub const ALL: [Aspect; 5] = [Aspect::Auto, Aspect::Wide16x9, Aspect::Standard4x3, Aspect::Cinema21x9, Aspect::Square];
+    pub const ALL: [Aspect; 5] = [
+        Aspect::Auto,
+        Aspect::Wide16x9,
+        Aspect::Standard4x3,
+        Aspect::Cinema21x9,
+        Aspect::Square,
+    ];
 
     /// Width / height to force, `None` for the file's own.
     pub fn ratio(self) -> Option<f64> {
@@ -95,17 +101,47 @@ pub struct MenuState {
 pub enum Entry {
     /// `accel` is the shortcut shown next to the label (GTK accelerator syntax); it is only a hint,
     /// the key handler of the window does the work.
-    Item { action: Action, label: String, checked: bool, radio: bool, enabled: bool, accel: Option<&'static str> },
-    Submenu { label: String, enabled: bool, items: Vec<Entry> },
+    Item {
+        action: Action,
+        label: String,
+        checked: bool,
+        radio: bool,
+        enabled: bool,
+        accel: Option<&'static str>,
+    },
+    Submenu {
+        label: String,
+        enabled: bool,
+        items: Vec<Entry>,
+    },
     Separator,
 }
 
 fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
-    Entry::Item { action, label: label.into(), checked, radio: true, enabled: true, accel: None }
+    Entry::Item {
+        action,
+        label: label.into(),
+        checked,
+        radio: true,
+        enabled: true,
+        accel: None,
+    }
 }
 
-fn plain(action: Action, label: impl Into<String>, enabled: bool, accel: Option<&'static str>) -> Entry {
-    Entry::Item { action, label: label.into(), checked: false, radio: false, enabled, accel }
+fn plain(
+    action: Action,
+    label: impl Into<String>,
+    enabled: bool,
+    accel: Option<&'static str>,
+) -> Entry {
+    Entry::Item {
+        action,
+        label: label.into(),
+        checked: false,
+        radio: false,
+        enabled,
+        accel,
+    }
 }
 
 pub fn speed_label(v: f64) -> String {
@@ -125,24 +161,91 @@ pub fn speed_label(v: f64) -> String {
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let audio: Vec<Entry> = if s.audio.is_empty() {
-        vec![plain(Action::Audio(0), strings::MENU_NO_TRACKS, false, None)]
+        vec![plain(
+            Action::Audio(0),
+            strings::MENU_NO_TRACKS,
+            false,
+            None,
+        )]
     } else {
-        s.audio.iter().map(|t| radio(Action::Audio(t.id), t.label.clone(), s.audio_current == Some(t.id))).collect()
+        s.audio
+            .iter()
+            .map(|t| {
+                radio(
+                    Action::Audio(t.id),
+                    t.label.clone(),
+                    s.audio_current == Some(t.id),
+                )
+            })
+            .collect()
     };
-    let mut subtitles = vec![radio(Action::Subtitle(None), strings::SUBTITLES_NONE, s.subtitle_current.is_none())];
-    subtitles.extend(s.subtitles.iter().map(|t| radio(Action::Subtitle(Some(t.id)), t.label.clone(), s.subtitle_current == Some(t.id))));
+    let mut subtitles = vec![radio(
+        Action::Subtitle(None),
+        strings::SUBTITLES_NONE,
+        s.subtitle_current.is_none(),
+    )];
+    subtitles.extend(s.subtitles.iter().map(|t| {
+        radio(
+            Action::Subtitle(Some(t.id)),
+            t.label.clone(),
+            s.subtitle_current == Some(t.id),
+        )
+    }));
     subtitles.push(Entry::Separator);
-    subtitles.push(plain(Action::LoadSubtitles, strings::LOAD_SUBTITLES, s.has_media, None));
-    let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
-    let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
+    subtitles.push(plain(
+        Action::LoadSubtitles,
+        strings::LOAD_SUBTITLES,
+        s.has_media,
+        None,
+    ));
+    let speeds = SPEEDS
+        .iter()
+        .map(|v| {
+            radio(
+                Action::Speed(*v),
+                speed_label(*v),
+                (s.speed - v).abs() < 0.005,
+            )
+        })
+        .collect();
+    let aspects = Aspect::ALL
+        .iter()
+        .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
+        .collect();
     vec![
-        Entry::Submenu { label: strings::MENU_AUDIO.into(), enabled: !s.audio.is_empty(), items: audio },
-        Entry::Submenu { label: strings::MENU_SUBTITLES.into(), enabled: s.has_media, items: subtitles },
-        Entry::Submenu { label: strings::MENU_SPEED.into(), enabled: s.has_media, items: speeds },
-        Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: s.has_media, items: aspects },
+        Entry::Submenu {
+            label: strings::MENU_AUDIO.into(),
+            enabled: !s.audio.is_empty(),
+            items: audio,
+        },
+        Entry::Submenu {
+            label: strings::MENU_SUBTITLES.into(),
+            enabled: s.has_media,
+            items: subtitles,
+        },
+        Entry::Submenu {
+            label: strings::MENU_SPEED.into(),
+            enabled: s.has_media,
+            items: speeds,
+        },
+        Entry::Submenu {
+            label: strings::MENU_ASPECT.into(),
+            enabled: s.has_media,
+            items: aspects,
+        },
         Entry::Separator,
-        plain(Action::OpenFile, strings::MENU_OPEN_FILE, true, Some("<Control>o")),
-        plain(Action::OpenSettings, strings::MENU_SETTINGS, true, Some("<Control>comma")),
+        plain(
+            Action::OpenFile,
+            strings::MENU_OPEN_FILE,
+            true,
+            Some("<Control>o"),
+        ),
+        plain(
+            Action::OpenSettings,
+            strings::MENU_SETTINGS,
+            true,
+            Some("<Control>comma"),
+        ),
         plain(Action::OpenAbout, strings::MENU_ABOUT, true, None),
     ]
 }
@@ -154,9 +257,21 @@ mod tests {
     fn state() -> MenuState {
         MenuState {
             has_media: true,
-            audio: vec![TrackItem { id: 1, label: "Italiano".into() }, TrackItem { id: 2, label: "Inglese".into() }],
+            audio: vec![
+                TrackItem {
+                    id: 1,
+                    label: "Italiano".into(),
+                },
+                TrackItem {
+                    id: 2,
+                    label: "Inglese".into(),
+                },
+            ],
             audio_current: Some(2),
-            subtitles: vec![TrackItem { id: 1, label: "Italiano".into() }],
+            subtitles: vec![TrackItem {
+                id: 1,
+                label: "Italiano".into(),
+            }],
             subtitle_current: None,
             speed: 1.0,
             aspect: Aspect::Wide16x9,
@@ -174,7 +289,11 @@ mod tests {
         items(e)
             .iter()
             .filter_map(|i| match i {
-                Entry::Item { label, checked: true, .. } => Some(label.clone()),
+                Entry::Item {
+                    label,
+                    checked: true,
+                    ..
+                } => Some(label.clone()),
                 _ => None,
             })
             .collect()
@@ -198,15 +317,33 @@ mod tests {
             .map(|e| match e {
                 Entry::Submenu { label, .. } => label.as_str(),
                 Entry::Separator => "-",
-                Entry::Item { action: Action::OpenFile, .. } => "open",
-                Entry::Item { action: Action::OpenSettings, .. } => "settings",
-                Entry::Item { action: Action::OpenAbout, .. } => "about",
+                Entry::Item {
+                    action: Action::OpenFile,
+                    ..
+                } => "open",
+                Entry::Item {
+                    action: Action::OpenSettings,
+                    ..
+                } => "settings",
+                Entry::Item {
+                    action: Action::OpenAbout,
+                    ..
+                } => "about",
                 _ => "?",
             })
             .collect();
         assert_eq!(
             shape,
-            [strings::MENU_AUDIO, strings::MENU_SUBTITLES, strings::MENU_SPEED, strings::MENU_ASPECT, "-", "open", "settings", "about"]
+            [
+                strings::MENU_AUDIO,
+                strings::MENU_SUBTITLES,
+                strings::MENU_SPEED,
+                strings::MENU_ASPECT,
+                "-",
+                "open",
+                "settings",
+                "about"
+            ]
         );
     }
 
@@ -229,9 +366,21 @@ mod tests {
     #[test]
     fn speeds_and_aspects_are_the_windows_lists() {
         let e = build(&state());
-        let speeds: Vec<String> = ["0,5\u{d7}", "0,75\u{d7}", strings::SPEED_NORMAL, "1,25\u{d7}", "1,5\u{d7}", "2\u{d7}"].map(String::from).to_vec();
+        let speeds: Vec<String> = [
+            "0,5\u{d7}",
+            "0,75\u{d7}",
+            strings::SPEED_NORMAL,
+            "1,25\u{d7}",
+            "1,5\u{d7}",
+            "2\u{d7}",
+        ]
+        .map(String::from)
+        .to_vec();
         assert_eq!(labels(&e[2]), speeds);
-        assert_eq!(labels(&e[3]), vec![strings::ASPECT_AUTO, "16:9", "4:3", "21:9", "1:1"]);
+        assert_eq!(
+            labels(&e[3]),
+            vec![strings::ASPECT_AUTO, "16:9", "4:3", "21:9", "1:1"]
+        );
     }
 
     #[test]
@@ -239,19 +388,49 @@ mod tests {
         let e = build(&state());
         let sub = items(&e[1]);
         assert!(matches!(sub[sub.len() - 2], Entry::Separator));
-        assert!(matches!(&sub[sub.len() - 1], Entry::Item { action: Action::LoadSubtitles, enabled: true, .. }));
+        assert!(matches!(
+            &sub[sub.len() - 1],
+            Entry::Item {
+                action: Action::LoadSubtitles,
+                enabled: true,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn menu_without_media_disables_what_needs_a_file() {
-        let entries = build(&MenuState { speed: 1.0, ..MenuState::default() });
+        let entries = build(&MenuState {
+            speed: 1.0,
+            ..MenuState::default()
+        });
         for e in &entries[..4] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
-        assert!(matches!(&entries[5], Entry::Item { action: Action::OpenFile, enabled: true, .. }));
-        assert!(matches!(entries.last(), Some(Entry::Item { action: Action::OpenAbout, enabled: true, .. })), "About is the last entry");
+        assert!(matches!(
+            &entries[5],
+            Entry::Item {
+                action: Action::OpenFile,
+                enabled: true,
+                ..
+            }
+        ));
+        assert!(
+            matches!(
+                entries.last(),
+                Some(Entry::Item {
+                    action: Action::OpenAbout,
+                    enabled: true,
+                    ..
+                })
+            ),
+            "About is the last entry"
+        );
         let audio = items(&entries[0]);
-        assert!(matches!(&audio[0], Entry::Item { enabled: false, .. }), "an empty audio list shows a disabled placeholder");
+        assert!(
+            matches!(&audio[0], Entry::Item { enabled: false, .. }),
+            "an empty audio list shows a disabled placeholder"
+        );
     }
 
     #[test]

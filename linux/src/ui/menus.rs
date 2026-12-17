@@ -45,7 +45,11 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
 fn menu_item(label: &str, action: &Action, enabled: bool, accel: Option<&str>) -> gio::MenuItem {
     let item = gio::MenuItem::new(Some(label), None);
     // An action that is never enabled greys the item out (a placeholder or a choice that needs a file).
-    let (name, target) = if enabled { route(action) } else { ("player.disabled", None) };
+    let (name, target) = if enabled {
+        route(action)
+    } else {
+        ("player.disabled", None)
+    };
     item.set_action_and_target_value(Some(name), target.as_ref());
     if let Some(accel) = accel {
         // Only shown next to the label: the key handler of the window runs the shortcut.
@@ -64,10 +68,24 @@ fn fill(entries: &[Entry]) -> gio::Menu {
                 menu.append_section(None, &section);
                 section = gio::Menu::new();
             }
-            Entry::Item { action, label, enabled, accel, .. } => section.append_item(&menu_item(label, action, *enabled, *accel)),
-            Entry::Submenu { label, enabled: true, items } => section.append_item(&gio::MenuItem::new_submenu(Some(label), &fill(items))),
+            Entry::Item {
+                action,
+                label,
+                enabled,
+                accel,
+                ..
+            } => section.append_item(&menu_item(label, action, *enabled, *accel)),
+            Entry::Submenu {
+                label,
+                enabled: true,
+                items,
+            } => section.append_item(&gio::MenuItem::new_submenu(Some(label), &fill(items))),
             // A disabled submenu is a greyed-out item.
-            Entry::Submenu { label, enabled: false, .. } => section.append_item(&menu_item(label, &Action::OpenAbout, false, None)),
+            Entry::Submenu {
+                label,
+                enabled: false,
+                ..
+            } => section.append_item(&menu_item(label, &Action::OpenAbout, false, None)),
         }
     }
     menu.append_section(None, &section);
@@ -77,7 +95,12 @@ fn fill(entries: &[Entry]) -> gio::Menu {
 fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
     for entry in entries {
         match entry {
-            Entry::Item { action, checked: true, radio: true, .. } => out.push(*action),
+            Entry::Item {
+                action,
+                checked: true,
+                radio: true,
+                ..
+            } => out.push(*action),
             Entry::Submenu { items, .. } => checked_targets(items, out),
             _ => {}
         }
@@ -96,7 +119,12 @@ fn subtitles_dialog() -> gtk::FileDialog {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&subs);
     filters.append(&all);
-    gtk::FileDialog::builder().title(strings::LOAD_SUBTITLES_TITLE).modal(true).filters(&filters).default_filter(&subs).build()
+    gtk::FileDialog::builder()
+        .title(strings::LOAD_SUBTITLES_TITLE)
+        .modal(true)
+        .filters(&filters)
+        .default_filter(&subs)
+        .build()
 }
 
 impl Inner {
@@ -121,16 +149,15 @@ impl Inner {
             "audio",
             glib::VariantTy::INT64,
             NONE_I64.to_variant(),
-            Box::new(|i, p| {
-                p.get::<i64>().is_some_and(|id| i.pick_audio(id))
-            }),
+            Box::new(|i, p| p.get::<i64>().is_some_and(|id| i.pick_audio(id))),
         );
         stateful(
             "subtitle",
             glib::VariantTy::INT64,
             NONE_I64.to_variant(),
             Box::new(|i, p| {
-                p.get::<i64>().is_some_and(|id| i.pick_subtitle((id >= 0).then_some(id)))
+                p.get::<i64>()
+                    .is_some_and(|id| i.pick_subtitle((id >= 0).then_some(id)))
             }),
         );
         stateful(
@@ -138,7 +165,9 @@ impl Inner {
             glib::VariantTy::DOUBLE,
             (-1.0f64).to_variant(),
             Box::new(|i, p| {
-                let Some(v) = p.get::<f64>() else { return false };
+                let Some(v) = p.get::<f64>() else {
+                    return false;
+                };
                 i.controller.set_speed(v);
                 i.osd(&strings::speed(v), theme::OSD_HOLD);
                 true
@@ -149,7 +178,9 @@ impl Inner {
             glib::VariantTy::STRING,
             String::new().to_variant(),
             Box::new(|i, p| {
-                let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) else { return false };
+                let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) else {
+                    return false;
+                };
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
                 i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
@@ -214,7 +245,11 @@ impl Inner {
         }
         self.header.pack_end(&button);
 
-        let _ = self.menus.set(Menus { button, context, actions });
+        let _ = self.menus.set(Menus {
+            button,
+            context,
+            actions,
+        });
         self.refresh_menu();
 
         let click = gtk::GestureClick::new();
@@ -259,7 +294,9 @@ impl Inner {
                 i.s.borrow_mut().popover_open = false;
                 // The focus must not stay on an item of the closed menu: the key handler would
                 // take that for a menu that still wants the keys.
-                if gtk::prelude::RootExt::focus(&i.window).is_some_and(|w| w.is_ancestor(popover) || w == *popover.upcast_ref::<gtk::Widget>()) {
+                if gtk::prelude::RootExt::focus(&i.window).is_some_and(|w| {
+                    w.is_ancestor(popover) || w == *popover.upcast_ref::<gtk::Widget>()
+                }) {
                     gtk::prelude::GtkWindowExt::set_focus(&i.window, None::<&gtk::Widget>);
                 }
                 // The idle countdown starts again from here.
@@ -270,14 +307,19 @@ impl Inner {
 
     /// Rebuilds the model from the player, and the states of the radio actions with it.
     pub(super) fn refresh_menu(self: &Rc<Self>) {
-        let Some(menus) = self.menus.get() else { return };
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
         let st = self.controller.state();
         let tracks = self.controller.tracks();
         let of = |kind: TrackKind| -> Vec<TrackItem> {
             tracks
                 .iter()
                 .filter(|t| t.kind == kind)
-                .map(|t| TrackItem { id: t.id, label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id) })
+                .map(|t| TrackItem {
+                    id: t.id,
+                    label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
+                })
                 .collect()
         };
         let (wanted, aspect) = {
@@ -300,7 +342,11 @@ impl Inner {
         menus.context.set_menu_model(Some(&model));
         menus.button.set_menu_model(Some(&model));
         let set = |name: &str, state: glib::Variant| {
-            if let Some(action) = menus.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            if let Some(action) = menus
+                .actions
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
                 action.set_state(&state);
             }
         };
@@ -315,30 +361,49 @@ impl Inner {
                 set(name.trim_start_matches("player."), target);
             }
         }
-        if let Some(action) = menus.actions.lookup_action("load-subtitles").and_downcast::<gio::SimpleAction>() {
+        if let Some(action) = menus
+            .actions
+            .lookup_action("load-subtitles")
+            .and_downcast::<gio::SimpleAction>()
+        {
             action.set_enabled(wanted);
         }
     }
 
     /// Opens the context menu with its corner at `(x, y)` (overlay coordinates).
     pub(super) fn popup_context_menu(self: &Rc<Self>, x: f64, y: f64) {
-        let Some(menus) = self.menus.get() else { return };
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
         self.refresh_menu();
-        menus.context.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        menus
+            .context
+            .set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         menus.context.popup();
     }
 
     /// The keyboard way in (Shift+F10, the Menu key): at the pointer, or the middle of the video.
     pub(super) fn popup_context_menu_from_keyboard(self: &Rc<Self>) {
         let at = self.s.borrow().mouse;
-        let (x, y) = at.map_or((f64::from(self.overlay.width()) / 2.0, f64::from(self.overlay.height()) / 2.0), |(x, y)| (f64::from(x), f64::from(y)));
+        let (x, y) = at.map_or(
+            (
+                f64::from(self.overlay.width()) / 2.0,
+                f64::from(self.overlay.height()) / 2.0,
+            ),
+            |(x, y)| (f64::from(x), f64::from(y)),
+        );
         self.popup_context_menu(x, y);
     }
 
     /// Selects an audio track; false when the file no longer has it (the menu was built for another).
     fn pick_audio(self: &Rc<Self>, id: i64) -> bool {
         let tracks = self.controller.tracks();
-        let Some(t) = tracks.iter().find(|t| t.kind == TrackKind::Audio && t.id == id) else { return false };
+        let Some(t) = tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.id == id)
+        else {
+            return false;
+        };
         let label = strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id);
         self.controller.select_audio(id);
         self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
@@ -350,9 +415,18 @@ impl Inner {
         let text = match id {
             Some(id) => {
                 let tracks = self.controller.tracks();
-                let Some(t) = tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.id == id) else { return false };
+                let Some(t) = tracks
+                    .iter()
+                    .find(|t| t.kind == TrackKind::Subtitle && t.id == id)
+                else {
+                    return false;
+                };
                 self.s.borrow_mut().last_subtitle = Some(id);
-                strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id))
+                strings::subtitle_track(&strings::track_label(
+                    t.title.as_deref(),
+                    t.lang.as_deref(),
+                    t.id,
+                ))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {

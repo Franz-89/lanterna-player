@@ -63,7 +63,10 @@ pub(super) fn discover_licences(bases: &[PathBuf]) -> Licences {
 /// installed data folders.
 fn licence_bases() -> Vec<PathBuf> {
     let mut bases = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
         bases.push(dir.join("../share/lanterna"));
         bases.push(dir);
     }
@@ -112,7 +115,10 @@ impl Inner {
     // ------------------------------------------------------------------ opening and closing
 
     pub(super) fn toggle_settings(self: &Rc<Self>) {
-        let showing_settings = self.panel_open() && self.layer.read(|m| matches!(m.panel, Some(Panel::Settings(_))));
+        let showing_settings = self.panel_open()
+            && self
+                .layer
+                .read(|m| matches!(m.panel, Some(Panel::Settings(_))));
         if showing_settings {
             self.close_panel();
         } else {
@@ -131,7 +137,14 @@ impl Inner {
         let found = cached.unwrap_or_else(|| discover_licences(&licence_bases()));
         let (has_folder, has_notices) = (found.folder.is_some(), found.notices.is_some());
         self.s.borrow_mut().licences = Some(found.clone());
-        self.show_panel(|height| Panel::About(AboutPanel::new(found.components, has_folder, has_notices, height)));
+        self.show_panel(|height| {
+            Panel::About(AboutPanel::new(
+                found.components,
+                has_folder,
+                has_notices,
+                height,
+            ))
+        });
     }
 
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
@@ -269,7 +282,9 @@ impl Inner {
 
     /// The button went up (or the gesture ended). Returns true when it finished a press on the panel.
     pub(super) fn panel_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
-        let Some(part) = self.s.borrow_mut().panel_pressed.take() else { return false };
+        let Some(part) = self.s.borrow_mut().panel_pressed.take() else {
+            return false;
+        };
         self.set_panel_pressed(None);
         if self.panel_hit(x, y) == Some(Some(part)) {
             self.panel_click(part);
@@ -309,7 +324,9 @@ impl Inner {
         if !self.panel_open() {
             return false;
         }
-        let Some((x, y)) = self.s.borrow().mouse else { return false };
+        let Some((x, y)) = self.s.borrow().mouse else {
+            return false;
+        };
         if self.panel_hit(x, y).is_none() {
             return false;
         }
@@ -365,7 +382,12 @@ impl Inner {
     // ------------------------------------------------------------------ keyboard
 
     /// Keys the open panel consumes; everything else keeps its normal meaning. Returns true when used.
-    pub(super) fn panel_key(self: &Rc<Self>, key: gdk::Key, keycode: u32, state: gdk::ModifierType) -> bool {
+    pub(super) fn panel_key(
+        self: &Rc<Self>,
+        key: gdk::Key,
+        keycode: u32,
+        state: gdk::ModifierType,
+    ) -> bool {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let alt = state.contains(gdk::ModifierType::ALT_MASK);
@@ -441,7 +463,11 @@ impl Inner {
         if height_px == 0 {
             return;
         }
-        let inset = if wanted { layout::subtitle_inset_px(t, scale) } else { None };
+        let inset = if wanted {
+            layout::subtitle_inset_px(t, scale)
+        } else {
+            None
+        };
         // What mpv is told is a whole percentage: many steps of the fade give the same one.
         let pos = layout::sub_pos_for_inset(inset, height_px);
         let changed = std::mem::replace(&mut self.s.borrow_mut().sub_pos, pos) != pos;
@@ -461,7 +487,8 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lanterna-about-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lanterna-about-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -470,7 +497,10 @@ mod tests {
     #[test]
     fn nothing_installed_gives_an_empty_list_and_no_buttons() {
         let empty = temp("none");
-        assert_eq!(discover_licences(&[empty.clone(), PathBuf::from("/nonexistent/lanterna")]), Licences::default());
+        assert_eq!(
+            discover_licences(&[empty.clone(), PathBuf::from("/nonexistent/lanterna")]),
+            Licences::default()
+        );
         let _ = std::fs::remove_dir_all(empty);
     }
 
@@ -478,7 +508,11 @@ mod tests {
     fn the_first_folder_with_licences_wins() {
         let (a, b) = (temp("a"), temp("b"));
         std::fs::create_dir_all(b.join("licenses")).unwrap();
-        std::fs::write(b.join("licenses/README.txt"), "libass 0.17.5 (ISC)  https://example.org/x.tar.xz\n").unwrap();
+        std::fs::write(
+            b.join("licenses/README.txt"),
+            "libass 0.17.5 (ISC)  https://example.org/x.tar.xz\n",
+        )
+        .unwrap();
         std::fs::write(b.join(NOTICES_FILE), "notices").unwrap();
         let found = discover_licences(&[a.clone(), b.clone()]);
         assert_eq!(found.components.len(), 1);

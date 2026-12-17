@@ -26,7 +26,11 @@ pub const BUCKET_SECS: u64 = 5;
 const CACHE_SIZE: usize = 48;
 
 pub fn bucket_of(secs: f64) -> u64 {
-    if secs.is_finite() && secs > 0.0 { secs as u64 / BUCKET_SECS } else { 0 }
+    if secs.is_finite() && secs > 0.0 {
+        secs as u64 / BUCKET_SECS
+    } else {
+        0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,8 +52,14 @@ impl ThumbImage {
     /// The picture as a texture (main thread; cheap, the pixels are already decoded).
     pub fn texture(&self) -> gdk::Texture {
         let bytes = glib::Bytes::from(&self.bgra[..]);
-        gdk::MemoryTexture::new(self.width as i32, self.height as i32, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, self.width as usize * 4)
-            .upcast()
+        gdk::MemoryTexture::new(
+            self.width as i32,
+            self.height as i32,
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &bytes,
+            self.width as usize * 4,
+        )
+        .upcast()
     }
 }
 
@@ -65,7 +75,10 @@ pub struct Latest<T> {
 
 impl<T> Default for Latest<T> {
     fn default() -> Self {
-        Latest { pending: None, generation: 0 }
+        Latest {
+            pending: None,
+            generation: 0,
+        }
     }
 }
 
@@ -105,7 +118,10 @@ pub struct ThumbCache<V> {
 
 impl<V: Clone> ThumbCache<V> {
     pub fn new(capacity: usize) -> Self {
-        ThumbCache { items: VecDeque::new(), capacity: capacity.max(1) }
+        ThumbCache {
+            items: VecDeque::new(),
+            capacity: capacity.max(1),
+        }
     }
 
     pub fn get(&mut self, bucket: u64) -> Option<V> {
@@ -147,7 +163,10 @@ impl ThumbCache<gdk::Texture> {
 pub enum ThumbResult {
     Ready(ThumbImage),
     /// The picture of this bucket could not be made.
-    Failed { path: PathBuf, bucket: u64 },
+    Failed {
+        path: PathBuf,
+        bucket: u64,
+    },
 }
 
 type Handler = Rc<dyn Fn(ThumbResult)>;
@@ -196,7 +215,12 @@ pub struct ThumbWorker {
 impl ThumbWorker {
     /// Starts the thread; it does nothing (not even loading libmpv) until the first request.
     pub fn spawn(libmpv: PathBuf, cache_dir: PathBuf) -> ThumbWorker {
-        let shared = Arc::new(Shared { slot: Mutex::new(Slot::default()), cv: Condvar::new(), failed: AtomicBool::new(false), generator: Mutex::new(None) });
+        let shared = Arc::new(Shared {
+            slot: Mutex::new(Slot::default()),
+            cv: Condvar::new(),
+            failed: AtomicBool::new(false),
+            generator: Mutex::new(None),
+        });
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("lanterna-preview".into())
@@ -235,7 +259,12 @@ impl Drop for ThumbWorker {
             slot.latest.cancel();
         }
         self.shared.cv.notify_all();
-        let generator = self.shared.generator.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let generator = self
+            .shared
+            .generator
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(g) = generator {
             g.shutdown();
         }
@@ -276,13 +305,24 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
             }
             *shared.generator.lock().unwrap_or_else(|e| e.into_inner()) = generator.clone();
         }
-        let Some(g) = generator.as_ref() else { continue };
+        let Some(g) = generator.as_ref() else {
+            continue;
+        };
         let secs = (request.bucket * BUCKET_SECS) as f64;
-        let produced = g.thumbnail_at(&request.path, secs).map_err(|e| e.to_string()).and_then(|p| decode(&p));
+        let produced = g
+            .thumbnail_at(&request.path, secs)
+            .map_err(|e| e.to_string())
+            .and_then(|p| decode(&p));
         match produced {
             Ok((width, height, bgra)) => {
                 if lock(&shared.slot).latest.is_current(generation) {
-                    deliver(ThumbResult::Ready(ThumbImage { path: request.path, bucket: request.bucket, width, height, bgra }));
+                    deliver(ThumbResult::Ready(ThumbImage {
+                        path: request.path,
+                        bucket: request.bucket,
+                        width,
+                        height,
+                        bgra,
+                    }));
                 }
             }
             Err(e) => {
@@ -293,7 +333,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                 };
                 if report {
                     eprintln!("lanterna: thumbnail at {secs:.1}s failed: {e}");
-                    deliver(ThumbResult::Failed { path: request.path, bucket: request.bucket });
+                    deliver(ThumbResult::Failed {
+                        path: request.path,
+                        bucket: request.bucket,
+                    });
                 }
             }
         }
@@ -303,7 +346,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
 /// Decodes a JPEG off the main thread (GDK's loader needs no display).
 fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let texture = gdk::Texture::from_filename(path).map_err(|e| e.to_string())?;
-    let (w, h) = (texture.width().max(1) as usize, texture.height().max(1) as usize);
+    let (w, h) = (
+        texture.width().max(1) as usize,
+        texture.height().max(1) as usize,
+    );
     let mut bgra = vec![0u8; w * 4 * h];
     texture.download(&mut bgra, w * 4);
     Ok((w as u32, h as u32, bgra))

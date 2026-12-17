@@ -54,7 +54,12 @@ fn mods_of(state: gdk::ModifierType) -> Mods {
 
 impl Inner {
     /// A key went down on the window. Returns whether it was used.
-    pub(super) fn on_key(self: &Rc<Self>, key: gdk::Key, keycode: u32, state: gdk::ModifierType) -> glib::Propagation {
+    pub(super) fn on_key(
+        self: &Rc<Self>,
+        key: gdk::Key,
+        keycode: u32,
+        state: gdk::ModifierType,
+    ) -> glib::Propagation {
         // A menu or a text field that has the focus keeps its keys (Space, Enter, arrows, Esc).
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
@@ -65,7 +70,9 @@ impl Inner {
             return glib::Propagation::Stop;
         }
         // The keyboard way to the context menu.
-        if key == gdk::Key::Menu || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK)) {
+        if key == gdk::Key::Menu
+            || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK))
+        {
             self.activity();
             self.popup_context_menu_from_keyboard();
             return glib::Propagation::Stop;
@@ -76,14 +83,22 @@ impl Inner {
         if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
             return glib::Propagation::Proceed;
         }
-        let Some(k) = to_key(key, keycode) else { return glib::Propagation::Proceed };
+        let Some(k) = to_key(key, keycode) else {
+            return glib::Propagation::Proceed;
+        };
         let (wanted, focus) = {
             let s = self.s.borrow();
             (s.wanted, s.focus.is_some())
         };
         // With nothing open the button of the empty state is the only control.
-        let focus_active = if wanted { focus } else { self.empty.is_shown() && self.empty.has_focus() };
-        let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else { return glib::Propagation::Proceed };
+        let focus_active = if wanted {
+            focus
+        } else {
+            self.empty.is_shown() && self.empty.has_focus()
+        };
+        let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else {
+            return glib::Propagation::Proceed;
+        };
         if !wanted {
             match cmd {
                 // The button of the empty state handles its own Space and Enter.
@@ -108,8 +123,12 @@ impl Inner {
 
     /// The focused widget takes text or lives in a popover: it handles the keys itself.
     fn key_target_is_own(&self) -> bool {
-        let Some(w) = gtk::prelude::RootExt::focus(&self.window) else { return false };
-        w.is::<gtk::Editable>() || w.ancestor(gtk::Popover::static_type()).is_some() || w.is::<gtk::Popover>()
+        let Some(w) = gtk::prelude::RootExt::focus(&self.window) else {
+            return false;
+        };
+        w.is::<gtk::Editable>()
+            || w.ancestor(gtk::Popover::static_type()).is_some()
+            || w.is::<gtk::Popover>()
     }
 
     pub(super) fn on_key_released(&self, key: gdk::Key) {
@@ -160,7 +179,14 @@ impl Inner {
             Command::FrameOrMinute(d) => {
                 if st.paused {
                     self.controller.frame_step(d > 0);
-                    self.osd(if d > 0 { strings::FRAME_FORWARD } else { strings::FRAME_BACK }, theme::OSD_HOLD);
+                    self.osd(
+                        if d > 0 {
+                            strings::FRAME_FORWARD
+                        } else {
+                            strings::FRAME_BACK
+                        },
+                        theme::OSD_HOLD,
+                    );
                 } else {
                     self.seek_by(f64::from(d) * 60.0);
                 }
@@ -178,7 +204,14 @@ impl Inner {
             Command::ToggleMute => {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
-                self.osd(if muted { strings::MUTED } else { strings::UNMUTED }, theme::OSD_HOLD);
+                self.osd(
+                    if muted {
+                        strings::MUTED
+                    } else {
+                        strings::UNMUTED
+                    },
+                    theme::OSD_HOLD,
+                );
             }
             Command::SpeedStep(d) => self.set_speed(input::stepped_speed(st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
@@ -229,7 +262,10 @@ impl Inner {
         if starts.is_empty() {
             return;
         }
-        let current = starts.iter().rposition(|&start| start <= position + 0.05).unwrap_or(0);
+        let current = starts
+            .iter()
+            .rposition(|&start| start <= position + 0.05)
+            .unwrap_or(0);
         let target = if delta > 0 {
             if current + 1 >= starts.len() {
                 return;
@@ -255,7 +291,14 @@ impl Inner {
             None => true,
         };
         if at_edge {
-            self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE }, theme::OSD_HOLD);
+            self.osd(
+                if forward {
+                    strings::LAST_FILE
+                } else {
+                    strings::FIRST_FILE
+                },
+                theme::OSD_HOLD,
+            );
         } else if forward {
             self.controller.next_in_folder();
         } else {
@@ -265,7 +308,12 @@ impl Inner {
 
     /// Off, then each subtitle track in turn, then off again.
     fn cycle_subtitles(self: &Rc<Self>) {
-        let subs: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        let subs: Vec<_> = self
+            .controller
+            .tracks()
+            .into_iter()
+            .filter(|t| t.kind == TrackKind::Subtitle)
+            .collect();
         if subs.is_empty() {
             self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
             return;
@@ -282,7 +330,11 @@ impl Inner {
                 let t = &subs[i];
                 self.controller.select_subtitle(Some(t.id));
                 self.s.borrow_mut().last_subtitle = Some(t.id);
-                strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id))
+                strings::subtitle_track(&strings::track_label(
+                    t.title.as_deref(),
+                    t.lang.as_deref(),
+                    t.id,
+                ))
             }
             None => {
                 if current.is_some() {
@@ -297,15 +349,31 @@ impl Inner {
     }
 
     fn cycle_audio(self: &Rc<Self>) {
-        let audio: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        let audio: Vec<_> = self
+            .controller
+            .tracks()
+            .into_iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .collect();
         if audio.is_empty() {
             self.osd(strings::NO_AUDIO_TRACKS, theme::OSD_HOLD);
             return;
         }
-        let current = self.controller.state().audio_track.and_then(|id| audio.iter().position(|t| t.id == id));
+        let current = self
+            .controller
+            .state()
+            .audio_track
+            .and_then(|id| audio.iter().position(|t| t.id == id));
         let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
         self.controller.select_audio(t.id);
-        self.osd(&strings::audio_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)), theme::OSD_HOLD);
+        self.osd(
+            &strings::audio_track(&strings::track_label(
+                t.title.as_deref(),
+                t.lang.as_deref(),
+                t.id,
+            )),
+            theme::OSD_HOLD,
+        );
     }
 
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
@@ -314,10 +382,23 @@ impl Inner {
             self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR);
             return;
         };
-        let title = self.s.borrow().media_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        let title = self
+            .s
+            .borrow()
+            .media_path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned());
         let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
-        let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
-        let stamp = glib::DateTime::now_local().ok().and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok()).map(|s| s.to_string());
+        let base = if base.is_empty() {
+            strings::APP_NAME.to_string()
+        } else {
+            base
+        };
+        let stamp = glib::DateTime::now_local()
+            .ok()
+            .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())
+            .map(|s| s.to_string());
         let stamp = stamp.unwrap_or_else(|| "now".to_string());
         // Two shots in one second must not overwrite each other.
         let mut path = dir.join(format!("{base} {stamp}.png"));
@@ -333,7 +414,9 @@ impl Inner {
 
     /// Takes the focus ring off the control that has it.
     pub(super) fn focus_clear(&self) {
-        let Some(id) = self.s.borrow_mut().focus.take() else { return };
+        let Some(id) = self.s.borrow_mut().focus.take() else {
+            return;
+        };
         self.layer.with(|m| {
             if let Some(w) = m.bar.widget_mut(id) {
                 w.focused = false;
@@ -348,7 +431,11 @@ impl Inner {
         if order.is_empty() {
             return;
         }
-        let current = self.s.borrow().focus.and_then(|f| order.iter().position(|id| *id == f));
+        let current = self
+            .s
+            .borrow()
+            .focus
+            .and_then(|f| order.iter().position(|id| *id == f));
         let next = match (current, backwards) {
             (None, false) => 0,
             (None, true) => order.len() - 1,
@@ -368,6 +455,10 @@ impl Inner {
 
 /// Pictures/Lanterna in the user's pictures folder (the XDG one, else `~/Pictures`).
 fn screenshots_dir() -> Option<PathBuf> {
-    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures).or_else(|| glib::home_dir().exists().then(|| glib::home_dir().join("Pictures")))?;
+    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures).or_else(|| {
+        glib::home_dir()
+            .exists()
+            .then(|| glib::home_dir().join("Pictures"))
+    })?;
     Some(pictures.join(strings::APP_NAME))
 }

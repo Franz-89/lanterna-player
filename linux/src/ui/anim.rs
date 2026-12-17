@@ -41,7 +41,10 @@ impl Item {
             return (self.to, true);
         }
         let t = now.saturating_duration_since(self.start).as_secs_f32() / self.dur.as_secs_f32();
-        (self.from + (self.to - self.from) * ease_out_cubic(t), t >= 1.0)
+        (
+            self.from + (self.to - self.from) * ease_out_cubic(t),
+            t >= 1.0,
+        )
     }
 }
 
@@ -57,7 +60,13 @@ impl Animator {
         if from == to {
             return;
         }
-        self.items.push(Item { target, from, to, start: now, dur });
+        self.items.push(Item {
+            target,
+            from,
+            to,
+            start: now,
+            dur,
+        });
     }
 
     /// Stops the animation of `target` where it is.
@@ -104,7 +113,10 @@ mod tests {
         let mid = a.tick(t0 + Duration::from_millis(50));
         assert!(mid[0].1 > 0.5 && mid[0].1 < 1.0);
         assert!(a.is_active());
-        assert_eq!(a.tick(t0 + Duration::from_millis(100)), vec![(Target::Controls, 1.0)]);
+        assert_eq!(
+            a.tick(t0 + Duration::from_millis(100)),
+            vec![(Target::Controls, 1.0)]
+        );
         assert!(!a.is_active());
         assert!(a.tick(t0 + Duration::from_millis(200)).is_empty());
     }
@@ -112,7 +124,13 @@ mod tests {
     #[test]
     fn unchanged_value_needs_no_ticks() {
         let mut a = Animator::default();
-        a.start(Target::Osd, 1.0, 1.0, Duration::from_millis(100), Instant::now());
+        a.start(
+            Target::Osd,
+            1.0,
+            1.0,
+            Duration::from_millis(100),
+            Instant::now(),
+        );
         assert!(!a.is_active());
     }
 

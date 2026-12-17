@@ -13,8 +13,8 @@ use super::layer;
 use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Cache, Font, Painter};
-use crate::theme::{self, Color};
 use crate::strings;
+use crate::theme::{self, Color};
 
 /// Where everything of the empty state sits in a window of `w` x `h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,12 +30,18 @@ pub struct Layout {
 /// The 448 x 320 block is centred in the window. The lantern shrinks (to 55 %) in a short window,
 /// so the lens stays under room for an error message above it; the button never moves alone.
 pub fn layout(w: f32, h: f32) -> Layout {
-    let (bx, by) = (((w - theme::EMPTY_W) / 2.0).round(), ((h - theme::EMPTY_H) / 2.0).round());
+    let (bx, by) = (
+        ((w - theme::EMPTY_W) / 2.0).round(),
+        ((h - theme::EMPTY_H) / 2.0).round(),
+    );
     let g = theme::LANTERN_SIZE;
     let (base, top) = (theme::LANTERN_BASE, theme::LANTERN_TOP);
     let k = ((by + base - theme::OSD_PILL_H - 16.0) / (base - top)).clamp(0.55, 1.0);
     Layout {
-        lantern: (((w - g) / 2.0).round(), (by + (base - g / 2.0) * (1.0 - k)).round()),
+        lantern: (
+            ((w - g) / 2.0).round(),
+            (by + (base - g / 2.0) * (1.0 - k)).round(),
+        ),
         lantern_scale: k,
         name: Rect::new(bx, by + 142.0, theme::EMPTY_W, 48.0),
         hint: Rect::new(bx + 16.0, by + 190.0, theme::EMPTY_W - 32.0, 26.0),
@@ -50,8 +56,14 @@ pub fn layout(w: f32, h: f32) -> Layout {
 
 /// Top of the message pill while the empty state shows: above the lantern, even in a short window.
 pub fn osd_top(h: f32, header_visible: bool) -> f32 {
-    let normal = if header_visible { layer::OSD_TOP_UNDER_HEADER } else { theme::OSD_TOP };
-    normal.min((h - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - theme::OSD_PILL_H - 8.0).max(6.0)
+    let normal = if header_visible {
+        layer::OSD_TOP_UNDER_HEADER
+    } else {
+        theme::OSD_TOP
+    };
+    normal
+        .min((h - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - theme::OSD_PILL_H - 8.0)
+        .max(6.0)
 }
 
 mod imp {
@@ -106,15 +118,31 @@ mod imp {
             p.translate(-g / 2.0, -g / 2.0);
             p.lantern(Rect::new(0.0, 0.0, g, g));
             snapshot.restore();
-            p.text(strings::APP_NAME, l.name, Align::Center, Font::EMPTY_NAME, theme::TEXT);
-            p.text(strings::EMPTY_HINT, l.hint, Align::Center, Font::EMPTY_HINT, theme::TEXT_DIM);
+            p.text(
+                strings::APP_NAME,
+                l.name,
+                Align::Center,
+                Font::EMPTY_NAME,
+                theme::TEXT,
+            );
+            p.text(
+                strings::EMPTY_HINT,
+                l.hint,
+                Align::Center,
+                Font::EMPTY_HINT,
+                theme::TEXT_DIM,
+            );
             self.draw_button(&p, l.button);
         }
     }
 
     impl Empty {
         fn draw_button(&self, p: &Painter, r: Rect) {
-            let face = if self.pressed.get() { r.inflate(-2.0, -1.0) } else { r };
+            let face = if self.pressed.get() {
+                r.inflate(-2.0, -1.0)
+            } else {
+                r
+            };
             p.face(face);
             let hover = self.hover.get();
             if hover > 0.0 && !self.pressed.get() {
@@ -122,8 +150,20 @@ mod imp {
             }
             let label_w = p.measure(strings::OPEN_FILE, Font::BUTTON);
             let x = r.center().0 - (label_w + 26.0) / 2.0;
-            p.icon(Icon::Folder, x + 9.0, r.center().1, theme::ICON_SIZE, theme::INK);
-            p.text(strings::OPEN_FILE, Rect::new(x + 24.0, r.y, label_w + 4.0, r.h), Align::Left, Font::BUTTON, theme::INK);
+            p.icon(
+                Icon::Folder,
+                x + 9.0,
+                r.center().1,
+                theme::ICON_SIZE,
+                theme::INK,
+            );
+            p.text(
+                strings::OPEN_FILE,
+                Rect::new(x + 24.0, r.y, label_w + 4.0, r.h),
+                Align::Left,
+                Font::BUTTON,
+                theme::INK,
+            );
             if self.obj().has_visible_focus() {
                 p.focus(r, r.h / 2.0);
             }
@@ -237,7 +277,9 @@ impl Empty {
             let weak = weak.clone();
             move |_, key, _, state| {
                 use gtk::gdk::Key;
-                let plain = !state.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK);
+                let plain = !state.intersects(
+                    gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK,
+                );
                 if plain && matches!(key, Key::Return | Key::KP_Enter | Key::space) {
                     if let Some(this) = weak.upgrade() {
                         this.activate_open();
@@ -264,10 +306,17 @@ fn set_goal(weak: &glib::WeakRef<Empty>, goal: f32) {
     this.add_tick_callback(|this, _| {
         let imp = this.imp();
         let now = Instant::now();
-        let dt = imp.last_tick.replace(Some(now)).map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+        let dt = imp
+            .last_tick
+            .replace(Some(now))
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
         let step = dt / theme::HOVER_ANIM.as_secs_f32();
         let (v, goal) = (imp.hover.get(), imp.hover_goal.get());
-        let v = if v < goal { (v + step).min(goal) } else { (v - step).max(goal) };
+        let v = if v < goal {
+            (v + step).min(goal)
+        } else {
+            (v - step).max(goal)
+        };
         imp.hover.set(v);
         this.queue_draw();
         if v == goal {

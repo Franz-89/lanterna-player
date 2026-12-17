@@ -168,13 +168,19 @@ thread_local! {
 
 /// Stops the preview worker and waits for it (main thread): call before libmpv goes away.
 pub fn stop_previews() {
-    let worker = ACTIVE.with(|a| a.borrow().upgrade()).and_then(|i| i.s.borrow_mut().thumbs.take());
+    let worker = ACTIVE
+        .with(|a| a.borrow().upgrade())
+        .and_then(|i| i.s.borrow_mut().thumbs.take());
     drop(worker);
 }
 
 impl Controls {
     /// Wires the layer, the pointer and key controllers and the controller updates together.
-    pub fn attach(window: &adw::ApplicationWindow, parts: Parts, controller: &Rc<Controller>) -> Controls {
+    pub fn attach(
+        window: &adw::ApplicationWindow,
+        parts: Parts,
+        controller: &Rc<Controller>,
+    ) -> Controls {
         let inner = Rc::new(Inner {
             layer: parts.layer,
             window: window.clone(),
@@ -252,7 +258,6 @@ impl Controls {
         }
         Controls { inner }
     }
-
 }
 
 /// Runs `f` on the controls if they are still alive.
@@ -401,10 +406,17 @@ impl Inner {
             let weak = weak.clone();
             move |controller, _, dy| {
                 // Ctrl+wheel is kept for the 360 view of a later step.
-                if controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                if controller
+                    .current_event_state()
+                    .contains(gdk::ModifierType::CONTROL_MASK)
+                {
                     return glib::Propagation::Proceed;
                 }
-                let delta = if controller.unit() == gdk::ScrollUnit::Wheel { dy } else { dy / SMOOTH_PIXELS_PER_STEP };
+                let delta = if controller.unit() == gdk::ScrollUnit::Wheel {
+                    dy
+                } else {
+                    dy / SMOOTH_PIXELS_PER_STEP
+                };
                 alive(&weak, |i| i.on_wheel(delta));
                 glib::Propagation::Stop
             }
@@ -555,7 +567,12 @@ impl Inner {
 
     /// Redraws the layer, only when something of it is on screen.
     fn redraw(&self) {
-        let shown = self.layer.read(|m| (m.wanted && m.controls_t > 0.0) || m.osd_alpha > 0.0 || m.glyph_progress < 1.0 || m.panel_t > 0.0);
+        let shown = self.layer.read(|m| {
+            (m.wanted && m.controls_t > 0.0)
+                || m.osd_alpha > 0.0
+                || m.glyph_progress < 1.0
+                || m.panel_t > 0.0
+        });
         let empty = self.layer.read(|m| m.empty);
         if shown && (empty || self.s.borrow().ready) {
             self.layer.queue_draw();
@@ -566,7 +583,8 @@ impl Inner {
     fn apply_controls(&self) {
         let (wanted, t) = self.layer.read(|m| (m.wanted, m.controls_t));
         let visible = self.s.borrow().controls_visible;
-        self.header.set_opacity(if wanted { f64::from(t) } else { 1.0 });
+        self.header
+            .set_opacity(if wanted { f64::from(t) } else { 1.0 });
         self.header.set_can_target(!wanted || visible);
         let header_visible = !self.window.is_fullscreen();
         self.layer.with(|m| m.header_visible = header_visible);
@@ -592,10 +610,11 @@ impl Inner {
             s.ticking = true;
         }
         let weak = Rc::downgrade(self);
-        self.layer.add_tick_callback(move |_, _| match weak.upgrade() {
-            Some(inner) => inner.tick(),
-            None => glib::ControlFlow::Break,
-        });
+        self.layer
+            .add_tick_callback(move |_, _| match weak.upgrade() {
+                Some(inner) => inner.tick(),
+                None => glib::ControlFlow::Break,
+            });
     }
 
     fn tick(&self) -> glib::ControlFlow {
@@ -647,7 +666,11 @@ impl Inner {
             }
         }
         self.layer.queue_draw();
-        if active { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        if active {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
     }
 
     // ------------------------------------------------------------------ controller updates
@@ -688,9 +711,13 @@ impl Inner {
                 self.reset_to_empty();
             }
             Update::Screenshot(true) => self.osd(strings::SCREENSHOT_SAVED, theme::OSD_HOLD),
-            Update::Screenshot(false) => self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR),
+            Update::Screenshot(false) => {
+                self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR)
+            }
             Update::SubtitlesLoaded(true) => self.osd(strings::SUBTITLES_LOADED, theme::OSD_HOLD),
-            Update::SubtitlesLoaded(false) => self.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR),
+            Update::SubtitlesLoaded(false) => {
+                self.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR)
+            }
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
@@ -864,7 +891,12 @@ impl Inner {
     fn can_auto_hide(&self) -> bool {
         let st = self.controller.state();
         let s = self.s.borrow();
-        s.controls_visible && s.wanted && !st.paused && !st.eof_reached && !s.popover_open && !s.panel_open
+        s.controls_visible
+            && s.wanted
+            && !st.paused
+            && !st.eof_reached
+            && !s.popover_open
+            && !s.panel_open
     }
 
     /// The bar in layer coordinates, within the room the side panel leaves.
@@ -874,7 +906,9 @@ impl Inner {
     }
 
     fn pointer_on_controls(&self) -> bool {
-        let Some((x, y)) = self.s.borrow().mouse else { return false };
+        let Some((x, y)) = self.s.borrow().mouse else {
+            return false;
+        };
         let bar = self.bar_rect();
         bar.contains(x, y) || (self.header.is_visible() && y < self.header.height() as f32)
     }
@@ -882,7 +916,11 @@ impl Inner {
     fn schedule_idle(self: &Rc<Self>) {
         let wait = if self.can_auto_hide() {
             let idle = self.s.borrow().last_activity.elapsed();
-            Some(theme::HIDE_AFTER.saturating_sub(idle).max(Duration::from_millis(30)))
+            Some(
+                theme::HIDE_AFTER
+                    .saturating_sub(idle)
+                    .max(Duration::from_millis(30)),
+            )
         } else {
             None
         };
@@ -908,12 +946,21 @@ impl Inner {
         }
         let (busy, idle) = {
             let s = self.s.borrow();
-            (s.drag != Drag::None || s.pressed.is_some(), s.last_activity.elapsed())
+            (
+                s.drag != Drag::None || s.pressed.is_some(),
+                s.last_activity.elapsed(),
+            )
         };
         let busy = busy || self.pointer_on_controls();
         if busy || idle < theme::HIDE_AFTER {
             // A pointer resting on the controls keeps them; check again later.
-            let wait = if busy { Duration::from_millis(500) } else { theme::HIDE_AFTER.saturating_sub(idle).max(Duration::from_millis(30)) };
+            let wait = if busy {
+                Duration::from_millis(500)
+            } else {
+                theme::HIDE_AFTER
+                    .saturating_sub(idle)
+                    .max(Duration::from_millis(30))
+            };
             self.arm_idle(wait);
             return;
         }
@@ -991,7 +1038,14 @@ impl Inner {
             let s = self.s.borrow();
             let solid = s.wanted && s.controls_visible && self.layer.read(|m| m.controls_t >= 0.5);
             let bar = self.bar_rect();
-            (if solid { self.layer.read(|m| m.bar.hit(bx, by)) } else { None }, solid && bar.contains(x, y))
+            (
+                if solid {
+                    self.layer.read(|m| m.bar.hit(bx, by))
+                } else {
+                    None
+                },
+                solid && bar.contains(x, y),
+            )
         };
         self.activity();
         self.focus_clear();
@@ -1001,7 +1055,8 @@ impl Inner {
             s.window_dragged = false;
             // From the video itself, never from a control or the header (which moves the window on its
             // own) and never in full screen.
-            let from_video = s.wanted && id.is_none() && !in_bar && !on_header && !self.window.is_fullscreen();
+            let from_video =
+                s.wanted && id.is_none() && !in_bar && !on_header && !self.window.is_fullscreen();
             s.window_drag_from = from_video.then_some((x, y));
         }
         let Some(id) = id else {
@@ -1127,7 +1182,10 @@ impl Inner {
         }
         if drag == Drag::Seek {
             let weak = Rc::downgrade(self);
-            glib::timeout_add_local_once(theme::SEEK_SETTLE + Duration::from_millis(50), move || alive(&weak, |i| i.sync_bar()));
+            glib::timeout_add_local_once(
+                theme::SEEK_SETTLE + Duration::from_millis(50),
+                move || alive(&weak, |i| i.sync_bar()),
+            );
         }
         self.activity();
         if activate {
@@ -1148,7 +1206,9 @@ impl Inner {
             Drag::None => return,
         };
         let (bx, _) = self.to_bar(x, 0.0);
-        let Some(rect) = self.layer.read(|m| m.bar.widget(id).map(|w| w.rect)) else { return };
+        let Some(rect) = self.layer.read(|m| m.bar.widget(id).map(|w| w.rect)) else {
+            return;
+        };
         let frac = f64::from(layout::fraction_at(rect, bx));
         match drag {
             Drag::Seek => {
@@ -1178,7 +1238,11 @@ impl Inner {
         let (allowed, wait, pending) = {
             let mut s = self.s.borrow_mut();
             let allowed = s.scrub_throttle.allow(now);
-            (allowed, s.scrub_throttle.remaining(now), s.scrub_timer.is_some())
+            (
+                allowed,
+                s.scrub_throttle.remaining(now),
+                s.scrub_timer.is_some(),
+            )
         };
         if allowed {
             self.controller.seek_scrub(t);
@@ -1210,11 +1274,19 @@ impl Inner {
             let s = self.s.borrow();
             let over = s.controls_visible
                 && s.mouse.is_some()
-                && (s.drag == Drag::Seek || (s.drag == Drag::None && s.pressed.is_none() && s.hot == Some(WidgetId::Seek)));
+                && (s.drag == Drag::Seek
+                    || (s.drag == Drag::None
+                        && s.pressed.is_none()
+                        && s.hot == Some(WidgetId::Seek)));
             (over, s.mouse.map_or(0.0, |m| m.0))
         };
         let duration = self.controller.state().duration;
-        let seek = self.layer.read(|m| m.bar.widget(WidgetId::Seek).filter(|w| w.enabled).map(|w| w.rect));
+        let seek = self.layer.read(|m| {
+            m.bar
+                .widget(WidgetId::Seek)
+                .filter(|w| w.enabled)
+                .map(|w| w.rect)
+        });
         let Some(seek) = seek.filter(|_| over && duration > 0.0) else {
             self.hide_tooltip();
             return;
@@ -1225,7 +1297,12 @@ impl Inner {
         let (text, with_thumb, aspect, cached) = {
             let mut s = self.s.borrow_mut();
             let mut text = util::fmt_time(secs);
-            if let Some((i, _)) = s.chapters.iter().enumerate().rev().find(|(_, start)| **start <= secs + 0.001)
+            if let Some((i, _)) = s
+                .chapters
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, start)| **start <= secs + 0.001)
                 && let Some(title) = s.chapter_titles.get(i)
                 && !title.is_empty()
             {
@@ -1235,15 +1312,27 @@ impl Inner {
                 && s.media_path.is_some()
                 && !s.thumb_failed.contains(&bucket)
                 && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
-            let cached = if with_thumb { s.thumb_cache.get(bucket) } else { None };
+            let cached = if with_thumb {
+                s.thumb_cache.get(bucket)
+            } else {
+                None
+            };
             s.tooltip_visible = true;
             (text, with_thumb, s.thumb_aspect, cached)
         };
         let has_cached = cached.is_some();
         self.layer.with(|m| {
             // Until the new picture arrives the old one stays, as on Windows.
-            let thumb = cached.or_else(|| m.tooltip.as_ref().and_then(|t| t.thumb.clone())).filter(|_| with_thumb);
-            m.tooltip = Some(Tooltip { text, anchor_x: mouse_x, with_thumb, thumb, aspect });
+            let thumb = cached
+                .or_else(|| m.tooltip.as_ref().and_then(|t| t.thumb.clone()))
+                .filter(|_| with_thumb);
+            m.tooltip = Some(Tooltip {
+                text,
+                anchor_x: mouse_x,
+                with_thumb,
+                thumb,
+                aspect,
+            });
         });
         if with_thumb && !has_cached {
             self.want_thumb(bucket);
@@ -1285,7 +1374,9 @@ impl Inner {
             }
         }
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local_once(theme::THUMB_DEBOUNCE, move || alive(&weak, |i| i.request_thumb(bucket)));
+        let id = glib::timeout_add_local_once(theme::THUMB_DEBOUNCE, move || {
+            alive(&weak, |i| i.request_thumb(bucket))
+        });
         self.s.borrow_mut().thumb_timer = Some(id);
     }
 
@@ -1301,10 +1392,15 @@ impl Inner {
     fn request_thumb(self: &Rc<Self>, bucket: u64) {
         let mut s = self.s.borrow_mut();
         s.thumb_timer = None;
-        let Some(path) = s.media_path.clone() else { return };
-        let worker = s
-            .thumbs
-            .get_or_insert_with(|| ThumbWorker::spawn(startup::libmpv_path(), lanterna_core::default_dirs().data_dir.join("thumbnails")));
+        let Some(path) = s.media_path.clone() else {
+            return;
+        };
+        let worker = s.thumbs.get_or_insert_with(|| {
+            ThumbWorker::spawn(
+                startup::libmpv_path(),
+                lanterna_core::default_dirs().data_dir.join("thumbnails"),
+            )
+        });
         worker.request(ThumbRequest { path, bucket });
     }
 
@@ -1368,7 +1464,14 @@ impl Inner {
             WidgetId::Mute => {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
-                self.osd(if muted { strings::MUTED } else { strings::UNMUTED }, theme::OSD_HOLD);
+                self.osd(
+                    if muted {
+                        strings::MUTED
+                    } else {
+                        strings::UNMUTED
+                    },
+                    theme::OSD_HOLD,
+                );
             }
             WidgetId::Subtitles => self.toggle_subtitles(),
             WidgetId::Fullscreen => {
@@ -1391,7 +1494,12 @@ impl Inner {
 
     /// Subtitles off when on; otherwise the last track used, or the first one.
     fn toggle_subtitles(self: &Rc<Self>) {
-        let tracks: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        let tracks: Vec<_> = self
+            .controller
+            .tracks()
+            .into_iter()
+            .filter(|t| t.kind == TrackKind::Subtitle)
+            .collect();
         if tracks.is_empty() {
             self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
             return;
@@ -1403,7 +1511,9 @@ impl Inner {
             return;
         }
         let last = self.s.borrow().last_subtitle;
-        let track = last.and_then(|id| tracks.iter().find(|t| t.id == id)).unwrap_or(&tracks[0]);
+        let track = last
+            .and_then(|id| tracks.iter().find(|t| t.id == id))
+            .unwrap_or(&tracks[0]);
         self.controller.select_subtitle(Some(track.id));
         let label = strings::track_label(track.title.as_deref(), track.lang.as_deref(), track.id);
         self.osd(&strings::subtitle_track(&label), theme::OSD_HOLD);
@@ -1415,14 +1525,20 @@ impl Inner {
     fn on_header(&self, x: f64, y: f64) -> bool {
         self.overlay
             .pick(x, y, gtk::PickFlags::DEFAULT)
-            .is_some_and(|w| w == *self.header.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.header))
+            .is_some_and(|w| {
+                w == *self.header.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.header)
+            })
     }
 
     /// A press on the video that moved past the drag threshold hands the window to the compositor
     /// to move; the press is then not a click.
     fn maybe_move_window(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
-        let Some((fx, fy)) = self.s.borrow().window_drag_from else { return };
-        let threshold = gtk::Settings::default().map_or(8, |s| s.gtk_dnd_drag_threshold()).max(1) as f32;
+        let Some((fx, fy)) = self.s.borrow().window_drag_from else {
+            return;
+        };
+        let threshold = gtk::Settings::default()
+            .map_or(8, |s| s.gtk_dnd_drag_threshold())
+            .max(1) as f32;
         if (x - fx).hypot(y - fy) < threshold {
             return;
         }
@@ -1432,9 +1548,19 @@ impl Inner {
             s.window_dragged = true;
         }
         self.cancel_click();
-        let Some(toplevel) = self.window.surface().and_then(|s| s.downcast::<gdk::Toplevel>().ok()) else { return };
-        let Some(device) = gesture.device() else { return };
-        let time = gesture.last_event(gesture.current_sequence().as_ref()).map_or(gdk::CURRENT_TIME, |e| e.time());
+        let Some(toplevel) = self
+            .window
+            .surface()
+            .and_then(|s| s.downcast::<gdk::Toplevel>().ok())
+        else {
+            return;
+        };
+        let Some(device) = gesture.device() else {
+            return;
+        };
+        let time = gesture
+            .last_event(gesture.current_sequence().as_ref())
+            .map_or(gdk::CURRENT_TIME, |e| e.time());
         let at = gtk::graphene::Point::new(fx, fy);
         let at = self.overlay.compute_point(&self.window, &at).unwrap_or(at);
         let (sx, sy) = (f64::from(at.x()), f64::from(at.y()));
@@ -1456,7 +1582,8 @@ impl Inner {
             return;
         }
         self.cancel_click();
-        let delay = gtk::Settings::default().map_or(400, |s| s.gtk_double_click_time().max(0) as u64);
+        let delay =
+            gtk::Settings::default().map_or(400, |s| s.gtk_double_click_time().max(0) as u64);
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(Duration::from_millis(delay + 30), move || {
             alive(&weak, |i| {

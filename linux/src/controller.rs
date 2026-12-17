@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult, SeekPrecision, Settings, Track, WindowGeometry,
-    default_dirs,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult,
+    SeekPrecision, Settings, Track, WindowGeometry, default_dirs,
 };
 
 use crate::timing;
@@ -71,7 +71,10 @@ thread_local! {
 
 impl Bridge {
     pub fn new() -> Arc<Bridge> {
-        Arc::new(Bridge { queue: Mutex::new(VecDeque::new()), pending: AtomicBool::new(false) })
+        Arc::new(Bridge {
+            queue: Mutex::new(VecDeque::new()),
+            pending: AtomicBool::new(false),
+        })
     }
 
     /// The listener to give to the core.
@@ -127,7 +130,8 @@ impl PlayerListener for BridgeListener {
 
     fn on_end_of_file(&self, reason: EndReason) {
         if let EndReason::Error = reason {
-            self.0.push(Raw::Error("the file could not be played".into()));
+            self.0
+                .push(Raw::Error("the file could not be played".into()));
         }
         self.0.push(Raw::Ended(reason));
     }
@@ -189,7 +193,10 @@ impl Worker {
             })
             .map_err(|e| eprintln!("lanterna: cannot start the command thread: {e}"))
             .ok()?;
-        Some(Worker { shared, thread: Some(thread) })
+        Some(Worker {
+            shared,
+            thread: Some(thread),
+        })
     }
 
     fn enqueue(&self, key: Option<&'static str>, run: Job) {
@@ -290,7 +297,10 @@ pub struct Controller {
 
 /// Two-letter-ish language of the session for first-run defaults, from the usual locale variables.
 fn session_language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty())
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty())
 }
 
 /// Reads the settings without touching the disk: a missing file gives the defaults for the session
@@ -306,14 +316,22 @@ pub fn load_settings() -> (Settings, PathBuf, bool) {
             Ok(settings) => (settings, config_dir, false),
             Err(e) => {
                 eprintln!("lanterna: invalid settings file {}: {e}", path.display());
-                (Settings::for_language(language.as_deref()), config_dir, true)
+                (
+                    Settings::for_language(language.as_deref()),
+                    config_dir,
+                    true,
+                )
             }
         },
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("lanterna: cannot read {}: {e}", path.display());
             }
-            (Settings::for_language(language.as_deref()), config_dir, false)
+            (
+                Settings::for_language(language.as_deref()),
+                config_dir,
+                false,
+            )
         }
     }
 }
@@ -337,7 +355,11 @@ impl Controller {
             request_open: Box::new(request_open),
             player: RefCell::new(None),
             worker: RefCell::new(None),
-            state: RefCell::new(PlaybackState { volume: f64::from(settings.volume), speed: 1.0, ..PlaybackState::default() }),
+            state: RefCell::new(PlaybackState {
+                volume: f64::from(settings.volume),
+                speed: 1.0,
+                ..PlaybackState::default()
+            }),
             volume_override: Cell::new(None),
             mute_override: Cell::new(None),
             subtitle_override: Cell::new(None),
@@ -502,7 +524,12 @@ impl Controller {
 
     // ---- commands (queued; they never block the main loop)
 
-    fn run(&self, what: &'static str, key: Option<&'static str>, f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static) {
+    fn run(
+        &self,
+        what: &'static str,
+        key: Option<&'static str>,
+        f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static,
+    ) {
         if let Some(worker) = self.worker.borrow().as_ref() {
             worker.enqueue(
                 key,
@@ -529,7 +556,9 @@ impl Controller {
     pub fn open_now(&self, path: PathBuf) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
-            p.open(&path).inspect_err(|e| bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display()))))
+            p.open(&path).inspect_err(|e| {
+                bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())))
+            })
         });
     }
 
@@ -549,12 +578,16 @@ impl Controller {
 
     /// Seek to the nearest keyframe: fast, for scrubbing. Newer seeks replace older ones waiting.
     pub fn seek_scrub(&self, secs: f64) {
-        self.run("seek", Some("seek"), move |p| p.seek_absolute_with(secs, SeekPrecision::Keyframes));
+        self.run("seek", Some("seek"), move |p| {
+            p.seek_absolute_with(secs, SeekPrecision::Keyframes)
+        });
     }
 
     /// Frame-exact seek: the final position of a scrub.
     pub fn seek_exact(&self, secs: f64) {
-        self.run("seek", Some("seek"), move |p| p.seek_absolute_with(secs, SeekPrecision::Exact));
+        self.run("seek", Some("seek"), move |p| {
+            p.seek_absolute_with(secs, SeekPrecision::Exact)
+        });
     }
 
     pub fn seek_relative(&self, secs: f64) {
@@ -563,7 +596,11 @@ impl Controller {
 
     /// Sets the volume (0 to 130 %), remembers it in the settings and shows it in the state at once.
     pub fn set_volume(&self, volume: f64) {
-        let volume = if volume.is_finite() { volume.clamp(0.0, VOLUME_MAX) } else { return };
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, VOLUME_MAX)
+        } else {
+            return;
+        };
         self.state.borrow_mut().volume = volume;
         self.volume_override.set(Some((volume, Instant::now())));
         self.settings.borrow_mut().volume = volume.round() as u32;
@@ -588,7 +625,9 @@ impl Controller {
     pub fn select_subtitle(&self, track: Option<i64>) {
         self.state.borrow_mut().subtitle_track = track;
         self.subtitle_override.set(Some((track, Instant::now())));
-        self.run("subtitle track", Some("subtitle"), move |p| p.select_subtitle(track));
+        self.run("subtitle track", Some("subtitle"), move |p| {
+            p.select_subtitle(track)
+        });
         self.notify(&Update::State);
     }
 
@@ -602,7 +641,9 @@ impl Controller {
 
     /// Forces the display aspect ratio (`None`: the file's own).
     pub fn set_aspect_override(&self, ratio: Option<f64>) {
-        self.run("aspect ratio", Some("aspect"), move |p| p.set_aspect_override(ratio));
+        self.run("aspect ratio", Some("aspect"), move |p| {
+            p.set_aspect_override(ratio)
+        });
     }
 
     /// Adds an external subtitle file and selects it; the result comes back as
@@ -634,7 +675,13 @@ impl Controller {
 
     /// One frame forward or back (the player is paused).
     pub fn frame_step(&self, forward: bool) {
-        self.run("frame step", None, move |p| if forward { p.frame_step() } else { p.frame_back_step() });
+        self.run("frame step", None, move |p| {
+            if forward {
+                p.frame_step()
+            } else {
+                p.frame_back_step()
+            }
+        });
     }
 
     /// Saves the current frame to `path` (creating its folder); the result comes back as
@@ -658,7 +705,9 @@ impl Controller {
     }
 
     pub fn previous_in_folder(&self) {
-        self.run("previous file", None, |p| p.previous_in_folder().map(|_| ()));
+        self.run("previous file", None, |p| {
+            p.previous_in_folder().map(|_| ())
+        });
     }
 
     // ---- settings
@@ -681,7 +730,9 @@ impl Controller {
     /// window (physical pixels) they must stay above, `None` for the default place. Only the latest
     /// value of a burst reaches the player.
     pub fn set_subtitle_inset(&self, inset_px: Option<u32>, window_height_px: u32) {
-        self.run("subtitle position", Some("subtitle-inset"), move |p| p.set_subtitle_bottom_inset(inset_px, window_height_px));
+        self.run("subtitle position", Some("subtitle-inset"), move |p| {
+            p.set_subtitle_bottom_inset(inset_px, window_height_px)
+        });
     }
 
     fn schedule_save(&self) {
@@ -703,7 +754,10 @@ impl Controller {
             return;
         }
         if self.invalid_file.replace(false) {
-            let _ = std::fs::rename(self.config_dir.join("settings.toml"), self.config_dir.join("settings.toml.bad"));
+            let _ = std::fs::rename(
+                self.config_dir.join("settings.toml"),
+                self.config_dir.join("settings.toml.bad"),
+            );
         }
         if let Err(e) = self.settings.borrow().save(&self.config_dir) {
             eprintln!("lanterna: cannot save settings: {e}");

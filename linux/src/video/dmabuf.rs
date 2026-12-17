@@ -85,7 +85,8 @@ const fn ioc(dir: u64, ty: u8, nr: u8, size: usize) -> u64 {
 /// # Safety
 /// `F` must be the C signature of `name`.
 unsafe fn sym<F: Copy>(lib: *mut c_void, name: &CStr) -> Result<F, String> {
-    let found = glfn::symbol(lib, name).ok_or_else(|| format!("{} not found", name.to_string_lossy()))?;
+    let found =
+        glfn::symbol(lib, name).ok_or_else(|| format!("{} not found", name.to_string_lossy()))?;
     assert_eq!(size_of::<F>(), size_of::<*mut c_void>());
     // SAFETY: the caller guarantees `F` is the function's signature; sizes match.
     Ok(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&found) })
@@ -103,7 +104,12 @@ pub fn choose_modifiers(gdk: &[(u32, u64)], egl: &[(u64, bool)]) -> Vec<u64> {
         .iter()
         .filter(|&&(fourcc, modifier)| fourcc == FOURCC_XRGB8888 && modifier != MOD_INVALID)
         .map(|&(_, modifier)| modifier)
-        .filter(|m| egl.is_empty() || egl.iter().any(|&(e, external_only)| e == *m && !external_only))
+        .filter(|m| {
+            egl.is_empty()
+                || egl
+                    .iter()
+                    .any(|&(e, external_only)| e == *m && !external_only)
+        })
         .collect();
     chosen.sort_unstable();
     chosen.dedup();
@@ -121,8 +127,20 @@ fn import_attributes(memory: &Memory) -> Vec<i32> {
         FOURCC_XRGB8888 as i32,
     ];
     for (plane, names) in memory.planes.iter().zip(PLANE_ATTRIBUTES) {
-        attributes.extend([names[0], plane.fd.as_raw_fd(), names[1], plane.offset as i32, names[2], plane.stride as i32]);
-        attributes.extend([names[3], memory.modifier as u32 as i32, names[4], (memory.modifier >> 32) as u32 as i32]);
+        attributes.extend([
+            names[0],
+            plane.fd.as_raw_fd(),
+            names[1],
+            plane.offset as i32,
+            names[2],
+            plane.stride as i32,
+        ]);
+        attributes.extend([
+            names[3],
+            memory.modifier as u32 as i32,
+            names[4],
+            (memory.modifier >> 32) as u32 as i32,
+        ]);
     }
     attributes.push(EGL_NONE);
     attributes
@@ -134,7 +152,8 @@ fn import_attributes(memory: &Memory) -> Vec<i32> {
 struct Gbm {
     create_device: unsafe extern "C" fn(c_int) -> *mut c_void,
     device_destroy: unsafe extern "C" fn(*mut c_void),
-    bo_create: unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u64, u32, u32) -> *mut c_void,
+    bo_create:
+        unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u64, u32, u32) -> *mut c_void,
     plane_count: unsafe extern "C" fn(*mut c_void) -> c_int,
     fd_for_plane: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     stride_for_plane: unsafe extern "C" fn(*mut c_void, c_int) -> u32,
@@ -199,22 +218,45 @@ impl Device {
     }
 
     /// A `width` x `height` XRGB8888 buffer with one of `modifiers`.
-    fn allocate(self: &Rc<Self>, width: u32, height: u32, modifiers: &[u64]) -> Result<Memory, String> {
+    fn allocate(
+        self: &Rc<Self>,
+        width: u32,
+        height: u32,
+        modifiers: &[u64],
+    ) -> Result<Memory, String> {
         let gbm = self.gbm;
         // Scan-out first, so the compositor can put the buffer straight on a display plane; some
         // drivers refuse that flag with explicit modifiers.
-        let bo = [GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT, GBM_BO_USE_RENDERING]
-            .into_iter()
-            // SAFETY: `modifiers` is a valid array of `len` entries; the result is checked.
-            .map(|flags| unsafe {
-                (gbm.bo_create)(self.raw, width, height, FOURCC_XRGB8888, modifiers.as_ptr(), modifiers.len() as u32, flags)
-            })
-            .find(|bo| !bo.is_null())
-            .ok_or_else(|| format!("GBM cannot allocate a {width}x{height} buffer"))?;
+        let bo = [
+            GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT,
+            GBM_BO_USE_RENDERING,
+        ]
+        .into_iter()
+        // SAFETY: `modifiers` is a valid array of `len` entries; the result is checked.
+        .map(|flags| unsafe {
+            (gbm.bo_create)(
+                self.raw,
+                width,
+                height,
+                FOURCC_XRGB8888,
+                modifiers.as_ptr(),
+                modifiers.len() as u32,
+                flags,
+            )
+        })
+        .find(|bo| !bo.is_null())
+        .ok_or_else(|| format!("GBM cannot allocate a {width}x{height} buffer"))?;
         // From here the buffer is freed by `Memory::drop`, also on the error paths.
         // SAFETY: `bo` is a live buffer object.
         let modifier = unsafe { (gbm.modifier)(bo) };
-        let mut memory = Memory { device: self.clone(), bo, width, height, modifier, planes: Vec::new() };
+        let mut memory = Memory {
+            device: self.clone(),
+            bo,
+            width,
+            height,
+            modifier,
+            planes: Vec::new(),
+        };
         // SAFETY: as above.
         let count = unsafe { (gbm.plane_count)(bo) };
         if !(1..=MAX_PLANES as c_int).contains(&count) {
@@ -227,8 +269,13 @@ impl Device {
                 return Err("GBM cannot export the buffer".into());
             }
             // SAFETY: `fd` is a new descriptor that nothing else owns; `plane` is valid.
-            let (fd, stride, offset) =
-                unsafe { (OwnedFd::from_raw_fd(fd), (gbm.stride_for_plane)(bo, plane), (gbm.offset)(bo, plane)) };
+            let (fd, stride, offset) = unsafe {
+                (
+                    OwnedFd::from_raw_fd(fd),
+                    (gbm.stride_for_plane)(bo, plane),
+                    (gbm.offset)(bo, plane),
+                )
+            };
             memory.planes.push(Plane { fd, offset, stride });
         }
         Ok(memory)
@@ -263,9 +310,11 @@ impl Drop for Memory {
 
 // --- EGL and GL --------------------------------------------------------------------------------
 
-type CreateImage = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *const i32) -> *mut c_void;
+type CreateImage =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *const i32) -> *mut c_void;
 type DestroyImage = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
-type QueryModifiers = unsafe extern "C" fn(*mut c_void, i32, i32, *mut u64, *mut u32, *mut i32) -> u32;
+type QueryModifiers =
+    unsafe extern "C" fn(*mut c_void, i32, i32, *mut u64, *mut u32, *mut i32) -> u32;
 type CreateSync = unsafe extern "C" fn(*mut c_void, u32, *const i32) -> *mut c_void;
 type DestroySync = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
 type DupFenceFd = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
@@ -296,7 +345,10 @@ impl Egl {
             (
                 sym::<unsafe extern "C" fn() -> *mut c_void>(lib, c"eglGetCurrentContext")?,
                 sym::<unsafe extern "C" fn() -> *mut c_void>(lib, c"eglGetCurrentDisplay")?,
-                sym::<unsafe extern "C" fn(*mut c_void, i32) -> *const c_char>(lib, c"eglQueryString")?,
+                sym::<unsafe extern "C" fn(*mut c_void, i32) -> *const c_char>(
+                    lib,
+                    c"eglQueryString",
+                )?,
                 sym::<ProcAddress>(lib, c"eglGetProcAddress")?,
             )
         };
@@ -309,10 +361,19 @@ impl Egl {
             // SAFETY: `display` is the current display or EGL_NO_DISPLAY (client extensions).
             let list = unsafe { query_string(display, EGL_EXTENSIONS) };
             // SAFETY: EGL returns a static NUL-terminated string or null.
-            if list.is_null() { String::new() } else { unsafe { CStr::from_ptr(list) }.to_string_lossy().into_owned() }
+            if list.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(list) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
         };
         let display_extensions = extensions(display);
-        for needed in ["EGL_EXT_image_dma_buf_import", "EGL_EXT_image_dma_buf_import_modifiers"] {
+        for needed in [
+            "EGL_EXT_image_dma_buf_import",
+            "EGL_EXT_image_dma_buf_import_modifiers",
+        ] {
             if !has_extension(&display_extensions, needed) {
                 return Err(format!("EGL lacks {needed}"));
             }
@@ -324,13 +385,26 @@ impl Egl {
         };
         // SAFETY (all transmutes below): the pointers come from eglGetProcAddress for the named
         // extension functions, whose prototypes are the types they are cast to.
-        let typed = |name: &CStr| lookup(name).ok_or_else(|| format!("{} not found", name.to_string_lossy()));
-        let create_image = unsafe { std::mem::transmute::<*mut c_void, CreateImage>(typed(c"eglCreateImageKHR")?) };
-        let destroy_image = unsafe { std::mem::transmute::<*mut c_void, DestroyImage>(typed(c"eglDestroyImageKHR")?) };
-        let query_modifiers =
-            unsafe { std::mem::transmute::<*mut c_void, QueryModifiers>(typed(c"eglQueryDmaBufModifiersEXT")?) };
+        let typed = |name: &CStr| {
+            lookup(name).ok_or_else(|| format!("{} not found", name.to_string_lossy()))
+        };
+        let create_image = unsafe {
+            std::mem::transmute::<*mut c_void, CreateImage>(typed(c"eglCreateImageKHR")?)
+        };
+        let destroy_image = unsafe {
+            std::mem::transmute::<*mut c_void, DestroyImage>(typed(c"eglDestroyImageKHR")?)
+        };
+        let query_modifiers = unsafe {
+            std::mem::transmute::<*mut c_void, QueryModifiers>(typed(
+                c"eglQueryDmaBufModifiersEXT",
+            )?)
+        };
         let fence = if has_extension(&display_extensions, "EGL_ANDROID_native_fence_sync") {
-            match (lookup(c"eglCreateSyncKHR"), lookup(c"eglDestroySyncKHR"), lookup(c"eglDupNativeFenceFDANDROID")) {
+            match (
+                lookup(c"eglCreateSyncKHR"),
+                lookup(c"eglDestroySyncKHR"),
+                lookup(c"eglDupNativeFenceFDANDROID"),
+            ) {
                 (Some(c), Some(d), Some(f)) => Some(unsafe {
                     (
                         std::mem::transmute::<*mut c_void, CreateSync>(c),
@@ -344,30 +418,44 @@ impl Egl {
             None
         };
         let wait_sync = match lookup(c"eglWaitSyncKHR") {
-            Some(f) if fence.is_some() && has_extension(&display_extensions, "EGL_KHR_wait_sync") => {
+            Some(f)
+                if fence.is_some() && has_extension(&display_extensions, "EGL_KHR_wait_sync") =>
+            {
                 Some(unsafe { std::mem::transmute::<*mut c_void, WaitSync>(f) })
             }
             _ => None,
         };
-        let render_node = if has_extension(&extensions(std::ptr::null_mut()), "EGL_EXT_device_query") {
-            match (lookup(c"eglQueryDisplayAttribEXT"), lookup(c"eglQueryDeviceStringEXT")) {
-                (Some(attrib), Some(string)) => unsafe {
-                    let attrib = std::mem::transmute::<*mut c_void, QueryDisplayAttrib>(attrib);
-                    let string = std::mem::transmute::<*mut c_void, QueryDeviceString>(string);
-                    let mut device: isize = 0;
-                    if attrib(display, EGL_DEVICE_EXT, &mut device) != 0 && device != 0 {
-                        let node = string(device as *mut c_void, EGL_DRM_RENDER_NODE_FILE_EXT);
-                        (!node.is_null()).then(|| CStr::from_ptr(node).to_owned())
-                    } else {
-                        None
-                    }
-                },
-                _ => None,
-            }
-        } else {
-            None
-        };
-        Ok(Egl { display, create_image, destroy_image, query_modifiers, fence, wait_sync, render_node })
+        let render_node =
+            if has_extension(&extensions(std::ptr::null_mut()), "EGL_EXT_device_query") {
+                match (
+                    lookup(c"eglQueryDisplayAttribEXT"),
+                    lookup(c"eglQueryDeviceStringEXT"),
+                ) {
+                    (Some(attrib), Some(string)) => unsafe {
+                        let attrib = std::mem::transmute::<*mut c_void, QueryDisplayAttrib>(attrib);
+                        let string = std::mem::transmute::<*mut c_void, QueryDeviceString>(string);
+                        let mut device: isize = 0;
+                        if attrib(display, EGL_DEVICE_EXT, &mut device) != 0 && device != 0 {
+                            let node = string(device as *mut c_void, EGL_DRM_RENDER_NODE_FILE_EXT);
+                            (!node.is_null()).then(|| CStr::from_ptr(node).to_owned())
+                        } else {
+                            None
+                        }
+                    },
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        Ok(Egl {
+            display,
+            create_image,
+            destroy_image,
+            query_modifiers,
+            fence,
+            wait_sync,
+            render_node,
+        })
     }
 
     /// The XRGB8888 modifiers EGL can import, with their "external only" flag.
@@ -376,19 +464,38 @@ impl Egl {
         // SAFETY: a size query (null arrays, max 0) on the current display.
         unsafe {
             let none = std::ptr::null_mut();
-            (self.query_modifiers)(self.display, FOURCC_XRGB8888 as i32, 0, none, none.cast(), &mut count)
+            (self.query_modifiers)(
+                self.display,
+                FOURCC_XRGB8888 as i32,
+                0,
+                none,
+                none.cast(),
+                &mut count,
+            )
         };
         let mut modifiers = vec![0u64; count.max(0) as usize];
         let mut external = vec![0u32; modifiers.len()];
         // SAFETY: both arrays hold `count` entries.
         let ok = unsafe {
             let (list, flags) = (modifiers.as_mut_ptr(), external.as_mut_ptr());
-            (self.query_modifiers)(self.display, FOURCC_XRGB8888 as i32, count, list, flags, &mut count)
+            (self.query_modifiers)(
+                self.display,
+                FOURCC_XRGB8888 as i32,
+                count,
+                list,
+                flags,
+                &mut count,
+            )
         };
         if ok == 0 {
             return Vec::new();
         }
-        modifiers.into_iter().zip(external).take(count.max(0) as usize).map(|(m, e)| (m, e != 0)).collect()
+        modifiers
+            .into_iter()
+            .zip(external)
+            .take(count.max(0) as usize)
+            .map(|(m, e)| (m, e != 0))
+            .collect()
     }
 }
 
@@ -413,7 +520,9 @@ struct Gl {
 impl Gl {
     fn load(loader: &GlLoader) -> Result<Gl, String> {
         fn get<F: Copy>(loader: &GlLoader, name: &str) -> Result<F, String> {
-            loader.function::<F>(name).ok_or_else(|| format!("{name} not found"))
+            loader
+                .function::<F>(name)
+                .ok_or_else(|| format!("{name} not found"))
         }
         Ok(Gl {
             gen_textures: get(loader, "glGenTextures")?,
@@ -499,7 +608,11 @@ impl Targets {
         let gl = Gl::load(loader)?;
         let egl = Egl::for_current_context()?;
         let gbm = Gbm::load()?;
-        let node = egl.render_node.clone().or_else(first_render_node).ok_or("no DRM render node")?;
+        let node = egl
+            .render_node
+            .clone()
+            .or_else(first_render_node)
+            .ok_or("no DRM render node")?;
         let device = Device::open(gbm, &node)?;
         let modifiers = choose_modifiers(gdk_formats, &egl.modifiers());
         if modifiers.is_empty() {
@@ -508,13 +621,30 @@ impl Targets {
         let import_fence = egl.fence.is_some();
         let gpu_wait = egl.wait_sync.is_some();
         let buffers = Vec::new();
-        Ok(Targets { device, egl, gl, modifiers, size: (0, 0), buffers, retired: Vec::new(), import_fence, gpu_wait })
+        Ok(Targets {
+            device,
+            egl,
+            gl,
+            modifiers,
+            size: (0, 0),
+            buffers,
+            retired: Vec::new(),
+            import_fence,
+            gpu_wait,
+        })
     }
 
     /// Description for the log: node, layout and sync method.
     pub fn describe(&self) -> String {
-        let modifier = self.buffers.first().map_or(MOD_INVALID, |b| b.memory.modifier);
-        let sync = if self.import_fence { "fence" } else { "glFinish" };
+        let modifier = self
+            .buffers
+            .first()
+            .map_or(MOD_INVALID, |b| b.memory.modifier);
+        let sync = if self.import_fence {
+            "fence"
+        } else {
+            "glFinish"
+        };
         let wait = if self.gpu_wait { "GPU" } else { "CPU" };
         format!("XR24 modifier {modifier:#x}, sync by {sync}, reads awaited by the {wait}")
     }
@@ -575,10 +705,18 @@ impl Targets {
             (gl.framebuffer_texture)(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
             let status = (gl.framebuffer_status)(FRAMEBUFFER);
             (gl.bind_framebuffer)(FRAMEBUFFER, 0);
-            let buffer = Buffer { memory, held: Arc::new(AtomicIsize::new(0)), image, texture, fbo };
+            let buffer = Buffer {
+                memory,
+                held: Arc::new(AtomicIsize::new(0)),
+                image,
+                texture,
+                fbo,
+            };
             if status != FRAMEBUFFER_COMPLETE {
                 self.delete_gl_objects(&buffer);
-                return Err(format!("the buffer cannot be drawn into (framebuffer status {status:#x})"));
+                return Err(format!(
+                    "the buffer cannot be drawn into (framebuffer status {status:#x})"
+                ));
             }
             Ok(buffer)
         }
@@ -590,7 +728,12 @@ impl Targets {
         // SAFETY: the context is current and `buffer.fbo` belongs to it.
         unsafe {
             (gl.bind_framebuffer)(FRAMEBUFFER, buffer.fbo);
-            (gl.viewport)(0, 0, buffer.memory.width as i32, buffer.memory.height as i32);
+            (gl.viewport)(
+                0,
+                0,
+                buffer.memory.width as i32,
+                buffer.memory.height as i32,
+            );
             (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
             (gl.clear)(glfn::COLOR_BUFFER_BIT);
             (gl.bind_framebuffer)(FRAMEBUFFER, 0);
@@ -605,7 +748,9 @@ impl Targets {
             if self.fence_into(dmabuf) {
                 return;
             }
-            eprintln!("lanterna: cannot attach the GPU fence to the video buffer; waiting for the GPU instead");
+            eprintln!(
+                "lanterna: cannot attach the GPU fence to the video buffer; waiting for the GPU instead"
+            );
             self.import_fence = false;
         }
         // SAFETY: the context is current.
@@ -613,12 +758,22 @@ impl Targets {
     }
 
     fn fence_into(&self, dmabuf: RawFd) -> bool {
-        let Some((create, destroy, dup)) = self.egl.fence else { return false };
-        let attributes = [EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID, EGL_NONE];
+        let Some((create, destroy, dup)) = self.egl.fence else {
+            return false;
+        };
+        let attributes = [
+            EGL_SYNC_NATIVE_FENCE_FD_ANDROID,
+            EGL_NO_NATIVE_FENCE_FD_ANDROID,
+            EGL_NONE,
+        ];
         // SAFETY: the context is current; the sync object is destroyed here and the duplicated
         // descriptor is owned (closed) below.
         let fd = unsafe {
-            let sync = create(self.egl.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes.as_ptr());
+            let sync = create(
+                self.egl.display,
+                EGL_SYNC_NATIVE_FENCE_ANDROID,
+                attributes.as_ptr(),
+            );
             if sync.is_null() {
                 return false;
             }
@@ -631,7 +786,10 @@ impl Targets {
             }
             OwnedFd::from_raw_fd(fd)
         };
-        let request = SyncFile { flags: DMA_BUF_SYNC_WRITE, fd: fd.as_raw_fd() };
+        let request = SyncFile {
+            flags: DMA_BUF_SYNC_WRITE,
+            fd: fd.as_raw_fd(),
+        };
         // SAFETY: `dmabuf` is an open dmabuf descriptor and `request` matches the ioctl's struct.
         unsafe { libc::ioctl(dmabuf, DMA_BUF_IOCTL_IMPORT_SYNC_FILE as _, &request) == 0 }
     }
@@ -647,27 +805,46 @@ impl Targets {
             eprintln!("lanterna: the GPU cannot wait for the compositor; the CPU waits instead");
             self.gpu_wait = false;
         }
-        let mut poll = libc::pollfd { fd: dmabuf, events: libc::POLLOUT, revents: 0 };
+        let mut poll = libc::pollfd {
+            fd: dmabuf,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
         // SAFETY: one valid `pollfd`; a dmabuf is writable once every fence on it has signalled.
         unsafe { libc::poll(&mut poll, 1, READ_WAIT_MS) };
     }
 
     /// Makes the GPU wait, before the next commands, for every fence on `dmabuf` (readers too).
     fn gpu_wait_for(&self, dmabuf: RawFd) -> bool {
-        let (Some((create, destroy, _)), Some(wait)) = (self.egl.fence, self.egl.wait_sync) else { return false };
+        let (Some((create, destroy, _)), Some(wait)) = (self.egl.fence, self.egl.wait_sync) else {
+            return false;
+        };
         // "About to write": the sync file waits for readers and writers.
-        let mut request = SyncFile { flags: DMA_BUF_SYNC_WRITE, fd: -1 };
+        let mut request = SyncFile {
+            flags: DMA_BUF_SYNC_WRITE,
+            fd: -1,
+        };
         // SAFETY: `dmabuf` is an open dmabuf and `request` matches the ioctl's struct.
-        if unsafe { libc::ioctl(dmabuf, DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _, &mut request) } != 0 || request.fd < 0 {
+        if unsafe { libc::ioctl(dmabuf, DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _, &mut request) } != 0
+            || request.fd < 0
+        {
             return false;
         }
         // SAFETY: the ioctl returned a new descriptor that nothing else owns.
         let fence = unsafe { OwnedFd::from_raw_fd(request.fd) };
-        let attributes = [EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fence.as_raw_fd(), EGL_NONE];
+        let attributes = [
+            EGL_SYNC_NATIVE_FENCE_FD_ANDROID,
+            fence.as_raw_fd(),
+            EGL_NONE,
+        ];
         // SAFETY: the context is current. On success EGL owns the descriptor (and closes it with
         // the sync object); on failure it is still ours and closes when `fence` drops.
         unsafe {
-            let sync = create(self.egl.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes.as_ptr());
+            let sync = create(
+                self.egl.display,
+                EGL_SYNC_NATIVE_FENCE_ANDROID,
+                attributes.as_ptr(),
+            );
             if sync.is_null() {
                 return false;
             }
@@ -693,7 +870,10 @@ impl Targets {
         for buffer in std::mem::take(&mut self.buffers) {
             self.delete_gl_objects(&buffer);
             if !buffer.is_free() {
-                self.retired.push(Retired { _memory: buffer.memory, held: buffer.held });
+                self.retired.push(Retired {
+                    _memory: buffer.memory,
+                    held: buffer.held,
+                });
             }
         }
     }
@@ -709,7 +889,11 @@ impl Targets {
         }
         glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
             retired.retain(Retired::in_use);
-            if retired.is_empty() { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+            if retired.is_empty() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
         });
     }
 }
@@ -742,7 +926,10 @@ mod tests {
     fn extensions_match_whole_names() {
         let list = "EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers";
         assert!(has_extension(list, "EGL_EXT_image_dma_buf_import"));
-        assert!(has_extension(list, "EGL_EXT_image_dma_buf_import_modifiers"));
+        assert!(has_extension(
+            list,
+            "EGL_EXT_image_dma_buf_import_modifiers"
+        ));
         assert!(!has_extension(list, "EGL_EXT_image_dma_buf"));
         assert!(!has_extension("", "EGL_EXT_image_dma_buf_import"));
     }
@@ -751,7 +938,13 @@ mod tests {
     fn modifiers_are_those_gtk_takes_and_egl_can_render_to() {
         let other = u32::from_le_bytes(*b"AR24");
         let xr24 = FOURCC_XRGB8888;
-        let gdk = [(xr24, 7), (xr24, MOD_LINEAR), (xr24, MOD_INVALID), (other, 9), (xr24, 5)];
+        let gdk = [
+            (xr24, 7),
+            (xr24, MOD_LINEAR),
+            (xr24, MOD_INVALID),
+            (other, 9),
+            (xr24, 5),
+        ];
         // 5 is sample-only for EGL, 9 is another format, the implicit layout cannot be described.
         let egl = [(MOD_LINEAR, false), (5, true), (7, false), (9, false)];
         assert_eq!(choose_modifiers(&gdk, &egl), vec![MOD_LINEAR, 7]);
