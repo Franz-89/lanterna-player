@@ -1,7 +1,9 @@
 //! The menu as plain data (so it can be tested): the entries, their order, separators and check
 //! marks. The same model feeds the context menu and the menu button of the title bar; `ui/menus.rs`
 //! turns it into a `GMenu`. Mirrors `windows/src/menu.rs` minus what Linux does not have: "always
-//! on top" (Wayland has no such request), Picture-in-Picture and the 360 submenu (steps of 6.B).
+//! on top" (Wayland has no such request) and Picture-in-Picture (a step of 6.B).
+
+use lanterna_core::{ProjectionOverride, StereoLayout};
 
 use crate::strings;
 
@@ -74,6 +76,9 @@ pub enum Action {
     LoadSubtitles,
     Speed(f64),
     Aspect(Aspect),
+    /// The 360 mode of the current file: `None` follows the file's metadata.
+    Projection(Option<ProjectionOverride>),
+    ResetView,
     OpenFile,
     OpenSettings,
     OpenAbout,
@@ -95,6 +100,49 @@ pub struct MenuState {
     pub subtitle_current: Option<i64>,
     pub speed: f64,
     pub aspect: Aspect,
+    /// The manual 360 choice for the current file (`None`: automatic).
+    pub projection: Option<ProjectionOverride>,
+    /// The video is being shown as a sphere.
+    pub is_360: bool,
+}
+
+/// The choices of the 360 submenu, in display order, with the key the menu action carries.
+pub fn projection_choices() -> [(Option<ProjectionOverride>, &'static str, &'static str); 4] {
+    let mono = StereoLayout::Mono;
+    [
+        (None, "auto", strings::PROJECTION_AUTO),
+        (
+            Some(ProjectionOverride::Equirectangular { stereo: mono }),
+            "on",
+            strings::PROJECTION_ON,
+        ),
+        (
+            Some(ProjectionOverride::Equirectangular180 { stereo: mono }),
+            "on180",
+            strings::PROJECTION_ON_180,
+        ),
+        (
+            Some(ProjectionOverride::Flat),
+            "off",
+            strings::PROJECTION_OFF,
+        ),
+    ]
+}
+
+/// The menu key of a 360 choice.
+pub fn projection_key(choice: Option<ProjectionOverride>) -> &'static str {
+    projection_choices()
+        .into_iter()
+        .find(|(c, _, _)| *c == choice)
+        .map_or("auto", |(_, key, _)| key)
+}
+
+/// The 360 choice of a menu key.
+pub fn projection_from_key(key: &str) -> Option<Option<ProjectionOverride>> {
+    projection_choices()
+        .into_iter()
+        .find(|(_, k, _)| *k == key)
+        .map(|(c, _, _)| c)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -212,6 +260,17 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .iter()
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
         .collect();
+    let mut spherical: Vec<Entry> = projection_choices()
+        .into_iter()
+        .map(|(choice, _, label)| radio(Action::Projection(choice), label, s.projection == choice))
+        .collect();
+    spherical.push(Entry::Separator);
+    spherical.push(plain(
+        Action::ResetView,
+        strings::RESET_VIEW,
+        s.is_360,
+        Some("r"),
+    ));
     vec![
         Entry::Submenu {
             label: strings::MENU_AUDIO.into(),
@@ -232,6 +291,11 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             label: strings::MENU_ASPECT.into(),
             enabled: s.has_media,
             items: aspects,
+        },
+        Entry::Submenu {
+            label: strings::MENU_360.into(),
+            enabled: s.has_media,
+            items: spherical,
         },
         Entry::Separator,
         plain(
@@ -275,6 +339,8 @@ mod tests {
             subtitle_current: None,
             speed: 1.0,
             aspect: Aspect::Wide16x9,
+            projection: None,
+            is_360: false,
         }
     }
 
@@ -339,6 +405,7 @@ mod tests {
                 strings::MENU_SUBTITLES,
                 strings::MENU_SPEED,
                 strings::MENU_ASPECT,
+                strings::MENU_360,
                 "-",
                 "open",
                 "settings",
@@ -354,6 +421,55 @@ mod tests {
         assert_eq!(checked_labels(&entries[1]), vec![strings::SUBTITLES_NONE]);
         assert_eq!(checked_labels(&entries[2]), vec![strings::SPEED_NORMAL]);
         assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
+    }
+
+    #[test]
+    fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
+        let mut s = state();
+        let e = build(&s);
+        assert_eq!(
+            labels(&e[4]),
+            vec![
+                strings::PROJECTION_AUTO,
+                strings::PROJECTION_ON,
+                strings::PROJECTION_ON_180,
+                strings::PROJECTION_OFF,
+                strings::RESET_VIEW,
+            ]
+        );
+        assert_eq!(checked_labels(&e[4]), vec![strings::PROJECTION_AUTO]);
+        let reset = |e: &Entry| {
+            matches!(
+                items(e).last(),
+                Some(Entry::Item {
+                    action: Action::ResetView,
+                    enabled: true,
+                    accel: Some("r"),
+                    ..
+                })
+            )
+        };
+        assert!(!reset(&e[4]), "reset is disabled while the video is flat");
+        s.projection = Some(ProjectionOverride::Flat);
+        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_OFF]);
+        s.projection = Some(ProjectionOverride::Equirectangular180 {
+            stereo: StereoLayout::Mono,
+        });
+        assert_eq!(
+            checked_labels(&build(&s)[4]),
+            vec![strings::PROJECTION_ON_180]
+        );
+        s.is_360 = true;
+        assert!(reset(&build(&s)[4]));
+    }
+
+    #[test]
+    fn projection_keys_round_trip() {
+        for (choice, key, _) in projection_choices() {
+            assert_eq!(projection_key(choice), key);
+            assert_eq!(projection_from_key(key), Some(choice));
+        }
+        assert_eq!(projection_from_key("nope"), None);
     }
 
     #[test]
@@ -404,11 +520,11 @@ mod tests {
             speed: 1.0,
             ..MenuState::default()
         });
-        for e in &entries[..4] {
+        for e in &entries[..5] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
         assert!(matches!(
-            &entries[5],
+            &entries[6],
             Entry::Item {
                 action: Action::OpenFile,
                 enabled: true,

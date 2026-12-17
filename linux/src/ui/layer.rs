@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
+use super::compass::{self, CompassView};
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
 use super::paint::{Align, Cache, Font, Painter};
@@ -56,6 +57,10 @@ pub struct Model {
     pub panel_t: f32,
     /// Height of the header bar while it is on screen: the panel starts below it.
     pub panel_top: f32,
+    /// The 360 compass while the video is a sphere; `None` for a flat video.
+    pub compass: Option<CompassView>,
+    /// The pointer is over the compass.
+    pub compass_hot: bool,
 }
 
 impl Model {
@@ -90,6 +95,8 @@ impl Default for Model {
             panel: None,
             panel_t: 0.0,
             panel_top: 0.0,
+            compass: None,
+            compass_hot: false,
         }
     }
 }
@@ -192,6 +199,15 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         p.snap.restore();
         if let Some(tip) = &m.tooltip {
             draw_tooltip(p, tip, r.y, cw);
+        }
+        if let Some(view) = m.compass {
+            // The compass fades and slides with the controls, from the top.
+            let c = compass::rect(cw, m.panel_top);
+            p.snap.save();
+            p.translate(0.0, -slide);
+            p.glass(c, c.w / 2.0, theme::GLASS);
+            compass::draw(p, c, view, m.compass_hot);
+            p.snap.restore();
         }
         p.snap.pop();
     }

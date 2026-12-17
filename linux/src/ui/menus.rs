@@ -36,6 +36,11 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::LoadSubtitles => ("player.load-subtitles", None),
         Action::Speed(v) => ("player.speed", Some(v.to_variant())),
         Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
+        Action::Projection(choice) => (
+            "player.projection",
+            Some(menu::projection_key(*choice).to_variant()),
+        ),
+        Action::ResetView => ("player.reset-view", None),
         Action::OpenFile => ("player.open", None),
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
@@ -187,6 +192,21 @@ impl Inner {
                 true
             }),
         );
+        stateful(
+            "projection",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(choice) = p
+                    .get::<String>()
+                    .and_then(|k| menu::projection_from_key(&k))
+                else {
+                    return false;
+                };
+                i.set_projection_choice(choice);
+                true
+            }),
+        );
         let plain = |name: &str, enabled: bool, run: fn(&Rc<Inner>)| {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(enabled);
@@ -194,6 +214,7 @@ impl Inner {
             action.connect_activate(move |_, _| alive(&weak, run));
             actions.add_action(&action);
         };
+        plain("reset-view", true, |i| i.reset_view());
         plain("open", true, |i| i.open_dialog());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
@@ -322,9 +343,9 @@ impl Inner {
                 })
                 .collect()
         };
-        let (wanted, aspect) = {
+        let (wanted, aspect, projection, is_360) = {
             let s = self.s.borrow();
-            (s.wanted, s.aspect)
+            (s.wanted, s.aspect, s.proj_choice, s.projection.is_360())
         };
         let state = MenuState {
             has_media: wanted,
@@ -334,6 +355,8 @@ impl Inner {
             subtitle_current: st.subtitle_track,
             speed: st.speed,
             aspect,
+            projection,
+            is_360,
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -354,6 +377,7 @@ impl Inner {
         set("subtitle", NONE_I64.to_variant());
         set("speed", (-1.0f64).to_variant());
         set("aspect", String::new().to_variant());
+        set("projection", String::new().to_variant());
         let mut checked = Vec::new();
         checked_targets(&entries, &mut checked);
         for action in &checked {

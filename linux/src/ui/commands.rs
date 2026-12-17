@@ -225,6 +225,17 @@ impl Inner {
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),
+            Command::LookStep { yaw, pitch } => {
+                if self.is_360() {
+                    self.look_step(yaw, pitch);
+                }
+            }
+            Command::ZoomView(d) => {
+                if self.is_360() {
+                    self.zoom_steps(f64::from(d));
+                }
+            }
+            Command::ResetView => self.reset_view(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;

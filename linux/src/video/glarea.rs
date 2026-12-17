@@ -16,6 +16,7 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost};
 
 use super::Hooks;
+use super::sphere::{self, SpherePass};
 use crate::gl::{self, Clear, ClearColor, GetIntegerv, GlLoader};
 
 /// The widget and everything it needs to draw video.
@@ -29,6 +30,8 @@ struct Inner {
     player: RefCell<Option<Arc<Player>>>,
     /// GL entry points, resolved when the area is realized.
     gl: RefCell<Option<Gl>>,
+    /// The second pass of 360 video, created with the GL entry points.
+    sphere: RefCell<Option<SpherePass>>,
     attached: Cell<bool>,
     /// A redraw has been requested and not rendered yet: further frame signals need not queue another.
     redraw_pending: Arc<AtomicBool>,
@@ -61,6 +64,7 @@ impl GlAreaView {
             area,
             player: RefCell::new(None),
             gl: RefCell::new(None),
+            sphere: RefCell::new(None),
             attached: Cell::new(false),
             redraw_pending: Arc::new(AtomicBool::new(false)),
             hooks,
@@ -122,6 +126,7 @@ impl Inner {
             self.fail("the OpenGL context lacks basic functions".into());
             return;
         };
+        *self.sphere.borrow_mut() = SpherePass::new(&loader);
         *self.gl.borrow_mut() = Some(Gl {
             loader,
             get_integerv,
@@ -170,6 +175,10 @@ impl Inner {
             self.area.make_current();
             player.detach_renderer();
         }
+        if let Some(mut pass) = self.sphere.borrow_mut().take() {
+            self.area.make_current();
+            pass.free();
+        }
         *self.gl.borrow_mut() = None;
     }
 
@@ -192,14 +201,32 @@ impl Inner {
                 (gl.get_integerv)(gl::VIEWPORT, viewport.as_mut_ptr());
             }
             let (width, height) = (viewport[2], viewport[3]);
+            let done = |new_frame: bool| {
+                if new_frame {
+                    player.report_swap();
+                    (self.hooks.new_frame)();
+                }
+            };
+            // A 360 video goes through the second pass: mpv draws the flat picture offscreen and
+            // the pass projects it into GTK's framebuffer (origin at the bottom left, as GL has it).
+            if let Some(view) = sphere::active(player)
+                && let Some(pass) = self.sphere.borrow_mut().as_mut()
+                && !pass.is_broken()
+            {
+                let video = self.hooks.video_size.get();
+                match pass.render(player, view, video, framebuffer, (width, height), false) {
+                    Ok(new_frame) => {
+                        done(new_frame);
+                        return;
+                    }
+                    Err(e) => eprintln!("lanterna: 360 view: {e}"),
+                }
+            }
             // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
             // itself when it composes the window: mpv must draw upside down into it.
             match player.render_frame(framebuffer, width, height, true) {
                 Ok(new_frame) => {
-                    if new_frame {
-                        player.report_swap();
-                        (self.hooks.new_frame)();
-                    }
+                    done(new_frame);
                     return;
                 }
                 Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),

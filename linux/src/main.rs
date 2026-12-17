@@ -4,6 +4,7 @@ mod controller;
 mod gl;
 mod inhibit;
 mod input;
+mod look360;
 mod menu;
 mod mpris;
 mod startup;
@@ -292,7 +293,7 @@ fn show(
     }
 
     // The controller keeps the controls alive, so the handle is not needed yet.
-    let _controls = ui::Controls::attach(&window, parts, &session.controller);
+    let _controls = ui::Controls::attach(&window, parts, &session.controller, video.clone());
 
     window.connect_close_request({
         let controller = session.controller.clone();

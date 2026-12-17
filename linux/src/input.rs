@@ -56,6 +56,15 @@ pub enum Command {
     },
     /// Space / Enter on a focused control.
     ActivateFocused,
+    /// Ctrl+arrows (360 video): turn the view by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
+    LookStep {
+        yaw: i32,
+        pitch: i32,
+    },
+    /// Ctrl+Plus / Ctrl+Minus (360 video): narrower (+1) or wider (-1) field of view.
+    ZoomView(i32),
+    /// R (360 video): back to the initial view.
+    ResetView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +86,13 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
             // Ctrl+Q and Ctrl+W are how GNOME applications quit.
             Key::Char('w') | Key::Char('q') => Some(Command::Quit),
             Key::Char(',') => Some(Command::OpenSettings),
+            Key::Left => Some(Command::LookStep { yaw: -1, pitch: 0 }),
+            Key::Right => Some(Command::LookStep { yaw: 1, pitch: 0 }),
+            Key::Up => Some(Command::LookStep { yaw: 0, pitch: 1 }),
+            Key::Down => Some(Command::LookStep { yaw: 0, pitch: -1 }),
+            // `=` is the unshifted Plus key of most layouts; the keypad keys give `+` and `-`.
+            Key::Char('+') | Key::Char('=') => Some(Command::ZoomView(1)),
+            Key::Char('-') | Key::Char('_') => Some(Command::ZoomView(-1)),
             _ => None,
         };
     }
@@ -107,6 +123,7 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
         Key::Char('s') => Some(Command::CycleSubtitles),
         Key::Char('a') => Some(Command::CycleAudio),
         Key::Char('q') => Some(Command::Quit),
+        Key::Char('r') => Some(Command::ResetView),
         _ => None,
     }
 }
@@ -132,6 +149,8 @@ pub fn repeats(cmd: Command) -> bool {
             | Command::SeekSecs(_)
             | Command::VolumeStep(_)
             | Command::FrameOrMinute(_)
+            | Command::LookStep { .. }
+            | Command::ZoomView(_)
     )
 }
 
@@ -308,14 +327,38 @@ mod tests {
     }
 
     #[test]
+    fn view_keys_for_360_video() {
+        assert_eq!(
+            map_key(Key::Left, CTRL, false),
+            Some(Command::LookStep { yaw: -1, pitch: 0 })
+        );
+        assert_eq!(
+            map_key(Key::Right, CTRL, false),
+            Some(Command::LookStep { yaw: 1, pitch: 0 })
+        );
+        assert_eq!(
+            map_key(Key::Up, CTRL, false),
+            Some(Command::LookStep { yaw: 0, pitch: 1 })
+        );
+        assert_eq!(
+            map_key(Key::Down, CTRL, false),
+            Some(Command::LookStep { yaw: 0, pitch: -1 })
+        );
+        assert_eq!(map_key(c('='), CTRL, false), Some(Command::ZoomView(1)));
+        assert_eq!(map_key(c('+'), CTRL, false), Some(Command::ZoomView(1)));
+        assert_eq!(map_key(c('-'), CTRL, false), Some(Command::ZoomView(-1)));
+        assert_eq!(map_key(c('r'), NONE, false), Some(Command::ResetView));
+        // Without Ctrl the arrows keep seeking and the volume.
+        assert_eq!(map_key(Key::Left, NONE, false), Some(Command::SeekStep(-1)));
+    }
+
+    #[test]
     fn ignores_unmapped_and_modified_keys() {
         assert_eq!(map_key(c('z'), NONE, false), None);
         assert_eq!(map_key(c('f'), CTRL, false), None);
         assert_eq!(map_key(c('k'), CTRL, false), None);
         assert_eq!(map_key(Key::PageUp, CTRL, false), None);
-        // Ctrl+arrows and Ctrl+plus/minus are for the 360 views of a later step.
-        assert_eq!(map_key(Key::Left, CTRL, false), None);
-        assert_eq!(map_key(Key::Up, CTRL, false), None);
+        assert_eq!(map_key(c('r'), CTRL, false), None);
         assert_eq!(map_key(c('f'), ALT, false), None);
         assert_eq!(map_key(Key::Space, ALT, false), None);
     }
@@ -349,6 +392,8 @@ mod tests {
             Command::SeekSecs(-10.0),
             Command::VolumeStep(-1),
             Command::FrameOrMinute(1),
+            Command::LookStep { yaw: 1, pitch: 0 },
+            Command::ZoomView(1),
         ] {
             assert!(repeats(cmd), "{cmd:?}");
         }
@@ -363,6 +408,7 @@ mod tests {
             Command::Screenshot,
             Command::Quit,
             Command::OpenFile,
+            Command::ResetView,
             Command::MoveFocus { backwards: false },
         ] {
             assert!(!repeats(cmd), "{cmd:?}");

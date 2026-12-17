@@ -21,6 +21,7 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use super::sphere::{self, SpherePass};
 use super::{Hooks, VideoFrame};
 use crate::gl::GlLoader;
 use gtk::glib::SignalHandlerId;
@@ -47,6 +48,8 @@ struct Inner {
     /// Our GL context, made from the window's surface (and so on GTK's EGL display).
     context: RefCell<Option<gdk::GLContext>>,
     loader: RefCell<Option<Arc<GlLoader>>>,
+    /// The second pass of 360 video, in our context.
+    sphere: RefCell<Option<SpherePass>>,
     targets: RefCell<Option<Targets>>,
     player: RefCell<Option<Arc<Player>>>,
     attached: Cell<bool>,
@@ -100,6 +103,7 @@ impl OffloadView {
             offload,
             context: RefCell::new(None),
             loader: RefCell::new(None),
+            sphere: RefCell::new(None),
             targets: RefCell::new(None),
             player: RefCell::new(None),
             attached: Cell::new(false),
@@ -218,6 +222,7 @@ impl Inner {
             .map(|i| formats.format(i))
             .collect();
         let targets = Targets::new(&loader, &formats)?;
+        *self.sphere.borrow_mut() = SpherePass::new(&loader);
         *self.loader.borrow_mut() = Some(loader);
         let mut slot = self.targets.borrow_mut();
         let targets = slot.insert(targets);
@@ -349,9 +354,24 @@ impl Inner {
         let fbo = targets.buffer(index).fbo as i32;
         // Not flipped, unlike the GLArea path: GTK shows the area's GL texture bottom row first,
         // but reads a dmabuf top row first, which is how mpv draws into a framebuffer of its own.
-        let new_frame = player
-            .render_frame(fbo, width as i32, height as i32, false)
-            .map_err(|e| format!("cannot draw the video: {e}"))?;
+        let size = (width as i32, height as i32);
+        let mut sphere = self.sphere.borrow_mut();
+        // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
+        let projected = match (sphere::active(&player), sphere.as_mut()) {
+            (Some(view), Some(pass)) if !pass.is_broken() => {
+                let video = self.hooks.video_size.get();
+                pass.render(&player, view, video, fbo, size, true)
+                    .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
+                    .ok()
+            }
+            _ => None,
+        };
+        let new_frame = match projected {
+            Some(new_frame) => new_frame,
+            None => player
+                .render_frame(fbo, size.0, size.1, false)
+                .map_err(|e| format!("cannot draw the video: {e}"))?,
+        };
         targets.finish(index);
 
         let buffer = targets.buffer(index);
@@ -407,6 +427,9 @@ impl Inner {
         }
         if let Some((surface, watch)) = self.scale_watch.borrow_mut().take() {
             surface.disconnect(watch);
+        }
+        if let Some(mut pass) = self.sphere.borrow_mut().take() {
+            pass.free();
         }
         if let Some(targets) = self.targets.borrow_mut().take() {
             targets.release();
