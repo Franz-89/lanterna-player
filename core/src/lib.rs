@@ -18,7 +18,7 @@ mod util;
 
 pub use error::{CoreError, Result};
 pub use player::{
-    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
+    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
 };
 pub use playlist::FolderPlaylist;
 pub use projection::{Projection, ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout};
