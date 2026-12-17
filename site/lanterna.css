@@ -1282,6 +1282,28 @@
     .kbd-grid { grid-auto-rows: minmax(120px, 200px); }
     #download .dl-card { align-self: start; }
   }
+  /* Two-platform download cards: equal height, content from the top, compact rows */
+  #download .section-head { margin-bottom: 20px; gap: 6px; }
+  #download .dl-card.card { align-content: start; align-self: stretch; gap: 10px; padding: clamp(20px,2vw,32px); }
+  #download .dl-card h3 { margin: 0; }
+  #download .rows { flex: none; }
+  #download .rows li { padding-block: 9px; }
+  #download .dl-file-row { padding-bottom: 0; }
+  #download .dl-icon { width: 56px; height: 56px; }
+  #download .dl-notes { padding-top: 0; }
+  @media (max-width: 820px) {
+    #download .grid { grid-template-columns: minmax(0,1fr); }
+    #download .dl-card { grid-column: 1 / -1; }
+  }
+  @media (max-width: 639px) {
+    #download .dl-card.card { padding: 16px; gap: 8px; }
+    #download .rows > li { padding-block: 5px; gap: 1px; }
+    #download .rows__name { font-size: 13px; }
+    #download .rows__value { font-size: 15px; }
+    #download .dl-icon { width: 34px; height: 34px; }
+    #download .dl-note { font-size: 13px; line-height: 1.35; }
+    #download .grid { gap: 14px; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .lp-win *, .kbd-deck *, .lt-settings * { transition: none; }
   }
