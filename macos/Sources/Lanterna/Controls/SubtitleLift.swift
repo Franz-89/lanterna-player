@@ -1,29 +1,35 @@
 import AppKit
 
-/// Keeps the subtitles above the control bar: tells the core how much of the bottom of the video the bar
-/// covers (`Player.setSubtitleBottomReserve`), following the bar's fade so the subtitles glide up as it
-/// appears and back down as it goes. The core raises only bottom-aligned lines; ASS signs stay put.
+/// Keeps the subtitles above the control bar: tells the core how tall the strip the bar covers at the bottom
+/// of the video is (`Player.setSubtitleBottomInset`, the same core function the Windows app uses), following
+/// the bar's fade so the subtitles glide up as it appears and back down as it goes. The core raises text
+/// subtitles and ASS lines placed by their style; ASS lines with an explicit `\pos` stay put.
 ///
-/// Runs a display link only during the fade (`Theme.fadeIn` / `Theme.fadeOut`, on the same ease-out
-/// curve as the bar's opacity); nothing runs while the bar is still, and nothing is sent while the
-/// reserve stays 0, so a file that opens with the bar hidden costs nothing.
+/// The bar counts as shown from the moment it starts to appear until its fade-out has ended, as on Windows.
+/// The inset is in the video view's backing pixels (points times the backing scale), with the view height in
+/// the same pixels, and the core turns it into an integer `sub-pos`. Runs a display link only during the fade
+/// (`Theme.fadeIn` / `Theme.fadeOut`, on the same ease-out curve as the bar's opacity); nothing runs while the
+/// bar is still, and a value that rounds to the one already sent is skipped, so a file that opens with the
+/// bar hidden costs nothing.
 final class SubtitleLift: NSObject {
-    /// Room between the top of the bar and the lowest subtitle line.
+    /// Room between the top of the bar and the lowest subtitle line (Windows' `SUBTITLE_BAR_GAP`).
     static let gap: CGFloat = 8
 
     /// What a fully shown bar covers at the bottom of the view, in points: its height, its margin and the gap.
-    static func fullReserve(pip: Bool) -> CGFloat {
+    static func fullInset(pip: Bool) -> CGFloat {
         pip ? Theme.pipBarH + Theme.pipBarMargin + gap : Theme.barH + Theme.barMargin + gap
     }
 
-    /// The reserve when the bar is `progress` shown (0 to 1).
-    static func reserve(progress: Double, pip: Bool) -> Double {
-        Double(fullReserve(pip: pip)) * min(max(progress, 0), 1)
+    /// The inset in backing pixels when the bar is `progress` shown (0 to 1); `nil` when it is 0.
+    static func inset(progress: Double, pip: Bool, scale: CGFloat) -> UInt32? {
+        let pixels = (Double(fullInset(pip: pip)) * min(max(progress, 0), 1) * Double(scale)).rounded()
+        return pixels > 0 ? UInt32(pixels) : nil
     }
 
-    /// Sends a reserve and the view height, both in points.
-    private let send: (Double, Double) -> Void
-    private let viewHeight: () -> CGFloat
+    /// Sends the inset and the view height, both in backing pixels.
+    private let send: (UInt32?, UInt32) -> Void
+    /// The video view's height in points and its backing scale factor.
+    private let viewMetrics: () -> (height: CGFloat, scale: CGFloat)
     private let makeLink: (Any, Selector) -> CADisplayLink?
     private let now: () -> CFTimeInterval
 
@@ -32,14 +38,14 @@ final class SubtitleLift: NSObject {
     private var pip = false
     private var animation: (from: Double, to: Double, start: CFTimeInterval, duration: TimeInterval)?
     private var link: CADisplayLink?
-    private var sent: (reserve: Double, height: Double) = (0, 0)
+    private var sent: (inset: UInt32?, height: UInt32)?
 
     init(
-        send: @escaping (Double, Double) -> Void, viewHeight: @escaping () -> CGFloat,
+        send: @escaping (UInt32?, UInt32) -> Void, viewMetrics: @escaping () -> (height: CGFloat, scale: CGFloat),
         link: @escaping (Any, Selector) -> CADisplayLink?, now: @escaping () -> CFTimeInterval = CACurrentMediaTime
     ) {
         self.send = send
-        self.viewHeight = viewHeight
+        self.viewMetrics = viewMetrics
         self.makeLink = link
         self.now = now
     }
@@ -71,7 +77,7 @@ final class SubtitleLift: NSObject {
         push()
     }
 
-    /// The view changed size: the same reserve is a different share of it.
+    /// The view changed size or moved to a screen with another scale.
     func viewResized() { push() }
 
     @objc private func tick(_ link: CADisplayLink) { step() }
@@ -97,13 +103,19 @@ final class SubtitleLift: NSObject {
         link = nil
     }
 
-    /// Sends the current reserve if it differs from the last one sent. A view with no height yet only
-    /// matters once something is to be reserved.
+    /// Sends the current inset if it differs from the last one sent. A view with no height yet only matters
+    /// once something is to be lifted; while the inset is `nil` the height does not matter either.
     private func push() {
-        let reserve = Self.reserve(progress: progress, pip: pip)
-        let height = Double(viewHeight())
-        guard height > 0, reserve != sent.reserve || (reserve > 0 && height != sent.height) else { return }
-        sent = (reserve, height)
-        send(reserve, height)
+        let metrics = viewMetrics()
+        let inset = Self.inset(progress: progress, pip: pip, scale: metrics.scale)
+        let height = UInt32((metrics.height * metrics.scale).rounded())
+        guard height > 0 else { return }
+        if let sent {
+            guard inset != sent.inset || (inset != nil && height != sent.height) else { return }
+        } else if inset == nil {
+            return
+        }
+        sent = (inset, height)
+        send(inset, height)
     }
 }
