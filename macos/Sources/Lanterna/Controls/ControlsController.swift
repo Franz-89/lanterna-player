@@ -324,22 +324,33 @@ final class ControlsController: NSObject {
 
     var settingsOpen: Bool { settingsPanel?.isOpen ?? false }
 
-    /// ⌘, and the menu item: opens the panel, or closes it when it is open.
+    /// ⌘, and the menu item: opens the panel, or closes it when it is open (over the About panel it swaps).
     func toggleSettings() {
         guard !window.isPip else { return }
-        if settingsPanel == nil {
-            settingsPanel = SettingsController(window: window, player: { [weak self] in self?.player })
-            settingsPanel?.onProgress = { [weak self] progress in
-                self?.view.setSettingsProgress(progress)
-                self?.onSettingsProgress?(progress)
-            }
-            settingsPanel?.onOpenChanged = { [weak self] open in
-                guard let self else { return }
-                if open { showControls() } else { lastActivity = Date() }
-                reschedule()
-            }
+        overlay().toggle()
+    }
+
+    /// "Informazioni su Lanterna": opens the About panel in the settings' place.
+    func showAbout() {
+        guard !window.isPip else { return }
+        overlay().openAbout()
+    }
+
+    /// The panel controller the settings and the About panel share, built the first time one is needed.
+    private func overlay() -> SettingsController {
+        if let settingsPanel { return settingsPanel }
+        let created = SettingsController(window: window, player: { [weak self] in self?.player })
+        created.onProgress = { [weak self] progress in
+            self?.view.setSettingsProgress(progress)
+            self?.onSettingsProgress?(progress)
         }
-        settingsPanel?.toggle()
+        created.onOpenChanged = { [weak self] open in
+            guard let self else { return }
+            if open { showControls() } else { lastActivity = Date() }
+            reschedule()
+        }
+        settingsPanel = created
+        return created
     }
 
     // MARK: Showing and hiding
@@ -422,7 +433,7 @@ final class ControlsController: NSObject {
     /// Starts or ends Picture-in-Picture. The settings panel closes first: there is no room for it.
     func togglePip() {
         guard hasMedia || window.isPip else { return }
-        if !window.isPip, settingsOpen { toggleSettings() }
+        if !window.isPip, settingsOpen { settingsPanel?.close() }
         window.togglePip()
     }
 

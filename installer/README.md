@@ -28,7 +28,7 @@ The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app se
 libmpv is an LGPL build made by `windows/tools/build-libmpv.sh`. The installer ships:
 
 - `{app}\licenses\` with the licence texts from `vendor\libmpv\licenses\` (`README.txt` lists every component, its version, licence and source URL);
-- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. It contains a placeholder for the project's public URL: fill it in before the first public release.
+- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/main/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
 
 Both are removed on uninstall. Never ship a GPL libmpv build.
 

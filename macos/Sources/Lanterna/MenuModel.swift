@@ -42,6 +42,7 @@ enum MenuAction: Equatable {
     case togglePip
     case openFile
     case openSettings
+    case openAbout
     case openRecent(URL)
     case clearRecents
 }
@@ -66,6 +67,7 @@ struct MenuState {
     var topmost = false
     var pip = false
     var settingsEnabled = false
+    var aboutEnabled = false
     var recents: [RecentFile] = []
 }
 
@@ -158,6 +160,7 @@ enum MenuModel {
             .separator,
             choice(.openFile, Strings.open, checked: false, key: MenuKey(key: "o")),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey(key: ",")),
+            choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),
         ]
     }
 

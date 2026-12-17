@@ -1,0 +1,25 @@
+{
+  "name": "lanterna-tour-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lanterna feature tour video built with Remotion",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "node scripts/render.mjs",
+    "render:1080": "remotion render src/index.ts Tour ../site/media/tour-1080.mp4 --gl=angle --concurrency=8 --codec=h264 --pixel-format=yuv420p --crf=24 --audio-codec=aac --audio-bitrate=160k",
+    "render:poster": "remotion still src/index.ts Tour ../site/media/tour-poster.jpg --frame=412 --gl=angle --image-format=jpeg --jpeg-quality=82",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "latest",
+    "@remotion/google-fonts": "latest",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  }
+}

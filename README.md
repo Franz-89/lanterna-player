@@ -6,6 +6,26 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 - Opens files fast: from double click to first frame with no wait.
 - Keeps the features most people use and drops the rest (no streaming server, transcoding wizard, skins or hundreds of advanced settings).
 
+**Website:** https://lanternaplayer.com
+
+**Download:** the latest installers (Windows `.exe`, macOS `.dmg`) are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
+
+## Requirements
+
+### Windows
+
+- Windows 10 (version 1809 or later) or Windows 11, 64-bit.
+- No administrator rights: the installer installs for the current user only.
+
+The installer is not code-signed yet, so Windows SmartScreen may warn on first run: choose **More info**, then **Run anyway**.
+
+### macOS
+
+- macOS 14 Sonoma or later, on Apple Silicon or Intel (universal app).
+- Open the `.dmg` and drag Lanterna to Applications.
+
+The app is not notarized by Apple yet, so macOS blocks it on first launch: open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**.
+
 ## Architecture
 
 | Part | Technology | Folder |
@@ -14,6 +34,9 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 | Windows interface | Native, chosen after the prototypes (WinUI 3 or Win32 + DirectComposition) | `windows/` |
 | macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
 | Prototypes | Throwaway experiments | `prototypes/` |
+| Website (lanternaplayer.com, published with GitHub Pages) | Static HTML, CSS and JavaScript | `site/` |
+| Site tour video | Remotion | `video/` |
+| LGPL libmpv rebuild kit for users | Build script and component list | `libmpv/` |
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 

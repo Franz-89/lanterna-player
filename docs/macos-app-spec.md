@@ -161,6 +161,19 @@ Same behaviour as Windows (`docs/windows-app-spec.md`, "360 video"); only the wa
 - **Screens**: `NSWindow.didChangeScreenNotification` and `NSApplication.didChangeScreenParametersNotification` re-run the decision with the new headroom (moving to or from an EDR screen, HDR switched on or off in System Settings); full screen keeps the same screen and output.
 - **Measured** (2026-12-16, MacBook Pro XDR screen, headroom 16 potential, 1.2 at rest, ~7.2 while the EDR picture shows): warm first frame of the 4K HDR sample ~207 -> ~240 ms (one extra layer and render when switching to EDR), SDR 1080p unchanged (~217 ms). A PQ test pattern with known levels (grey 5/20/50/100 nits, BT.709 colours inside BT.2020) captures within 2 levels of the Display P3 values expected for 100 nits = SDR white; the old path showed the same greys at 47/88/129/163.
 
+## About panel (step 26)
+
+Port of the Windows About panel (`docs/windows-app-spec.md`, "About panel") with the same values.
+
+- **Entries**: Lanterna menu "Informazioni su Lanterna" (replaces the standard About panel; same position) and the last item of the context menu, after "Impostazioni…". Not available in Picture-in-Picture (like the settings).
+- **Panel**: the settings' glass overlay (360 wide, 12 inset, radius 24, same fade and slide, close button, Esc / click outside / close button close it). `SettingsController` hosts both panels in the one overlay slot: opening one while the other is shown swaps the content without a new animation (⌘, over About shows the settings). The control bar shrinks as for the settings. Both panels are built on first use; nothing is created at launch.
+- **Content** (panel coordinates, Windows values): the empty-state lantern at scale 0.62 centred at y 84, "Lanterna" (36 pt light, y 140), "Versione <CFBundleShortVersionString>" (14 pt, dim, y 186), the tagline (y 212), buttons at y 250 (40 high, 8 apart), a separator, "Componenti di terze parti" and the list (44 pt per entry: name, then "version · licence" dim). Everything below the header scrolls (wheel, arrows, PgUp/PgDn, Home/End).
+- **Buttons**: "Apri le licenze" opens `Contents/Resources/Licenses` in Finder (`NSWorkspace.open`); "Note sulle terze parti" opens `Licenses/THIRD-PARTY-NOTICES.txt`. Each is hidden when its target is missing (development builds without the bundled libmpv show "Licenze non disponibili").
+- **Licences data**: `AboutComponents.parse` reads the component lines of `Licenses/README.txt` (`name version (licence)  url`, written by `tools/build-deps.sh`); the first licence of the parenthesis is shown. `build.sh` writes `THIRD-PARTY-NOTICES.txt` into the bundle from the same README lines.
+- **Keyboard**: Tab / Shift-Tab / Left / Right move the focus among close and the buttons, Return / Space activate, Up/Down scroll.
+- **Accessibility**: group "Informazioni su Lanterna" with the close button, the version text, the two buttons and one text element per component (screen-space frames like the settings).
+- **Tests**: `AboutPanelTests` (README parsing, content loading, model and layout, accessibility tree, context menu).
+
 ## Persistence
 
 - Window frame (core `WindowGeometry`, in AppKit global screen coordinates in points, rounded; `maximized` means zoomed) and volume restored on the next launch; resume, track choice and folder playlist come from the core.

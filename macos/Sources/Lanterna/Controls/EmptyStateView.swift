@@ -93,6 +93,14 @@ private final class LanternView: NSView {
         g.translateBy(x: bounds.midX, y: bounds.midY)
         g.scaleBy(x: scale, y: scale)
         g.translateBy(x: -bounds.midX, y: -bounds.midY)
+        LanternArt.draw(g)
+    }
+}
+
+/// The lantern in the 224 × 224 area of the empty state, drawn in a flipped context at the origin. The empty
+/// state and the About panel share it.
+enum LanternArt {
+    static func draw(_ g: CGContext) {
         let cx = Theme.lanternSize / 2
         let warm = Theme.warm, honey = Theme.honey, cream = Theme.cream
         Draw.glow(g, cx, 111, 110, Theme.warmGlow)
@@ -178,7 +186,7 @@ final class EmptyButton: NSView {
 }
 
 /// Drawing helpers shared by the lantern and the button (Windows `Canvas`).
-private enum Draw {
+enum Draw {
     /// The gradient stops of every wash and rim (`ui/gfx.rs`, `gradient`).
     private static let locations: [CGFloat] = [0, 0.24, 0.68, 1]
 

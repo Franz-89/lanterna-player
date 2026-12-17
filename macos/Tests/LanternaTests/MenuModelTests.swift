@@ -27,7 +27,7 @@ import Testing
         let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
         #expect(titles == [
             "Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
-            "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…",
+            "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…", "Informazioni su Lanterna",
         ])
     }
 
