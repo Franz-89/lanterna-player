@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use lanterna_core::{MediaInfo, MediaKind};
 
 use super::Inner;
+use super::anim::Target;
 use super::layer::AudioView;
 use super::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
 use crate::{startup, strings, window};
@@ -36,12 +37,18 @@ impl Inner {
     fn enter_audio(self: &Rc<Self>, info: &MediaInfo) {
         let was_audio = std::mem::replace(&mut self.s.borrow_mut().audio, true);
         if !was_audio {
-            // Nothing of the video's tools applies: leave the compact video window, drop the
-            // preview worker's frames and the keyboard focus ring.
-            self.leave_pip();
+            // Nothing of the video's tools applies: leave the compact video window (its saved
+            // geometry is the one to give back), the preview, the keyboard focus ring, a click
+            // waiting to become a pause and the glyph of the last one.
+            self.leave_pip_for_audio();
             self.hide_tooltip();
             self.focus_clear();
             self.set_hot(None);
+            self.cancel_click();
+            self.s.borrow_mut().anim.cancel(Target::Glyph);
+            self.layer.with(|m| m.glyph_progress = 1.0);
+            // No video frame will ever come: the controls may draw as soon as there is a file.
+            self.s.borrow_mut().ready = true;
             window::enter_audio(&self.window, &self.header);
             self.show_cursor();
         }
@@ -59,36 +66,39 @@ impl Inner {
         self.sync_audio_view();
     }
 
-    /// A video (or nothing) takes the window back from the audio player.
+    /// A video (or nothing) takes the window back from the audio player. Also for a file that was
+    /// taken for audio from its extension (the window opened compact) and turned out to hold video.
     pub(super) fn leave_audio(self: &Rc<Self>) {
-        if !std::mem::replace(&mut self.s.borrow_mut().audio, false) {
-            return;
+        let was_audio = std::mem::replace(&mut self.s.borrow_mut().audio, false);
+        if was_audio {
+            if let Some(worker) = &self.s.borrow().thumbs {
+                worker.cancel_cover();
+            }
+            self.layer.with(|m| {
+                m.audio = None;
+                m.bar.set_audio(false);
+            });
         }
-        if let Some(worker) = &self.s.borrow().thumbs {
-            worker.cancel();
-        }
-        self.layer.with(|m| {
-            m.audio = None;
-            m.bar.set_audio(false);
-        });
         window::leave_audio(&self.window, &self.header);
-        self.sync_audio_view();
-        self.apply_controls();
-        self.layer.queue_draw();
+        if was_audio {
+            self.sync_audio_view();
+            self.apply_controls();
+            self.layer.queue_draw();
+        }
     }
 
     /// The compact bar and the content area follow the window: full screen has the big cover and
     /// the normal bar, the window has the small one under the header bar.
     pub(super) fn sync_audio_view(&self) {
-        let fullscreen = self.window.is_fullscreen();
-        let top = if fullscreen {
-            0.0
-        } else {
+        let compact = window::audio_compact(&self.window);
+        let top = if compact {
             window::header_height(&self.header) as f32
+        } else {
+            0.0
         };
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         self.layer.with(|m| {
-            let compact = m.audio.is_some() && !fullscreen;
+            let compact = m.audio.is_some() && compact;
             if let Some(a) = m.audio.as_mut() {
                 a.compact = compact;
                 a.top = top;
@@ -98,6 +108,12 @@ impl Inner {
         });
         self.sync_bar();
         self.layer.queue_draw();
+    }
+
+    /// Full screen or maximizing started or ended: the compact size (or the big layout) follows.
+    pub(super) fn audio_window_changed(&self) {
+        window::settle_audio(&self.window, &self.header);
+        self.sync_audio_view();
     }
 
     /// The window was given a new size: only its width may change in the compact window.

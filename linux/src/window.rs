@@ -306,6 +306,8 @@ struct AudioState {
     video: Option<PipSaved>,
     /// Width of the compact window, remembered apart from the video window's size.
     width: Option<u32>,
+    /// The window has been given the compact size (and so rejects maximizing).
+    fitted: bool,
     /// Height of the header bar above the content, as last measured.
     top: i32,
     /// Where the width is kept between runs, and the width last written there.
@@ -421,9 +423,9 @@ pub fn header_height(header: &adw::HeaderBar) -> i32 {
     if h > 0 { h } else { HEADER_MIN_H }
 }
 
-/// Switches `window` to the compact audio window: leaves maximized, takes the compact size at the
-/// remembered width, and only lets the width change. Full screen is kept (the full-screen audio
-/// view is drawn then). The video window it replaces is kept for [`leave_audio`].
+/// Switches `window` to the audio player: the compact window at the remembered width, or, when it
+/// is maximized or full screen, the same window as it is (the big cover is drawn then) until it
+/// is a normal window again. The video window it replaces is kept for [`leave_audio`].
 pub fn enter_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     if AUDIO.with(|a| a.borrow().active) {
         return;
@@ -433,31 +435,82 @@ pub fn enter_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     } else {
         ((window.width(), window.height()), false)
     };
-    let (width, top) = AUDIO.with(|a| {
+    AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         a.active = true;
-        // A window primed at start already holds the video size to give back.
+        a.fitted = false;
+        // A window primed at start, or Picture-in-Picture, already holds the video geometry to give back.
         a.video.get_or_insert(PipSaved { size, maximized });
+    });
+    header.set_decoration_layout(Some(":close"));
+    settle_audio(window, header);
+}
+
+/// Picture-in-Picture gives way to the audio window: its saved video geometry (size and maximized
+/// state) is what the audio window gives back, not the compact size the window has now.
+pub fn pip_into_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
+    let Some(saved) = PIP.with(|p| p.borrow_mut().end()) else {
+        return;
+    };
+    window.remove_css_class("lanterna-pip");
+    header.set_visible(!window.is_fullscreen());
+    AUDIO.with(|a| a.borrow_mut().video = Some(saved));
+}
+
+/// A video window is the one this window should be.
+pub fn audio_primed() -> bool {
+    AUDIO.with(|a| {
+        let a = a.borrow();
+        !a.active && a.video.is_some()
+    })
+}
+
+/// Brings the audio window in line with the state of the window: the compact size once it is a
+/// normal window (also when full screen or maximized ends), and no maximizing of the compact one
+/// (the title bar's double click and the window manager offer it; Windows removes the box and caps
+/// the size). A window that was already maximized when audio opened stays so, with the big cover.
+pub fn settle_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
+    if !is_audio() || window.is_fullscreen() {
+        return;
+    }
+    let fitted = AUDIO.with(|a| a.borrow().fitted);
+    if window.is_maximized() {
+        if fitted {
+            window.unmaximize();
+        }
+        return;
+    }
+    if fitted {
+        return;
+    }
+    let (width, top) = AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        a.fitted = true;
         a.top = header_height(header);
         (a.width, a.top)
     });
-    header.set_decoration_layout(Some(":close"));
     let width = audio_width(width, monitor_size(window).map(|m| m.0));
     let (w, h) = audio_window_size(width, top);
     window.set_size_request(theme::AUDIO_MIN_W as i32, h);
-    if !window.is_fullscreen() {
-        if window.is_maximized() {
-            window.unmaximize();
-        }
-        window.set_default_size(w, h);
-    }
+    window.set_default_size(w, h);
 }
 
-/// Gives the window back as it was before [`enter_audio`]: same size, maximized again if it was.
+/// The window is the compact audio one right now: not full screen, not maximized.
+pub fn audio_compact(window: &adw::ApplicationWindow) -> bool {
+    is_audio()
+        && !window.is_fullscreen()
+        && !window.is_maximized()
+        && AUDIO.with(|a| a.borrow().fitted)
+}
+
+/// Gives the window back as it was before [`enter_audio`] (or before the audio start): same size,
+/// maximized again if it was, also when full screen is on (it is what the window returns to).
+/// Does nothing when no audio window was made.
 pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     let Some(saved) = AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         a.active = false;
+        a.fitted = false;
         a.video.take()
     }) else {
         return;
@@ -465,9 +518,8 @@ pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     persist_audio_width();
     header.set_decoration_layout(None);
     window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
-    // In full screen the size is what the window returns to when that ends.
     window.set_default_size(saved.size.0, saved.size.1);
-    if saved.maximized && !window.is_fullscreen() {
+    if saved.maximized {
         window.maximize();
     }
 }
@@ -475,7 +527,7 @@ pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
 /// Keeps the compact window at its fixed height (only the width is adjustable) and remembers the
 /// width the user gave it. Called when the window's content is given a new size.
 pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
-    if !is_audio() || window.is_fullscreen() || window.is_maximized() {
+    if !audio_compact(window) {
         return;
     }
     let (w, h) = (window.width(), window.height());
@@ -488,8 +540,9 @@ pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar)
     if h != target {
         window.set_size_request(theme::AUDIO_MIN_W as i32, target);
         window.set_default_size(w, target);
+    } else {
+        note_audio_width(w);
     }
-    note_audio_width(w);
 }
 
 /// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
@@ -593,7 +646,15 @@ pub fn build(
         .maximized(initial.maximized)
         .content(&overlay)
         .build();
-    window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
+    // A music file starts as the compact window: its own minimum, not the video one.
+    if audio_primed() {
+        window.set_size_request(
+            theme::AUDIO_MIN_W as i32,
+            audio_window_size(0, HEADER_MIN_H).1,
+        );
+    } else {
+        window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
+    }
     window.add_css_class("lanterna");
     let sizing = Rc::new(Sizing {
         at_first_paint: Cell::new(None),
