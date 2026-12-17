@@ -10,3 +10,10 @@ publish-aot/
 screenshots/
 timings.log
 debug.log
+
+# Website
+shots/
+site/shots/
+site/.taste-skill/chrome-*/
+node_modules/
+docs/brief/

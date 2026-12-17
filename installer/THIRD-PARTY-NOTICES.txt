@@ -49,10 +49,10 @@ Source code and build script
 ----------------------------
 The corresponding source code of every library above is the unmodified release
 archive at the URL listed next to it. The script that builds libmpv-2.dll from those
-archives (versions, SHA-256 checks and exact build flags) is windows/tools/build-libmpv.sh
-in the Lanterna project repository:
+archives (versions, SHA-256 checks and exact build flags) is build-libmpv.sh, published
+with the rebuild steps at:
 
-  Project repository: [PLACEHOLDER: public URL of the Lanterna repository, to be filled in at release]
+  https://github.com/Franz-89/lanterna-player/tree/main/libmpv
 
 Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
 above.
