@@ -1,0 +1,17 @@
+[
+  {
+    "check": "button-styles",
+    "target": "(the page)",
+    "reason": "At 390px the checker counts the ten physical keycap demos (Space, M, Ctrl+O and others) as a third CTA style. They control the tour or show shortcut previews. All page actions use the same primary and secondary pills."
+  },
+  {
+    "check": "button-styles",
+    "target": "(one screen)",
+    "reason": "The extra style is the controls inside the recreated Lanterna app window (file chips, view toggles) and the keycap demos. They are product UI shown as a demo, not page actions; every page action uses the same primary and secondary pills."
+  },
+  {
+    "check": "scroll-reveal",
+    "target": "div.dg",
+    "reason": "The kit's diagram (assets/diagrams/diagram.js) runs its pulse loop only while it is on screen (IntersectionObserver, to save CPU); nothing is hidden or revealed by scrolling. Flagged intermittently."
+  }
+]
