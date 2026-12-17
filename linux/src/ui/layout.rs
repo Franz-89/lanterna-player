@@ -137,6 +137,41 @@ pub fn hit_rect(id: WidgetId, r: Rect) -> Rect {
     }
 }
 
+/// Where the seek tooltip goes: its glass body, the picture inside and the caption line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipGeom {
+    pub body: Rect,
+    pub image: Option<Rect>,
+    pub caption: Rect,
+    /// Corner radius of the body.
+    pub radius: f32,
+}
+
+/// Places the tooltip above the bar, centred on the pointer and kept inside the window (8 px from
+/// each edge). The picture shrinks when the window is too short to hold it above the bar.
+pub fn tooltip_geometry(anchor_x: f32, bar_y: f32, content_w: f32, text_w: f32, aspect: f32, with_thumb: bool) -> TooltipGeom {
+    let (pad, caption) = (theme::TOOLTIP_PAD, theme::TOOLTIP_CAPTION_H);
+    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 16.0 / 9.0 };
+    let th = (theme::TOOLTIP_THUMB_W / aspect)
+        .min(theme::TOOLTIP_THUMB_MAX_H)
+        .min((bar_y - theme::TOOLTIP_GAP - caption - pad - 8.0).max(0.0));
+    let tw = (th * aspect).min(theme::TOOLTIP_THUMB_W);
+    let image = with_thumb && th > 1.0 && tw > 1.0;
+    let text = text_w.ceil() + 32.0;
+    let w = if image { (tw + 2.0 * pad).max(text) } else { text }.min(theme::TOOLTIP_MAX_W);
+    let h = if image { pad + th + caption } else { caption };
+    let max_x = (content_w - w - 8.0).max(8.0);
+    let x = (anchor_x - w / 2.0).clamp(8.0, max_x);
+    let y = (bar_y - theme::TOOLTIP_GAP - h).max(0.0);
+    let body = Rect::new(x, y, w, h);
+    TooltipGeom {
+        body,
+        image: image.then(|| Rect::new(x + (w - tw) / 2.0, y + pad, tw, th)),
+        caption: Rect::new(x + 12.0, y + h - caption, (w - 24.0).max(0.0), caption),
+        radius: theme::TOOLTIP_RADIUS.min(h / 2.0),
+    }
+}
+
 /// Maps an x coordinate to 0..1 along a slider track.
 pub fn fraction_at(track: Rect, x: f32) -> f32 {
     if track.w <= 0.0 { 0.0 } else { ((x - track.x) / track.w).clamp(0.0, 1.0) }
@@ -232,6 +267,39 @@ mod tests {
         assert_eq!(fraction_at(seek, 300.0), 0.5);
         assert_eq!(fraction_at(seek, 900.0), 1.0);
         assert_eq!(fraction_at(seek, -5.0), 0.0);
+    }
+
+    #[test]
+    fn tooltip_stays_inside_the_window() {
+        let (bar_y, w) = (600.0, 1000.0);
+        let mid = tooltip_geometry(500.0, bar_y, w, 80.0, 16.0 / 9.0, true);
+        assert_eq!(mid.body.center().0, 500.0);
+        assert!(mid.image.is_some());
+        assert!(mid.body.bottom() <= bar_y - theme::TOOLTIP_GAP + 0.01);
+        let left = tooltip_geometry(2.0, bar_y, w, 80.0, 16.0 / 9.0, true);
+        assert_eq!(left.body.x, 8.0);
+        let right = tooltip_geometry(999.0, bar_y, w, 80.0, 16.0 / 9.0, true);
+        assert_eq!(right.body.right(), w - 8.0);
+        // The picture lies inside the body.
+        let img = right.image.unwrap();
+        assert!(img.x >= right.body.x && img.right() <= right.body.right());
+    }
+
+    #[test]
+    fn tooltip_without_picture_or_room() {
+        let t = tooltip_geometry(300.0, 400.0, 800.0, 90.0, 16.0 / 9.0, false);
+        assert!(t.image.is_none());
+        assert_eq!(t.body.h, theme::TOOLTIP_CAPTION_H);
+        // A window too short for a picture above the bar: time only.
+        let s = tooltip_geometry(300.0, 50.0, 800.0, 90.0, 16.0 / 9.0, true);
+        assert!(s.image.is_none());
+        assert!(s.body.y >= 0.0);
+        // A narrow window never pushes the tooltip off the left edge.
+        let n = tooltip_geometry(50.0, 400.0, 200.0, 90.0, 16.0 / 9.0, true);
+        assert!(n.body.x >= 8.0);
+        // A portrait video keeps its shape inside the maximum height.
+        let p = tooltip_geometry(300.0, 600.0, 800.0, 90.0, 9.0 / 16.0, true).image.unwrap();
+        assert!(p.h <= theme::TOOLTIP_THUMB_MAX_H && (p.w / p.h - 9.0 / 16.0).abs() < 0.01);
     }
 
     #[test]

@@ -188,6 +188,8 @@ pub const GLYPH_ANIM: Duration = Duration::from_millis(260);
 pub const THUMB_DEBOUNCE: Duration = Duration::from_millis(80);
 /// How long a scrubbed position is shown while the player catches up.
 pub const SEEK_SETTLE: Duration = Duration::from_millis(1200);
+/// Linux only: the least time between two keyframe seeks while the seek bar is dragged.
+pub const SCRUB_INTERVAL: Duration = Duration::from_millis(50);
 
 // ---- fonts (first available family wins)
 pub const UI_FONTS: &[&str] = &["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"];

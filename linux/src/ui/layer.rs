@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use gtk::glib;
+use gtk::{gdk, glib};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
@@ -13,6 +13,20 @@ use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
 use super::paint::{Align, Cache, Font, Painter};
 use crate::theme::{self, Color};
+
+/// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
+#[derive(Clone)]
+pub struct Tooltip {
+    pub text: String,
+    /// Pointer x in layer coordinates.
+    pub anchor_x: f32,
+    /// Room for a picture is reserved.
+    pub with_thumb: bool,
+    /// The picture, or None while it is still being made (a placeholder is drawn).
+    pub thumb: Option<gdk::Texture>,
+    /// Width over height of the picture.
+    pub aspect: f32,
+}
 
 /// Everything the layer draws. Written by the coordinator, read by `snapshot`.
 pub struct Model {
@@ -30,6 +44,7 @@ pub struct Model {
     /// What the glyph shows (the pause icon while playing, the play icon while paused).
     pub glyph_playing: bool,
     pub focused: Option<WidgetId>,
+    pub tooltip: Option<Tooltip>,
 }
 
 impl Default for Model {
@@ -44,6 +59,7 @@ impl Default for Model {
             glyph_progress: 1.0,
             glyph_playing: false,
             focused: None,
+            tooltip: None,
         }
     }
 }
@@ -132,6 +148,9 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
             draw_widget(p, widget);
         }
         p.snap.restore();
+        if let Some(tip) = &m.tooltip {
+            draw_tooltip(p, tip, r.y, w);
+        }
         p.snap.pop();
     }
     if m.glyph_progress < 1.0 {
@@ -236,6 +255,21 @@ fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, expanded: f32
         p.fill_circle(played_x, cy + 0.75, knob + 1.0, Color::black(0.28));
         p.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
     }
+}
+
+fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
+    let text_w = p.measure(&tip.text, Font::CAPTION);
+    let g = layout::tooltip_geometry(tip.anchor_x, bar_y, w, text_w, tip.aspect, tip.with_thumb);
+    p.glass(g.body, g.radius, theme::FLOATING_GLASS);
+    if let Some(area) = g.image {
+        let inner = (g.radius - theme::TOOLTIP_PAD).min(area.w / 2.0).min(area.h / 2.0);
+        match &tip.thumb {
+            Some(texture) => p.image(texture, area, inner),
+            None => p.fill_rrect(area, inner, theme::THUMB_PLACEHOLDER),
+        }
+        p.stroke_rrect(area, inner, p.hairline, theme::BUTTON_BORDER);
+    }
+    p.text(&tip.text, g.caption, Align::Center, Font::CAPTION, theme::TEXT);
 }
 
 fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {

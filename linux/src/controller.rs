@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult, Settings, Track, WindowGeometry,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult, SeekPrecision, Settings, Track, WindowGeometry,
     default_dirs,
 };
 
@@ -512,8 +512,19 @@ impl Controller {
     }
 
     /// Absolute seek; while dragging only the newest target runs.
+    #[allow(dead_code)]
     pub fn seek_absolute(&self, secs: f64) {
         self.run("seek", Some("seek"), move |p| p.seek_absolute(secs));
+    }
+
+    /// Seek to the nearest keyframe: fast, for scrubbing. Newer seeks replace older ones waiting.
+    pub fn seek_scrub(&self, secs: f64) {
+        self.run("seek", Some("seek"), move |p| p.seek_absolute_with(secs, SeekPrecision::Keyframes));
+    }
+
+    /// Frame-exact seek: the final position of a scrub.
+    pub fn seek_exact(&self, secs: f64) {
+        self.run("seek", Some("seek"), move |p| p.seek_absolute_with(secs, SeekPrecision::Exact));
     }
 
     pub fn seek_relative(&self, secs: f64) {

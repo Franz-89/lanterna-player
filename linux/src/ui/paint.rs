@@ -42,6 +42,7 @@ pub struct Font {
 
 impl Font {
     pub const BODY: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Normal };
+    pub const CAPTION: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
     pub const OSD: Font = Font { size: theme::FONT_OSD, weight: pango::Weight::Semibold };
 }
 
@@ -204,6 +205,13 @@ impl<'a> Painter<'a> {
     pub fn focus(&self, r: Rect, radius: f32) {
         self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 3.0, Color::black(0.65));
         self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 2.0, theme::FOCUS_RING);
+    }
+
+    /// A picture scaled to `r` with rounded corners.
+    pub fn image(&self, texture: &gdk::Texture, r: Rect, radius: f32) {
+        self.snap.push_rounded_clip(&rounded(r, radius));
+        self.snap.append_texture(texture, &graphene_rect(r));
+        self.snap.pop();
     }
 
     pub fn push_clip(&self, r: Rect) {

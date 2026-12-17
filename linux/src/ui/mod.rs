@@ -11,6 +11,8 @@ mod layout;
 mod model;
 mod paint;
 mod raster;
+mod scrub;
+mod thumb;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -22,10 +24,13 @@ use lanterna_core::{PlaybackState, TrackKind};
 
 use self::anim::{Animator, Target};
 pub use self::layer::Layer;
+use self::layer::Tooltip;
 use self::layout::WidgetId;
 use self::model::BarView;
+use self::scrub::Throttle;
+use self::thumb::{ThumbCache, ThumbImage, ThumbRequest, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
-use crate::{strings, theme};
+use crate::{startup, strings, theme, util};
 
 thread_local! {
     /// The first video frame has been drawn.
@@ -82,6 +87,21 @@ struct State {
     last_subtitle: Option<i64>,
     folder: Option<(usize, usize)>,
     chapters: Vec<f64>,
+    chapter_titles: Vec<String>,
+    /// The open file, for the previews; None for a file without video.
+    media_path: Option<std::path::PathBuf>,
+    has_video: bool,
+    thumb_aspect: f32,
+    /// Second mpv that makes the previews, created on the first hover.
+    thumbs: Option<ThumbWorker>,
+    thumb_cache: ThumbCache<gdk::Texture>,
+    /// Preview asked for (and waiting for the debounce), by 5 s bucket.
+    thumb_wanted: Option<u64>,
+    thumb_timer: Option<glib::SourceId>,
+    tooltip_visible: bool,
+    /// Rate limit of the keyframe seeks while dragging, and the trailing one.
+    scrub_throttle: Throttle,
+    scrub_timer: Option<glib::SourceId>,
     popover_open: bool,
     /// The video showed its first frame; before that nothing of the controls is drawn.
     ready: bool,
@@ -132,6 +152,17 @@ impl Controls {
                 last_subtitle: None,
                 folder: None,
                 chapters: Vec::new(),
+                chapter_titles: Vec::new(),
+                media_path: None,
+                has_video: false,
+                thumb_aspect: 16.0 / 9.0,
+                thumbs: None,
+                thumb_cache: ThumbCache::textures(),
+                thumb_wanted: None,
+                thumb_timer: None,
+                tooltip_visible: false,
+                scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
+                scrub_timer: None,
                 popover_open: false,
                 ready: false,
                 pause_key_down: false,
@@ -187,6 +218,11 @@ impl Inner {
                     i.apply_controls();
                 })
             }
+        });
+
+        thumb::set_sink({
+            let weak = weak.clone();
+            move |image| alive(&weak, |i| i.on_thumb(image))
         });
 
         // Pointer: hover, activity and the cursor. Capture phase, so the header bar and the video
@@ -440,6 +476,13 @@ impl Inner {
             s.wanted = true;
             s.folder = folder;
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
+            s.media_path = Some(std::path::PathBuf::from(&info.path));
+            s.has_video = info.video_width > 0;
+            if info.video_width > 0 && info.video_height > 0 {
+                s.thumb_aspect = info.video_width as f32 / info.video_height as f32;
+            }
+            s.thumb_cache.clear();
             s.last_paused = Some(self.controller.state().paused);
             s.last_eof = false;
             s.last_activity = Instant::now();
@@ -458,6 +501,7 @@ impl Inner {
             });
             self.apply_controls();
         }
+        self.hide_tooltip();
         self.sync_bar();
         self.redraw();
         self.schedule_idle();
@@ -657,6 +701,7 @@ impl Inner {
         if let Some(id) = hot {
             self.animate(Target::Hover(id), 1.0, theme::HOVER_ANIM);
         }
+        self.update_tooltip();
     }
 
     fn on_motion(self: &Rc<Self>, x: f32, y: f32) {
@@ -672,6 +717,7 @@ impl Inner {
         self.activity();
         let hot = self.hit(x, y);
         self.set_hot(hot);
+        self.update_tooltip();
     }
 
     fn on_leave(self: &Rc<Self>) {
@@ -679,6 +725,7 @@ impl Inner {
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
         }
+        self.update_tooltip();
         self.schedule_idle();
     }
 
@@ -718,10 +765,12 @@ impl Inner {
             };
         }
         self.drag_to(x);
+        self.update_tooltip();
         self.layer.queue_draw();
     }
 
     fn on_drag(self: &Rc<Self>, x: f32, y: f32) {
+        self.s.borrow_mut().mouse = Some((x, y));
         self.activity();
         let (pressed, drag) = {
             let s = self.s.borrow();
@@ -729,6 +778,7 @@ impl Inner {
         };
         if drag != Drag::None {
             self.drag_to(x);
+            self.update_tooltip();
         } else if let Some(id) = pressed {
             // A button shows as pressed only while the pointer is still over it.
             let over = self.hit(x, y) == Some(id);
@@ -782,6 +832,14 @@ impl Inner {
             s.drag = Drag::None;
             if let Some(t) = s.scrub.take() {
                 s.seek_shown = Some((t, Instant::now()));
+                // The drag only asked for keyframes: the final position is the exact one.
+                if drag == Drag::Seek {
+                    self.controller.seek_exact(t);
+                }
+            }
+            s.scrub_throttle.reset();
+            if let Some(timer) = s.scrub_timer.take() {
+                timer.remove();
             }
         }
         if drag == Drag::Seek {
@@ -817,7 +875,7 @@ impl Inner {
                 }
                 let t = frac * duration;
                 self.s.borrow_mut().scrub = Some(t);
-                self.controller.seek_absolute(t);
+                self.scrub_seek(t);
             }
             Drag::Volume => {
                 let v = (frac * 100.0).round();
@@ -830,6 +888,169 @@ impl Inner {
             Drag::None => {}
         }
         self.sync_bar();
+    }
+
+    /// A keyframe seek while dragging, at most one per `SCRUB_INTERVAL`; the newest target that
+    /// was held back goes out when the interval ends.
+    fn scrub_seek(self: &Rc<Self>, t: f64) {
+        let now = Instant::now();
+        let (allowed, wait, pending) = {
+            let mut s = self.s.borrow_mut();
+            let allowed = s.scrub_throttle.allow(now);
+            (allowed, s.scrub_throttle.remaining(now), s.scrub_timer.is_some())
+        };
+        if allowed {
+            self.controller.seek_scrub(t);
+        } else if !pending {
+            let weak = Rc::downgrade(self);
+            let id = glib::timeout_add_local_once(wait, move || {
+                alive(&weak, |i| {
+                    let target = {
+                        let mut s = i.s.borrow_mut();
+                        s.scrub_timer = None;
+                        if s.drag == Drag::Seek { s.scrub } else { None }
+                    };
+                    if let Some(t) = target {
+                        i.s.borrow_mut().scrub_throttle.allow(Instant::now());
+                        i.controller.seek_scrub(t);
+                    }
+                })
+            });
+            self.s.borrow_mut().scrub_timer = Some(id);
+        }
+    }
+
+    // ------------------------------------------------------------------ seek tooltip
+
+    /// Shows, moves or hides the tooltip of the seek bar: time and chapter under the pointer, and
+    /// the preview of that moment once the second mpv has made it.
+    fn update_tooltip(self: &Rc<Self>) {
+        let (over, mouse_x) = {
+            let s = self.s.borrow();
+            let over = s.controls_visible
+                && s.mouse.is_some()
+                && (s.drag == Drag::Seek || (s.drag == Drag::None && s.pressed.is_none() && s.hot == Some(WidgetId::Seek)));
+            (over, s.mouse.map_or(0.0, |m| m.0))
+        };
+        let duration = self.controller.state().duration;
+        let seek = self.layer.read(|m| m.bar.widget(WidgetId::Seek).filter(|w| w.enabled).map(|w| w.rect));
+        let Some(seek) = seek.filter(|_| over && duration > 0.0) else {
+            self.hide_tooltip();
+            return;
+        };
+        let (bx, _) = self.to_bar(mouse_x, 0.0);
+        let secs = f64::from(layout::fraction_at(seek, bx)) * duration;
+        let bucket = bucket_of(secs);
+        let (text, with_thumb, aspect, cached) = {
+            let mut s = self.s.borrow_mut();
+            let mut text = util::fmt_time(secs);
+            if let Some((i, _)) = s.chapters.iter().enumerate().rev().find(|(_, start)| **start <= secs + 0.001)
+                && let Some(title) = s.chapter_titles.get(i)
+                && !title.is_empty()
+            {
+                text = format!("{text}  \u{b7}  {}", strings::chapter(i, title));
+            }
+            let with_thumb = s.has_video && s.media_path.is_some() && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
+            let cached = if with_thumb { s.thumb_cache.get(bucket) } else { None };
+            s.tooltip_visible = true;
+            (text, with_thumb, s.thumb_aspect, cached)
+        };
+        let has_cached = cached.is_some();
+        self.layer.with(|m| {
+            // Until the new picture arrives the old one stays, as on Windows.
+            let thumb = cached.or_else(|| m.tooltip.as_ref().and_then(|t| t.thumb.clone())).filter(|_| with_thumb);
+            m.tooltip = Some(Tooltip { text, anchor_x: mouse_x, with_thumb, thumb, aspect });
+        });
+        if with_thumb && !has_cached {
+            self.want_thumb(bucket);
+        } else if with_thumb {
+            self.drop_thumb_request();
+        }
+        self.layer.queue_draw();
+    }
+
+    fn hide_tooltip(self: &Rc<Self>) {
+        let was = {
+            let mut s = self.s.borrow_mut();
+            s.thumb_wanted = None;
+            if let Some(timer) = s.thumb_timer.take() {
+                timer.remove();
+            }
+            std::mem::replace(&mut s.tooltip_visible, false)
+        };
+        if !was {
+            return;
+        }
+        if let Some(worker) = &self.s.borrow().thumbs {
+            worker.cancel();
+        }
+        self.layer.with(|m| m.tooltip = None);
+        self.layer.queue_draw();
+    }
+
+    /// Asks for the preview of `bucket` once the pointer has rested for `THUMB_DEBOUNCE`.
+    fn want_thumb(self: &Rc<Self>, bucket: u64) {
+        if self.s.borrow().thumb_wanted == Some(bucket) {
+            return;
+        }
+        {
+            let mut s = self.s.borrow_mut();
+            s.thumb_wanted = Some(bucket);
+            if let Some(timer) = s.thumb_timer.take() {
+                timer.remove();
+            }
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(theme::THUMB_DEBOUNCE, move || alive(&weak, |i| i.request_thumb(bucket)));
+        self.s.borrow_mut().thumb_timer = Some(id);
+    }
+
+    /// The preview needed is in the cache: nothing to wait for.
+    fn drop_thumb_request(&self) {
+        let mut s = self.s.borrow_mut();
+        s.thumb_wanted = None;
+        if let Some(timer) = s.thumb_timer.take() {
+            timer.remove();
+        }
+    }
+
+    fn request_thumb(self: &Rc<Self>, bucket: u64) {
+        let mut s = self.s.borrow_mut();
+        s.thumb_timer = None;
+        let Some(path) = s.media_path.clone() else { return };
+        let worker = s
+            .thumbs
+            .get_or_insert_with(|| ThumbWorker::spawn(startup::libmpv_path(), lanterna_core::default_dirs().data_dir.join("thumbnails")));
+        worker.request(ThumbRequest { path, bucket });
+    }
+
+    /// A preview arrived from the worker.
+    fn on_thumb(self: &Rc<Self>, image: ThumbImage) {
+        let current = {
+            let s = self.s.borrow();
+            s.media_path.as_deref() == Some(image.path.as_path())
+        };
+        if !current {
+            return;
+        }
+        let texture = image.texture();
+        let aspect = image.width as f32 / image.height.max(1) as f32;
+        let wanted = {
+            let mut s = self.s.borrow_mut();
+            s.thumb_cache.insert(image.bucket, texture.clone());
+            s.thumb_aspect = aspect;
+            s.thumb_wanted == Some(image.bucket)
+        };
+        if wanted {
+            self.s.borrow_mut().thumb_wanted = None;
+            self.layer.with(|m| {
+                if let Some(t) = m.tooltip.as_mut() {
+                    t.thumb = Some(texture);
+                    t.aspect = aspect;
+                }
+            });
+            self.layer.queue_draw();
+        }
     }
 
     fn activate(self: &Rc<Self>, id: WidgetId) {

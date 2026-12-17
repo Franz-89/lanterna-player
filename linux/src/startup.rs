@@ -145,9 +145,13 @@ fn run(messages: &mpsc::Receiver<Message>, quitting: &AtomicBool, settings: Sett
     post(Event::Ready(player));
 }
 
+/// The libmpv to load: the system one, or the one named by `LANTERNA_MPV_DLL`.
+pub fn libmpv_path() -> PathBuf {
+    std::env::var_os("LANTERNA_MPV_DLL").map_or_else(|| PathBuf::from(LIBMPV_DEFAULT), PathBuf::from)
+}
+
 fn create_player(settings: Settings, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>, String> {
-    let libmpv = std::env::var_os("LANTERNA_MPV_DLL").map_or_else(|| PathBuf::from(LIBMPV_DEFAULT), PathBuf::from);
-    let mut config = PlayerConfig::new(libmpv, default_dirs().data_dir);
+    let mut config = PlayerConfig::new(libmpv_path(), default_dirs().data_dir);
     config.settings = settings;
     config.render_api = true;
     Player::new(config, listener).map_err(|e| format!("cannot start the player: {e}"))
