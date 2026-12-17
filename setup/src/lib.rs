@@ -5,6 +5,7 @@ pub mod registry;
 
 mod fs_ops;
 mod ownership;
+mod restart;
 mod self_delete;
 mod win;
 
@@ -15,6 +16,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use lanterna_core::Settings;
 use lanterna_kit::strings::{Key, Lang, text_in};
@@ -211,9 +215,34 @@ fn choose_silent(previous: PreviousChoices, requested: Option<&str>, windows: &[
     }
 }
 
+/// What an install or uninstall is doing, for a progress display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Bytes of file contents written so far, out of all of them.
+    Extract { done: u64, total: u64 },
+    /// A running Lanterna is being asked to close.
+    ClosingApp,
+    /// The new files are in place: shortcuts and registry entries are being written.
+    Finishing,
+}
+
+/// How long a running Lanterna gets to close before the update gives up.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Extract progress is reported at most this often (about 60 times a second).
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(16);
+
+/// The silent install exactly as the setup program runs it: the engine for the requested
+/// environment, with the user's previous choices kept.
+pub fn run_silent_install(args: &cli::Args, payload: &[u8]) -> io::Result<Manifest> {
+    Engine::for_environment(args.test_root.as_deref(), args.dir.clone())?
+        .install_silent(payload, args.language.as_deref())
+}
+
 pub struct Engine {
     paths: Paths,
     registry: Registry,
+    cancel: Arc<AtomicBool>,
+    close_timeout: Duration,
 }
 
 impl Engine {
@@ -236,7 +265,20 @@ impl Engine {
                 return Err(io::Error::other(format!("{} overlaps Lanterna user data", dir.display())));
             }
         }
-        Ok(Self { paths, registry })
+        Ok(Self { paths, registry, cancel: Arc::default(), close_timeout: CLOSE_TIMEOUT })
+    }
+
+    /// A flag that cancels the running install while it extracts or closes the app. Once the new
+    /// files start replacing the old ones the flag is ignored. An install that was cancelled clears it.
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+
+    /// Changes how long a running Lanterna gets to close.
+    #[must_use]
+    pub fn with_close_timeout(mut self, timeout: Duration) -> Self {
+        self.close_timeout = timeout;
+        self
     }
 
     /// Builds the engine for the real user, or for a sandbox when `test_root` is set.
@@ -307,28 +349,71 @@ impl Engine {
         let options = self.silent_options(language)?;
         log::info!("Installer language: {}. Association language: {}.",
             options.install.language, options.association_language);
-        self.install_locked(data, &options.install)
+        self.install_locked(data, &options.install, &mut |_| {})
     }
 
     pub fn install(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
-        let _lock = operation_lock(&self.paths.temp_dir)?;
-        self.install_locked(data, options)
+        self.install_with_progress(data, options, &mut |_| {})
     }
 
-    fn install_locked(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
+    pub fn install_with_progress(&self, data: &[u8], options: &InstallOptions,
+        on_progress: &mut dyn FnMut(Progress)) -> io::Result<Manifest>
+    {
+        let _lock = operation_lock(&self.paths.temp_dir)?;
+        self.install_locked(data, options, on_progress)
+    }
+
+    fn check_cancelled(&self) -> io::Result<()> {
+        if self.cancel.swap(false, Ordering::SeqCst) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "The installation was cancelled"));
+        }
+        Ok(())
+    }
+
+    /// Closes a running Lanterna that uses the files the swap will replace.
+    fn close_running_app(&self, layout: &Layout, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+        let dir = &self.paths.install_dir;
+        let files = match layout {
+            Layout::Absent => return Ok(()),
+            Layout::Whole => restart::replaceable_files(dir, None)?,
+            Layout::Shared { known, .. } => restart::replaceable_files(dir, Some(known))?,
+        };
+        // Nothing outside the install folder is ever registered.
+        if let Some(outside) = files.iter().find(|file| !is_inside(file, dir).unwrap_or(false)) {
+            return Err(io::Error::other(format!("{} is outside the install folder", outside.display())));
+        }
+        restart::close_users(&files, self.close_timeout, &mut || on_progress(Progress::ClosingApp))
+    }
+
+    fn install_locked(&self, data: &[u8], options: &InstallOptions, on_progress: &mut dyn FnMut(Progress))
+        -> io::Result<Manifest>
+    {
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
         let retire_inno = self.registered_here(INNO_KEY)?;
         self_delete::clean_stale(&self.paths.temp_dir, None);
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
-        let manifest = payload::extract(data, stage.path())?;
+        let mut last = None::<Instant>;
+        let manifest = payload::extract_with(data, stage.path(), &mut |done, total| {
+            self.check_cancelled()?;
+            if done >= total || last.is_none_or(|time| time.elapsed() >= PROGRESS_INTERVAL) {
+                last = Some(Instant::now());
+                on_progress(Progress::Extract { done, total });
+            }
+            Ok(())
+        })?;
         let files = ownership::write_manifest(stage.path(), &manifest)?;
         let layout = self.inspect_install_dir(&files)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
         let desktop = Shortcut::prepare(self.paths.desktop_dir.join(LINK), dir, options.desktop_shortcut)?;
 
+        self.check_cancelled()?;
+        self.close_running_app(&layout, on_progress)?;
+        // Last chance to cancel: the swap below cannot be interrupted.
+        self.check_cancelled()?;
         let swap = self.swap_in(layout, stage.path(), &files)?;
+        on_progress(Progress::Finishing);
         // Whatever the swap did not move is leftover staging that the guard removes.
         drop(stage);
 
@@ -448,8 +533,14 @@ impl Engine {
     }
 
     pub fn uninstall(&self, options: UninstallOptions) -> io::Result<()> {
+        self.uninstall_with_progress(options, &mut |_| {})
+    }
+
+    pub fn uninstall_with_progress(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress))
+        -> io::Result<()>
+    {
         let _lock = operation_lock(&self.paths.temp_dir)?;
-        self.uninstall_locked(options)
+        self.uninstall_locked(options, on_progress)
     }
 
     /// Uninstall for the binary. Started from the install folder, the uninstaller copies itself into
@@ -478,8 +569,10 @@ impl Engine {
         self.uninstall(options)
     }
 
-    fn uninstall_locked(&self, options: UninstallOptions) -> io::Result<()> {
+    fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
         let layout = self.inspect_install_dir(&[])?;
+        self.close_running_app(&layout, on_progress)?;
+        on_progress(Progress::Finishing);
         self.clean_old()?;
         if let Ok(exe) = std::env::current_exe() {
             self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
