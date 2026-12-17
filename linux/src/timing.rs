@@ -10,6 +10,8 @@ use std::time::Instant;
 
 static ORIGIN: OnceLock<(Instant, i64)> = OnceLock::new();
 static WINDOW_MS: AtomicI64 = AtomicI64::new(-1);
+static LOADED_MS: AtomicI64 = AtomicI64::new(-1);
+static FIRST_FRAME_MS: AtomicI64 = AtomicI64::new(-1);
 
 /// Milliseconds the process has existed according to the kernel (start time from `/proc`,
 /// 10 ms resolution), or 0 when it cannot be read.
@@ -51,11 +53,25 @@ pub fn mark_window() {
     let _ = WINDOW_MS.compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed);
 }
 
+/// The file has been loaded by mpv (first call only).
+pub fn mark_loaded() {
+    let _ = LOADED_MS.compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// A video frame has been drawn after the file loaded. True on the first such call only: frames
+/// drawn before the file is loaded (the black one) do not count.
+pub fn mark_first_frame() -> bool {
+    LOADED_MS.load(Ordering::Relaxed) >= 0
+        && FIRST_FRAME_MS.compare_exchange(-1, now_ms(), Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
 /// Writes the timing line to stdout and appends it to `timings.log` in the data directory.
 pub fn emit() {
     let line = format!(
-        "LANTERNA_TIMING {{\"impl\":\"linux\",\"window_ms\":{},\"loaded_ms\":-1,\"first_frame_ms\":-1}}",
-        WINDOW_MS.load(Ordering::Relaxed)
+        "LANTERNA_TIMING {{\"impl\":\"linux\",\"window_ms\":{},\"loaded_ms\":{},\"first_frame_ms\":{}}}",
+        WINDOW_MS.load(Ordering::Relaxed),
+        LOADED_MS.load(Ordering::Relaxed),
+        FIRST_FRAME_MS.load(Ordering::Relaxed)
     );
     let dir = lanterna_core::default_dirs().data_dir;
     let _ = std::fs::create_dir_all(&dir);

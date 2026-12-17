@@ -1,4 +1,4 @@
-//! The application window: a black surface with a transparent header bar laid over it.
+//! The application window: the video surface with a transparent header bar laid over it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,20 +25,20 @@ pub fn title_for(file: Option<&gtk::gio::File>) -> String {
         .map_or_else(|| APP_TITLE.to_owned(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Creates and presents the window. `on_first_paint` runs once, right after the window's first
-/// frame has been painted.
-pub fn build(app: &adw::Application, title: &str, on_first_paint: impl Fn() + 'static) -> adw::ApplicationWindow {
-    let surface = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    surface.add_css_class("lanterna-surface");
-    surface.set_hexpand(true);
-    surface.set_vexpand(true);
-
+/// Creates and presents the window around `video`. `on_first_paint` runs once, right after the
+/// window's first frame has been painted.
+pub fn build(
+    app: &adw::Application,
+    title: &str,
+    video: &impl IsA<gtk::Widget>,
+    on_first_paint: impl Fn() + 'static,
+) -> adw::ApplicationWindow {
     let header = adw::HeaderBar::new();
     header.add_css_class("lanterna-header");
     header.set_valign(gtk::Align::Start);
 
     let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&surface));
+    overlay.set_child(Some(video));
     overlay.add_overlay(&header);
 
     let window = adw::ApplicationWindow::builder()

@@ -1,0 +1,226 @@
+//! The video surface: a `GtkGLArea` that libmpv draws into through its OpenGL render API.
+//!
+//! The renderer is attached once the area is realized (its GL context exists) and the player is
+//! ready, whichever comes last. mpv signals a new frame from its own threads; the signal is turned
+//! into a `queue_render` on the main loop, where the `render` handler asks the core to draw into the
+//! framebuffer GTK has bound. The renderer is detached before the area's GL context goes away.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gtk::glib::{self, SendWeakRef};
+use gtk::prelude::*;
+use lanterna_core::{Player, RenderHost};
+
+use crate::gl::{self, Clear, ClearColor, GetIntegerv, GlLoader};
+
+/// The widget and everything it needs to draw video.
+#[derive(Clone)]
+pub struct VideoView {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    area: gtk::GLArea,
+    player: RefCell<Option<Arc<Player>>>,
+    /// GL entry points, resolved when the area is realized.
+    gl: RefCell<Option<Gl>>,
+    attached: Cell<bool>,
+    /// A redraw has been requested and not rendered yet: further frame signals need not queue another.
+    redraw_pending: Arc<AtomicBool>,
+    /// Runs after a render that drew a new video frame.
+    on_new_frame: Box<dyn Fn()>,
+    /// Runs when the renderer has been attached.
+    on_attached: Box<dyn Fn()>,
+}
+
+struct Gl {
+    loader: Arc<GlLoader>,
+    get_integerv: GetIntegerv,
+    clear_color: ClearColor,
+    clear: Clear,
+}
+
+impl VideoView {
+    /// Creates the area. `on_new_frame` runs after each render that drew a new video frame;
+    /// `on_attached` once the renderer is attached and the player may open files.
+    pub fn new(on_new_frame: impl Fn() + 'static, on_attached: impl Fn() + 'static) -> VideoView {
+        let area = gtk::GLArea::builder()
+            .auto_render(false)
+            .has_depth_buffer(false)
+            .has_stencil_buffer(false)
+            .hexpand(true)
+            .vexpand(true)
+            .focusable(false)
+            .can_target(false)
+            .build();
+        // Black until the first frame, so nothing flashes.
+        area.add_css_class("lanterna-surface");
+        let inner = Rc::new(Inner {
+            area,
+            player: RefCell::new(None),
+            gl: RefCell::new(None),
+            attached: Cell::new(false),
+            redraw_pending: Arc::new(AtomicBool::new(false)),
+            on_new_frame: Box::new(on_new_frame),
+            on_attached: Box::new(on_attached),
+        });
+        let view = VideoView { inner };
+        view.connect_signals();
+        view
+    }
+
+    pub fn widget(&self) -> &gtk::GLArea {
+        &self.inner.area
+    }
+
+    /// Gives the view its player; the renderer is attached as soon as the area is realized.
+    pub fn set_player(&self, player: Arc<Player>) {
+        *self.inner.player.borrow_mut() = Some(player);
+        self.inner.try_attach();
+    }
+
+    /// Detaches the renderer, with the area's GL context current. Safe to call more than once.
+    pub fn release(&self) {
+        self.inner.release();
+    }
+
+    fn connect_signals(&self) {
+        let area = &self.inner.area;
+        let inner = self.inner.clone();
+        area.connect_realize(move |_| inner.realized());
+        let inner = self.inner.clone();
+        area.connect_unrealize(move |_| inner.release());
+        let inner = self.inner.clone();
+        area.connect_resize(move |area, _, _| {
+            // The buffer was recreated, so its content is gone: draw again.
+            inner.redraw_pending.store(true, Ordering::Release);
+            area.queue_render();
+        });
+        let inner = self.inner.clone();
+        area.connect_render(move |_, _| {
+            inner.render();
+            glib::Propagation::Stop
+        });
+    }
+}
+
+impl Inner {
+    fn realized(self: &Rc<Self>) {
+        self.area.make_current();
+        if let Some(error) = self.area.error() {
+            eprintln!("lanterna: no OpenGL context for the video: {error}");
+            return;
+        }
+        let loader = Arc::new(GlLoader::for_current_context());
+        let entry_points = (
+            loader.function::<GetIntegerv>("glGetIntegerv"),
+            loader.function::<ClearColor>("glClearColor"),
+            loader.function::<Clear>("glClear"),
+        );
+        let (Some(get_integerv), Some(clear_color), Some(clear)) = entry_points else {
+            eprintln!("lanterna: the OpenGL context lacks basic functions");
+            return;
+        };
+        *self.gl.borrow_mut() = Some(Gl { loader, get_integerv, clear_color, clear });
+        self.try_attach();
+    }
+
+    fn try_attach(&self) {
+        if self.attached.get() || !self.area.is_realized() {
+            return;
+        }
+        let (Some(player), Some(loader)) =
+            (self.player.borrow().clone(), self.gl.borrow().as_ref().map(|gl| gl.loader.clone()))
+        else {
+            return;
+        };
+        self.area.make_current();
+        let host = Arc::new(Host {
+            loader,
+            area: self.area.downgrade().into(),
+            redraw_pending: self.redraw_pending.clone(),
+        });
+        match player.attach_gl_renderer(host) {
+            Ok(()) => {
+                self.attached.set(true);
+                self.area.queue_render();
+                (self.on_attached)();
+            }
+            Err(e) => eprintln!("lanterna: cannot attach the video renderer: {e}"),
+        }
+    }
+
+    fn release(&self) {
+        if self.attached.replace(false)
+            && let Some(player) = self.player.borrow().as_ref()
+        {
+            // The renderer owns GL objects of this context: it must be current while they go.
+            self.area.make_current();
+            player.detach_renderer();
+        }
+        *self.gl.borrow_mut() = None;
+    }
+
+    fn render(&self) {
+        self.redraw_pending.store(false, Ordering::Release);
+        let gl = self.gl.borrow();
+        let Some(gl) = gl.as_ref() else { return };
+        // The size in device pixels: the area's size is in logical ones.
+        let scale = self.area.scale_factor();
+        let (width, height) = (self.area.width() * scale, self.area.height() * scale);
+        let player = self.player.borrow();
+        if self.attached.get()
+            && let Some(player) = player.as_ref()
+        {
+            let mut framebuffer = 0;
+            // SAFETY: GTK has made the area's context current for this signal and `framebuffer`
+            // is a valid out-parameter for this single-integer query.
+            unsafe { (gl.get_integerv)(gl::FRAMEBUFFER_BINDING, &mut framebuffer) };
+            // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
+            // itself when it composes the window: mpv must draw upside down into it.
+            match player.render_frame(framebuffer, width, height, true) {
+                Ok(new_frame) => {
+                    if new_frame {
+                        player.report_swap();
+                        (self.on_new_frame)();
+                    }
+                    return;
+                }
+                Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
+            }
+        }
+        // SAFETY: the area's context is current; both calls take plain values.
+        unsafe {
+            (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
+            (gl.clear)(gl::COLOR_BUFFER_BIT);
+        }
+    }
+}
+
+/// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
+struct Host {
+    loader: Arc<GlLoader>,
+    area: SendWeakRef<gtk::GLArea>,
+    redraw_pending: Arc<AtomicBool>,
+}
+
+impl RenderHost for Host {
+    fn get_proc_address(&self, name: String) -> u64 {
+        self.loader.address(&name) as u64
+    }
+
+    fn on_frame_ready(&self) {
+        if self.redraw_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let area = self.area.clone();
+        glib::MainContext::default().invoke(move || {
+            if let Some(area) = area.upgrade() {
+                area.queue_render();
+            }
+        });
+    }
+}
