@@ -5,13 +5,14 @@
 
 use std::io::Write;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Instant;
 
 static ORIGIN: OnceLock<(Instant, i64)> = OnceLock::new();
 static WINDOW_MS: AtomicI64 = AtomicI64::new(-1);
 static LOADED_MS: AtomicI64 = AtomicI64::new(-1);
 static FIRST_FRAME_MS: AtomicI64 = AtomicI64::new(-1);
+static EMITTED: AtomicBool = AtomicBool::new(false);
 
 /// Milliseconds the process has existed according to the kernel (start time from `/proc`,
 /// 10 ms resolution), or 0 when it cannot be read.
@@ -66,7 +67,12 @@ pub fn mark_first_frame() -> bool {
 }
 
 /// Writes the timing line to stdout and appends it to `timings.log` in the data directory.
+/// Only the first call writes: the line may be requested by the first frame, a failure and the
+/// watchdog.
 pub fn emit() {
+    if EMITTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let line = format!(
         "LANTERNA_TIMING {{\"impl\":\"linux\",\"window_ms\":{},\"loaded_ms\":{},\"first_frame_ms\":{}}}",
         WINDOW_MS.load(Ordering::Relaxed),
