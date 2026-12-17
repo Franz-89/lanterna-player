@@ -15,7 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -396,6 +396,12 @@ impl Controller {
 
     pub fn media(&self) -> Option<MediaInfo> {
         self.media.borrow().clone()
+    }
+
+    /// The folder of the settings, where small state files of the app (the audio window's width)
+    /// live too.
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
     }
 
     pub fn tracks(&self) -> Vec<Track> {

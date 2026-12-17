@@ -115,6 +115,18 @@ pub const BAR_SLIDE: f32 = 11.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const PLAY_ICON_SIZE: f32 = 20.0;
 
+// ---- compact audio window (client area below the header bar, in logical pixels)
+pub const AUDIO_CLIENT_W: u32 = 440;
+pub const AUDIO_CLIENT_H: u32 = 160;
+pub const AUDIO_MIN_W: u32 = 360;
+pub const AUDIO_PAD: f32 = 16.0;
+pub const AUDIO_BAR_H: f32 = 66.0;
+pub const AUDIO_COVER_RADIUS: f32 = 10.0;
+/// Share of the shorter window side the cover takes in the full-screen audio view.
+pub const AUDIO_COVER_FRACTION: f32 = 0.40;
+/// Radius of the bar's glass in the compact audio window.
+pub const AUDIO_BAR_RADIUS: f32 = 12.0;
+
 // ---- top bar
 pub const TOP_H: f32 = 96.0;
 pub const TOP_PAD_X: f32 = 24.0;

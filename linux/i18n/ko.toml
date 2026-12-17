@@ -1,0 +1,4 @@
+# Texts that exist only in the Linux app; the shared ones are in ../windows-kit/i18n.
+menu_button = "기본 메뉴"
+pip_keep_on_top_hint = "Alt+스페이스 → 항상 위에"
+seek_value = "{duration} 중 {position}"

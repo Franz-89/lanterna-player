@@ -115,18 +115,18 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
 
 fn subtitles_dialog() -> gtk::FileDialog {
     let subs = gtk::FileFilter::new();
-    subs.set_name(Some(strings::SUBTITLE_FILES));
+    subs.set_name(Some(strings::subtitle_files()));
     for ext in SUBTITLE_SUFFIXES {
         subs.add_suffix(ext);
     }
     let all = gtk::FileFilter::new();
-    all.set_name(Some(strings::ALL_FILES));
+    all.set_name(Some(strings::all_files()));
     all.add_pattern("*");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&subs);
     filters.append(&all);
     gtk::FileDialog::builder()
-        .title(strings::LOAD_SUBTITLES_TITLE)
+        .title(strings::load_subtitles_title())
         .modal(true)
         .filters(&filters)
         .default_filter(&subs)
@@ -175,7 +175,7 @@ impl Inner {
                     return false;
                 };
                 i.controller.set_speed(v);
-                i.osd(&strings::speed(v), theme::OSD_HOLD);
+                i.osd(move || strings::speed(v), theme::OSD_HOLD);
                 true
             }),
         );
@@ -190,7 +190,7 @@ impl Inner {
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
                 i.refit_pip();
-                i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
+                i.osd(move || strings::aspect_ratio(a.label()), theme::OSD_HOLD);
                 true
             }),
         );
@@ -243,10 +243,10 @@ impl Inner {
             // Empty until the first refresh; it gives the button its popover.
             .menu_model(&gio::Menu::new())
             .primary(true)
-            .tooltip_text(strings::MENU_BUTTON)
+            .tooltip_text(strings::menu_button())
             .build();
         button.add_css_class("lanterna-menu-button");
-        button.update_property(&[gtk::accessible::Property::Label(strings::MENU_BUTTON)]);
+        button.update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
         button.set_create_popup_func({
             let weak = weak.clone();
             move |_| alive(&weak, |i| i.refresh_menu())
@@ -329,6 +329,18 @@ impl Inner {
         });
     }
 
+    /// Applies the interface language to the menu button and rebuilds the menu texts.
+    pub(super) fn relabel_menus(self: &Rc<Self>) {
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
+        menus.button.set_tooltip_text(Some(strings::menu_button()));
+        menus
+            .button
+            .update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
+        self.refresh_menu();
+    }
+
     /// Rebuilds the model from the player, and the states of the radio actions with it.
     pub(super) fn refresh_menu(self: &Rc<Self>) {
         let Some(menus) = self.menus.get() else {
@@ -361,6 +373,7 @@ impl Inner {
             projection,
             is_360,
             pip: crate::window::is_pip(),
+            audio_file: self.is_audio(),
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -432,15 +445,15 @@ impl Inner {
         else {
             return false;
         };
-        let label = strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id);
+        let render = super::track_osd(strings::audio_track, t);
         self.controller.select_audio(id);
-        self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
+        self.osd(render, theme::OSD_HOLD);
         true
     }
 
     /// Selects a subtitle track or turns them off; false when the file no longer has the track.
     fn pick_subtitle(self: &Rc<Self>, id: Option<i64>) -> bool {
-        let text = match id {
+        let render: Box<dyn Fn() -> String> = match id {
             Some(id) => {
                 let tracks = self.controller.tracks();
                 let Some(t) = tracks
@@ -450,21 +463,17 @@ impl Inner {
                     return false;
                 };
                 self.s.borrow_mut().last_subtitle = Some(id);
-                strings::subtitle_track(&strings::track_label(
-                    t.title.as_deref(),
-                    t.lang.as_deref(),
-                    t.id,
-                ))
+                Box::new(super::track_osd(strings::subtitle_track, t))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {
                     self.s.borrow_mut().last_subtitle = Some(current);
                 }
-                strings::SUBTITLES_OFF.to_string()
+                Box::new(|| strings::subtitles_off().to_owned())
             }
         };
         self.controller.select_subtitle(id);
-        self.osd(&text, theme::OSD_HOLD);
+        self.osd(render, theme::OSD_HOLD);
         self.sync_bar();
         true
     }
@@ -490,7 +499,10 @@ impl Inner {
                 i.s.borrow_mut().dialog_open = false;
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.add_subtitle_file(path),
-                    Ok(None) => i.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd(
+                        || strings::subtitles_failed().to_owned(),
+                        theme::OSD_HOLD_ERROR,
+                    ),
                     Err(_) => {}
                 }
             })

@@ -192,7 +192,7 @@ impl AboutPanel {
     /// The text lines of the list: one per component, or the fallback when there are none.
     pub fn item_texts(&self) -> Vec<String> {
         if self.components.is_empty() {
-            vec![strings::ABOUT_NO_LICENSES.to_string()]
+            vec![strings::about_no_licenses().to_string()]
         } else {
             self.components.iter().map(Component::spoken).collect()
         }
@@ -398,7 +398,7 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
         assert_eq!(none.stops(), vec![Part::Close]);
         assert_eq!(
             none.item_texts(),
-            vec![strings::ABOUT_NO_LICENSES.to_string()]
+            vec![strings::about_no_licenses().to_string()]
         );
         let only_notes = AboutPanel::new(comps(), false, true, 700.0);
         assert!(only_notes.part_rect(Part::Licences).is_none());

@@ -173,6 +173,8 @@ impl Inner {
             // In the compact window full screen is not offered: the key takes the window back.
             Command::ToggleFullscreen if crate::window::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
+            // A cover has no picture to put in a small window, and nothing to take a picture of.
+            Command::TogglePip if self.is_audio() => {}
             Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
                 if crate::window::is_pip() {
@@ -186,13 +188,16 @@ impl Inner {
             Command::SeekSecs(secs) => self.seek_by(secs),
             Command::SeekStep(d) => self.seek_by(f64::from(d) * f64::from(settings.seek_step_secs)),
             Command::FrameOrMinute(d) => {
-                if st.paused {
+                // Frames exist only in a video; a paused song seeks a minute, as on Windows.
+                if st.paused && !self.is_audio() {
                     self.controller.frame_step(d > 0);
                     self.osd(
-                        if d > 0 {
-                            strings::FRAME_FORWARD
-                        } else {
-                            strings::FRAME_BACK
+                        move || {
+                            if d > 0 {
+                                strings::frame_forward().to_owned()
+                            } else {
+                                strings::frame_back().to_owned()
+                            }
                         },
                         theme::OSD_HOLD,
                     );
@@ -207,17 +212,19 @@ impl Inner {
                 if d > 0 && st.muted && v > 0.0 {
                     self.controller.set_muted(false);
                 }
-                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || strings::volume(v), theme::OSD_HOLD);
                 self.sync_bar();
             }
             Command::ToggleMute => {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
                 self.osd(
-                    if muted {
-                        strings::MUTED
-                    } else {
-                        strings::UNMUTED
+                    move || {
+                        if muted {
+                            strings::muted().to_owned()
+                        } else {
+                            strings::unmuted().to_owned()
+                        }
                     },
                     theme::OSD_HOLD,
                 );
@@ -231,6 +238,7 @@ impl Inner {
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
             Command::OpenFile => self.open_dialog(),
+            Command::Screenshot if self.is_audio() => {}
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),
@@ -265,12 +273,12 @@ impl Inner {
 
     fn seek_by(self: &Rc<Self>, secs: f64) {
         self.controller.seek_relative(secs);
-        self.osd(&strings::seek_offset(secs), theme::OSD_HOLD);
+        self.osd(move || strings::seek_offset(secs), theme::OSD_HOLD);
     }
 
     fn set_speed(self: &Rc<Self>, speed: f64) {
         self.controller.set_speed(speed);
-        self.osd(&strings::speed(speed), theme::OSD_HOLD);
+        self.osd(move || strings::speed(speed), theme::OSD_HOLD);
     }
 
     /// Next or previous chapter; going back more than 3 s into one restarts it instead.
@@ -302,7 +310,8 @@ impl Inner {
             self.controller.previous_chapter();
         }
         let title = titles.get(target).map_or("", String::as_str);
-        self.osd(&strings::chapter(target, title), theme::OSD_HOLD);
+        let title = title.to_owned();
+        self.osd(move || strings::chapter(target, &title), theme::OSD_HOLD);
     }
 
     fn step_file(self: &Rc<Self>, forward: bool) {
@@ -312,10 +321,12 @@ impl Inner {
         };
         if at_edge {
             self.osd(
-                if forward {
-                    strings::LAST_FILE
-                } else {
-                    strings::FIRST_FILE
+                move || {
+                    if forward {
+                        strings::last_file().to_owned()
+                    } else {
+                        strings::first_file().to_owned()
+                    }
                 },
                 theme::OSD_HOLD,
             );
@@ -335,7 +346,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if subs.is_empty() {
-            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
         let current = self.controller.state().subtitle_track;
@@ -345,26 +356,22 @@ impl Inner {
             Some(i) if i + 1 < subs.len() => Some(i + 1),
             Some(_) => None,
         };
-        let text = match next {
+        let render: Box<dyn Fn() -> String> = match next {
             Some(i) => {
                 let t = &subs[i];
                 self.controller.select_subtitle(Some(t.id));
                 self.s.borrow_mut().last_subtitle = Some(t.id);
-                strings::subtitle_track(&strings::track_label(
-                    t.title.as_deref(),
-                    t.lang.as_deref(),
-                    t.id,
-                ))
+                Box::new(super::track_osd(strings::subtitle_track, t))
             }
             None => {
                 if current.is_some() {
                     self.s.borrow_mut().last_subtitle = current;
                 }
                 self.controller.select_subtitle(None);
-                strings::SUBTITLES_OFF.to_string()
+                Box::new(|| strings::subtitles_off().to_owned())
             }
         };
-        self.osd(&text, theme::OSD_HOLD);
+        self.osd(render, theme::OSD_HOLD);
         self.sync_bar();
     }
 
@@ -376,7 +383,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Audio)
             .collect();
         if audio.is_empty() {
-            self.osd(strings::NO_AUDIO_TRACKS, theme::OSD_HOLD);
+            self.osd(|| strings::no_audio_tracks().to_owned(), theme::OSD_HOLD);
             return;
         }
         let current = self
@@ -386,20 +393,16 @@ impl Inner {
             .and_then(|id| audio.iter().position(|t| t.id == id));
         let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
         self.controller.select_audio(t.id);
-        self.osd(
-            &strings::audio_track(&strings::track_label(
-                t.title.as_deref(),
-                t.lang.as_deref(),
-                t.id,
-            )),
-            theme::OSD_HOLD,
-        );
+        self.osd(super::track_osd(strings::audio_track, t), theme::OSD_HOLD);
     }
 
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
     fn screenshot(self: &Rc<Self>) {
         let Some(dir) = screenshots_dir() else {
-            self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR);
+            self.osd(
+                || strings::screenshot_failed().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            );
             return;
         };
         let title = self
@@ -411,7 +414,7 @@ impl Inner {
             .map(|s| s.to_string_lossy().into_owned());
         let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
         let base = if base.is_empty() {
-            strings::APP_NAME.to_string()
+            strings::app_name().to_string()
         } else {
             base
         };
@@ -482,5 +485,5 @@ fn screenshots_dir() -> Option<PathBuf> {
             .exists()
             .then(|| glib::home_dir().join("Pictures"))
     })?;
-    Some(pictures.join(strings::APP_NAME))
+    Some(pictures.join(strings::app_name()))
 }

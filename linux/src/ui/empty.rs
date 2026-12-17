@@ -142,14 +142,14 @@ mod imp {
             p.lantern(Rect::new(0.0, 0.0, g, g));
             snapshot.restore();
             p.text(
-                strings::APP_NAME,
+                strings::app_name(),
                 l.name,
                 Align::Center,
                 Font::EMPTY_NAME,
                 theme::TEXT,
             );
             p.text(
-                strings::EMPTY_HINT,
+                strings::empty_hint(),
                 l.hint,
                 Align::Center,
                 Font::EMPTY_HINT,
@@ -171,7 +171,7 @@ mod imp {
             if hover > 0.0 && !self.pressed.get() {
                 p.fill_rrect(face, face.h / 2.0, Color::white(0.20 * hover));
             }
-            let label_w = p.measure(strings::OPEN_FILE, Font::BUTTON);
+            let label_w = p.measure(strings::open_file(), Font::BUTTON);
             let x = r.center().0 - (label_w + 26.0) / 2.0;
             p.icon(
                 Icon::Folder,
@@ -181,7 +181,7 @@ mod imp {
                 theme::INK,
             );
             p.text(
-                strings::OPEN_FILE,
+                strings::open_file(),
                 Rect::new(x + 24.0, r.y, label_w + 4.0, r.h),
                 Align::Left,
                 Font::BUTTON,
@@ -205,9 +205,15 @@ impl Empty {
         empty.set_vexpand(true);
         empty.set_focusable(true);
         empty.set_can_focus(true);
-        empty.update_property(&[gtk::accessible::Property::Label(strings::OPEN_FILE)]);
+        empty.update_property(&[gtk::accessible::Property::Label(strings::open_file())]);
         empty.connect_controllers();
         empty
+    }
+
+    /// Applies the interface language: the accessible name, and the redraw of the texts.
+    pub fn relabel(&self) {
+        self.update_property(&[gtk::accessible::Property::Label(strings::open_file())]);
+        self.queue_draw();
     }
 
     /// Shows or hides the empty state (it is shown while no video is open).

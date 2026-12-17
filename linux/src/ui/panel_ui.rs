@@ -11,10 +11,12 @@ use gtk::{gdk, gio};
 use super::about::{self, AboutPanel, Component};
 use super::anim::Target;
 use super::layout::{self, Rect};
+use super::paint::{self, Font};
 use super::panel::Panel;
 use super::settings::{self, PanelKey, SettingsPanel};
 use super::{Inner, theme};
 use crate::input::Key;
+use crate::strings;
 
 /// Pixels scrolled per wheel notch.
 const WHEEL_STEP: f32 = 48.0;
@@ -132,6 +134,23 @@ impl Inner {
         }
         let rows = settings::rows_for(&self.controller.settings());
         self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
+        self.measure_footnote();
+    }
+
+    /// Measures the wrapped settings footnote in the active language and gives its height to the
+    /// panel, so that the scroll extent includes all of it.
+    fn measure_footnote(self: &Rc<Self>) {
+        let height = paint::wrapped_height(
+            self.layer.upcast_ref(),
+            strings::settings_footnote(),
+            Font::NOTE,
+            SettingsPanel::inner_w(),
+        );
+        self.layer.with(|m| {
+            if let Some(Panel::Settings(s)) = &mut m.panel {
+                s.set_footnote_height(height);
+            }
+        });
     }
 
     pub(super) fn open_about(self: &Rc<Self>) {
@@ -358,7 +377,12 @@ impl Inner {
             settings::Outcome::Close => self.close_panel(),
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
+                let language_before = current.ui_language.clone();
                 if settings::apply_change(&mut current, change) {
+                    // First: the rows below are built in the new language.
+                    if current.ui_language != language_before {
+                        self.apply_language(current.ui_language.as_deref());
+                    }
                     self.layer.with(|m| {
                         if let Some(Panel::Settings(s)) = &mut m.panel {
                             s.refresh(&current);
@@ -368,6 +392,20 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// Switches the interface language at once: every label that is drawn follows on the next
+    /// frame, the accessible names follow the model, and the widgets that keep their own text
+    /// (the menus, the menu button, the empty window) are updated here.
+    fn apply_language(self: &Rc<Self>, setting: Option<&str>) {
+        strings::apply_setting(setting);
+        self.relabel_menus();
+        self.empty.relabel();
+        // The visible playback message and the seek tooltip keep text built before the switch.
+        self.refresh_osd();
+        self.update_tooltip();
+        self.measure_footnote();
+        self.layer.queue_draw();
     }
 
     fn about_outcome(self: &Rc<Self>, outcome: about::Outcome) {

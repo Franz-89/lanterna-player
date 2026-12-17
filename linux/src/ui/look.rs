@@ -32,7 +32,8 @@ pub(super) struct LookDrag {
 impl Inner {
     /// True when the open video is shown as a sphere.
     pub(super) fn is_360(&self) -> bool {
-        self.s.borrow().projection.is_360()
+        let s = self.s.borrow();
+        s.projection.is_360() && !s.audio
     }
 
     /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
@@ -146,7 +147,10 @@ impl Inner {
         let fov = p.view().fov;
         self.sync_compass();
         self.osd(
-            &strings::field_of_view(look360::fov_degrees(fov)),
+            {
+                let degrees = look360::fov_degrees(fov);
+                move || strings::field_of_view(degrees)
+            },
             theme::OSD_HOLD,
         );
     }
@@ -220,11 +224,15 @@ impl Inner {
             StereoLayout::Mono => None,
         };
         let previous = std::mem::replace(&mut self.s.borrow_mut().crop, crop);
-        if crop != previous && (w > 0 && h > 0) {
-            // Back to the whole picture when the crop goes away.
-            let (cw, ch) = crop.unwrap_or((w, h));
-            self.controller
-                .set_mpv_option("video-crop", format!("{cw}x{ch}+0+0"));
+        if crop != previous {
+            // Back to the whole picture when the crop goes away (even when there is no picture
+            // to size it by, as for audio: an empty value is no crop).
+            let value = match crop {
+                Some((cw, ch)) => format!("{cw}x{ch}+0+0"),
+                None if w > 0 && h > 0 => format!("{w}x{h}+0+0"),
+                None => String::new(),
+            };
+            self.controller.set_mpv_option("video-crop", value);
         }
         self.video.set_video_size(crop.unwrap_or((w, h)));
         let was_hidden = std::mem::replace(&mut self.s.borrow_mut().sub_hidden, is_360);
@@ -282,7 +290,10 @@ impl Inner {
         self.sync_compass();
         self.sync_render();
         if projection.is_unsupported() {
-            self.osd(strings::OSD_360_UNSUPPORTED, theme::OSD_HOLD);
+            self.osd(
+                || strings::osd_360_unsupported().to_owned(),
+                theme::OSD_HOLD,
+            );
         }
     }
 
@@ -301,6 +312,10 @@ impl Inner {
 
     /// The player reported a new projection for the open file.
     pub(super) fn on_projection(self: &Rc<Self>, p: Projection) {
+        // A late report for the video that was open before: music has no sphere.
+        if self.is_audio() {
+            return;
+        }
         let was_360 = std::mem::replace(&mut self.s.borrow_mut().projection, p).is_360();
         self.end_look(false);
         self.cancel_view_motion();
@@ -308,10 +323,12 @@ impl Inner {
         self.sync_render();
         if p.is_360() != was_360 {
             self.osd(
-                if p.is_360() {
-                    strings::OSD_360_ON
-                } else {
-                    strings::OSD_360_OFF
+                move || {
+                    if p.is_360() {
+                        strings::osd_360_on().to_owned()
+                    } else {
+                        strings::osd_360_off().to_owned()
+                    }
                 },
                 theme::OSD_HOLD,
             );

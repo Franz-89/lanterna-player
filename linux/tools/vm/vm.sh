@@ -32,11 +32,13 @@ need_ip() {
 
 vm_ssh() { local ip; ip=$(need_ip); ssh "${SSH_OPTS[@]}" "$VM_USER@$ip" "$@"; }
 
+# samples/ is generated (tools/make-samples.sh, git-ignored) and lives in the VM, so a sync neither
+# copies nor deletes it.
 vm_sync() {
   local ip; ip=$(need_ip)
   rsync -a --delete -e "ssh ${SSH_OPTS[*]}" \
     --exclude target/ --exclude .claude/ --exclude macos/.build/ --exclude macos/build/ \
-    --exclude 'samples/*.mp4' --exclude 'samples/*.mkv' --exclude 'samples/*.mov' \
+    --exclude samples/ \
     "$REPO/" "$VM_USER@$ip:$VM_DIR/"
 }
 

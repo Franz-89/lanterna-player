@@ -1,7 +1,7 @@
 //! What the controls show: the bar's widgets and how a playback view fills them (mirrors
 //! windows/src/ui/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
 
-use super::layout::{Rect, Shape, WidgetId, compute_layout, shape_of};
+use super::layout::{Rect, Shape, WidgetId, compute_audio_layout, compute_layout, shape_of};
 use crate::util::fmt_time;
 
 /// Vector icons drawn by `icons.rs`; the shapes follow the Segoe Fluent Icons glyphs of Windows.
@@ -121,6 +121,8 @@ pub struct Bar {
     pub width: f32,
     /// Picture-in-Picture: the compact bar with restore, play / pause and close.
     pub pip: bool,
+    /// The compact audio window: two rows of controls beside the cover.
+    pub audio: bool,
     /// The playback view last applied (read by the accessibility tree).
     pub view: BarView,
 }
@@ -166,6 +168,7 @@ impl Bar {
             widgets,
             width: 0.0,
             pip: false,
+            audio: false,
             view: BarView::default(),
         };
         bar.set_width(BAR_MAX_W);
@@ -188,10 +191,22 @@ impl Bar {
         }
     }
 
+    /// Switches between the full bar and the one of the compact audio window.
+    pub fn set_audio(&mut self, audio: bool) {
+        if self.audio != audio {
+            self.audio = audio;
+            self.set_width(self.width);
+        }
+    }
+
     /// Re-lays out the widgets for a bar `width` wide.
     pub fn set_width(&mut self, width: f32) {
         self.width = width;
-        let layout = compute_layout(width, self.pip);
+        let layout = if self.audio {
+            compute_audio_layout(width)
+        } else {
+            compute_layout(width, self.pip)
+        };
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
@@ -436,5 +451,35 @@ mod tests {
         assert!(!bar.widget(WidgetId::Seek).unwrap().enabled);
         let r = bar.widget(WidgetId::Seek).unwrap().rect;
         assert_eq!(bar.hit(r.center().0, r.center().1), None);
+    }
+
+    #[test]
+    fn audio_bar_shows_the_player_controls_only() {
+        let mut bar = Bar::new();
+        bar.set_audio(true);
+        bar.set_width(264.0);
+        for id in [
+            WidgetId::Previous,
+            WidgetId::PlayPause,
+            WidgetId::Next,
+            WidgetId::Elapsed,
+            WidgetId::Seek,
+            WidgetId::Total,
+            WidgetId::Mute,
+            WidgetId::Volume,
+        ] {
+            assert!(bar.widget(id).unwrap().visible, "{id:?}");
+        }
+        for id in [
+            WidgetId::Subtitles,
+            WidgetId::Fullscreen,
+            WidgetId::Restore,
+            WidgetId::Close,
+        ] {
+            assert!(!bar.widget(id).unwrap().visible, "{id:?}");
+        }
+        bar.set_audio(false);
+        bar.set_width(900.0);
+        assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
     }
 }

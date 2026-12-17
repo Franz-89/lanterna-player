@@ -8,6 +8,7 @@
 mod a11y;
 mod about;
 mod anim;
+mod audio;
 mod commands;
 mod compass;
 mod empty;
@@ -106,6 +107,8 @@ struct State {
     /// The open file, for the previews; None for a file without video.
     media_path: Option<std::path::PathBuf>,
     has_video: bool,
+    /// The open file is audio: the compact player window, and no video tools.
+    audio: bool,
     thumb_aspect: f32,
     /// Second mpv that makes the previews, created on the first hover.
     thumbs: Option<ThumbWorker>,
@@ -135,6 +138,8 @@ struct State {
     window_dragged: bool,
     idle_timer: Option<glib::SourceId>,
     osd_timer: Option<glib::SourceId>,
+    /// Builds the text of the last playback message in the active language.
+    osd_render: Option<Rc<dyn Fn() -> String>>,
     click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     dialog_open: bool,
@@ -245,6 +250,7 @@ impl Controls {
                 chapter_titles: Vec::new(),
                 media_path: None,
                 has_video: false,
+                audio: false,
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,
                 thumb_cache: ThumbCache::textures(),
@@ -264,6 +270,7 @@ impl Controls {
                 window_dragged: false,
                 idle_timer: None,
                 osd_timer: None,
+                osd_render: None,
                 click_timer: None,
                 projection: Projection::flat(),
                 proj_choice: None,
@@ -337,6 +344,17 @@ impl Inner {
             let weak = weak.clone();
             move |_| {
                 alive(&weak, |i| {
+                    i.audio_window_changed();
+                    i.sync_bar();
+                    i.apply_controls();
+                })
+            }
+        });
+        self.window.connect_maximized_notify({
+            let weak = weak.clone();
+            move |_| {
+                alive(&weak, |i| {
+                    i.audio_window_changed();
                     i.sync_bar();
                     i.apply_controls();
                 })
@@ -358,6 +376,7 @@ impl Inner {
             let weak = weak.clone();
             move || {
                 alive(&weak, |i| {
+                    i.audio_resized();
                     i.sync_panel_geometry();
                     i.sync_subtitle_inset();
                 })
@@ -535,7 +554,9 @@ impl Inner {
                 alive(&weak, |i| match picked {
                     Some(path) => i.controller.open(path),
                     // Something was dropped but it cannot be opened: a remote file, or only folders.
-                    None if count > 0 => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    None if count > 0 => {
+                        i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR)
+                    }
                     None => {}
                 });
                 accepted
@@ -558,7 +579,7 @@ impl Inner {
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.open(path),
                     // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
-                    Ok(None) => i.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR),
                     // Cancelled.
                     Err(_) => {}
                 }
@@ -575,13 +596,14 @@ impl Inner {
         }
         // Before the first video frame the layer stays undrawn (it would delay that frame), unless
         // the empty state is what is waiting to be seen.
-        if shown || self.s.borrow().ready {
+        if shown || self.s.borrow().ready || self.is_audio() {
             self.layer.queue_draw();
         }
     }
 
     /// The file could not be played: back to the empty state, as when the app starts.
     fn reset_to_empty(self: &Rc<Self>) {
+        self.leave_audio();
         self.forget_projection();
         self.cancel_click();
         self.hide_tooltip();
@@ -667,7 +689,7 @@ impl Inner {
                 || m.panel_t > 0.0
         });
         let empty = self.layer.read(|m| m.empty);
-        if shown && (empty || self.s.borrow().ready) {
+        if shown && (empty || self.s.borrow().ready || self.is_audio()) {
             self.layer.queue_draw();
         }
     }
@@ -795,29 +817,38 @@ impl Inner {
                 self.set_empty(false)
             }
             Update::Failed(_) => {
-                self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_engine().to_owned(), theme::OSD_HOLD_ERROR);
+                window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
-                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
                 if !self.s.borrow().wanted {
+                    // The window may have been made the audio one for a file that did not open.
+                    window::leave_audio(&self.window, &self.header);
                     self.set_empty(true);
                 }
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {
-                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
                 self.reset_to_empty();
             }
-            Update::Screenshot(true) => self.osd(strings::SCREENSHOT_SAVED, theme::OSD_HOLD),
-            Update::Screenshot(false) => {
-                self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR)
+            Update::Screenshot(true) => {
+                self.osd(|| strings::screenshot_saved().to_owned(), theme::OSD_HOLD)
             }
-            Update::SubtitlesLoaded(true) => self.osd(strings::SUBTITLES_LOADED, theme::OSD_HOLD),
-            Update::SubtitlesLoaded(false) => {
-                self.osd(strings::SUBTITLES_FAILED, theme::OSD_HOLD_ERROR)
+            Update::Screenshot(false) => self.osd(
+                || strings::screenshot_failed().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            ),
+            Update::SubtitlesLoaded(true) => {
+                self.osd(|| strings::subtitles_loaded().to_owned(), theme::OSD_HOLD)
             }
+            Update::SubtitlesLoaded(false) => self.osd(
+                || strings::subtitles_failed().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            ),
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
@@ -827,7 +858,13 @@ impl Inner {
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.video.new_file();
+        // mpv would keep a forced ratio for the next file, however it was opened (the folder
+        // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
+        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+            self.controller.set_aspect_override(None);
+        }
         self.s.borrow_mut().video_size = (info.video_width, info.video_height);
+        self.sync_media_kind(info);
         self.refit_pip();
         self.on_media_projection(info.projection);
         // The new file starts with the player's own subtitle place: say where they belong again.
@@ -841,7 +878,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
-            s.has_video = info.video_width > 0;
+            s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
             if info.video_width > 0 && info.video_height > 0 {
                 s.thumb_aspect = info.video_width as f32 / info.video_height as f32;
             }
@@ -875,6 +912,7 @@ impl Inner {
         self.sync_subtitle_inset();
         self.redraw();
         self.schedule_idle();
+        self.request_cover(info);
     }
 
     fn on_state(self: &Rc<Self>) {
@@ -907,8 +945,11 @@ impl Inner {
 
     // ------------------------------------------------------------------ OSD and glyph
 
-    fn osd(self: &Rc<Self>, text: &str, hold: Duration) {
-        self.layer.with(|m| m.osd_text = text.to_owned());
+    /// Shows a playback message. `render` builds the text in the active language and is kept, so a
+    /// language switch while the message is visible renders it again (see `refresh_osd`).
+    fn osd(self: &Rc<Self>, render: impl Fn() -> String + 'static, hold: Duration) {
+        self.layer.with(|m| m.osd_text = render());
+        self.s.borrow_mut().osd_render = Some(Rc::new(render));
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
         self.layer.queue_draw();
         let weak = Rc::downgrade(self);
@@ -923,7 +964,19 @@ impl Inner {
         }
     }
 
+    /// Renders the visible message again after the interface language changed.
+    pub(super) fn refresh_osd(self: &Rc<Self>) {
+        let render = self.s.borrow().osd_render.clone();
+        if let Some(render) = render {
+            self.layer.with(|m| m.osd_text = render());
+        }
+    }
+
     fn pop_glyph(self: &Rc<Self>, playing: bool) {
+        // The audio window has no picture to flash it over.
+        if self.is_audio() {
+            return;
+        }
         self.layer.with(|m| {
             m.glyph_playing = playing;
             m.glyph_progress = 0.0;
@@ -995,8 +1048,10 @@ impl Inner {
     fn can_auto_hide(&self) -> bool {
         let st = self.controller.state();
         let s = self.s.borrow();
+        // The audio window keeps its controls and the cursor: they are the player.
         s.controls_visible
             && s.wanted
+            && !s.audio
             && !st.paused
             && !st.eof_reached
             && !s.popover_open
@@ -1005,13 +1060,8 @@ impl Inner {
 
     /// The bar in layer coordinates, within the room the side panel leaves.
     fn bar_rect(&self) -> layout::Rect {
-        let (t, pip) = self.layer.read(|m| (m.panel_t, m.pip));
-        layout::bar_rect(
-            self.layer.width() as f32,
-            self.layer.height() as f32,
-            t,
-            pip,
-        )
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        self.layer.read(|m| m.bar_rect(w, h))
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -1367,7 +1417,7 @@ impl Inner {
                 let v = (frac * 100.0).round();
                 // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
                 self.controller.set_volume(v);
-                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || strings::volume(v), theme::OSD_HOLD);
             }
             Drag::None => {}
         }
@@ -1544,13 +1594,21 @@ impl Inner {
                 lanterna_core::default_dirs().data_dir.join("thumbnails"),
             )
         });
-        worker.request(ThumbRequest { path, bucket });
+        worker.request(ThumbRequest {
+            path,
+            bucket,
+            cover: false,
+        });
     }
 
     /// A preview arrived from the worker.
     fn on_thumb(self: &Rc<Self>, result: ThumbResult) {
         let image = match result {
             ThumbResult::Ready(image) => image,
+            ThumbResult::Cover { path, image } => {
+                self.on_cover(path, image);
+                return;
+            }
             ThumbResult::Failed { path, bucket } => {
                 let retry_view = {
                     let mut s = self.s.borrow_mut();
@@ -1608,10 +1666,12 @@ impl Inner {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
                 self.osd(
-                    if muted {
-                        strings::MUTED
-                    } else {
-                        strings::UNMUTED
+                    move || {
+                        if muted {
+                            strings::muted().to_owned()
+                        } else {
+                            strings::unmuted().to_owned()
+                        }
                     },
                     theme::OSD_HOLD,
                 );
@@ -1661,7 +1721,7 @@ impl Inner {
                 if v > 0.0 && self.controller.state().muted {
                     self.controller.set_muted(false);
                 }
-                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || strings::volume(v), theme::OSD_HOLD);
             }
             _ => return false,
         }
@@ -1678,13 +1738,13 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if tracks.is_empty() {
-            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
         if let Some(current) = self.controller.state().subtitle_track {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
-            self.osd(strings::SUBTITLES_OFF, theme::OSD_HOLD);
+            self.osd(|| strings::subtitles_off().to_owned(), theme::OSD_HOLD);
             return;
         }
         let last = self.s.borrow().last_subtitle;
@@ -1692,8 +1752,7 @@ impl Inner {
             .and_then(|id| tracks.iter().find(|t| t.id == id))
             .unwrap_or(&tracks[0]);
         self.controller.select_subtitle(Some(track.id));
-        let label = strings::track_label(track.title.as_deref(), track.lang.as_deref(), track.id);
-        self.osd(&strings::subtitle_track(&label), theme::OSD_HOLD);
+        self.osd(track_osd(strings::subtitle_track, track), theme::OSD_HOLD);
     }
 
     // ------------------------------------------------------------------ the video
@@ -1761,7 +1820,12 @@ impl Inner {
 
     /// First click of a possible double click on the video: pause once the double-click time passed.
     fn on_video_click(self: &Rc<Self>, presses: i32, x: f64, y: f64) {
-        if presses != 1 || !self.s.borrow().wanted || self.s.borrow().window_dragged {
+        // In the audio window a click on the cover or the texts is not a pause, as on Windows.
+        if presses != 1
+            || !self.s.borrow().wanted
+            || self.s.borrow().audio
+            || self.s.borrow().window_dragged
+        {
             return;
         }
         if self.on_header(x, y) {
@@ -1779,4 +1843,14 @@ impl Inner {
         });
         self.s.borrow_mut().click_timer = Some(id);
     }
+}
+
+/// Renders a message about a track (`make` wraps the label) and keeps what it needs to render it
+/// again in another language.
+fn track_osd(
+    make: fn(&str) -> String,
+    track: &lanterna_core::Track,
+) -> impl Fn() -> String + 'static {
+    let (title, lang, id) = (track.title.clone(), track.lang.clone(), track.id);
+    move || make(&strings::track_label(title.as_deref(), lang.as_deref(), id))
 }
