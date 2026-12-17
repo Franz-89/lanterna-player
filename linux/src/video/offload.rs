@@ -356,8 +356,16 @@ impl Inner {
         // but reads a dmabuf top row first, which is how mpv draws into a framebuffer of its own.
         let size = (width as i32, height as i32);
         let mut sphere = self.sphere.borrow_mut();
+        let active = sphere::active(&player);
+        if let Some(pass) = sphere.as_mut() {
+            pass.sync_generation(self.hooks.generation.get());
+            // A flat video has no use for the offscreen picture.
+            if pass.has_target() && active.is_none() {
+                pass.release_target();
+            }
+        }
         // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
-        let projected = match (sphere::active(&player), sphere.as_mut()) {
+        let projected = match (active, sphere.as_mut()) {
             (Some(view), Some(pass)) if !pass.is_broken() => {
                 let video = self.hooks.video_size.get();
                 pass.render(&player, view, video, fbo, size, true)

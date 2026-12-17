@@ -207,6 +207,13 @@ impl Inner {
                     (self.hooks.new_frame)();
                 }
             };
+            if let Some(pass) = self.sphere.borrow_mut().as_mut() {
+                pass.sync_generation(self.hooks.generation.get());
+                // A flat video has no use for the offscreen picture.
+                if pass.has_target() && sphere::active(player).is_none() {
+                    pass.release_target();
+                }
+            }
             // A 360 video goes through the second pass: mpv draws the flat picture offscreen and
             // the pass projects it into GTK's framebuffer (origin at the bottom left, as GL has it).
             if let Some(view) = sphere::active(player)

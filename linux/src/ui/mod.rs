@@ -162,6 +162,12 @@ struct State {
     pinch_last: f64,
     /// Origin of the clock of the drag samples.
     epoch: Instant,
+    /// Size in pixels of the open video.
+    video_size: (u32, u32),
+    /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
+    sub_hidden: bool,
+    /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
+    crop: Option<(u32, u32)>,
 }
 
 struct Inner {
@@ -265,6 +271,9 @@ impl Controls {
                 compass_pressed: false,
                 pinch_last: 1.0,
                 epoch: Instant::now(),
+                video_size: (0, 0),
+                sub_hidden: false,
+                crop: None,
                 dialog_open: false,
                 panel_open: false,
                 panel_pressed: None,
@@ -803,8 +812,8 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        self.video
-            .set_video_size((info.video_width, info.video_height));
+        self.video.new_file();
+        self.s.borrow_mut().video_size = (info.video_width, info.video_height);
         self.on_media_projection(info.projection);
         // The new file starts with the player's own subtitle place: say where they belong again.
         self.forget_subtitle_inset();

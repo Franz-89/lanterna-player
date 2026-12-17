@@ -117,6 +117,10 @@ impl Inner {
         if repeat && !input::repeats(cmd) {
             return glib::Propagation::Stop;
         }
+        // The view keys belong to 360 video: on a flat one they are not ours.
+        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_)) && !self.is_360() {
+            return glib::Propagation::Proceed;
+        }
         self.execute(cmd);
         glib::Propagation::Stop
     }

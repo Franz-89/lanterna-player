@@ -61,6 +61,9 @@ pub struct Model {
     pub compass: Option<CompassView>,
     /// The pointer is over the compass.
     pub compass_hot: bool,
+    /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
+    /// onto the sphere); empty otherwise.
+    pub subtitle: String,
 }
 
 impl Model {
@@ -97,6 +100,7 @@ impl Default for Model {
             panel_top: 0.0,
             compass: None,
             compass_hot: false,
+            subtitle: String::new(),
         }
     }
 }
@@ -181,6 +185,9 @@ impl Layer {
 fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     // The bar, the tooltip and the centred feedback keep to the room left of the side panel.
     let cw = layout::content_width(w, m.panel_t);
+    if !m.subtitle.is_empty() {
+        draw_subtitle(p, m, cw, h);
+    }
     if m.wanted && m.controls_t > 0.0 {
         let t = m.controls_t;
         p.snap.push_opacity(f64::from(t));
@@ -409,6 +416,35 @@ fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
     p.icon(icon, dx, 0.0, theme::GLYPH_ICON_SIZE, theme::TEXT);
     p.snap.restore();
     p.snap.pop();
+}
+
+/// The subtitle of a 360 video, above the bar like mpv's own: the bottom margin of the normal
+/// subtitles when the controls are hidden, the bar's strip when they are shown.
+fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
+    let size = (h / 22.0).clamp(16.0, 42.0);
+    let font = Font {
+        size,
+        weight: gtk::pango::Weight::Normal,
+    };
+    let rest = h * 0.05;
+    let strip = theme::BAR_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP;
+    let bottom = h - (rest + (strip - rest).max(0.0) * m.controls_t);
+    let line_h = (size * 1.3).round();
+    let lines: Vec<&str> = m
+        .subtitle
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let width = w * 0.9;
+    let shadow = Color::rgba(0.0, 0.0, 0.0, 0.9);
+    for (i, line) in lines.iter().rev().enumerate() {
+        let y = bottom - line_h * (i as f32 + 1.0);
+        let at = |dx: f32, dy: f32| Rect::new((w - width) / 2.0 + dx, y + dy, width, line_h);
+        for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+            p.text(line, at(dx, dy), Align::Center, font, shadow);
+        }
+        p.text(line, at(0.0, 0.0), Align::Center, font, theme::TEXT);
+    }
 }
 
 fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {

@@ -6,7 +6,7 @@
 //! stereo file is shown). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
-use lanterna_core::{Player, Projection, StereoLayout, ViewState};
+use lanterna_core::{Player, Projection, ViewState};
 
 use crate::gl::GlLoader;
 
@@ -114,7 +114,12 @@ pub struct SpherePass {
     size: (i32, i32),
     /// The pass cannot work (shader or framebuffer failed): the picture is drawn flat.
     broken: bool,
+    /// The file generation the pass last saw: a new file gets one more try after a failure.
+    generation: u32,
 }
+
+/// Largest side of the offscreen picture: a sphere at this size already outresolves any window.
+const MAX_SIDE: i32 = 8192;
 
 impl SpherePass {
     /// Resolves the GL entry points (the context must be current); `None` when one is missing.
@@ -138,11 +143,42 @@ impl SpherePass {
             uniforms: [-1; UNIFORMS.len()],
             size: (0, 0),
             broken: false,
+            generation: 0,
         })
     }
 
     pub fn is_broken(&self) -> bool {
         self.broken
+    }
+
+    /// Tells the pass which file is open: after a failure it tries again once for each new file.
+    pub fn sync_generation(&mut self, generation: u32) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.broken = false;
+        }
+    }
+
+    /// Frees the offscreen picture (a flat video does not need it). The context must be current.
+    pub fn release_target(&mut self) {
+        let f = &self.f;
+        // SAFETY: the context is current; the objects are ours (zero ones are skipped).
+        unsafe {
+            if self.fbo != 0 {
+                (f.delete_framebuffers)(1, &self.fbo);
+            }
+            if self.texture != 0 {
+                (f.delete_textures)(1, &self.texture);
+            }
+        }
+        self.fbo = 0;
+        self.texture = 0;
+        self.size = (0, 0);
+    }
+
+    /// True while the offscreen picture exists.
+    pub fn has_target(&self) -> bool {
+        self.texture != 0
     }
 
     /// The texture size for a video of `video` pixels: its size, shrunk to fit `limit`.
@@ -182,6 +218,7 @@ impl SpherePass {
         let mut limit = 4096;
         // SAFETY: the context is current; `limit` is a valid out-parameter.
         unsafe { (self.f.get_integerv)(MAX_TEXTURE_SIZE, &mut limit) };
+        let limit = limit.min(MAX_SIDE);
         let video = if video.0 == 0 || video.1 == 0 {
             (width as u32, height as u32)
         } else {
@@ -210,11 +247,8 @@ impl SpherePass {
     ) {
         let f = &self.f;
         let u = |i: usize| self.uniforms[i];
-        let stereo = match projection.stereo {
-            StereoLayout::TopBottom => 1,
-            StereoLayout::LeftRight => 2,
-            _ => 0,
-        };
+        // A stereo file is cropped to its first eye by mpv, so the picture is already one eye.
+        let stereo = 0;
         // SAFETY: the context is current; every object is ours and every pointer valid.
         unsafe {
             (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
@@ -283,6 +317,7 @@ impl SpherePass {
         if complete {
             Ok(())
         } else {
+            self.release_target();
             self.broken = true;
             Err("the 360 offscreen framebuffer is incomplete".into())
         }
@@ -295,6 +330,12 @@ impl SpherePass {
         );
         let f = &self.f;
         let (Some(vs), Some(fs)) = (vs, fs) else {
+            // SAFETY: the context is current; the shader that did build is ours.
+            unsafe {
+                if let Some(shader) = vs.or(fs) {
+                    (f.delete_shader)(shader);
+                }
+            }
             return false;
         };
         // SAFETY: the context is current; the shaders and the program are ours.

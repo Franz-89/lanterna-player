@@ -1177,7 +1177,8 @@ fn render_mode_reports_projection_without_shader() {
         assert!(info.projection.is_360());
         assert_eq!(f.player.projection(), info.projection);
         assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
-        assert_ne!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        // No shader, but the sphere still needs mpv's own aspect, zoom and pan out of the way.
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
         f.player.set_view(40.0, 10.0, 60.0).unwrap();
         assert_eq!(f.player.view(), ViewState { yaw: 40.0, pitch: 10.0, roll: 0.0, fov: 60.0 });
         f.player.rotate_view(10.0, 0.0).unwrap();
@@ -1187,6 +1188,7 @@ fn render_mode_reports_projection_without_shader() {
         f.player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
         wait_for(10, "projection notice", || !f.rec.projections.lock().unwrap().is_empty());
         assert!(!f.player.projection().is_360());
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
         f.player.shutdown();
     });
 }

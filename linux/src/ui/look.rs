@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::{Projection, ProjectionOverride, ViewState};
+use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
 
 use super::anim::Target;
 use super::compass::{self, CompassView};
@@ -19,6 +19,9 @@ use crate::{strings, theme};
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
 const SAMPLE_KEEP: f64 = 0.25;
+
+/// How often the subtitle of a 360 video is read from mpv.
+const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// A drag that looks around a 360 video.
 pub(super) struct LookDrag {
@@ -194,6 +197,67 @@ impl Inner {
         }
     }
 
+    // ------------------------------------------------------------------ what the sphere needs from mpv
+
+    /// Brings mpv's rendering in line with the projection: a stereo sphere is cropped to its first
+    /// eye (only one is projected), and its subtitles are drawn by the layer, because mpv's own
+    /// would be rendered into the flat picture and projected under the viewer.
+    pub(super) fn sync_render(self: &Rc<Self>) {
+        let (is_360, stereo, (w, h)) = {
+            let s = self.s.borrow();
+            (s.projection.is_360(), s.projection.stereo, s.video_size)
+        };
+        let crop = match stereo {
+            _ if !is_360 || w == 0 || h == 0 => None,
+            StereoLayout::TopBottom => Some((w, (h / 2).max(1))),
+            StereoLayout::LeftRight => Some(((w / 2).max(1), h)),
+            StereoLayout::Mono => None,
+        };
+        let previous = std::mem::replace(&mut self.s.borrow_mut().crop, crop);
+        if crop != previous && (w > 0 && h > 0) {
+            // Back to the whole picture when the crop goes away.
+            let (cw, ch) = crop.unwrap_or((w, h));
+            self.controller
+                .set_mpv_option("video-crop", format!("{cw}x{ch}+0+0"));
+        }
+        self.video.set_video_size(crop.unwrap_or((w, h)));
+        let was_hidden = std::mem::replace(&mut self.s.borrow_mut().sub_hidden, is_360);
+        if is_360 != was_hidden {
+            self.controller
+                .set_mpv_option("sub-visibility", if is_360 { "no" } else { "yes" }.into());
+            if is_360 {
+                self.poll_subtitle();
+            } else {
+                self.layer.with(|m| m.subtitle.clear());
+                self.layer.queue_draw();
+            }
+        }
+    }
+
+    /// Reads the subtitle text of a 360 video while its own rendering is off.
+    fn poll_subtitle(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(SUBTITLE_POLL, move || {
+            let mut flow = glib::ControlFlow::Break;
+            alive(&weak, |i| {
+                if !i.s.borrow().sub_hidden {
+                    return;
+                }
+                flow = glib::ControlFlow::Continue;
+                let text = i
+                    .controller
+                    .player()
+                    .and_then(|p| p.mpv_property("sub-text").ok())
+                    .unwrap_or_default();
+                if i.layer.read(|m| m.subtitle != text) {
+                    i.layer.with(|m| m.subtitle = text);
+                    i.layer.queue_draw();
+                }
+            });
+            flow
+        });
+    }
+
     // ------------------------------------------------------------------ 360 mode
 
     /// A 360 mode chosen from the menu (`None`: follow the file).
@@ -210,6 +274,7 @@ impl Inner {
         self.cancel_view_motion();
         self.s.borrow_mut().projection = projection;
         self.sync_compass();
+        self.sync_render();
         if projection.is_unsupported() {
             self.osd(strings::OSD_360_UNSUPPORTED, theme::OSD_HOLD);
         }
@@ -225,6 +290,7 @@ impl Inner {
             s.proj_choice = None;
         }
         self.sync_compass();
+        self.sync_render();
     }
 
     /// The player reported a new projection for the open file.
@@ -233,6 +299,7 @@ impl Inner {
         self.end_look(false);
         self.cancel_view_motion();
         self.sync_compass();
+        self.sync_render();
         if p.is_360() != was_360 {
             self.osd(
                 if p.is_360() {

@@ -660,6 +660,13 @@ impl Controller {
         self.run("360 mode", None, move |p| p.set_projection(choice));
     }
 
+    /// Sets an mpv option (queued with the other commands, so it keeps their order).
+    pub fn set_mpv_option(&self, name: &'static str, value: String) {
+        self.run("mpv option", None, move |p| {
+            p.set_mpv_property(name, &value)
+        });
+    }
+
     /// Adds an external subtitle file and selects it; the result comes back as
     /// [`Update::SubtitlesLoaded`].
     pub fn add_subtitle_file(&self, path: PathBuf) {
