@@ -28,7 +28,8 @@ if [ ! -f "$CACHE/$IMAGE_NAME" ]; then
   mv "$CACHE/$IMAGE_NAME.part" "$CACHE/$IMAGE_NAME"
 fi
 curl -fsSL -o "$CACHE/$CHECKSUM_NAME" "$BASE_URL/$CHECKSUM_NAME"
-expected=$(grep "SHA256 ($IMAGE_NAME)" "$CACHE/$CHECKSUM_NAME" | awk '{print $NF}')
+expected=$(grep "SHA256 ($IMAGE_NAME)" "$CACHE/$CHECKSUM_NAME" | awk '{print $NF}' || true)
+[ -n "$expected" ] || { echo "no checksum line for $IMAGE_NAME in $CACHE/$CHECKSUM_NAME" >&2; exit 1; }
 actual=$(shasum -a 256 "$CACHE/$IMAGE_NAME" | awk '{print $1}')
 [ "$expected" = "$actual" ] || { echo "checksum mismatch for $IMAGE_NAME" >&2; exit 1; }
 
@@ -40,8 +41,11 @@ cp "$CACHE/$IMAGE_NAME" "$work/disk.qcow2"
 qemu-img resize -q "$work/disk.qcow2" "$DISK_SIZE"
 
 # 3. cloud-init seed ISO (NoCloud, volume label `cidata`).
-key=$(cat "$SSH_KEY_FILE")
-sed "s|@SSH_KEY@|$key|" "$HERE/user-data.in" > "$work/seed/user-data"
+[ "$(grep -c . "$SSH_KEY_FILE")" -eq 1 ] || { echo "$SSH_KEY_FILE must contain exactly one non-empty line" >&2; exit 1; }
+key=$(grep . "$SSH_KEY_FILE")
+# The key goes through the environment: awk -v would interpret backslashes.
+KEY="$key" awk '{ i = index($0, "@SSH_KEY@"); if (i) $0 = substr($0, 1, i - 1) ENVIRON["KEY"] substr($0, i + 9); print }' \
+  "$HERE/user-data.in" > "$work/seed/user-data"
 cp "$HERE/meta-data" "$work/seed/meta-data"
 hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata \
   -o "$work/seed.iso" "$work/seed"
