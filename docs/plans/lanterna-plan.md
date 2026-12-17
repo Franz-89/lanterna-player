@@ -258,7 +258,7 @@
 - [x] Nucleo: `Settings.ui_language` con lettura, scrittura e test
 - [x] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
 - [x] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
-- [ ] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
+- [x] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
 - [ ] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file (i messaggi prodotti in sottofondo si traducono quando si mostrano, non quando partono)
 - [ ] Verifica: test e clippy; prova reale di ogni lingua con catture (testi tagliati o sovrapposti, caratteri cinesi, giapponesi e coreani); cambio di lingua con un video aperto; avvio invariato
 

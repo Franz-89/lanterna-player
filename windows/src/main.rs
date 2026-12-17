@@ -120,6 +120,14 @@ fn main() {
         log::warn!("cannot load settings: {e}");
         Settings::for_language(language.as_deref())
     });
+    // Before any window, menu or text exists: setting, installer value, Windows languages, English.
+    let (lang, source) = strings::choose_language(
+        settings.ui_language.as_deref(),
+        util::read_registry_language().as_deref(),
+        &util::os_languages(),
+    );
+    strings::set_language(lang);
+    log::info!("interface language: {} (from {})", lang.code(), source.label());
 
     if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
         log::error!("fatal: {e}");

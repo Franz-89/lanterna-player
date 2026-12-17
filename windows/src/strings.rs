@@ -18,7 +18,6 @@ thread_local! {
 }
 
 #[cfg(not(test))]
-#[allow(dead_code, reason = "Language selection is introduced in step 5")]
 pub fn set_language(lang: Lang) {
     ACTIVE.store(lang as u8, Ordering::Relaxed);
 }
@@ -36,6 +35,66 @@ pub fn language() -> Lang {
 #[cfg(test)]
 pub fn language() -> Lang {
     Lang::ALL[usize::from(ACTIVE.with(std::cell::Cell::get))]
+}
+
+/// Where the interface language came from, for the startup log.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LanguageSource {
+    Setting,
+    Installer,
+    System,
+    Default,
+}
+
+impl LanguageSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Setting => "setting",
+            Self::Installer => "installer",
+            Self::System => "Windows display language",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
+/// Case-insensitive, `_` counts as `-`. An exact code wins; otherwise the primary language decides.
+/// Traditional Chinese (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant*`) is not Simplified and never matches.
+pub fn match_language(tag: &str) -> Option<Lang> {
+    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
+    if let Some(&lang) = Lang::ALL.iter().find(|lang| lang.code().to_ascii_lowercase() == tag) {
+        return Some(lang);
+    }
+    let mut parts = tag.split('-');
+    let primary = parts.next().unwrap_or_default();
+    if primary == "zh" {
+        let traditional = parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant"));
+        return if traditional { None } else { Lang::from_code("zh-Hans") };
+    }
+    match primary {
+        "pt" => Lang::from_code("pt-BR"),
+        _ => Lang::ALL.iter().copied().find(|lang| lang.code().to_ascii_lowercase() == primary),
+    }
+}
+
+/// Picks the interface language: the user's setting, then the installer's choice, then the first
+/// Windows display language that is bundled, then English. Values that match nothing are skipped.
+pub fn choose_language(setting: Option<&str>, installer: Option<&str>, system: &[String]) -> (Lang, LanguageSource) {
+    if let Some(lang) = setting.and_then(match_language) {
+        return (lang, LanguageSource::Setting);
+    }
+    if let Some(lang) = installer.and_then(match_language) {
+        return (lang, LanguageSource::Installer);
+    }
+    if let Some(lang) = system.iter().find_map(|tag| match_language(tag)) {
+        return (lang, LanguageSource::System);
+    }
+    (Lang::En, LanguageSource::Default)
+}
+
+#[cfg(test)]
+pub fn resolve_language(setting: Option<&str>, installer: Option<&str>, system: &[String]) -> Lang {
+    choose_language(setting, installer, system).0
 }
 
 pub fn text(key: Key) -> &'static str {
@@ -424,6 +483,79 @@ mod tests {
         assert_eq!(about_component_spoken("x", "", ""), "x");
         // A separator-like sequence inside the data is left untouched.
         assert_eq!(about_component_spoken("x", "1", "A \u{b7} B"), "x, 1, A \u{b7} B");
+    }
+
+    fn code(tag: &str) -> Option<&'static str> {
+        match_language(tag).map(Lang::code)
+    }
+
+    #[test]
+    fn language_tags_match_case_insensitively_and_exactly() {
+        assert_eq!(code("pt-BR"), Some("pt-BR"));
+        assert_eq!(code("PT_br"), Some("pt-BR"));
+        assert_eq!(code("zh-Hans"), Some("zh-Hans"));
+        assert_eq!(code("DE"), Some("de"));
+        assert_eq!(code(" it "), Some("it"));
+    }
+
+    #[test]
+    fn language_tags_match_by_primary_language() {
+        for (tag, expected) in [
+            ("de-AT", "de"),
+            ("en-GB", "en"),
+            ("es-MX", "es"),
+            ("fr-CA", "fr"),
+            ("pt-PT", "pt-BR"),
+            ("pt", "pt-BR"),
+            ("ru-RU", "ru"),
+            ("ja-JP", "ja"),
+            ("ko-KR", "ko"),
+            ("it-CH", "it"),
+        ] {
+            assert_eq!(code(tag), Some(expected), "{tag}");
+        }
+    }
+
+    #[test]
+    fn chinese_matches_only_simplified() {
+        for tag in ["zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh", "zh_cn"] {
+            assert_eq!(code(tag), Some("zh-Hans"), "{tag}");
+        }
+        for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "zh_tw"] {
+            assert_eq!(code(tag), None, "{tag}");
+        }
+        assert_eq!(code("xx"), None);
+        assert_eq!(code(""), None);
+    }
+
+    fn list(tags: &[&str]) -> Vec<String> {
+        tags.iter().map(|t| (*t).to_string()).collect()
+    }
+
+    #[test]
+    fn language_precedence() {
+        let os = list(&["fr-FR"]);
+        assert_eq!(resolve_language(Some("de"), Some("ja"), &os), Lang::De);
+        assert_eq!(resolve_language(None, Some("ja"), &os), Lang::Ja);
+        assert_eq!(resolve_language(None, None, &os), Lang::Fr);
+        assert_eq!(resolve_language(Some("xx"), Some("ko-KR"), &os), Lang::Ko);
+        assert_eq!(resolve_language(Some("xx"), Some("yy"), &os), Lang::Fr);
+        assert_eq!(choose_language(Some("de"), None, &[]).1, LanguageSource::Setting);
+        assert_eq!(choose_language(None, Some("de"), &[]).1, LanguageSource::Installer);
+        assert_eq!(choose_language(None, None, &os).1, LanguageSource::System);
+        assert_eq!(choose_language(None, None, &[]).1, LanguageSource::Default);
+    }
+
+    #[test]
+    fn system_languages_are_tried_in_order_and_unsupported_ones_skipped() {
+        assert_eq!(resolve_language(None, None, &list(&["zh-TW", "sv-SE", "es-ES", "de-DE"])), Lang::Es);
+        assert_eq!(resolve_language(None, None, &list(&["zh-TW", "sv-SE"])), Lang::En);
+    }
+
+    #[test]
+    fn empty_inputs_give_english() {
+        assert_eq!(resolve_language(None, None, &[]), Lang::En);
+        assert_eq!(resolve_language(Some(""), Some(""), &list(&[""])), Lang::En);
     }
 
     #[test]
