@@ -1324,3 +1324,8 @@
   #faq .faq__item { padding-block: 12px; }
   #faq .faq__item p { margin-top: 4px; }
   #speed .mo-wh .mo-w { transition-duration: 420ms; }
+
+  /* Footer: as tall as its content, the big word right under the call to action */
+  footer#contact { height: auto; min-height: 0; }
+  footer#contact > .wrap { height: auto; row-gap: clamp(40px,5svh,56px); }
+  #contact .closing__cta .close__word { margin-block: clamp(24px,4svh,48px) 0; }
