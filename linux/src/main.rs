@@ -1,22 +1,23 @@
 //! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
 
+mod controller;
 mod gl;
 mod startup;
+mod strings;
 mod theme;
 mod timing;
+mod util;
 mod video;
 mod window;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use lanterna_core::Player;
-
+use crate::controller::{Bridge, Controller, Update};
 use crate::startup::{Event, Startup};
 use crate::video::VideoView;
 
@@ -29,7 +30,7 @@ const APP_ID: &str = "io.github.franz_89.Lanterna";
 #[derive(Clone)]
 struct Session {
     startup: Rc<Startup>,
-    player: Rc<RefCell<Option<Arc<Player>>>>,
+    controller: Rc<Controller>,
     video: Rc<RefCell<Option<VideoView>>>,
 }
 
@@ -50,7 +51,19 @@ fn main() -> glib::ExitCode {
     let has_file = file.is_some();
 
     // The player thread starts here and creates the player once the window has painted.
-    let startup = Rc::new(Startup::begin(file));
+    let (settings, config_dir) = controller::load_settings();
+    let bridge = Bridge::new();
+    let startup = Rc::new(Startup::begin(file, settings.clone(), bridge.listener()));
+    let controller = Controller::new(
+        bridge,
+        {
+            let startup = startup.clone();
+            move |path| startup.request_open(path)
+        },
+        settings,
+        config_dir,
+        !measure,
+    );
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
@@ -58,7 +71,7 @@ fn main() -> glib::ExitCode {
         .build();
     let session = Session {
         startup: startup.clone(),
-        player: Rc::default(),
+        controller: controller.clone(),
         video: Rc::default(),
     };
     app.connect_startup(|_| window::setup_style());
@@ -77,16 +90,45 @@ fn main() -> glib::ExitCode {
         }
         // Before the player: the start-up thread must not create or open anything from here on.
         session.startup.quit();
-        if let Some(player) = session.player.take() {
-            player.shutdown();
-        }
+        session.controller.shutdown();
     });
+
+    // SIGTERM and SIGINT close the window like the close button does, so size and volume are saved.
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        let app = app.clone();
+        on_unix_signal(signal, move || match app.active_window() {
+            Some(window) => window.close(),
+            None => app.quit(),
+        });
+    }
 
     // Another instance already running means this process only forwards its file and exits.
     if app.register(gio::Cancellable::NONE).is_ok() {
         startup.decide(!app.is_remote());
     }
     app.run_with_args(&args)
+}
+
+/// Runs `handler` on the main loop whenever the process gets `signal`. The glib bindings do not
+/// wrap `g_unix_signal_add`, so it is called directly; the handler lives as long as the process.
+fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
+    unsafe extern "C" fn trampoline(data: *mut std::ffi::c_void) -> std::ffi::c_int {
+        // SAFETY: `data` is the leaked `Box<Box<dyn Fn()>>` made below, never freed; the source
+        // is attached to the default context, so this runs on the main thread that created it.
+        let handler = unsafe { &*(data as *const Box<dyn Fn()>) };
+        handler();
+        1 // G_SOURCE_CONTINUE
+    }
+    unsafe extern "C" {
+        fn g_unix_signal_add(
+            signum: std::ffi::c_int,
+            handler: unsafe extern "C" fn(*mut std::ffi::c_void) -> std::ffi::c_int,
+            user_data: *mut std::ffi::c_void,
+        ) -> std::ffi::c_uint;
+    }
+    let data = Box::into_raw(Box::new(Box::new(handler) as Box<dyn Fn()>));
+    // SAFETY: the symbol is in libglib, which is linked; `data` stays valid for the process lifetime.
+    unsafe { g_unix_signal_add(signal, trampoline, data.cast()) };
 }
 
 /// libmpv refuses to run unless numbers are formatted the C way, and GTK would otherwise reset the
@@ -142,7 +184,8 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
 
     let startup_thread = session.startup.clone();
     let quit_app = app.clone();
-    let window = window::build(app, &title, video.widget(), move || {
+    let initial = window::initial_size(session.controller.settings().window.as_ref(), window::first_monitor_size());
+    let (window, sizing) = window::build(app, &title, video.widget(), initial, move || {
         timing::mark_window();
         if measure && !has_file {
             // Nothing to play: report and leave without ever creating the player.
@@ -164,22 +207,38 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
         });
     }
 
-    let session = session.clone();
-    let quit_app = app.clone();
+    window.connect_close_request({
+        let controller = session.controller.clone();
+        move |window| {
+            controller.save_on_close(Some(window::capture_geometry(window)));
+            glib::Propagation::Proceed
+        }
+    });
+
+    let controller = session.controller.clone();
+    controller.subscribe({
+        let (window, quit_app) = (window.clone(), app.clone());
+        move |_, update| match update {
+            Update::Loaded(info) => {
+                sizing.fit_to_video(&window, (info.video_width, info.video_height));
+                let name = info.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| {
+                    window::title_for(Some(&gio::File::for_path(&info.path)))
+                });
+                window.set_title(Some(&name));
+            }
+            Update::Failed(message) | Update::Error(message) => {
+                eprintln!("lanterna: {message}");
+                fail_measure(&quit_app, measure);
+            }
+            _ => {}
+        }
+    });
     startup::connect(move |event| match event {
         Event::Ready(player) => {
-            *session.player.borrow_mut() = Some(player.clone());
-            video.set_player(player);
+            video.set_player(player.clone());
+            controller.set_player(player);
         }
-        Event::FileLoaded(info) => {
-            let name = info.title.filter(|t| !t.is_empty()).unwrap_or_else(|| {
-                window::title_for(Some(&gio::File::for_path(&info.path)))
-            });
-            window.set_title(Some(&name));
-        }
-        Event::StartupFailed(message) | Event::Error(message) => {
-            eprintln!("lanterna: {message}");
-            fail_measure(&quit_app, measure);
-        }
+        Event::StartupFailed(message) => controller.set_failed(message),
+        Event::Error(message) => controller.report_error(message),
     });
 }
