@@ -4,7 +4,7 @@
 #   vm.sh wait               wait until ssh answers
 #   vm.sh ssh [cmd...]       shell or command in the VM
 #   vm.sh provision          run provision.sh in the VM, then reboot it
-#   vm.sh sync               copy the repository to ~/lanterna in the VM
+#   vm.sh sync               copy the repository to ~/lanterna in the VM (LANTERNA_VM_DIR to change it)
 #   vm.sh run <cmd...>       sync, then run a command in ~/lanterna
 #   vm.sh gui <cmd...>       sync, then run a command inside the GNOME session
 set -euo pipefail
@@ -14,6 +14,9 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 VM_NAME="Lanterna Linux"
 UTMCTL=/Applications/UTM.app/Contents/MacOS/utmctl
 VM_USER=lanterna
+# Folder in the VM home that receives the repository; another value lets a second checkout (a git
+# worktree) build and test next to the first without overwriting it.
+VM_DIR=${LANTERNA_VM_DIR:-lanterna}
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts_lanterna_vm" -o ConnectTimeout=5 -o LogLevel=ERROR)
 
 vm_ip() {
@@ -34,7 +37,7 @@ vm_sync() {
   rsync -a --delete -e "ssh ${SSH_OPTS[*]}" \
     --exclude target/ --exclude .claude/ --exclude macos/.build/ --exclude macos/build/ \
     --exclude 'samples/*.mp4' --exclude 'samples/*.mkv' --exclude 'samples/*.mov' \
-    "$REPO/" "$VM_USER@$ip:lanterna/"
+    "$REPO/" "$VM_USER@$ip:$VM_DIR/"
 }
 
 # Fedora's libmpv, which the core tests do not look for on their own.
@@ -56,7 +59,7 @@ case "${1:-}" in
     vm_ssh 'bash -s' < "$HERE/provision.sh"
     vm_ssh 'sudo systemctl reboot' || true ;;
   sync) vm_sync ;;
-  run) shift; vm_sync; vm_ssh "source ~/.cargo/env; $MPV_ENV cd ~/lanterna && $*" ;;
-  gui) shift; vm_sync; vm_ssh "source ~/.cargo/env; $MPV_ENV $GUI_ENV cd ~/lanterna && $*" ;;
+  run) shift; vm_sync; vm_ssh "source ~/.cargo/env; $MPV_ENV cd ~/$VM_DIR && $*" ;;
+  gui) shift; vm_sync; vm_ssh "source ~/.cargo/env; $MPV_ENV $GUI_ENV cd ~/$VM_DIR && $*" ;;
   *) sed -n '2,10p' "$0"; exit 1 ;;
 esac
