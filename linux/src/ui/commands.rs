@@ -1,0 +1,359 @@
+//! Keyboard and wheel: the keys become commands ([`crate::input`]) and the commands act on the
+//! player, the window and the controls, with the OSD messages of the Windows app.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib::translate::IntoGlib;
+use gtk::{gdk, glib};
+use lanterna_core::TrackKind;
+
+use super::{Inner, theme};
+use crate::input::{self, Command, Key, Mods};
+use crate::{strings, util};
+
+/// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
+fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
+    Some(match key {
+        gdk::Key::space => Key::Space,
+        gdk::Key::Return | gdk::Key::KP_Enter => Key::Enter,
+        gdk::Key::Escape => Key::Escape,
+        gdk::Key::Left | gdk::Key::KP_Left => Key::Left,
+        gdk::Key::Right | gdk::Key::KP_Right => Key::Right,
+        gdk::Key::Up | gdk::Key::KP_Up => Key::Up,
+        gdk::Key::Down | gdk::Key::KP_Down => Key::Down,
+        gdk::Key::BackSpace => Key::Backspace,
+        gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Key::PageUp,
+        gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Key::PageDown,
+        gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
+        gdk::Key::F11 => Key::F11,
+        gdk::Key::Print => Key::Print,
+        other => {
+            let c = other.to_unicode().filter(|c| !c.is_control())?;
+            let c = if c.is_ascii() { c } else { latin_for(keycode)? };
+            Key::Char(c.to_lowercase().next()?)
+        }
+    })
+}
+
+/// The Latin letter on the same hardware key, for layouts without Latin letters.
+fn latin_for(keycode: u32) -> Option<char> {
+    let keys = gdk::Display::default()?.map_keycode(keycode)?;
+    let chars: Vec<Option<char>> = keys.iter().map(|(_, k)| k.to_unicode()).collect();
+    input::first_latin(&chars)
+}
+
+fn mods_of(state: gdk::ModifierType) -> Mods {
+    Mods {
+        ctrl: state.contains(gdk::ModifierType::CONTROL_MASK),
+        shift: state.contains(gdk::ModifierType::SHIFT_MASK),
+        alt: state.contains(gdk::ModifierType::ALT_MASK),
+    }
+}
+
+impl Inner {
+    /// A key went down on the window. Returns whether it was used.
+    pub(super) fn on_key(self: &Rc<Self>, key: gdk::Key, keycode: u32, state: gdk::ModifierType) -> glib::Propagation {
+        // A menu or a text field that has the focus keeps its keys (Space, Enter, arrows, Esc).
+        if self.s.borrow().popover_open || self.key_target_is_own() {
+            return glib::Propagation::Proceed;
+        }
+        // Held keys repeat the press: remember which are down to tell the repeats from presses.
+        let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
+        self.activity();
+        if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(k) = to_key(key, keycode) else { return glib::Propagation::Proceed };
+        let (wanted, focus) = {
+            let s = self.s.borrow();
+            (s.wanted, s.focus.is_some())
+        };
+        // With nothing open the button of the empty state is the only control.
+        let focus_active = if wanted { focus } else { self.empty.is_shown() && self.empty.has_focus() };
+        let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else { return glib::Propagation::Proceed };
+        if !wanted {
+            match cmd {
+                // The button of the empty state handles its own Space and Enter.
+                Command::ActivateFocused => return glib::Propagation::Proceed,
+                // The only control there is: Tab reaches it, with the ring (keyboard navigation).
+                Command::MoveFocus { .. } => {
+                    if self.empty.is_shown() {
+                        self.window.set_focus_visible(true);
+                        self.empty.grab_focus();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                _ => {}
+            }
+        }
+        if repeat && !input::repeats(cmd) {
+            return glib::Propagation::Stop;
+        }
+        self.execute(cmd);
+        glib::Propagation::Stop
+    }
+
+    /// The focused widget takes text or lives in a popover: it handles the keys itself.
+    fn key_target_is_own(&self) -> bool {
+        let Some(w) = gtk::prelude::RootExt::focus(&self.window) else { return false };
+        w.is::<gtk::Editable>() || w.ancestor(gtk::Popover::static_type()).is_some() || w.is::<gtk::Popover>()
+    }
+
+    pub(super) fn on_key_released(&self, key: gdk::Key) {
+        self.s.borrow_mut().held.remove(&key.to_lower().into_glib());
+    }
+
+    /// The window lost the focus: its key releases will not arrive.
+    pub(super) fn forget_held_keys(&self) {
+        self.s.borrow_mut().held.clear();
+    }
+
+    /// The wheel: `delta` in steps (a notch is 1, positive is down) is the volume.
+    pub(super) fn on_wheel(self: &Rc<Self>, delta: f64) {
+        self.activity();
+        let steps = self.s.borrow_mut().wheel.push(delta);
+        if steps != 0 {
+            self.execute(Command::VolumeStep(-steps));
+        }
+    }
+
+    pub(super) fn on_wheel_end(&self) {
+        self.s.borrow_mut().wheel.reset();
+    }
+
+    pub(super) fn execute(self: &Rc<Self>, cmd: Command) {
+        let wanted = self.s.borrow().wanted;
+        if !wanted && !input::works_without_media(cmd) {
+            return;
+        }
+        let st = self.controller.state();
+        let settings = self.controller.settings();
+        match cmd {
+            Command::TogglePause => self.controller.toggle_pause(),
+            Command::ToggleFullscreen => self.toggle_fullscreen(),
+            Command::LeaveFullscreen => {
+                if self.s.borrow().focus.is_some() {
+                    self.focus_clear();
+                } else if self.window.is_fullscreen() {
+                    self.window.unfullscreen();
+                }
+            }
+            Command::SeekSecs(secs) => self.seek_by(secs),
+            Command::SeekStep(d) => self.seek_by(f64::from(d) * f64::from(settings.seek_step_secs)),
+            Command::FrameOrMinute(d) => {
+                if st.paused {
+                    self.controller.frame_step(d > 0);
+                    self.osd(if d > 0 { strings::FRAME_FORWARD } else { strings::FRAME_BACK }, theme::OSD_HOLD);
+                } else {
+                    self.seek_by(f64::from(d) * 60.0);
+                }
+            }
+            Command::VolumeStep(d) => {
+                let v = input::stepped_volume(st.volume, d, settings.volume_step);
+                self.controller.set_volume(v);
+                // Like Windows: the keys and the wheel unmute, dragging the slider does not.
+                if d > 0 && st.muted && v > 0.0 {
+                    self.controller.set_muted(false);
+                }
+                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.sync_bar();
+            }
+            Command::ToggleMute => {
+                self.controller.toggle_mute();
+                let muted = self.controller.state().muted;
+                self.osd(if muted { strings::MUTED } else { strings::UNMUTED }, theme::OSD_HOLD);
+            }
+            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(st.speed, d)),
+            Command::SpeedReset => self.set_speed(1.0),
+            Command::NextChapter => self.step_chapter(1, st.position),
+            Command::PreviousChapter => self.step_chapter(-1, st.position),
+            Command::NextFile => self.step_file(true),
+            Command::PreviousFile => self.step_file(false),
+            Command::CycleSubtitles => self.cycle_subtitles(),
+            Command::CycleAudio => self.cycle_audio(),
+            Command::OpenFile => self.open_dialog(),
+            Command::Screenshot => self.screenshot(),
+            Command::Quit => self.window.close(),
+            // The settings panel comes with its own step.
+            Command::OpenSettings => {}
+            Command::MoveFocus { backwards } => self.move_focus(backwards),
+            Command::ActivateFocused => {
+                let focus = self.s.borrow().focus;
+                if let Some(id) = focus {
+                    self.activate(id);
+                }
+            }
+        }
+    }
+
+    pub(super) fn toggle_fullscreen(&self) {
+        if self.window.is_fullscreen() {
+            self.window.unfullscreen();
+        } else {
+            self.window.fullscreen();
+        }
+    }
+
+    fn seek_by(self: &Rc<Self>, secs: f64) {
+        self.controller.seek_relative(secs);
+        self.osd(&strings::seek_offset(secs), theme::OSD_HOLD);
+    }
+
+    fn set_speed(self: &Rc<Self>, speed: f64) {
+        self.controller.set_speed(speed);
+        self.osd(&strings::speed(speed), theme::OSD_HOLD);
+    }
+
+    /// Next or previous chapter; going back more than 3 s into one restarts it instead.
+    fn step_chapter(self: &Rc<Self>, delta: i32, position: f64) {
+        let (starts, titles) = {
+            let s = self.s.borrow();
+            (s.chapters.clone(), s.chapter_titles.clone())
+        };
+        if starts.is_empty() {
+            return;
+        }
+        let current = starts.iter().rposition(|&start| start <= position + 0.05).unwrap_or(0);
+        let target = if delta > 0 {
+            if current + 1 >= starts.len() {
+                return;
+            }
+            current + 1
+        } else if position - starts[current] > 3.0 {
+            current
+        } else {
+            current.saturating_sub(1)
+        };
+        if delta > 0 {
+            self.controller.next_chapter();
+        } else {
+            self.controller.previous_chapter();
+        }
+        let title = titles.get(target).map_or("", String::as_str);
+        self.osd(&strings::chapter(target, title), theme::OSD_HOLD);
+    }
+
+    fn step_file(self: &Rc<Self>, forward: bool) {
+        let at_edge = match self.s.borrow().folder {
+            Some((i, n)) => (forward && i + 1 >= n) || (!forward && i == 0),
+            None => true,
+        };
+        if at_edge {
+            self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE }, theme::OSD_HOLD);
+        } else if forward {
+            self.controller.next_in_folder();
+        } else {
+            self.controller.previous_in_folder();
+        }
+    }
+
+    /// Off, then each subtitle track in turn, then off again.
+    fn cycle_subtitles(self: &Rc<Self>) {
+        let subs: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        if subs.is_empty() {
+            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            return;
+        }
+        let current = self.controller.state().subtitle_track;
+        let position = current.and_then(|id| subs.iter().position(|t| t.id == id));
+        let next = match position {
+            None => Some(0),
+            Some(i) if i + 1 < subs.len() => Some(i + 1),
+            Some(_) => None,
+        };
+        let text = match next {
+            Some(i) => {
+                let t = &subs[i];
+                self.controller.select_subtitle(Some(t.id));
+                self.s.borrow_mut().last_subtitle = Some(t.id);
+                strings::subtitle_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id))
+            }
+            None => {
+                if current.is_some() {
+                    self.s.borrow_mut().last_subtitle = current;
+                }
+                self.controller.select_subtitle(None);
+                strings::SUBTITLES_OFF.to_string()
+            }
+        };
+        self.osd(&text, theme::OSD_HOLD);
+        self.sync_bar();
+    }
+
+    fn cycle_audio(self: &Rc<Self>) {
+        let audio: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        if audio.is_empty() {
+            self.osd(strings::NO_AUDIO_TRACKS, theme::OSD_HOLD);
+            return;
+        }
+        let current = self.controller.state().audio_track.and_then(|id| audio.iter().position(|t| t.id == id));
+        let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
+        self.controller.select_audio(t.id);
+        self.osd(&strings::audio_track(&strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id)), theme::OSD_HOLD);
+    }
+
+    /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
+    fn screenshot(self: &Rc<Self>) {
+        let Some(dir) = screenshots_dir() else {
+            self.osd(strings::SCREENSHOT_FAILED, theme::OSD_HOLD_ERROR);
+            return;
+        };
+        let title = self.s.borrow().media_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
+        let base = if base.is_empty() { strings::APP_NAME.to_string() } else { base };
+        let stamp = glib::DateTime::now_local().ok().and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok()).map(|s| s.to_string());
+        let stamp = stamp.unwrap_or_else(|| "now".to_string());
+        // Two shots in one second must not overwrite each other.
+        let mut path = dir.join(format!("{base} {stamp}.png"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{base} {stamp} ({n}).png"));
+            n += 1;
+        }
+        self.controller.screenshot(path);
+    }
+
+    // ------------------------------------------------------------------ keyboard focus
+
+    /// Takes the focus ring off the control that has it.
+    pub(super) fn focus_clear(&self) {
+        let Some(id) = self.s.borrow_mut().focus.take() else { return };
+        self.layer.with(|m| {
+            if let Some(w) = m.bar.widget_mut(id) {
+                w.focused = false;
+            }
+        });
+        self.layer.queue_draw();
+    }
+
+    /// Tab and Shift+Tab: the focus ring moves along the controls of the bar.
+    fn move_focus(self: &Rc<Self>, backwards: bool) {
+        let order = self.layer.read(|m| m.bar.focus_order());
+        if order.is_empty() {
+            return;
+        }
+        let current = self.s.borrow().focus.and_then(|f| order.iter().position(|id| *id == f));
+        let next = match (current, backwards) {
+            (None, false) => 0,
+            (None, true) => order.len() - 1,
+            (Some(i), false) => (i + 1) % order.len(),
+            (Some(i), true) => (i + order.len() - 1) % order.len(),
+        };
+        self.focus_clear();
+        self.s.borrow_mut().focus = Some(order[next]);
+        self.layer.with(|m| {
+            if let Some(w) = m.bar.widget_mut(order[next]) {
+                w.focused = true;
+            }
+        });
+        self.layer.queue_draw();
+    }
+}
+
+/// Pictures/Lanterna in the user's pictures folder (the XDG one, else `~/Pictures`).
+fn screenshots_dir() -> Option<PathBuf> {
+    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures).or_else(|| glib::home_dir().exists().then(|| glib::home_dir().join("Pictures")))?;
+    Some(pictures.join(strings::APP_NAME))
+}
