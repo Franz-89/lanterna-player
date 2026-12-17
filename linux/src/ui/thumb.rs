@@ -84,6 +84,11 @@ impl<T> Latest<T> {
         self.pending = None;
     }
 
+    /// Nothing is waiting: a job that ended in an error was not superseded by a newer one.
+    pub fn is_idle(&self) -> bool {
+        self.pending.is_none()
+    }
+
     pub fn is_current(&self, generation: u64) -> bool {
         generation == self.generation
     }
@@ -138,7 +143,14 @@ impl ThumbCache<gdk::Texture> {
 // ---------------------------------------------------------------------------------------------
 // Worker
 
-type Handler = Rc<dyn Fn(ThumbImage)>;
+/// What the worker reports to the main loop.
+pub enum ThumbResult {
+    Ready(ThumbImage),
+    /// The picture of this bucket could not be made.
+    Failed { path: PathBuf, bucket: u64 },
+}
+
+type Handler = Rc<dyn Fn(ThumbResult)>;
 
 thread_local! {
     /// Receiver of finished thumbnails (main thread).
@@ -146,11 +158,11 @@ thread_local! {
 }
 
 /// Sets the main-thread handler that receives finished thumbnails.
-pub fn set_sink(handler: impl Fn(ThumbImage) + 'static) {
+pub fn set_sink(handler: impl Fn(ThumbResult) + 'static) {
     SINK.with(|s| *s.borrow_mut() = Some(Rc::new(handler)));
 }
 
-fn deliver(image: ThumbImage) {
+fn deliver(image: ThumbResult) {
     glib::MainContext::default().invoke(move || {
         if let Some(handler) = SINK.with(|s| s.borrow().clone()) {
             handler(image);
@@ -162,6 +174,8 @@ struct Shared {
     slot: Mutex<Slot>,
     cv: Condvar,
     failed: AtomicBool,
+    /// The core generator once created, so `Drop` can stop it while a request is waiting on it.
+    generator: Mutex<Option<Arc<ThumbnailGenerator>>>,
 }
 
 #[derive(Default)]
@@ -176,19 +190,23 @@ fn lock(m: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
 
 pub struct ThumbWorker {
     shared: Arc<Shared>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ThumbWorker {
     /// Starts the thread; it does nothing (not even loading libmpv) until the first request.
     pub fn spawn(libmpv: PathBuf, cache_dir: PathBuf) -> ThumbWorker {
-        let shared = Arc::new(Shared { slot: Mutex::new(Slot::default()), cv: Condvar::new(), failed: AtomicBool::new(false) });
+        let shared = Arc::new(Shared { slot: Mutex::new(Slot::default()), cv: Condvar::new(), failed: AtomicBool::new(false), generator: Mutex::new(None) });
         let worker = Arc::clone(&shared);
-        let spawned = std::thread::Builder::new().name("lanterna-preview".into()).spawn(move || run(&worker, &libmpv, &cache_dir));
-        if let Err(e) = spawned {
-            eprintln!("lanterna: cannot start the thumbnail thread: {e}");
-            shared.failed.store(true, Ordering::SeqCst);
-        }
-        ThumbWorker { shared }
+        let thread = std::thread::Builder::new()
+            .name("lanterna-preview".into())
+            .spawn(move || run(&worker, &libmpv, &cache_dir))
+            .map_err(|e| {
+                eprintln!("lanterna: cannot start the thumbnail thread: {e}");
+                shared.failed.store(true, Ordering::SeqCst);
+            })
+            .ok();
+        ThumbWorker { shared, thread }
     }
 
     /// True once the generator could not be created.
@@ -208,19 +226,36 @@ impl ThumbWorker {
 }
 
 impl Drop for ThumbWorker {
+    /// Stops the generator (queued requests return Cancelled) and waits for the thread, so libmpv
+    /// is never torn down while the second mpv is still rendering.
     fn drop(&mut self) {
-        lock(&self.shared.slot).stop = true;
+        {
+            let mut slot = lock(&self.shared.slot);
+            slot.stop = true;
+            slot.latest.cancel();
+        }
         self.shared.cv.notify_all();
+        let generator = self.shared.generator.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(g) = generator {
+            g.shutdown();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
-    let mut generator: Option<ThumbnailGenerator> = None;
+    let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
         let (generation, request) = {
             let mut s = lock(&shared.slot);
             loop {
                 if s.stop {
+                    drop(s);
+                    if let Some(g) = generator.take() {
+                        g.shutdown();
+                    }
                     return;
                 }
                 if let Some(job) = s.latest.take() {
@@ -232,12 +267,14 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         if generator.is_none() {
             generator = MpvLib::load(libmpv)
                 .and_then(|lib| ThumbnailGenerator::new(lib, cache_dir))
+                .map(Arc::new)
                 .map_err(|e| eprintln!("lanterna: thumbnails unavailable: {e}"))
                 .ok();
             if generator.is_none() {
                 shared.failed.store(true, Ordering::SeqCst);
                 continue;
             }
+            *shared.generator.lock().unwrap_or_else(|e| e.into_inner()) = generator.clone();
         }
         let Some(g) = generator.as_ref() else { continue };
         let secs = (request.bucket * BUCKET_SECS) as f64;
@@ -245,10 +282,20 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         match produced {
             Ok((width, height, bgra)) => {
                 if lock(&shared.slot).latest.is_current(generation) {
-                    deliver(ThumbImage { path: request.path, bucket: request.bucket, width, height, bgra });
+                    deliver(ThumbResult::Ready(ThumbImage { path: request.path, bucket: request.bucket, width, height, bgra }));
                 }
             }
-            Err(e) => eprintln!("lanterna: thumbnail at {secs:.1}s failed: {e}"),
+            Err(e) => {
+                // A request replaced by a newer one is not a failure; the newer one is on its way.
+                let report = {
+                    let s = lock(&shared.slot);
+                    !s.stop && s.latest.is_current(generation) && s.latest.is_idle()
+                };
+                if report {
+                    eprintln!("lanterna: thumbnail at {secs:.1}s failed: {e}");
+                    deliver(ThumbResult::Failed { path: request.path, bucket: request.bucket });
+                }
+            }
         }
     }
 }

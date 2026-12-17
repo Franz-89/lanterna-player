@@ -28,7 +28,7 @@ use self::layer::Tooltip;
 use self::layout::WidgetId;
 use self::model::BarView;
 use self::scrub::Throttle;
-use self::thumb::{ThumbCache, ThumbImage, ThumbRequest, ThumbWorker, bucket_of};
+use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
 use crate::{startup, strings, theme, util};
 
@@ -97,6 +97,8 @@ struct State {
     thumb_cache: ThumbCache<gdk::Texture>,
     /// Preview asked for (and waiting for the debounce), by 5 s bucket.
     thumb_wanted: Option<u64>,
+    /// Buckets whose preview could not be made: time-only, not asked for again.
+    thumb_failed: std::collections::HashSet<u64>,
     thumb_timer: Option<glib::SourceId>,
     tooltip_visible: bool,
     /// Rate limit of the keyframe seeks while dragging, and the trailing one.
@@ -122,6 +124,17 @@ struct Inner {
 
 pub struct Controls {
     inner: Rc<Inner>,
+}
+
+thread_local! {
+    /// The controls of the main thread, for `stop_previews`.
+    static ACTIVE: RefCell<Weak<Inner>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Stops the preview worker and waits for it (main thread): call before libmpv goes away.
+pub fn stop_previews() {
+    let worker = ACTIVE.with(|a| a.borrow().upgrade()).and_then(|i| i.s.borrow_mut().thumbs.take());
+    drop(worker);
 }
 
 impl Controls {
@@ -159,6 +172,7 @@ impl Controls {
                 thumbs: None,
                 thumb_cache: ThumbCache::textures(),
                 thumb_wanted: None,
+                thumb_failed: std::collections::HashSet::new(),
                 thumb_timer: None,
                 tooltip_visible: false,
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
@@ -171,6 +185,7 @@ impl Controls {
                 click_timer: None,
             }),
         });
+        ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
         inner.connect();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
@@ -483,6 +498,11 @@ impl Inner {
                 s.thumb_aspect = info.video_width as f32 / info.video_height as f32;
             }
             s.thumb_cache.clear();
+            s.thumb_failed.clear();
+            s.thumb_wanted = None;
+            if let Some(worker) = &s.thumbs {
+                worker.cancel();
+            }
             s.last_paused = Some(self.controller.state().paused);
             s.last_eof = false;
             s.last_activity = Instant::now();
@@ -795,8 +815,19 @@ impl Inner {
     fn reset_press(self: &Rc<Self>) {
         let pressed = {
             let mut s = self.s.borrow_mut();
+            // A cancelled seek drag leaves the player at a keyframe: finish it at the last position.
+            if s.drag == Drag::Seek
+                && let Some(t) = s.scrub
+            {
+                s.seek_shown = Some((t, Instant::now()));
+                self.controller.seek_exact(t);
+            }
             s.drag = Drag::None;
             s.scrub = None;
+            s.scrub_throttle.reset();
+            if let Some(timer) = s.scrub_timer.take() {
+                timer.remove();
+            }
             s.pressed.take()
         };
         if let Some(id) = pressed {
@@ -950,7 +981,10 @@ impl Inner {
             {
                 text = format!("{text}  \u{b7}  {}", strings::chapter(i, title));
             }
-            let with_thumb = s.has_video && s.media_path.is_some() && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
+            let with_thumb = s.has_video
+                && s.media_path.is_some()
+                && !s.thumb_failed.contains(&bucket)
+                && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
             let cached = if with_thumb { s.thumb_cache.get(bucket) } else { None };
             s.tooltip_visible = true;
             (text, with_thumb, s.thumb_aspect, cached)
@@ -1025,7 +1059,30 @@ impl Inner {
     }
 
     /// A preview arrived from the worker.
-    fn on_thumb(self: &Rc<Self>, image: ThumbImage) {
+    fn on_thumb(self: &Rc<Self>, result: ThumbResult) {
+        let image = match result {
+            ThumbResult::Ready(image) => image,
+            ThumbResult::Failed { path, bucket } => {
+                let retry_view = {
+                    let mut s = self.s.borrow_mut();
+                    if s.media_path.as_deref() != Some(path.as_path()) {
+                        return;
+                    }
+                    if s.thumb_failed.len() > 256 {
+                        s.thumb_failed.clear();
+                    }
+                    s.thumb_failed.insert(bucket);
+                    if s.thumb_wanted == Some(bucket) {
+                        s.thumb_wanted = None;
+                    }
+                    s.tooltip_visible
+                };
+                if retry_view {
+                    self.update_tooltip();
+                }
+                return;
+            }
+        };
         let current = {
             let s = self.s.borrow();
             s.media_path.as_deref() == Some(image.path.as_path())
