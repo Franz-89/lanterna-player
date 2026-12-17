@@ -249,6 +249,22 @@ pub fn defer(flag: u32) {
 }
 
 /// Runs `f` on the application state. Re-entrant calls are refused instead of aliasing the state.
+/// `ENDSESSION_CLOSEAPP`: a Restart Manager request to close the application.
+pub const ENDSESSION_CLOSEAPP: u32 = 0x1;
+
+/// What to do when `WM_ENDSESSION` says the session is ending.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EndSessionAction {
+    /// Save everything; the system ends the process itself.
+    Save,
+    /// Save everything, then close the window as usual (Restart Manager).
+    SaveAndClose,
+}
+
+pub fn end_session_action(flags: u32) -> EndSessionAction {
+    if flags & ENDSESSION_CLOSEAPP != 0 { EndSessionAction::SaveAndClose } else { EndSessionAction::Save }
+}
+
 pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
     APP.with(|cell| {
         let mut guard = cell.try_borrow_mut().map_err(|_| Unavailable::Busy)?;
@@ -460,6 +476,43 @@ impl App {
                 unsafe { ExitProcess(0) };
             });
         } else {
+            self.destroy_window();
+        }
+    }
+
+    /// Windows is ending the session (shutdown, restart, log off, or a Restart Manager close):
+    /// saves the settings and the resume position synchronously, because the process can be killed
+    /// as soon as the handler returns. No UI, no animation, and it never waits for later messages.
+    pub fn end_session(&mut self, flags: u32) {
+        let action = end_session_action(flags);
+        let already = self.shutting_down;
+        if !already {
+            self.shutting_down = true;
+            self.save_settings();
+            // SAFETY: plain window calls on our own window.
+            unsafe {
+                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE] {
+                    let _ = KillTimer(Some(self.hwnd), id);
+                }
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+            self.thumbs = None;
+            self.integrations = integrations::Integrations::default();
+            if self.engine_ready || self.has_media {
+                // The worker saves the resume position first, then stops mpv.
+                self.engine.shutdown();
+            }
+        }
+        // Wait (bounded) for the worker, so the position is on disk before we return.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut done = !(self.engine_ready || self.has_media);
+        while !done && std::time::Instant::now() < deadline {
+            done = self.events.drain().into_iter().any(|e| matches!(e, CoreEvent::ShutdownDone));
+            if !done {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        if action == EndSessionAction::SaveAndClose || already {
             self.destroy_window();
         }
     }
@@ -1973,6 +2026,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn end_session_flags_decide_the_action() {
+        assert_eq!(end_session_action(0), EndSessionAction::Save);
+        assert_eq!(end_session_action(0x8000_0000), EndSessionAction::Save);
+        assert_eq!(end_session_action(ENDSESSION_CLOSEAPP), EndSessionAction::SaveAndClose);
+        assert_eq!(end_session_action(ENDSESSION_CLOSEAPP | 0x8000_0000), EndSessionAction::SaveAndClose);
+    }
 
     #[test]
     fn file_names_are_sanitised() {
