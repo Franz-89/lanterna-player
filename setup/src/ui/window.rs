@@ -97,7 +97,12 @@ impl Job {
                         };
                     }
                 };
+                // Set when the engine announced the file swap, which a late cancellation cannot stop.
+                let committed = std::cell::Cell::new(false);
                 let mut progress = |event| {
+                    if event == Progress::Finishing {
+                        committed.set(true);
+                    }
                     if event == Progress::Finishing
                         && worker_phase.compare_exchange(
                             CANCELLABLE,
@@ -126,8 +131,8 @@ impl Job {
                     )),
                 };
                 let phase = worker_phase.load(Ordering::SeqCst);
-                let cancelled = phase == CANCELLED && result.is_err();
-                let unchanged = phase != COMMITTING || result.as_ref().is_err_and(rolled_back);
+                let cancelled = phase == CANCELLED && result.is_err() && !committed.get();
+                let unchanged = (phase != COMMITTING && !committed.get()) || result.as_ref().is_err_and(rolled_back);
                 if cancelled {
                     log::info!("The setup operation was cancelled before the file swap");
                 } else if let Err(error) = &result {

@@ -11,18 +11,18 @@ const INNO: &str = include_str!("../../installer/lanterna.iss");
 const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
 
 #[test]
-fn cancelling_at_finishing_still_prevents_the_file_swap() {
+fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
     let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-finishing-").unwrap();
     let engine = Engine::for_environment(Some(scratch.path()), None).unwrap();
     let cancel = engine.cancel_handle();
-    let error = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+    let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
         if event == Progress::Finishing {
             cancel.store(true, Ordering::SeqCst);
         }
-    }).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
-    assert!(!engine.paths().install_dir.exists());
-    assert_eq!(fs::read_dir(engine.paths().install_dir.parent().unwrap()).unwrap().count(), 0);
+    });
+    // Finishing is announced after the last cancellation check: the swap runs to the end.
+    assert!(result.is_ok(), "{result:?}");
+    assert!(engine.paths().install_dir.exists());
 }
 
 #[test]
