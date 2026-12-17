@@ -17,3 +17,6 @@ site/shots/
 site/.taste-skill/chrome-*/
 node_modules/
 docs/brief/
+
+# The installer binaries live in setup/src/bin
+!/setup/src/bin/

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 lanterna-core = { path = "../core" }
+lanterna-kit = { path = "../windows-kit" }
 libloading = "0.9.1"
 log = { version = "0.4.35", features = ["std"] }
 serde_json = "1.0.157"
@@ -59,6 +60,8 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
+[dev-dependencies]
+lanterna-kit = { path = "../windows-kit", features = ["test-support"] }
+
 [build-dependencies]
 embed-resource = "3"
-toml = "1.2.3"

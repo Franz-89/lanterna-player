@@ -29,6 +29,34 @@ fn command_line_accepts_inno_flags() {
 }
 
 #[test]
+fn test_root_switches_every_location_to_the_sandbox() {
+    let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from)).unwrap();
+    assert_eq!(parse(&["--test-root", r"C:\sandbox", "/VERYSILENT"]).test_root.as_deref(),
+        Some(Path::new(r"C:\sandbox")));
+    assert_eq!(parse(&[r"--test-root=C:\sandbox"]).test_root.as_deref(), Some(Path::new(r"C:\sandbox")));
+    assert!(parse(&["/VERYSILENT"]).test_root.is_none());
+    assert!(cli::parse(["--test-root"].map(OsString::from)).is_err());
+
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-env-").unwrap();
+    let env = Environment::test(scratch.path()).unwrap();
+    let root = std::path::absolute(scratch.path()).unwrap();
+    let paths = &env.paths;
+    for dir in [&paths.install_dir, &paths.start_menu_dir, &paths.desktop_dir, &paths.roaming_data_dir,
+        &paths.local_data_dir, &paths.settings_dir, &paths.temp_dir]
+    {
+        assert!(dir.starts_with(&root), "{} escapes the test root", dir.display());
+    }
+    assert!(!env.registry.is_production());
+    // The same root reuses its registry sandbox, so a later uninstall run finds the install.
+    let again = Environment::test(scratch.path()).unwrap();
+    env.registry.set(&Entry { key: "Software\\Probe".into(), name: "x".into(), value: Value::Dword(7) }).unwrap();
+    assert_eq!(again.registry.get("Software\\Probe", "x").unwrap(), Some(Value::Dword(7)));
+    env.registry.clear_sandbox().unwrap();
+    assert!(Environment::test(scratch.path()).unwrap()
+        .with_install_dir(Some(std::env::temp_dir().join("elsewhere"))).is_err());
+}
+
+#[test]
 fn silent_defaults_and_preservation() {
     let windows = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<_>>();
     for (tags, expected) in [
@@ -156,7 +184,7 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
             "dword" => Value::Dword(data.parse().unwrap()),
             kind => panic!("unexpected Inno registry type {kind}"),
         };
-        assert!(expected.insert(Entry { key, name: name.into(), value }));
+        assert!(expected.insert(Entry { key, name: expand(name, dir, &options), value }));
     }
     expected.insert(Entry { key: PRODUCT_KEY.into(), name: "Language".into(), value: Value::String("ja".into()) });
     let uninstall = format!(r#""{}\lanterna-uninstall.exe""#, dir.display());
@@ -176,7 +204,9 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
     }
     let actual = registry::install_plan(dir, &options, "1.2.3", 43);
     assert_eq!(actual.len(), expected.len());
-    assert_eq!(actual.into_iter().collect::<BTreeSet<_>>(), expected);
+    let actual = actual.into_iter().collect::<BTreeSet<_>>();
+    assert_eq!(actual.difference(&expected).collect::<Vec<_>>(), Vec::<&Entry>::new(), "extra");
+    assert_eq!(expected.difference(&actual).collect::<Vec<_>>(), Vec::<&Entry>::new(), "missing");
 }
 
 #[test]

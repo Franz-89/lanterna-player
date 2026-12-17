@@ -86,6 +86,14 @@ fn io_with_path(result: io::Result<()>, path: &str) -> io::Result<()> {
     result.map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
 }
 
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
 fn copy_hashed(mut reader: impl Read, mut writer: impl Write) -> io::Result<(u64, String)> {
     let mut sha = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
@@ -93,7 +101,7 @@ fn copy_hashed(mut reader: impl Read, mut writer: impl Write) -> io::Result<(u64
     loop {
         let count = reader.read(&mut buffer)?;
         if count == 0 {
-            return Ok((size, format!("{:x}", sha.finalize())));
+            return Ok((size, hex(&sha.finalize())));
         }
         let bytes = &buffer[..count];
         writer.write_all(bytes)?;

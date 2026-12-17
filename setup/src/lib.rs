@@ -7,6 +7,9 @@ mod fs_ops;
 mod self_delete;
 mod win;
 
+#[cfg(test)]
+mod tests;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -52,6 +55,77 @@ impl Paths {
             settings_dir: lanterna_core::default_dirs().config_dir,
             temp_dir: std::env::temp_dir(),
         })
+    }
+}
+
+/// File inside a test root that remembers its private registry sandbox ID between runs.
+pub const TEST_REGISTRY_ID_FILE: &str = "registry-id.txt";
+
+impl Paths {
+    /// Every directory below one test root, so nothing of the real user profile is touched.
+    pub fn sandbox(root: &Path) -> Self {
+        let roaming = root.join("AppData").join("Lanterna");
+        Self {
+            install_dir: root.join("Programs").join("Lanterna"),
+            start_menu_dir: root.join("StartMenu"),
+            desktop_dir: root.join("Desktop"),
+            settings_dir: roaming.clone(),
+            roaming_data_dir: roaming,
+            local_data_dir: root.join("LocalAppData").join("Lanterna"),
+            temp_dir: root.join("Temp"),
+        }
+    }
+}
+
+/// The only place that chooses between production and test locations.
+///
+/// Production values are used only when no test root was requested. A test root switches the
+/// install directory, Start menu, desktop, data directories, temporary files and the registry
+/// (to `HKCU\Software\LanternaSetupTest\<id>`) at once.
+pub struct Environment {
+    pub paths: Paths,
+    pub registry: Registry,
+    pub test_root: Option<PathBuf>,
+}
+
+impl Environment {
+    pub fn production() -> io::Result<Self> {
+        Ok(Self { paths: Paths::for_current_user()?, registry: Registry::current_user(), test_root: None })
+    }
+
+    pub fn test(root: &Path) -> io::Result<Self> {
+        fs::create_dir_all(root)?;
+        // Not canonicalize: the shell link API rejects \\?\ paths.
+        let root = std::path::absolute(root)?;
+        let file = root.join(TEST_REGISTRY_ID_FILE);
+        let id = match fs::read_to_string(&file) {
+            Ok(id) => id.trim().to_owned(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let id = random_id()?;
+                fs::write(&file, &id)?;
+                id
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Self { paths: Paths::sandbox(&root), registry: Registry::sandbox(&id)?, test_root: Some(root) })
+    }
+
+    pub fn select(test_root: Option<&Path>) -> io::Result<Self> {
+        test_root.map_or_else(Self::production, Self::test)
+    }
+
+    /// Applies a `/DIR` override. In a test root it must stay inside that root.
+    pub fn with_install_dir(mut self, dir: Option<PathBuf>) -> io::Result<Self> {
+        if let Some(dir) = dir {
+            let dir = std::path::absolute(dir)?;
+            if let Some(root) = &self.test_root
+                && !path_key(&dir)?.starts_with(path_key(root)?)
+            {
+                return Err(io::Error::other("In test mode /DIR must be inside the test root"));
+            }
+            self.paths.install_dir = dir;
+        }
+        Ok(self)
     }
 }
 
@@ -165,12 +239,12 @@ impl Engine {
         Ok(Self { paths, registry })
     }
 
-    pub fn for_current_user(override_dir: Option<PathBuf>) -> io::Result<Self> {
-        let registry = Registry::current_user();
-        let mut paths = Paths::for_current_user()?;
-        if let Some(dir) = override_dir {
-            paths.install_dir = dir;
-        } else {
+    /// Builds the engine for the real user, or for a sandbox when `test_root` is set.
+    pub fn for_environment(test_root: Option<&Path>, override_dir: Option<PathBuf>) -> io::Result<Self> {
+        let environment = Environment::select(test_root)?;
+        let has_override = override_dir.is_some();
+        let Environment { mut paths, registry, .. } = environment.with_install_dir(override_dir)?;
+        if !has_override {
             for key in [UNINSTALL_KEY, INNO_KEY] {
                 if let Some(Value::String(dir)) = registry.get(key, "InstallLocation")?
                     && Path::new(&dir).is_absolute()

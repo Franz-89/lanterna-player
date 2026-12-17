@@ -57,7 +57,7 @@ fn fixture_payload() -> Vec<u8> {
     let entries: Vec<_> = files
         .iter()
         .map(|(path, bytes)| json!({
-            "path": path, "size": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes)),
+            "path": path, "size": bytes.len(), "sha256": Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(),
         }))
         .collect();
     let manifest = json!({"version": "0.0.0", "files": entries}).to_string();

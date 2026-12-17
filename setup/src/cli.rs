@@ -13,11 +13,22 @@ pub struct Args {
     pub language: Option<String>,
     pub log: Option<PathBuf>,
     pub dir: Option<PathBuf>,
+    /// Hidden `--test-root <dir>`: run entirely inside a sandbox (see `Environment`).
+    pub test_root: Option<PathBuf>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Args> {
     let mut options = Args::default();
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--test-root" {
+            options.test_root = Some(required(args.next(), "--test-root")?.into());
+            continue;
+        }
+        if let Some(value) = arg.to_str().and_then(|text| text.strip_prefix("--test-root=")) {
+            options.test_root = Some(required(Some(value.into()), "--test-root")?.into());
+            continue;
+        }
         let units: Vec<_> = arg.encode_wide().collect();
         let equals = units.iter().position(|&unit| unit == u16::from(b'='));
         let name = String::from_utf16_lossy(&units[..equals.unwrap_or(units.len())]).to_ascii_uppercase();
@@ -64,8 +75,12 @@ impl log::Log for FileLog {
     }
 }
 
-fn open_log(path: Option<&OsStr>) -> io::Result<()> {
-    let default = std::env::temp_dir().join("Lanterna-Setup.log");
+fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Result<()> {
+    let default = test_root.map_or_else(std::env::temp_dir, std::path::Path::to_path_buf)
+        .join("Lanterna-Setup.log");
+    if let Some(root) = test_root {
+        std::fs::create_dir_all(root)?;
+    }
     let path = path.map_or(default.as_path(), std::path::Path::new);
     let file = OpenOptions::new().create(true).append(true).open(path)
         .map_err(|error| io::Error::new(error.kind(), format!("Cannot open log {}: {error}", path.display())))?;
@@ -77,7 +92,8 @@ fn open_log(path: Option<&OsStr>) -> io::Result<()> {
 pub fn run(action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
     let args = parse(std::env::args_os().skip(1));
     let path = args.as_ref().ok().and_then(|args| args.log.as_deref()).map(std::path::Path::as_os_str);
-    let result = open_log(path).and_then(|()| args.and_then(action));
+    let test_root = args.as_ref().ok().and_then(|args| args.test_root.as_deref());
+    let result = open_log(path, test_root).and_then(|()| args.and_then(action));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

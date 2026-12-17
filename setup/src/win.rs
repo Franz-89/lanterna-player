@@ -9,7 +9,6 @@ use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BC
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile};
-use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED,
     SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
@@ -107,7 +106,6 @@ pub(crate) fn save_shortcut(path: &Path, install_dir: &Path) -> io::Result<()> {
     let dest = wide(path)?;
     let target = wide(install_dir.join("lanterna.exe"))?;
     let work_dir = wide(install_dir)?;
-    let mut name = wide("Lanterna.Player")?;
     let _apartment = Apartment::enter()?;
     // The shell link and its interfaces stay in this apartment. All path buffers are NUL-terminated.
     unsafe {
@@ -115,11 +113,8 @@ pub(crate) fn save_shortcut(path: &Path, install_dir: &Path) -> io::Result<()> {
         link.SetPath(PCWSTR(target.as_ptr())).map_err(com_error)?;
         link.SetWorkingDirectory(PCWSTR(work_dir.as_ptr())).map_err(com_error)?;
         let store: IPropertyStore = link.cast().map_err(com_error)?;
-        let mut value = PROPVARIANT::default();
-        let fields = &mut *value.Anonymous.Anonymous;
-        fields.vt = VT_LPWSTR;
-        fields.Anonymous.pwszVal = PWSTR(name.as_mut_ptr());
-        // SetValue copies the string. The VARIANT borrows our buffer and has nothing to free.
+        // The PROPVARIANT owns its string and frees it on drop. SetValue copies it.
+        let value = PROPVARIANT::from("Lanterna.Player");
         store.SetValue(&APP_USER_MODEL_ID, &value).map_err(com_error)?;
         store.Commit().map_err(com_error)?;
         let persist: IPersistFile = link.cast().map_err(com_error)?;

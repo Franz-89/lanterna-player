@@ -232,8 +232,8 @@ impl Registry {
         Ok(self.raw(key, name)?.and_then(|raw| match raw.kind {
             REG_DWORD => raw.bytes.try_into().ok().map(u32::from_le_bytes).map(Value::Dword),
             REG_SZ if raw.bytes.len().is_multiple_of(2) => {
-                let units: Vec<_> = raw.bytes.chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                let units: Vec<_> = raw.bytes.as_chunks::<2>().0.iter()
+                    .map(|pair| u16::from_le_bytes(*pair))
                     .take_while(|unit| *unit != 0).collect();
                 String::from_utf16(&units).ok().map(Value::String)
             }
