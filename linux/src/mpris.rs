@@ -249,25 +249,51 @@ fn cache_dir() -> PathBuf {
 
 /// Makes the picture with a short-lived generator (as the Mac does), so no extra player stays
 /// around. Runs on a worker thread.
-fn make_art(libmpv: &Path, dir: &Path, file: &Path, secs: f64) -> Result<PathBuf, String> {
+fn make_art(
+    libmpv: &Path,
+    dir: &Path,
+    file: &Path,
+    secs: f64,
+    token: u64,
+) -> Result<PathBuf, String> {
     let lib = MpvLib::load(libmpv).map_err(|e| e.to_string())?;
     let generator = ThumbnailGenerator::new(lib, dir).map_err(|e| e.to_string())?;
     let out = generator
         .thumbnail_at(file, secs)
         .map_err(|e| e.to_string());
     generator.shutdown();
-    out
+    claim(dir, &out?, token)
+}
+
+/// Makes a picture the generator cached in `cache` this request's own: renamed to a name no other
+/// request uses, so a late worker for the same file can never delete the one now announced. A
+/// picture outside the cache (a cover image beside the music) is the user's file: returned as it is.
+fn claim(cache: &Path, picture: &Path, token: u64) -> Result<PathBuf, String> {
+    let (Ok(root), Ok(real)) = (cache.canonicalize(), picture.canonicalize()) else {
+        return Ok(picture.to_path_buf());
+    };
+    if !real.starts_with(&root) {
+        return Ok(picture.to_path_buf());
+    }
+    let own = real.with_file_name(format!("art-{}-{token}.jpg", std::process::id()));
+    std::fs::rename(&real, &own).map_err(|e| e.to_string())?;
+    Ok(own)
 }
 
 /// Finds the cover of a music file (embedded, or an image beside it) with a short-lived generator.
 /// An embedded cover is written into `dir`; a folder image is named where it is. Runs on a worker
 /// thread. `None` when the file has no cover.
-fn make_cover(libmpv: &Path, dir: &Path, file: &Path) -> Result<Option<PathBuf>, String> {
+fn make_cover(
+    libmpv: &Path,
+    dir: &Path,
+    file: &Path,
+    token: u64,
+) -> Result<Option<PathBuf>, String> {
     let lib = MpvLib::load(libmpv).map_err(|e| e.to_string())?;
     let generator = ThumbnailGenerator::new(lib, dir).map_err(|e| e.to_string())?;
     let out = generator.cover_art(file).map_err(|e| e.to_string());
     generator.shutdown();
-    out
+    out?.map(|picture| claim(dir, &picture, token)).transpose()
 }
 
 /// Removes every picture (dot-folders are a generator's work area while it runs).
@@ -282,11 +308,27 @@ fn clean_cache() {
     }
 }
 
-/// Deletes the folder of one picture, unless `keep` lives in it.
+/// Deletes one picture this service made, unless it is `keep`. Only a plain file that really lies
+/// inside the cache (symbolic links and `..` resolved) is ever removed; a cover image beside the
+/// music, or any folder, is never touched. The picture's folder goes too once it is empty.
 fn remove_art(picture: &Path, keep: Option<&Path>) {
-    let Some(dir) = picture.parent() else { return };
-    if dir.starts_with(cache_dir()) && keep.and_then(Path::parent) != Some(dir) {
-        let _ = std::fs::remove_dir_all(dir);
+    remove_art_in(&cache_dir(), picture, keep);
+}
+
+fn remove_art_in(cache: &Path, picture: &Path, keep: Option<&Path>) {
+    if keep == Some(picture) {
+        return;
+    }
+    let (Ok(root), Ok(real)) = (cache.canonicalize(), picture.canonicalize()) else {
+        return;
+    };
+    if real == root || !real.starts_with(&root) || !real.is_file() {
+        return;
+    }
+    let _ = std::fs::remove_file(&real);
+    if let Some(dir) = real.parent().filter(|d| *d != root) {
+        // Fails (and keeps it) when anything else is still in there.
+        let _ = std::fs::remove_dir(dir);
     }
 }
 
@@ -773,7 +815,8 @@ impl Inner {
         );
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let made = gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs)).await;
+            let made =
+                gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs, generation)).await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
                 Ok(Ok(picture)) => inner.art_ready(generation, picture),
@@ -792,7 +835,8 @@ impl Inner {
         );
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let made = gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file)).await;
+            let made =
+                gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file, generation)).await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
                 Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
@@ -803,14 +847,17 @@ impl Inner {
         });
     }
 
-    /// Deletes a picture nobody will use, unless it is the file's own (the same video opened again).
+    /// Deletes a picture nobody will use, unless it is the one the controls show or announced.
     fn drop_stale_art(&self, picture: &Path) {
         let announced = self.announced_art.borrow().clone();
         let current = self.art_file.borrow().clone();
-        for keep in [announced, current].iter().flatten() {
-            if keep.parent() == picture.parent() {
-                return;
-            }
+        // Every request has its own file, so only the very file in use must stay.
+        if [announced, current]
+            .iter()
+            .flatten()
+            .any(|keep| keep == picture)
+        {
+            return;
         }
         remove_art(picture, None);
     }
@@ -930,6 +977,55 @@ mod tests {
             song["xesam:album"].get::<String>().as_deref(),
             Some("First")
         );
+    }
+
+    #[test]
+    fn cleanup_removes_only_files_made_in_the_cache() {
+        let base = std::env::temp_dir().join(format!("lanterna-mpris-{}", std::process::id()));
+        let cache = base.join("cache");
+        let music = base.join("music");
+        std::fs::create_dir_all(cache.join("key")).unwrap();
+        std::fs::create_dir_all(&music).unwrap();
+        let cover = music.join("cover.jpg");
+        std::fs::write(&cover, "x").unwrap();
+        std::fs::write(music.join("song.mp3"), "x").unwrap();
+        // A path that starts with the cache's name but climbs out of it, and the folder itself.
+        let sneaky = cache.join("..").join("music").join("cover.jpg");
+        remove_art_in(&cache, &sneaky, None);
+        remove_art_in(&cache, &cover, None);
+        remove_art_in(&cache, &music, None);
+        remove_art_in(&cache, &cache, None);
+        assert!(cover.exists() && music.join("song.mp3").exists() && cache.exists());
+        // The picture in use stays; a made one goes, its folder only when empty.
+        let own = cache.join("key").join("art-1-1.jpg");
+        let other = cache.join("key").join("art-1-2.jpg");
+        std::fs::write(&own, "x").unwrap();
+        std::fs::write(&other, "x").unwrap();
+        remove_art_in(&cache, &own, Some(&own));
+        assert!(own.exists());
+        remove_art_in(&cache, &other, Some(&own));
+        assert!(!other.exists() && cache.join("key").exists());
+        remove_art_in(&cache, &own, None);
+        assert!(!cache.join("key").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cached_picture_is_renamed_for_its_request_and_a_folder_cover_is_left() {
+        let base = std::env::temp_dir().join(format!("lanterna-claim-{}", std::process::id()));
+        let cache = base.join("cache");
+        std::fs::create_dir_all(cache.join("key")).unwrap();
+        std::fs::create_dir_all(base.join("music")).unwrap();
+        let cached = cache.join("key").join("cover.jpg");
+        std::fs::write(&cached, "x").unwrap();
+        let mine = claim(&cache, &cached, 7).unwrap();
+        assert!(mine.ends_with(format!("art-{}-7.jpg", std::process::id())) && mine.exists());
+        assert!(!cached.exists());
+        let beside = base.join("music").join("cover.jpg");
+        std::fs::write(&beside, "x").unwrap();
+        assert_eq!(claim(&cache, &beside, 8).unwrap(), beside);
+        assert!(beside.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
