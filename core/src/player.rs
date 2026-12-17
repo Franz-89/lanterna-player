@@ -569,6 +569,20 @@ impl Player {
         self.alive()?.mpv.get_property_string(name)
     }
 
+    /// What the loaded file looks like to the casting table, read from mpv's properties.
+    /// Call after the file has loaded.
+    pub fn cast_media(&self) -> Result<crate::cast::CastMedia> {
+        let mpv = &self.alive()?.mpv;
+        let format = mpv.get_property_string("file-format")?;
+        let duration = mpv.get_property_f64("duration").ok();
+        let tracks = mpv.get_property_node("track-list")?;
+        let params = mpv.get_property_node("video-params").unwrap_or(MpvNode::None);
+        let param = |k: &str| params.get(k).and_then(MpvNode::as_str).map(str::to_string);
+        // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
+        let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
+        Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+    }
+
     /// Runs an mpv command (for example `screenshot-to-file`), for diagnostics and tests.
     #[doc(hidden)]
     pub fn mpv_command(&self, args: &[&str]) -> Result<()> {

@@ -1221,3 +1221,38 @@ fn render_360_check_images() {
         f.player.shutdown();
     });
 }
+
+#[test]
+fn cast_media_describes_the_loaded_file() {
+    use lanterna_core::cast::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
+    if !sample_or_skip("multi-audio-subs.mkv") || !sample_or_skip("hevc10-hdr10-2160p.mp4") {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let m = f.player.cast_media().unwrap();
+        assert_eq!(m.container, Container::Matroska);
+        assert!(m.duration.is_some_and(|d| d > 0.0));
+        let v = m.video.as_ref().expect("video");
+        assert_eq!(v.codec, VideoCodec::H264);
+        assert_eq!(v.bit_depth, 8);
+        assert_eq!(v.hdr, Hdr::Sdr);
+        let audio_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
+        let sub_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).count();
+        assert_eq!((m.audio.len(), m.subtitles.len()), (audio_tracks, sub_tracks));
+        assert!(m.audio.len() >= 2 && m.audio.iter().all(|a| a.channels >= 1));
+        assert!(m.audio.iter().any(|a| matches!(a.codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Mp3 | AudioCodec::Opus)));
+        assert!(m.subtitles.iter().any(|s| s.is_text()));
+        eprintln!("multi-audio-subs.mkv: {m:?}");
+
+        open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
+        let m = f.player.cast_media().unwrap();
+        eprintln!("hevc10-hdr10-2160p.mp4: {m:?}");
+        assert_eq!(m.container, Container::Mp4);
+        let v = m.video.as_ref().expect("video");
+        assert_eq!((v.codec.clone(), v.width, v.height, v.bit_depth, v.hdr), (VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10));
+        let _ = SubCodec::Srt;
+        f.player.shutdown();
+    });
+}

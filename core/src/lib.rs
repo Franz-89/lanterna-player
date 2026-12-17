@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod cast;
 pub mod error;
 pub mod formats;
 pub mod mpv;
@@ -17,6 +18,7 @@ pub mod tracks;
 pub mod view360;
 mod util;
 
+pub use cast::{CastError, CastMedia, CastMode, CastPlan, CastPrefs, DeviceProfile, EncoderCaps, decide as decide_cast};
 pub use error::{CoreError, Result};
 pub use formats::MediaKind;
 pub use player::{
