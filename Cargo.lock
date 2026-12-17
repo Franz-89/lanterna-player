@@ -129,6 +129,7 @@ dependencies = [
  "libloading",
  "log",
  "serde_json",
+ "toml",
  "windows",
  "windows-core",
  "windows-numerics",

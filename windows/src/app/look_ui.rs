@@ -182,7 +182,7 @@ impl App {
         self.cancel_view_motion();
         self.sync_compass();
         if p.is_360() != was_360 {
-            self.osd(if p.is_360() { strings::OSD_360_ON } else { strings::OSD_360_OFF });
+            self.osd(if p.is_360() { strings::osd_360_on() } else { strings::osd_360_off() });
         }
     }
 

@@ -255,7 +255,7 @@
 - Peso stimato: qualche decina di KB nell'eseguibile, nessuna differenza misurabile nell'avvio.
 
 - [x] Nucleo: `Settings.ui_language` con lettura, scrittura e test
-- [ ] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
+- [x] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
 - [ ] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
 - [ ] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
 - [ ] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file
