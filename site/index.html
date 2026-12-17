@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lanterna: free desktop video player for Windows and Mac</title>
-<meta name="description" content="Lanterna plays local videos on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
+<title>Lanterna: free video and music player for Windows and Mac</title>
+<meta name="description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Lanterna: free desktop video player for Windows and Mac">
-<meta property="og:description" content="Lanterna plays local videos on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
+<meta property="og:title" content="Lanterna: free video and music player for Windows and Mac">
+<meta property="og:description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
 <meta property="og:url" content="https://lanternaplayer.com/">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -68,7 +68,7 @@
 <header class="nav nav--centre">
   <div class="wrap nav__bar">
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <a class="nav__logo" href="#top"><img src="lanterna.ico" width="32" height="32" alt="">Lanterna</a>
+    <a class="nav__logo" href="#top"><img src="lanterna.ico" width="32" height="32" alt=""><span class="nav__name">Lanterna<sup class="tm">™</sup></span></a>
     <nav class="nav__links" aria-label="Main">
       <div class="nav__item">
         <a class="nav__link" href="#playback">Player <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
@@ -109,8 +109,8 @@
     <div class="wrap">
       <div class="hero-text">
         <div class="hero__c">
-          <h1 id="hero-h">Free video player for Windows and Mac</h1>
-          <p class="hero__lead">Resume videos with your preferred audio and subtitles on Windows 10 and 11 or macOS 14.</p>
+          <h1 id="hero-h">Free video and music player for Windows and Mac</h1>
+          <p class="hero__lead">Resume videos with your preferred audio and subtitles on Windows 10 and 11 or macOS 14. On Windows, music plays in a compact window.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-btn>Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="#controls">Try keyboard shortcuts</a>
@@ -207,7 +207,7 @@
       <div class="grid">
         <h2 class="span-5" id="playback-h">Player settings and playlists</h2>
         <div class="span-6 start-7 stack-4">
-          <p class="t-lead muted">Open a video to queue its folder. Press Ctrl+, to change playback settings.</p>
+          <p class="t-lead muted">Open a video or a song to queue its folder. Press Ctrl+, to change playback settings.</p>
           <a class="link" href="#features">See features</a>
         </div>
       </div>
@@ -435,7 +435,7 @@
             <div class="stage">
               <div class="at-center">
                 <div class="ui ui-files" data-ui="files" data-reading="Scanning {n} of {total}">
-                  <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>14 video extensions recognised</span></div>
+                  <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>52 video extensions recognised</span></div>
                   <ul class="ui-files__grid">
                     <li class="ui-file is-done">
                       <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
@@ -616,14 +616,15 @@
           <h3>Windows</h3>
           <ul class="rows" aria-label="Windows system requirements and install details">
             <li><span class="rows__name">Operating system</span><span class="rows__value">Windows 10 (1809+) and 11, 64-bit</span></li>
+            <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with, Default apps and Start menu</span></li>
+            <li><span class="rows__name">Updates</span><span class="rows__value">Automatic, installed when you close Lanterna</span></li>
             <li><span class="rows__name">Install path</span><span class="rows__value">%LOCALAPPDATA%\<wbr>Programs\<wbr>Lanterna</span></li>
             <li><span class="rows__name">Settings folder</span><span class="rows__value">%APPDATA%\<wbr>Lanterna</span></li>
-            <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with and Start menu</span></li>
           </ul>
           <div class="dl-file-row">
             <img class="dl-icon" loading="lazy" src="lanterna.ico" width="72" height="72" alt="">
-            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.1.0-x64.exe</span>
-            <p class="dl-meta" data-dl-meta="windows">Version 0.1.0 · 17.8 MB</p>
+            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.2.0-x64.exe</span>
+            <p class="dl-meta" data-dl-meta="windows">Version 0.2.0 · 18.7 MB</p>
           </div>
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-os="windows">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -661,21 +662,25 @@
       <div class="grid grid--top">
         <div class="span-5 stack-4">
           <h2 id="faq-h">Questions about Lanterna</h2>
-          <p class="t-lead muted">Files, subtitles and saved settings.</p>
+          <p class="t-lead muted">Files, music, subtitles and updates.</p>
           <a class="link" href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a>
         </div>
         <div class="span-6 start-7 faq">
           <div class="faq__item">
-            <h3><img loading="lazy" src="assets/icons/video.svg" alt="" width="26" height="26">Which videos go in a playlist?</h3>
-            <p>Lanterna recognises 14 file extensions, including MKV, MP4, MOV, AVI and WebM.</p>
+            <h3><img loading="lazy" src="assets/icons/video.svg" alt="" width="26" height="26">Which files go in a playlist?</h3>
+            <p>Lanterna recognises 52 video extensions, including MKV, MP4, MOV, AVI and WebM, and 48 audio ones, including MP3, FLAC, AAC, Opus and WAV. A playlist holds the files of the same kind in that folder.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Does Lanterna play music?</h3>
+            <p>Yes. On Windows, a song opens in a compact window with its cover, title and artist, and the media keys control it.</p>
           </div>
           <div class="faq__item">
             <h3>How does Lanterna find subtitles?</h3>
             <p>Put them beside the video or in a subfolder. Lanterna loads them automatically.</p>
           </div>
           <div class="faq__item">
-            <h3>Can I open a second video?</h3>
-            <p>Double-click another video to open it in the same window.</p>
+            <h3>Does Lanterna update itself?</h3>
+            <p>On Windows, yes. Once a day it checks for a new version in the background and installs it when you close Lanterna, with no pop-ups. You can turn this off in Settings.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna remember my settings?</h3>
@@ -697,7 +702,7 @@
     <div class="closing__cta close--word">
       <div class="section-head--split">
         <div>
-          <h2 id="close-h">Play your next video</h2>
+          <h2 id="close-h">Play your next video or album</h2>
           <p class="t-lead">Free for Windows 10 and 11 and for macOS 14 or later.</p>
         </div>
         <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-btn>Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -722,6 +727,7 @@
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 Lanterna</span>
+        <span>Lanterna™ and the Lanterna logo are trademarks of Franz-89.</span>
         <a href="https://mpv.io/" rel="noopener">Built on libmpv</a>
       </div>
     </div>

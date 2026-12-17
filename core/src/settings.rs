@@ -23,6 +23,17 @@ pub enum SubtitleMode {
     Off,
 }
 
+/// How the window is sized when opening a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowSize {
+    Half,
+    #[default]
+    Original,
+    Double,
+    Custom,
+}
+
 /// Last position and size of the main window, in physical pixels of the virtual screen.
 /// Stored by the shell on exit and restored on the next launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +58,15 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
+    /// Interface language code (`it`, `pt-BR`, `zh-Hans`...); `None` until chosen in the app, so the
+    /// shell falls back to the installer's value, then to the OS language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_language: Option<String>,
+    #[serde(default)]
+    pub window_size: WindowSize,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +94,9 @@ impl Settings {
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
+            auto_update: None,
+            ui_language: None,
+            window_size: WindowSize::default(),
             window: None,
         }
     }
@@ -185,6 +208,7 @@ mod tests {
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!(s.volume, 80);
         assert_eq!(s.subtitle_mode, SubtitleMode::Always);
+        assert_eq!(s.window_size, WindowSize::Original);
         assert_eq!(s.seek_step_secs, 5);
         assert!(s.remember_position);
     }
@@ -214,7 +238,37 @@ mod tests {
         // Default settings do not write an empty table.
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("window"));
+        assert!(!text.contains("[window]"));
+    }
+
+    #[test]
+    fn window_size_roundtrips_as_lowercase() {
+        let dir = tempfile::tempdir().unwrap();
+        for (window_size, name) in [
+            (WindowSize::Half, "half"),
+            (WindowSize::Original, "original"),
+            (WindowSize::Double, "double"),
+            (WindowSize::Custom, "custom"),
+        ] {
+            let s = Settings { window_size, ..Settings::default() };
+            s.save(dir.path()).unwrap();
+            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+            assert!(text.contains(&format!("window_size = \"{name}\"")));
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+    }
+
+    #[test]
+    fn unknown_window_size_uses_the_same_recovery_as_subtitle_mode() {
+        for key in ["window_size", "subtitle_mode"] {
+            let dir = tempfile::tempdir().unwrap();
+            let text = format!("volume = 80\n{key} = \"unknown\"\n");
+            std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
+            let s = Settings::load(dir.path()).unwrap();
+            assert_eq!(s.window_size, WindowSize::Original);
+            assert_eq!(s.volume, 100);
+            assert_eq!(std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(), text);
+        }
     }
 
     #[test]
@@ -264,5 +318,40 @@ mod tests {
     fn default_dirs_end_with_lanterna() {
         let d = default_dirs();
         assert!(d.config_dir.ends_with("Lanterna") || d.config_dir.ends_with(".lanterna"));
+    }
+
+    #[test]
+    fn auto_update_defaults_to_none_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!(s.auto_update, None);
+
+        let s_off = Settings { auto_update: Some(false), ..Settings::default() };
+        s_off.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("auto_update = false"));
+        assert_eq!(Settings::load(dir.path()).unwrap().auto_update, Some(false));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("auto_update"));
+    }
+
+    #[test]
+    fn ui_language_defaults_to_none_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().ui_language, None);
+
+        let s = Settings { ui_language: Some("de".into()), ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("ui_language = \"de\""));
+        assert_eq!(Settings::load(dir.path()).unwrap().ui_language.as_deref(), Some("de"));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("ui_language"));
     }
 }

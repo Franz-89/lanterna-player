@@ -155,6 +155,152 @@
 - [x] Firma opzionale in `installer/build.ps1` (`-CertThumbprint` o `-PfxPath`; firma programma, setup e disinstallazione con marca temporale), provata con un certificato temporaneo
 - [ ] Acquistare un certificato di firma del codice e firmare la prima versione pubblica
 
+### 3.E Audio e altri formati
+
+- Richiesta del 2026-12-17: riconoscere tutti i formati video che la libmpv inclusa già legge, aggiungere l'audio con una finestra compatta da lettore musicale, senza peggiorare i video. Poi aggiornare il sito.
+- Il tipo (audio o video) si decide una volta al caricamento, dalle tracce: è audio quando non c'è una traccia video vera (una copertina `albumart` non conta). L'estensione serve solo a playlist, finestra "Apri" e installer (`.ogg` e `.mka` possono contenere video).
+- Copertina disegnata dall'interfaccia (Direct2D), non da mpv: `audio-display=no` nell'istanza principale, così per l'audio mpv non avvia la grafica. La copertina la estrae il generatore delle miniature.
+- Finestra audio: area client 440 × 160 DIP, larghezza regolabile (minimo 360), altezza fissa; resta dov'è e cambia solo dimensione; larghezza ricordata a parte. Copertina quadrata a sinistra (simbolo di Lanterna se manca), a destra titolo, "Artista · Album", barra di avanzamento con tempi, comandi (precedente, play/pausa, successivo, volume). Comandi sempre visibili, niente barra del titolo in alto, cursore mai nascosto.
+- Schermo intero in modalità audio: copertina grande al centro con titolo e artista sotto, barra normale sempre visibile.
+- Disattivati in modalità audio: PiP, vista 360°, anteprime sulla barra, rapporto d'aspetto, screenshot (voci di menu disattivate, tasti senza effetto).
+- Ripresa per l'audio solo con durata di almeno 20 minuti; sotto, né ripresa né posizione salvata.
+- Playlist della cartella: stesso tipo del file aperto (estensione sconosciuta: come oggi, i video).
+- Interfacce del nucleo (nuovo modulo `core/src/formats.rs`):
+  - `pub enum MediaKind { Video, Audio }`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `kind_of_path(&Path) -> Option<MediaKind>`, `is_media_file(&Path) -> bool`; `is_video_file` resta, spostato qui.
+  - Video aggiunti: 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro (52 in tutto).
+  - Audio: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga (48).
+  - `Track.albumart: bool`; `MediaInfo.kind: MediaKind`, `MediaInfo.artist: Option<String>`, `MediaInfo.album: Option<String>` (dal `metadata` di mpv, chiavi senza distinzione di maiuscole; `artist`, poi `album_artist`).
+  - `ResumeRules.min_duration: f64` (0 per i video, 1200 per l'audio).
+  - `ThumbnailGenerator::cover_art(&self, path: &Path) -> Result<Option<PathBuf>>`: copertina incorporata; altrimenti un file accanto chiamato cover, folder, front o albumart (jpg, jpeg, png, maiuscole indifferenti); `None` se non c'è.
+- Interfacce Windows: `BarMode::Audio`; `Smtc::set_metadata(kind, title, artist, album)` e `Smtc::set_thumbnail(Option<&Path>)` (tipo Music per l'audio, Video per i video).
+- macOS: il nucleo vale anche lì; la finestra compatta per Mac si fa sul suo ramo.
+
+- [x] Nucleo: modulo `formats`, estensioni, playlist dello stesso tipo, test unitari
+- [x] Nucleo: `albumart`, `kind`, artista e album in `MediaInfo`, `audio-display=no`, regola di ripresa per l'audio, test
+- [x] Nucleo: `cover_art` nel generatore delle miniature, test con copertina incorporata, file accanto e assente
+- [x] File di prova audio in `tools/make-samples.sh`: mp3 con copertina incorporata, flac con `cover.jpg` accanto, opus senza copertina, m4b silenzioso di 25 minuti
+- [x] Test d'integrazione: la libmpv inclusa ha i demuxer e i decoder di tutte le estensioni dichiarate (`demuxer-lavf-list`, `decoder-list`)
+- [x] Windows: finestra compatta (dimensioni, minimo e massimo in `WM_GETMINMAXINFO`, larghezza ricordata, passaggio audio↔video nella stessa finestra)
+- [x] Windows: disposizione `BarMode::Audio` con copertina, titolo, artista e album, comandi sempre visibili; schermo intero audio
+- [x] Windows: PiP, 360°, anteprime, rapporto d'aspetto e screenshot disattivati in modalità audio; accessibilità dei nuovi elementi
+- [x] Windows: SMTC con tipo Music, artista, album e copertina
+- [x] Windows: filtri della finestra "Apri" (Tutti i file multimediali, Video, Audio, Tutti i file)
+- [x] Installer: secondo ProgID `Lanterna.AudioFile` per l'audio, estensioni video nuove, `test-install.ps1`, `docs/core-spec.md` e `docs/windows-app-spec.md`
+- [x] Verifica: test e clippy senza avvisi; avvio dei video invariato (1080p e 4K HDR, mediana di 7 prima e dopo); tempo d'avvio e uso di CPU/GPU di un file audio
+- [x] Verifica con input reale e catture: mp3 con copertina, flac con cover.jpg, opus senza copertina, m4b ripreso, passaggio audio→video→audio, schermo intero, larghezza regolata
+- [x] Sito: conteggi dei formati, testo principale "video e musica", FAQ e finestra dimostrativa
+- Misure del 2026-12-17 (release, mediana di 7, prima → dopo): primo fotogramma 1080p 189 → 185 ms, 4K HDR 194 → 196 ms (invariato). Audio: mp3 con copertina 110 → 59 MB di memoria (mpv non avvia più la grafica), CPU da ~0,4% a ~0,5–1,1% di un core (tempo e barra sempre visibili; la barra si ridisegna solo quando il cursore si sposta di almeno 0,25 DIP).
+- SMTC verificato con `windows/tools/Smtc.ps1`: tipo Music, titolo, artista e copertina.
+- Seconda passata sui formati (2026-12-17): gli elenchi predefiniti di mpv (`video-exts`, `audio-exts`) avevano in più solo mj2 e mp1; aggiunti anche dav, nsv, nuv, gxf, lrv, vro, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd e mpga, tutti letti dalla libmpv inclusa (file di prova o lettori e decodificatori nel test d'integrazione). Esclusi: MIDI e moduli tracker (servirebbe libopenmpt), flussi grezzi (h264, hevc), file protetti (m4p, aax), playlist e cue.
+- Revisione: corretto il riquadro del video rimasto della dimensione vecchia dopo audio → schermo intero → video; niente altezza compatta imposta alla finestra massimizzata; la larghezza audio non si salva quando si trascina fuori una finestra massimizzata.
+- Sito: copy-lint senza errori; il gate e i controlli automatici del sito non partono su questo PC (Chrome ed Edge headless si chiudono subito); FAQ controllata a mano in Chrome a 2560 px.
+
+### 3.F Aggiornamenti automatici e app predefinite
+
+- Richiesta del 2026-12-17: aggiornamenti automatici attivi di default ma discreti (non come VLC, che apre una finestra sopra il video), e un'installazione che proponga Lanterna come lettore predefinito.
+- Opzione "Aggiornamenti automatici" attiva di default: casella nell'installer (attività `autoupdate`, spuntata) e interruttore nel pannello impostazioni. L'installer scrive `HKCU\Software\Lanterna\AutoUpdate` (DWORD 1/0); l'app la usa finché l'utente non cambia l'interruttore (`Settings.auto_update: Option<bool>`, `None` = scelta dell'installer, se manca anche quella: attivo).
+- Controllo al massimo una volta ogni 24 ore, su un thread a parte, solo dopo il primo fotogramma (o 10 s dopo l'avvio se non si apre niente): `GET https://api.github.com/repos/Franz-89/lanterna-player/releases/latest`, User-Agent `Lanterna/<versione>`, nessun altro dato. WinHTTP e BCrypt di Windows, nessuna nuova dipendenza di rete o crittografia.
+- Se la versione è più recente: scarica `Lanterna-Setup-<versione>-x64.exe` in `%LOCALAPPDATA%\Lanterna\updates\` (prima `.part`), verifica lo SHA-256 con il `digest` dell'API, tiene solo l'ultimo. Errori di rete o impronta sbagliata: solo log, nessun messaggio.
+- Installazione alla chiusura di Lanterna: riverifica l'impronta e avvia l'installer con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`; nessuna finestra.
+- Al primo avvio dopo un aggiornamento: avviso "Aggiornato alla <versione>" per 4 s nella pillola OSD in alto a destra (la stessa del volume), mai al centro del video, mai finestre. Con l'opzione spenta: nessun controllo, nessuna connessione, nessuna installazione.
+- App predefinite: Windows non permette a un installer di impostarsi come predefinito (dal 2024 il driver UCPD blocca le scritture in UserChoice). L'ultima pagina dell'installer ha una casella spuntata "Scegli Lanterna come lettore predefinito" che apre `ms-settings:defaultapps?registeredAppUser=Lanterna` (pagina di Lanterna su Windows 11; su Windows 10 da verificare). Non si apre negli aggiornamenti silenziosi.
+- macOS: fuori da questa fase (aggiornamenti con un sistema diverso, sul suo ramo).
+- Dopo la revisione: un controllo fallito (rete assente, impronta sbagliata) si ritenta dopo circa 1 ora, non 24; l'aggiornamento in attesa si annulla solo se l'installer è partito o il file non è valido; gli installer avanzati e i `.part` si cancellano al controllo successivo; il download si accetta solo da `https://github.com/Franz-89/lanterna-player/releases/download/`; le variabili di prova `LANTERNA_UPDATE_FEED` e `LANTERNA_UPDATE_VERSION` funzionano solo nelle build di debug.
+- Verifica (2026-12-17): flusso completo con feed locale e installer finto (download verificato, avvio silenzioso alla chiusura, uscita in ~150 ms, avviso mostrato una volta, impronta sbagliata scartata, opzione spenta senza connessioni, offline ritenta dopo 1 h); avvio del video invariato (differenza ~3 ms, nel rumore); link delle app predefinite su Windows 10 apre la pagina generale "App predefinite".
+
+- [x] Nucleo: `Settings.auto_update: Option<bool>` con test di lettura e scrittura
+- [x] Windows: modulo `update` (confronto versioni, lettura della release, scelta dell'installer, SHA-256, stato su disco) con test unitari
+- [x] Windows: controllo in sottofondo dopo il primo fotogramma, download verificato, installazione alla chiusura
+- [x] Windows: interruttore nel pannello impostazioni e avviso "Aggiornato alla <versione>"
+- [x] Installer: attività `autoupdate`, valore `AutoUpdate` nel registro, casella per le app predefinite nell'ultima pagina
+- [x] Verifica: test e clippy; avvio dei video invariato; flusso completo con una release finta servita in locale (controllo, download, verifica, installazione alla chiusura, avviso); deep link delle app predefinite su Windows 10
+
+### 3.G Release 0.2.0
+
+- Contenuto: musica con finestra compatta, 100 formati (52 video, 48 audio), aggiornamenti automatici, passaggio per le app predefinite nell'installer.
+- La 0.1.0 non ha l'aggiornamento automatico: chi la usa passa alla 0.2.0 a mano, dalla 0.2.0 in poi gli aggiornamenti sono automatici.
+- Per le prossime release: nome dell'allegato `Lanterna-Setup-<x.y.z>-x64.exe`, release non in bozza e non pre-release, tag `v<x.y.z>`; l'app la trova entro un giorno.
+
+- [x] Versione 0.2.0 in `windows/Cargo.toml` e `core/Cargo.toml`
+- [x] Installer costruito con `installer/build.ps1` e provato con `installer/test-install.ps1` (53 controlli passati)
+- [x] Release `v0.2.0` pubblicata su GitHub con l'installer; impronta SHA-256 dell'API uguale a quella locale
+- [x] App 0.2.0 contro il feed vero: "nessun aggiornamento"; build di debug finta 0.1.0: scarica e verifica la 0.2.0 vera da GitHub
+- [x] Sito aggiornato (aggiornamenti automatici nella scheda Windows e nelle FAQ) e verificato online
+
+### 3.H Dimensione della finestra all'apertura di un video
+
+- Richiesta del 2026-12-17: oggi, se la finestra è stata ridimensionata, un video nuovo non la adatta. Serve un'impostazione; il predefinito è la dimensione originale del video, senza mai uscire dallo schermo.
+- Impostazione "Dimensione finestra" (`Settings.window_size`, nucleo, valori `half`, `original`, `double`, `custom`; manca = `original`). Nel pannello: selettore con Metà · Originale · Doppia · Personalizzata.
+- Originale = 1 pixel del video per 1 pixel dello schermo (pixel fisici, non DIP); Metà e Doppia = 0,5× e 2×. Sempre limitata all'area di lavoro del monitor (barra delle applicazioni esclusa) tolta la cornice, mantenendo le proporzioni; mai sotto la dimensione minima della finestra.
+- Si applica a ogni video aperto (anche il successivo della playlist): la finestra mantiene il suo centro e viene riportata dentro l'area di lavoro se ne uscirebbe; senza posizione salvata (primo avvio) si centra sul monitor.
+- Personalizzata = comportamento attuale: la finestra resta come l'ha lasciata l'utente (dimensione e posizione salvate), i video nuovi non la cambiano.
+- Finestra massimizzata, schermo intero o picture-in-picture: nessun cambiamento. La modalità audio resta com'è; tornando a un video si applica l'impostazione.
+- Nessun ritardo in più prima del primo fotogramma.
+- Verifica (2026-12-17): su questo schermo (area di lavoro 3840×2100, 144 DPI) Metà, Originale, Doppia e Personalizzata danno le dimensioni attese con 720p, 4K e un video piccolo, anche dopo audio → schermo intero e cambiando l'impostazione durante la riproduzione. L'adattamento avviene prima del primo fotogramma (nessun salto visibile) e costa circa 10 ms, nel rumore della misura.
+
+- [x] Nucleo: `WindowSize` in `Settings` con lettura e scrittura e test
+- [x] Windows: calcolo della dimensione (scala, limite allo schermo, minimo, centro mantenuto) con test unitari
+- [x] Windows: applicazione a ogni video aperto secondo l'impostazione; Personalizzata invariata
+- [x] Windows: selettore nel pannello impostazioni
+- [x] Verifica: test e clippy; prova reale con 1080p, 4K e un video piccolo su questo schermo per ogni scelta, con catture
+
+### 3.I Lingue dell'interfaccia
+
+- Richiesta del 2026-12-17: oggi solo l'installer ha la lingua (italiano o inglese, scelta da Windows); l'app è tutta in italiano. Servono 10 lingue, scelte nell'installer e cambiabili nell'app.
+- Lingue: italiano, inglese, spagnolo, francese, tedesco, portoghese (Brasile), russo, cinese semplificato, giapponese, coreano. Niente lingue da destra a sinistra (arabo, ebraico, urdu): richiederebbero di specchiare tutta l'impaginazione. Hindi rimandato.
+- Testi: un file per lingua in `windows/i18n/<codice>.toml` (chiave = testo, segnaposto `{n}`); `build.rs` li trasforma in tabelle statiche, quindi nessun costo all'avvio. Se manca una chiave o un segnaposto non coincide, la build fallisce. L'italiano resta la lingua di partenza; per le lingue non previste si usa l'inglese.
+- `strings.rs` diventa un modulo che restituisce il testo nella lingua attiva; le funzioni con valori dentro (velocità, volume, ripresa, capitolo, ecc.) usano i segnaposto e il separatore decimale della lingua.
+- Nomi delle lingue nei selettori audio e sottotitoli (`settings_panel.rs:116`, `strings::language_name`): tradotti nella lingua dell'interfaccia. Nel selettore della lingua dell'interfaccia ogni lingua compare nel proprio nome (Deutsch, 日本語, ...).
+- Scelta della lingua, in ordine: impostazione dell'app (`Settings.ui_language: Option<String>`, nucleo), poi `HKCU\Software\Lanterna\Language` scritto dall'installer, poi lingua di Windows (`util::os_language`).
+- Cambio nell'app: voce "Lingua" nel pannello impostazioni, effetto immediato senza riavvio (pannelli ridisegnati, menu, pulsanti della barra delle applicazioni e nomi per l'accessibilità ricostruiti). L'app aggiorna anche i nomi dei tipi di file in Esplora risorse (`Lanterna.VideoFile`, `Lanterna.AudioFile`, `Capabilities`); il valore `Language` del registro resta quello dell'installer, così "Automatica" torna sempre alla scelta dell'installer o di Windows.
+- Traduzioni fatte da Codex (regole globali), partendo dal file italiano; i termini "Lanterna" e i nomi dei formati non si traducono.
+- Peso stimato: qualche decina di KB nell'eseguibile, nessuna differenza misurabile nell'avvio.
+- Ordine cambiato: le traduzioni prima della scelta all'avvio, perché i test della scelta usano le lingue vere.
+- Verifica (2026-12-17): test e clippy senza avvisi; catture reali delle 10 lingue (finestra vuota, riproduzione con barra, menu contestuale, impostazioni scorse fino in fondo, Informazioni): nessun glifo mancante in russo, cinese, giapponese e coreano, nessun testo italiano rimasto, separatore decimale corretto (0,75× in tedesco e russo, 0.75× in inglese). Due ritocchi: tedesco "Setzt an der letzten Position fort" (il testo lungo veniva troncato) e russo "Авто" nel selettore dei sottotitoli ("Автоматически" riempiva tutto il segmento). Avvio invariato: primo fotogramma 176 ms (1080p) e 212 ms (4K HDR), mediana di 9 dopo la prima esecuzione, contro 185 e 196 ms prima delle lingue.
+
+- [x] Nucleo: `Settings.ui_language` con lettura, scrittura e test
+- [x] Windows: file `i18n/it.toml` con tutti i testi di `strings.rs` e dei pochi testi sparsi (`settings_panel.rs`, `menu.rs`), `build.rs` con controllo di chiavi e segnaposto, `strings.rs` riscritto sopra le tabelle; app identica a oggi in italiano
+- [x] Traduzioni: le altre 9 lingue con Codex; build e test che verificano chiavi e segnaposto
+- [x] Windows: scelta della lingua all'avvio (impostazione, registro, Windows, inglese) con test unitari
+- [x] Windows: voce "Lingua" nelle impostazioni con cambio immediato (pannelli, menu, barra delle applicazioni, accessibilità) e aggiornamento del registro e dei tipi di file (i messaggi prodotti in sottofondo si traducono quando si mostrano, non quando partono)
+- [x] Verifica: test e clippy; prova reale di ogni lingua con catture (testi tagliati o sovrapposti, caratteri cinesi, giapponesi e coreani); cambio di lingua con un video aperto; avvio invariato
+
+### 3.J Nuovo installer in Rust
+
+- Richiesta del 2026-12-17: l'installer deve avere la stessa grafica dell'app. Scelta dell'utente: sostituire Inno Setup con un installer scritto in Rust, anche per la disinstallazione (scartati lo stile personalizzato di Inno e un'interfaccia Rust sopra Inno).
+- Grafica condivisa: `theme.rs`, `gfx.rs`, `anim.rs`, `widgets.rs` e le tabelle delle lingue passano a un crate libreria comune (`windows-kit/`), usato dall'app, dall'installer e dal programma di disinstallazione. Stesso vetro scuro, accenti ambra, caratteri, animazioni, tastiera e accessibilità dell'app.
+- Due eseguibili nuovi nel workspace: `lanterna-setup` (installer, con i file dell'app incorporati come risorsa compressa LZMA2, quindi firmabile normalmente) e `lanterna-uninstall` (piccolo, copiato nella cartella dell'app). Obiettivo: installer non più grande di oggi (18,7 MB) e finestra aperta in meno di 1 s.
+- Schermate dell'installer: benvenuto con selettore della lingua (preselezionata quella di Windows) e opzioni (collegamento sul desktop spento, aggiornamenti automatici acceso); avanzamento; fine con "Avvia Lanterna" e "Scegli Lanterna come lettore predefinito" (entrambi spuntati, come oggi). Disinstallazione: conferma, casella "Rimuovi anche le impostazioni" (spenta), fine.
+- Deve fare tutto quello che fa oggi Inno (`installer/lanterna.iss`): installazione per utente in `%LOCALAPPDATA%\Programs\Lanterna` senza permessi di amministratore; `lanterna.exe`, `libmpv-2.dll`, `licenses\`, `THIRD-PARTY-NOTICES.txt`; collegamenti nel menu Start (sempre) e sul desktop (opzione) con AppUserModelID `Lanterna.Player`; tutte le chiavi di registro in HKCU (ProgID `Lanterna.VideoFile` e `Lanterna.AudioFile`, `OpenWithProgids` dei 100 formati, `Applications\lanterna.exe` con `SupportedTypes`, `Capabilities` e `FileAssociations`, `RegisteredApplications`, `AutoUpdate`, `Language`); voce in "App installate" con versione e icona; avviso a Esplora risorse del cambio di associazioni; nessuna scrittura in `UserChoice`.
+- Elenco dei formati preso da `core/src/formats.rs` invece che scritto a mano (oggi è duplicato nello `.iss`).
+- Aggiornamento sopra un'installazione aperta: chiude Lanterna con il Restart Manager di Windows come fa Inno, installa in una cartella temporanea e poi sostituisce, così un errore lascia la versione vecchia funzionante. Dati dell'utente sempre conservati.
+- Passaggio da Inno: se trova un'installazione Inno (chiave `Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1`), la sostituisce e rimuove `unins000.exe`, `unins000.dat` e la vecchia voce di disinstallazione.
+- Aggiornamenti silenziosi: le app 0.2.0 avviano l'installer con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` (`update.rs:670`), quindi il nuovo installer accetta questi parametri (e ignora gli altri parametri di Inno). In modalità silenziosa nessuna finestra, e mantiene lingua, aggiornamenti automatici e collegamento sul desktop già scelti (oggi Inno riscrive `AutoUpdate` con il valore predefinito: da verificare e non ripetere). Nome dell'allegato invariato: `Lanterna-Setup-<x.y.z>-x64.exe`. La lingua da mantenere si legge da `ui_language` nelle impostazioni dell'app (tramite `lanterna-core`), poi dal valore `Language`.
+- Disinstallazione: rimuove file, collegamenti e chiavi come oggi (le chiavi `.ext` restano, si tolgono solo i valori di Lanterna); con la casella spuntata cancella anche `%APPDATA%\Lanterna` e `%LOCALAPPDATA%\Lanterna`; in modalità silenziosa conserva i dati. Il programma di disinstallazione si cancella da solo dopo aver finito.
+- `installer/build.ps1` costruisce e firma (quando richiesto) app, programma di disinstallazione e installer; Inno Setup non serve più. `lanterna.iss` e `gui-lib.ps1` si tolgono quando il nuovo installer supera tutte le prove.
+
+- Compressione (passo 2): flusso XZ/LZMA2 unico e solido (preset 9 esteso, `nice_len` 273, filtro BCJ x86), crate `lzma-rust2` in Rust puro (nessun compilatore C). Misurato su `lanterna.exe`, `libmpv-2.dll` attuale, licenze e avvisi (53,7 MB): payload 16,6 MB contro i 18.749.306 byte dell'installer Inno; `lanterna-setup.exe` 17,3 MB. Estrazione e verifica SHA-256 in circa 3 s. Zstd non adottato: XZ è già sotto Inno e non è stato misurato un guadagno di velocità che giustifichi file più grandi.
+- Modalità di prova: un solo `Environment` (cartelle + prefisso del registro) scelto all'avvio. Senza opzioni usa i valori reali; con `--test-root <cartella>` (nascosta) installazione, menu Start, desktop, dati, temp, log e registro (`HKCU\Software\LanternaSetupTest\<id>`, id salvato nella cartella di prova) vanno tutti nella sandbox, e `/DIR` deve restare dentro. Test automatici e prove manuali usano solo questa modalità; in sandbox non si invia `SHChangeNotify`.
+- Auto-cancellazione del disinstallatore (senza PowerShell né cmd): avviato dalla cartella di installazione, `lanterna-uninstall.exe` si copia in `%TEMP%\Lanterna-uninstall-<id>` (in sandbox sotto la radice di prova) e rilancia la copia nascosta con `--wait-handle=<n>`, un handle ereditabile (solo SYNCHRONIZE) del processo originale. La copia lo aspetta con `WaitForSingleObject` (nessun polling di PID), poi disinstalla in modo nativo e rimuove l'intera cartella, uninstaller originale compreso. La copia temporanea in esecuzione non si può cancellare da sola (come per Inno): resta in `%TEMP%` e ogni installazione o disinstallazione successiva toglie le cartelle `Lanterna-uninstall-*` rimaste. La directory corrente passa a `%TEMP%` prima di rinominare la cartella.
+- Cartelle condivise (`/DIR`): l'installer scrive `install-manifest.json` con tutti i file installati. Una cartella si sostituisce o si rimuove per intero solo se ogni voce è nel manifesto precedente (o, per un'installazione Inno senza manifesto, nell'insieme noto: `lanterna.exe`, `libmpv-2.dll`, `licenses\**`, `THIRD-PARTY-NOTICES.txt`, `unins000.exe`, `unins000.dat`); altrimenti si spostano in una cartella di backup solo i file noti, si copiano i nuovi e si tolgono le cartelle rimaste vuote, senza toccare gli altri file. Un file nuovo che sovrascriverebbe un file estraneo blocca l'installazione. Rollback in caso di errore: la cartella a metà si rinomina in `.failed-<id>`, si ripristina la vecchia e poi si cancella.
+- Dati dell'utente (opzione di rimozione) si cancellano per ultimi, solo dopo file, collegamenti e registro; un errore si registra senza annullare nulla. In sandbox ogni percorso letto dal registro (`InstallLocation`) deve stare nella radice di prova, i prefissi `\\?\` e `\\?\UNC\` si normalizzano prima dei confronti e i percorsi di dispositivo (`\\.\`) si rifiutano. Il log non esce mai dalla sandbox e, se non si apre, l'installazione continua senza log su file.
+
+- [x] Crate `windows-kit/` con grafica, animazioni, controlli e lingue condivisi; app invariata (test e confronto con catture)
+- [x] `lanterna-setup`: risorsa compressa con i file dell'app e verifica SHA-256, installazione in cartella temporanea e sostituzione, registro e collegamenti generati da `core/src/formats.rs`, voce in "App installate"
+- [ ] `lanterna-setup`: schermate (benvenuto con lingua e opzioni, avanzamento, fine) con la grafica dell'app, tastiera e accessibilità
+- [x] `lanterna-setup`: aggiornamento sopra l'app aperta (Restart Manager), passaggio da un'installazione Inno, modalità silenziosa compatibile con i parametri di Inno
+- Chiusura dell'app in aggiornamento: Restart Manager sui soli file exe/dll della cartella di installazione, `RmShutdown` senza forzare (attesa massima 15 s, poi errore chiaro e nessuna sostituzione). L'app chiusa da Restart Manager esce da `WM_CLOSE` (salva impostazioni e posizione di ripresa). `WM_QUERYENDSESSION`/`WM_ENDSESSION` non sono gestiti: allo spegnimento di Windows l'app non passa da `close_requested`.
+- [ ] `lanterna-uninstall`: schermate, rimozione completa, casella per le impostazioni, autocancellazione, modalità silenziosa
+- [ ] `installer/build.ps1` senza Inno, con firma di tutti gli eseguibili; dimensione dell'installer non oltre quella di oggi
+- [ ] `installer/test-install.ps1` riscritto per il nuovo installer: gli stessi 53 controlli più passaggio da Inno 0.2.0, aggiornamento silenzioso avviato da una vera app 0.2.0 e mantenimento delle scelte
+- [ ] Verifica: prova reale di installazione, aggiornamento e disinstallazione in italiano e in un'altra lingua, con catture; Windows 10 e lettore predefinito
+- [ ] Pulizia: tolti `lanterna.iss` e `gui-lib.ps1`, README dell'installer aggiornato
+
+### 3.K Release 0.3.0
+
+- [ ] Versione 0.3.0, installer costruito e provato, release `v0.3.0` su GitHub; un'app 0.2.0 si aggiorna da sola alla 0.3.0
+- [ ] Sito: lingue disponibili e dimensione dell'installer aggiornate, verificato online
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
@@ -254,6 +400,17 @@
 - [x] Associazione dei formati video
 - Associazioni (passo 22): `Info.plist` dichiara un tipo di documento «Video» (ruolo Viewer, rango Alternate: Lanterna compare in «Apri con» e si può scegliere come predefinita, senza prendersi i file da sola) per i 14 formati di `VideoFiles.extensions` (stessa lista del core e del pannello Apri). Tutti hanno già un UTI di sistema; mkv, webm e ogv sono dichiarati anche come tipi importati per le versioni di macOS che non li conoscono. Verificato con `lsregister -f` e `NSWorkspace.urlsForApplications(toOpen:)`: Lanterna compare per tutte e 14. Un secondo file aperto con Finder o `open -a` sostituisce quello in riproduzione nella stessa finestra. Avvio invariato (mediana 233 ms). Windows non registra associazioni (nessun installer ancora).
 - [ ] Firma Developer ID, notarizzazione e DMG (rimandata: niente account sviluppatore per ora)
+
+### 4.D Novità portate da Windows (dicembre 2026)
+
+- Richiesta del 2026-12-17: portare sul Mac le novità Windows di 3.E (audio e altri formati), 3.H (dimensione della finestra) e 3.I (lingue). Restano fuori 3.F (aggiornamenti automatici: il Mac non ha ancora una release distribuita né la firma Developer ID, vedi 4.C) e 3.J/3.K (installer e release Windows).
+- Tutto ciò che è disegnato dentro la finestra usa gli stessi valori di Windows; cornice, menu, scorciatoie e dialoghi di sistema restano da Mac.
+- Ordine: prima l'unione (serve il nucleo nuovo), poi dimensione della finestra e audio in parallelo, per ultime le lingue (toccano tutti i testi, anche quelli nuovi).
+
+- [ ] Unione di `initial-development` e nucleo esposto via FFI (tipo di media, artista, album, copertina, formati, `window_size`, `ui_language`, `auto_update`)
+- [ ] Dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata)
+- [ ] Audio: finestra compatta, copertina, schermo intero audio, funzioni video disattivate, Now Playing come musica, filtri di «Apri», tipi di documento audio e nuovi formati video
+- [ ] Lingue dell'interfaccia: 10 lingue dagli stessi file di Windows, scelta all'avvio e cambio immediato dalle impostazioni
 
 ## Fase 5 — Rilascio
 

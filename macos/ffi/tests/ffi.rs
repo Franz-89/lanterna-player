@@ -227,11 +227,25 @@ fn settings_round_trip_through_mirror_types() {
     s.subtitle_mode = SubtitleMode::Always;
     s.volume = 42;
     s.seek_step_secs = 10;
+    s.auto_update = Some(false);
+    s.ui_language = Some("pt-BR".into());
+    s.window_size = WindowSize::Double;
     s.window = Some(WindowGeometry { x: 10, y: 20, width: 800, height: 600, maximized: true });
     save_settings(s.clone(), d.clone()).unwrap();
     assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
     assert!(!os_language().is_empty());
+}
+
+#[test]
+fn format_helpers_expose_the_core_lists() {
+    assert!(video_extensions().contains(&"mp4".to_string()));
+    assert!(audio_extensions().contains(&"mp3".to_string()));
+    assert_eq!(media_kind_of_path("/x/clip.MP4".into()), Some(MediaKind::Video));
+    assert_eq!(media_kind_of_path("/x/song.mp3".into()), Some(MediaKind::Audio));
+    assert_eq!(media_kind_of_path("/x/notes.txt".into()), None);
+    assert!(is_media_file("/x/song.mp3".into()));
+    assert!(!is_media_file("/x/notes.txt".into()));
 }
 
 #[test]

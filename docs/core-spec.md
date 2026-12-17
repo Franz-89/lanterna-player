@@ -17,10 +17,10 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 
 ### `player` — high-level player
 - `Player::new(config: PlayerConfig, listener: Arc<dyn PlayerListener>) -> Result<Arc<Player>>`. `PlayerConfig` holds the libmpv path, an optional native window handle (`wid: Option<i64>`), extra mpv options, settings and the data directory.
-- mpv options always applied: `vo=gpu-next` (overridable), `hwdec=auto-safe`, `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `gpu-shader-cache-dir=<data dir>/shader-cache`, plus `wid` when given. With no `wid`, tests use `vo=null`, `ao=null`.
+- mpv options always applied: `vo=gpu-next` (overridable), `hwdec=auto-safe`, `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `gpu-shader-cache-dir=<data dir>/shader-cache`, plus `wid` when given. With no `wid`, tests use `vo=null`, `ao=null`.
 - An event thread drains mpv events (woken by the wakeup callback, no busy loop), keeps a `PlaybackState` and calls the listener. Listener methods: `on_state_changed(PlaybackState)`, `on_file_loaded(MediaInfo)`, `on_end_of_file(EndReason)`, `on_error(String)`. Callbacks run on the event thread; the UI marshals them.
 - `PlaybackState`: path, position, duration, paused, volume, muted, speed, current audio/sub track ids, eof reached, buffering.
-- `MediaInfo`: path, duration, title, video size, list of `Track { id, kind (Video/Audio/Subtitle), title, lang, codec, default, forced, external }`, chapters `{ title, start }`.
+- `MediaInfo`: path, duration, title, kind (`MediaKind`), artist, album, video size, list of `Track { id, kind (Video/Audio/Subtitle), title, lang, codec, default, forced, external, albumart }`, chapters `{ title, start }`.
 - Commands: `open(path)`, `toggle_pause()`, `set_paused(bool)`, `seek_absolute(secs)`, `seek_relative(secs)`, `set_volume(0..=130)`, `set_muted`, `set_speed(0.25..=4.0)`, `select_audio(id)`, `select_subtitle(Option<id>)`, `add_subtitle_file(path)`, `next_chapter()` / `previous_chapter()`, `screenshot(path)`, `next_in_folder()` / `previous_in_folder()`, `shutdown()`.
 - On `FileLoaded`: apply the track choice (see `tracks`), then resume (see `resume`).
 - `open` and the folder navigation keep a `FolderPlaylist` for the current file.
@@ -34,10 +34,15 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 ### `resume` — positions (unit-tested)
 - Store in `<data dir>/resume.json`: key = hash of (absolute path, file size, modified time) → `{ position, duration, updated_at }`. Keep at most 1000 entries, dropping the oldest.
 - Save on pause, on seek, every 15 s while playing, on file change and on shutdown.
-- Resume only when position > 15 s and position < duration − 30 s and position < 95 % of duration; clear the entry when the file reaches its end.
+- Resume only when position > 15 s and position < duration − 30 s and position < 95 % of duration; clear the entry when the file reaches its end. For audio, resume only files at least 20 minutes long: `ResumeRules.min_duration` uses `AUDIO_MIN_RESUME_DURATION = 1200` seconds.
+
+### `formats` — media kinds
+- `MediaKind { Video, Audio }`; `kind_of_path` classifies paths by extension. Unknown extensions default to video for folder playlist selection.
+- `VIDEO_EXTENSIONS`: mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv, 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro.
+- `AUDIO_EXTENSIONS`: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga.
 
 ### `playlist` — folder playlist (unit-tested)
-- `FolderPlaylist::for_file(path)`: siblings with video extensions (mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv), sorted with natural, case-insensitive order (`ep2` before `ep10`), current index, `next()` / `previous()` without wrap-around.
+- `FolderPlaylist::for_file(path)`: siblings of the same kind as the opened file, sorted with natural, case-insensitive order (`ep2` before `ep10`), current index, `next()` / `previous()` without wrap-around. An unknown opened extension selects videos.
 
 ### `settings` — user settings (unit-tested)
 - `Settings` struct (serde, TOML) with defaults: `audio_languages = ["<os language>", "en"]`, `subtitle_languages` the same, `subtitle_mode = "auto"`, `volume = 100`, `remember_position = true`, `hardware_decoding = true`, `seek_step_secs = 5`, `volume_step = 5`.
@@ -48,6 +53,7 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 ### `thumbnails` — seek previews
 - `ThumbnailGenerator::new(lib, cache_dir)` owns a second, headless mpv (`vo=image`, `vo-image-format=jpg`, `vo-image-jpeg-quality=80`, `ao=null`, `hr-seek=no`, `vf=scale=320:-2`, `frames=1`, output dir under the cache).
 - `thumbnail_at(path, secs) -> Result<PathBuf>`: returns a cached JPEG for (file key, time bucket of 5 s) or produces one. Requests run on a worker thread; a newer request for the same file cancels pending older ones. If producing thumbnails this way does not work with this libmpv build, document why in the module and return `CoreError::Unsupported`.
+- `ThumbnailGenerator::cover_art`: use embedded cover art if present; otherwise look for sibling `cover`, `folder`, `front` or `albumart` with a `.jpg`, `.jpeg` or `.png` extension; return `None` if none exists.
 
 ## Render API (macOS)
 

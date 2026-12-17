@@ -1,9 +1,11 @@
 //! Top-level window and video container: creation, dark frame, DPI, geometry, fullscreen.
 
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lanterna_core::WindowGeometry;
+use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -15,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
     HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW,
-    WS_EX_TOPMOST, WS_THICKFRAME,
+    IsIconic, IsZoomed, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_THICKFRAME,
     RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
     WINDOWPLACEMENT, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_OVERLAPPEDWINDOW,
@@ -32,9 +34,12 @@ const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");
 /// Fullscreen and "has the user shaped the window" bookkeeping.
 pub struct WindowState {
     pub fullscreen: bool,
+    pub audio: bool,
+    pub audio_width: Option<u32>,
+    pub audio_size_pending: bool,
     saved_style: isize,
     saved_place: WINDOWPLACEMENT,
-    /// The user moved, resized, maximised or restored geometry: do not auto-fit to the video.
+    /// The user moved, resized, maximised or restored geometry: skip the Custom mode auto-fit.
     pub user_shaped: bool,
     /// What to restore when leaving Picture-in-Picture; `Some` while the compact window is active.
     pip: Option<PipSaved>,
@@ -49,7 +54,10 @@ struct PipSaved {
 
 impl WindowState {
     pub fn new(user_shaped: bool) -> WindowState {
-        WindowState { fullscreen: false, saved_style: 0, saved_place: WINDOWPLACEMENT::default(), user_shaped, pip: None }
+        WindowState {
+            fullscreen: false, audio: false, audio_width: None, audio_size_pending: false,
+            saved_style: 0, saved_place: WINDOWPLACEMENT::default(), user_shaped, pip: None,
+        }
     }
 
     pub fn is_pip(&self) -> bool {
@@ -60,6 +68,8 @@ impl WindowState {
 /// Mirrors `WindowState::is_pip` for the window procedure, which must answer `WM_NCCALCSIZE`
 /// and `WM_GETMINMAXINFO` without touching the application state.
 static PIP_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Audio resize rules apply to the framed window, including while its placement is restored.
+static AUDIO_FRAMED: AtomicBool = AtomicBool::new(false);
 /// Width / height the Picture-in-Picture window keeps while it is resized (`f32` bits).
 static PIP_ASPECT: AtomicU32 = AtomicU32::new(0);
 
@@ -129,6 +139,91 @@ unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
 const MAIN_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
     windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
 
+const AUDIO_WIDTH_FILE: &str = "audio-width";
+
+/// Read only when the first audio file is classified, on the core listener thread.
+pub fn load_audio_width(dir: &Path) -> Option<u32> {
+    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE)).ok()?.trim().parse::<u32>().ok()
+        .filter(|&w| w >= theme::AUDIO_MIN_W)
+}
+
+pub fn save_audio_width(dir: &Path, width: u32) -> std::io::Result<()> {
+    let temp = dir.join("audio-width.tmp");
+    std::fs::write(&temp, width.to_string())?;
+    std::fs::rename(temp, dir.join(AUDIO_WIDTH_FILE))
+}
+
+pub fn audio_framed() -> bool {
+    AUDIO_FRAMED.load(Ordering::Relaxed)
+}
+
+pub fn audio_outer_size(dpi: u32, width: u32) -> (i32, i32) {
+    let px = |dip: u32| (f64::from(dip) * f64::from(dpi) / 96.0).round() as i32;
+    let mut r = RECT { right: px(width), bottom: px(theme::AUDIO_CLIENT_H), ..RECT::default() };
+    // SAFETY: valid RECT; the maximize box has no bearing on the frame thickness.
+    unsafe { let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi); }
+    (r.right - r.left, r.bottom - r.top)
+}
+
+pub fn normal(hwnd: HWND) -> bool {
+    // SAFETY: plain queries.
+    unsafe { !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool() }
+}
+
+pub fn set_audio_mode(hwnd: HWND, state: &mut WindowState, on: bool) {
+    state.audio = on;
+    state.audio_size_pending = on;
+    AUDIO_FRAMED.store(on && !state.fullscreen, Ordering::Relaxed);
+    if !on && state.fullscreen {
+        // Fullscreen may have been entered from the compact window.
+        state.saved_style |= WS_MAXIMIZEBOX.0 as isize;
+    } else if !on {
+        set_maximize_box(hwnd, true);
+    }
+}
+
+fn set_maximize_box(hwnd: HWND, enabled: bool) {
+    // SAFETY: updates the style and frame of our own window.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let mask = WS_MAXIMIZEBOX.0 as isize;
+        let updated = if enabled { style | mask } else { style & !mask };
+        if updated != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, updated);
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+}
+
+/// Adjusts the framed window at its current position, keeping it inside the work area.
+pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
+    if state.fullscreen || !normal(hwnd) {
+        return;
+    }
+    state.audio_size_pending = false;
+    set_maximize_box(hwnd, false);
+    // SAFETY: querying and resizing our own window.
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        let dpi = dpi_of(hwnd);
+        let requested = state.audio_width.unwrap_or(theme::AUDIO_CLIENT_W);
+        let work = work_area(&r);
+        let (min, _) = audio_outer_size(dpi, theme::AUDIO_MIN_W);
+        let work_width = work.right - work.left;
+        // Limit the request before computing the framed size, including for hand-edited settings.
+        let max_dip = ((work_width.max(0) as f64 * 96.0) / f64::from(dpi)).ceil() as u32;
+        let (w, h) = audio_outer_size(dpi, requested.clamp(theme::AUDIO_MIN_W, max_dip.max(theme::AUDIO_MIN_W)));
+        let w = w.min(work_width.max(min));
+        let x = r.left.clamp(work.left, (work.right - w).max(work.left));
+        let y = r.top.clamp(work.top, (work.bottom - h).max(work.top));
+        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 /// Requested placement of the main window in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
@@ -178,7 +273,7 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
 
 /// Creates the (hidden) main window and its disabled video container child.
 pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<(HWND, HWND)> {
-    let title = wide(crate::strings::APP_NAME);
+    let title = wide(crate::strings::app_name());
     // SAFETY: classes are registered; all pointers outlive the calls.
     unsafe {
         let (x, y) = p.pos.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
@@ -260,8 +355,26 @@ pub fn fit_client_size(video: (u32, u32), available: (i32, i32), fraction: f32, 
     (w.min(available.0.max(1)), h.min(available.1.max(1)))
 }
 
-/// Resizes and centres the window so the video fills about 70 % of the work area.
-pub fn fit_to_video(hwnd: HWND, video: (u32, u32)) {
+/// Scales video pixels to client pixels, subject to the minimum size and available work area.
+pub fn scaled_client_size(video: (u32, u32), scale: f32, available: (i32, i32), min: (i32, i32)) -> (i32, i32) {
+    let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
+    let (aw, ah) = (available.0.max(0), available.1.max(0));
+    let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
+    let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
+    // The work area takes precedence if the minimum cannot fit at the video's aspect ratio.
+    let scale = f64::from(scale).max(minimum).min(maximum);
+    ((vw * scale).round() as i32, (vh * scale).round() as i32)
+}
+
+/// Places an outer window around a centre while keeping it inside the work area.
+pub fn place_around_center(center: (i32, i32), outer: (i32, i32), work: RECT) -> (i32, i32) {
+    let x = (center.0 - outer.0 / 2).clamp(work.left, (work.right - outer.0).max(work.left));
+    let y = (center.1 - outer.1 / 2).clamp(work.top, (work.bottom - outer.1).max(work.top));
+    (x, y)
+}
+
+/// Resizes the normal window for a video, using the work area of its current monitor.
+pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_monitor: bool) {
     let dpi = dpi_of(hwnd);
     // SAFETY: plain Win32 queries with valid pointers.
     unsafe {
@@ -279,10 +392,27 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32)) {
             (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,
             (theme::MIN_CLIENT_H as f32 * dpi as f32 / 96.0) as i32,
         );
-        let (cw, ch) = fit_client_size(video, avail, theme::FIT_FRACTION, min);
+        let scale = match mode {
+            WindowSize::Half => Some(0.5),
+            WindowSize::Original => Some(1.0),
+            WindowSize::Double => Some(2.0),
+            WindowSize::Custom => None,
+        };
+        let (cw, ch) = match scale {
+            Some(scale) => scaled_client_size(video, scale, avail, min),
+            None => fit_client_size(video, avail, theme::FIT_FRACTION, min),
+        };
         let (ow, oh) = (cw + fw, ch + fh);
-        let x = work.left + ((work.right - work.left) - ow) / 2;
-        let y = work.top + ((work.bottom - work.top) - oh) / 2;
+        let (x, y) = if center_on_monitor || mode == WindowSize::Custom {
+            (work.left + ((work.right - work.left) - ow) / 2, work.top + ((work.bottom - work.top) - oh) / 2)
+        } else {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_err() {
+                return;
+            }
+            let center = (r.left + (r.right - r.left) / 2, r.top + (r.bottom - r.top) / 2);
+            place_around_center(center, (ow, oh), work)
+        };
         let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
@@ -319,6 +449,9 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
     // SAFETY: standard window style/placement manipulation on our own window.
     unsafe {
         if !state.fullscreen {
+            if state.audio {
+                AUDIO_FRAMED.store(false, Ordering::Relaxed);
+            }
             state.saved_place.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
             let _ = GetWindowPlacement(hwnd, &mut state.saved_place);
             state.saved_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
@@ -342,8 +475,15 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER,
             );
             state.fullscreen = false;
+            if state.audio {
+                AUDIO_FRAMED.store(true, Ordering::Relaxed);
+                state.audio_size_pending = true;
+                fit_to_audio(hwnd, state);
+            }
         }
-        state.user_shaped = true;
+        if !state.audio {
+            state.user_shaped = true;
+        }
     }
 }
 
@@ -533,6 +673,37 @@ mod tests {
 
     fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
         RECT { left: l, top: t, right: r, bottom: b }
+    }
+
+    #[test]
+    fn scales_video_in_physical_pixels() {
+        let min = (480, 270);
+        assert_eq!(scaled_client_size((1920, 1080), 1.0, (2560, 1400), min), (1920, 1080));
+        assert_eq!(scaled_client_size((1920, 1080), 0.5, (2560, 1400), min), (960, 540));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (4000, 2400), min), (3840, 2160));
+        assert_eq!(scaled_client_size((640, 360), 0.5, (2560, 1400), min), min);
+        assert_eq!(scaled_client_size((640, 480), 0.5, (2560, 1400), min), (480, 360));
+    }
+
+    #[test]
+    fn scaled_video_fits_with_its_aspect_ratio() {
+        let min = (480, 270);
+        assert_eq!(scaled_client_size((3840, 2160), 1.0, (1920, 1040), min), (1849, 1040));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (1920, 1080), min), (1920, 1080));
+        assert_eq!(scaled_client_size((1920, 1080), 2.0, (1700, 1040), min), (1700, 956));
+        assert_eq!(scaled_client_size((640, 360), 0.5, (400, 250), min), (400, 225));
+    }
+
+    #[test]
+    fn placement_preserves_the_center_unless_it_hits_a_work_area_edge() {
+        let work = rect(-1000, 40, 0, 840);
+        let outer = (400, 300);
+        assert_eq!(place_around_center((-500, 440), outer, work), (-700, 290));
+        assert_eq!(place_around_center((-950, 440), outer, work), (-1000, 290));
+        assert_eq!(place_around_center((-50, 440), outer, work), (-400, 290));
+        assert_eq!(place_around_center((-500, 80), outer, work), (-700, 40));
+        assert_eq!(place_around_center((-500, 800), outer, work), (-700, 540));
+        assert_eq!(place_around_center((-950, 800), outer, work), (-1000, 540));
     }
 
     #[test]

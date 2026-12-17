@@ -4,6 +4,7 @@
 //! changes.
 
 use super::gfx::{Canvas, Result};
+use crate::strings::{self, Key};
 use crate::theme::{self, Color};
 use crate::util::Rect;
 
@@ -23,7 +24,12 @@ fn at(c: f32, bearing: f32, radius: f32) -> (f32, f32) {
 }
 
 /// Cardinal letters at their bearings: north is the straight-ahead direction of the file.
-const CARDINALS: [(f32, &str); 4] = [(0.0, "N"), (90.0, "E"), (180.0, "S"), (270.0, "O")];
+const CARDINALS: [(f32, Key); 4] = [
+    (0.0, Key::CompassNorth),
+    (90.0, Key::CompassEast),
+    (180.0, Key::CompassSouth),
+    (270.0, Key::CompassWest),
+];
 
 pub fn draw(c: &Canvas, d: f32, view: CompassView, hot: bool) -> Result<()> {
     let mid = d / 2.0;
@@ -53,7 +59,7 @@ pub fn draw(c: &Canvas, d: f32, view: CompassView, hot: bool) -> Result<()> {
     for (bearing, letter) in CARDINALS {
         let (x, y) = at(mid, bearing - view.yaw, r * 0.66);
         let colour = if bearing == 0.0 { theme::WARM } else { theme::TEXT };
-        c.text(letter, Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), &c.fonts.compass, colour);
+        c.text(strings::text(letter), Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), &c.fonts.compass, colour);
     }
     c.fill_circle(mid, mid, 2.0, theme::TEXT);
     Ok(())

@@ -16,9 +16,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
+use lanterna_core::formats::MediaKind;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use crate::strings::Key;
 use crate::timing;
 
 /// Posted to the main window when `Events` has something to drain.
@@ -27,7 +29,7 @@ pub const WM_CORE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     State(PlaybackState),
-    Loaded(MediaInfo),
+    Loaded(MediaInfo, Option<u32>),
     /// The loaded file's track list changed (an external subtitle was added, ...).
     TracksChanged(Vec<Track>),
     Ended(EndReason),
@@ -40,8 +42,10 @@ pub enum CoreEvent {
     Ready,
     /// The player could not be created.
     Failed(String),
-    /// Text for the on-screen display, from a worker thread.
-    Notice(String),
+    /// String key for the on-screen display, from a worker thread.
+    Notice(Key),
+    /// Version to announce on the on-screen display after an update.
+    UpdateNotice(String),
     /// The worker finished shutting the player down.
     ShutdownDone,
 }
@@ -101,32 +105,41 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The core listener: forwards everything to [`Events`].
-pub struct UiListener(pub Arc<Events>);
+struct UiListener {
+    events: Arc<Events>,
+    config_dir: PathBuf,
+    audio_width: OnceLock<Option<u32>>,
+}
 
 impl PlayerListener for UiListener {
     fn on_state_changed(&self, state: PlaybackState) {
-        self.0.push(CoreEvent::State(state));
+        self.events.push(CoreEvent::State(state));
     }
     fn on_file_loaded(&self, info: MediaInfo) {
         timing::mark_loaded_at(info.loaded_at);
-        self.0.push(CoreEvent::Loaded(info));
+        let audio_width = if info.kind == MediaKind::Audio {
+            *self.audio_width.get_or_init(|| crate::window::load_audio_width(&self.config_dir))
+        } else {
+            None
+        };
+        self.events.push(CoreEvent::Loaded(info, audio_width));
     }
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
-        self.0.push(CoreEvent::TracksChanged(tracks));
+        self.events.push(CoreEvent::TracksChanged(tracks));
     }
     fn on_end_of_file(&self, reason: EndReason) {
-        self.0.push(CoreEvent::Ended(reason));
+        self.events.push(CoreEvent::Ended(reason));
     }
     fn on_error(&self, message: String) {
-        self.0.push(CoreEvent::Error(message));
+        self.events.push(CoreEvent::Error(message));
     }
     fn on_projection_changed(&self, projection: Projection) {
-        self.0.push(CoreEvent::Projection(projection));
+        self.events.push(CoreEvent::Projection(projection));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
             timing::mark_first_frame();
-            self.0.push(CoreEvent::FirstFrame);
+            self.events.push(CoreEvent::FirstFrame);
         }
     }
 }
@@ -136,6 +149,7 @@ pub struct BootParams {
     /// Native handle of the video container window.
     pub wid: i64,
     pub settings: Settings,
+    pub config_dir: PathBuf,
     pub data_dir: PathBuf,
     pub file: Option<PathBuf>,
     pub mpv_options: Vec<(String, String)>,
@@ -206,7 +220,8 @@ fn worker_main(shared: &Shared, events: &Arc<Events>, libmpv: &PathBuf, boot: &R
     config.settings = params.settings;
     config.mpv_options = vec![("gpu-api".to_string(), "d3d11".to_string())];
     config.mpv_options.extend(params.mpv_options);
-    let player = match Player::new(config, Arc::new(UiListener(Arc::clone(events)))) {
+    let listener = UiListener { events: Arc::clone(events), config_dir: params.config_dir, audio_width: OnceLock::new() };
+    let player = match Player::new(config, Arc::new(listener)) {
         Ok(p) => p,
         Err(e) => {
             log::error!("cannot create the player: {e}");
@@ -294,8 +309,8 @@ impl Engine {
     pub fn run_notify(
         &self,
         what: &'static str,
-        ok: String,
-        failed: &'static str,
+        ok: Key,
+        failed: Key,
         f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static,
     ) {
         let events = Arc::clone(&self.events);
@@ -305,7 +320,7 @@ impl Engine {
                 Ok(()) => events.push(CoreEvent::Notice(ok)),
                 Err(e) => {
                     log::warn!("{what}: {e}");
-                    events.push(CoreEvent::Notice(failed.to_string()));
+                    events.push(CoreEvent::Notice(failed));
                 }
             }),
         );

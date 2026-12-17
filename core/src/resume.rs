@@ -13,6 +13,8 @@ use crate::util::write_atomic;
 pub const RESUME_FILE: &str = "resume.json";
 /// Maximum number of remembered files.
 pub const MAX_ENTRIES: usize = 1000;
+/// Minimum length in seconds for remembering a position in an audio file.
+pub const AUDIO_MIN_RESUME_DURATION: f64 = 1200.0;
 
 /// One remembered position.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,8 @@ pub struct ResumeEntry {
 /// relax them because the sample files are short.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResumeRules {
+    /// Remember positions only in files at least this many seconds long.
+    pub min_duration: f64,
     /// Resume only after this many seconds.
     pub min_position: f64,
     /// Resume only when at least this many seconds remain.
@@ -36,16 +40,19 @@ pub struct ResumeRules {
 
 impl Default for ResumeRules {
     fn default() -> Self {
-        ResumeRules { min_position: 15.0, end_margin: 30.0, max_fraction: 0.95 }
+        ResumeRules { min_duration: 0.0, min_position: 15.0, end_margin: 30.0, max_fraction: 0.95 }
     }
 }
 
 impl ResumeRules {
+    pub(crate) fn accepts_duration(&self, duration: f64) -> bool {
+        duration.is_finite() && duration > 0.0 && duration >= self.min_duration
+    }
+
     /// True when `position` of `duration` should be resumed.
     pub fn should_resume(&self, position: f64, duration: f64) -> bool {
         position.is_finite()
-            && duration.is_finite()
-            && duration > 0.0
+            && self.accepts_duration(duration)
             && position > self.min_position
             && position < duration - self.end_margin
             && position < duration * self.max_fraction
@@ -146,6 +153,16 @@ mod tests {
         assert!(!r.should_resume(96.0, 100.0));
         assert!(!r.should_resume(20.0, 0.0));
         assert!(!r.should_resume(f64::NAN, 100.0));
+    }
+
+    #[test]
+    fn minimum_duration_is_inclusive_for_resume() {
+        let r = ResumeRules { min_duration: AUDIO_MIN_RESUME_DURATION, ..ResumeRules::default() };
+        assert_eq!(ResumeRules::default().min_duration, 0.0);
+        assert!(!r.accepts_duration(1199.9));
+        assert!(r.accepts_duration(1200.0));
+        assert!(!r.should_resume(120.0, 1199.9));
+        assert!(r.should_resume(120.0, 1200.0));
     }
 
     #[test]

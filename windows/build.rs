@@ -1,4 +1,4 @@
-//! Embeds the application manifest and icon, and copies libmpv and its licences next to the built executable.
+//! Embeds Windows resources and stages libmpv and its licences.
 
 use std::path::PathBuf;
 use std::{env, fs};

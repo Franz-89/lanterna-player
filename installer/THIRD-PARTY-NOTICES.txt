@@ -52,7 +52,7 @@ archive at the URL listed next to it. The script that builds libmpv-2.dll from t
 archives (versions, SHA-256 checks and exact build flags) is build-libmpv.sh, published
 with the rebuild steps at:
 
-  https://github.com/Franz-89/lanterna-player/tree/main/libmpv
+  https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv
 
 Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
 above.

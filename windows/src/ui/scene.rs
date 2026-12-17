@@ -1,13 +1,16 @@
 //! Retained compositor layers. A changing label, playhead or preview never
 //! invalidates the glass behind it. All positions below the root are local.
 
-use windows::Win32::Foundation::HWND;
+use std::sync::Arc;
 
+use windows::Win32::Foundation::HWND;
 use super::anim::settle;
 use super::bottom_bar::{self, BarMode};
-use super::gfx::{Canvas, Gfx, Panel, Result};
+use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
-use super::{Ui, compass, empty};
+use super::thumb::CoverArt;
+use super::{ThumbBitmap, Ui, compass, empty};
+use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::util::Rect;
 
@@ -38,6 +41,11 @@ struct Hover {
     id: WidgetId,
     layer: Panel,
     slider: Option<Slider>,
+}
+
+struct AudioLayer {
+    panel: Panel,
+    art: Option<(Arc<CoverArt>, ThumbBitmap)>,
 }
 
 #[derive(Default)]
@@ -88,6 +96,7 @@ pub(super) struct Scene {
     lantern: Panel,
     empty: Panel,
     empty_widgets: Widgets,
+    empty_language: Option<Lang>,
     top: Panel,
     title: String,
     title_width: f32,
@@ -102,6 +111,7 @@ pub(super) struct Scene {
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
     compass: Glass,
+    audio: Option<AudioLayer>,
 }
 
 impl Scene {
@@ -112,6 +122,7 @@ impl Scene {
             lantern: Panel::new(&gfx, &gfx.root)?,
             empty: Panel::new(&gfx, &gfx.root)?,
             empty_widgets: Widgets::default(),
+            empty_language: None,
             top: Panel::new(&gfx, &gfx.root)?,
             title: String::new(),
             title_width: 0.0,
@@ -126,18 +137,71 @@ impl Scene {
             tooltip_size: (0.0, 0.0),
             settings: None,
             compass: Glass::new(&gfx)?,
+            audio: None,
             gfx,
         })
     }
 
     pub fn present(&mut self, ui: &Ui) -> Result<()> {
         self.empty_state(ui)?;
+        if ui.audio.is_some() || self.audio.is_some() {
+            self.audio(ui)?;
+        }
         self.controls(ui)?;
         self.compass(ui)?;
         self.feedback(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
         self.gfx.commit()
+    }
+
+    pub fn refresh_text_formats(&mut self) -> Result<()> {
+        self.gfx.fonts = Fonts::new()?;
+        self.title.clear();
+        self.title_width = 0.0;
+        self.message.clear();
+        self.bar_widgets.painted.clear();
+        Ok(())
+    }
+
+    fn audio(&mut self, ui: &Ui) -> Result<()> {
+        let Some(view) = &ui.audio else {
+            if let Some(layer) = self.audio.take() {
+                // SAFETY: this visual belongs to the root.
+                unsafe { self.gfx.root.RemoveVisual(&layer.panel.visual)? };
+            }
+            return Ok(());
+        };
+        let layer = match &mut self.audio {
+            Some(layer) if !view.dirty.get() => return layer.panel.set_opacity(1.0 - 0.58 * ui.settings_t()),
+            Some(layer) => layer,
+            None => {
+                let panel = Panel::new(&self.gfx, &self.gfx.root)?;
+                // SAFETY: the bar and this visual share the root. Keep the artwork below the controls and OSD.
+                unsafe {
+                    self.gfx.root.RemoveVisual(&panel.visual)?;
+                    self.gfx.root.AddVisual(&panel.visual, false, &self.bar.back.visual)?;
+                }
+                self.audio.insert(AudioLayer { panel, art: None })
+            }
+        };
+        match &view.cover {
+            Some(cover) if !layer.art.as_ref().is_some_and(|(cached, _)| Arc::ptr_eq(cover, cached)) => {
+                layer.art = Some((Arc::clone(cover), ThumbBitmap::new(&self.gfx, &cover.image)?));
+            }
+            None => layer.art = None,
+            Some(_) => {}
+        }
+        let layout = ui.audio_layout().unwrap();
+        let r = layout.bounds;
+        let s = ui.scale;
+        layer.panel.set_opacity(1.0 - 0.58 * ui.settings_t())?;
+        layer.panel.set_offset(r.x * s, r.y * s)?;
+        layer.panel.paint(&self.gfx, (r.w, r.h), s, true, |c| {
+            layout.draw(c, layer.art.as_ref().map(|(_, bitmap)| bitmap), &ui.title, &view.details)
+        })?;
+        view.dirty.set(false);
+        Ok(())
     }
 
     fn empty_state(&mut self, ui: &Ui) -> Result<()> {
@@ -158,10 +222,12 @@ impl Scene {
             self.lantern.set_scale_about_center(k, g * s, g * s)?;
             self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
             let widgets = &ui.empty_widgets;
-            let changed = self.empty_widgets.changed(widgets);
+            let language = strings::language();
+            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language);
             self.empty.paint(&self.gfx, (w, h), s, changed, |c| empty::draw(c, widgets))?;
             if changed {
                 self.empty_widgets.painted.clone_from(widgets);
+                self.empty_language = Some(language);
             }
             self.empty_widgets.sync(&self.gfx, &self.empty, s, widgets)?;
             ui.empty_dirty.set(false);
@@ -172,7 +238,7 @@ impl Scene {
     fn controls(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
         let t = ui.controls_t;
-        let show_title = ui.bar.mode == BarMode::Full && !ui.title.is_empty();
+        let show_title = ui.bar.mode == BarMode::Full && ui.audio.is_none() && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
         self.bar.back.set_opacity(t * (1.0 - 0.58 * ui.settings_t()))?;
         if t <= 0.0 {
@@ -197,7 +263,8 @@ impl Scene {
         let r = ui.bar_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
-        self.bar.place(&self.gfx, s, body, body.h / 2.0, theme::GLASS)?;
+        let radius = if ui.bar.mode == BarMode::Audio { 12.0 } else { body.h / 2.0 };
+        self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {
             let widgets = &ui.bar.widgets;
             let changed = self.bar_widgets.changed(widgets);
@@ -267,7 +334,7 @@ impl Scene {
                 theme::OSD_TOP.min(((ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - h - 8.0).max(6.0))
             } else if ui.bar.mode == BarMode::Pip {
                 8.0
-            } else if ui.controls_t > 0.0 && self.title_width + theme::TOP_PAD_X + 12.0 > x {
+            } else if ui.audio.is_none() && ui.controls_t > 0.0 && self.title_width + theme::TOP_PAD_X + 12.0 > x {
                 54.0
             } else {
                 theme::OSD_TOP

@@ -113,7 +113,7 @@ import Testing
     @Test func extensionsMatchCoreList() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("core/src/playlist.rs")
+            .appendingPathComponent("core/src/formats.rs")
         let source = try String(contentsOf: coreURL, encoding: .utf8)
         let start = try #require(source.range(of: "VIDEO_EXTENSIONS: &[&str] ="))
         let rest = source[start.upperBound...]
