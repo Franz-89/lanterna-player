@@ -15,6 +15,8 @@ pub struct Args {
     pub dir: Option<PathBuf>,
     /// Hidden `--test-root <dir>`: run entirely inside a sandbox (see `Environment`).
     pub test_root: Option<PathBuf>,
+    /// Hidden `--wait-handle=<n>`: the relocated uninstaller waits for this inherited process handle.
+    pub wait_handle: Option<usize>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Args> {
@@ -27,6 +29,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Args> {
         }
         if let Some(value) = arg.to_str().and_then(|text| text.strip_prefix("--test-root=")) {
             options.test_root = Some(required(Some(value.into()), "--test-root")?.into());
+            continue;
+        }
+        if let Some(value) = arg.to_str().and_then(|text| text.strip_prefix("--wait-handle=")) {
+            options.wait_handle = Some(value.parse().map_err(|_|
+                io::Error::new(io::ErrorKind::InvalidInput, "Invalid --wait-handle"))?);
             continue;
         }
         let units: Vec<_> = arg.encode_wide().collect();
@@ -75,13 +82,36 @@ impl log::Log for FileLog {
     }
 }
 
+/// Finds `--test-root` before full parsing, so a bad argument elsewhere cannot leave the sandbox.
+fn scan_test_root(args: &[OsString]) -> Option<PathBuf> {
+    let mut found = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--test-root" {
+            found = iter.next().filter(|value| !value.is_empty()).map(PathBuf::from);
+        } else if let Some(value) = arg.to_str().and_then(|text| text.strip_prefix("--test-root="))
+            && !value.is_empty()
+        {
+            found = Some(PathBuf::from(value));
+        }
+    }
+    found
+}
+
 fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Result<()> {
     let default = test_root.map_or_else(std::env::temp_dir, std::path::Path::to_path_buf)
         .join("Lanterna-Setup.log");
     if let Some(root) = test_root {
         std::fs::create_dir_all(root)?;
     }
-    let path = path.map_or(default.as_path(), std::path::Path::new);
+    let mut path = path.map(std::path::Path::new);
+    if let (Some(root), Some(requested)) = (test_root, path)
+        && !crate::is_inside(requested, root).unwrap_or(false)
+    {
+        eprintln!("Ignoring /LOG outside the test root: {}", requested.display());
+        path = None;
+    }
+    let path = path.unwrap_or(default.as_path());
     let file = OpenOptions::new().create(true).append(true).open(path)
         .map_err(|error| io::Error::new(error.kind(), format!("Cannot open log {}: {error}", path.display())))?;
     log::set_boxed_logger(Box::new(FileLog(Mutex::new(file)))).map_err(io::Error::other)?;
@@ -90,16 +120,43 @@ fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Re
 }
 
 pub fn run(action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
-    let args = parse(std::env::args_os().skip(1));
+    let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let test_root = scan_test_root(&raw);
+    let args = parse(raw);
     let path = args.as_ref().ok().and_then(|args| args.log.as_deref()).map(std::path::Path::as_os_str);
-    let test_root = args.as_ref().ok().and_then(|args| args.test_root.as_deref());
-    let result = open_log(path, test_root).and_then(|()| args.and_then(action));
-    match result {
+    // A log that cannot be opened must never stop an installation.
+    if let Err(error) = open_log(path, test_root.as_deref()) {
+        eprintln!("File logging is off: {error}");
+    }
+    match args.and_then(action) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log::error!("{error}");
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_root_is_found_before_parsing() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(scan_test_root(&args(&["/DIR=", "--test-root", r"C:\sb"])), Some(PathBuf::from(r"C:\sb")));
+        assert_eq!(scan_test_root(&args(&[r"--test-root=C:\sb", "/BAD"])), Some(PathBuf::from(r"C:\sb")));
+        assert_eq!(scan_test_root(&args(&["/VERYSILENT"])), None);
+    }
+
+    #[test]
+    fn log_outside_the_test_root_is_ignored() {
+        let root = std::env::temp_dir().join(format!("LanternaSetupTest-log-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("LanternaSetupTest-outside-{}.log", std::process::id()));
+        let _ = open_log(Some(outside.as_os_str()), Some(&root));
+        assert!(!outside.exists());
+        assert!(root.join("Lanterna-Setup.log").exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

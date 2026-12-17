@@ -3,7 +3,7 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, RPC_E_CHANGED_MODE, WIN32_ERROR};
 use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -86,19 +86,29 @@ pub(crate) fn notify_associations(registry: &Registry) {
     }
 }
 
-pub(crate) struct Apartment;
+pub(crate) struct Apartment {
+    initialized: bool,
+}
 
 impl Apartment {
     pub(crate) fn enter() -> io::Result<Self> {
         // Every successful initialization, including S_FALSE, is balanced by CoUninitialize.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok().map_err(com_error)?;
-        Ok(Self)
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if result == RPC_E_CHANGED_MODE {
+            // The thread already uses another model (MTA). Shell links marshal there, and that
+            // initialization is not ours to undo.
+            return Ok(Self { initialized: false });
+        }
+        result.ok().map_err(com_error)?;
+        Ok(Self { initialized: true })
     }
 }
 
 impl Drop for Apartment {
     fn drop(&mut self) {
-        unsafe { CoUninitialize() };
+        if self.initialized {
+            unsafe { CoUninitialize() };
+        }
     }
 }
 

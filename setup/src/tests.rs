@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::*;
 use crate::registry::Entry;
+use std::path::PathBuf;
 
 const INNO: &str = include_str!("../../installer/lanterna.iss");
 const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
@@ -232,4 +233,85 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     let empty = actual.iter().position(|op| *op == Removal::EmptyKey(PRODUCT_KEY.into())).unwrap();
     assert!(actual[..empty].contains(&Removal::Value(PRODUCT_KEY.into(), "Language".into())));
     assert!(actual[..empty].contains(&Removal::Tree(r"Software\Lanterna\Capabilities".into())));
+}
+
+#[test]
+fn verbatim_and_device_paths_are_normalised() {
+    let plain = path_key(Path::new(r"C:\Users\Alice\AppData\Roaming\Lanterna")).unwrap();
+    assert_eq!(path_key(Path::new(r"\\?\C:\Users\Alice\AppData\Roaming\Lanterna")).unwrap(), plain);
+    assert_eq!(path_key(Path::new(r"\\?\c:\users\alice\..\alice\appdata\roaming\lanterna")).unwrap(), plain);
+    assert_eq!(path_key(Path::new(r"\\?\UNC\server\share\x")).unwrap(), path_key(Path::new(r"\\server\share\x")).unwrap());
+    assert!(path_key(Path::new(r"\\.\C:\Users")).is_err());
+    assert!(path_key(Path::new(r"\\?\GLOBALROOT\Device\x")).is_err());
+    assert!(path_key(Path::new(r"\\?\Volume{1234}\x")).is_err());
+
+    // A verbatim /DIR cannot slip past the protected-directory checks.
+    let mut paths = Paths::sandbox(Path::new(r"C:\Users\Alice\Sandbox"));
+    paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox\AppData\Lanterna");
+    let error = Engine::new(paths.clone(), Registry::current_user()).err().unwrap();
+    assert!(error.to_string().contains("protected"), "{error}");
+    paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox\AppData\Lanterna\inside");
+    let error = Engine::new(paths.clone(), Registry::current_user()).err().unwrap();
+    assert!(error.to_string().contains("overlaps"), "{error}");
+    paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox");
+    assert!(Engine::new(paths.clone(), Registry::current_user()).is_err());
+    paths.install_dir = PathBuf::from(r"\\.\C:\Users\Alice\Sandbox\Programs\Lanterna");
+    assert!(Engine::new(paths, Registry::current_user()).is_err());
+}
+
+#[test]
+fn test_mode_refuses_registered_folders_outside_the_root() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-registered-").unwrap();
+    let env = Environment::test(scratch.path()).unwrap();
+    let outside = std::env::temp_dir().join("LanternaSetupTest-not-the-root");
+    for key in [UNINSTALL_KEY, INNO_KEY] {
+        env.registry.set(&Entry { key: key.into(), name: "InstallLocation".into(),
+            value: Value::String(outside.display().to_string()) }).unwrap();
+        let error = Engine::for_environment(Some(scratch.path()), None).err().unwrap();
+        assert!(error.to_string().contains("inside the test root"), "{error}");
+        env.registry.remove(&Removal::Tree(key.into())).unwrap();
+    }
+    // A registered folder inside the root is followed.
+    let inside = scratch.path().join("Elsewhere").join("Lanterna");
+    env.registry.set(&Entry { key: UNINSTALL_KEY.into(), name: "InstallLocation".into(),
+        value: Value::String(inside.display().to_string()) }).unwrap();
+    let engine = Engine::for_environment(Some(scratch.path()), None).unwrap();
+    assert_eq!(path_key(&engine.paths().install_dir).unwrap(), path_key(&inside).unwrap());
+    env.registry.clear_sandbox().unwrap();
+}
+
+#[test]
+fn registry_texts_follow_the_association_language() {
+    let italian = choose_silent(PreviousChoices::default(), Some("it"), &[]);
+    assert_eq!(italian.install.file_type_video, text_in(Lang::It, Key::FileTypeVideo));
+    assert_eq!(italian.install.app_description, text_in(Lang::It, Key::AppDescription));
+    let english = InstallOptions::default();
+    assert_eq!(english.language, "en");
+    assert_eq!(english.file_type_audio, text_in(Lang::En, Key::FileTypeAudio));
+    assert_ne!(english.app_description, italian.install.app_description);
+    // The saved installer language stays as it was while the app language decides the texts.
+    let previous = PreviousChoices { registry_language: Some("it".into()), app_language: Some("de".into()),
+        ..PreviousChoices::default() };
+    let options = choose_silent(previous, None, &[]);
+    assert_eq!(options.install.language, "it");
+    assert_eq!(options.install.file_type_video, text_in(Lang::De, Key::FileTypeVideo));
+}
+
+#[test]
+fn ownership_tells_our_files_from_others() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-owned-").unwrap();
+    let dir = scratch.path();
+    fs::create_dir_all(dir.join("licenses")).unwrap();
+    for file in ["lanterna.exe", "licenses/a.txt", "unins000.exe", "UNINS000.DAT"] {
+        fs::write(dir.join(file), "x").unwrap();
+    }
+    let scan = ownership::scan(dir, &Owned::Inno).unwrap();
+    assert!(!scan.foreign);
+    assert_eq!(scan.known.len(), 4);
+    fs::write(dir.join("keep.txt"), "mine").unwrap();
+    assert!(ownership::scan(dir, &Owned::Inno).unwrap().foreign);
+    assert!(ownership::scan(dir, &Owned::Nothing).unwrap().foreign);
+    fs::remove_file(dir.join("keep.txt")).unwrap();
+    fs::create_dir(dir.join("empty")).unwrap();
+    assert!(ownership::scan(dir, &Owned::Inno).unwrap().foreign);
 }

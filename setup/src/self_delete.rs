@@ -1,56 +1,74 @@
-//! Parks the mapped uninstaller image on the same volume and reaps it after process exit.
+//! Native self-removal of the uninstaller: a copy in the temporary folder removes the install folder.
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows::Win32::UI::Shell::FOLDERID_System;
+use windows::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_HANDLE_OPTIONS, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, PROCESS_SYNCHRONIZE,
+    WaitForSingleObject};
 
 use crate::fs_ops::Scratch;
-use crate::win::known_folder;
+use crate::win::com_error;
 
-const CLEANUP: &str = r"
-$exe = Join-Path $env:LANTERNA_CLEANUP_DIR 'lanterna-uninstall.exe'
-$process = Get-Process -Id ([int]$env:LANTERNA_CLEANUP_PID) -ErrorAction SilentlyContinue
-if ($process) { $process.WaitForExit() }
-for ($i = 0; $i -lt 40; $i++) {
-    try {
-        if ([IO.File]::Exists($exe)) { [IO.File]::Delete($exe) }
-        [IO.Directory]::Delete($env:LANTERNA_CLEANUP_DIR)
-        exit 0
-    } catch { Start-Sleep -Milliseconds 250 }
+pub(crate) const STALE_PREFIX: &str = "Lanterna-uninstall-";
+pub(crate) const WAIT_FLAG: &str = "--wait-handle";
+const WAIT_MILLISECONDS: u32 = 120_000;
+
+/// Copies `exe` into a new folder under `temp_dir` and starts the copy hidden. The copy receives an
+/// inheritable handle of this process and waits for it to end before it removes anything.
+pub(crate) fn relaunch(exe: &Path, temp_dir: &Path, args: impl IntoIterator<Item = OsString>) -> io::Result<()> {
+    let scratch = Scratch::new(temp_dir, STALE_PREFIX)?;
+    let copy = scratch.path().join("lanterna-uninstall.exe");
+    fs::copy(exe, &copy)?;
+    let mut inheritable = HANDLE::default();
+    // A real, inheritable, synchronize-only handle of this very process. Child processes inherit it.
+    unsafe {
+        let current = GetCurrentProcess();
+        DuplicateHandle(current, current, current, &mut inheritable, PROCESS_SYNCHRONIZE.0, true,
+            DUPLICATE_HANDLE_OPTIONS(0)).map_err(com_error)?;
+    }
+    let spawned = Command::new(&copy)
+        .args(args)
+        .arg(format!("{WAIT_FLAG}={}", inheritable.0 as usize))
+        .current_dir(temp_dir)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn();
+    // The child owns its inherited copy. This process no longer needs its own.
+    let _ = unsafe { CloseHandle(inheritable) };
+    spawned?;
+    // The copy cannot delete itself while it runs. The next setup removes stale copies.
+    let _kept = scratch.keep();
+    Ok(())
 }
-exit 1
-";
 
-pub(crate) fn while_parked(exe: &Path, parent: &Path, prefix: &str,
-    uninstall: impl FnOnce() -> io::Result<()>) -> io::Result<()>
-{
-    let scratch = Scratch::new(parent, prefix)?;
-    let parked = scratch.path().join("lanterna-uninstall.exe");
-    fs::rename(exe, &parked)?;
-    let result = schedule(scratch.path()).and_then(|()| uninstall());
-    if let Err(error) = result {
-        if let Err(restore) = fs::rename(&parked, exe) {
-            log::error!("Could not restore the uninstaller at {}: {restore}", exe.display());
-        }
-        Err(error)
-    } else {
-        let _scheduled_directory = scratch.keep();
+/// Waits until the process behind an inherited handle has ended, then closes the handle.
+pub(crate) fn wait_for_exit(handle: usize) -> io::Result<()> {
+    let handle = HANDLE(handle as *mut std::ffi::c_void);
+    // The handle value was inherited from the parent and is owned by this process.
+    let status = unsafe { WaitForSingleObject(handle, WAIT_MILLISECONDS) };
+    let _ = unsafe { CloseHandle(handle) };
+    if status == WAIT_OBJECT_0 {
         Ok(())
+    } else {
+        Err(io::Error::other("The original uninstaller did not exit in time"))
     }
 }
 
-fn schedule(dir: &Path) -> io::Result<()> {
-    let powershell = known_folder(&FOLDERID_System)?.join(r"WindowsPowerShell\v1.0\powershell.exe");
-    Command::new(powershell)
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", CLEANUP])
-        .env("LANTERNA_CLEANUP_DIR", dir)
-        .env("LANTERNA_CLEANUP_PID", std::process::id().to_string())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn()?;
-    Ok(())
+/// Best-effort removal of copies left by earlier uninstallations. Running copies stay.
+pub(crate) fn clean_stale(temp_dir: &Path, keep: Option<&OsStr>) {
+    let Ok(entries) = fs::read_dir(temp_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_copy = name.to_str().and_then(|name| name.strip_prefix(STALE_PREFIX))
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if is_copy && keep != Some(name.as_os_str())
+            && entry.file_type().is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }

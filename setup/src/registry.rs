@@ -12,7 +12,7 @@ use crate::win::{wide, win32};
 
 pub const PRODUCT_KEY: &str = r"Software\Lanterna";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanterna";
-pub(crate) const INNO_KEY: &str =
+pub const INNO_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1";
 const CLASSES: &str = r"Software\Classes";
 const APPLICATION: &str = r"Software\Classes\Applications\lanterna.exe";

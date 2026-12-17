@@ -4,23 +4,26 @@ pub mod payload;
 pub mod registry;
 
 mod fs_ops;
+mod ownership;
 mod self_delete;
 mod win;
 
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use lanterna_core::Settings;
+use lanterna_kit::strings::{Key, Lang, text_in};
 use lanterna_core::settings::SETTINGS_FILE;
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs,
     FOLDERID_RoamingAppData};
 
 use fs_ops::{Scratch, directory_exists, missing_ok, operation_lock, remove_dir};
+use ownership::{MANIFEST_FILE, Owned, Placed, Retired};
 use payload::Manifest;
 pub use registry::Registry;
 use registry::{INNO_KEY, PRODUCT_KEY, Removal, UNINSTALL_KEY, Value};
@@ -117,9 +120,9 @@ impl Environment {
     /// Applies a `/DIR` override. In a test root it must stay inside that root.
     pub fn with_install_dir(mut self, dir: Option<PathBuf>) -> io::Result<Self> {
         if let Some(dir) = dir {
-            let dir = std::path::absolute(dir)?;
+            let dir = normalize(&dir)?;
             if let Some(root) = &self.test_root
-                && !path_key(&dir)?.starts_with(path_key(root)?)
+                && !is_inside(&dir, root)?
             {
                 return Err(io::Error::other("In test mode /DIR must be inside the test root"));
             }
@@ -139,16 +142,23 @@ pub struct InstallOptions {
     pub app_description: String,
 }
 
-impl Default for InstallOptions {
-    fn default() -> Self {
+impl InstallOptions {
+    /// Options whose registry texts are written in `texts`, the association language.
+    pub fn localized(language: &str, texts: Lang) -> Self {
         Self {
             desktop_shortcut: false,
             auto_update: true,
-            language: "en".into(),
-            file_type_video: "File video Lanterna".into(),
-            file_type_audio: "File audio Lanterna".into(),
-            app_description: "Lettore video e musicale veloce e leggero.".into(),
+            language: language.into(),
+            file_type_video: text_in(texts, Key::FileTypeVideo).into(),
+            file_type_audio: text_in(texts, Key::FileTypeAudio).into(),
+            app_description: text_in(texts, Key::AppDescription).into(),
         }
+    }
+}
+
+impl Default for InstallOptions {
+    fn default() -> Self {
+        Self::localized("en", Lang::En)
     }
 }
 
@@ -172,42 +182,32 @@ struct PreviousChoices {
     app_language: Option<String>,
 }
 
-fn match_language(tag: &str) -> Option<&'static str> {
-    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-    let mut parts = tag.split('-');
-    match parts.next().unwrap_or_default() {
-        "it" | "italian" => Some("it"),
-        "en" | "english" => Some("en"),
-        "es" => Some("es"),
-        "fr" => Some("fr"),
-        "de" => Some("de"),
-        "pt" => Some("pt-BR"),
-        "ru" => Some("ru"),
-        "zh" if !parts.any(|part| matches!(part, "tw" | "hk" | "mo" | "hant")) => Some("zh-Hans"),
-        "ja" => Some("ja"),
-        "ko" => Some("ko"),
+/// The kit's matching, plus the language names Inno Setup accepts for `/LANG`.
+fn match_language(tag: &str) -> Option<Lang> {
+    let named = match tag.trim().to_ascii_lowercase().as_str() {
+        "italian" => Some("it"),
+        "english" => Some("en"),
         _ => None,
-    }
+    };
+    lanterna_kit::strings::match_language(named.unwrap_or(tag))
 }
 
 fn choose_silent(previous: PreviousChoices, requested: Option<&str>, windows: &[String]) -> SilentOptions {
-    let system = || windows.iter().find_map(|tag| match_language(tag)).unwrap_or("en");
+    let system = || windows.iter().find_map(|tag| match_language(tag)).unwrap_or(Lang::En);
     let requested = requested.and_then(match_language);
     let installer = previous.registry_language.filter(|tag| !tag.trim().is_empty());
-    let language = installer.clone().unwrap_or_else(|| requested.unwrap_or_else(system).into());
-    let association_language = previous.app_language.as_deref().and_then(match_language)
+    let language = installer.clone().unwrap_or_else(|| requested.unwrap_or_else(system).code().into());
+    let association = previous.app_language.as_deref().and_then(match_language)
         .or_else(|| installer.as_deref().and_then(match_language))
         .or(requested)
-        .unwrap_or_else(system)
-        .into();
+        .unwrap_or_else(system);
     SilentOptions {
         install: InstallOptions {
             desktop_shortcut: previous.desktop,
             auto_update: previous.auto_update.unwrap_or(true),
-            language,
-            ..InstallOptions::default()
+            ..InstallOptions::localized(&language, association)
         },
-        association_language,
+        association_language: association.code().into(),
     }
 }
 
@@ -218,7 +218,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(mut paths: Paths, registry: Registry) -> io::Result<Self> {
-        paths.install_dir = std::path::absolute(&paths.install_dir)?;
+        paths.install_dir = normalize(&paths.install_dir)?;
         let dir = &paths.install_dir;
         if dir.file_name().and_then(OsStr::to_str).is_none() {
             return Err(io::Error::other("The install directory needs a Unicode name and a parent"));
@@ -243,12 +243,19 @@ impl Engine {
     pub fn for_environment(test_root: Option<&Path>, override_dir: Option<PathBuf>) -> io::Result<Self> {
         let environment = Environment::select(test_root)?;
         let has_override = override_dir.is_some();
-        let Environment { mut paths, registry, .. } = environment.with_install_dir(override_dir)?;
+        let Environment { mut paths, registry, test_root } = environment.with_install_dir(override_dir)?;
         if !has_override {
             for key in [UNINSTALL_KEY, INNO_KEY] {
                 if let Some(Value::String(dir)) = registry.get(key, "InstallLocation")?
                     && Path::new(&dir).is_absolute()
                 {
+                    // A sandbox never follows the registry to a folder outside its root.
+                    if let Some(root) = &test_root
+                        && !is_inside(Path::new(&dir), root)?
+                    {
+                        return Err(io::Error::other(format!(
+                            "In test mode the registered install folder {dir} must be inside the test root")));
+                    }
                     paths.install_dir = dir.into();
                     break;
                 }
@@ -311,35 +318,27 @@ impl Engine {
     fn install_locked(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
-        let installed = self.checked_install_directory()?;
+        let layout = self.inspect_install_dir()?;
         let retire_inno = self.registered_here(INNO_KEY)?;
+        self_delete::clean_stale(&self.paths.temp_dir, None);
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
         let manifest = payload::extract(data, stage.path())?;
+        let files = ownership::write_manifest(stage.path(), &manifest)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
         let desktop = Shortcut::prepare(self.paths.desktop_dir.join(LINK), dir, options.desktop_shortcut)?;
 
-        let old = if installed {
-            let from = parent.join(format!("{name}.old-{}", random_id()?));
-            fs::rename(dir, &from).map_err(|error| swap_error(dir, error))?;
-            Some(from)
-        } else {
-            None
-        };
-        if let Err(error) = fs::rename(stage.path(), dir) {
-            restore_old(dir, old.as_deref());
-            return Err(swap_error(dir, error));
-        }
-        // The staging guard now points to a name that no longer exists.
+        let swap = self.swap_in(layout, stage.path(), &files)?;
+        // Whatever the swap did not move is leftover staging that the guard removes.
         drop(stage);
 
         let entries = registry::install_plan(dir, options, &manifest.version, manifest.size_kib());
         if let Err(error) = self.publish(&entries, [&start, &desktop]) {
-            if let Err(rollback) = remove_dir(dir) {
-                log::error!("Could not remove the failed installation at {}: {rollback}", dir.display());
-            }
-            restore_old(dir, old.as_deref());
+            self.roll_back(swap);
             return Err(error);
+        }
+        if let Swap::Shared { old_known, .. } = &swap {
+            ownership::prune_empty(dir, old_known);
         }
 
         if retire_inno
@@ -354,6 +353,78 @@ impl Engine {
         notify_associations(&self.registry);
         log::info!("Installed Lanterna {} at {}", manifest.version, dir.display());
         Ok(manifest)
+    }
+
+    /// Puts the staged files in place. A folder that is provably ours is swapped as a whole. A folder
+    /// that holds anything else only has its known Lanterna files replaced.
+    fn swap_in(&self, layout: Layout, stage: &Path, files: &[String]) -> io::Result<Swap> {
+        let dir = &self.paths.install_dir;
+        let (parent, name) = self.install_location();
+        match layout {
+            Layout::Absent | Layout::Whole => {
+                let old = if matches!(layout, Layout::Whole) {
+                    let from = parent.join(format!("{name}.old-{}", random_id()?));
+                    fs::rename(dir, &from).map_err(|error| swap_error(dir, error))?;
+                    Some(from)
+                } else {
+                    None
+                };
+                if let Err(error) = fs::rename(stage, dir) {
+                    restore_old(dir, old.as_deref());
+                    return Err(swap_error(dir, error));
+                }
+                Ok(Swap::Whole { old })
+            }
+            Layout::Shared { known, owned } => {
+                for rel in files {
+                    let target = dir.join(rel);
+                    if fs::symlink_metadata(&target).is_ok() && !owned.contains(rel) {
+                        return Err(io::Error::other(format!("{} already exists and is not part of Lanterna", target.display())));
+                    }
+                }
+                let backup = parent.join(format!("{name}.old-{}", random_id()?));
+                fs::create_dir(&backup)?;
+                let retired = ownership::retire(dir, &backup, &known).map_err(|error| {
+                    let _ = remove_dir(&backup);
+                    swap_error(dir, error)
+                })?;
+                match ownership::place(stage, dir, files) {
+                    Ok(placed) => Ok(Swap::Shared { backup, retired, placed, old_known: known }),
+                    Err(error) => {
+                        retired.restore();
+                        let _ = remove_dir(&backup);
+                        Err(swap_error(dir, error))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Undoes `swap_in` without ever deleting a half-published folder in place.
+    fn roll_back(&self, swap: Swap) {
+        let dir = &self.paths.install_dir;
+        let (parent, name) = self.install_location();
+        match swap {
+            Swap::Whole { old } => {
+                let failed = random_id().map(|id| parent.join(format!("{name}.failed-{id}")));
+                match failed.and_then(|failed| fs::rename(dir, &failed).map(|()| failed)) {
+                    Ok(failed) => {
+                        restore_old(dir, old.as_deref());
+                        if let Err(error) = remove_dir(&failed) {
+                            log::warn!("Could not remove the failed installation {}: {error}", failed.display());
+                        }
+                    }
+                    Err(error) => log::error!("Could not move the failed installation away from {}: {error}", dir.display()),
+                }
+            }
+            Swap::Shared { backup, retired, placed, .. } => {
+                placed.rollback();
+                retired.restore();
+                if let Err(error) = remove_dir(&backup) {
+                    log::warn!("Could not remove {}: {error}", backup.display());
+                }
+            }
+        }
     }
 
     fn publish(&self, entries: &[registry::Entry], shortcuts: [&Shortcut; 2]) -> io::Result<()> {
@@ -379,35 +450,56 @@ impl Engine {
         self.uninstall_locked(options)
     }
 
-    pub fn uninstall_running(&self, options: UninstallOptions) -> io::Result<()> {
-        let _lock = operation_lock(&self.paths.temp_dir)?;
-        let current = std::env::current_exe()?.canonicalize()?;
-        let installed = self.paths.install_dir.join(UNINSTALLER);
-        if installed.canonicalize().is_ok_and(|path| path == current) {
-            let (parent, name) = self.install_location();
-            return self_delete::while_parked(&installed, parent, &format!("{name}.self-"),
-                || self.uninstall_locked(options));
+    /// Uninstall for the binary. Started from the install folder, the uninstaller copies itself into
+    /// the temporary folder and starts the copy, which waits for this process to exit and then removes
+    /// the whole install folder, this executable included.
+    pub fn uninstall_running(&self, options: UninstallOptions, args: impl IntoIterator<Item = OsString>,
+        wait_handle: Option<usize>) -> io::Result<()>
+    {
+        if let Some(handle) = wait_handle {
+            self_delete::wait_for_exit(handle)?;
+        } else {
+            let current = std::env::current_exe()?.canonicalize()?;
+            let installed = self.paths.install_dir.join(UNINSTALLER);
+            if installed.canonicalize().is_ok_and(|path| path == current) {
+                fs::create_dir_all(&self.paths.temp_dir)?;
+                log::info!("Continuing from a copy in {}", self.paths.temp_dir.display());
+                return self_delete::relaunch(&current, &self.paths.temp_dir, args);
+            }
         }
-        self.uninstall_locked(options)
+        // A process whose current folder is the install folder would block its renaming.
+        if let Err(error) = std::env::set_current_dir(&self.paths.temp_dir) {
+            log::warn!("Could not leave the install folder: {error}");
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
+        }
+        self.uninstall(options)
     }
 
     fn uninstall_locked(&self, options: UninstallOptions) -> io::Result<()> {
-        self.checked_install_directory()?;
+        let layout = self.inspect_install_dir()?;
         self.clean_old()?;
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
-        let removed = if directory_exists(dir)? {
-            let removed = parent.join(format!("{name}.old-{}", random_id()?));
-            fs::rename(dir, &removed).map_err(|error| swap_error(dir, error))?;
-            Some(removed)
-        } else {
-            None
+        let removed = match layout {
+            Layout::Absent => Removed::Nothing,
+            Layout::Whole => {
+                let removed = parent.join(format!("{name}.old-{}", random_id()?));
+                fs::rename(dir, &removed).map_err(|error| swap_error(dir, error))?;
+                Removed::Whole(removed)
+            }
+            Layout::Shared { known, .. } => {
+                let backup = parent.join(format!("{name}.old-{}", random_id()?));
+                fs::create_dir(&backup)?;
+                let retired = ownership::retire(dir, &backup, &known).map_err(|error| {
+                    let _ = remove_dir(&backup);
+                    swap_error(dir, error)
+                })?;
+                Removed::Shared { backup, retired, known }
+            }
         };
         let deregister = || -> io::Result<()> {
-            if options.remove_user_data {
-                remove_dir(&self.paths.roaming_data_dir)?;
-                remove_dir(&self.paths.local_data_dir)?;
-            }
             for shortcut in [&self.paths.start_menu_dir, &self.paths.desktop_dir] {
                 missing_ok(fs::remove_file(shortcut.join(LINK)))?;
             }
@@ -417,29 +509,58 @@ impl Engine {
             Ok(())
         };
         if let Err(error) = deregister() {
-            restore_old(dir, removed.as_deref());
+            match removed {
+                Removed::Whole(old) => restore_old(dir, Some(&old)),
+                Removed::Shared { backup, retired, .. } => {
+                    retired.restore();
+                    let _ = remove_dir(&backup);
+                }
+                Removed::Nothing => {}
+            }
             return Err(error);
         }
-        if let Some(removed) = removed
-            && let Err(error) = remove_dir(&removed)
-        {
-            log::warn!("Old files will be retried on the next setup or uninstall: {error}");
+        match removed {
+            Removed::Whole(old) => {
+                if let Err(error) = remove_dir(&old) {
+                    log::warn!("Old files will be retried on the next setup or uninstall: {error}");
+                }
+            }
+            Removed::Shared { backup, known, .. } => {
+                ownership::prune_empty(dir, &known);
+                // Fails, correctly, when other files remain.
+                let _ = fs::remove_dir(dir);
+                if let Err(error) = remove_dir(&backup) {
+                    log::warn!("Old files will be retried on the next setup or uninstall: {error}");
+                }
+            }
+            Removed::Nothing => {}
+        }
+        // User data goes last: a failure above must never cost the user their settings.
+        if options.remove_user_data {
+            for data in [&self.paths.roaming_data_dir, &self.paths.local_data_dir] {
+                if let Err(error) = remove_dir(data) {
+                    log::error!("Could not remove user data at {}: {error}", data.display());
+                }
+            }
         }
         notify_associations(&self.registry);
         log::info!("Uninstalled Lanterna from {}", dir.display());
         Ok(())
     }
 
-    fn checked_install_directory(&self) -> io::Result<bool> {
+    fn inspect_install_dir(&self) -> io::Result<Layout> {
         let dir = &self.paths.install_dir;
-        let exists = directory_exists(dir)?;
-        if exists && fs::read_dir(dir)?.next().is_some()
-            && !dir.join(PLAYER).is_file()
-            && !self.registered_here(UNINSTALL_KEY)?
-        {
-            return Err(io::Error::other(format!("{} is occupied by files outside a Lanterna installation", dir.display())));
+        if !directory_exists(dir)? {
+            return Ok(Layout::Absent);
         }
-        Ok(exists)
+        if fs::read_dir(dir)?.next().is_none() {
+            return Ok(Layout::Whole);
+        }
+        let ours = dir.join(PLAYER).is_file() || dir.join(MANIFEST_FILE).is_file()
+            || self.registered_here(UNINSTALL_KEY)? || self.registered_here(INNO_KEY)?;
+        let owned = if ours { Owned::load(dir) } else { Owned::Nothing };
+        let scan = ownership::scan(dir, &owned)?;
+        Ok(if scan.foreign { Layout::Shared { known: scan.known, owned } } else { Layout::Whole })
     }
 
     fn registered_here(&self, key: &str) -> io::Result<bool> {
@@ -460,10 +581,11 @@ impl Engine {
         if !parent.try_exists()? {
             return Ok(());
         }
-        let prefix = format!("{name}.old-");
+        let prefixes = [format!("{name}.old-"), format!("{name}.failed-")];
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
-            if let Some(id) = entry.file_name().to_str().and_then(|name| name.strip_prefix(&prefix))
+            let file_name = entry.file_name();
+            if let Some(id) = file_name.to_str().and_then(|name| prefixes.iter().find_map(|prefix| name.strip_prefix(prefix.as_str())))
                 && id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
                 && directory_exists(&entry.path())?
             {
@@ -474,8 +596,57 @@ impl Engine {
     }
 }
 
-fn path_key(path: &Path) -> io::Result<PathBuf> {
-    Ok(PathBuf::from(std::path::absolute(path)?.to_string_lossy().to_uppercase()))
+enum Layout {
+    Absent,
+    /// Empty, or every entry is provably Lanterna's: the folder may be swapped as a whole.
+    Whole,
+    /// Holds other files too: only the known Lanterna files may be replaced or removed.
+    Shared { known: Vec<String>, owned: Owned },
+}
+
+enum Swap {
+    Whole { old: Option<PathBuf> },
+    Shared { backup: PathBuf, retired: Retired, placed: Placed, old_known: Vec<String> },
+}
+
+enum Removed {
+    Nothing,
+    Whole(PathBuf),
+    Shared { backup: PathBuf, retired: Retired, known: Vec<String> },
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix)).map(|_| &text[prefix.len()..])
+}
+
+/// An absolute path without `\\?\` and `\\?\UNC\` prefixes. Device paths and other verbatim
+/// forms are refused, as they would slip past the comparisons made on ordinary paths.
+pub(crate) fn normalize(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let Some(text) = absolute.to_str() else { return Ok(absolute) };
+    let plain = if let Some(rest) = strip_prefix_ignore_case(text, r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = strip_prefix_ignore_case(text, r"\\?\") {
+        let drive = rest.as_bytes();
+        if drive.len() < 3 || !drive[0].is_ascii_alphabetic() || drive[1] != b':' || drive[2] != b'\\' {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Unsupported path: {text}")));
+        }
+        rest.to_owned()
+    } else if text.starts_with(r"\\.\") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Device paths are not allowed: {text}")));
+    } else {
+        return Ok(absolute);
+    };
+    // Dots are resolved again now that the path is no longer verbatim.
+    std::path::absolute(plain)
+}
+
+pub(crate) fn path_key(path: &Path) -> io::Result<PathBuf> {
+    Ok(PathBuf::from(normalize(path)?.to_string_lossy().to_uppercase()))
+}
+
+pub(crate) fn is_inside(path: &Path, root: &Path) -> io::Result<bool> {
+    Ok(path_key(path)?.starts_with(path_key(root)?))
 }
 
 fn swap_error(dir: &Path, error: io::Error) -> io::Error {

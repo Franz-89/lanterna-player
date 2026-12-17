@@ -220,6 +220,7 @@ version = "0.2.0"
 dependencies = [
  "embed-resource",
  "lanterna-core",
+ "lanterna-kit",
  "log",
  "lzma-rust2",
  "serde",
