@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "windows", "windows-kit"]
+members = ["core", "windows", "windows-kit", "setup"]
 exclude = ["prototypes"]
 resolver = "3"
 

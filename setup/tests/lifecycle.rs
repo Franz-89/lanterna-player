@@ -1,0 +1,295 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use lanterna_setup::registry::{self, Entry, PRODUCT_KEY, UNINSTALL_KEY, Value};
+use lanterna_setup::{Engine, Environment, InstallOptions, Paths, Registry, UninstallOptions, payload, random_id};
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+use windows::core::{GUID, Interface, PCWSTR};
+
+const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
+const MKV: &str = r"Software\Classes\.mkv";
+const OPEN_WITH: &str = r"Software\Classes\.mkv\OpenWithProgids";
+const USER_CHOICE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.mkv\UserChoice";
+
+struct Sandbox {
+    root: PathBuf,
+    registry: Registry,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        let id = random_id().unwrap();
+        let root = std::env::temp_dir().join(format!("LanternaSetupTest-{id}"));
+        fs::create_dir(&root).unwrap();
+        Self { root, registry: Registry::sandbox(&id).unwrap() }
+    }
+
+    fn set(&self, key: &str, name: &str, value: Value) {
+        self.registry.set(&Entry { key: key.into(), name: name.into(), value }).unwrap();
+    }
+}
+
+fn sandbox_paths(root: &Path) -> Paths {
+    let roaming = root.join("roaming").join("Lanterna");
+    Paths {
+        install_dir: root.join("Programs").join("Lanterna"),
+        start_menu_dir: root.join("start-menu"),
+        desktop_dir: root.join("desktop"),
+        settings_dir: roaming.clone(),
+        roaming_data_dir: roaming,
+        local_data_dir: root.join("local").join("Lanterna"),
+        temp_dir: root.join("temp"),
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let registry = self.registry.clear_sandbox();
+        let files = fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            registry.unwrap();
+            files.unwrap();
+        }
+    }
+}
+
+fn check_shortcut(file: &Path, install_dir: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();
+    let property = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5,
+    };
+    // This apartment handles only an explicitly named shortcut in the test sandbox.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            let persist: IPersistFile = link.cast().unwrap();
+            persist.Load(PCWSTR(path.as_ptr()), STGM_READ).unwrap();
+            let mut target = [0; 1024];
+            let mut working = [0; 1024];
+            link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).unwrap();
+            link.GetWorkingDirectory(&mut working).unwrap();
+            let decode = |buffer: &[u16]| String::from_utf16(buffer.split(|unit| *unit == 0).next().unwrap()).unwrap();
+            assert_eq!(Path::new(&decode(&target)), install_dir.join("lanterna.exe"));
+            assert_eq!(Path::new(&decode(&working)), install_dir);
+
+            let store: IPropertyStore = link.cast().unwrap();
+            let mut variant = store.GetValue(&property).unwrap();
+            let value = PropVariantToStringAlloc(&variant).unwrap();
+            assert_eq!(value.to_string().unwrap(), "Lanterna.Player");
+            CoTaskMemFree(Some(value.0.cast()));
+            PropVariantClear(&mut variant).unwrap();
+        }
+        CoUninitialize();
+    }
+}
+
+#[test]
+fn install_upgrade_uninstall() {
+    let sandbox = Sandbox::new();
+    let paths = sandbox_paths(&sandbox.root);
+    let engine = Engine::new(paths.clone(), sandbox.registry.clone()).unwrap();
+    let canary = Value::String("other-player".into());
+    sandbox.set(MKV, "", canary.clone());
+    sandbox.set(OPEN_WITH, "Other.Player", canary.clone());
+    sandbox.set(USER_CHOICE, "ProgId", canary.clone());
+    sandbox.set(PRODUCT_KEY, "OtherValue", canary.clone());
+    for dir in [&paths.roaming_data_dir, &paths.local_data_dir] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("canary"), "user data").unwrap();
+    }
+
+    let options = InstallOptions {
+        desktop_shortcut: true, auto_update: false, language: "es".into(), ..InstallOptions::default()
+    };
+    let manifest = engine.install(FIXTURE, &options).unwrap();
+    for entry in &manifest.files {
+        assert_eq!(fs::metadata(paths.install_dir.join(&entry.path)).unwrap().len(), entry.size);
+    }
+    for entry in registry::install_plan(&paths.install_dir, &options, "0.0.0", manifest.size_kib()) {
+        assert_eq!(sandbox.registry.get(&entry.key, &entry.name).unwrap(), Some(entry.value));
+    }
+    for dir in [&paths.start_menu_dir, &paths.desktop_dir] {
+        check_shortcut(&dir.join("Lanterna.lnk"), &paths.install_dir);
+    }
+
+    let settings = b"ui_language = 'de'\n";
+    fs::write(paths.settings_dir.join("settings.toml"), settings).unwrap();
+    let stale = paths.install_dir.join("stale.dll");
+    fs::write(&stale, "old install").unwrap();
+    let mut broken = FIXTURE.to_vec();
+    broken[0] = 0;
+    assert!(engine.install_silent(&broken, None).is_err());
+    assert!(stale.is_file());
+    assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
+    let choices = engine.silent_options(Some("it")).unwrap();
+    assert_eq!(choices.install.language, "es");
+    assert!(choices.install.desktop_shortcut && !choices.install.auto_update);
+    assert_eq!(choices.association_language, "de");
+
+    // The version text is outside the XZ stream. Reuse the same files for a newer release.
+    let mut upgrade = FIXTURE.to_vec();
+    let version = upgrade.windows(5).position(|bytes| bytes == b"0.0.0").unwrap();
+    upgrade[version..version + 5].copy_from_slice(b"0.1.0");
+    engine.install_silent(&upgrade, None).unwrap();
+    // An unrelated file makes the folder shared, so it is kept, not wiped.
+    assert!(stale.is_file());
+    fs::remove_file(&stale).unwrap();
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "AutoUpdate").unwrap(), Some(Value::Dword(0)));
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "Language").unwrap(), Some(Value::String("es".into())));
+    assert_eq!(sandbox.registry.get(UNINSTALL_KEY, "DisplayVersion").unwrap(), Some(Value::String("0.1.0".into())));
+    check_shortcut(&paths.desktop_dir.join("Lanterna.lnk"), &paths.install_dir);
+    assert_eq!(fs::read(paths.settings_dir.join("settings.toml")).unwrap(), settings);
+    assert_eq!(sandbox.registry.get(USER_CHOICE, "ProgId").unwrap(), Some(canary.clone()));
+
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!paths.install_dir.exists());
+    assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists());
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists());
+    for action in registry::uninstall_plan() {
+        match action {
+            registry::Removal::Tree(key) => assert!(!sandbox.registry.key_exists(&key).unwrap()),
+            registry::Removal::Value(key, name) => assert_eq!(sandbox.registry.get(&key, &name).unwrap(), None),
+            registry::Removal::EmptyKey(_) => {}
+        }
+    }
+    assert!(sandbox.registry.key_exists(MKV).unwrap());
+    assert_eq!(sandbox.registry.get(MKV, "").unwrap(), Some(canary.clone()));
+    assert_eq!(sandbox.registry.get(OPEN_WITH, "Other.Player").unwrap(), Some(canary.clone()));
+    assert_eq!(sandbox.registry.get(USER_CHOICE, "ProgId").unwrap(), Some(canary.clone()));
+    assert_eq!(sandbox.registry.get(PRODUCT_KEY, "OtherValue").unwrap(), Some(canary));
+    for dir in [&paths.roaming_data_dir, &paths.local_data_dir] {
+        assert_eq!(fs::read(dir.join("canary")).unwrap(), b"user data");
+    }
+
+    engine.install_silent(FIXTURE, Some("fr")).unwrap();
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists());
+    sandbox.registry.remove(&registry::Removal::Value(PRODUCT_KEY.into(), "OtherValue".into())).unwrap();
+    engine.uninstall(UninstallOptions { remove_user_data: true }).unwrap();
+    assert!(!sandbox.registry.key_exists(PRODUCT_KEY).unwrap());
+    assert!(!paths.roaming_data_dir.exists() && !paths.local_data_dir.exists());
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn running_uninstaller_removes_everything_including_itself() {
+    let root = std::env::temp_dir().join(format!("LanternaSetupTest-{}", random_id().unwrap()));
+    let environment = Environment::test(&root).unwrap();
+    let sandbox = Sandbox { root: environment.test_root.clone().unwrap(), registry: environment.registry.clone() };
+    let paths = environment.paths.clone();
+    let engine = Engine::new(paths.clone(), sandbox.registry.clone()).unwrap();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    // The real binary, started from the install folder with the silent flag of the installed entry.
+    let exe = paths.install_dir.join("lanterna-uninstall.exe");
+    fs::copy(env!("CARGO_BIN_EXE_lanterna-uninstall"), &exe).unwrap();
+    let status = Command::new(&exe).arg("--test-root").arg(&sandbox.root).arg("/VERYSILENT")
+        .current_dir(&paths.install_dir).status().unwrap();
+    assert!(status.success());
+    wait_until("the uninstall", || !paths.install_dir.exists()
+        && !sandbox.registry.key_exists(UNINSTALL_KEY).unwrap());
+    assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists());
+    // The copy that did the work may linger shortly. It must live under the test root.
+    wait_until("the copy to exit", || fs::remove_dir_all(&paths.temp_dir).is_ok() || !paths.temp_dir.exists());
+}
+
+fn shared_sandbox() -> (Sandbox, Paths, Engine) {
+    let sandbox = Sandbox::new();
+    let paths = sandbox_paths(&sandbox.root);
+    let engine = Engine::new(paths.clone(), sandbox.registry.clone()).unwrap();
+    (sandbox, paths, engine)
+}
+
+#[test]
+fn shared_folder_keeps_unrelated_files() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    fs::create_dir_all(paths.install_dir.join("tools")).unwrap();
+    fs::write(paths.install_dir.join("keep.txt"), "mine").unwrap();
+    fs::write(paths.install_dir.join("tools").join("other.exe"), "mine too").unwrap();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    assert!(paths.install_dir.join("lanterna.exe").is_file());
+    assert!(paths.install_dir.join("install-manifest.json").is_file());
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert_eq!(fs::read(paths.install_dir.join("keep.txt")).unwrap(), b"mine");
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert_eq!(fs::read(paths.install_dir.join("keep.txt")).unwrap(), b"mine");
+    assert_eq!(fs::read(paths.install_dir.join("tools").join("other.exe")).unwrap(), b"mine too");
+    assert!(!paths.install_dir.join("lanterna.exe").exists());
+    assert!(!paths.install_dir.join("install-manifest.json").exists());
+    assert!(!paths.install_dir.join("licenses").exists());
+}
+
+#[test]
+fn inno_install_in_a_shared_folder_is_migrated_without_touching_others() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    let dir = &paths.install_dir;
+    fs::create_dir_all(dir.join("licenses")).unwrap();
+    for file in ["lanterna.exe", "libmpv-2.dll", "unins000.exe", "unins000.dat", "THIRD-PARTY-NOTICES.txt",
+        "licenses/README.txt"]
+    {
+        fs::write(dir.join(file), "inno").unwrap();
+    }
+    fs::write(dir.join("portable-notes.txt"), "mine").unwrap();
+    sandbox.set(registry::INNO_KEY,
+        "InstallLocation", Value::String(dir.display().to_string()));
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert_eq!(fs::read(dir.join("portable-notes.txt")).unwrap(), b"mine");
+    assert!(!dir.join("unins000.exe").exists() && !dir.join("unins000.dat").exists());
+    assert_eq!(fs::read(dir.join("libmpv-2.dll")).unwrap(), b"fixture library");
+    assert_ne!(fs::read(dir.join("lanterna.exe")).unwrap(), b"inno");
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert_eq!(fs::read(dir.join("portable-notes.txt")).unwrap(), b"mine");
+    assert!(!dir.join("lanterna.exe").exists());
+}
+
+#[test]
+fn a_foreign_file_that_the_payload_would_overwrite_is_refused() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    fs::create_dir_all(&paths.install_dir).unwrap();
+    fs::write(paths.install_dir.join("lanterna.exe"), "someone else's").unwrap();
+    fs::write(paths.install_dir.join("keep.txt"), "mine").unwrap();
+    // lanterna.exe is recognised as a Lanterna file (portable copy), so it is replaced, keep.txt stays.
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    assert_eq!(fs::read(paths.install_dir.join("keep.txt")).unwrap(), b"mine");
+    // A non-Lanterna folder holding a clashing file is refused untouched.
+    let other = paths.install_dir.parent().unwrap().join("Other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("THIRD-PARTY-NOTICES.txt"), "not ours").unwrap();
+    let mut other_paths = paths.clone();
+    other_paths.install_dir = other.clone();
+    let other_engine = Engine::new(other_paths, sandbox.registry.clone()).unwrap();
+    assert!(other_engine.install(FIXTURE, &InstallOptions::default()).is_err());
+    assert_eq!(fs::read(other.join("THIRD-PARTY-NOTICES.txt")).unwrap(), b"not ours");
+    assert!(!other.join("lanterna.exe").exists());
+}
+
+#[test]
+#[ignore = "requires LANTERNA_MEASURE_PAYLOAD and a release build"]
+fn measure_payload() {
+    let data = fs::read(std::env::var_os("LANTERNA_MEASURE_PAYLOAD").unwrap()).unwrap();
+    let sandbox = Sandbox::new();
+    for run in 1..=3 {
+        let dest = sandbox.root.join(format!("extract-{run}"));
+        fs::create_dir(&dest).unwrap();
+        let start = Instant::now();
+        let manifest = payload::extract(data.as_slice(), &dest).unwrap();
+        println!("{} files, {} packed bytes, {} extracted bytes, {:.3} s",
+            manifest.files.len(), data.len(),
+            manifest.files.iter().map(|file| file.size).sum::<u64>(),
+            start.elapsed().as_secs_f64());
+    }
+}

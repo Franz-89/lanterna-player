@@ -1,0 +1,47 @@
+[package]
+name = "lanterna-setup"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "lanterna-setup"
+path = "src/bin/setup.rs"
+
+[[bin]]
+name = "lanterna-uninstall"
+path = "src/bin/uninstall.rs"
+
+[[bin]]
+name = "lanterna-pack"
+path = "src/bin/pack.rs"
+
+[dependencies]
+lanterna-core = { path = "../core" }
+lanterna-kit = { path = "../windows-kit" }
+log = { version = "0.4.35", features = ["std"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "encoder", "xz"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
+[build-dependencies]
+embed-resource = "3"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "encoder", "xz"] }
+serde_json = "1"
+sha2 = "0.11"
