@@ -1,16 +1,21 @@
 //! Saves what must survive when the session ends: the settings and the resume position.
 //!
-//! The session can end three ways: the desktop logs out or shuts down (the session manager
-//! tells GTK, which emits `query-end`, and then asks the process to stop), the process gets
-//! SIGTERM, SIGHUP or SIGINT, or the user closes the window. The first two go through [`end`]; the
-//! close button keeps its own path. `end` runs its work once, however many triggers arrive, and the
-//! wait for the player (which writes the resume entry as it stops) is bounded, because the session
-//! manager kills a client that takes too long.
+//! The session can end in three ways. The desktop logs out or shuts down: the session manager
+//! (GNOME's, or the desktop portal in the Flatpak) tells GTK, which emits `query-end` and later
+//! quits the application. The process gets SIGTERM, SIGHUP or SIGINT. Or the user closes the
+//! window. Every way ends in the application's `shutdown` handler in `main.rs`, which releases the
+//! renderer with the GL context current and then stops the player (the player writes the resume
+//! position as it stops); the signals only get there through [`end`], which first saves the
+//! settings and quits the main loop. A deadline ([`arm_deadline`]) covers the whole cleanup,
+//! because the session manager kills a client that takes too long.
+//!
+//! `query-end` is only a question (the user can cancel), so it checkpoints the settings and the
+//! resume position and leaves everything running. The core also saves the position every 15 s
+//! while playing, which is what is left if the process is killed without any warning.
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -18,7 +23,7 @@ use adw::prelude::*;
 use crate::controller::Controller;
 use crate::window;
 
-/// Longest the exit waits for the player to save its position and stop.
+/// Longest the exit waits for the cleanup (player saving its position and stopping).
 pub const SAVE_LIMIT: Duration = Duration::from_secs(3);
 
 /// Where the shutdown has got to. It only moves forward.
@@ -49,61 +54,105 @@ impl Guard {
         true
     }
 
-    pub fn phase(&self) -> Phase {
-        self.phase.get()
+    pub fn is_ending(&self) -> bool {
+        self.phase.get() == Phase::Ending
     }
 }
 
-/// Ends the process if `done` is not set within `limit`; a stuck player must not keep the session
-/// waiting. The thread is detached and costs nothing when the exit is quick.
-fn exit_if_stuck(done: Arc<AtomicBool>, limit: Duration) {
-    std::thread::spawn(move || {
-        std::thread::sleep(limit);
-        if !done.load(Ordering::SeqCst) {
-            eprintln!("lanterna: saving took too long, exiting");
-            // SAFETY: ends the process at once, skipping destructors on purpose.
+const IDLE: u8 = 0;
+const ARMED: u8 = 1;
+const FINISHED: u8 = 2;
+const EXPIRED: u8 = 3;
+
+/// A deadline for the cleanup: armed once, then either finished in time or expired, never both.
+pub struct Deadline {
+    state: AtomicU8,
+}
+
+impl Deadline {
+    pub const fn new() -> Self {
+        Deadline {
+            state: AtomicU8::new(IDLE),
+        }
+    }
+
+    fn change(&self, from: u8, to: u8) -> bool {
+        self.state
+            .compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// True for the first call only.
+    pub fn arm(&self) -> bool {
+        self.change(IDLE, ARMED)
+    }
+
+    /// The cleanup is done. False if the deadline had already expired (or was never armed).
+    pub fn finish(&self) -> bool {
+        self.change(ARMED, FINISHED)
+    }
+
+    /// The time is up. True only if the cleanup had not finished: then the caller ends the process.
+    pub fn expire(&self) -> bool {
+        self.change(ARMED, EXPIRED)
+    }
+}
+
+static DEADLINE: Deadline = Deadline::new();
+
+/// Starts the deadline (once): if [`cleanup_done`] is not called within [`SAVE_LIMIT`] the process
+/// ends at once. The thread is detached and costs nothing when the exit is quick.
+pub fn arm_deadline() {
+    if !DEADLINE.arm() {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(SAVE_LIMIT);
+        if DEADLINE.expire() {
+            // SAFETY: ends the process at once, skipping destructors and any lock on purpose; it
+            // does nothing else first (printing could block or panic).
             unsafe { libc::_exit(0) };
         }
     });
 }
 
-/// The session is ending (or the process was asked to stop): hide the window, save the settings
-/// and the resume position, then quit. Safe to call again.
+/// The cleanup finished: the deadline no longer applies.
+pub fn cleanup_done() {
+    DEADLINE.finish();
+}
+
+fn geometry_of(app: &adw::Application) -> Option<lanterna_core::WindowGeometry> {
+    app.active_window()
+        .and_then(|w| w.downcast::<adw::ApplicationWindow>().ok())
+        .map(|w| window::capture_geometry(&w))
+}
+
+/// The process was asked to stop: hide the window, save the settings and quit the main loop; the
+/// application's shutdown handler then stops the player (saving the resume position). Safe to
+/// call again.
 pub fn end(guard: &Guard, app: &adw::Application, controller: &Controller) {
     if !guard.begin() {
         return;
     }
-    let done = Arc::new(AtomicBool::new(false));
-    exit_if_stuck(done.clone(), SAVE_LIMIT);
-    let window = app.active_window();
-    if let Some(window) = &window {
+    arm_deadline();
+    let geometry = geometry_of(app);
+    if let Some(window) = app.active_window() {
         window.set_visible(false);
     }
-    let geometry = window
-        .and_then(|w| w.downcast::<adw::ApplicationWindow>().ok())
-        .map(|w| window::capture_geometry(&w));
     controller.save_on_close(geometry);
-    // The player saves the resume position first, then stops mpv; it is joined before returning.
-    controller.shutdown();
-    done.store(true, Ordering::SeqCst);
     app.quit();
 }
 
-/// Connects the triggers to [`end`]: the session manager's `query-end` and the stop signals.
+/// Connects the triggers: the session manager's `query-end` and the stop signals. GTK 4.22 and
+/// later always register with the session manager (the `register-session` property is ignored),
+/// and the Flatpak runtime ships 4.24, so nothing has to be switched on.
 pub fn install(app: &adw::Application, controller: &Rc<Controller>) {
     let guard = Rc::new(Guard::new());
-    // Registers with the session manager (or the portal in a sandbox) so GTK hears about logout.
-    app.set_register_session(true);
     app.connect_query_end({
         let (guard, controller) = (guard.clone(), controller.clone());
-        // Only a question so far: the user may still cancel the logout. Settings are cheap to save.
         move |app| {
-            if guard.phase() == Phase::Running {
-                let geometry = app
-                    .active_window()
-                    .and_then(|w| w.downcast::<adw::ApplicationWindow>().ok())
-                    .map(|w| window::capture_geometry(&w));
-                controller.save_on_close(geometry);
+            if !guard.is_ending() {
+                controller.checkpoint(geometry_of(app));
             }
         }
     });
@@ -120,11 +169,26 @@ mod tests {
     #[test]
     fn only_the_first_trigger_does_the_work() {
         let guard = Guard::new();
-        assert_eq!(guard.phase(), Phase::Running);
+        assert!(!guard.is_ending());
         assert!(guard.begin());
-        assert_eq!(guard.phase(), Phase::Ending);
+        assert!(guard.is_ending());
         assert!(!guard.begin());
         assert!(!guard.begin());
-        assert_eq!(guard.phase(), Phase::Ending);
+    }
+
+    #[test]
+    fn the_deadline_is_armed_once_and_finishes_or_expires_never_both() {
+        let d = Deadline::new();
+        assert!(!d.finish(), "not armed yet");
+        assert!(!d.expire());
+        assert!(d.arm());
+        assert!(!d.arm());
+        assert!(d.finish());
+        assert!(!d.expire(), "finished in time: the process is not ended");
+
+        let late = Deadline::new();
+        assert!(late.arm());
+        assert!(late.expire());
+        assert!(!late.finish());
     }
 }

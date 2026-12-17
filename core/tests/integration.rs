@@ -464,6 +464,32 @@ fn resume_is_written_and_applied_on_reopen() {
 }
 
 #[test]
+fn save_resume_now_writes_the_current_position_and_keeps_playing() {
+    run(120, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+        cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.seek_absolute(12.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 12.0).abs() < 1.5);
+        p.set_paused(true).unwrap();
+        p.save_resume_now();
+        let saved = ResumeStore::load(data.path());
+        assert_eq!(saved.len(), 1);
+        let text = std::fs::read_to_string(data.path().join("resume.json")).unwrap();
+        let position: f64 = text.split("\"position\":").nth(1).unwrap().split([',', '}']).next().unwrap().parse().unwrap();
+        assert!((10.0..14.0).contains(&position), "saved {position}");
+        // Not stopped: the player still answers.
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing again", || !p.state().paused);
+        p.shutdown();
+    });
+}
+
+#[test]
 fn reaching_the_end_clears_the_resume_entry() {
     run(120, |dll| {
         let data = tempfile::tempdir().unwrap();

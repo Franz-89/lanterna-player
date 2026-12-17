@@ -776,6 +776,15 @@ impl Player {
         }
     }
 
+    /// Writes the current position of the loaded file to the resume store now, with the same
+    /// rules as the periodic save and the one in [`Player::shutdown`], and keeps playing. For a host
+    /// that may be killed soon after (a session about to end) but is not stopping yet.
+    pub fn save_resume_now(&self) {
+        if !self.shared.stop.load(Ordering::SeqCst) {
+            self.shared.save_resume();
+        }
+    }
+
     /// Saves the position and stops the event thread. Safe to call more than once. A renderer the
     /// host forgot to detach is freed here (without a current GL context, so call
     /// [`Player::detach_renderer`] first); no host callback runs after this returns.

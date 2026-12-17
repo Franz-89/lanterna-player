@@ -140,6 +140,8 @@ fn main() -> glib::ExitCode {
         move |app, files, _| show(app, &session, files.first(), measure, has_file)
     });
     app.connect_shutdown(move |_| {
+        // Whatever started the exit, the cleanup below has a deadline until it is done.
+        session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
         ui::stop_previews();
         if let Some(desktop) = session.desktop.take() {
@@ -153,14 +155,16 @@ fn main() -> glib::ExitCode {
         // Before the player: the start-up thread must not create or open anything from here on.
         session.startup.quit();
         session.controller.shutdown();
+        session_end::cleanup_done();
     });
-
-    // Logout, shutdown and the stop signals save the resume position and the settings first.
-    session_end::install(&app, &controller);
 
     // Another instance already running means this process only forwards its file and exits.
     if app.register(gio::Cancellable::NONE).is_ok() {
         startup.decide(!app.is_remote());
+        // Only the instance that stays alive persists anything: a forwarding one has stale data.
+        if !app.is_remote() {
+            session_end::install(&app, &controller);
+        }
     }
     app.run_with_args(&args)
 }

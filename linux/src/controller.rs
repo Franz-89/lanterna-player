@@ -787,6 +787,19 @@ impl Controller {
         }
     }
 
+    /// Writes the settings (with the window size, if known) and the resume position now, and
+    /// changes nothing else: unlike `save_on_close` it can be followed by playback going on, for
+    /// example when a logout that was announced gets cancelled.
+    pub fn checkpoint(&self, window: Option<WindowGeometry>) {
+        if window.is_some() {
+            self.settings.borrow_mut().window = window;
+        }
+        self.write_settings();
+        if let Some(player) = self.player() {
+            player.save_resume_now();
+        }
+    }
+
     /// The window is closing: remember its size and the volume.
     pub fn save_on_close(&self, window: Option<WindowGeometry>) {
         self.closing.set(true);
