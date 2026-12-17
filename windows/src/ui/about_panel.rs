@@ -32,7 +32,7 @@ impl Component {
 
     /// Everything on one line, for assistive technology.
     pub fn spoken(&self) -> String {
-        strings::about_component_spoken(&self.name, &self.detail())
+        strings::about_component_spoken(&self.name, &self.version, &self.licence)
     }
 }
 

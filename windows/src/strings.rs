@@ -26,10 +26,20 @@ fn format_text(key: Key, values: &[(&str, &str)]) -> String {
     let mut output = String::with_capacity(rest.len());
     while let Some((literal, placeholder)) = rest.split_once('{') {
         output.push_str(literal);
-        let (name, tail) = placeholder.split_once('}').expect("validated translation placeholder");
-        let (_, value) = values.iter().find(|(arg, _)| *arg == name)
-            .unwrap_or_else(|| panic!("missing value for {key:?} placeholder {name:?}"));
-        output.push_str(value);
+        let Some((name, tail)) = placeholder.split_once('}') else {
+            debug_assert!(false, "unclosed placeholder in {key:?}");
+            output.push('{');
+            output.push_str(placeholder);
+            return output;
+        };
+        if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
+            output.push_str(value);
+        } else {
+            debug_assert!(false, "missing value for {key:?} placeholder {name:?}");
+            output.push('{');
+            output.push_str(name);
+            output.push('}');
+        }
         rest = tail;
     }
     output.push_str(rest);
@@ -263,12 +273,12 @@ pub fn about_component_detail(version: &str, licence: &str) -> String {
     ])
 }
 
-pub fn about_component_spoken(name: &str, detail: &str) -> String {
-    let detail = detail.replace(text(Key::AboutComponentSeparator), text(Key::AboutSpokenSeparator));
-    if detail.is_empty() {
+pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> String {
+    let parts: Vec<&str> = [version, licence].into_iter().filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
         name.to_string()
     } else {
-        format_text(Key::AboutComponentSpoken, &[("name", name), ("detail", &detail)])
+        format_text(Key::AboutComponentSpoken, &[("name", name), ("detail", &parts.join(text(Key::AboutSpokenSeparator)))])
     }
 }
 
@@ -382,6 +392,65 @@ mod tests {
         assert_eq!(chapter(2, ""), "Capitolo 3");
         assert_eq!(chapter(0, "Intro"), "Capitolo 1: Intro");
         assert_eq!(updated_to("0.2.0"), "Aggiornato alla 0.2.0");
+    }
+
+    #[test]
+    fn about_spoken_label() {
+        let libass = about_component_spoken("libass", "0.17.5", "ISC");
+        assert_eq!(libass, "libass, 0.17.5, ISC");
+        assert_eq!(about_component_spoken("zlib", "1.3", ""), "zlib, 1.3");
+        assert_eq!(about_component_spoken("x", "", "MIT"), "x, MIT");
+        assert_eq!(about_component_spoken("x", "", ""), "x");
+        // A separator-like sequence inside the data is left untouched.
+        assert_eq!(about_component_spoken("x", "1", "A \u{b7} B"), "x, 1, A \u{b7} B");
+    }
+
+    /// Serialises tests that change the global language.
+    static LANGUAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn every_language_formats_every_function_without_leftover_braces() {
+        let _guard = LANGUAGE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let original = language();
+        for &lang in Lang::ALL {
+            set_language(lang);
+            let outputs = [
+                window_title(Some("Film")),
+                audio_window_title("Title", Some("Artist")),
+                audio_details(Some("Artist"), Some("Album")),
+                field_of_view(75),
+                heading(90),
+                compass_help(90, 75),
+                volume(79.6),
+                seek_offset(5.0),
+                seek_offset(-10.0),
+                speed(1.25),
+                speed_label(1.25),
+                menu_shortcut("Label", "Ctrl+O"),
+                resume(754.0),
+                chapter(0, ""),
+                chapter(0, "Intro"),
+                chapter_tooltip("12:34", "Chapter"),
+                remaining_time(61.0),
+                accessibility_time("Elapsed", "1:01"),
+                seek_step(5),
+                volume_step(5),
+                about_version_label("0.2.0"),
+                about_component_detail("1.0", "MIT"),
+                about_component_spoken("name", "1.0", "MIT"),
+                subtitle_track("Track"),
+                aspect_ratio("16:9"),
+                audio_track("Track"),
+                updated_to("0.2.0"),
+                track_label(Some("Title"), Some("eng"), 1),
+                track_label(None, None, 4),
+            ];
+            for output in outputs {
+                assert!(!output.is_empty(), "{lang:?}: empty output");
+                assert!(!output.contains('{') && !output.contains('}'), "{lang:?}: leftover brace in {output:?}");
+            }
+        }
+        set_language(original);
     }
 
     #[test]
