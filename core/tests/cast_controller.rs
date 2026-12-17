@@ -28,7 +28,17 @@ fn sample(name: &str) -> PathBuf {
 }
 
 fn ffmpeg() -> PathBuf {
-    repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    #[cfg(windows)]
+    {
+        repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    }
+    // Outside Windows there is no bundled ffmpeg: use the one on PATH.
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("PATH")
+            .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
+            .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +177,7 @@ fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     let body = set_uri_body(&fake);
     let url = url_with(&body, "/media/").expect("media URL in the request");
     assert!(body.contains("&lt;dc:title&gt;Test Film&lt;/dc:title&gt;"), "{body}");
-    assert!(body.contains("object.item.videoItem") && body.contains("video/mp4") && body.contains("size=&quot;24309788&quot;"), "{body}");
+    assert!(body.contains("object.item.videoItem") && body.contains("video/mp4") && body.contains(&format!("size=&quot;{}&quot;", std::fs::metadata(&file).unwrap().len())), "{body}");
     assert!(body.contains("duration=&quot;0:00:30.000&quot;"), "{body}");
     assert!(!body.contains("CaptionInfo"), "no subtitle chosen");
     // The "TV" downloads the file from the server.

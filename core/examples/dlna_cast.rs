@@ -100,7 +100,7 @@ fn repo_root() -> PathBuf {
 /// `--controller`: the file goes through the real chain (mpv description, table, server, session).
 fn run_controller(args: &[String], file: &str, info: description::RendererInfo, seek: Option<f64>) {
     let root = repo_root();
-    let ffmpeg = flag(args, "--ffmpeg").map(PathBuf::from).unwrap_or_else(|| root.join("vendor").join("libmpv").join("ffmpeg.exe"));
+    let ffmpeg = flag(args, "--ffmpeg").map(PathBuf::from).unwrap_or_else(|| if cfg!(windows) { root.join("vendor").join("libmpv").join("ffmpeg.exe") } else { PathBuf::from("ffmpeg") });
     let data = std::env::temp_dir().join("lanterna-dlna-cast-example");
     std::fs::create_dir_all(&data).expect("data dir");
     let loaded = Arc::new(LoadFlag::default());

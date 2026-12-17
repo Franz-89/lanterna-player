@@ -17,7 +17,17 @@ fn root() -> PathBuf {
 }
 
 fn ffmpeg() -> PathBuf {
-    root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    #[cfg(windows)]
+    {
+        root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    }
+    // Outside Windows there is no bundled ffmpeg: use the one on PATH.
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("PATH")
+            .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
+            .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+    }
 }
 
 fn sample(name: &str) -> PathBuf {
