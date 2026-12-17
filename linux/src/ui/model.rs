@@ -19,6 +19,9 @@ pub enum Icon {
     Fullscreen,
     Windowed,
     Folder,
+    Close,
+    ChevronLeft,
+    ChevronRight,
 }
 
 /// What the bar shows; built by the controls from the playback state.

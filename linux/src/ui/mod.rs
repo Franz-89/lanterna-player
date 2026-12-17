@@ -5,6 +5,7 @@
 //! shows, hit-tests the pointer against the bar, runs the fades from the frame clock (only while
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
+mod about;
 mod anim;
 mod commands;
 mod empty;
@@ -14,8 +15,11 @@ mod menus;
 mod model;
 mod open;
 mod paint;
+mod panel;
+mod panel_ui;
 mod raster;
 mod scrub;
+mod settings;
 mod thumb;
 
 use std::cell::RefCell;
@@ -130,6 +134,14 @@ struct State {
     click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     dialog_open: bool,
+    /// The settings or the about panel is open (or sliding in).
+    panel_open: bool,
+    /// The part of the panel the button went down on.
+    panel_pressed: Option<panel_ui::PanelPart>,
+    /// Where the licence texts were found when the about panel opened.
+    licences: panel_ui::Licences,
+    /// What the player was last told about the subtitle strip: the inset and the window height.
+    sub_inset: (Option<u32>, u32),
 }
 
 struct Inner {
@@ -214,6 +226,10 @@ impl Controls {
                 osd_timer: None,
                 click_timer: None,
                 dialog_open: false,
+                panel_open: false,
+                panel_pressed: None,
+                licences: panel_ui::Licences::default(),
+                sub_inset: (None, 0),
             }),
         });
         let empty_shown = inner.empty.is_shown();
@@ -225,6 +241,7 @@ impl Controls {
         let ready = move || {
             alive(&weak, |i| {
                 i.s.borrow_mut().ready = true;
+                i.sync_subtitle_inset();
                 i.layer.queue_draw();
             })
         };
@@ -259,6 +276,18 @@ impl Inner {
                 alive(&weak, |i| {
                     i.sync_bar();
                     i.apply_controls();
+                })
+            }
+        });
+
+        // The window changed size: the panel and the bar fit it again, and the subtitles keep their
+        // place above the bar (the strip is in pixels of the new height).
+        self.layer.connect_resized({
+            let weak = weak.clone();
+            move || {
+                alive(&weak, |i| {
+                    i.sync_panel_geometry();
+                    i.sync_subtitle_inset();
                 })
             }
         });
@@ -472,6 +501,7 @@ impl Inner {
             m.controls_t = 0.0;
         });
         self.apply_controls();
+        self.sync_subtitle_inset();
         self.show_cursor();
         self.sync_bar();
         self.set_empty(true);
@@ -525,7 +555,7 @@ impl Inner {
 
     /// Redraws the layer, only when something of it is on screen.
     fn redraw(&self) {
-        let shown = self.layer.read(|m| (m.wanted && m.controls_t > 0.0) || m.osd_alpha > 0.0 || m.glyph_progress < 1.0);
+        let shown = self.layer.read(|m| (m.wanted && m.controls_t > 0.0) || m.osd_alpha > 0.0 || m.glyph_progress < 1.0 || m.panel_t > 0.0);
         let empty = self.layer.read(|m| m.empty);
         if shown && (empty || self.s.borrow().ready) {
             self.layer.queue_draw();
@@ -540,6 +570,7 @@ impl Inner {
         self.header.set_can_target(!wanted || visible);
         let header_visible = !self.window.is_fullscreen();
         self.layer.with(|m| m.header_visible = header_visible);
+        self.sync_panel_geometry();
     }
 
     // ------------------------------------------------------------------ animation
@@ -549,6 +580,7 @@ impl Inner {
             Target::Controls => m.controls_t,
             Target::Osd => m.osd_alpha,
             Target::Glyph => m.glyph_progress,
+            Target::Panel => m.panel_t,
             Target::Hover(id) => m.bar.widget(id).map_or(0.0, |w| w.hover_t),
         });
         {
@@ -577,6 +609,7 @@ impl Inner {
             (values, active)
         };
         let mut controls = false;
+        let mut panel = false;
         self.layer.with(|m| {
             for (target, v) in values {
                 match target {
@@ -586,6 +619,10 @@ impl Inner {
                     }
                     Target::Osd => m.osd_alpha = v,
                     Target::Glyph => m.glyph_progress = v,
+                    Target::Panel => {
+                        m.panel_t = v;
+                        panel = true;
+                    }
                     Target::Hover(id) => {
                         if let Some(w) = m.bar.widget_mut(id) {
                             w.hover_t = v;
@@ -596,6 +633,18 @@ impl Inner {
         });
         if controls {
             self.apply_controls();
+            self.sync_subtitle_inset();
+        }
+        if panel {
+            self.sync_panel_geometry();
+            // Gone for good once it has slid out.
+            if !self.s.borrow().panel_open {
+                self.layer.with(|m| {
+                    if m.panel_t <= 0.0 {
+                        m.panel = None;
+                    }
+                });
+            }
         }
         self.layer.queue_draw();
         if active { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
@@ -650,6 +699,8 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        // The new file starts with the player's own subtitle place: say where they belong again.
+        self.forget_subtitle_inset();
         let folder = self.controller.player().and_then(|p| p.folder_position());
         let first = {
             let mut s = self.s.borrow_mut();
@@ -690,6 +741,7 @@ impl Inner {
         self.hide_tooltip();
         self.set_empty(false);
         self.sync_bar();
+        self.sync_subtitle_inset();
         self.redraw();
         self.schedule_idle();
     }
@@ -812,12 +864,18 @@ impl Inner {
     fn can_auto_hide(&self) -> bool {
         let st = self.controller.state();
         let s = self.s.borrow();
-        s.controls_visible && s.wanted && !st.paused && !st.eof_reached && !s.popover_open
+        s.controls_visible && s.wanted && !st.paused && !st.eof_reached && !s.popover_open && !s.panel_open
+    }
+
+    /// The bar in layer coordinates, within the room the side panel leaves.
+    fn bar_rect(&self) -> layout::Rect {
+        let t = self.layer.read(|m| m.panel_t);
+        layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32, t)
     }
 
     fn pointer_on_controls(&self) -> bool {
         let Some((x, y)) = self.s.borrow().mouse else { return false };
-        let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+        let bar = self.bar_rect();
         bar.contains(x, y) || (self.header.is_visible() && y < self.header.height() as f32)
     }
 
@@ -867,7 +925,7 @@ impl Inner {
 
     /// Window coordinates to bar coordinates.
     fn to_bar(&self, x: f32, y: f32) -> (f32, f32) {
-        let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+        let bar = self.bar_rect();
         (x - bar.x, y - bar.y)
     }
 
@@ -904,13 +962,16 @@ impl Inner {
             return;
         }
         self.activity();
-        let hot = self.hit(x, y);
+        // Over the open panel nothing of the bar is hot.
+        let on_panel = self.panel_hover(x, y);
+        let hot = if on_panel { None } else { self.hit(x, y) };
         self.set_hot(hot);
         self.update_tooltip();
     }
 
     fn on_leave(self: &Rc<Self>) {
         self.s.borrow_mut().mouse = None;
+        self.panel_hover_clear();
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
         }
@@ -919,13 +980,17 @@ impl Inner {
     }
 
     fn on_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
+        if self.panel_press(gesture, x, y) {
+            self.activity();
+            return;
+        }
         // Judged as the bar was before this press brought it back: a press on a bar that is hidden
         // or still fading in acts on the video, not on an invisible control.
         let (bx, by) = self.to_bar(x, y);
         let (id, in_bar) = {
             let s = self.s.borrow();
             let solid = s.wanted && s.controls_visible && self.layer.read(|m| m.controls_t >= 0.5);
-            let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+            let bar = self.bar_rect();
             (if solid { self.layer.read(|m| m.bar.hit(bx, by)) } else { None }, solid && bar.contains(x, y))
         };
         self.activity();
@@ -993,6 +1058,7 @@ impl Inner {
 
     /// The gesture was cancelled: forget the press, the drag and the scrub position.
     fn reset_press(self: &Rc<Self>) {
+        self.panel_cancel();
         self.s.borrow_mut().window_drag_from = None;
         let pressed = {
             let mut s = self.s.borrow_mut();
@@ -1025,6 +1091,10 @@ impl Inner {
 
     fn on_release(self: &Rc<Self>, x: f32, y: f32) {
         self.s.borrow_mut().window_drag_from = None;
+        if self.panel_release(x, y) {
+            self.activity();
+            return;
+        }
         let (pressed, drag) = {
             let s = self.s.borrow();
             (s.pressed, s.drag)

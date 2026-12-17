@@ -48,7 +48,7 @@ pub enum Command {
     OpenFile,
     Screenshot,
     Quit,
-    /// Ctrl+, : the settings panel (a later step).
+    /// Ctrl+, : the settings panel.
     OpenSettings,
     /// Tab / Shift+Tab: move the keyboard focus ring.
     MoveFocus { backwards: bool },

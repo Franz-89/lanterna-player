@@ -45,6 +45,8 @@ impl Font {
     pub const CAPTION: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
     pub const OSD: Font = Font { size: theme::FONT_OSD, weight: pango::Weight::Semibold };
     pub const BUTTON: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Semibold };
+    pub const TITLE: Font = Font { size: theme::FONT_TITLE, weight: pango::Weight::Semibold };
+    pub const NOTE: Font = Font { size: theme::FONT_SMALL, weight: pango::Weight::Normal };
     pub const EMPTY_NAME: Font = Font { size: theme::FONT_EMPTY_NAME, weight: pango::Weight::Light };
     pub const EMPTY_HINT: Font = Font { size: theme::FONT_BODY + 1.0, weight: pango::Weight::Normal };
 }
@@ -220,6 +222,16 @@ impl<'a> Painter<'a> {
         let key = Key::Face { w: r.w.to_bits(), h: r.h.to_bits(), scale };
         let t = self.cached(key, || raster::face(r.w, r.h, scale));
         self.snap.append_texture(&t, &graphene_rect(r));
+    }
+
+    /// Hairline rim of a raised shape: bright at the top edge, fading towards the bottom.
+    pub fn rim(&self, r: Rect, radius: f32) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let [top, side, bottom, _] = theme::RIM;
+        let (top, side, bottom) = (rgba(top), rgba(side), rgba(bottom));
+        self.snap.append_border(&rounded(r, radius), &[self.hairline; 4], &[top, side, bottom, side]);
     }
 
     pub fn focus(&self, r: Rect, radius: f32) {
