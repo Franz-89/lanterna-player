@@ -573,3 +573,70 @@ fn measure_payload() {
             start.elapsed().as_secs_f64());
     }
 }
+
+/// A leftover whose file is held open without delete sharing, like an antivirus scan would.
+fn locked_leftover(paths: &Paths) -> (PathBuf, fs::File) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let old = paths.install_dir.parent().unwrap().join(format!("Lanterna.old-{}", random_id().unwrap()));
+    fs::create_dir_all(&old).unwrap();
+    let file = old.join("install-manifest.json");
+    fs::write(&file, "{}").unwrap();
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+    (old, held)
+}
+
+#[test]
+fn a_locked_leftover_never_fails_an_install_and_is_cleaned_later() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    let (old, held) = locked_leftover(&paths);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(old.exists(), "a locked leftover stays for the next run");
+    drop(held);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(!old.exists(), "the next setup removes the leftover");
+}
+
+#[test]
+fn a_locked_leftover_never_fails_an_uninstall() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let (old, held) = locked_leftover(&paths);
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!paths.install_dir.join("lanterna.exe").exists());
+    assert!(old.exists(), "still locked: left for later");
+    drop(held);
+    // A later setup (or uninstall) finishes the job.
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!old.exists());
+}
+
+#[test]
+fn a_briefly_locked_leftover_is_removed_by_retrying() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let (old, held) = locked_leftover(&paths);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    release.join().unwrap();
+    assert!(!old.exists(), "the leftover is retried while the lock is transient");
+}
+
+#[test]
+fn uninstalling_a_migrated_inno_install_removes_the_start_menu_shortcut() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    seed_inno(&sandbox, &paths, true);
+    fs::create_dir_all(&paths.start_menu_dir).unwrap();
+    fs::create_dir_all(&paths.desktop_dir).unwrap();
+    fs::write(paths.start_menu_dir.join("Lanterna.lnk"), "inno start menu shortcut").unwrap();
+    fs::write(paths.desktop_dir.join("Lanterna.lnk"), "inno desktop shortcut").unwrap();
+    engine.install_silent(FIXTURE, None).unwrap();
+    check_shortcut(&paths.start_menu_dir.join("Lanterna.lnk"), &paths.install_dir);
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists(), "the Start menu shortcut must go");
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists(), "the desktop shortcut must go");
+    let leftovers = fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count();
+    assert_eq!(leftovers, 0, "no .old/.failed folder may remain");
+}

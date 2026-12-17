@@ -37,6 +37,9 @@ pub use win::random_id;
 
 const LINK: &str = "Lanterna.lnk";
 const PLAYER: &str = "lanterna.exe";
+/// How long a locked leftover is retried, and how often.
+const CLEAN_PATIENCE: Duration = Duration::from_secs(2);
+const CLEAN_RETRY: Duration = Duration::from_millis(100);
 const UNINSTALLER: &str = "lanterna-uninstall.exe";
 
 #[derive(Clone, Debug)]
@@ -607,9 +610,7 @@ impl Engine {
             log::warn!("Could not remove the previous Inno Setup uninstall entry: {error}");
         }
 
-        if let Err(error) = self.clean_old() {
-            log::warn!("Old files will be retried on the next setup or uninstall: {error}");
-        }
+        self.clean_old();
         notify_associations(&self.registry);
         log::info!("Installed Lanterna {} at {}", manifest.version, dir.display());
         Ok(manifest)
@@ -774,7 +775,6 @@ impl Engine {
         let layout = self.inspect_install_dir(&[])?;
         self.commit()?;
         on_progress(Progress::Finishing);
-        self.clean_old()?;
         if let Ok(exe) = std::env::current_exe() {
             self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
         }
@@ -816,21 +816,16 @@ impl Engine {
             return Err(error);
         }
         match removed {
-            Removed::Whole(old) => {
-                if let Err(error) = remove_dir(&old) {
-                    log::warn!("Old files will be retried on the next setup or uninstall: {error}");
-                }
-            }
-            Removed::Shared { backup, known, .. } => {
+            Removed::Whole(_) | Removed::Nothing => {}
+            Removed::Shared { known, .. } => {
                 ownership::prune_empty(dir, &known);
                 // Fails, correctly, when other files remain.
                 let _ = fs::remove_dir(dir);
-                if let Err(error) = remove_dir(&backup) {
-                    log::warn!("Old files will be retried on the next setup or uninstall: {error}");
-                }
             }
-            Removed::Nothing => {}
         }
+        // The folders just retired and the leftovers of earlier runs go together, without ever
+        // failing the uninstall.
+        self.clean_old();
         // User data goes last: a failure above must never cost the user their settings.
         let mut data_error = None;
         if options.remove_user_data {
@@ -898,24 +893,58 @@ impl Engine {
         (dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap())
     }
 
-    fn clean_old(&self) -> io::Result<()> {
+    /// Removes the `.old-` and `.failed-` leftovers of earlier operations. Best effort and never
+    /// fatal: an antivirus scan, the search indexer or a process that is still exiting may hold a
+    /// file for a moment, so each leftover is retried for a short while. What stays locked is
+    /// logged and retried by the next setup or uninstall.
+    fn clean_old(&self) {
         let (parent, name) = self.install_location();
-        if !parent.try_exists()? {
-            return Ok(());
-        }
-        let prefixes = [format!("{name}.old-"), format!("{name}.failed-")];
-        for entry in fs::read_dir(parent)? {
-            let entry = entry?;
-            let file_name = entry.file_name();
-            if let Some(id) = file_name.to_str().and_then(|name| prefixes.iter().find_map(|prefix| name.strip_prefix(prefix.as_str())))
-                && id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
-                && directory_exists(&entry.path())?
-            {
-                remove_dir(&entry.path())?;
+        let mut pending = match leftovers(parent, name) {
+            Ok(list) => list,
+            Err(error) => {
+                log::warn!("Could not look for old files in {}: {error}", parent.display());
+                return;
             }
+        };
+        let deadline = Instant::now() + CLEAN_PATIENCE;
+        let mut last_error = None;
+        loop {
+            pending.retain(|path| match remove_dir(path) {
+                Ok(()) => false,
+                Err(error) => {
+                    last_error = Some(error);
+                    true
+                }
+            });
+            if pending.is_empty() || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(CLEAN_RETRY);
         }
-        Ok(())
+        if let Some(error) = last_error.filter(|_| !pending.is_empty()) {
+            let left = pending.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+            log::warn!("Old files will be retried on the next setup or uninstall: {left}: {error}");
+        }
     }
+}
+
+fn leftovers(parent: &Path, name: &str) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    if !parent.try_exists()? {
+        return Ok(found);
+    }
+    let prefixes = [format!("{name}.old-"), format!("{name}.failed-")];
+    for entry in fs::read_dir(parent)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        if let Some(id) = file_name.to_str().and_then(|name| prefixes.iter().find_map(|prefix| name.strip_prefix(prefix.as_str())))
+            && id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
+            && directory_exists(&entry.path()).unwrap_or(false)
+        {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
 }
 
 enum Layout {
