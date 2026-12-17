@@ -208,6 +208,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.topmost = isTopmost
         state.pip = window.isPip
         state.settingsEnabled = MenuRules.isEnabled(.settings, context)
+        state.aboutEnabled = MenuRules.isEnabled(.about, context)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
     }
@@ -276,7 +277,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     // MARK: Actions
 
-    @objc private func showAbout(_ sender: Any?) { NSApp.orderFrontStandardAboutPanel(nil) }
+    @objc private func showAbout(_ sender: Any?) { controls.showAbout() }
     /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
     @objc private func openSubmenu(_ sender: Any?) {}
     @objc private func runMenuAction(_ sender: NSMenuItem) {
@@ -293,6 +294,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .togglePip: togglePip(nil)
         case .openFile: openFile()
         case .openSettings: showSettings(nil)
+        case .openAbout: showAbout(nil)
         case .openRecent(let url): openPath(url.path)
         case .clearRecents: recents.clear()
         }

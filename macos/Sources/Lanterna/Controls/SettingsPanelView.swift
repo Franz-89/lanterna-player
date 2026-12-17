@@ -79,7 +79,6 @@ private final class PartElement: NSAccessibilityElement {
 final class SettingsContentView: NSView {
     var model: SettingsPanelModel
     var onOutcome: ((SettingsOutcome) -> Void)?
-    private var symbols: [String: NSImage] = [:]
     private var elements: [PartElement] = []
 
     override var isFlipped: Bool { true }
@@ -351,18 +350,11 @@ final class SettingsContentView: NSView {
     // MARK: Drawing helpers
 
     private func fill(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, _ color: NSColor) {
-        ctx.setFillColor(color.cgColor)
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2), cornerHeight: min(radius, rect.height / 2), transform: nil))
-        ctx.fillPath()
+        PanelPaint.fill(ctx, rect, radius: radius, color)
     }
 
     private func stroke(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, width: CGFloat, _ color: NSColor) {
-        let inner = rect.insetBy(dx: width / 2, dy: width / 2)
-        let r = max(radius - width / 2, 0)
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(width)
-        ctx.addPath(CGPath(roundedRect: inner, cornerWidth: min(r, inner.width / 2), cornerHeight: min(r, inner.height / 2), transform: nil))
-        ctx.strokePath()
+        PanelPaint.stroke(ctx, rect, radius: radius, width: width, color)
     }
 
     private func circle(_ ctx: CGContext, x: CGFloat, y: CGFloat, radius: CGFloat, _ color: NSColor) {
@@ -406,41 +398,16 @@ final class SettingsContentView: NSView {
     }
 
     private func drawFocus(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat) {
-        let outer = rect.insetBy(dx: -3, dy: -3)
-        stroke(ctx, outer, radius: radius + 3, width: 3, NSColor.black.withAlphaComponent(0.65))
-        stroke(ctx, outer, radius: radius + 3, width: 2, Theme.focusRing)
+        PanelPaint.focus(ctx, rect, radius: radius)
     }
 
     private func drawSymbol(_ name: String, in rect: CGRect) {
-        let image: NSImage
-        if let cached = symbols[name] {
-            image = cached
-        } else {
-            let config = NSImage.SymbolConfiguration(pointSize: Theme.chevronSize, weight: .medium)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.icon]))
-            guard let made = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
-            symbols[name] = made
-            image = made
-        }
-        let size = image.size
-        let target = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        PanelPaint.symbol(name, in: rect)
     }
 
     private func drawText(
         _ text: String, in rect: CGRect, font: NSFont, color: NSColor, alignment: NSTextAlignment, wrap: Bool = false
     ) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = alignment
-        style.lineBreakMode = wrap ? .byWordWrapping : .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
-        let string = NSAttributedString(string: text, attributes: attributes)
-        var box = rect
-        if !wrap {
-            // Centred on the rectangle's height, like the Windows text boxes.
-            let height = ceil(string.size().height)
-            box = CGRect(x: rect.minX, y: rect.minY + (rect.height - height) / 2, width: rect.width, height: height)
-        }
-        string.draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        PanelPaint.text(text, in: rect, font: font, color: color, alignment: alignment, wrap: wrap)
     }
 }
