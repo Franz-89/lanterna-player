@@ -129,11 +129,6 @@ pub fn seek_value(position: &str, duration: &str) -> String {
     format!("{position} di {duration}")
 }
 
-/// Accessibility value of the volume slider.
-pub fn percent(value: f64) -> String {
-    format!("{} %", value.round() as i64)
-}
-
 pub fn volume(percent: f64) -> String {
     format!("Volume {} %", percent.round() as i64)
 }

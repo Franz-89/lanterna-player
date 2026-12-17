@@ -134,6 +134,8 @@ mod imp {
         pub a11y_started: Cell<bool>,
         /// An update of the accessible objects is queued.
         pub a11y_queued: Cell<bool>,
+        /// The window's activation is followed (the focus is only exposed while it is active).
+        pub a11y_window: Cell<bool>,
         /// A screen reader set the value of a slider.
         pub on_value: RefCell<Option<a11y::ValueFn>>,
     }
@@ -245,17 +247,35 @@ impl Layer {
     fn sync_a11y(&self) {
         let imp = self.imp();
         imp.a11y_queued.set(false);
-        let specs = {
+        let mut specs = {
             let model = imp.model.borrow();
             a11y::describe(&model, self.width() as f32, self.height() as f32)
         };
+        // Like real widgets, a control has the focus only while its window is the active one.
+        let window = self.root().and_downcast::<gtk::Window>();
+        if let Some(window) = window.as_ref()
+            && !imp.a11y_window.replace(true)
+        {
+            let weak = self.downgrade();
+            window.connect_is_active_notify(move |_| {
+                if let Some(layer) = weak.upgrade() {
+                    layer.queue_a11y();
+                }
+            });
+        }
+        let active = window.is_some_and(|w| w.is_active());
+        if !active {
+            for s in &mut specs {
+                s.focused = false;
+            }
+        }
         let Ok(mut tree) = imp.a11y.try_borrow_mut() else {
             // Re-entered from GTK while updating: the queued update catches up.
             self.queue_a11y();
             return;
         };
         if let Some(tree) = tree.as_mut() {
-            tree.sync(&specs, self.upcast_ref(), &imp.a11y_first);
+            tree.sync(&specs, self.upcast_ref(), &imp.a11y_first, active);
         }
     }
 

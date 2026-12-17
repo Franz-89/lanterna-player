@@ -84,13 +84,14 @@ impl Role {
     }
 }
 
-/// Value of a slider; `text` is what a screen reader says instead of the bare number.
+/// Value of a slider (or of the compass); `text` is what a screen reader says instead of the bare
+/// number, when the number alone would not do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Range {
     pub min: f64,
     pub max: f64,
     pub now: f64,
-    pub text: String,
+    pub text: Option<String>,
 }
 
 /// One exposed control.
@@ -155,6 +156,13 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             let heading = crate::look360::heading_degrees(f64::from(view.yaw));
             let fov = crate::look360::fov_degrees(f64::from(view.fov));
             let mut s = Spec::new(Key::Compass, None, Role::Button, strings::RESET_VIEW, r);
+            // Windows: the heading is the value, heading and field of view the help text.
+            s.range = Some(Range {
+                min: 0.0,
+                max: 359.0,
+                now: f64::from(heading),
+                text: Some(strings::heading(heading)),
+            });
             s.description = Some(strings::compass_help(heading, fov));
             out.push(s);
         }
@@ -228,12 +236,14 @@ fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Spec {
         WidgetId::Seek => {
             s.ticking = v.has_media && !v.paused;
             let max = v.duration.max(0.0);
-            let now = v.position.clamp(0.0, max);
+            // Whole seconds, like the text: the value then changes once a second while the
+            // video plays, not on every frame.
+            let now = v.position.clamp(0.0, max).floor();
             Some(Range {
                 min: 0.0,
                 max,
                 now,
-                text: strings::seek_value(&fmt_time(now), &fmt_time(max)),
+                text: Some(strings::seek_value(&fmt_time(now), &fmt_time(max))),
             })
         }
         WidgetId::Volume => {
@@ -242,11 +252,12 @@ fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Spec {
             } else {
                 v.volume.clamp(0.0, 100.0)
             };
+            // No text: Orca already says the number as a percentage.
             Some(Range {
                 min: 0.0,
                 max: 100.0,
                 now,
-                text: strings::percent(now),
+                text: None,
             })
         }
         _ => None,
@@ -547,7 +558,7 @@ struct Entry {
     /// Shown to assistive technology (not hidden).
     exposed: bool,
     /// Parent and next sibling it is linked with.
-    link: Option<(Option<Key>, Option<Key>)>,
+    link: Option<(Option<gtk::Accessible>, Option<gtk::Accessible>)>,
     /// Sliders: the value last given to GTK.
     pushed_now: Option<f64>,
 }
@@ -557,8 +568,13 @@ struct Entry {
 pub struct Tree {
     nodes: HashMap<(Key, Role), Entry>,
     /// The control that last took the focus. The screen reader stays on it after the focus ring
-    /// goes away (the controls hiding take it off), until something else takes the focus.
+    /// goes away (the controls hiding take it off), until something else takes the focus or
+    /// another window becomes active.
     locus: Option<Key>,
+    /// The specs and window activation of the last update: an update that changes nothing stops
+    /// there.
+    last_specs: Vec<Spec>,
+    last_active: bool,
     /// A screen reader set a slider's value.
     on_value: ValueFn,
 }
@@ -577,6 +593,8 @@ impl Tree {
         Tree {
             nodes: HashMap::new(),
             locus: None,
+            last_specs: Vec::new(),
+            last_active: false,
             on_value,
         }
     }
@@ -604,13 +622,17 @@ impl Tree {
     }
 
     /// Brings the objects in line with `specs`; `layer` is their parent and `first` its slot for
-    /// the first child.
+    /// the first child; `active` tells that the window is the active one.
     pub fn sync(
         &mut self,
         specs: &[Spec],
         layer: &gtk::Accessible,
         first: &RefCell<Option<gtk::Accessible>>,
+        active: bool,
     ) {
+        if specs == self.last_specs.as_slice() && active == self.last_active {
+            return;
+        }
         // Objects for new controls.
         for s in specs {
             if !self.nodes.contains_key(&(s.key, s.role)) {
@@ -666,14 +688,16 @@ impl Tree {
                 .iter()
                 .find(|n| n.parent == s.parent)
                 .map(|n| n.key);
-            let link = Some((s.parent, next));
             let parent_obj = match s.parent {
                 None => Some(layer.clone()),
                 p => obj_of(&self.nodes, p),
             };
             let next_obj = obj_of(&self.nodes, next);
+            // By object: a control whose role changed is a new object under the same key.
+            let link = Some((parent_obj, next_obj));
             let e = self.nodes.get_mut(&(s.key, s.role)).expect("created above");
             if e.link != link {
+                let (parent_obj, next_obj) = link.clone().expect("set above");
                 let core = core_of(&e.obj);
                 core.next.set(next_obj.as_ref());
                 e.obj
@@ -696,9 +720,14 @@ impl Tree {
         // Newly shown controls, then what changed. Focus is taken off before it is given, so the
         // screen reader hears only the control that gets it.
         let mut gains_focus = Vec::new();
-        if let Some(f) = specs.iter().find(|s| s.focused) {
-            self.locus = Some(f.key);
-        }
+        self.locus = match specs.iter().find(|s| s.focused) {
+            Some(s) => Some(s.key),
+            // The controls hid and took the ring away: Orca stays on the control and would read
+            // every value change of the seek bar, so it is still held.
+            None if active => self.locus,
+            // Another window is active: the screen reader is there.
+            None => None,
+        };
         for s in specs {
             let e = self.nodes.get_mut(&(s.key, s.role)).expect("created above");
             let core = core_of(&e.obj);
@@ -708,8 +737,18 @@ impl Tree {
                 e.obj
                     .update_platform_state(gtk::AccessiblePlatformState::Focusable);
             }
-            let locus = self.locus == Some(s.key);
-            let hold = holds_value(e.last.as_ref(), s, locus, e.pushed_now);
+            // As the focus arrives the value given last is compared: one held for long is given
+            // again, so the screen reader reads the current one.
+            let arriving = s.focused && !e.last.as_ref().is_some_and(|l| l.focused);
+            let before = if arriving {
+                e.pushed_now
+            } else {
+                e.last
+                    .as_ref()
+                    .and_then(|l| l.range.as_ref())
+                    .map(|r| r.now)
+            };
+            let hold = holds_value(before, s, self.locus == Some(s.key));
             push(&e.obj, e.last.as_ref(), s, hold, &mut e.pushed_now);
             if !e.exposed {
                 e.obj.update_state(&[gtk::accessible::State::Hidden(false)]);
@@ -730,6 +769,8 @@ impl Tree {
             core_of(&obj).focused.set(true);
             obj.update_platform_state(gtk::AccessiblePlatformState::Focused);
         }
+        self.last_specs = specs.to_vec();
+        self.last_active = active;
     }
 }
 
@@ -757,9 +798,12 @@ fn push(
         if before.is_none_or(|b| (b.min, b.max) != (r.min, r.max)) {
             obj.update_property(&[Property::ValueMin(r.min), Property::ValueMax(r.max)]);
         }
-        // The text changes no more than once a second and raises no event.
+        // The text raises no event.
         if before.is_none_or(|b| b.text != r.text) {
-            obj.update_property(&[Property::ValueText(&r.text)]);
+            match &r.text {
+                Some(t) => obj.update_property(&[Property::ValueText(t)]),
+                None => obj.reset_property(gtk::AccessibleProperty::ValueText),
+            }
         }
         if !hold && *pushed_now != Some(r.now) {
             obj.update_property(&[Property::ValueNow(r.now)]);
@@ -783,25 +827,17 @@ fn push(
 
 /// Forward moves of the seek bar up to this are playback, not a seek.
 const PLAYBACK_STEP: f64 = 2.0;
-/// How often the value of the seek bar follows playback while the screen reader is elsewhere.
-const PLAYBACK_PUSH: f64 = 1.0;
 
-/// Whether the seek bar of a playing video keeps the value it last gave GTK (`pushed`), instead of
-/// the new one in `s`; `last` is the previous update and `locus` tells that the screen reader is on
-/// the seek bar. Orca reads every value change of the control it is on, and the value moves every
-/// frame: there the value is held (the text still follows) until it jumps, by a seek or a step
-/// back. Elsewhere it follows playback once a second, which is current enough when the focus
-/// arrives and spares the screen reader an event per frame.
-fn holds_value(last: Option<&Spec>, s: &Spec, locus: bool, pushed: Option<f64>) -> bool {
-    let Some(r) = s.range.as_ref().filter(|_| s.ticking) else {
+/// Whether the seek bar of a playing video keeps the value it last gave GTK instead of the new one
+/// in `s`; `before` is the value of the previous update (or, as the focus arrives, the value last
+/// given) and `locus` tells that the screen reader is on the seek bar. Orca reads every value change of the control it is on, which for a playing video would be
+/// every second: there the value is held (the text still follows) until it jumps, by a seek or a
+/// step back.
+fn holds_value(before: Option<f64>, s: &Spec, locus: bool) -> bool {
+    let Some(r) = s.range.as_ref().filter(|_| s.ticking && locus) else {
         return false;
     };
-    if locus {
-        last.and_then(|l| l.range.as_ref())
-            .is_some_and(|b| (0.0..=PLAYBACK_STEP).contains(&(r.now - b.now)))
-    } else {
-        pushed.is_some_and(|p| (0.0..PLAYBACK_PUSH).contains(&(r.now - p)))
-    }
+    before.is_some_and(|b| (0.0..=PLAYBACK_STEP).contains(&(r.now - b)))
 }
 
 #[cfg(test)]
@@ -828,6 +864,10 @@ mod tests {
             ..BarView::default()
         });
         m
+    }
+
+    fn now_of(s: &Spec) -> Option<f64> {
+        s.range.as_ref().map(|r| r.now)
     }
 
     fn find(specs: &[Spec], key: Key) -> &Spec {
@@ -874,14 +914,14 @@ mod tests {
             .clone()
             .unwrap();
         assert_eq!((seek.min, seek.max, seek.now), (0.0, 600.0, 83.0));
-        assert_eq!(seek.text, "01:23 di 10:00");
+        assert_eq!(seek.text.as_deref(), Some("01:23 di 10:00"));
         let volume = find(&specs, Key::Bar(WidgetId::Volume))
             .range
             .clone()
             .unwrap();
         assert_eq!(
-            (volume.min, volume.max, volume.now, volume.text.as_str()),
-            (0.0, 100.0, 40.0, "40 %")
+            (volume.min, volume.max, volume.now, volume.text),
+            (0.0, 100.0, 40.0, None)
         );
         assert!(
             !find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
@@ -945,38 +985,33 @@ mod tests {
         };
         let s0 = seek(&first);
         assert!(s0.ticking);
-        let s1 = at(&mut m, 83.4, false);
+        assert_eq!(s0.range.as_ref().unwrap().now, 83.0);
+        let s1 = at(&mut m, 84.4, false);
+        assert_eq!(s1.range.as_ref().unwrap().now, 84.0, "whole seconds");
         assert!(
-            holds_value(Some(&s0), &s1, true, Some(83.0)),
+            holds_value(now_of(&s0), &s1, true),
             "playback goes on quietly"
         );
-        let s2 = at(&mut m, 88.4, false);
         assert!(
-            !holds_value(Some(&s1), &s2, true, Some(83.0)),
+            !holds_value(now_of(&s0), &s1, false),
+            "elsewhere it follows playback"
+        );
+        let s2 = at(&mut m, 89.4, false);
+        assert!(
+            !holds_value(now_of(&s1), &s2, true),
             "a 5 s seek is announced"
         );
         let s3 = at(&mut m, 80.0, false);
+        assert!(!holds_value(now_of(&s2), &s3, true), "so is a step back");
+        let s4 = at(&mut m, 81.2, true);
         assert!(
-            !holds_value(Some(&s2), &s3, true, Some(88.4)),
-            "so is a step back"
-        );
-        let s4 = at(&mut m, 80.2, true);
-        assert!(
-            !holds_value(Some(&s3), &s4, true, Some(80.0)),
+            !holds_value(now_of(&s3), &s4, true),
             "paused, every change is given"
         );
-        // Elsewhere: once a second.
-        let s5 = at(&mut m, 80.5, false);
-        assert!(holds_value(Some(&s4), &s5, false, Some(80.0)));
-        let s6 = at(&mut m, 81.0, false);
-        assert!(!holds_value(Some(&s5), &s6, false, Some(80.0)));
-        assert!(
-            !holds_value(None, &s6, false, None),
-            "the first value is given"
-        );
+        assert!(!holds_value(None, &s4, true), "the first value is given");
         let volume = find(&describe(&m, 1280.0, 720.0), Key::Bar(WidgetId::Volume)).clone();
         assert!(
-            !holds_value(Some(&volume), &volume, true, Some(0.0)),
+            !holds_value(now_of(&volume), &volume, true),
             "only the seek bar ticks"
         );
     }
@@ -1041,6 +1076,11 @@ mod tests {
         assert_eq!(
             c.description.as_deref(),
             Some("Direzione 270\u{b0}, campo visivo 100\u{b0}")
+        );
+        let value = c.range.clone().unwrap();
+        assert_eq!(
+            (value.now, value.text.as_deref()),
+            (270.0, Some("Direzione 270\u{b0}"))
         );
     }
 
