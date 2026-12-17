@@ -325,15 +325,16 @@ fn ownership_tells_our_files_from_others() {
     for file in ["lanterna.exe", "licenses/a.txt", "unins000.exe", "UNINS000.DAT"] {
         fs::write(dir.join(file), "x").unwrap();
     }
-    let scan = ownership::scan(dir, &Owned::Inno).unwrap();
+    let inno = Owned::Inno(ownership::inno_uninstaller(&format!("\"{}\"", dir.join("unins000.exe").display()), dir).unwrap());
+    let scan = ownership::scan(dir, &inno).unwrap();
     assert!(!scan.foreign);
     assert_eq!(scan.known.len(), 4);
     fs::write(dir.join("keep.txt"), "mine").unwrap();
-    assert!(ownership::scan(dir, &Owned::Inno).unwrap().foreign);
+    assert!(ownership::scan(dir, &inno).unwrap().foreign);
     assert!(ownership::scan(dir, &Owned::Nothing).unwrap().foreign);
     fs::remove_file(dir.join("keep.txt")).unwrap();
     fs::create_dir(dir.join("empty")).unwrap();
-    assert!(ownership::scan(dir, &Owned::Inno).unwrap().foreign);
+    assert!(ownership::scan(dir, &inno).unwrap().foreign);
 }
 
 #[test]
@@ -373,4 +374,17 @@ fn reparse_point_ancestors_are_refused() {
     fs::write(dir.join("plain"), "x").unwrap();
     assert!(ownership::check_ancestors(&dir, &dir.join("plain").join("a.txt")).is_err());
     fs::remove_dir(dir.join("licenses")).unwrap();
+}
+
+#[test]
+fn inno_uninstaller_comes_from_the_uninstall_string() {
+    let dir = Path::new(r"C:\Apps\Lanterna");
+    let names = |text: &str| ownership::inno_uninstaller(text, dir).map(|set| set.into_iter().collect::<Vec<_>>());
+    assert_eq!(names(r#""C:\Apps\Lanterna\unins001.exe""#).unwrap(), ["unins001.dat", "unins001.exe", "unins001.msg"]);
+    assert!(names(r"c:\apps\LANTERNA\UNINS000.EXE /SILENT").is_some());
+    assert!(names(r#""C:\Apps\Other\unins000.exe""#).is_none());
+    assert!(names(r#""C:\Apps\Lanterna\evil.exe""#).is_none());
+    assert!(names(r#""C:\Apps\Lanterna\sub\unins000.exe""#).is_none());
+    assert!(names(r"unins000.exe").is_none());
+    assert!(names("").is_none());
 }

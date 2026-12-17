@@ -1,23 +1,30 @@
 //! Asks the Windows Restart Manager to close programs that use the files about to be replaced.
 //!
-//! Only files below the install folder are ever registered, so no other program is affected. The
-//! shutdown is never forced: a program that does not close in time makes the install fail cleanly.
+//! The files of the install folder are used only to discover who is using them. Only processes whose
+//! image is the install folder's own `lanterna.exe` (checked by path and creation time) are ever
+//! shut down, in a separate session that is registered with those processes alone. Any other user
+//! of the files, a reboot request or a lookup error makes the install fail before the swap. The
+//! shutdown is never forced.
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
-use windows::Win32::System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmCancelCurrentTask,
-    RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession};
+use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS,
+    RmCancelCurrentTask, RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession};
+use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::fs_ops::is_reparse_point;
 use crate::win::{wide, win32};
 
-/// `RmStatusRunning` of `RM_APP_STATUS`.
-const RM_STATUS_RUNNING: u32 = 1;
 const POLL: Duration = Duration::from_millis(100);
+
+/// Set while a shutdown worker runs, so two shutdowns never overlap.
+static SHUTDOWN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Failure to check for programs using the installation.
 #[derive(Debug)]
@@ -89,15 +96,20 @@ impl Session {
         Ok(Self(handle))
     }
 
-    fn register(&self, files: &[PathBuf]) -> io::Result<()> {
+    fn register_files(&self, files: &[PathBuf]) -> io::Result<()> {
         let names = files.iter().map(wide).collect::<io::Result<Vec<_>>>()?;
         let pointers: Vec<PCWSTR> = names.iter().map(|name| PCWSTR(name.as_ptr())).collect();
         // SAFETY: the pointers refer to NUL-terminated buffers in `names`, alive during the call.
         win32(unsafe { RmRegisterResources(self.0, Some(&pointers), None, None) })
     }
 
-    /// Names of the programs that currently use the registered files.
-    fn users(&self) -> io::Result<Vec<String>> {
+    fn register_processes(&self, processes: &[RM_UNIQUE_PROCESS]) -> io::Result<()> {
+        // SAFETY: the slice is valid for the call.
+        win32(unsafe { RmRegisterResources(self.0, None, Some(processes), None) })
+    }
+
+    /// The programs that use the registered files. A reboot request or an error is a failure.
+    fn users(&self) -> io::Result<Vec<RM_PROCESS_INFO>> {
         let mut capacity = 0u32;
         let mut list: Vec<RM_PROCESS_INFO> = Vec::new();
         for _ in 0..8 {
@@ -110,12 +122,12 @@ impl Session {
                 RmGetList(self.0, &mut needed, &mut have, (capacity > 0).then_some(first), &mut reasons)
             };
             if status == ERROR_SUCCESS {
+                if reasons != 0 {
+                    return Err(io::Error::other(format!(
+                        "Windows would need a restart to replace files that are in use (reason {reasons})")));
+                }
                 list.truncate(have as usize);
-                // A program that was shut down stays in the list as stopped: only running ones count.
-                return Ok(list.iter().filter(|info| info.AppStatus & RM_STATUS_RUNNING != 0).map(|info| {
-                    let name = &info.strAppName;
-                    String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(name.len())])
-                }).collect());
+                return Ok(list);
             }
             if status != ERROR_MORE_DATA {
                 return win32(status).map(|()| Vec::new());
@@ -134,73 +146,185 @@ impl Drop for Session {
     }
 }
 
-/// Closes the programs that use `files`. `on_closing` runs once, when there is something to close.
-/// Fails, leaving everything untouched, when a program is still running after `timeout`.
-pub(crate) fn close_users(files: &[PathBuf], timeout: Duration, on_closing: &mut dyn FnMut(),
-    check_cancelled: impl Fn() -> io::Result<()>) -> io::Result<()>
+fn app_name(info: &RM_PROCESS_INFO) -> String {
+    let name = &info.strAppName;
+    String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(name.len())])
+}
+
+struct Process(HANDLE);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // SAFETY: an owned handle returned by OpenProcess.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// A verified Lanterna process: its handle pins the identity, so a reused PID cannot be mistaken for it.
+struct Lanterna {
+    handle: Process,
+    id: RM_UNIQUE_PROCESS,
+}
+
+/// Whether `image` is `player`, compared as Windows compares paths.
+fn is_player_image(image: &Path, player: &Path) -> bool {
+    matches!((crate::path_key(image), crate::path_key(player)), (Ok(image), Ok(player)) if image == player)
+}
+
+fn same_time(a: FILETIME, b: FILETIME) -> bool {
+    a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime
+}
+
+/// The process behind `info` when it is the Lanterna of this install, otherwise `None`.
+fn verify(info: &RM_PROCESS_INFO, player: &Path) -> Option<Lanterna> {
+    // SAFETY: plain query of a process by id; the handle is owned by `Process`.
+    let handle = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, info.Process.dwProcessId)
+    }.ok().map(Process)?;
+    let (mut created, mut unused) = (FILETIME::default(), FILETIME::default());
+    let (mut kernel, mut user) = (FILETIME::default(), FILETIME::default());
+    // SAFETY: the handle is open and the outputs are live locals.
+    unsafe { GetProcessTimes(handle.0, &mut created, &mut unused, &mut kernel, &mut user) }.ok()?;
+    if !same_time(created, info.Process.ProcessStartTime) {
+        return None;
+    }
+    let mut buffer = [0u16; 1024];
+    let mut length = buffer.len() as u32;
+    // SAFETY: `buffer` and `length` describe the same live memory.
+    unsafe { QueryFullProcessImageNameW(handle.0, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length) }.ok()?;
+    let image = PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&buffer[..length as usize]));
+    is_player_image(&image, player).then_some(Lanterna { handle, id: info.Process })
+}
+
+fn busy(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::ResourceBusy, message)
+}
+
+fn still_running(cause: &str) -> io::Error {
+    busy(format!("Lanterna cannot be updated because it is still running. Close it and try again. ({cause})"))
+}
+
+/// Shuts the given processes down in a session of their own, which the worker ends.
+fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelled: &dyn Fn() -> io::Result<()>)
+    -> io::Result<()>
+{
+    if SHUTDOWN_ACTIVE.swap(true, Ordering::SeqCst) {
+        return Err(busy("A previous attempt to close Lanterna is still in progress".into()));
+    }
+    let published = Arc::new(AtomicU32::new(0));
+    let (sender, receiver) = mpsc::channel();
+    let worker_handle = Arc::clone(&published);
+    std::thread::spawn(move || {
+        let result = (|| {
+            let session = Session::start()?;
+            worker_handle.store(session.0, Ordering::SeqCst);
+            session.register_processes(&processes)?;
+            // SAFETY: the session is owned by this thread and lives until the end of this closure.
+            let status = unsafe { RmShutdown(session.0, 0, None) };
+            log::info!("Restart Manager shutdown returned {}", status.0);
+            win32(status)
+        })();
+        worker_handle.store(0, Ordering::SeqCst);
+        SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(|| still_running("timed out")));
+        if let Some(error) = stop {
+            let session = published.load(Ordering::SeqCst);
+            if session != 0 {
+                // SAFETY: only asks the session of the worker, if it still runs, to stop.
+                let _ = unsafe { RmCancelCurrentTask(session) };
+            }
+            return Err(error);
+        }
+        match receiver.recv_timeout(remaining.min(POLL)) {
+            Ok(result) => return result.map_err(|error| still_running(&error.to_string())),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(still_running("Restart Manager stopped unexpectedly")),
+        }
+    }
+}
+
+/// Closes the Lanterna that uses `files`. `on_closing` runs once, when there is something to close.
+/// Returns at the deadline at the latest, and fails, leaving everything untouched, when anything
+/// else uses the files or Lanterna does not leave.
+pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
+    on_closing: &mut dyn FnMut(), check_cancelled: impl Fn() -> io::Result<()>) -> io::Result<()>
 {
     if files.is_empty() {
         return Ok(());
     }
-    let session = Session::start().map_err(manager_error)?;
-    session.register(files).map_err(manager_error)?;
-    let users = session.users().map_err(manager_error)?;
-    if users.is_empty() {
+    let deadline = Instant::now() + timeout;
+    let found = {
+        let session = Session::start().map_err(manager_error)?;
+        session.register_files(files).map_err(manager_error)?;
+        session.users().map_err(manager_error)?
+    };
+    if found.is_empty() {
         return Ok(());
     }
-    log::info!("Closing before the update: {}", users.join(", "));
+    let mut ours = Vec::new();
+    let mut others = Vec::new();
+    for info in &found {
+        match verify(info, player) {
+            Some(process) => ours.push(process),
+            None => others.push(app_name(info)),
+        }
+    }
+    if !others.is_empty() {
+        return Err(busy(format!(
+            "Lanterna cannot be updated because other programs use its files: {}. Close them and try again.",
+            others.join(", "))));
+    }
+    log::info!("Closing before the update: {}", found.iter().map(app_name).collect::<Vec<_>>().join(", "));
     on_closing();
     check_cancelled()?;
-    let deadline = Instant::now() + timeout;
-    let handle = session.0;
-    let (sender, receiver) = mpsc::channel();
-    // RmShutdown blocks until the programs answer, so it runs where it can be given up on.
-    let worker = std::thread::spawn(move || {
-        // SAFETY: the session outlives this thread: it is joined before the session ends.
-        let status = unsafe { RmShutdown(handle, 0, None) };
-        log::info!("Restart Manager shutdown returned {}", status.0);
-        let _ = sender.send(win32(status));
-    });
-    let result = loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(||
-            io::Error::new(io::ErrorKind::TimedOut, "timed out")));
-        if let Some(error) = stop {
-            // SAFETY: cancels the shutdown of the session still owned by this function.
-            let _ = unsafe { RmCancelCurrentTask(handle) };
-            break Err(error);
-        }
-        match receiver.recv_timeout(remaining.min(POLL)) {
-            Ok(result) => break result,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(io::Error::other("Restart Manager stopped unexpectedly")),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    };
-    let _ = worker.join();
-    if let Err(error) = result {
-        if error.kind() == io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-        let left = session.users();
-        log::info!("After the failed shutdown still using the files: {left:?}");
-        return Err(still_running(&left.unwrap_or(users), &error));
-    }
-    // The programs asked to close may need a moment to leave.
-    loop {
+    shutdown(ours.iter().map(|process| process.id).collect(),
+        deadline.saturating_duration_since(Instant::now()), &check_cancelled)?;
+    for process in &ours {
         check_cancelled()?;
-        let left = session.users().unwrap_or_default();
-        if left.is_empty() {
-            return Ok(());
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        // SAFETY: waits on a handle this function owns.
+        if unsafe { WaitForSingleObject(process.handle.0, left) } != WAIT_OBJECT_0 {
+            return Err(still_running("it did not exit in time"));
         }
-        if Instant::now() >= deadline {
-            return Err(still_running(&left, &io::Error::new(io::ErrorKind::TimedOut, "timed out")));
-        }
-        std::thread::sleep(POLL);
+    }
+    // Nothing may use the files any more, not even an instance started in the meantime.
+    let session = Session::start()?;
+    session.register_files(files)?;
+    let left = session.users()?;
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(still_running(&left.iter().map(app_name).collect::<Vec<_>>().join(", ")))
     }
 }
 
-fn still_running(users: &[String], cause: &io::Error) -> io::Error {
-    io::Error::new(io::ErrorKind::ResourceBusy, format!(
-        "Lanterna cannot be updated because it is still running ({}). Close it and try again. ({cause})",
-        if users.is_empty() { "unknown program".to_owned() } else { users.join(", ") }))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_installed_player_image_is_ours() {
+        let player = Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe");
+        assert!(is_player_image(Path::new(r"c:\sandbox\programs\lanterna\LANTERNA.EXE"), player));
+        assert!(!is_player_image(Path::new(r"C:\Users\me\AppData\Local\Programs\Lanterna\lanterna.exe"), player));
+        assert!(!is_player_image(Path::new(r"C:\Sandbox\Programs\Lanterna\other.exe"), player));
+        assert!(!is_player_image(Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe.bak"), player));
+        assert!(!is_player_image(Path::new(r"relative\lanterna.exe"), player));
+    }
+
+    #[test]
+    fn a_process_with_another_start_time_is_not_verified() {
+        // The current process is not a Lanterna, whatever its start time says.
+        let mut info = RM_PROCESS_INFO::default();
+        info.Process.dwProcessId = std::process::id();
+        assert!(verify(&info, Path::new(r"C:\Sandbox\lanterna.exe")).is_none());
+        let exe = std::env::current_exe().unwrap();
+        // Right image but a wrong (zero) start time is refused as well.
+        assert!(verify(&info, &exe).is_none());
+    }
 }
