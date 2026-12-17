@@ -138,6 +138,8 @@ struct State {
     window_dragged: bool,
     idle_timer: Option<glib::SourceId>,
     osd_timer: Option<glib::SourceId>,
+    /// Builds the text of the last playback message in the active language.
+    osd_render: Option<Rc<dyn Fn() -> String>>,
     click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     dialog_open: bool,
@@ -268,6 +270,7 @@ impl Controls {
                 window_dragged: false,
                 idle_timer: None,
                 osd_timer: None,
+                osd_render: None,
                 click_timer: None,
                 projection: Projection::flat(),
                 proj_choice: None,
@@ -551,7 +554,9 @@ impl Inner {
                 alive(&weak, |i| match picked {
                     Some(path) => i.controller.open(path),
                     // Something was dropped but it cannot be opened: a remote file, or only folders.
-                    None if count > 0 => i.osd(strings::error_open(), theme::OSD_HOLD_ERROR),
+                    None if count > 0 => {
+                        i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR)
+                    }
                     None => {}
                 });
                 accepted
@@ -574,7 +579,7 @@ impl Inner {
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.open(path),
                     // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
-                    Ok(None) => i.osd(strings::error_open(), theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR),
                     // Cancelled.
                     Err(_) => {}
                 }
@@ -812,13 +817,13 @@ impl Inner {
                 self.set_empty(false)
             }
             Update::Failed(_) => {
-                self.osd(strings::error_engine(), theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_engine().to_owned(), theme::OSD_HOLD_ERROR);
                 window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
-                self.osd(strings::error_open(), theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
                 if !self.s.borrow().wanted {
                     // The window may have been made the audio one for a file that did not open.
                     window::leave_audio(&self.window, &self.header);
@@ -827,17 +832,23 @@ impl Inner {
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {
-                self.osd(strings::error_open(), theme::OSD_HOLD_ERROR);
+                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
                 self.reset_to_empty();
             }
-            Update::Screenshot(true) => self.osd(strings::screenshot_saved(), theme::OSD_HOLD),
-            Update::Screenshot(false) => {
-                self.osd(strings::screenshot_failed(), theme::OSD_HOLD_ERROR)
+            Update::Screenshot(true) => {
+                self.osd(|| strings::screenshot_saved().to_owned(), theme::OSD_HOLD)
             }
-            Update::SubtitlesLoaded(true) => self.osd(strings::subtitles_loaded(), theme::OSD_HOLD),
-            Update::SubtitlesLoaded(false) => {
-                self.osd(strings::subtitles_failed(), theme::OSD_HOLD_ERROR)
+            Update::Screenshot(false) => self.osd(
+                || strings::screenshot_failed().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            ),
+            Update::SubtitlesLoaded(true) => {
+                self.osd(|| strings::subtitles_loaded().to_owned(), theme::OSD_HOLD)
             }
+            Update::SubtitlesLoaded(false) => self.osd(
+                || strings::subtitles_failed().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            ),
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
@@ -934,8 +945,11 @@ impl Inner {
 
     // ------------------------------------------------------------------ OSD and glyph
 
-    fn osd(self: &Rc<Self>, text: &str, hold: Duration) {
-        self.layer.with(|m| m.osd_text = text.to_owned());
+    /// Shows a playback message. `render` builds the text in the active language and is kept, so a
+    /// language switch while the message is visible renders it again (see `refresh_osd`).
+    fn osd(self: &Rc<Self>, render: impl Fn() -> String + 'static, hold: Duration) {
+        self.layer.with(|m| m.osd_text = render());
+        self.s.borrow_mut().osd_render = Some(Rc::new(render));
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
         self.layer.queue_draw();
         let weak = Rc::downgrade(self);
@@ -947,6 +961,14 @@ impl Inner {
         });
         if let Some(old) = self.s.borrow_mut().osd_timer.replace(id) {
             old.remove();
+        }
+    }
+
+    /// Renders the visible message again after the interface language changed.
+    pub(super) fn refresh_osd(self: &Rc<Self>) {
+        let render = self.s.borrow().osd_render.clone();
+        if let Some(render) = render {
+            self.layer.with(|m| m.osd_text = render());
         }
     }
 
@@ -1395,7 +1417,7 @@ impl Inner {
                 let v = (frac * 100.0).round();
                 // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
                 self.controller.set_volume(v);
-                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || strings::volume(v), theme::OSD_HOLD);
             }
             Drag::None => {}
         }
@@ -1644,10 +1666,12 @@ impl Inner {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
                 self.osd(
-                    if muted {
-                        strings::muted()
-                    } else {
-                        strings::unmuted()
+                    move || {
+                        if muted {
+                            strings::muted().to_owned()
+                        } else {
+                            strings::unmuted().to_owned()
+                        }
                     },
                     theme::OSD_HOLD,
                 );
@@ -1697,7 +1721,7 @@ impl Inner {
                 if v > 0.0 && self.controller.state().muted {
                     self.controller.set_muted(false);
                 }
-                self.osd(&strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || strings::volume(v), theme::OSD_HOLD);
             }
             _ => return false,
         }
@@ -1714,13 +1738,13 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if tracks.is_empty() {
-            self.osd(strings::no_subtitles(), theme::OSD_HOLD);
+            self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
         if let Some(current) = self.controller.state().subtitle_track {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
-            self.osd(strings::subtitles_off(), theme::OSD_HOLD);
+            self.osd(|| strings::subtitles_off().to_owned(), theme::OSD_HOLD);
             return;
         }
         let last = self.s.borrow().last_subtitle;
@@ -1728,8 +1752,7 @@ impl Inner {
             .and_then(|id| tracks.iter().find(|t| t.id == id))
             .unwrap_or(&tracks[0]);
         self.controller.select_subtitle(Some(track.id));
-        let label = strings::track_label(track.title.as_deref(), track.lang.as_deref(), track.id);
-        self.osd(&strings::subtitle_track(&label), theme::OSD_HOLD);
+        self.osd(track_osd(strings::subtitle_track, track), theme::OSD_HOLD);
     }
 
     // ------------------------------------------------------------------ the video
@@ -1820,4 +1843,14 @@ impl Inner {
         });
         self.s.borrow_mut().click_timer = Some(id);
     }
+}
+
+/// Renders a message about a track (`make` wraps the label) and keeps what it needs to render it
+/// again in another language.
+fn track_osd(
+    make: fn(&str) -> String,
+    track: &lanterna_core::Track,
+) -> impl Fn() -> String + 'static {
+    let (title, lang, id) = (track.title.clone(), track.lang.clone(), track.id);
+    move || make(&strings::track_label(title.as_deref(), lang.as_deref(), id))
 }

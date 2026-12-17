@@ -127,15 +127,14 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
             }
         }
         let foot_top = s.row_top(s.rows.len()) - s.scroll;
-        p.text(
+        p.text_wrapped(
             strings::settings_footnote(),
             Rect::new(
                 theme::SETTINGS_PAD,
                 foot_top + 4.0,
                 SettingsPanel::inner_w(),
-                40.0,
+                s.footnote_h,
             ),
-            Align::Left,
             Font::NOTE,
             theme::TEXT_DIM,
         );

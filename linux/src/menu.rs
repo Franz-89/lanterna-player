@@ -198,20 +198,6 @@ fn plain(
     }
 }
 
-pub fn speed_label(v: f64) -> String {
-    if (v - 1.0).abs() < 1e-9 {
-        return strings::speed_normal().to_string();
-    }
-    let mut t = format!("{v:.2}");
-    while t.ends_with('0') {
-        t.pop();
-    }
-    if t.ends_with('.') {
-        t.pop();
-    }
-    format!("{}\u{d7}", t.replace('.', ","))
-}
-
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let audio: Vec<Entry> = if s.audio.is_empty() {
@@ -257,7 +243,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|v| {
             radio(
                 Action::Speed(*v),
-                speed_label(*v),
+                strings::speed_label(*v),
                 (s.speed - v).abs() < 0.005,
             )
         })
@@ -640,10 +626,10 @@ mod tests {
 
     #[test]
     fn speed_labels_and_aspect_keys() {
-        assert_eq!(speed_label(1.0), strings::speed_normal());
-        assert_eq!(speed_label(0.75), "0,75\u{d7}");
-        assert_eq!(speed_label(1.5), "1,5\u{d7}");
-        assert_eq!(speed_label(2.0), "2\u{d7}");
+        assert_eq!(strings::speed_label(1.0), strings::speed_normal());
+        assert_eq!(strings::speed_label(0.75), "0,75\u{d7}");
+        assert_eq!(strings::speed_label(1.5), "1,5\u{d7}");
+        assert_eq!(strings::speed_label(2.0), "2\u{d7}");
         assert_eq!(Aspect::Cinema21x9.ratio(), Some(21.0 / 9.0));
         assert_eq!(Aspect::Auto.ratio(), None);
         for a in Aspect::ALL {

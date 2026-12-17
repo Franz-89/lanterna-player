@@ -50,6 +50,10 @@ fn generate_i18n() {
         shared.keys().collect::<Vec<_>>(),
         own.keys().collect::<Vec<_>>()
     );
+    // Each directory is checked against its own Italian file, so an error names the file that
+    // holds the problem.
+    validate(&shared_dir, &shared);
+    validate(&own_dir, &own);
     let mut languages = BTreeMap::new();
     for (code, mut table) in shared {
         for (key, value) in &own[&code] {
@@ -62,56 +66,7 @@ fn generate_i18n() {
         }
         languages.insert(code, table);
     }
-    // Both halves are checked against Italian (every key present, same placeholders), so errors name
-    // the file that holds the key.
-    let italian = languages
-        .get("it")
-        .unwrap_or_else(|| panic!("missing it.toml"));
-    let italian_path = shared_dir.join("it.toml");
-    let reference: BTreeMap<_, _> = italian
-        .iter()
-        .map(|(key, value)| (key, placeholders(&italian_path, key, value)))
-        .collect();
-
-    for (code, table) in &languages {
-        if code == "it" {
-            continue;
-        }
-        let path = shared_dir.join(format!("{code}.toml"));
-        let missing: Vec<_> = italian
-            .keys()
-            .filter(|key| !table.contains_key(*key))
-            .collect();
-        let extra: Vec<_> = table
-            .keys()
-            .filter(|key| !italian.contains_key(*key))
-            .collect();
-        assert!(
-            missing.is_empty() && extra.is_empty(),
-            "{}: keys differ from it.toml (missing: {missing:?}; extra: {extra:?})",
-            path.display()
-        );
-        for (key, value) in table {
-            let actual = placeholders(&path, key, value);
-            assert!(
-                !value.contains('\u{FFFD}'),
-                "{}: key {key:?} contains U+FFFD (encoding damage)",
-                path.display()
-            );
-            let question_marks = |text: &str| text.matches('?').count();
-            assert!(
-                question_marks(value) <= question_marks(&italian[key]),
-                "{}: key {key:?} has more '?' than it.toml (non-ASCII characters lost in encoding?)",
-                path.display()
-            );
-            let expected = &reference[key];
-            assert!(
-                &actual == expected,
-                "{}: key {key:?} has placeholders {actual:?}; expected {expected:?} from it.toml",
-                path.display()
-            );
-        }
-    }
+    let italian = &languages["it"];
 
     let lang_variants = variant_names(languages.keys(), '-', "language code");
     let key_variants = variant_names(italian.keys(), '_', "translation key");
@@ -161,6 +116,55 @@ pub enum Key {
     out.push_str("];\n");
     let path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("i18n.rs");
     fs::write(&path, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
+}
+
+/// Checks every catalog of `dir` against its Italian one: the same keys, the same placeholders, no
+/// encoding damage. Italian itself is checked for damage and well-formed placeholders.
+fn validate(dir: &Path, catalogs: &BTreeMap<String, BTreeMap<String, String>>) {
+    let italian_path = dir.join("it.toml");
+    let italian = catalogs
+        .get("it")
+        .unwrap_or_else(|| panic!("missing {}", italian_path.display()));
+    let reference: BTreeMap<_, _> = italian
+        .iter()
+        .map(|(key, value)| (key, placeholders(&italian_path, key, value)))
+        .collect();
+    for (code, table) in catalogs {
+        let path = dir.join(format!("{code}.toml"));
+        let missing: Vec<_> = italian
+            .keys()
+            .filter(|key| !table.contains_key(*key))
+            .collect();
+        let extra: Vec<_> = table
+            .keys()
+            .filter(|key| !italian.contains_key(*key))
+            .collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{}: keys differ from it.toml (missing: {missing:?}; extra: {extra:?})",
+            path.display()
+        );
+        for (key, value) in table {
+            let actual = placeholders(&path, key, value);
+            assert!(
+                !value.contains('\u{FFFD}'),
+                "{}: key {key:?} contains U+FFFD (encoding damage)",
+                path.display()
+            );
+            let question_marks = |text: &str| text.matches('?').count();
+            assert!(
+                question_marks(value) <= question_marks(&italian[key]),
+                "{}: key {key:?} has more '?' than it.toml (non-ASCII characters lost in encoding?)",
+                path.display()
+            );
+            let expected = &reference[key];
+            assert!(
+                &actual == expected,
+                "{}: key {key:?} has placeholders {actual:?}; expected {expected:?} from it.toml",
+                path.display()
+            );
+        }
+    }
 }
 
 fn placeholders<'a>(path: &Path, key: &str, mut text: &'a str) -> BTreeSet<&'a str> {

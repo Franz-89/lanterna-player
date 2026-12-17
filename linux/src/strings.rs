@@ -85,25 +85,36 @@ fn locale_tag(value: &str) -> Option<String> {
     Some(name.replace('_', "-"))
 }
 
+/// The names glibc's gettext treats as "no translation": exactly `C` or `POSIX`.
+fn is_c_locale(value: &str) -> bool {
+    matches!(value.trim(), "C" | "POSIX")
+}
+
 /// The user's languages in order of preference, from the environment values the C library and
-/// gettext use: the `LANGUAGE` list (colon-separated), then the first of `LC_ALL`, `LC_MESSAGES`
-/// and `LANG` that is set.
+/// gettext use. The effective locale is the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is
+/// set. When it is `C` or `POSIX` (or nothing is set) `LANGUAGE` is ignored, as glibc does, and
+/// there is no preference. Otherwise the `LANGUAGE` list (colon-separated) comes first, up to the
+/// first `C` or `POSIX` entry, then the effective locale itself.
 pub fn system_languages_from(
     language: Option<&str>,
     lc_all: Option<&str>,
     lc_messages: Option<&str>,
     lang: Option<&str>,
 ) -> Vec<String> {
-    let mut tags: Vec<String> = language
-        .unwrap_or_default()
-        .split(':')
-        .filter_map(locale_tag)
-        .collect();
     let locale = [lc_all, lc_messages, lang]
         .into_iter()
         .flatten()
         .find(|value| !value.trim().is_empty());
-    tags.extend(locale.and_then(locale_tag));
+    let Some(locale) = locale.filter(|value| !is_c_locale(value)) else {
+        return Vec::new();
+    };
+    let mut tags: Vec<String> = language
+        .unwrap_or_default()
+        .split(':')
+        .take_while(|entry| !is_c_locale(entry))
+        .filter_map(locale_tag)
+        .collect();
+    tags.extend(locale_tag(locale));
     tags
 }
 
@@ -319,11 +330,27 @@ pub fn seek_offset(secs: f64) -> String {
     }
 }
 
-pub fn speed(factor: f64) -> String {
+fn speed_value(factor: f64) -> String {
     let value = format!("{factor:.2}");
     let value = value.trim_end_matches('0').trim_end_matches('.');
-    let value = value.replace('.', text(Key::DecimalSeparator));
-    format_text(Key::Speed, &[("value", &value)])
+    value.replace('.', text(Key::DecimalSeparator))
+}
+
+pub fn speed(factor: f64) -> String {
+    format_text(Key::Speed, &[("value", &speed_value(factor))])
+}
+
+/// Label of a speed in the menu: "Normal" at 1, otherwise "0,75×" with the language's separator.
+pub fn speed_label(factor: f64) -> String {
+    if (factor - 1.0).abs() < 1e-9 {
+        return speed_normal().to_string();
+    }
+    format_text(Key::SpeedLabel, &[("value", &speed_value(factor))])
+}
+
+/// Accessible name of a time label: "Elapsed time: 01:23".
+pub fn accessibility_time(label: &str, time: &str) -> String {
+    format_text(Key::AccTime, &[("label", label), ("time", time)])
 }
 
 pub fn chapter(index: usize, title: &str) -> String {
@@ -649,6 +676,30 @@ mod tests {
             Lang::Ru
         );
         assert_eq!(chosen(from(None, None, None, Some("C"))), Lang::En);
+    }
+
+    #[test]
+    fn language_list_follows_glibc_rules() {
+        let from = system_languages_from;
+        // A C or POSIX effective locale ignores LANGUAGE, whichever variable sets it.
+        assert!(from(Some("de"), None, None, Some("C")).is_empty());
+        assert!(from(Some("de"), None, None, Some("POSIX")).is_empty());
+        assert!(from(Some("de"), Some("C"), None, Some("it_IT.UTF-8")).is_empty());
+        assert!(from(Some("de"), None, Some("C"), Some("it_IT.UTF-8")).is_empty());
+        // Nothing set is the C locale too.
+        assert!(from(Some("de"), None, None, None).is_empty());
+        // A C.UTF-8 locale is a real one: LANGUAGE still applies.
+        assert_eq!(from(Some("de"), None, None, Some("C.UTF-8")), ["de"]);
+        // The first C or POSIX entry ends the list.
+        assert_eq!(
+            from(Some("de:C:fr"), None, None, Some("it_IT")),
+            ["de", "it-IT"]
+        );
+        assert_eq!(from(Some("POSIX:fr"), None, None, Some("it_IT")), ["it-IT"]);
+        // A later variable does not rescue an effective C locale.
+        assert!(from(Some("fr"), Some("POSIX"), None, Some("de_DE")).is_empty());
+        let chosen = |tags: Vec<String>| choose_language(None, &tags).0;
+        assert_eq!(chosen(from(Some("fr"), None, None, Some("C"))), Lang::En);
     }
 
     #[test]
