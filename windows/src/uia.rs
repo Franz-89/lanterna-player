@@ -6,6 +6,8 @@
 
 use std::ffi::c_void;
 
+use lanterna_kit::uia::{null, options, unavailable};
+
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
@@ -16,7 +18,7 @@ use windows::Win32::UI::Accessibility::{
     IRawElementProviderSimple, IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
     IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
     NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
-    ProviderOptions, ProviderOptions_ServerSideProvider, ProviderOptions_UseComThreading, ToggleState, ToggleState_Off,
+    ProviderOptions, ToggleState, ToggleState_Off,
     ToggleState_On, UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
     UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
     UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId,
@@ -169,11 +171,6 @@ pub fn navigate(
     }
 }
 
-/// `UIA_E_ELEMENTNOTAVAILABLE`.
-fn unavailable() -> Error {
-    Error::from_hresult(windows::core::HRESULT(0x8004_0201u32 as i32))
-}
-
 /// Runs `f` on the application state, failing the UI Automation call when it is busy or gone.
 fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
     with_app(f).map_err(|e| match e {
@@ -183,11 +180,6 @@ fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
 
 fn info_of(id: ElemId) -> Result<Info> {
     query(|a| a.uia_info(id))?.ok_or_else(unavailable)
-}
-
-/// A null return value (UI Automation expects S_OK and a null pointer).
-fn null<T>() -> Result<T> {
-    Err(Error::empty())
 }
 
 fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
@@ -206,10 +198,6 @@ fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
         SafeArrayUnaccessData(sa)?;
         Ok(sa)
     }
-}
-
-fn options() -> ProviderOptions {
-    ProviderOptions(ProviderOptions_ServerSideProvider.0 | ProviderOptions_UseComThreading.0)
 }
 
 fn element(hwnd: isize, id: ElemId) -> IRawElementProviderSimple {

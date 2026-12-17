@@ -12,11 +12,11 @@ use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
     MonitorFromRect, MonitorFromWindow,
 };
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW,
+    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
     IsIconic, IsZoomed, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_THICKFRAME,
     RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
@@ -24,6 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED,
 };
 use windows::core::{PCWSTR, w};
+
+use lanterna_kit::window::load_icon;
+pub use lanterna_kit::window::{client_size, dpi_of, style_frame};
 
 use crate::theme;
 use crate::util::wide;
@@ -84,15 +87,6 @@ pub fn pip_aspect() -> f32 {
 
 fn set_pip_aspect(aspect: f32) {
     PIP_ASPECT.store(aspect.clamp(0.25, 4.0).to_bits(), Ordering::Relaxed);
-}
-
-fn load_icon(hinst: HINSTANCE, cx: i32, cy: i32) -> windows::Win32::UI::WindowsAndMessaging::HICON {
-    // SAFETY: resource id 1 is the icon embedded by build.rs.
-    unsafe {
-        LoadImageW(Some(hinst), PCWSTR(std::ptr::without_provenance::<u16>(1)), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)
-            .map(|h| windows::Win32::UI::WindowsAndMessaging::HICON(h.0))
-            .unwrap_or_default()
-    }
 }
 
 /// Registers the window classes. Both paint black so no frame is ever white.
@@ -298,34 +292,6 @@ pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<
         )?;
         Ok((hwnd, container))
     }
-}
-
-/// Dark title bar from creation; Mica backdrop where the system has it (ignored elsewhere).
-pub fn style_frame(hwnd: HWND) {
-    let set = |attr: i32, value: i32| {
-        // SAFETY: the value pointer is valid for the stated size.
-        unsafe {
-            let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(attr), (&raw const value).cast::<c_void>(), std::mem::size_of::<i32>() as u32);
-        }
-    };
-    set(19, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE before Windows 10 2004
-    set(20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
-    set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica), Windows 11 22621+
-}
-
-pub fn client_size(hwnd: HWND) -> (i32, i32) {
-    let mut r = RECT::default();
-    // SAFETY: valid out pointer.
-    unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut r);
-    }
-    (r.right - r.left, r.bottom - r.top)
-}
-
-pub fn dpi_of(hwnd: HWND) -> u32 {
-    // SAFETY: plain queries.
-    let d = unsafe { GetDpiForWindow(hwnd) };
-    if d == 0 { unsafe { GetDpiForSystem() } } else { d }
 }
 
 /// Smallest outer window size for the minimum client size at `dpi`.
