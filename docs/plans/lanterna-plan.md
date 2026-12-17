@@ -299,6 +299,7 @@
 ### 3.K Release 0.3.0
 
 - [ ] Versione 0.3.0, installer costruito e provato, release `v0.3.0` su GitHub; un'app 0.2.0 si aggiorna da sola alla 0.3.0
+  - Requisiti dell'updater (0.2.0 e attuale, identici): release "latest" non draft e non prerelease, tag `vX.Y.Z`; un solo asset necessario, `Lanterna-Setup-0.3.0-x64.exe`, con campo `digest` `sha256:<hex>` (lo genera GitHub al caricamento dell'asset), URL sotto `https://github.com/Franz-89/lanterna-player/releases/download/`, massimo 200 MiB. Nessun file `.sha256` o firma. Costruzione: `powershell -File installer\build.ps1` (non firmato).
 - [ ] Sito: lingue disponibili e dimensione dell'installer aggiornate, verificato online
 
 ## Fase 4 — Interfaccia macOS (`macos/`)
