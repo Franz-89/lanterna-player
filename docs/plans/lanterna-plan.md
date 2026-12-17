@@ -527,7 +527,25 @@
   - Con modelli installati tramite app sul PC: le app desktop di ChatGPT e Claude non offrono un'interfaccia per altri programmi; Ollama e LM Studio sì (server locale compatibile con l'API di OpenAI), quindi un solo collegamento coprirebbe entrambi i casi.
 - Prima di costruire, una prova che decide modello, velocità e fattibilità; senza un risultato buono la sezione si ferma lì.
 
-- [ ] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su un film in italiano e uno in inglese; velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+- [x] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su parlato italiano e inglese (letture LibriVox di Pinocchio, circa 10 minuti ciascuna: audio pulito, nei film la qualità sarà più bassa); velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+
+- Esito del riconoscimento (2026-12-18), velocità in volte il tempo reale, errore sulle parole in italiano:
+  - GPU (Vulkan): large-v3-turbo q5_0 12-16× e 6,9% (574 MB, circa 1 GB di VRAM); small q5_1 17× e 13%; medium q5_0 10× e 8%.
+  - Solo processore (Ryzen 5 3600, 6 thread): small q5_1 3× e 12-13% (190 MB); base 8-11× ma 19-23%; turbo 1× (troppo lento).
+  - Lingua riconosciuta bene da tutti i modelli con `-l auto` (il predefinito di whisper-cli è `-l en`, da non usare). `--translate` verso l'inglese: buono con medium, il turbo non traduce.
+  - Il turbo in inglese a tratti scrive in maiuscolo e salta l'inizio: da provare `-mc 0` e il VAD.
+- Decisioni sul riconoscimento:
+  - whisper.cpp come processo esterno (`whisper-cli`), scaricato alla prima richiesta con verifica SHA-256; nessun peso nell'installer e nessun conflitto con il ggml di altri componenti.
+  - whisper.cpp non pubblica binari Windows con Vulkan: si compila nella CI del progetto (CMake e Vulkan SDK sul runner Windows) e si pubblica come allegato di una release di servizio (prerelease, mai "Latest", così l'aggiornamento automatico e il sito non la vedono). Ripiego: la build CPU ufficiale.
+  - Modello: large-v3-turbo q5_0 con la GPU, small q5_1 senza; una micro-prova di 30 s sceglie il più piccolo se il primo resta sotto 2× il tempo reale.
+- Esito della traduzione (30 righe di libro e 30 di dialoghi da film per direzione):
+  - Qwen2.5-1.5B, Qwen3-1.7B e Qwen3-4B (Apache 2.0): scarsi da inglese a italiano (2 righe su 3 con errori per il 4B).
+  - Gemma 3 4B QAT q4_0 (termini d'uso Gemma, 2,5 GB, circa 3,4 GB di VRAM, 5-12 s per 30 righe sulla GPU): il migliore, modi di dire resi bene, ma circa 1 riga su 4-6 con un errore e qualche parola inventata; buono anche verso tedesco e giapponese.
+  - Opus-MT con CTranslate2 (86 MB per coppia, solo processore, 2-5 s per 30 righe): discreto ma letterale sui modi di dire, a volte salta mezze frasi; una coppia di lingue per modello, quasi sempre da o verso l'inglese.
+  - MADLAD-400: il GGUF ufficiale non si carica nel llama.cpp attuale. NLLB escluso (non commerciale).
+- Decisioni sulla traduzione:
+  - Locale: Gemma 3 4B via `llama-server` (Vulkan), scaricato solo su richiesta con i termini d'uso mostrati prima del download, a gruppi di 10 righe con 2 righe di contesto. Presentata come traduzione automatica approssimativa. Senza GPU adatta la traduzione locale non si offre (sul processore un 4B impiega minuti per 30 righe).
+  - Esterna, facoltativa: un solo client compatibile con l'API di OpenAI copre Gemini, Claude e OpenAI (modelli veloci: fascia Flash, Haiku, mini) con la chiave dell'utente in Gestione credenziali, e Ollama o LM Studio in locale. Esce dal PC solo il testo dei sottotitoli, dopo un avviso esplicito.
 - [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
 - [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
 - [ ] Traduzione nella lingua dei sottotitoli preferita
