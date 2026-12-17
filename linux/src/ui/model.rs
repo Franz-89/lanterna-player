@@ -18,6 +18,7 @@ pub enum Icon {
     Subtitles,
     Fullscreen,
     Windowed,
+    Folder,
 }
 
 /// What the bar shows; built by the controls from the playback state.

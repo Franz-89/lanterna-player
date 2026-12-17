@@ -14,6 +14,9 @@ use super::model::{Bar, Icon, Kind, Slider, Widget};
 use super::paint::{Align, Cache, Font, Painter};
 use crate::theme::{self, Color};
 
+/// Top of the OSD pill under the header bar.
+pub const OSD_TOP_UNDER_HEADER: f32 = 54.0;
+
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
 pub struct Tooltip {
@@ -37,6 +40,8 @@ pub struct Model {
     pub wanted: bool,
     /// The header bar is on screen, so the OSD sits below it.
     pub header_visible: bool,
+    /// The empty state is on screen (no file), so the OSD sits above the lantern.
+    pub empty: bool,
     pub osd_text: String,
     pub osd_alpha: f32,
     /// Progress of the centre glyph, 0 just pressed, 1 gone.
@@ -54,6 +59,7 @@ impl Default for Model {
             controls_t: 0.0,
             wanted: false,
             header_visible: true,
+            empty: true,
             osd_text: String::new(),
             osd_alpha: 0.0,
             glyph_progress: 1.0,
@@ -157,7 +163,7 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         draw_glyph(p, m, w, h);
     }
     if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
-        draw_osd(p, m, w);
+        draw_osd(p, m, w, h);
     }
 }
 
@@ -288,12 +294,18 @@ fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
     p.snap.pop();
 }
 
-fn draw_osd(p: &Painter, m: &Model, w: f32) {
+fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.osd_text, Font::OSD);
     let width = layout::osd_width(text_w, w);
     let hgt = theme::OSD_PILL_H;
     // Below the header bar while that is on screen.
-    let top = if m.header_visible { lerp(theme::OSD_TOP, 54.0, m.controls_t) } else { theme::OSD_TOP };
+    let top = if m.empty {
+        super::empty::osd_top(h, m.header_visible)
+    } else if m.header_visible {
+        lerp(theme::OSD_TOP, OSD_TOP_UNDER_HEADER, m.controls_t)
+    } else {
+        theme::OSD_TOP
+    };
     let a = m.osd_alpha;
     let body = Rect::new((w - width) / 2.0, top - 5.0 * (1.0 - layout::settle(a)), width, hgt);
     p.snap.push_opacity(f64::from(a));

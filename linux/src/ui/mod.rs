@@ -6,9 +6,11 @@
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
 mod anim;
+mod empty;
 mod layer;
 mod layout;
 mod model;
+mod open;
 mod paint;
 mod raster;
 mod scrub;
@@ -19,10 +21,11 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use lanterna_core::{PlaybackState, TrackKind};
 
 use self::anim::{Animator, Target};
+pub use self::empty::Empty;
 pub use self::layer::Layer;
 use self::layer::Tooltip;
 use self::layout::WidgetId;
@@ -30,7 +33,7 @@ use self::model::BarView;
 use self::scrub::Throttle;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
-use crate::{startup, strings, theme, util};
+use crate::{startup, strings, theme, util, window};
 
 thread_local! {
     /// The first video frame has been drawn.
@@ -55,6 +58,7 @@ pub struct Parts {
     pub overlay: gtk::Overlay,
     pub header: adw::HeaderBar,
     pub layer: Layer,
+    pub empty: Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +115,8 @@ struct State {
     idle_timer: Option<glib::SourceId>,
     osd_timer: Option<glib::SourceId>,
     click_timer: Option<glib::SourceId>,
+    /// The open dialog is on screen.
+    dialog_open: bool,
 }
 
 struct Inner {
@@ -118,6 +124,7 @@ struct Inner {
     window: adw::ApplicationWindow,
     header: adw::HeaderBar,
     overlay: gtk::Overlay,
+    empty: Empty,
     controller: Rc<Controller>,
     s: RefCell<State>,
 }
@@ -145,6 +152,7 @@ impl Controls {
             window: window.clone(),
             header: parts.header,
             overlay: parts.overlay,
+            empty: parts.empty,
             controller: controller.clone(),
             s: RefCell::new(State {
                 anim: Animator::default(),
@@ -183,8 +191,11 @@ impl Controls {
                 idle_timer: None,
                 osd_timer: None,
                 click_timer: None,
+                dialog_open: false,
             }),
         });
+        let empty_shown = inner.empty.is_shown();
+        inner.layer.with(|m| m.empty = empty_shown);
         ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
         inner.connect();
         let weak = Rc::downgrade(&inner);
@@ -318,7 +329,13 @@ impl Inner {
                 let mut handled = false;
                 alive(&weak, |i| {
                     i.activity();
-                    if !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+                    if state.contains(gdk::ModifierType::CONTROL_MASK)
+                        && !state.contains(gdk::ModifierType::ALT_MASK)
+                        && matches!(key, gdk::Key::o | gdk::Key::O)
+                    {
+                        i.open_dialog();
+                        handled = true;
+                    } else if !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
                         && matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K)
                     {
                         // Holding the key repeats the press: only the first one toggles.
@@ -340,6 +357,88 @@ impl Inner {
             }
         });
         self.window.add_controller(keys);
+
+        // The button of the empty state, and files dropped on the window.
+        self.empty.set_on_open({
+            let weak = weak.clone();
+            move || alive(&weak, |i| i.open_dialog())
+        });
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        drop.set_types(&[gdk::FileList::static_type(), gio::File::static_type()]);
+        drop.connect_drop({
+            let weak = weak.clone();
+            move |_, value, _, _| {
+                let paths = open::dropped_paths(value);
+                let Some(path) = open::pick_dropped(&paths).map(std::path::Path::to_path_buf) else { return false };
+                alive(&weak, |i| i.controller.open(path));
+                true
+            }
+        });
+        self.overlay.add_controller(drop);
+    }
+
+    // ------------------------------------------------------------------ opening and the empty state
+
+    /// The open dialog, modal to the window; the chosen file opens through the controller.
+    fn open_dialog(self: &Rc<Self>) {
+        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        open::dialog().open(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().dialog_open = false;
+                if let Ok(file) = result
+                    && let Some(path) = file.path()
+                {
+                    i.controller.open(path);
+                }
+            })
+        });
+    }
+
+    /// Shows or hides the empty state (the window shows the lantern while nothing is open).
+    fn set_empty(&self, shown: bool) {
+        self.empty.set_shown(shown);
+        self.layer.with(|m| m.empty = shown);
+        if shown {
+            self.window.set_title(Some(window::APP_TITLE));
+        }
+        // Before the first video frame the layer stays undrawn (it would delay that frame), unless
+        // the empty state is what is waiting to be seen.
+        if shown || self.s.borrow().ready {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// The file could not be played: back to the empty state, as when the app starts.
+    fn reset_to_empty(self: &Rc<Self>) {
+        self.cancel_click();
+        self.hide_tooltip();
+        {
+            let mut s = self.s.borrow_mut();
+            s.wanted = false;
+            s.controls_visible = false;
+            s.anim.cancel(Target::Controls);
+            s.media_path = None;
+            s.folder = None;
+            s.chapters.clear();
+            s.chapter_titles.clear();
+            s.scrub = None;
+            s.seek_shown = None;
+            s.thumb_wanted = None;
+            if let Some(worker) = &s.thumbs {
+                worker.cancel();
+            }
+        }
+        self.layer.with(|m| {
+            m.wanted = false;
+            m.controls_t = 0.0;
+        });
+        self.apply_controls();
+        self.show_cursor();
+        self.sync_bar();
+        self.set_empty(true);
     }
 
     // ------------------------------------------------------------------ model -> layer
@@ -391,7 +490,8 @@ impl Inner {
     /// Redraws the layer, only when something of it is on screen.
     fn redraw(&self) {
         let shown = self.layer.read(|m| (m.wanted && m.controls_t > 0.0) || m.osd_alpha > 0.0 || m.glyph_progress < 1.0);
-        if shown && self.s.borrow().ready {
+        let empty = self.layer.read(|m| m.empty);
+        if shown && (empty || self.s.borrow().ready) {
             self.layer.queue_draw();
         }
     }
@@ -475,9 +575,22 @@ impl Inner {
                 self.show_cursor();
                 self.show_controls();
             }
-            Update::Failed(_) => self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR),
+            Update::Opening => self.set_empty(false),
+            Update::Failed(_) => {
+                self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR);
+                self.set_empty(true);
+            }
+            // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
-                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR)
+                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                if !self.s.borrow().wanted {
+                    self.set_empty(true);
+                }
+            }
+            // Started and failed: nothing plays any more.
+            Update::Error(message) if message.starts_with("cannot play file") => {
+                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR);
+                self.reset_to_empty();
             }
             Update::Ready | Update::Tracks | Update::Error(_) => {}
         }
@@ -522,6 +635,7 @@ impl Inner {
             self.apply_controls();
         }
         self.hide_tooltip();
+        self.set_empty(false);
         self.sync_bar();
         self.redraw();
         self.schedule_idle();
