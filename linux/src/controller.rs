@@ -259,6 +259,8 @@ pub struct Controller {
     /// must not flip the interface back. Dropped when the core catches up, or after `OVERRIDE_FOR`.
     volume_override: Cell<Option<(f64, Instant)>>,
     mute_override: Cell<Option<(bool, Instant)>>,
+    /// The subtitle track the user just picked, kept like the volume until the core reports it.
+    subtitle_override: Cell<Option<(Option<i64>, Instant)>>,
     media: RefCell<Option<MediaInfo>>,
     tracks: RefCell<Vec<Track>>,
     settings: RefCell<Settings>,
@@ -327,6 +329,7 @@ impl Controller {
             state: RefCell::new(PlaybackState { volume: f64::from(settings.volume), speed: 1.0, ..PlaybackState::default() }),
             volume_override: Cell::new(None),
             mute_override: Cell::new(None),
+            subtitle_override: Cell::new(None),
             media: RefCell::new(None),
             tracks: RefCell::new(Vec::new()),
             settings: RefCell::new(settings),
@@ -459,6 +462,13 @@ impl Controller {
                 state.muted = muted;
             }
         }
+        if let Some((track, since)) = self.subtitle_override.get() {
+            if state.subtitle_track == track || since.elapsed() > OVERRIDE_FOR {
+                self.subtitle_override.set(None);
+            } else {
+                state.subtitle_track = track;
+            }
+        }
     }
 
     // ---- commands (queued; they never block the main loop)
@@ -531,6 +541,14 @@ impl Controller {
     pub fn toggle_mute(&self) {
         let muted = !self.state.borrow().muted;
         self.set_muted(muted);
+    }
+
+    /// Selects a subtitle track (`None` turns subtitles off) and shows it in the state at once.
+    pub fn select_subtitle(&self, track: Option<i64>) {
+        self.state.borrow_mut().subtitle_track = track;
+        self.subtitle_override.set(Some((track, Instant::now())));
+        self.run("subtitle track", Some("subtitle"), move |p| p.select_subtitle(track));
+        self.notify(&Update::State);
     }
 
     pub fn set_speed(&self, speed: f64) {

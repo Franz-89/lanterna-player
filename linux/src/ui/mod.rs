@@ -1,0 +1,859 @@
+//! The controls laid over the video, with the look of the Windows app: bottom bar, OSD pill, centre
+//! play/pause glyph and the header bar that fades together with them.
+//!
+//! [`layer::Layer`] draws; this module decides: it turns controller updates into what the layer
+//! shows, hit-tests the pointer against the bar, runs the fades from the frame clock (only while
+//! something moves) and hides the controls and the cursor after two idle seconds of playback.
+
+mod anim;
+mod layer;
+mod layout;
+mod model;
+mod paint;
+mod raster;
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
+
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use lanterna_core::{PlaybackState, TrackKind};
+
+use self::anim::{Animator, Target};
+pub use self::layer::Layer;
+use self::layout::WidgetId;
+use self::model::BarView;
+use crate::controller::{Controller, Update};
+use crate::{strings, theme};
+
+thread_local! {
+    /// The first video frame has been drawn.
+    static FIRST_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Runs when it is: the controls wait for it before drawing anything, so they never delay it.
+    static ON_FIRST_FRAME: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// The video drew a frame. The first one lets the controls appear.
+pub fn first_frame_shown() {
+    if FIRST_FRAME.replace(true) {
+        return;
+    }
+    if let Some(hook) = ON_FIRST_FRAME.take() {
+        // Off this render: the frame is still being presented.
+        glib::idle_add_local_once(hook);
+    }
+}
+
+/// The window pieces the controls attach to.
+pub struct Parts {
+    pub overlay: gtk::Overlay,
+    pub header: adw::HeaderBar,
+    pub layer: Layer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    None,
+    Seek,
+    Volume,
+}
+
+struct State {
+    anim: Animator,
+    ticking: bool,
+    /// A file is loaded, so the controls exist.
+    wanted: bool,
+    controls_visible: bool,
+    last_activity: Instant,
+    /// Pointer position in window coordinates while it is inside the window.
+    mouse: Option<(f32, f32)>,
+    cursor_hidden: bool,
+    hot: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    drag: Drag,
+    /// Position under the pointer while the seek bar is dragged.
+    scrub: Option<f64>,
+    /// Position the seek bar keeps showing after a release until the player catches up.
+    seek_shown: Option<(f64, Instant)>,
+    show_remaining: bool,
+    last_paused: Option<bool>,
+    last_eof: bool,
+    last_subtitle: Option<i64>,
+    folder: Option<(usize, usize)>,
+    chapters: Vec<f64>,
+    popover_open: bool,
+    /// The video showed its first frame; before that nothing of the controls is drawn.
+    ready: bool,
+    idle_timer: Option<glib::SourceId>,
+    osd_timer: Option<glib::SourceId>,
+    click_timer: Option<glib::SourceId>,
+}
+
+struct Inner {
+    layer: Layer,
+    window: adw::ApplicationWindow,
+    header: adw::HeaderBar,
+    overlay: gtk::Overlay,
+    controller: Rc<Controller>,
+    s: RefCell<State>,
+}
+
+pub struct Controls {
+    inner: Rc<Inner>,
+}
+
+impl Controls {
+    /// Wires the layer, the pointer and key controllers and the controller updates together.
+    pub fn attach(window: &adw::ApplicationWindow, parts: Parts, controller: &Rc<Controller>) -> Controls {
+        let inner = Rc::new(Inner {
+            layer: parts.layer,
+            window: window.clone(),
+            header: parts.header,
+            overlay: parts.overlay,
+            controller: controller.clone(),
+            s: RefCell::new(State {
+                anim: Animator::default(),
+                ticking: false,
+                wanted: false,
+                controls_visible: false,
+                last_activity: Instant::now(),
+                mouse: None,
+                cursor_hidden: false,
+                hot: None,
+                pressed: None,
+                drag: Drag::None,
+                scrub: None,
+                seek_shown: None,
+                show_remaining: false,
+                last_paused: None,
+                last_eof: false,
+                last_subtitle: None,
+                folder: None,
+                chapters: Vec::new(),
+                popover_open: false,
+                ready: false,
+                idle_timer: None,
+                osd_timer: None,
+                click_timer: None,
+            }),
+        });
+        inner.connect();
+        let weak = Rc::downgrade(&inner);
+        let ready = move || {
+            alive(&weak, |i| {
+                i.s.borrow_mut().ready = true;
+                i.layer.queue_draw();
+            })
+        };
+        if FIRST_FRAME.get() {
+            ready();
+        } else {
+            ON_FIRST_FRAME.set(Some(Box::new(ready)));
+        }
+        Controls { inner }
+    }
+
+    /// A menu is open: the controls stay while it is (for the menus of later steps).
+    #[allow(dead_code)]
+    pub fn set_popover_open(&self, open: bool) {
+        self.inner.s.borrow_mut().popover_open = open;
+        self.inner.schedule_idle();
+    }
+}
+
+/// Runs `f` on the controls if they are still alive.
+fn alive(weak: &Weak<Inner>, f: impl FnOnce(&Rc<Inner>)) {
+    if let Some(inner) = weak.upgrade() {
+        f(&inner);
+    }
+}
+
+impl Inner {
+    fn connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        // The controller keeps the controls alive (strong reference); everything else holds weak ones.
+        self.controller.subscribe({
+            let inner = self.clone();
+            move |_, update| inner.on_update(update)
+        });
+        self.window.connect_fullscreened_notify({
+            let weak = weak.clone();
+            move |_| {
+                alive(&weak, |i| {
+                    i.sync_bar();
+                    i.apply_controls();
+                })
+            }
+        });
+
+        // Pointer: hover, activity and the cursor. Capture phase, so the header bar and the video
+        // both report to it.
+        let motion = gtk::EventControllerMotion::new();
+        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        motion.connect_enter({
+            let weak = weak.clone();
+            move |_, x, y| alive(&weak, |i| i.on_motion(x as f32, y as f32))
+        });
+        motion.connect_motion({
+            let weak = weak.clone();
+            move |_, x, y| alive(&weak, |i| i.on_motion(x as f32, y as f32))
+        });
+        motion.connect_leave({
+            let weak = weak.clone();
+            move |_| alive(&weak, |i| i.on_leave())
+        });
+        self.overlay.add_controller(motion);
+
+        // Press, drag and release on the bar. Capture phase and claimed, so a click on a control
+        // never reaches the video.
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gdk::BUTTON_PRIMARY);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drag.connect_drag_begin({
+            let weak = weak.clone();
+            move |gesture, x, y| alive(&weak, |i| i.on_press(gesture, x as f32, y as f32))
+        });
+        drag.connect_drag_update({
+            let weak = weak.clone();
+            move |gesture, dx, dy| {
+                alive(&weak, |i| {
+                    if let Some((sx, sy)) = gesture.start_point() {
+                        i.on_drag(sx as f32 + dx as f32, sy as f32 + dy as f32)
+                    }
+                })
+            }
+        });
+        drag.connect_drag_end({
+            let weak = weak.clone();
+            move |gesture, dx, dy| {
+                alive(&weak, |i| {
+                    if let Some((sx, sy)) = gesture.start_point() {
+                        i.on_release(sx as f32 + dx as f32, sy as f32 + dy as f32)
+                    }
+                })
+            }
+        });
+        self.overlay.add_controller(drag);
+
+        // A single click on the video toggles pause once the double-click time has passed.
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.connect_pressed({
+            let weak = weak.clone();
+            move |_, presses, _, _| {
+                if presses >= 2 {
+                    alive(&weak, |i| i.cancel_click());
+                }
+            }
+        });
+        click.connect_released({
+            let weak = weak.clone();
+            move |_, presses, x, y| alive(&weak, |i| i.on_video_click(presses, x, y))
+        });
+        self.overlay.add_controller(click);
+
+        // Space and K toggle pause; any key brings the controls back.
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed({
+            let weak = weak.clone();
+            move |_, key, _, state| {
+                let mut handled = false;
+                alive(&weak, |i| {
+                    i.activity();
+                    if !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+                        && matches!(key, gdk::Key::space | gdk::Key::k | gdk::Key::K)
+                    {
+                        i.controller.toggle_pause();
+                        handled = true;
+                    }
+                });
+                if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+            }
+        });
+        self.window.add_controller(keys);
+    }
+
+    // ------------------------------------------------------------------ model -> layer
+
+    fn bar_view(&self) -> BarView {
+        let st = self.controller.state();
+        let position = self.shown_position(&st);
+        let s = self.s.borrow();
+        BarView {
+            has_media: s.wanted,
+            position,
+            duration: st.duration,
+            buffered: st.buffered,
+            paused: st.paused,
+            volume: st.volume,
+            muted: st.muted,
+            has_previous: s.folder.is_some_and(|(i, _)| i > 0),
+            has_next: s.folder.is_some_and(|(i, n)| i + 1 < n),
+            subtitles_on: st.subtitle_track.is_some(),
+            fullscreen: self.window.is_fullscreen(),
+            show_remaining: s.show_remaining,
+            chapters: s.chapters.clone(),
+        }
+    }
+
+    /// The position the bar shows: the pointer while scrubbing, then the target until the player
+    /// has caught up (or 1.2 s have passed).
+    fn shown_position(&self, st: &PlaybackState) -> f64 {
+        let mut s = self.s.borrow_mut();
+        if let Some(t) = s.scrub {
+            return t;
+        }
+        if let Some((t, at)) = s.seek_shown {
+            if at.elapsed() < theme::SEEK_SETTLE && (st.position - t).abs() > 0.75 {
+                return t;
+            }
+            s.seek_shown = None;
+        }
+        st.position
+    }
+
+    fn sync_bar(&self) {
+        let view = self.bar_view();
+        if self.layer.with(|m| m.bar.apply_view(&view)) {
+            self.redraw();
+        }
+    }
+
+    /// Redraws the layer, only when something of it is on screen.
+    fn redraw(&self) {
+        let shown = self.layer.read(|m| (m.wanted && m.controls_t > 0.0) || m.osd_alpha > 0.0 || m.glyph_progress < 1.0);
+        if shown && self.s.borrow().ready {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// Header opacity and input follow the controls; without a file the header stays as it is.
+    fn apply_controls(&self) {
+        let (wanted, t) = self.layer.read(|m| (m.wanted, m.controls_t));
+        let visible = self.s.borrow().controls_visible;
+        self.header.set_opacity(if wanted { f64::from(t) } else { 1.0 });
+        self.header.set_can_target(!wanted || visible);
+        let header_visible = !self.window.is_fullscreen();
+        self.layer.with(|m| m.header_visible = header_visible);
+    }
+
+    // ------------------------------------------------------------------ animation
+
+    fn animate(self: &Rc<Self>, target: Target, to: f32, dur: Duration) {
+        let from = self.layer.read(|m| match target {
+            Target::Controls => m.controls_t,
+            Target::Osd => m.osd_alpha,
+            Target::Glyph => m.glyph_progress,
+            Target::Hover(id) => m.bar.widget(id).map_or(0.0, |w| w.hover_t),
+        });
+        {
+            let mut s = self.s.borrow_mut();
+            s.anim.start(target, from, to, dur, Instant::now());
+            if !s.anim.is_active() || s.ticking {
+                return;
+            }
+            s.ticking = true;
+        }
+        let weak = Rc::downgrade(self);
+        self.layer.add_tick_callback(move |_, _| match weak.upgrade() {
+            Some(inner) => inner.tick(),
+            None => glib::ControlFlow::Break,
+        });
+    }
+
+    fn tick(&self) -> glib::ControlFlow {
+        let (values, active) = {
+            let mut s = self.s.borrow_mut();
+            let values = s.anim.tick(Instant::now());
+            let active = s.anim.is_active();
+            if !active {
+                s.ticking = false;
+            }
+            (values, active)
+        };
+        let mut controls = false;
+        self.layer.with(|m| {
+            for (target, v) in values {
+                match target {
+                    Target::Controls => {
+                        m.controls_t = v;
+                        controls = true;
+                    }
+                    Target::Osd => m.osd_alpha = v,
+                    Target::Glyph => m.glyph_progress = v,
+                    Target::Hover(id) => {
+                        if let Some(w) = m.bar.widget_mut(id) {
+                            w.hover_t = v;
+                        }
+                    }
+                }
+            }
+        });
+        if controls {
+            self.apply_controls();
+        }
+        self.layer.queue_draw();
+        if active { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+    }
+
+    // ------------------------------------------------------------------ controller updates
+
+    fn on_update(self: &Rc<Self>, update: &Update) {
+        match update {
+            Update::Loaded(info) => self.on_loaded(info),
+            Update::State => self.on_state(),
+            Update::Ended(_) => {
+                self.show_cursor();
+                self.show_controls();
+            }
+            Update::Failed(_) => self.osd(strings::ERROR_ENGINE, theme::OSD_HOLD_ERROR),
+            Update::Error(message) if message.starts_with("cannot open") => {
+                self.osd(strings::ERROR_OPEN, theme::OSD_HOLD_ERROR)
+            }
+            Update::Ready | Update::Tracks | Update::Error(_) => {}
+        }
+    }
+
+    fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        let folder = self.controller.player().and_then(|p| p.folder_position());
+        let first = {
+            let mut s = self.s.borrow_mut();
+            let first = !s.wanted;
+            s.wanted = true;
+            s.folder = folder;
+            s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.last_paused = Some(self.controller.state().paused);
+            s.last_eof = false;
+            s.last_activity = Instant::now();
+            first
+        };
+        if first || !self.s.borrow().controls_visible {
+            // The video appears now: no fade, and no flash of a header that was fully visible.
+            {
+                let mut s = self.s.borrow_mut();
+                s.controls_visible = true;
+                s.anim.cancel(Target::Controls);
+            }
+            self.layer.with(|m| {
+                m.wanted = true;
+                m.controls_t = 1.0;
+            });
+            self.apply_controls();
+        }
+        self.sync_bar();
+        self.redraw();
+        self.schedule_idle();
+    }
+
+    fn on_state(self: &Rc<Self>) {
+        let st = self.controller.state();
+        let (wanted, paused_changed, eof_started) = {
+            let mut s = self.s.borrow_mut();
+            let old = s.last_paused.replace(st.paused);
+            let eof_started = st.eof_reached && !s.last_eof;
+            s.last_eof = st.eof_reached;
+            (s.wanted, old.is_some_and(|o| o != st.paused), eof_started)
+        };
+        if wanted && paused_changed {
+            if !st.eof_reached {
+                self.pop_glyph(!st.paused);
+            }
+            if st.paused {
+                self.show_cursor();
+                self.show_controls();
+            } else {
+                self.s.borrow_mut().last_activity = Instant::now();
+            }
+            self.schedule_idle();
+        }
+        if wanted && eof_started {
+            self.show_cursor();
+            self.show_controls();
+        }
+        self.sync_bar();
+    }
+
+    // ------------------------------------------------------------------ OSD and glyph
+
+    fn osd(self: &Rc<Self>, text: &str, hold: Duration) {
+        self.layer.with(|m| m.osd_text = text.to_owned());
+        self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
+        self.layer.queue_draw();
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(theme::OSD_FADE_IN + hold, move || {
+            alive(&weak, |i| {
+                i.s.borrow_mut().osd_timer = None;
+                i.animate(Target::Osd, 0.0, theme::OSD_FADE_OUT);
+            })
+        });
+        if let Some(old) = self.s.borrow_mut().osd_timer.replace(id) {
+            old.remove();
+        }
+    }
+
+    fn pop_glyph(self: &Rc<Self>, playing: bool) {
+        self.layer.with(|m| {
+            m.glyph_playing = playing;
+            m.glyph_progress = 0.0;
+        });
+        self.s.borrow_mut().anim.cancel(Target::Glyph);
+        self.animate(Target::Glyph, 1.0, theme::GLYPH_ANIM);
+        self.layer.queue_draw();
+    }
+
+    // ------------------------------------------------------------------ visibility
+
+    fn show_controls(self: &Rc<Self>) {
+        let (wanted, visible) = {
+            let s = self.s.borrow();
+            (s.wanted, s.controls_visible)
+        };
+        if !wanted {
+            return;
+        }
+        if !visible {
+            self.s.borrow_mut().controls_visible = true;
+            self.apply_controls();
+            self.animate(Target::Controls, 1.0, theme::FADE_IN);
+        }
+        self.schedule_idle();
+    }
+
+    fn hide_controls(self: &Rc<Self>) {
+        if !self.s.borrow().controls_visible {
+            return;
+        }
+        self.s.borrow_mut().controls_visible = false;
+        self.set_hot(None);
+        self.apply_controls();
+        self.animate(Target::Controls, 0.0, theme::FADE_OUT);
+    }
+
+    fn show_cursor(&self) {
+        let hidden = std::mem::replace(&mut self.s.borrow_mut().cursor_hidden, false);
+        if hidden {
+            self.overlay.set_cursor(None::<&gdk::Cursor>);
+        }
+    }
+
+    fn hide_cursor(&self) {
+        let hide = {
+            let mut s = self.s.borrow_mut();
+            let hide = s.mouse.is_some() && !s.cursor_hidden;
+            if hide {
+                s.cursor_hidden = true;
+            }
+            hide
+        };
+        if hide {
+            self.overlay.set_cursor_from_name(Some("none"));
+        }
+    }
+
+    /// Any user activity: the cursor and the controls come back and the idle countdown restarts.
+    fn activity(self: &Rc<Self>) {
+        self.s.borrow_mut().last_activity = Instant::now();
+        self.show_cursor();
+        self.show_controls();
+        self.schedule_idle();
+    }
+
+    fn can_auto_hide(&self) -> bool {
+        let st = self.controller.state();
+        let s = self.s.borrow();
+        s.controls_visible && s.wanted && !st.paused && !st.eof_reached && !s.popover_open
+    }
+
+    fn pointer_on_controls(&self) -> bool {
+        let Some((x, y)) = self.s.borrow().mouse else { return false };
+        let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+        bar.contains(x, y) || (self.header.is_visible() && y < self.header.height() as f32)
+    }
+
+    fn schedule_idle(self: &Rc<Self>) {
+        let wait = if self.can_auto_hide() {
+            let idle = self.s.borrow().last_activity.elapsed();
+            Some(theme::HIDE_AFTER.saturating_sub(idle).max(Duration::from_millis(30)))
+        } else {
+            None
+        };
+        let old = self.s.borrow_mut().idle_timer.take();
+        if let Some(old) = old {
+            old.remove();
+        }
+        if let Some(wait) = wait {
+            self.arm_idle(wait);
+        }
+    }
+
+    fn arm_idle(self: &Rc<Self>, wait: Duration) {
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(wait, move || alive(&weak, |i| i.on_idle()));
+        self.s.borrow_mut().idle_timer = Some(id);
+    }
+
+    fn on_idle(self: &Rc<Self>) {
+        self.s.borrow_mut().idle_timer = None;
+        if !self.can_auto_hide() {
+            return;
+        }
+        let (busy, idle) = {
+            let s = self.s.borrow();
+            (s.drag != Drag::None || s.pressed.is_some(), s.last_activity.elapsed())
+        };
+        let busy = busy || self.pointer_on_controls();
+        if busy || idle < theme::HIDE_AFTER {
+            // A pointer resting on the controls keeps them; check again later.
+            let wait = if busy { Duration::from_millis(500) } else { theme::HIDE_AFTER.saturating_sub(idle).max(Duration::from_millis(30)) };
+            self.arm_idle(wait);
+            return;
+        }
+        self.hide_controls();
+        self.hide_cursor();
+    }
+
+    // ------------------------------------------------------------------ pointer
+
+    /// Window coordinates to bar coordinates.
+    fn to_bar(&self, x: f32, y: f32) -> (f32, f32) {
+        let bar = layout::bar_rect(self.layer.width() as f32, self.layer.height() as f32);
+        (x - bar.x, y - bar.y)
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        if !self.s.borrow().controls_visible {
+            return None;
+        }
+        let (bx, by) = self.to_bar(x, y);
+        self.layer.read(|m| m.bar.hit(bx, by))
+    }
+
+    fn set_hot(self: &Rc<Self>, hot: Option<WidgetId>) {
+        let old = std::mem::replace(&mut self.s.borrow_mut().hot, hot);
+        if old == hot {
+            return;
+        }
+        if let Some(id) = old {
+            self.animate(Target::Hover(id), 0.0, theme::HOVER_ANIM);
+        }
+        if let Some(id) = hot {
+            self.animate(Target::Hover(id), 1.0, theme::HOVER_ANIM);
+        }
+    }
+
+    fn on_motion(self: &Rc<Self>, x: f32, y: f32) {
+        let moved = {
+            let mut s = self.s.borrow_mut();
+            let moved = s.mouse != Some((x, y));
+            s.mouse = Some((x, y));
+            moved
+        };
+        if !moved {
+            return;
+        }
+        self.activity();
+        let hot = self.hit(x, y);
+        self.set_hot(hot);
+    }
+
+    fn on_leave(self: &Rc<Self>) {
+        self.s.borrow_mut().mouse = None;
+        if self.s.borrow().pressed.is_none() {
+            self.set_hot(None);
+        }
+        self.schedule_idle();
+    }
+
+    fn on_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
+        self.activity();
+        let Some(id) = self.hit(x, y) else { return };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        self.cancel_click();
+        self.layer.with(|m| {
+            if let Some(w) = m.bar.widget_mut(id) {
+                w.pressed = true;
+            }
+        });
+        {
+            let mut s = self.s.borrow_mut();
+            s.pressed = Some(id);
+            s.drag = match id {
+                WidgetId::Seek => Drag::Seek,
+                WidgetId::Volume => Drag::Volume,
+                _ => Drag::None,
+            };
+        }
+        self.drag_to(x);
+        self.layer.queue_draw();
+    }
+
+    fn on_drag(self: &Rc<Self>, x: f32, y: f32) {
+        self.activity();
+        let (pressed, drag) = {
+            let s = self.s.borrow();
+            (s.pressed, s.drag)
+        };
+        if drag != Drag::None {
+            self.drag_to(x);
+        } else if let Some(id) = pressed {
+            // A button shows as pressed only while the pointer is still over it.
+            let over = self.hit(x, y) == Some(id);
+            self.layer.with(|m| {
+                if let Some(w) = m.bar.widget_mut(id) {
+                    w.pressed = over;
+                }
+            });
+            self.layer.queue_draw();
+        }
+    }
+
+    fn on_release(self: &Rc<Self>, x: f32, y: f32) {
+        let (pressed, drag) = {
+            let s = self.s.borrow();
+            (s.pressed, s.drag)
+        };
+        let Some(id) = pressed else { return };
+        if drag != Drag::None {
+            self.drag_to(x);
+        }
+        let activate = drag == Drag::None && self.hit(x, y) == Some(id);
+        self.layer.with(|m| {
+            if let Some(w) = m.bar.widget_mut(id) {
+                w.pressed = false;
+            }
+        });
+        {
+            let mut s = self.s.borrow_mut();
+            s.pressed = None;
+            s.drag = Drag::None;
+            if let Some(t) = s.scrub.take() {
+                s.seek_shown = Some((t, Instant::now()));
+            }
+        }
+        if drag == Drag::Seek {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(theme::SEEK_SETTLE + Duration::from_millis(50), move || alive(&weak, |i| i.sync_bar()));
+        }
+        self.activity();
+        if activate {
+            self.activate(id);
+        }
+        self.sync_bar();
+        let hot = self.hit(x, y);
+        self.set_hot(hot);
+        self.layer.queue_draw();
+    }
+
+    /// Moves the dragged slider to the pointer.
+    fn drag_to(self: &Rc<Self>, x: f32) {
+        let drag = self.s.borrow().drag;
+        let id = match drag {
+            Drag::Seek => WidgetId::Seek,
+            Drag::Volume => WidgetId::Volume,
+            Drag::None => return,
+        };
+        let (bx, _) = self.to_bar(x, 0.0);
+        let Some(rect) = self.layer.read(|m| m.bar.widget(id).map(|w| w.rect)) else { return };
+        let frac = f64::from(layout::fraction_at(rect, bx));
+        match drag {
+            Drag::Seek => {
+                let duration = self.controller.state().duration;
+                if duration <= 0.0 {
+                    return;
+                }
+                let t = frac * duration;
+                self.s.borrow_mut().scrub = Some(t);
+                self.controller.seek_absolute(t);
+            }
+            Drag::Volume => {
+                let v = (frac * 100.0).round();
+                self.controller.set_volume(v);
+                self.osd(&strings::volume(v), theme::OSD_HOLD);
+            }
+            Drag::None => {}
+        }
+        self.sync_bar();
+    }
+
+    fn activate(self: &Rc<Self>, id: WidgetId) {
+        match id {
+            WidgetId::PlayPause => self.controller.toggle_pause(),
+            WidgetId::Previous => self.controller.previous_in_folder(),
+            WidgetId::Next => self.controller.next_in_folder(),
+            WidgetId::Mute => {
+                self.controller.toggle_mute();
+                let muted = self.controller.state().muted;
+                self.osd(if muted { strings::MUTED } else { strings::UNMUTED }, theme::OSD_HOLD);
+            }
+            WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Fullscreen => {
+                if self.window.is_fullscreen() {
+                    self.window.unfullscreen();
+                } else {
+                    self.window.fullscreen();
+                }
+            }
+            WidgetId::Total => {
+                {
+                    let mut s = self.s.borrow_mut();
+                    s.show_remaining = !s.show_remaining;
+                }
+                self.sync_bar();
+            }
+            WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
+        }
+    }
+
+    /// Subtitles off when on; otherwise the last track used, or the first one.
+    fn toggle_subtitles(self: &Rc<Self>) {
+        let tracks: Vec<_> = self.controller.tracks().into_iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        if tracks.is_empty() {
+            self.osd(strings::NO_SUBTITLES, theme::OSD_HOLD);
+            return;
+        }
+        if let Some(current) = self.controller.state().subtitle_track {
+            self.s.borrow_mut().last_subtitle = Some(current);
+            self.controller.select_subtitle(None);
+            self.osd(strings::SUBTITLES_OFF, theme::OSD_HOLD);
+            return;
+        }
+        let last = self.s.borrow().last_subtitle;
+        let track = last.and_then(|id| tracks.iter().find(|t| t.id == id)).unwrap_or(&tracks[0]);
+        self.controller.select_subtitle(Some(track.id));
+        let label = strings::track_label(track.title.as_deref(), track.lang.as_deref(), track.id);
+        self.osd(&strings::subtitle_track(&label), theme::OSD_HOLD);
+    }
+
+    // ------------------------------------------------------------------ the video
+
+    fn cancel_click(&self) {
+        if let Some(id) = self.s.borrow_mut().click_timer.take() {
+            id.remove();
+        }
+    }
+
+    /// First click of a possible double click on the video: pause once the double-click time passed.
+    fn on_video_click(self: &Rc<Self>, presses: i32, x: f64, y: f64) {
+        if presses != 1 || !self.s.borrow().wanted {
+            return;
+        }
+        let on_header = self
+            .overlay
+            .pick(x, y, gtk::PickFlags::DEFAULT)
+            .is_some_and(|w| w == *self.header.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.header));
+        if on_header {
+            return;
+        }
+        self.cancel_click();
+        let delay = gtk::Settings::default().map_or(400, |s| s.gtk_double_click_time().max(0) as u64);
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(delay + 30), move || {
+            alive(&weak, |i| {
+                i.s.borrow_mut().click_timer = None;
+                i.controller.toggle_pause();
+            })
+        });
+        self.s.borrow_mut().click_timer = Some(id);
+    }
+}

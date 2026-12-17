@@ -1,0 +1,258 @@
+//! Pure layout maths of the controls: rectangles, the responsive bottom bar, hit testing and the
+//! slider geometry. Mirrors windows/src/ui/bottom_bar.rs and widgets.rs; no GTK in here, so it is
+//! unit tested. All values are logical pixels.
+
+use crate::theme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+    pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
+        Rect::new(self.x - dx, self.y - dy, self.w + 2.0 * dx, self.h + 2.0 * dy)
+    }
+}
+
+/// Identifies a control of the bottom bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WidgetId {
+    Previous,
+    PlayPause,
+    Next,
+    Elapsed,
+    Seek,
+    Total,
+    Mute,
+    Volume,
+    Subtitles,
+    Fullscreen,
+}
+
+/// Which control sits where, for a bar `width` wide; panel-local rectangles. The least important
+/// elements go first when the bar narrows: the volume slider, then previous / next / mute, then the
+/// times.
+pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
+    use theme::*;
+    let cy = BAR_H / 2.0;
+    let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
+    let show_volume = width >= BAR_COMPACT_W;
+    let show_skip = width >= BAR_NARROW_W;
+    let show_times = width >= BAR_TINY_W;
+    let mut out = Vec::new();
+    let mut x = BAR_PAD;
+    if show_skip {
+        out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+        x += BUTTON_SIZE + BAR_GAP;
+    }
+    out.push((WidgetId::PlayPause, btn(x, PLAY_SIZE, PLAY_SIZE)));
+    x += PLAY_SIZE;
+    if show_skip {
+        x += BAR_GAP;
+        out.push((WidgetId::Next, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
+        x += BUTTON_SIZE;
+    }
+    x += 8.0;
+    if show_times {
+        out.push((WidgetId::Elapsed, btn(x, TIME_W, 24.0)));
+        x += TIME_W + 8.0;
+    }
+    let seek_x = x;
+
+    let mut rx = width - BAR_PAD;
+    rx -= BUTTON_SIZE;
+    out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    rx -= BAR_GAP + BUTTON_SIZE;
+    out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    if show_volume {
+        rx -= 8.0 + VOLUME_W;
+        out.push((WidgetId::Volume, Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H)));
+    }
+    if show_skip {
+        rx -= 8.0 + BUTTON_SIZE;
+        out.push((WidgetId::Mute, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    }
+    if show_times {
+        rx -= 8.0 + TOTAL_W;
+        out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
+    }
+    let seek_w = (rx - 8.0 - seek_x).max(20.0);
+    out.push((WidgetId::Seek, Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H)));
+    out
+}
+
+/// Width of the bar for a window `client_w` wide.
+pub fn bar_width(client_w: f32) -> f32 {
+    (client_w - 2.0 * theme::BAR_MARGIN).clamp(0.0, theme::BAR_MAX_W)
+}
+
+/// The bar in window coordinates, without the slide of its fade.
+pub fn bar_rect(client_w: f32, client_h: f32) -> Rect {
+    let w = bar_width(client_w);
+    Rect::new(((client_w - w) / 2.0).round().max(0.0), (client_h - theme::BAR_MARGIN - theme::BAR_H).round(), w, theme::BAR_H)
+}
+
+/// Whether a control is a slider, a label or a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Button,
+    Label,
+    Slider,
+}
+
+pub fn shape_of(id: WidgetId) -> Shape {
+    match id {
+        WidgetId::Seek | WidgetId::Volume => Shape::Slider,
+        WidgetId::Elapsed | WidgetId::Total => Shape::Label,
+        _ => Shape::Button,
+    }
+}
+
+/// Area that reacts to the pointer; sliders get a taller and wider target than their track.
+pub fn hit_rect(id: WidgetId, r: Rect) -> Rect {
+    if shape_of(id) == Shape::Slider {
+        let (_, cy) = r.center();
+        Rect::new(r.x - 6.0, cy - theme::SLIDER_HIT_H / 2.0, r.w + 12.0, theme::SLIDER_HIT_H)
+    } else {
+        r
+    }
+}
+
+/// Maps an x coordinate to 0..1 along a slider track.
+pub fn fraction_at(track: Rect, x: f32) -> f32 {
+    if track.w <= 0.0 { 0.0 } else { ((x - track.x) / track.w).clamp(0.0, 1.0) }
+}
+
+/// Segments of a slider track split at chapter ticks, as `(start, end)` fractions. Ticks outside
+/// (0, 1) and duplicates are ignored.
+pub fn track_segments(ticks: &[f32]) -> Vec<(f32, f32)> {
+    let mut cuts: Vec<f32> = ticks.iter().copied().filter(|t| *t > 0.001 && *t < 0.999).collect();
+    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    let mut out = Vec::with_capacity(cuts.len() + 1);
+    let mut start = 0.0;
+    for c in cuts {
+        out.push((start, c));
+        start = c;
+    }
+    out.push((start, 1.0));
+    out
+}
+
+/// Width of the OSD pill for a text `text_w` wide in a window `client_w` wide.
+pub fn osd_width(text_w: f32, client_w: f32) -> f32 {
+    (text_w.ceil() + 2.0 * theme::OSD_PAD_X + 4.0).min(theme::OSD_W).min(client_w - 16.0).max(1.0)
+}
+
+/// Ease-out with a short, damped return, for movement (never for opacity).
+pub fn settle(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    p + 1.55 * p.powi(3) * (1.0 - p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect_of(l: &[(WidgetId, Rect)], id: WidgetId) -> Option<Rect> {
+        l.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+    }
+
+    #[test]
+    fn layout_fits_and_does_not_overlap_at_every_width() {
+        for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
+            let width = width as f32;
+            let l = compute_layout(width);
+            let mut ordered: Vec<_> = l.iter().collect();
+            ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+            let mut prev_right = 0.0f32;
+            for (id, r) in &ordered {
+                assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+                assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
+                prev_right = r.right();
+            }
+            assert!(rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0);
+            for id in [WidgetId::PlayPause, WidgetId::Subtitles, WidgetId::Fullscreen] {
+                assert!(rect_of(&l, id).is_some(), "{id:?} dropped at width {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn responsive_breakpoints_shed_controls_in_order() {
+        let has = |w: f32, id| rect_of(&compute_layout(w), id).is_some();
+        // Full: everything.
+        assert!(has(960.0, WidgetId::Volume) && has(640.0, WidgetId::Volume));
+        // Under 640: no volume slider, but mute, skip and times stay.
+        assert!(!has(639.0, WidgetId::Volume) && has(639.0, WidgetId::Mute) && has(639.0, WidgetId::Previous));
+        assert!(has(432.0, WidgetId::Mute) && has(432.0, WidgetId::Elapsed));
+        // Under 432: no previous / next / mute.
+        assert!(!has(431.0, WidgetId::Previous) && !has(431.0, WidgetId::Next) && !has(431.0, WidgetId::Mute));
+        assert!(has(308.0, WidgetId::Elapsed) && has(308.0, WidgetId::Total));
+        // Under 308: no times either.
+        assert!(!has(307.0, WidgetId::Elapsed) && !has(307.0, WidgetId::Total));
+        assert!(has(176.0, WidgetId::Seek));
+    }
+
+    #[test]
+    fn width_is_capped_and_margined() {
+        assert_eq!(bar_width(2000.0), 960.0);
+        assert_eq!(bar_width(500.0), 468.0);
+        assert_eq!(bar_width(10.0), 0.0);
+        let r = bar_rect(1280.0, 720.0);
+        assert_eq!((r.x, r.y, r.w, r.h), (160.0, 644.0, 960.0, 60.0));
+    }
+
+    #[test]
+    fn slider_has_a_taller_hit_target_and_maps_fractions() {
+        let seek = Rect::new(100.0, 26.0, 400.0, 4.0);
+        assert!(hit_rect(WidgetId::Seek, seek).contains(300.0, 15.0));
+        assert!(!hit_rect(WidgetId::Seek, seek).contains(300.0, 50.0));
+        assert!(hit_rect(WidgetId::Seek, seek).contains(95.0, 28.0));
+        assert_eq!(fraction_at(seek, 100.0), 0.0);
+        assert_eq!(fraction_at(seek, 300.0), 0.5);
+        assert_eq!(fraction_at(seek, 900.0), 1.0);
+        assert_eq!(fraction_at(seek, -5.0), 0.0);
+    }
+
+    #[test]
+    fn chapter_segments() {
+        assert_eq!(track_segments(&[]), vec![(0.0, 1.0)]);
+        assert_eq!(track_segments(&[0.0, 0.5, 0.5, 1.0, 2.0]), vec![(0.0, 0.5), (0.5, 1.0)]);
+        assert_eq!(track_segments(&[0.75, 0.25]), vec![(0.0, 0.25), (0.25, 0.75), (0.75, 1.0)]);
+    }
+
+    #[test]
+    fn osd_pill_hugs_the_text_within_limits() {
+        assert_eq!(osd_width(100.2, 1280.0), 101.0 + 44.0);
+        assert_eq!(osd_width(900.0, 1280.0), 520.0);
+        assert_eq!(osd_width(900.0, 300.0), 284.0);
+    }
+
+    #[test]
+    fn settle_overshoots_a_little_and_ends_at_one() {
+        assert_eq!(settle(0.0), 0.0);
+        assert_eq!(settle(1.0), 1.0);
+        assert!(settle(0.95) > 1.0);
+        assert!((0..=100).all(|i| settle(i as f32 / 100.0) <= 1.025));
+    }
+}

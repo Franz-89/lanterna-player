@@ -1,0 +1,269 @@
+//! The widget that draws everything laid over the video: the soft shade under the header bar, the
+//! bottom bar, the centre play/pause glyph and the OSD pill. It takes no input (the controls
+//! coordinator hit-tests the pointer events of the window against the model) and only redraws when
+//! the model changes, so playback costs it nothing.
+
+use std::cell::RefCell;
+
+use gtk::glib;
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+
+use super::layout::{self, Rect, Shape, WidgetId, shape_of};
+use super::model::{Bar, Icon, Kind, Slider, Widget};
+use super::paint::{Align, Cache, Font, Painter};
+use crate::theme::{self, Color};
+
+/// Everything the layer draws. Written by the coordinator, read by `snapshot`.
+pub struct Model {
+    pub bar: Bar,
+    /// Opacity of the shade and the bar: 0 hidden, 1 shown. The header bar fades with it.
+    pub controls_t: f32,
+    /// The controls are meant to exist at all (a file is loaded).
+    pub wanted: bool,
+    /// The header bar is on screen, so the OSD sits below it.
+    pub header_visible: bool,
+    pub osd_text: String,
+    pub osd_alpha: f32,
+    /// Progress of the centre glyph, 0 just pressed, 1 gone.
+    pub glyph_progress: f32,
+    /// What the glyph shows (the pause icon while playing, the play icon while paused).
+    pub glyph_playing: bool,
+    pub focused: Option<WidgetId>,
+}
+
+impl Default for Model {
+    fn default() -> Model {
+        Model {
+            bar: Bar::new(),
+            controls_t: 0.0,
+            wanted: false,
+            header_visible: true,
+            osd_text: String::new(),
+            osd_alpha: 0.0,
+            glyph_progress: 1.0,
+            glyph_playing: false,
+            focused: None,
+        }
+    }
+}
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Layer {
+        pub model: RefCell<Model>,
+        /// Textures of the glass panels and icons.
+        pub cache: RefCell<Cache>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Layer {
+        const NAME: &'static str = "LanternaControlsLayer";
+        type Type = super::Layer;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Layer {}
+
+    impl WidgetImpl for Layer {
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            let bar_w = layout::bar_width(width as f32);
+            if self.model.borrow().bar.width != bar_w {
+                self.model.borrow_mut().bar.set_width(bar_w);
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let obj = self.obj();
+            let (w, h) = (obj.width() as f32, obj.height() as f32);
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let model = self.model.borrow();
+            let widget: &gtk::Widget = obj.upcast_ref();
+            draw(&Painter::new(snapshot, widget, &self.cache), &model, w, h);
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Layer(ObjectSubclass<imp::Layer>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Layer {
+    pub fn new() -> Layer {
+        let layer: Layer = glib::Object::new();
+        layer.set_can_target(false);
+        layer.set_can_focus(false);
+        layer.set_focusable(false);
+        layer
+    }
+
+    /// Reads or changes the model; the caller asks for the redraw.
+    pub fn with<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
+        f(&mut self.imp().model.borrow_mut())
+    }
+
+    pub fn read<R>(&self, f: impl FnOnce(&Model) -> R) -> R {
+        f(&self.imp().model.borrow())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing
+
+fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
+    if m.wanted && m.controls_t > 0.0 {
+        let t = m.controls_t;
+        p.snap.push_opacity(f64::from(t));
+        if m.header_visible {
+            p.wash(Rect::new(0.0, 0.0, w, theme::TOP_H), 0.0, theme::TOP_SHADE);
+        }
+        let r = layout::bar_rect(w, h);
+        let slide = (1.0 - layout::settle(t)) * theme::BAR_SLIDE;
+        p.snap.save();
+        p.translate(r.x, r.y + slide);
+        let body = Rect::new(0.0, 0.0, r.w, r.h);
+        p.glass(body, body.h / 2.0, theme::GLASS);
+        for widget in m.bar.widgets.iter().filter(|w| w.visible) {
+            draw_widget(p, widget);
+        }
+        p.snap.restore();
+        p.snap.pop();
+    }
+    if m.glyph_progress < 1.0 {
+        draw_glyph(p, m, w, h);
+    }
+    if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
+        draw_osd(p, m, w);
+    }
+}
+
+fn draw_widget(p: &Painter, w: &Widget) {
+    let r = w.rect;
+    let radius = r.h / 2.0;
+    match &w.kind {
+        Kind::Icon(icon) => {
+            let is_play = w.id == WidgetId::PlayPause;
+            if is_play {
+                p.medallion(r, theme::MEDALLION);
+            }
+            draw_hover(p, w);
+            if w.pressed && w.enabled {
+                p.fill_rrect(r.inflate(-1.0, -1.0), radius - 1.0, theme::PRESSED_BG);
+            }
+            let color = if !w.enabled {
+                theme::ICON_DISABLED
+            } else if w.active {
+                theme::WARM
+            } else {
+                theme::ICON
+            };
+            let size = if is_play { theme::PLAY_ICON_SIZE } else { theme::ICON_SIZE };
+            // The visual centre of the triangular play glyph is left of its box centre.
+            let (cx, cy) = r.center();
+            let dx = if *icon == Icon::Play { 1.0 } else { 0.0 };
+            p.icon(*icon, cx + dx, cy, size, color);
+            if w.active {
+                p.fill_circle(cx, cy + 13.0, 1.6, theme::WARM);
+            }
+        }
+        Kind::Label { text, right_aligned } => {
+            draw_hover(p, w);
+            let color = if w.enabled && *right_aligned { theme::TEXT } else { theme::TEXT_DIM };
+            if w.pressed && w.clickable {
+                p.fill_rrect(r, radius, theme::PRESSED_BG);
+            }
+            p.text(text, r, if *right_aligned { Align::Right } else { Align::Left }, Font::BODY, color);
+        }
+        Kind::Slider(s) => {
+            let expanded = if w.pressed { 1.0 } else { w.hover_t };
+            draw_slider(p, r, s, w.enabled, expanded);
+            if w.focused {
+                p.focus(r.inflate(5.0, 8.0), 10.0);
+            }
+            return;
+        }
+    }
+    if w.focused {
+        p.focus(r, radius);
+    }
+}
+
+/// Faint pill behind a hovered button (fades with the hover amount).
+fn draw_hover(p: &Painter, w: &Widget) {
+    if w.hover_t <= 0.0 || !w.enabled || shape_of(w.id) == Shape::Slider {
+        return;
+    }
+    let r = w.rect;
+    p.fill_rrect(r, r.h / 2.0, theme::HOVER_BG.faded(w.hover_t));
+    p.stroke_rrect(r, r.h / 2.0, p.hairline, theme::BUTTON_BORDER.faded(w.hover_t));
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, expanded: f32) {
+    let th = lerp(s.track_h, s.track_hover_h, expanded);
+    let (_, cy) = rect.center();
+    let track = Rect::new(rect.x, cy - th / 2.0, rect.w, th);
+    let dim = if enabled { 1.0 } else { 0.5 };
+    let played_x = track.x + track.w * s.value;
+    let buffered_x = track.x + track.w * s.buffered;
+    for (a, b) in layout::track_segments(&s.ticks) {
+        let gap = theme::CHAPTER_GAP / 2.0;
+        let x0 = track.x + track.w * a + if a > 0.0 { gap } else { 0.0 };
+        let x1 = track.x + track.w * b - if b < 1.0 { gap } else { 0.0 };
+        if x1 <= x0 {
+            continue;
+        }
+        p.push_clip(Rect::new(x0, track.y, x1 - x0, track.h));
+        p.fill_rrect(track, th / 2.0, theme::SLIDER_REST.faded(dim));
+        if buffered_x > x0 {
+            p.fill_rrect(Rect::new(track.x, track.y, buffered_x - track.x, track.h), th / 2.0, theme::SLIDER_BUFFERED.faded(dim));
+        }
+        if played_x > x0 {
+            p.fill_rrect(Rect::new(track.x, track.y, played_x - track.x, track.h), th / 2.0, theme::SLIDER_PLAYED.faded(dim));
+        }
+        p.pop();
+    }
+    if enabled {
+        let knob = lerp(3.5, theme::KNOB_R, expanded);
+        p.fill_circle(played_x, cy + 0.75, knob + 1.0, Color::black(0.28));
+        p.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
+    }
+}
+
+fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
+    let pr = m.glyph_progress;
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let k = 0.78 + 0.32 * layout::settle(pr);
+    p.snap.push_opacity(f64::from(1.0 - pr * pr));
+    p.snap.save();
+    p.translate(cx, cy);
+    p.snap.scale(k, k);
+    let d = theme::GLYPH_DIAMETER;
+    p.glass(Rect::new(-d / 2.0, -d / 2.0, d, d), d / 2.0, theme::GLASS);
+    let (icon, dx) = if m.glyph_playing { (Icon::Pause, 0.0) } else { (Icon::Play, 1.5) };
+    p.icon(icon, dx, 0.0, theme::GLYPH_ICON_SIZE, theme::TEXT);
+    p.snap.restore();
+    p.snap.pop();
+}
+
+fn draw_osd(p: &Painter, m: &Model, w: f32) {
+    let text_w = p.measure(&m.osd_text, Font::OSD);
+    let width = layout::osd_width(text_w, w);
+    let hgt = theme::OSD_PILL_H;
+    // Below the header bar while that is on screen.
+    let top = if m.header_visible { lerp(theme::OSD_TOP, 54.0, m.controls_t) } else { theme::OSD_TOP };
+    let a = m.osd_alpha;
+    let body = Rect::new((w - width) / 2.0, top - 5.0 * (1.0 - layout::settle(a)), width, hgt);
+    p.snap.push_opacity(f64::from(a));
+    p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
+    p.text(&m.osd_text, Rect::new(body.x + theme::OSD_PAD_X, body.y, (width - 2.0 * theme::OSD_PAD_X).max(0.0), hgt), Align::Center, Font::OSD, theme::TEXT);
+    p.snap.pop();
+}
