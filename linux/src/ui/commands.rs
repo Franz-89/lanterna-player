@@ -170,9 +170,14 @@ impl Inner {
         let settings = self.controller.settings();
         match cmd {
             Command::TogglePause => self.controller.toggle_pause(),
+            // In the compact window full screen is not offered: the key takes the window back.
+            Command::ToggleFullscreen if crate::window::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
+            Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
-                if self.s.borrow().focus.is_some() {
+                if crate::window::is_pip() {
+                    self.leave_pip();
+                } else if self.s.borrow().focus.is_some() {
                     self.focus_clear();
                 } else if self.window.is_fullscreen() {
                     self.window.unfullscreen();

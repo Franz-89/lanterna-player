@@ -127,11 +127,17 @@ impl Inner {
     }
 
     pub(super) fn open_settings(self: &Rc<Self>) {
+        if crate::window::is_pip() {
+            return;
+        }
         let rows = settings::rows_for(&self.controller.settings());
         self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
     }
 
     pub(super) fn open_about(self: &Rc<Self>) {
+        if crate::window::is_pip() {
+            return;
+        }
         // Looked up once: the files do not change while the app runs.
         let cached = self.s.borrow().licences.clone();
         let found = cached.unwrap_or_else(|| discover_licences(&licence_bases()));
@@ -457,14 +463,14 @@ impl Inner {
         if !self.s.borrow().ready {
             return;
         }
-        let (wanted, t) = self.layer.read(|m| (m.wanted, m.controls_t));
+        let (wanted, t, pip) = self.layer.read(|m| (m.wanted, m.controls_t, m.pip));
         let scale = self.layer.scale_factor().max(1) as f32;
         let height_px = (self.layer.height() as f32 * scale).round() as u32;
         if height_px == 0 {
             return;
         }
         let inset = if wanted {
-            layout::subtitle_inset_px(t, scale)
+            layout::subtitle_inset_px(t, scale, pip)
         } else {
             None
         };

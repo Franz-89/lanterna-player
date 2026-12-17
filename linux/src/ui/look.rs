@@ -45,7 +45,7 @@ impl Inner {
     pub(super) fn sync_compass(&self) {
         // The picture is projected by the host: a new view (or projection) needs a new draw.
         self.video.redraw();
-        let view = if self.is_360() {
+        let view = if self.is_360() && !crate::window::is_pip() {
             self.controller
                 .player()
                 .map(|p| p.view())

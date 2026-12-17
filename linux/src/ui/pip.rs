@@ -1,0 +1,82 @@
+//! Picture-in-Picture: the same window restyled as a compact, borderless player (mirrors
+//! `windows/src/app/pip.rs`). The window itself (size, header bar, what to give back) is in
+//! `crate::window`; this is the controls' side: the compact bar, the panels, the hint.
+//!
+//! Wayland lets an app neither place its window nor keep it above the others, so unlike on
+//! Windows the window stays where the compositor puts it and is not on top: the first time per
+//! session an OSD says how to get that from the window menu of GNOME. (On X11, keeping a window
+//! above would need Xlib calls GTK 4 does not offer; the same hint applies there.)
+
+use std::rc::Rc;
+
+use gtk::prelude::*;
+
+use super::Inner;
+use crate::{strings, theme, window};
+
+impl Inner {
+    /// Display aspect ratio of the video (width / height), honouring the aspect chosen in the menu.
+    fn display_aspect(&self) -> f32 {
+        let s = self.s.borrow();
+        if let Some(r) = s.aspect.ratio() {
+            return r as f32;
+        }
+        match s.video_size {
+            (w, h) if w > 0 && h > 0 => w as f32 / h as f32,
+            _ => 16.0 / 9.0,
+        }
+    }
+
+    pub(super) fn toggle_pip(self: &Rc<Self>) {
+        if window::is_pip() {
+            self.leave_pip();
+        } else {
+            self.enter_pip();
+        }
+    }
+
+    fn enter_pip(self: &Rc<Self>) {
+        if !self.s.borrow().wanted || window::is_pip() {
+            return;
+        }
+        self.close_panel();
+        self.focus_clear();
+        window::enter_pip(&self.window, &self.header, self.display_aspect());
+        self.pip_changed(true);
+        let first = !std::mem::replace(&mut self.s.borrow_mut().pip_hint_shown, true);
+        if first {
+            self.osd(strings::PIP_KEEP_ON_TOP_HINT, theme::OSD_HOLD_ERROR);
+        }
+    }
+
+    pub(super) fn leave_pip(self: &Rc<Self>) {
+        if !window::is_pip() {
+            return;
+        }
+        window::leave_pip(&self.window, &self.header);
+        self.pip_changed(false);
+    }
+
+    /// The video changed shape (a new file, another aspect from the menu): the compact window
+    /// keeps its width and follows.
+    pub(super) fn refit_pip(&self) {
+        if window::is_pip() {
+            window::refit_pip(&self.window, self.display_aspect());
+        }
+    }
+
+    fn pip_changed(self: &Rc<Self>, on: bool) {
+        self.layer.with(|m| {
+            m.pip = on;
+            m.bar.set_pip(on);
+        });
+        self.set_hot(None);
+        self.hide_tooltip();
+        self.sync_compass();
+        self.apply_controls();
+        self.sync_bar();
+        self.sync_subtitle_inset();
+        self.activity();
+        self.layer.queue_draw();
+    }
+}

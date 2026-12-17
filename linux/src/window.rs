@@ -113,10 +113,159 @@ pub fn geometry_to_save(size: (i32, i32), maximized: bool) -> WindowGeometry {
     }
 }
 
-/// Window geometry to remember, read when the window closes.
+/// Window geometry to remember, read when the window closes. In Picture-in-Picture it is the window
+/// from before (the compact one is never persisted).
 pub fn capture_geometry(window: &adw::ApplicationWindow) -> WindowGeometry {
     // The default size is the last size of the window while it was neither maximized nor fullscreen.
-    geometry_to_save(window.default_size(), window.is_maximized())
+    let (size, maximized) = PIP
+        .with(|p| p.borrow().saved_geometry())
+        .unwrap_or_else(|| (window.default_size(), window.is_maximized()));
+    geometry_to_save(size, maximized)
+}
+
+/// Height the compact window never goes below.
+pub const PIP_MIN_H: i32 = 120;
+/// How often, and for how many tries, to wait for the compositor to leave maximized / full screen.
+const PIP_SETTLE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
+const PIP_SETTLE_TRIES: u32 = 75;
+const PIP_STABLE_TICKS: u32 = 8;
+/// Largest share of the monitor height a tall (portrait) compact window takes.
+const PIP_MAX_SCREEN_H: f32 = 0.8;
+
+/// Size of the compact window for a video of `aspect` (width / height): `width` wide (never below
+/// the minimum), as tall as the aspect says, but never taller than `max_h` (the width shrinks then,
+/// down to the minimum width).
+pub fn pip_size(aspect: f32, width: i32, max_h: Option<i32>) -> (i32, i32) {
+    let aspect = aspect.clamp(0.25, 4.0);
+    let min_w = theme::PIP_MIN_W as i32;
+    let mut w = width.max(min_w);
+    let mut h = (w as f32 / aspect).round() as i32;
+    if let Some(max_h) = max_h
+        && h > max_h
+    {
+        w = ((max_h as f32 * aspect).round() as i32).max(min_w);
+        h = (w as f32 / aspect).round() as i32;
+    }
+    (w, h.max(1))
+}
+
+/// What Picture-in-Picture remembers of the window it replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PipSaved {
+    size: (i32, i32),
+    maximized: bool,
+}
+
+/// Picture-in-Picture state of the window. The compact window is only a size and a missing header:
+/// Wayland gives an app no say over where its window is or whether it stays on top.
+#[derive(Debug, Default)]
+struct PipState {
+    saved: Option<PipSaved>,
+}
+
+impl PipState {
+    /// Starts PiP from a window of `size` (its size when not maximized). False when already on.
+    fn begin(&mut self, size: (i32, i32), maximized: bool) -> bool {
+        if self.saved.is_some() {
+            return false;
+        }
+        self.saved = Some(PipSaved { size, maximized });
+        true
+    }
+
+    /// Ends PiP: what to give the window back.
+    fn end(&mut self) -> Option<PipSaved> {
+        self.saved.take()
+    }
+
+    fn saved_geometry(&self) -> Option<((i32, i32), bool)> {
+        self.saved.map(|s| (s.size, s.maximized))
+    }
+}
+
+thread_local! {
+    static PIP: std::cell::RefCell<PipState> = std::cell::RefCell::new(PipState::default());
+}
+
+/// The window is the compact Picture-in-Picture one.
+pub fn is_pip() -> bool {
+    PIP.with(|p| p.borrow().saved.is_some())
+}
+
+/// Switches `window` to the compact one for a video of `aspect`: leaves full screen and maximized,
+/// hides the header bar and takes the compact size. The window it replaces is kept for [`leave_pip`].
+pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspect: f32) {
+    let normal = if window.is_maximized() || window.is_fullscreen() {
+        window.default_size()
+    } else {
+        (window.width(), window.height())
+    };
+    if !PIP.with(|p| p.borrow_mut().begin(normal, window.is_maximized())) {
+        return;
+    }
+    window.add_css_class("lanterna-pip");
+    header.set_visible(false);
+    window.set_size_request(theme::PIP_MIN_W as i32, PIP_MIN_H);
+    window.unfullscreen();
+    window.unmaximize();
+    let (w, h) = pip_size(
+        aspect,
+        theme::PIP_W as i32,
+        monitor_size(window).map(|m| (m.1 as f32 * PIP_MAX_SCREEN_H) as i32),
+    );
+    window.set_default_size(w, h);
+    if window.is_maximized() || window.is_fullscreen() {
+        // The compositor answers the two requests above later, and may bring back the size the
+        // window had before (its answer can arrive after our request): ask for the compact size
+        // until the window has kept it for a few ticks.
+        let window = window.clone();
+        let (mut tries, mut stable) = (0, 0);
+        glib::timeout_add_local(PIP_SETTLE_STEP, move || {
+            tries += 1;
+            if !is_pip() || tries > PIP_SETTLE_TRIES {
+                return glib::ControlFlow::Break;
+            }
+            if window.is_maximized() || window.is_fullscreen() {
+                return glib::ControlFlow::Continue;
+            }
+            if (window.width(), window.height()) == (w, h) {
+                stable += 1;
+                return if stable >= PIP_STABLE_TICKS {
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                };
+            }
+            stable = 0;
+            window.set_default_size(w, h);
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+/// Gives the window back as it was before [`enter_pip`]: same size, maximized again if it was.
+pub fn leave_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
+    let Some(saved) = PIP.with(|p| p.borrow_mut().end()) else {
+        return;
+    };
+    window.remove_css_class("lanterna-pip");
+    header.set_visible(!window.is_fullscreen());
+    window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
+    window.set_default_size(saved.size.0, saved.size.1);
+    if saved.maximized {
+        window.maximize();
+    }
+}
+
+/// The video changed shape while in Picture-in-Picture: keeps the width, follows the aspect.
+pub fn refit_pip(window: &adw::ApplicationWindow, aspect: f32) {
+    let width = window.width().max(theme::PIP_MIN_W as i32);
+    let (w, h) = pip_size(
+        aspect,
+        width,
+        monitor_size(window).map(|m| (m.1 as f32 * PIP_MAX_SCREEN_H) as i32),
+    );
+    window.set_default_size(w, h);
 }
 
 /// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
@@ -155,7 +304,7 @@ impl Sizing {
         if video.0 == 0 || video.1 == 0 || self.done.replace(true) {
             return;
         }
-        if self.restored || window.is_maximized() || window.is_fullscreen() {
+        if self.restored || is_pip() || window.is_maximized() || window.is_fullscreen() {
             return;
         }
         if self
@@ -296,7 +445,12 @@ fn setup_fullscreen(
             if presses == 2
                 && let Some(window) = window.upgrade()
             {
-                toggle(&window);
+                if is_pip() {
+                    // As on Windows, a double click on the compact window brings the big one back.
+                    let _ = gtk::prelude::WidgetExt::activate_action(&window, "player.pip", None);
+                } else {
+                    toggle(&window);
+                }
             }
         }
     });
@@ -304,7 +458,7 @@ fn setup_fullscreen(
 
     window.connect_fullscreened_notify({
         let header = header.clone();
-        move |window| header.set_visible(!window.is_fullscreen())
+        move |window| header.set_visible(!window.is_fullscreen() && !is_pip())
     });
 }
 
@@ -425,6 +579,53 @@ mod tests {
             (896, 504, false)
         );
         assert_eq!(initial_size(None, Some((3840, 2160))), default);
+    }
+
+    #[test]
+    fn pip_is_400_wide_at_the_video_aspect() {
+        assert_eq!(pip_size(16.0 / 9.0, 400, None), (400, 225));
+        assert_eq!(pip_size(4.0 / 3.0, 400, None), (400, 300));
+        assert_eq!(pip_size(1.0, 400, None), (400, 400));
+    }
+
+    #[test]
+    fn pip_width_never_goes_below_the_minimum() {
+        assert_eq!(pip_size(16.0 / 9.0, 100, None), (240, 135));
+        assert_eq!(pip_size(16.0 / 9.0, 240, None), (240, 135));
+    }
+
+    #[test]
+    fn portrait_pip_is_tall_but_fits_the_screen() {
+        assert_eq!(pip_size(9.0 / 16.0, 400, None), (400, 711));
+        // Capped to 864 px (80 % of 1080): still the same aspect, narrower.
+        let (w, h) = pip_size(9.0 / 16.0, 400, Some(500));
+        assert_eq!((w, h), (281, 500));
+        // The cap never pushes the width below the minimum.
+        let (w, _) = pip_size(9.0 / 16.0, 400, Some(100));
+        assert_eq!(w, 240);
+    }
+
+    #[test]
+    fn absurd_aspects_are_clamped() {
+        assert_eq!(pip_size(100.0, 400, None), (400, 100));
+        assert_eq!(pip_size(0.0, 400, None), (400, 1600));
+    }
+
+    #[test]
+    fn pip_remembers_the_normal_window_and_gives_it_back() {
+        let mut pip = PipState::default();
+        assert!(pip.saved_geometry().is_none());
+        assert!(pip.begin((1280, 720), true));
+        // A second enter changes nothing.
+        assert!(!pip.begin((400, 225), false));
+        // While on, the geometry to save is the normal one, never the compact one.
+        assert_eq!(pip.saved_geometry(), Some(((1280, 720), true)));
+        let back = pip.end().unwrap();
+        assert_eq!((back.size, back.maximized), ((1280, 720), true));
+        assert!(pip.saved_geometry().is_none());
+        assert!(pip.end().is_none());
+        assert!(pip.begin((900, 500), false));
+        assert_eq!(pip.end().unwrap().size, (900, 500));
     }
 
     #[test]

@@ -46,6 +46,9 @@ pub const SPEED_NORMAL: &str = "Normale";
 pub const ASPECT_AUTO: &str = "Automatico";
 pub const ALWAYS_ON_TOP: &str = "Sempre in primo piano";
 pub const PICTURE_IN_PICTURE: &str = "Picture-in-Picture";
+/// Shown once per session on entering Picture-in-Picture: Wayland apps cannot keep themselves on
+/// top, but the window menu of GNOME (Alt+Space) can. Short, to fit the pill in the 400 px window.
+pub const PIP_KEEP_ON_TOP_HINT: &str = "Alt+Spazio \u{2192} Sempre in primo piano";
 pub const MENU_OPEN_FILE: &str = "Apri file\u{2026}";
 pub const MENU_SETTINGS: &str = "Impostazioni\u{2026}";
 pub const MENU_ABOUT: &str = "Informazioni su Lanterna";

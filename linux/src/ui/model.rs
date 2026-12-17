@@ -119,6 +119,8 @@ impl Widget {
 pub struct Bar {
     pub widgets: Vec<Widget>,
     pub width: f32,
+    /// Picture-in-Picture: the compact bar with restore, play / pause and close.
+    pub pip: bool,
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
@@ -155,10 +157,13 @@ impl Bar {
             ),
             Widget::new(WidgetId::Subtitles, Kind::Icon(Icon::Subtitles)),
             Widget::new(WidgetId::Fullscreen, Kind::Icon(Icon::Fullscreen)),
+            Widget::new(WidgetId::Restore, Kind::Icon(Icon::Windowed)),
+            Widget::new(WidgetId::Close, Kind::Icon(Icon::Close)),
         ];
         let mut bar = Bar {
             widgets,
             width: 0.0,
+            pip: false,
         };
         bar.set_width(BAR_MAX_W);
         bar
@@ -172,10 +177,18 @@ impl Bar {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
+    /// Switches between the full bar and the compact one of Picture-in-Picture.
+    pub fn set_pip(&mut self, pip: bool) {
+        if self.pip != pip {
+            self.pip = pip;
+            self.set_width(self.width);
+        }
+    }
+
     /// Re-lays out the widgets for a bar `width` wide.
     pub fn set_width(&mut self, width: f32) {
         self.width = width;
-        let layout = compute_layout(width);
+        let layout = compute_layout(width, self.pip);
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
@@ -300,6 +313,27 @@ mod tests {
         assert!(!bar.widget(WidgetId::Volume).unwrap().visible);
         bar.set_width(900.0);
         assert!(bar.widget(WidgetId::Volume).unwrap().visible);
+    }
+
+    #[test]
+    fn pip_bar_shows_only_restore_play_and_close() {
+        let mut bar = Bar::new();
+        bar.set_width(240.0);
+        bar.set_pip(true);
+        let visible: Vec<_> = bar
+            .widgets
+            .iter()
+            .filter(|w| w.visible)
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(
+            visible,
+            vec![WidgetId::PlayPause, WidgetId::Restore, WidgetId::Close]
+        );
+        // Back to the full bar: the compact buttons go and the rest returns.
+        bar.set_pip(false);
+        assert!(!bar.widget(WidgetId::Restore).unwrap().visible);
+        assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
     }
 
     #[test]

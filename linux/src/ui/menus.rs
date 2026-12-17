@@ -44,6 +44,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::OpenFile => ("player.open", None),
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
+        Action::TogglePip => ("player.pip", None),
     }
 }
 
@@ -188,6 +189,7 @@ impl Inner {
                 };
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
+                i.refit_pip();
                 i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
                 true
             }),
@@ -219,6 +221,7 @@ impl Inner {
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
+        plain("pip", true, |i| i.toggle_pip());
         let disabled = gio::SimpleAction::new("disabled", None);
         disabled.set_enabled(false);
         actions.add_action(&disabled);
@@ -357,6 +360,7 @@ impl Inner {
             aspect,
             projection,
             is_360,
+            pip: crate::window::is_pip(),
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are

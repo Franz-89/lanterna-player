@@ -27,6 +27,8 @@ pub enum Command {
     TogglePause,
     ToggleFullscreen,
     LeaveFullscreen,
+    /// I: Picture-in-Picture.
+    TogglePip,
     /// Seek by a fixed number of seconds.
     SeekSecs(f64),
     /// Seek by `settings.seek_step_secs` in the direction of the sign.
@@ -115,6 +117,7 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
         Key::Char(']') => Some(Command::SpeedStep(1)),
         Key::Char('k') => Some(Command::TogglePause),
         Key::Char('f') => Some(Command::ToggleFullscreen),
+        Key::Char('i') => Some(Command::TogglePip),
         Key::Char('j') => Some(Command::SeekSecs(-10.0)),
         Key::Char('l') => Some(Command::SeekSecs(10.0)),
         Key::Char('m') => Some(Command::ToggleMute),
@@ -386,6 +389,19 @@ mod tests {
     }
 
     #[test]
+    fn i_toggles_picture_in_picture() {
+        let none = Mods::default();
+        assert_eq!(
+            map_key(Key::Char('i'), none, false),
+            Some(Command::TogglePip)
+        );
+        assert_eq!(
+            map_key(Key::Char('i'), Mods { ctrl: true, ..none }, false),
+            None
+        );
+    }
+
+    #[test]
     fn only_seeking_and_volume_repeat() {
         for cmd in [
             Command::SeekStep(1),
@@ -401,6 +417,7 @@ mod tests {
             Command::TogglePause,
             Command::ToggleMute,
             Command::ToggleFullscreen,
+            Command::TogglePip,
             Command::CycleSubtitles,
             Command::CycleAudio,
             Command::SpeedStep(1),

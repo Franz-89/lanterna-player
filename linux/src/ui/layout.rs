@@ -51,15 +51,34 @@ pub enum WidgetId {
     Volume,
     Subtitles,
     Fullscreen,
+    /// Picture-in-Picture: back to the normal window.
+    Restore,
+    /// Picture-in-Picture: close the window.
+    Close,
 }
 
 /// Which control sits where, for a bar `width` wide; panel-local rectangles. The least important
 /// elements go first when the bar narrows: the volume slider, then previous / next / mute, then the
 /// times.
-pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
+///
+/// In Picture-in-Picture (`pip`) the bar only has restore, play / pause and close.
+pub fn compute_layout(width: f32, pip: bool) -> Vec<(WidgetId, Rect)> {
     use theme::*;
-    let cy = BAR_H / 2.0;
+    let cy = bar_height(pip) / 2.0;
     let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
+    if pip {
+        return vec![
+            (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
+            (
+                WidgetId::PlayPause,
+                btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
+            ),
+            (
+                WidgetId::Close,
+                btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
+            ),
+        ];
+    }
     let show_volume = width >= BAR_COMPACT_W;
     let show_skip = width >= BAR_NARROW_W;
     let show_times = width >= BAR_TINY_W;
@@ -111,9 +130,28 @@ pub fn compute_layout(width: f32) -> Vec<(WidgetId, Rect)> {
     out
 }
 
+/// Height of the bar, `pip` for the compact one of Picture-in-Picture.
+pub fn bar_height(pip: bool) -> f32 {
+    if pip { theme::PIP_BAR_H } else { theme::BAR_H }
+}
+
+/// Distance from the bar to the bottom and side edges of the window.
+pub fn bar_margin(pip: bool) -> f32 {
+    if pip {
+        theme::PIP_BAR_MARGIN
+    } else {
+        theme::BAR_MARGIN
+    }
+}
+
 /// Width of the bar for a window `client_w` wide.
-pub fn bar_width(client_w: f32) -> f32 {
-    (client_w - 2.0 * theme::BAR_MARGIN).clamp(0.0, theme::BAR_MAX_W)
+pub fn bar_width(client_w: f32, pip: bool) -> f32 {
+    let max = if pip {
+        theme::PIP_BAR_MAX_W
+    } else {
+        theme::BAR_MAX_W
+    };
+    (client_w - 2.0 * bar_margin(pip)).clamp(0.0, max)
 }
 
 /// Width of the video area left of the side panel while it is open (`panel_t` is 1) or sliding:
@@ -124,10 +162,10 @@ pub fn content_width(client_w: f32, panel_t: f32) -> f32 {
 
 /// Width of the bar with the side panel at `panel_t`: it shrinks to the room left, but never below
 /// what the window itself could hold of the minimum.
-pub fn bar_width_with_panel(client_w: f32, panel_t: f32) -> f32 {
-    let width = bar_width(content_width(client_w, panel_t));
+pub fn bar_width_with_panel(client_w: f32, panel_t: f32, pip: bool) -> f32 {
+    let width = bar_width(content_width(client_w, panel_t), pip);
     if panel_t > 0.0 {
-        width.max(theme::BAR_MIN_W.min(bar_width(client_w)))
+        width.max(theme::BAR_MIN_W.min(bar_width(client_w, pip)))
     } else {
         width
     }
@@ -164,22 +202,22 @@ pub fn panel_rect(client_w: f32, client_h: f32, top: f32) -> Rect {
 }
 
 /// The bar in window coordinates, without the slide of its fade.
-pub fn bar_rect(client_w: f32, client_h: f32, panel_t: f32) -> Rect {
-    let w = bar_width_with_panel(client_w, panel_t);
+pub fn bar_rect(client_w: f32, client_h: f32, panel_t: f32, pip: bool) -> Rect {
+    let w = bar_width_with_panel(client_w, panel_t, pip);
     let content = content_width(client_w, panel_t);
     Rect::new(
         ((content - w) / 2.0).round().max(0.0),
-        (client_h - theme::BAR_MARGIN - theme::BAR_H).round(),
+        (client_h - bar_margin(pip) - bar_height(pip)).round(),
         w,
-        theme::BAR_H,
+        bar_height(pip),
     )
 }
 
 /// Strip at the bottom of the window, in physical pixels, that subtitles must stay above while the
 /// bar is `controls_t` shown: the bar, its margin and a small gap, scaled by the fade so the
 /// subtitles move with it. `None` when the bar is gone.
-pub fn subtitle_inset_px(controls_t: f32, scale: f32) -> Option<u32> {
-    let logical = theme::BAR_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP;
+pub fn subtitle_inset_px(controls_t: f32, scale: f32, pip: bool) -> Option<u32> {
+    let logical = bar_height(pip) + bar_margin(pip) + theme::SUBTITLE_BAR_GAP;
     let px = (logical * controls_t.clamp(0.0, 1.0) * scale.max(1.0)).round();
     (px >= 1.0).then_some(px as u32)
 }
@@ -321,7 +359,7 @@ mod tests {
     fn layout_fits_and_does_not_overlap_at_every_width() {
         for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
             let width = width as f32;
-            let l = compute_layout(width);
+            let l = compute_layout(width, false);
             let mut ordered: Vec<_> = l.iter().collect();
             ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
             let mut prev_right = 0.0f32;
@@ -346,7 +384,7 @@ mod tests {
 
     #[test]
     fn responsive_breakpoints_shed_controls_in_order() {
-        let has = |w: f32, id| rect_of(&compute_layout(w), id).is_some();
+        let has = |w: f32, id| rect_of(&compute_layout(w, false), id).is_some();
         // Full: everything.
         assert!(has(960.0, WidgetId::Volume) && has(640.0, WidgetId::Volume));
         // Under 640: no volume slider, but mute, skip and times stay.
@@ -370,11 +408,36 @@ mod tests {
 
     #[test]
     fn width_is_capped_and_margined() {
-        assert_eq!(bar_width(2000.0), 960.0);
-        assert_eq!(bar_width(500.0), 468.0);
-        assert_eq!(bar_width(10.0), 0.0);
-        let r = bar_rect(1280.0, 720.0, 0.0);
+        assert_eq!(bar_width(2000.0, false), 960.0);
+        assert_eq!(bar_width(500.0, false), 468.0);
+        assert_eq!(bar_width(10.0, false), 0.0);
+        let r = bar_rect(1280.0, 720.0, 0.0, false);
         assert_eq!((r.x, r.y, r.w, r.h), (160.0, 644.0, 960.0, 60.0));
+    }
+
+    #[test]
+    fn pip_bar_is_compact_with_three_controls() {
+        assert_eq!(bar_width(400.0, true), 240.0);
+        assert_eq!(bar_width(200.0, true), 184.0);
+        let r = bar_rect(400.0, 225.0, 0.0, true);
+        assert_eq!((r.x, r.y, r.w, r.h), (80.0, 169.0, 240.0, 48.0));
+        let l = compute_layout(240.0, true);
+        let ids: Vec<_> = l.iter().map(|(id, _)| *id).collect();
+        assert_eq!(
+            ids,
+            vec![WidgetId::Restore, WidgetId::PlayPause, WidgetId::Close]
+        );
+        // Restore on the left, play in the middle, close on the right, all inside the bar.
+        let x = |id| rect_of(&l, id).unwrap().x;
+        assert!(x(WidgetId::Restore) < x(WidgetId::PlayPause));
+        assert!(x(WidgetId::PlayPause) < x(WidgetId::Close));
+        assert!(l.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= 240.0));
+        assert!(l.iter().all(|(_, r)| r.y >= 0.0 && r.bottom() <= 48.0));
+        // The subtitles keep above the smaller footprint.
+        assert!(
+            subtitle_inset_px(1.0, 1.0, true).unwrap()
+                < subtitle_inset_px(1.0, 1.0, false).unwrap()
+        );
     }
 
     #[test]
@@ -382,26 +445,26 @@ mod tests {
         assert_eq!(content_width(1280.0, 0.0), 1280.0);
         assert_eq!(content_width(1280.0, 1.0), 1280.0 - 372.0);
         assert_eq!(content_width(100.0, 1.0), 0.0);
-        let open = bar_rect(1280.0, 720.0, 1.0);
+        let open = bar_rect(1280.0, 720.0, 1.0, false);
         assert_eq!(
             open.w,
             908.0 - 32.0,
             "the bar fits the room left of the panel"
         );
         assert_eq!(open.x, 16.0);
-        assert_eq!(bar_rect(1280.0, 720.0, 0.0).w, 960.0);
+        assert_eq!(bar_rect(1280.0, 720.0, 0.0, false).w, 960.0);
         // A small window keeps a usable bar even with the panel over most of it.
-        assert_eq!(bar_rect(400.0, 300.0, 1.0).w, theme::BAR_MIN_W);
+        assert_eq!(bar_rect(400.0, 300.0, 1.0, false).w, theme::BAR_MIN_W);
     }
 
     #[test]
     fn subtitles_lift_by_the_bar_footprint_and_follow_its_fade() {
-        assert_eq!(subtitle_inset_px(1.0, 1.0), Some(84));
-        assert_eq!(subtitle_inset_px(1.0, 2.0), Some(168));
-        assert_eq!(subtitle_inset_px(0.5, 1.0), Some(42));
-        assert_eq!(subtitle_inset_px(0.0, 2.0), None);
+        assert_eq!(subtitle_inset_px(1.0, 1.0, false), Some(84));
+        assert_eq!(subtitle_inset_px(1.0, 2.0, false), Some(168));
+        assert_eq!(subtitle_inset_px(0.5, 1.0, false), Some(42));
+        assert_eq!(subtitle_inset_px(0.0, 2.0, false), None);
         assert_eq!(
-            subtitle_inset_px(0.004, 1.0),
+            subtitle_inset_px(0.004, 1.0, false),
             None,
             "less than a pixel is nothing"
         );
@@ -410,7 +473,7 @@ mod tests {
     #[test]
     fn many_fade_steps_give_few_subtitle_positions() {
         let steps: std::collections::BTreeSet<i64> = (0..=240)
-            .map(|i| sub_pos_for_inset(subtitle_inset_px(i as f32 / 240.0, 1.0), 720))
+            .map(|i| sub_pos_for_inset(subtitle_inset_px(i as f32 / 240.0, 1.0, false), 720))
             .collect();
         assert!(steps.len() <= 12, "{steps:?}");
         assert_eq!(sub_pos_for_inset(None, 720), 100);
