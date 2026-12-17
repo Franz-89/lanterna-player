@@ -1,6 +1,5 @@
 //! Refreshes the interface and serializes language updates to the installed shell integration.
 
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
@@ -12,53 +11,37 @@ use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify
 use windows::core::PCWSTR;
 
 use super::App;
-use crate::engine::{CoreEvent, Events};
 use crate::strings::{self, Key, Lang};
 use crate::ui::settings_panel;
 use crate::util::{interface_language, wide};
 
 #[derive(Default)]
 pub(super) struct LanguageUpdates {
-    worker: Option<(Sender<Request>, JoinHandle<()>)>,
-    latest: u64,
-}
-
-struct Request {
-    id: u64,
-    explicit: Option<Lang>,
+    worker: Option<(Sender<Lang>, JoinHandle<()>)>,
 }
 
 impl LanguageUpdates {
-    fn send(&mut self, explicit: Option<Lang>, events: &Arc<Events>) -> bool {
-        self.latest += 1;
+    /// Queues the shell file-type names for `lang`; they are written in order on a background thread.
+    fn send(&mut self, lang: Lang) {
         if self.worker.is_none() {
-            let (tx, rx) = channel::<Request>();
-            let events = Arc::clone(events);
+            let (tx, rx) = channel::<Lang>();
             let thread = thread::Builder::new().name("lanterna-language".into()).spawn(move || {
-                for request in rx {
-                    let effective = request.explicit.unwrap_or_else(|| {
-                        // Automatic: the installer's registry value, then Windows. The app never writes that value.
-                        let (lang, _) = interface_language(None);
-                        events.push(CoreEvent::AutomaticLanguage(request.id, lang));
-                        lang
-                    });
-                    update_associations(effective);
+                for lang in rx {
+                    update_associations(lang);
                 }
             });
             match thread {
                 Ok(thread) => self.worker = Some((tx, thread)),
                 Err(e) => {
                     log::warn!("cannot start shell language update thread: {e}");
-                    return false;
+                    return;
                 }
             }
         }
-        let sent = self.worker.as_ref().is_some_and(|(tx, _)| tx.send(Request { id: self.latest, explicit }).is_ok());
-        if !sent {
+        if !self.worker.as_ref().is_some_and(|(tx, _)| tx.send(lang).is_ok()) {
             log::warn!("shell language update thread stopped");
             self.worker = None;
         }
-        sent
     }
 }
 
@@ -76,19 +59,18 @@ impl Drop for LanguageUpdates {
 
 impl App {
     pub(super) fn change_ui_language(&mut self) {
-        let explicit = self.settings.ui_language.as_deref().and_then(strings::match_language);
-        let queued = !self.opts.measure && self.language_updates.send(explicit, &self.events);
-        if let Some(lang) = explicit {
-            self.apply_ui_language(lang);
-        } else if !queued {
-            self.apply_ui_language(interface_language(None).0);
+        // Automatic: the installer's registry value, then Windows. The app never writes that value, so this is a
+        // cheap read that can happen right here.
+        let lang = self
+            .settings
+            .ui_language
+            .as_deref()
+            .and_then(strings::match_language)
+            .unwrap_or_else(|| interface_language(None).0);
+        if !self.opts.measure {
+            self.language_updates.send(lang);
         }
-    }
-
-    pub(super) fn on_automatic_language(&mut self, request: u64, lang: Lang) {
-        if request == self.language_updates.latest && self.settings.ui_language.is_none() {
-            self.apply_ui_language(lang);
-        }
+        self.apply_ui_language(lang);
     }
 
     fn apply_ui_language(&mut self, lang: Lang) {
@@ -98,6 +80,7 @@ impl App {
         strings::set_language(lang);
         log::info!("interface language changed to {}", lang.code());
 
+        let names = crate::uia::clients_are_listening().then(|| self.uia_names());
         let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
         self.with_ui(move |ui| ui.refresh_language(rows));
         self.dirty_settings = true;
@@ -110,6 +93,9 @@ impl App {
         self.set_window_title();
         self.sync_integrations();
         self.flush();
+        if let Some(names) = names {
+            self.uia_announce_renames(&names);
+        }
     }
 }
 

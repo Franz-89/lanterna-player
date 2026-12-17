@@ -20,7 +20,7 @@ use lanterna_core::formats::MediaKind;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::strings::{Key, Lang};
+use crate::strings::Key;
 use crate::timing;
 
 /// Posted to the main window when `Events` has something to drain.
@@ -46,8 +46,6 @@ pub enum CoreEvent {
     Notice(Key),
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
-    /// The interface language resolved after any earlier installer language writes.
-    AutomaticLanguage(u64, Lang),
     /// The worker finished shutting the player down.
     ShutdownDone,
 }

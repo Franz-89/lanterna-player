@@ -70,6 +70,30 @@ impl App {
         }
     }
 
+    /// Names of every exposed element, for detecting what a language change renamed.
+    pub fn uia_names(&mut self) -> Vec<(ElemId, String)> {
+        let mut out = Vec::new();
+        let mut pending = vec![ElemId::Root];
+        while let Some(id) = pending.pop() {
+            if let Some(info) = self.uia_info(id) {
+                out.push((id, info.name));
+            }
+            pending.extend(self.uia_children(id));
+        }
+        out
+    }
+
+    /// Raises a name change for each element whose name differs from the `before` snapshot.
+    pub fn uia_announce_renames(&mut self, before: &[(ElemId, String)]) {
+        for (id, name) in self.uia_names() {
+            if let Some((_, old)) = before.iter().find(|(b, _)| *b == id)
+                && *old != name
+            {
+                uia::raise_name_changed(self.hwnd, id, old, &name);
+            }
+        }
+    }
+
     pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
         match id {
             ElemId::Root => None,

@@ -1044,7 +1044,6 @@ impl App {
                 }
                 CoreEvent::Notice(key) => self.osd(key),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
-                CoreEvent::AutomaticLanguage(request, lang) => self.on_automatic_language(request, lang),
                 CoreEvent::ShutdownDone => self.destroy_window(),
             }
         }
