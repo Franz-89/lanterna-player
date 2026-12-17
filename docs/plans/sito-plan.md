@@ -27,5 +27,9 @@
 - [x] Verifica del sito pubblicato in Chrome (desktop e mobile)
 
 ## Fase 5: lancio
-- [ ] Pubblicare la release 0.1.0 (ora in bozza) dopo la decisione sulla licenza di libmpv
-- [ ] Comprare un dominio (consigliato `lanternaplayer.com`) e collegarlo a GitHub Pages
+- [x] Comprare un dominio (`lanternaplayer.com`, internet.bs) e collegarlo a GitHub Pages (DNS, dominio verificato, HTTPS)
+- [x] Aggiungere al sito il download per macOS (.dmg universale, macOS 14+)
+- [ ] Ricompilare l'installer Windows con la libmpv LGPL e sostituirlo nella bozza
+- [ ] Creare sul Mac `Lanterna-0.1.0-macOS-universal.dmg` e caricarlo nella bozza
+- [ ] Pubblicare la release 0.1.0
+- [ ] Unire la PR #1 su `main` (README completo sulla pagina del repo)
