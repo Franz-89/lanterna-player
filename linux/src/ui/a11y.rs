@@ -197,7 +197,7 @@ fn bar_name(m: &Model, w: &Widget) -> String {
             } else {
                 strings::acc_total()
             };
-            format!("{what}: {text}")
+            strings::accessibility_time(what, text)
         }
         WidgetId::Seek => strings::acc_seek().to_string(),
         WidgetId::Mute => if v.muted {

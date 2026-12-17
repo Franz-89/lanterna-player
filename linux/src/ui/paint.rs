@@ -352,18 +352,27 @@ impl<'a> Painter<'a> {
     }
 
     fn layout(&self, text: &str, font: Font) -> pango::Layout {
-        let layout = self.widget.create_pango_layout(Some(text));
-        let mut desc = pango::FontDescription::new();
-        desc.set_absolute_size(f64::from(font.size) * f64::from(pango::SCALE));
-        desc.set_weight(font.weight);
-        layout.set_font_description(Some(&desc));
-        layout
+        make_layout(self.widget, text, font)
     }
 
     /// Width of `text` in logical pixels.
     pub fn measure(&self, text: &str, font: Font) -> f32 {
         let (w, _) = self.layout(text, font).pixel_size();
         w as f32
+    }
+
+    /// Text that wraps inside the width of `r` and starts at its top; the lines past `r` are clipped.
+    pub fn text_wrapped(&self, text: &str, r: Rect, font: Font, c: Color) {
+        if text.is_empty() || c.a <= 0.0 {
+            return;
+        }
+        let layout = wrapped_layout(self.widget, text, font, r.w);
+        self.snap.save();
+        self.snap.push_clip(&graphene_rect(r));
+        self.translate(r.x, r.y);
+        self.snap.append_layout(&layout, &rgba(c));
+        self.snap.pop();
+        self.snap.restore();
     }
 
     /// One line of text, vertically centred in `r`; clipped to `r` and ellipsized when too wide.
@@ -385,4 +394,26 @@ impl<'a> Painter<'a> {
         self.snap.append_layout(&layout, &rgba(c));
         self.snap.restore();
     }
+}
+
+fn make_layout(widget: &gtk::Widget, text: &str, font: Font) -> pango::Layout {
+    let layout = widget.create_pango_layout(Some(text));
+    let mut desc = pango::FontDescription::new();
+    desc.set_absolute_size(f64::from(font.size) * f64::from(pango::SCALE));
+    desc.set_weight(font.weight);
+    layout.set_font_description(Some(&desc));
+    layout
+}
+
+fn wrapped_layout(widget: &gtk::Widget, text: &str, font: Font, width: f32) -> pango::Layout {
+    let layout = make_layout(widget, text, font);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    layout.set_width((width * pango::SCALE as f32) as i32);
+    layout
+}
+
+/// Height in logical pixels of `text` wrapped to `width`.
+pub fn wrapped_height(widget: &gtk::Widget, text: &str, font: Font, width: f32) -> f32 {
+    let (_, h) = wrapped_layout(widget, text, font, width).pixel_size();
+    h as f32
 }

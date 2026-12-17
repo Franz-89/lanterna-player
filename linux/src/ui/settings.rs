@@ -320,6 +320,11 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
 
 // ---------------------------------------------------------------------------- the panel
 
+/// Space above the footnote, its minimum height (one slot of two lines) and the space below it.
+pub const FOOTNOTE_GAP: f32 = 4.0;
+pub const FOOTNOTE_H: f32 = 40.0;
+const FOOTNOTE_BOTTOM: f32 = 8.0;
+
 pub struct SettingsPanel {
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
@@ -331,6 +336,8 @@ pub struct SettingsPanel {
     pub focus: Stop,
     /// The focus ring only shows once the keyboard has been used.
     pub focus_visible: bool,
+    /// Measured height of the wrapped footnote in dip; it depends on the language.
+    pub footnote_h: f32,
 }
 
 impl SettingsPanel {
@@ -343,7 +350,14 @@ impl SettingsPanel {
             pressed: None,
             focus: Stop::Row(0),
             focus_visible: false,
+            footnote_h: FOOTNOTE_H,
         }
+    }
+
+    /// Sets the measured height of the footnote and keeps the scroll position inside the new extent.
+    pub fn set_footnote_height(&mut self, height: f32) {
+        self.footnote_h = height.max(FOOTNOTE_H);
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
     /// Rebuilds the rows from the settings after a change. A language row lists an unknown stored
@@ -359,7 +373,7 @@ impl SettingsPanel {
 
     /// Total height of the rows and the footnote, in dip.
     pub fn content_height(&self) -> f32 {
-        self.row_top(self.rows.len()) + 52.0
+        self.row_top(self.rows.len()) + FOOTNOTE_GAP + self.footnote_h + FOOTNOTE_BOTTOM
     }
 
     pub fn max_scroll(&self) -> f32 {

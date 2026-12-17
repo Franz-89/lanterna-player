@@ -175,7 +175,7 @@ impl Inner {
                     return false;
                 };
                 i.controller.set_speed(v);
-                i.osd(&strings::speed(v), theme::OSD_HOLD);
+                i.osd(move || strings::speed(v), theme::OSD_HOLD);
                 true
             }),
         );
@@ -190,7 +190,7 @@ impl Inner {
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
                 i.refit_pip();
-                i.osd(&strings::aspect_ratio(a.label()), theme::OSD_HOLD);
+                i.osd(move || strings::aspect_ratio(a.label()), theme::OSD_HOLD);
                 true
             }),
         );
@@ -444,15 +444,15 @@ impl Inner {
         else {
             return false;
         };
-        let label = strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id);
+        let render = super::track_osd(strings::audio_track, t);
         self.controller.select_audio(id);
-        self.osd(&strings::audio_track(&label), theme::OSD_HOLD);
+        self.osd(render, theme::OSD_HOLD);
         true
     }
 
     /// Selects a subtitle track or turns them off; false when the file no longer has the track.
     fn pick_subtitle(self: &Rc<Self>, id: Option<i64>) -> bool {
-        let text = match id {
+        let render: Box<dyn Fn() -> String> = match id {
             Some(id) => {
                 let tracks = self.controller.tracks();
                 let Some(t) = tracks
@@ -462,21 +462,17 @@ impl Inner {
                     return false;
                 };
                 self.s.borrow_mut().last_subtitle = Some(id);
-                strings::subtitle_track(&strings::track_label(
-                    t.title.as_deref(),
-                    t.lang.as_deref(),
-                    t.id,
-                ))
+                Box::new(super::track_osd(strings::subtitle_track, t))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {
                     self.s.borrow_mut().last_subtitle = Some(current);
                 }
-                strings::subtitles_off().to_string()
+                Box::new(|| strings::subtitles_off().to_owned())
             }
         };
         self.controller.select_subtitle(id);
-        self.osd(&text, theme::OSD_HOLD);
+        self.osd(render, theme::OSD_HOLD);
         self.sync_bar();
         true
     }
@@ -502,7 +498,10 @@ impl Inner {
                 i.s.borrow_mut().dialog_open = false;
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.add_subtitle_file(path),
-                    Ok(None) => i.osd(strings::subtitles_failed(), theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd(
+                        || strings::subtitles_failed().to_owned(),
+                        theme::OSD_HOLD_ERROR,
+                    ),
                     Err(_) => {}
                 }
             })
