@@ -12,7 +12,7 @@ use super::DlnaError;
 
 const POLL_LOADED: Duration = Duration::from_millis(500);
 const POLL_IDLE: Duration = Duration::from_secs(2);
-/// Consecutive failed polls before one error event is sent.
+/// Consecutive failed polls behind each error event: one after 3, another after 6, and so on.
 const POLL_FAILURES: u32 = 3;
 /// How long `shutdown` waits for a thread that is inside a slow call before leaving it to finish alone.
 const JOIN_GRACE: Duration = Duration::from_secs(1);
@@ -331,7 +331,7 @@ fn poller(sh: Arc<Shared>) {
             Err(e) => {
                 failures += 1;
                 log::debug!("dlna state poll failed ({failures}): {e}");
-                if failures == POLL_FAILURES {
+                if failures.is_multiple_of(POLL_FAILURES) {
                     sh.error(CommandKind::Poll, e);
                 }
             }

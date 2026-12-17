@@ -378,7 +378,11 @@
 - Revisione del codice: corretti 11 casi limite (stato "in attesa" bloccato, rilanci non in ordine, richiesta del firewall dopo l'annullamento, chiusura durante uno stop, stato di pausa) e i cambi di traccia rapidi (ora un solo rilancio dopo 400 ms; un caricamento già sostituito che fallisce non chiude più la trasmissione).
 - [x] Verifica: test e clippy; prova reale sul LG dall'app con MP4 H.264, MKV H.264 + DTS, AVI, WMV, 4K HDR, sottotitoli SRT; salti ripetuti, cambio di traccia; tempi e carico misurati
 - Prova dall'app (17 dicembre 2026): richiesta del firewall con spiegazione e UAC (regola solo per reti private e di dominio); MP4 diretto parte in 2,5 s, pausa, ripresa, salti e volume dal PC; WMV convertito con salto a metà; MKV con due audio, cambio di traccia (anche tre di fila) rilancia con la traccia giusta; 4K HDR10 diretto parte in 3 s e la fine del video chiude la trasmissione; Interrompi riprende sul PC dal punto del televisore; chiudere Lanterna ferma il televisore, nessun ffmpeg rimasto, sospensione bloccata solo durante la trasmissione. Test `cargo test --workspace` e clippy puliti.
-- [ ] Verifica residua: sottotitoli ASS guardati sul televisore (inviati, non controllati a occhio), PGS (manca un file di prova), perdita della rete durante la trasmissione, primo salvataggio di un televisore trovato con SSDP dentro l'app
+- [x] Verifica residua: sottotitoli ASS guardati sul televisore, PGS, perdita della rete durante la trasmissione, primo salvataggio di un televisore trovato con SSDP dentro l'app
+- Il LG via DLNA non mostra i sottotitoli dentro il file (ASS in MKV) e non offre tracce da attivare, mentre mostra l'SRT separato con gli accenti: i sottotitoli di testo interni ora vengono estratti in SRT con ffmpeg (in memoria, una volta per file e traccia) e mandati separati, con il video sempre diretto; lo stile ASS si perde. Confermato sul televisore.
+- PGS: stampati sul video durante la conversione (file di prova generato con 12 sottotitoli), visti sul televisore.
+- Perdita della rete (televisore staccato): prima Lanterna non chiudeva mai la trasmissione perché il collegamento segnalava l'errore una volta sola; ora lo segnala ogni 3 interrogazioni fallite e dopo circa 15-30 s la trasmissione si chiude con l'avviso e il video in pausa sul PC al punto del televisore.
+- Il LG dopo il riavvio cambia porta (da 1819 a 1212): la ricerca aggiorna l'indirizzo salvato.
 
 ### 3.M Release 0.4.0
 

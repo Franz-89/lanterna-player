@@ -534,7 +534,13 @@ mod tests {
         let p = decide(&m, &lg(), &pick(2), &ALL).unwrap();
         assert_eq!((p.mode, p.subtitles), (CastMode::Direct, SubAction::Sidecar { track_id: 2, convert_to_srt: true }));
         assert_eq!(decide(&m, &lg(), &pick(4), &ALL).unwrap().subtitles, SubAction::Sidecar { track_id: 4, convert_to_srt: false });
-        assert_eq!(decide(&m, &lg(), &pick(3), &ALL).unwrap().subtitles, SubAction::Embedded { track_id: 3 });
+        // LG does not show tracks inside the file: an embedded text track goes out as a sidecar, video still Direct.
+        let p = decide(&m, &lg(), &pick(3), &ALL).unwrap();
+        assert_eq!((p.mode, p.subtitles), (CastMode::Direct, SubAction::Sidecar { track_id: 3, convert_to_srt: true }));
+        // A device that does show embedded text keeps it in the file.
+        let mut shows = lg();
+        shows.embedded_text_subs = true;
+        assert_eq!(decide(&m, &shows, &pick(3), &ALL).unwrap().subtitles, SubAction::Embedded { track_id: 3 });
         assert_eq!(decide(&m, &lg(), &CastPrefs::default(), &ALL).unwrap().subtitles, SubAction::None);
         // Embedded text is extracted when the TV cannot show it itself.
         let p = decide(&m, &generic(), &pick(3), &ALL).unwrap();

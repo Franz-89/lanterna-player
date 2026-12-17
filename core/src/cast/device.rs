@@ -223,7 +223,9 @@ fn lg_webos(model_name: &str) -> DeviceProfile {
         audio,
         max_channels: 6,
         external_srt: true,
-        embedded_text_subs: true,
+        // The LG webos player shows no subtitle track from the container (checked on an OLED C3): text
+        // tracks go out as a sidecar SRT instead.
+        embedded_text_subs: false,
         hls: false,
         remux_container: Container::MpegTs,
     }
@@ -307,7 +309,7 @@ http-get:*:video/x-msvideo:*,http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=AVC_
         let hevc = p.video_cap(&VideoCodec::Hevc).unwrap();
         assert_eq!((hevc.max_width, hevc.max_bit_depth), (3840, 10));
         assert!(hevc.hdr.contains(&Hdr::Hdr10) && hevc.hdr.contains(&Hdr::DolbyVision));
-        assert!(p.embedded_text_subs && p.external_srt && !p.hls);
+        assert!(!p.embedded_text_subs && p.external_srt && !p.hls);
         assert_eq!(p.max_channels, 6);
     }
 

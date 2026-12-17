@@ -56,7 +56,7 @@ pub struct ControllerConfig {
     /// How long the TV may take to ask the server for the media after a load before
     /// [`CastListener::no_connection`] fires. Default 8 s.
     pub connect_timeout: Duration,
-    /// How long `ffmpeg` may run to convert or extract a subtitle. Default 30 s.
+    /// How long `ffmpeg` may run to convert or extract a subtitle. Default 60 s.
     pub subtitle_timeout: Duration,
 }
 
@@ -67,7 +67,7 @@ impl ControllerConfig {
             encoders: EncoderCaps::default(),
             on_ffmpeg: None,
             connect_timeout: Duration::from_secs(8),
-            subtitle_timeout: Duration::from_secs(30),
+            subtitle_timeout: Duration::from_secs(60),
         }
     }
 }
@@ -358,6 +358,35 @@ pub struct CastController {
     /// Something was sent to the TV and not stopped since.
     casting: AtomicBool,
     down: AtomicBool,
+    /// SRT text extracted from embedded tracks, kept while the controller lives (re-casts, seeks and
+    /// track changes do not read the file again).
+    sub_cache: Mutex<std::collections::HashMap<SubCacheKey, Vec<u8>>>,
+}
+
+/// Identifies an extracted subtitle: file path, size, modification time (ns since epoch) and stream index.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct SubCacheKey {
+    path: PathBuf,
+    size: u64,
+    mtime_ns: u128,
+    ff_index: i64,
+}
+
+impl SubCacheKey {
+    pub(crate) fn new(path: &Path, ff_index: i64) -> Option<SubCacheKey> {
+        let meta = std::fs::metadata(path).ok()?;
+        let mtime_ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        Some(SubCacheKey { path: path.to_path_buf(), size: meta.len(), mtime_ns, ff_index })
+    }
+}
+
+/// ffmpeg arguments extracting stream `ff_index` of `input` as SRT text on stdout.
+pub(crate) fn extract_srt_args(input: &Path, ff_index: i64) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-nostdin", "-v", "error", "-i"].iter().map(OsString::from).collect();
+    args.push(input.as_os_str().to_owned());
+    args.extend(["-map".into(), format!("0:{ff_index}").into()]);
+    args.extend(["-c:s", "srt", "-f", "srt", "pipe:1"].map(OsString::from));
+    args
 }
 
 impl CastController {
@@ -387,6 +416,7 @@ impl CastController {
             epoch: AtomicU64::new(0),
             casting: AtomicBool::new(false),
             down: AtomicBool::new(false),
+            sub_cache: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -540,10 +570,20 @@ impl CastController {
                 ffmpeg_srt(args)?
             }
             SubSource::Embedded { ff_index } => {
-                let mut args = base(media_path);
-                args.extend(["-map".into(), format!("0:{ff_index}").into()]);
-                args.extend(["-f", "srt", "pipe:1"].map(OsString::from));
-                ffmpeg_srt(args)?
+                let key = SubCacheKey::new(media_path, *ff_index);
+                let cached = key.as_ref().and_then(|k| self.sub_cache.lock().ok()?.get(k).cloned());
+                match cached {
+                    Some(srt) => srt,
+                    None => {
+                        let srt = ffmpeg_srt(extract_srt_args(media_path, *ff_index))?;
+                        if let Some(k) = key.filter(|_| !srt.iter().all(u8::is_ascii_whitespace))
+                            && let Ok(mut c) = self.sub_cache.lock()
+                        {
+                            c.insert(k, srt.clone());
+                        }
+                        srt
+                    }
+                }
             }
         };
         if srt.iter().all(u8::is_ascii_whitespace) {
@@ -730,6 +770,23 @@ mod tests {
         let p = decide(&m, &profile, &CastPrefs { sub_track: Some(2), ..Default::default() }, &EncoderCaps::default()).unwrap();
         assert_eq!(p.mode, CastMode::Direct);
         assert_eq!(subtitle_source(&m, &p.subtitles), Ok(Some(SubSource::Embedded { ff_index: 2 })));
+    }
+
+    #[test]
+    fn embedded_extraction_args_and_cache_key() {
+        let args: Vec<String> = extract_srt_args(Path::new("C:/m/a.mkv"), 3).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["-nostdin", "-v", "error", "-i", "C:/m/a.mkv", "-map", "0:3", "-c:s", "srt", "-f", "srt", "pipe:1"]);
+        let dir = std::env::temp_dir().join(format!("lanterna-subkey-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        std::fs::write(&f, b"one").unwrap();
+        let k = SubCacheKey::new(&f, 3).unwrap();
+        assert_eq!(Some(&k), SubCacheKey::new(&f, 3).as_ref());
+        assert_ne!(k, SubCacheKey::new(&f, 4).unwrap(), "another track");
+        std::fs::write(&f, b"longer").unwrap();
+        assert_ne!(k, SubCacheKey::new(&f, 3).unwrap(), "changed file");
+        assert!(SubCacheKey::new(&dir.join("missing"), 3).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

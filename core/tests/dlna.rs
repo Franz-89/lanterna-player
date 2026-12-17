@@ -240,7 +240,7 @@ fn a_load_replaced_meanwhile_is_not_an_error_but_the_current_one_is() {
 }
 
 #[test]
-fn unreachable_renderer_reports_a_poll_error_once() {
+fn unreachable_renderer_keeps_reporting_poll_errors() {
     let fake = Fake::start();
     let mut r = renderer(&fake);
     r.request_timeout = Duration::from_millis(500);
@@ -248,7 +248,10 @@ fn unreachable_renderer_reports_a_poll_error_once() {
     thread::sleep(Duration::from_millis(100));
     let rec = Arc::new(Rec::default());
     let s = CastSession::new(r, rec.clone());
-    rec.wait_for("poll error", |e| e.iter().any(|x| matches!(x, Ev::Error(CommandKind::Poll, _))));
+    let poll_errors = |e: &[Ev]| e.iter().filter(|x| matches!(x, Ev::Error(CommandKind::Poll, _))).count();
+    // Each wait_for has its own deadline: the second error comes 3 failed polls after the first.
+    rec.wait_for("a first poll error", |e| poll_errors(e) >= 1);
+    rec.wait_for("a second poll error", |e| poll_errors(e) >= 2);
     drop(s);
 }
 
