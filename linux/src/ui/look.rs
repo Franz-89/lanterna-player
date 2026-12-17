@@ -1,0 +1,423 @@
+//! Interaction with 360 degree videos: drag to look around (with inertia), zoom (Ctrl+wheel, pinch
+//! and keys), keyboard rotation, the animated reset and the compass. Everything runs on the main
+//! loop and talks to the player directly through its cheap, non-blocking view setters. Mirrors
+//! `windows/src/app/look_ui.rs`.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
+
+use super::anim::Target;
+use super::compass::{self, CompassView};
+use super::layout::{self, Rect};
+use super::{Inner, alive};
+use crate::look360::{self, Inertia, Sample};
+use crate::{strings, theme};
+
+/// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
+const SAMPLE_KEEP: f64 = 0.25;
+
+/// How often the subtitle of a 360 video is read from mpv.
+const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// A drag that looks around a 360 video.
+pub(super) struct LookDrag {
+    last: (f32, f32),
+    samples: Vec<Sample>,
+}
+
+impl Inner {
+    /// True when the open video is shown as a sphere.
+    pub(super) fn is_360(&self) -> bool {
+        self.s.borrow().projection.is_360()
+    }
+
+    fn seconds(&self) -> f64 {
+        self.s.borrow().epoch.elapsed().as_secs_f64()
+    }
+
+    // ------------------------------------------------------------------ compass
+
+    /// Pushes the current view to the compass (or hides it for a flat video).
+    pub(super) fn sync_compass(&self) {
+        // The picture is projected by the host: a new view (or projection) needs a new draw.
+        self.video.redraw();
+        let view = if self.is_360() {
+            self.controller
+                .player()
+                .map(|p| p.view())
+                .map(|v| CompassView {
+                    yaw: v.yaw as f32,
+                    fov: v.fov as f32,
+                })
+        } else {
+            None
+        };
+        let changed = self.layer.with(|m| {
+            let changed = m.compass != view;
+            m.compass = view;
+            if view.is_none() {
+                m.compass_hot = false;
+            }
+            changed
+        });
+        if changed {
+            self.layer.queue_draw();
+        }
+    }
+
+    fn compass_rect(&self) -> Rect {
+        let (w, panel_t, top) = (
+            self.layer.width() as f32,
+            self.layer.read(|m| m.panel_t),
+            self.layer.read(|m| m.panel_top),
+        );
+        compass::rect(layout::content_width(w, panel_t), top)
+    }
+
+    /// Whether the controls are showing and the point is on the compass.
+    pub(super) fn compass_hit(&self, x: f32, y: f32) -> bool {
+        let shown = {
+            let s = self.s.borrow();
+            s.controls_visible
+                && self
+                    .layer
+                    .read(|m| m.compass.is_some() && m.controls_t >= 0.5)
+        };
+        shown && self.compass_rect().contains(x, y)
+    }
+
+    pub(super) fn set_compass_hot(&self, hot: bool) {
+        let changed = self.layer.with(|m| {
+            let hot = hot && m.compass.is_some();
+            std::mem::replace(&mut m.compass_hot, hot) != hot
+        });
+        if changed {
+            self.layer.queue_draw();
+        }
+    }
+
+    // ------------------------------------------------------------------ view changes
+
+    /// Stops everything that moves the view by itself.
+    pub(super) fn cancel_view_motion(&self) {
+        let mut s = self.s.borrow_mut();
+        s.inertia = None;
+        if s.view_reset.take().is_some() {
+            s.anim.cancel(Target::ViewReset);
+        }
+    }
+
+    fn rotate(&self, dyaw: f64, dpitch: f64) {
+        if let Some(p) = self.controller.player()
+            && let Err(e) = p.rotate_view(dyaw, dpitch)
+        {
+            eprintln!("lanterna: rotate view: {e}");
+        }
+        self.sync_compass();
+    }
+
+    pub(super) fn look_step(&self, yaw: i32, pitch: i32) {
+        self.cancel_view_motion();
+        self.rotate(
+            f64::from(yaw) * look360::KEY_STEP_DEG,
+            f64::from(pitch) * look360::KEY_STEP_DEG,
+        );
+    }
+
+    /// Zooms by `factor` (> 1: narrower field of view) and shows the new field.
+    pub(super) fn zoom_by(self: &Rc<Self>, factor: f64) {
+        self.cancel_view_motion();
+        let Some(p) = self.controller.player() else {
+            return;
+        };
+        if let Err(e) = p.zoom_view(factor) {
+            eprintln!("lanterna: zoom view: {e}");
+        }
+        let fov = p.view().fov;
+        self.sync_compass();
+        self.osd(
+            &strings::field_of_view(look360::fov_degrees(fov)),
+            theme::OSD_HOLD,
+        );
+    }
+
+    /// Zooms by `steps` notches (positive: narrower field of view).
+    pub(super) fn zoom_steps(self: &Rc<Self>, steps: f64) {
+        self.zoom_by(look360::ZOOM_STEP.powf(steps));
+    }
+
+    /// Back to the initial direction and field of view, animated.
+    pub(super) fn reset_view(self: &Rc<Self>) {
+        if !self.is_360() {
+            return;
+        }
+        self.cancel_view_motion();
+        let Some(p) = self.controller.player() else {
+            return;
+        };
+        let (from, to) = (p.view(), ViewState::initial(&p.projection()));
+        if from == to {
+            return;
+        }
+        self.s.borrow_mut().view_reset = Some((from, to));
+        self.animate(Target::ViewReset, 1.0, theme::VIEW_RESET_ANIM);
+    }
+
+    /// One step of the reset animation; `t` is its eased progress.
+    pub(super) fn apply_view_reset(&self, t: f32) {
+        let Some((from, to)) = self.s.borrow().view_reset else {
+            return;
+        };
+        let Some(p) = self.controller.player() else {
+            return;
+        };
+        if t >= 1.0 {
+            self.s.borrow_mut().view_reset = None;
+            let _ = p.reset_view();
+        } else {
+            let v = look360::lerp_view(&from, &to, f64::from(t));
+            let _ = p.set_view(v.yaw, v.pitch, v.fov);
+        }
+        self.sync_compass();
+    }
+
+    /// A touchpad pinch: `scale` is the pinch so far (1 at the start).
+    pub(super) fn on_pinch(self: &Rc<Self>, scale: f64) {
+        if !self.is_360() || scale <= 0.0 {
+            return;
+        }
+        let last = std::mem::replace(&mut self.s.borrow_mut().pinch_last, scale);
+        let factor = scale / last;
+        if (factor - 1.0).abs() > 1e-3 {
+            self.zoom_by(factor);
+        }
+    }
+
+    // ------------------------------------------------------------------ what the sphere needs from mpv
+
+    /// Brings mpv's rendering in line with the projection: a stereo sphere is cropped to its first
+    /// eye (only one is projected), and its subtitles are drawn by the layer, because mpv's own
+    /// would be rendered into the flat picture and projected under the viewer.
+    pub(super) fn sync_render(self: &Rc<Self>) {
+        let (is_360, stereo, (w, h)) = {
+            let s = self.s.borrow();
+            (s.projection.is_360(), s.projection.stereo, s.video_size)
+        };
+        let crop = match stereo {
+            _ if !is_360 || w == 0 || h == 0 => None,
+            StereoLayout::TopBottom => Some((w, (h / 2).max(1))),
+            StereoLayout::LeftRight => Some(((w / 2).max(1), h)),
+            StereoLayout::Mono => None,
+        };
+        let previous = std::mem::replace(&mut self.s.borrow_mut().crop, crop);
+        if crop != previous && (w > 0 && h > 0) {
+            // Back to the whole picture when the crop goes away.
+            let (cw, ch) = crop.unwrap_or((w, h));
+            self.controller
+                .set_mpv_option("video-crop", format!("{cw}x{ch}+0+0"));
+        }
+        self.video.set_video_size(crop.unwrap_or((w, h)));
+        let was_hidden = std::mem::replace(&mut self.s.borrow_mut().sub_hidden, is_360);
+        if is_360 != was_hidden {
+            self.controller
+                .set_mpv_option("sub-visibility", if is_360 { "no" } else { "yes" }.into());
+            if is_360 {
+                self.poll_subtitle();
+            } else {
+                self.layer.with(|m| m.subtitle.clear());
+                self.layer.queue_draw();
+            }
+        }
+    }
+
+    /// Reads the subtitle text of a 360 video while its own rendering is off.
+    fn poll_subtitle(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(SUBTITLE_POLL, move || {
+            let mut flow = glib::ControlFlow::Break;
+            alive(&weak, |i| {
+                if !i.s.borrow().sub_hidden {
+                    return;
+                }
+                flow = glib::ControlFlow::Continue;
+                let text = i
+                    .controller
+                    .player()
+                    .and_then(|p| p.mpv_property("sub-text").ok())
+                    .unwrap_or_default();
+                if i.layer.read(|m| m.subtitle != text) {
+                    i.layer.with(|m| m.subtitle = text);
+                    i.layer.queue_draw();
+                }
+            });
+            flow
+        });
+    }
+
+    // ------------------------------------------------------------------ 360 mode
+
+    /// A 360 mode chosen from the menu (`None`: follow the file).
+    pub(super) fn set_projection_choice(self: &Rc<Self>, choice: Option<ProjectionOverride>) {
+        self.s.borrow_mut().proj_choice = choice;
+        self.controller.set_projection(choice);
+        self.refresh_menu();
+    }
+
+    /// A new file: its projection from the player, and the manual choice forgotten.
+    pub(super) fn on_media_projection(self: &Rc<Self>, projection: Projection) {
+        self.s.borrow_mut().proj_choice = None;
+        self.end_look(false);
+        self.cancel_view_motion();
+        self.s.borrow_mut().projection = projection;
+        self.sync_compass();
+        self.sync_render();
+        if projection.is_unsupported() {
+            self.osd(strings::OSD_360_UNSUPPORTED, theme::OSD_HOLD);
+        }
+    }
+
+    /// Nothing is open any more.
+    pub(super) fn forget_projection(self: &Rc<Self>) {
+        self.end_look(false);
+        self.cancel_view_motion();
+        {
+            let mut s = self.s.borrow_mut();
+            s.projection = Projection::flat();
+            s.proj_choice = None;
+        }
+        self.sync_compass();
+        self.sync_render();
+    }
+
+    /// The player reported a new projection for the open file.
+    pub(super) fn on_projection(self: &Rc<Self>, p: Projection) {
+        let was_360 = std::mem::replace(&mut self.s.borrow_mut().projection, p).is_360();
+        self.end_look(false);
+        self.cancel_view_motion();
+        self.sync_compass();
+        self.sync_render();
+        if p.is_360() != was_360 {
+            self.osd(
+                if p.is_360() {
+                    strings::OSD_360_ON
+                } else {
+                    strings::OSD_360_OFF
+                },
+                theme::OSD_HOLD,
+            );
+        }
+        if !self.s.borrow().popover_open {
+            self.refresh_menu();
+        }
+    }
+
+    // ------------------------------------------------------------------ drag
+
+    /// The press on the video moved past the drag threshold: start looking around from the press
+    /// point.
+    pub(super) fn begin_look(&self, from: (f32, f32)) {
+        self.cancel_view_motion();
+        self.s.borrow_mut().look = Some(LookDrag {
+            last: from,
+            samples: Vec::new(),
+        });
+        self.overlay.set_cursor_from_name(Some("grabbing"));
+    }
+
+    /// The pointer moved during a drag.
+    pub(super) fn look_move(&self, x: f32, y: f32) {
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        let Some(fov) = self.controller.player().map(|p| p.view().fov) else {
+            return;
+        };
+        let now = self.seconds();
+        let (dyaw, dpitch) = {
+            let mut s = self.s.borrow_mut();
+            let Some(l) = s.look.as_mut() else { return };
+            let (dx, dy) = (x - l.last.0, y - l.last.1);
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
+            l.last = (x, y);
+            let (dyaw, dpitch) = look360::drag_to_angles(
+                f64::from(dx),
+                f64::from(dy),
+                fov,
+                f64::from(w),
+                f64::from(h),
+            );
+            l.samples.push(Sample {
+                t: now,
+                dyaw,
+                dpitch,
+            });
+            l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
+            (dyaw, dpitch)
+        };
+        self.rotate(dyaw, dpitch);
+    }
+
+    /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
+    pub(super) fn end_look(self: &Rc<Self>, coast: bool) -> bool {
+        let Some(l) = self.s.borrow_mut().look.take() else {
+            return false;
+        };
+        {
+            let s = self.s.borrow();
+            if s.cursor_hidden {
+                self.overlay.set_cursor_from_name(Some("none"));
+            } else {
+                self.overlay.set_cursor(None::<&gdk::Cursor>);
+            }
+        }
+        if coast && let Some(v) = Inertia::from_release(&l.samples, self.seconds()) {
+            {
+                let mut s = self.s.borrow_mut();
+                s.inertia = Some(v);
+                s.inertia_t = Instant::now();
+            }
+            self.start_inertia();
+        }
+        true
+    }
+
+    fn start_inertia(self: &Rc<Self>) {
+        if std::mem::replace(&mut self.s.borrow_mut().inertia_ticking, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.layer.add_tick_callback(move |_, _| {
+            let mut flow = glib::ControlFlow::Break;
+            alive(&weak, |i| flow = i.tick_inertia());
+            flow
+        });
+    }
+
+    /// Advances the inertia by the time since the last frame.
+    fn tick_inertia(&self) -> glib::ControlFlow {
+        let step = {
+            let mut s = self.s.borrow_mut();
+            let Some(mut v) = s.inertia else {
+                s.inertia_ticking = false;
+                return glib::ControlFlow::Break;
+            };
+            let now = Instant::now();
+            let dt = now.duration_since(s.inertia_t).as_secs_f64();
+            s.inertia_t = now;
+            let step = v.step(dt);
+            s.inertia = v.is_moving().then_some(v);
+            step
+        };
+        self.rotate(step.0, step.1);
+        if self.s.borrow().inertia.is_some() {
+            glib::ControlFlow::Continue
+        } else {
+            self.s.borrow_mut().inertia_ticking = false;
+            glib::ControlFlow::Break
+        }
+    }
+}

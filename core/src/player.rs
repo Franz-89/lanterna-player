@@ -866,8 +866,26 @@ impl Shared {
         if self.render_api {
             // The libmpv OpenGL render API uses mpv's old renderer, which rejects the shader's
             // `//!TYPE DYNAMIC float` parameters: the host projects the picture itself from
-            // `Player::view`. Only the state is kept here (`active` lets the view setters work).
-            lock(&self.v360).active = projection.is_360();
+            // `Player::view`. The state is kept here (`active` lets the view setters work) and the
+            // options a sphere needs (no forced aspect, zoom or pan) are applied and restored like
+            // in the shader path.
+            match (projection.is_360(), was_active) {
+                (true, false) => {
+                    let saved = self.force_360_options();
+                    let mut v = lock(&self.v360);
+                    v.active = true;
+                    v.saved = saved;
+                }
+                (false, true) => {
+                    let saved = {
+                        let mut v = lock(&self.v360);
+                        v.active = false;
+                        std::mem::take(&mut v.saved)
+                    };
+                    restore_options(&self.mpv, &saved);
+                }
+                _ => {}
+            }
             return projection;
         }
         let opts = shader_opts(&view, &projection);
@@ -887,7 +905,8 @@ impl Shared {
         projection
     }
 
-    fn activate_360(&self, opts: &str) {
+    /// Sets the mpv options a sphere needs and returns the values to restore afterwards.
+    fn force_360_options(&self) -> Vec<(&'static str, String)> {
         let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
             .iter()
             .filter_map(|(name, _)| self.mpv.get_property_string(name).ok().map(|v| (*name, v)))
@@ -897,6 +916,11 @@ impl Shared {
                 log::warn!("cannot set {name}={value} for 360 video: {e}");
             }
         }
+        saved
+    }
+
+    fn activate_360(&self, opts: &str) {
+        let saved = self.force_360_options();
         // Parameters first, so the very first frame already has the right view.
         let result = self
             .mpv

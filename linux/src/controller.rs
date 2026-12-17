@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Result as CoreResult,
-    SeekPrecision, Settings, Track, WindowGeometry, default_dirs,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Projection, ProjectionOverride,
+    Result as CoreResult, SeekPrecision, Settings, Track, WindowGeometry, default_dirs,
 };
 
 use crate::timing;
@@ -55,6 +55,7 @@ enum Raw {
     Error(String),
     Screenshot(bool),
     SubtitlesLoaded(bool),
+    Projection(Projection),
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -126,6 +127,10 @@ impl PlayerListener for BridgeListener {
 
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
         self.0.push(Raw::Tracks(tracks));
+    }
+
+    fn on_projection_changed(&self, projection: Projection) {
+        self.0.push(Raw::Projection(projection));
     }
 
     fn on_end_of_file(&self, reason: EndReason) {
@@ -258,6 +263,8 @@ pub enum Update {
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
     SubtitlesLoaded(bool),
+    /// The 360 projection of the open file changed (detected, or chosen from the menu).
+    Projection(Projection),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -478,6 +485,7 @@ impl Controller {
                 Raw::Error(message) => self.notify(&Update::Error(message)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
+                Raw::Projection(p) => self.notify(&Update::Projection(p)),
             }
         }
     }
@@ -643,6 +651,19 @@ impl Controller {
     pub fn set_aspect_override(&self, ratio: Option<f64>) {
         self.run("aspect ratio", Some("aspect"), move |p| {
             p.set_aspect_override(ratio)
+        });
+    }
+
+    /// The 360 mode of the open file from the menu (`None`: follow the file's metadata). The new
+    /// projection comes back as [`Update::Projection`].
+    pub fn set_projection(&self, choice: Option<ProjectionOverride>) {
+        self.run("360 mode", None, move |p| p.set_projection(choice));
+    }
+
+    /// Sets an mpv option (queued with the other commands, so it keeps their order).
+    pub fn set_mpv_option(&self, name: &'static str, value: String) {
+        self.run("mpv option", None, move |p| {
+            p.set_mpv_property(name, &value)
         });
     }
 

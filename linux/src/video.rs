@@ -12,6 +12,7 @@
 mod dmabuf;
 mod glarea;
 mod offload;
+mod sphere;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -34,6 +35,10 @@ pub(crate) struct Hooks {
     pub attached: Rc<dyn Fn()>,
     /// The video cannot work at all, with the reason.
     pub failure: Rc<dyn Fn(String)>,
+    /// Size in pixels of the open video, for the offscreen picture of the 360 pass.
+    pub video_size: Rc<Cell<(u32, u32)>>,
+    /// Counts the opened files: a 360 pass that failed tries again for each new one.
+    pub generation: Rc<Cell<u32>>,
 }
 
 /// The video widget and the path that currently draws into it.
@@ -54,6 +59,8 @@ struct Inner {
     /// Video track to select again once the GLArea renderer replaces the offload one mid-playback
     /// (freeing mpv's renderer turns the video off).
     restore_video: RefCell<Option<String>>,
+    video_size: Rc<Cell<(u32, u32)>>,
+    generation: Rc<Cell<u32>>,
 }
 
 enum Backend {
@@ -80,6 +87,8 @@ impl VideoView {
             on_failure: Box::new(on_failure),
             attached_once: Cell::new(false),
             restore_video: RefCell::new(None),
+            video_size: Rc::new(Cell::new((0, 0))),
+            generation: Rc::new(Cell::new(0)),
         });
         if std::env::var("LANTERNA_VIDEO").is_ok_and(|v| v == "offload") {
             inner.use_offload();
@@ -91,6 +100,27 @@ impl VideoView {
 
     pub fn widget(&self) -> &VideoFrame {
         &self.inner.frame
+    }
+
+    /// The size in pixels of the open video: the 360 pass draws the flat picture at that size.
+    pub fn set_video_size(&self, size: (u32, u32)) {
+        self.inner.video_size.set(size);
+    }
+
+    /// A new file was loaded.
+    pub fn new_file(&self) {
+        self.inner
+            .generation
+            .set(self.inner.generation.get().wrapping_add(1));
+    }
+
+    /// Draws again now with the player's current view (a 360 view turned while no new frame comes).
+    pub fn redraw(&self) {
+        match &*self.inner.backend.borrow() {
+            Backend::GlArea(view) => view.widget().queue_render(),
+            Backend::Offload(_) => self.inner.frame.request_redraw(),
+            Backend::None => {}
+        }
     }
 
     /// Gives the view its player; the renderer is attached as soon as the widget is realized.
@@ -136,6 +166,8 @@ impl Inner {
                     (inner.on_failure)(message);
                 }
             }),
+            video_size: self.video_size.clone(),
+            generation: self.generation.clone(),
         }
     }
 

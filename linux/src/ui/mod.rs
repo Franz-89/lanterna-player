@@ -8,9 +8,11 @@
 mod about;
 mod anim;
 mod commands;
+mod compass;
 mod empty;
 mod layer;
 mod layout;
+mod look;
 mod menus;
 mod model;
 mod open;
@@ -28,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use lanterna_core::{PlaybackState, TrackKind};
+use lanterna_core::{PlaybackState, Projection, ProjectionOverride, TrackKind, ViewState};
 
 use self::anim::{Animator, Target};
 pub use self::empty::Empty;
@@ -142,9 +144,35 @@ struct State {
     licences: Option<panel_ui::Licences>,
     /// The `sub-pos` (percent) the player was last told to use for the subtitles.
     sub_pos: i64,
+    /// How the open file is drawn: a sphere (360) or flat.
+    projection: Projection,
+    /// The 360 mode chosen from the menu for the open file (`None`: automatic).
+    proj_choice: Option<ProjectionOverride>,
+    /// A drag on the video that turns a 360 view.
+    look: Option<look::LookDrag>,
+    /// The view keeps turning after a drag was released.
+    inertia: Option<crate::look360::Inertia>,
+    inertia_t: Instant,
+    inertia_ticking: bool,
+    /// The animated return to the initial view: where it starts and ends.
+    view_reset: Option<(ViewState, ViewState)>,
+    /// The button went down on the compass (a click there resets the view).
+    compass_pressed: bool,
+    /// Scale of the touchpad pinch at the last step.
+    pinch_last: f64,
+    /// Origin of the clock of the drag samples.
+    epoch: Instant,
+    /// Size in pixels of the open video.
+    video_size: (u32, u32),
+    /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
+    sub_hidden: bool,
+    /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
+    crop: Option<(u32, u32)>,
 }
 
 struct Inner {
+    /// The video path, told when a 360 view turns without a new frame.
+    video: crate::video::VideoView,
     layer: Layer,
     window: adw::ApplicationWindow,
     header: adw::HeaderBar,
@@ -180,8 +208,10 @@ impl Controls {
         window: &adw::ApplicationWindow,
         parts: Parts,
         controller: &Rc<Controller>,
+        video: crate::video::VideoView,
     ) -> Controls {
         let inner = Rc::new(Inner {
+            video,
             layer: parts.layer,
             window: window.clone(),
             header: parts.header,
@@ -231,6 +261,19 @@ impl Controls {
                 idle_timer: None,
                 osd_timer: None,
                 click_timer: None,
+                projection: Projection::flat(),
+                proj_choice: None,
+                look: None,
+                inertia: None,
+                inertia_t: Instant::now(),
+                inertia_ticking: false,
+                view_reset: None,
+                compass_pressed: false,
+                pinch_last: 1.0,
+                epoch: Instant::now(),
+                video_size: (0, 0),
+                sub_hidden: false,
+                crop: None,
                 dialog_open: false,
                 panel_open: false,
                 panel_pressed: None,
@@ -261,6 +304,16 @@ impl Controls {
 }
 
 /// Runs `f` on the controls if they are still alive.
+/// A scroll in notches: a wheel notch is 1, smooth scrolling adds up in steps of
+/// `SMOOTH_PIXELS_PER_STEP` pixels.
+fn wheel_notches(controller: &gtk::EventControllerScroll, dy: f64) -> f64 {
+    if controller.unit() == gdk::ScrollUnit::Wheel {
+        dy
+    } else {
+        dy / SMOOTH_PIXELS_PER_STEP
+    }
+}
+
 fn alive(weak: &Weak<Inner>, f: impl FnOnce(&Rc<Inner>)) {
     if let Some(inner) = weak.upgrade() {
         f(&inner);
@@ -405,12 +458,25 @@ impl Inner {
         scroll.connect_scroll({
             let weak = weak.clone();
             move |controller, _, dy| {
-                // Ctrl+wheel is kept for the 360 view of a later step.
+                // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
                 if controller
                     .current_event_state()
                     .contains(gdk::ModifierType::CONTROL_MASK)
                 {
-                    return glib::Propagation::Proceed;
+                    let mut used = false;
+                    alive(&weak, |i| {
+                        if i.is_360() {
+                            used = true;
+                            // Scrolling up (negative) zooms in.
+                            i.activity();
+                            i.zoom_steps(-wheel_notches(controller, dy));
+                        }
+                    });
+                    return if used {
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    };
                 }
                 let delta = if controller.unit() == gdk::ScrollUnit::Wheel {
                     dy
@@ -426,6 +492,18 @@ impl Inner {
             move |_| alive(&weak, |i| i.on_wheel_end())
         });
         self.overlay.add_controller(scroll);
+
+        // A touchpad pinch zooms a 360 video.
+        let pinch = gtk::GestureZoom::new();
+        pinch.connect_begin({
+            let weak = weak.clone();
+            move |_, _| alive(&weak, |i| i.s.borrow_mut().pinch_last = 1.0)
+        });
+        pinch.connect_scale_changed({
+            let weak = weak.clone();
+            move |_, scale| alive(&weak, |i| i.on_pinch(scale))
+        });
+        self.overlay.add_controller(pinch);
 
         // The button of the empty state, and files dropped on the window.
         self.empty.set_on_open({
@@ -490,6 +568,7 @@ impl Inner {
 
     /// The file could not be played: back to the empty state, as when the app starts.
     fn reset_to_empty(self: &Rc<Self>) {
+        self.forget_projection();
         self.cancel_click();
         self.hide_tooltip();
         {
@@ -599,6 +678,7 @@ impl Inner {
             Target::Osd => m.osd_alpha,
             Target::Glyph => m.glyph_progress,
             Target::Panel => m.panel_t,
+            Target::ViewReset => 0.0,
             Target::Hover(id) => m.bar.widget(id).map_or(0.0, |w| w.hover_t),
         });
         {
@@ -629,9 +709,11 @@ impl Inner {
         };
         let mut controls = false;
         let mut panel = false;
+        let mut reset = None;
         self.layer.with(|m| {
             for (target, v) in values {
                 match target {
+                    Target::ViewReset => reset = Some(v),
                     Target::Controls => {
                         m.controls_t = v;
                         controls = true;
@@ -650,6 +732,9 @@ impl Inner {
                 }
             }
         });
+        if let Some(t) = reset {
+            self.apply_view_reset(t);
+        }
         if controls {
             self.apply_controls();
             self.sync_subtitle_inset();
@@ -681,6 +766,7 @@ impl Inner {
                 self.on_loaded(info);
                 self.menus_file_changed();
             }
+            Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(_) => {
                 self.show_cursor();
@@ -726,6 +812,9 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        self.video.new_file();
+        self.s.borrow_mut().video_size = (info.video_width, info.video_height);
+        self.on_media_projection(info.projection);
         // The new file starts with the player's own subtitle place: say where they belong again.
         self.forget_subtitle_inset();
         let folder = self.controller.player().and_then(|p| p.folder_position());
@@ -1013,11 +1102,13 @@ impl Inner {
         let on_panel = self.panel_hover(x, y);
         let hot = if on_panel { None } else { self.hit(x, y) };
         self.set_hot(hot);
+        self.set_compass_hot(!on_panel && self.compass_hit(x, y));
         self.update_tooltip();
     }
 
     fn on_leave(self: &Rc<Self>) {
         self.s.borrow_mut().mouse = None;
+        self.set_compass_hot(false);
         self.panel_hover_clear();
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
@@ -1055,9 +1146,21 @@ impl Inner {
             s.window_dragged = false;
             // From the video itself, never from a control or the header (which moves the window on its
             // own) and never in full screen.
-            let from_video =
-                s.wanted && id.is_none() && !in_bar && !on_header && !self.window.is_fullscreen();
+            // A 360 video looks around instead, in full screen too.
+            let can_drag = !self.window.is_fullscreen() || s.projection.is_360();
+            let from_video = s.wanted && id.is_none() && !in_bar && !on_header && can_drag;
             s.window_drag_from = from_video.then_some((x, y));
+        }
+        if id.is_none() && !in_bar && !on_header && self.compass_hit(x, y) {
+            // The compass: a click there resets the view; it never starts a drag.
+            {
+                let mut s = self.s.borrow_mut();
+                s.window_drag_from = None;
+                s.compass_pressed = true;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            self.cancel_click();
+            return;
         }
         let Some(id) = id else {
             if in_bar {
@@ -1091,6 +1194,10 @@ impl Inner {
     fn on_drag(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
         self.s.borrow_mut().mouse = Some((x, y));
         self.activity();
+        if self.s.borrow().look.is_some() {
+            self.look_move(x, y);
+            return;
+        }
         self.maybe_move_window(gesture, x, y);
         let (pressed, drag) = {
             let s = self.s.borrow();
@@ -1114,7 +1221,12 @@ impl Inner {
     /// The gesture was cancelled: forget the press, the drag and the scrub position.
     fn reset_press(self: &Rc<Self>) {
         self.panel_cancel();
-        self.s.borrow_mut().window_drag_from = None;
+        self.end_look(false);
+        {
+            let mut s = self.s.borrow_mut();
+            s.window_drag_from = None;
+            s.compass_pressed = false;
+        }
         let pressed = {
             let mut s = self.s.borrow_mut();
             // A cancelled seek drag leaves the player at a keyframe: finish it at the last position.
@@ -1147,6 +1259,17 @@ impl Inner {
     fn on_release(self: &Rc<Self>, x: f32, y: f32) {
         self.s.borrow_mut().window_drag_from = None;
         if self.panel_release(x, y) {
+            self.activity();
+            return;
+        }
+        if std::mem::take(&mut self.s.borrow_mut().compass_pressed) {
+            if self.compass_hit(x, y) {
+                self.reset_view();
+            }
+            self.activity();
+            return;
+        }
+        if self.end_look(true) {
             self.activity();
             return;
         }
@@ -1548,6 +1671,15 @@ impl Inner {
             s.window_dragged = true;
         }
         self.cancel_click();
+        if self.is_360() {
+            // 360 video: the drag turns the view, starting from the point of the press.
+            self.begin_look((fx, fy));
+            self.look_move(x, y);
+            return;
+        }
+        if self.window.is_fullscreen() {
+            return;
+        }
         let Some(toplevel) = self
             .window
             .surface()

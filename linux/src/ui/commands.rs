@@ -117,6 +117,10 @@ impl Inner {
         if repeat && !input::repeats(cmd) {
             return glib::Propagation::Stop;
         }
+        // The view keys belong to 360 video: on a flat one they are not ours.
+        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_)) && !self.is_360() {
+            return glib::Propagation::Proceed;
+        }
         self.execute(cmd);
         glib::Propagation::Stop
     }
@@ -225,6 +229,17 @@ impl Inner {
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),
+            Command::LookStep { yaw, pitch } => {
+                if self.is_360() {
+                    self.look_step(yaw, pitch);
+                }
+            }
+            Command::ZoomView(d) => {
+                if self.is_360() {
+                    self.zoom_steps(f64::from(d));
+                }
+            }
+            Command::ResetView => self.reset_view(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;

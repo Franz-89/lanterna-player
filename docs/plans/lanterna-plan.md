@@ -324,7 +324,8 @@
   - Nota: icona ricavata dall'icns del Mac (PNG 16-512, nessun SVG sorgente); i tipi MIME sono quelli canonici del shared-mime-info di Fedora più gli alias storici; lo script `linux/tools/install-local.sh` scrive nel `.desktop` installato il percorso completo del programma e ha l'opzione `--uninstall`. L'app non usa l'attivazione D-Bus (`DBusActivatable`) e il `.desktop` è in inglese con le voci `[it]`.
 - [x] Passo 16: controlli multimediali MPRIS con le API D-Bus di GIO (play/pausa, avanti/indietro, posizione, titolo, durata e miniatura come sul Mac) e blocco del salvaschermo e della sospensione durante la riproduzione.
   - Nota: `linux/src/mpris.rs` pubblica `org.mpris.MediaPlayer2.lanterna` (play, pausa, avanti, indietro, posizione, volume, velocità, `OpenUri`; `Stop` mette in pausa come su Windows) e parte dopo il primo fotogramma, mai in `--measure`; la miniatura (al 10 % della durata, come sul Mac) è fatta da un generatore del nucleo a parte e tenuta in `~/.cache/Lanterna/mpris/`; `linux/src/inhibit.rs` blocca schermo e sospensione mentre un video è in riproduzione e solo la sospensione per i file solo audio, come fa mpv.
-- [ ] Passo 17: video a 360° come su Windows (scelta nel menu, trascinamento per guardarsi intorno, Ctrl+rotella per lo zoom, tasti), con le API del nucleo già presenti.
+- [x] Passo 17: video a 360° come su Windows (scelta nel menu, trascinamento per guardarsi intorno, Ctrl+rotella per lo zoom, tasti), con le API del nucleo già presenti.
+  - Nota: l'API di rendering OpenGL di libmpv usa il vecchio renderer, che rifiuta lo shader equirettangolare del nucleo (parametri `DYNAMIC`), quindi proietta l'host come sul Mac: mpv disegna l'immagine piatta in una texture fuori schermo e `linux/src/video/sphere.rs` la proietta (porta GLSL di `core/shaders/equirect.glsl`) sia nel percorso GtkGLArea sia in quello offload. Menu, tasti, trascinamento con inerzia, Ctrl+rotella, pizzico, ripristino animato e bussola come su Windows (`linux/src/ui/look.rs`, `compass.rs`, `look360.rs`).
 - [ ] Passo 18: Picture-in-Picture come su Windows (finestra piccola senza bordi che tiene le proporzioni, barra compatta con Ripristina), senza «sempre in primo piano» su Wayland e con un messaggio che spiega come attivarlo in GNOME.
 - [ ] Passo 19: accessibilità con AT-SPI (gli oggetti accessibili di GTK per i controlli disegnati, stessi nomi, ruoli e valori di Windows), provata con Orca e Accerciser.
 - [ ] Passo 20: verifica della fase 6.B nella macchina virtuale, valutazione HDR scritta nella specifica (cosa offrono GNOME e GTK, cosa serve provare su un PC con schermo HDR) e documentazione aggiornata.
@@ -332,3 +333,9 @@
 ### 6.C Distribuzione
 
 - [ ] Da dettagliare: Flatpak (Flathub), build e test x86_64 su GitHub Actions, prova su un PC Linux vero (percorso ottimizzato, X11 nativo), licenze
+
+### 6.D Allineamento con Windows
+
+- Chiesto il 2026-12-17: finito lo sviluppo Linux (6.B e la parte della 6.C fattibile nella macchina virtuale), confrontare `initial-development` con l'app Linux e portare su Linux le funzionalità aggiunte a Windows nel frattempo.
+- [ ] Da dettagliare: elenco delle funzionalità nuove di Windows (dal confronto dei rami), un passo per gruppo di funzionalità.
+

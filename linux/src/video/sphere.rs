@@ -1,0 +1,559 @@
+//! The second pass of 360 video. The libmpv OpenGL render API uses mpv's old renderer, which cannot
+//! run the core's equirect user shader, so the host projects: mpv renders the flat picture into an
+//! offscreen texture at the video's size, and this pass draws it into the target framebuffer through
+//! a GLSL port of `core/shaders/equirect.glsl` (same ray construction, coverage, stereo and
+//! filtering: Catmull-Rom when magnified, an n x n ray grid when minified; only the first eye of a
+//! stereo file is shown). Both video paths (GtkGLArea and offload) use it while the projection is
+//! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
+
+use lanterna_core::{Player, Projection, ViewState};
+
+use crate::gl::GlLoader;
+
+const TEXTURE_2D: u32 = 0x0DE1;
+const RGBA: u32 = 0x1908;
+const RGBA8: i32 = 0x8058;
+const UNSIGNED_BYTE: u32 = 0x1401;
+const TEXTURE_MAG_FILTER: u32 = 0x2800;
+const TEXTURE_MIN_FILTER: u32 = 0x2801;
+const TEXTURE_WRAP_S: u32 = 0x2802;
+const TEXTURE_WRAP_T: u32 = 0x2803;
+const LINEAR: i32 = 0x2601;
+const CLAMP_TO_EDGE: i32 = 0x812F;
+const FRAMEBUFFER: u32 = 0x8D40;
+const COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+const VERTEX_SHADER: u32 = 0x8B31;
+const FRAGMENT_SHADER: u32 = 0x8B30;
+const COMPILE_STATUS: u32 = 0x8B81;
+const LINK_STATUS: u32 = 0x8B82;
+const INFO_LOG_LENGTH: u32 = 0x8B84;
+const TEXTURE0: u32 = 0x84C0;
+const TRIANGLES: u32 = 4;
+const BLEND: u32 = 0x0BE2;
+const DEPTH_TEST: u32 = 0x0B71;
+const SCISSOR_TEST: u32 = 0x0C11;
+const MAX_TEXTURE_SIZE: u32 = 0x0D33;
+const VERSION: u32 = 0x1F02;
+
+macro_rules! gl_functions {
+    ($($field:ident = $name:literal : fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
+        /// The GL entry points the pass uses.
+        struct Fns {
+            $($field: unsafe extern "system" fn($($arg),*) $(-> $ret)?,)*
+        }
+
+        impl Fns {
+            fn load(loader: &GlLoader) -> Option<Fns> {
+                Some(Fns { $($field: loader.function($name)?,)* })
+            }
+        }
+    };
+}
+
+gl_functions! {
+    get_integerv = "glGetIntegerv": fn(u32, *mut i32);
+    get_string = "glGetString": fn(u32) -> *const u8;
+    viewport = "glViewport": fn(i32, i32, i32, i32);
+    disable = "glDisable": fn(u32);
+    create_shader = "glCreateShader": fn(u32) -> u32;
+    shader_source = "glShaderSource": fn(u32, i32, *const *const std::ffi::c_char, *const i32);
+    compile_shader = "glCompileShader": fn(u32);
+    get_shaderiv = "glGetShaderiv": fn(u32, u32, *mut i32);
+    get_shader_info_log = "glGetShaderInfoLog": fn(u32, i32, *mut i32, *mut std::ffi::c_char);
+    delete_shader = "glDeleteShader": fn(u32);
+    create_program = "glCreateProgram": fn() -> u32;
+    attach_shader = "glAttachShader": fn(u32, u32);
+    link_program = "glLinkProgram": fn(u32);
+    get_programiv = "glGetProgramiv": fn(u32, u32, *mut i32);
+    get_program_info_log = "glGetProgramInfoLog": fn(u32, i32, *mut i32, *mut std::ffi::c_char);
+    delete_program = "glDeleteProgram": fn(u32);
+    use_program = "glUseProgram": fn(u32);
+    get_uniform_location = "glGetUniformLocation": fn(u32, *const std::ffi::c_char) -> i32;
+    uniform1f = "glUniform1f": fn(i32, f32);
+    uniform1i = "glUniform1i": fn(i32, i32);
+    uniform2f = "glUniform2f": fn(i32, f32, f32);
+    gen_textures = "glGenTextures": fn(i32, *mut u32);
+    delete_textures = "glDeleteTextures": fn(i32, *const u32);
+    bind_texture = "glBindTexture": fn(u32, u32);
+    active_texture = "glActiveTexture": fn(u32);
+    tex_image_2d = "glTexImage2D": fn(u32, i32, i32, i32, i32, i32, u32, u32, *const std::ffi::c_void);
+    tex_parameteri = "glTexParameteri": fn(u32, u32, i32);
+    gen_framebuffers = "glGenFramebuffers": fn(i32, *mut u32);
+    delete_framebuffers = "glDeleteFramebuffers": fn(i32, *const u32);
+    bind_framebuffer = "glBindFramebuffer": fn(u32, u32);
+    framebuffer_texture_2d = "glFramebufferTexture2D": fn(u32, u32, u32, u32, i32);
+    check_framebuffer_status = "glCheckFramebufferStatus": fn(u32) -> u32;
+    gen_vertex_arrays = "glGenVertexArrays": fn(i32, *mut u32);
+    delete_vertex_arrays = "glDeleteVertexArrays": fn(i32, *const u32);
+    bind_vertex_array = "glBindVertexArray": fn(u32);
+    draw_arrays = "glDrawArrays": fn(u32, i32, i32);
+}
+
+const UNIFORMS: [&std::ffi::CStr; 11] = [
+    c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
+    c"uStereo", c"uFlip",
+];
+
+/// The view and the projection while the video is a sphere, `None` for a flat video.
+pub fn active(player: &Player) -> Option<(ViewState, Projection)> {
+    let projection = player.projection();
+    projection.is_360().then(|| (player.view(), projection))
+}
+
+pub struct SpherePass {
+    f: Fns,
+    /// The context is OpenGL ES (GLSL ES 3.00 instead of GLSL 1.50).
+    es: bool,
+    program: u32,
+    vao: u32,
+    texture: u32,
+    fbo: u32,
+    uniforms: [i32; UNIFORMS.len()],
+    /// Size of the offscreen texture (the video's size, capped at the GL limit).
+    size: (i32, i32),
+    /// The pass cannot work (shader or framebuffer failed): the picture is drawn flat.
+    broken: bool,
+    /// The file generation the pass last saw: a new file gets one more try after a failure.
+    generation: u32,
+}
+
+/// Largest side of the offscreen picture: a sphere at this size already outresolves any window.
+const MAX_SIDE: i32 = 8192;
+
+impl SpherePass {
+    /// Resolves the GL entry points (the context must be current); `None` when one is missing.
+    pub fn new(loader: &GlLoader) -> Option<SpherePass> {
+        let f = Fns::load(loader)?;
+        // SAFETY: `glGetString(GL_VERSION)` returns a NUL-terminated string owned by the driver.
+        let es = unsafe {
+            let v = (f.get_string)(VERSION);
+            !v.is_null()
+                && std::ffi::CStr::from_ptr(v.cast())
+                    .to_string_lossy()
+                    .contains("OpenGL ES")
+        };
+        Some(SpherePass {
+            f,
+            es,
+            program: 0,
+            vao: 0,
+            texture: 0,
+            fbo: 0,
+            uniforms: [-1; UNIFORMS.len()],
+            size: (0, 0),
+            broken: false,
+            generation: 0,
+        })
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+
+    /// Tells the pass which file is open: after a failure it tries again once for each new file.
+    pub fn sync_generation(&mut self, generation: u32) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.broken = false;
+        }
+    }
+
+    /// Frees the offscreen picture (a flat video does not need it). The context must be current.
+    pub fn release_target(&mut self) {
+        let f = &self.f;
+        // SAFETY: the context is current; the objects are ours (zero ones are skipped).
+        unsafe {
+            if self.fbo != 0 {
+                (f.delete_framebuffers)(1, &self.fbo);
+            }
+            if self.texture != 0 {
+                (f.delete_textures)(1, &self.texture);
+            }
+        }
+        self.fbo = 0;
+        self.texture = 0;
+        self.size = (0, 0);
+    }
+
+    /// True while the offscreen picture exists.
+    pub fn has_target(&self) -> bool {
+        self.texture != 0
+    }
+
+    /// The texture size for a video of `video` pixels: its size, shrunk to fit `limit`.
+    fn texture_size(video: (u32, u32), limit: i32) -> (i32, i32) {
+        let (w, h) = (video.0.max(1) as i32, video.1.max(1) as i32);
+        let cap = limit.max(1);
+        if w <= cap && h <= cap {
+            return (w, h);
+        }
+        let k = f64::from(cap) / f64::from(w.max(h));
+        (
+            ((f64::from(w) * k).round() as i32).max(1),
+            ((f64::from(h) * k).round() as i32).max(1),
+        )
+    }
+
+    /// Draws the current frame of `player` into framebuffer `target` (`width` x `height` pixels) as
+    /// the perspective view. mpv draws the flat picture into the offscreen texture first. `flip` is
+    /// true for a target whose first row is the top of the picture (a dmabuf). Returns whether mpv
+    /// reported a new frame.
+    pub fn render(
+        &mut self,
+        player: &Player,
+        (view, projection): (ViewState, Projection),
+        video: (u32, u32),
+        target: i32,
+        (width, height): (i32, i32),
+        flip: bool,
+    ) -> Result<bool, String> {
+        if self.broken {
+            return Err("the 360 pass is not available".into());
+        }
+        if self.program == 0 && !self.build() {
+            self.broken = true;
+            return Err("the 360 shader does not build".into());
+        }
+        let mut limit = 4096;
+        // SAFETY: the context is current; `limit` is a valid out-parameter.
+        unsafe { (self.f.get_integerv)(MAX_TEXTURE_SIZE, &mut limit) };
+        let limit = limit.min(MAX_SIDE);
+        let video = if video.0 == 0 || video.1 == 0 {
+            (width as u32, height as u32)
+        } else {
+            video
+        };
+        let wanted = Self::texture_size(video, limit);
+        if wanted != self.size || self.texture == 0 {
+            self.resize(wanted)?;
+        }
+        // mpv draws the flat picture, not flipped (its first row is the top of the picture, which
+        // is v = 0 of the texture and of the shader's coordinates).
+        let new_frame = player
+            .render_frame(self.fbo as i32, self.size.0, self.size.1, false)
+            .map_err(|e| format!("cannot draw the video: {e}"))?;
+        self.draw(&view, &projection, target, (width, height), flip);
+        Ok(new_frame)
+    }
+
+    fn draw(
+        &self,
+        view: &ViewState,
+        projection: &Projection,
+        target: i32,
+        (width, height): (i32, i32),
+        flip: bool,
+    ) {
+        let f = &self.f;
+        let u = |i: usize| self.uniforms[i];
+        // A stereo file is cropped to its first eye by mpv, so the picture is already one eye.
+        let stereo = 0;
+        // SAFETY: the context is current; every object is ours and every pointer valid.
+        unsafe {
+            (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
+            (f.viewport)(0, 0, width, height);
+            (f.disable)(BLEND);
+            (f.disable)(DEPTH_TEST);
+            (f.disable)(SCISSOR_TEST);
+            (f.use_program)(self.program);
+            (f.active_texture)(TEXTURE0);
+            (f.bind_texture)(TEXTURE_2D, self.texture);
+            (f.uniform1i)(u(0), 0);
+            (f.uniform2f)(u(1), self.size.0 as f32, self.size.1 as f32);
+            (f.uniform2f)(u(2), width as f32, height as f32);
+            (f.uniform1f)(u(3), view.yaw as f32);
+            (f.uniform1f)(u(4), view.pitch as f32);
+            (f.uniform1f)(u(5), view.roll as f32);
+            (f.uniform1f)(u(6), view.fov as f32);
+            (f.uniform1f)(u(7), projection.coverage_h as f32);
+            (f.uniform1f)(u(8), projection.coverage_v as f32);
+            (f.uniform1i)(u(9), stereo);
+            (f.uniform1i)(u(10), i32::from(flip));
+            (f.bind_vertex_array)(self.vao);
+            (f.draw_arrays)(TRIANGLES, 0, 3);
+            (f.bind_vertex_array)(0);
+            (f.bind_texture)(TEXTURE_2D, 0);
+            (f.use_program)(0);
+        }
+    }
+
+    fn resize(&mut self, (w, h): (i32, i32)) -> Result<(), String> {
+        let f = &self.f;
+        let mut previous = 0;
+        // SAFETY: the context is current; every object is ours and every pointer valid.
+        let complete = unsafe {
+            if self.fbo == 0 {
+                (f.gen_framebuffers)(1, &mut self.fbo);
+            }
+            if self.texture == 0 {
+                (f.gen_textures)(1, &mut self.texture);
+            }
+            (f.bind_texture)(TEXTURE_2D, self.texture);
+            (f.tex_image_2d)(
+                TEXTURE_2D,
+                0,
+                RGBA8,
+                w,
+                h,
+                0,
+                RGBA,
+                UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            (f.tex_parameteri)(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR);
+            (f.tex_parameteri)(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR);
+            (f.tex_parameteri)(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
+            (f.tex_parameteri)(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+            (f.bind_texture)(TEXTURE_2D, 0);
+            (f.get_integerv)(0x8CA6, &mut previous);
+            (f.bind_framebuffer)(FRAMEBUFFER, self.fbo);
+            (f.framebuffer_texture_2d)(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, self.texture, 0);
+            let complete = (f.check_framebuffer_status)(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+            (f.bind_framebuffer)(FRAMEBUFFER, previous as u32);
+            complete
+        };
+        self.size = (w, h);
+        if complete {
+            Ok(())
+        } else {
+            self.release_target();
+            self.broken = true;
+            Err("the 360 offscreen framebuffer is incomplete".into())
+        }
+    }
+
+    fn build(&mut self) -> bool {
+        let (vs, fs) = (
+            self.compile(VERTEX_SHADER, VERTEX_SOURCE),
+            self.compile(FRAGMENT_SHADER, FRAGMENT_SOURCE),
+        );
+        let f = &self.f;
+        let (Some(vs), Some(fs)) = (vs, fs) else {
+            // SAFETY: the context is current; the shader that did build is ours.
+            unsafe {
+                if let Some(shader) = vs.or(fs) {
+                    (f.delete_shader)(shader);
+                }
+            }
+            return false;
+        };
+        // SAFETY: the context is current; the shaders and the program are ours.
+        unsafe {
+            let program = (f.create_program)();
+            (f.attach_shader)(program, vs);
+            (f.attach_shader)(program, fs);
+            (f.link_program)(program);
+            (f.delete_shader)(vs);
+            (f.delete_shader)(fs);
+            let mut status = 0;
+            (f.get_programiv)(program, LINK_STATUS, &mut status);
+            if status == 0 {
+                eprintln!(
+                    "lanterna: 360: shader link failed: {}",
+                    self.log(program, true)
+                );
+                (f.delete_program)(program);
+                return false;
+            }
+            self.program = program;
+            for (i, name) in UNIFORMS.iter().enumerate() {
+                self.uniforms[i] = (f.get_uniform_location)(program, name.as_ptr());
+            }
+            (f.gen_vertex_arrays)(1, &mut self.vao);
+        }
+        true
+    }
+
+    fn compile(&self, kind: u32, body: &str) -> Option<u32> {
+        let header = if self.es {
+            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+        } else {
+            "#version 150\n"
+        };
+        let source = std::ffi::CString::new(format!("{header}{body}")).ok()?;
+        let f = &self.f;
+        // SAFETY: the context is current; `source` outlives the calls.
+        unsafe {
+            let shader = (f.create_shader)(kind);
+            let pointer = source.as_ptr();
+            (f.shader_source)(shader, 1, &pointer, std::ptr::null());
+            (f.compile_shader)(shader);
+            let mut status = 0;
+            (f.get_shaderiv)(shader, COMPILE_STATUS, &mut status);
+            if status == 0 {
+                eprintln!(
+                    "lanterna: 360: shader compile failed: {}",
+                    self.log(shader, false)
+                );
+                (f.delete_shader)(shader);
+                return None;
+            }
+            Some(shader)
+        }
+    }
+
+    fn log(&self, object: u32, program: bool) -> String {
+        let f = &self.f;
+        let mut length = 0;
+        // SAFETY: the context is current; the buffer has the length the driver asked for.
+        unsafe {
+            if program {
+                (f.get_programiv)(object, INFO_LOG_LENGTH, &mut length);
+            } else {
+                (f.get_shaderiv)(object, INFO_LOG_LENGTH, &mut length);
+            }
+            let mut buffer = vec![0u8; length.max(1) as usize];
+            let ptr = buffer.as_mut_ptr().cast();
+            if program {
+                (f.get_program_info_log)(object, length, std::ptr::null_mut(), ptr);
+            } else {
+                (f.get_shader_info_log)(object, length, std::ptr::null_mut(), ptr);
+            }
+            String::from_utf8_lossy(&buffer)
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned()
+        }
+    }
+
+    /// Frees the GL objects. The context must be current.
+    pub fn free(&mut self) {
+        let f = &self.f;
+        // SAFETY: the context is current; the objects are ours (zero ones are skipped).
+        unsafe {
+            if self.fbo != 0 {
+                (f.delete_framebuffers)(1, &self.fbo);
+            }
+            if self.texture != 0 {
+                (f.delete_textures)(1, &self.texture);
+            }
+            if self.vao != 0 {
+                (f.delete_vertex_arrays)(1, &self.vao);
+            }
+            if self.program != 0 {
+                (f.delete_program)(self.program);
+            }
+        }
+        self.fbo = 0;
+        self.texture = 0;
+        self.vao = 0;
+        self.program = 0;
+        self.size = (0, 0);
+    }
+}
+
+const VERTEX_SOURCE: &str = "
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+";
+
+/// `core/shaders/equirect.glsl` for a GL 3.2 core or GLES 3.0 context. `pos` has its origin at the
+/// top left of the output; with `uFlip` the target's first row is the top.
+const FRAGMENT_SOURCE: &str = "
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform vec2 uTarget;
+uniform float uYaw, uPitch, uRoll, uFov, uCovH, uCovV;
+uniform int uStereo;
+uniform int uFlip;
+out vec4 fragColor;
+
+const float PI = 3.14159265358979;
+
+vec2 eye_scale() { return vec2(uStereo == 2 ? 0.5 : 1.0, uStereo == 1 ? 0.5 : 1.0); }
+
+vec3 ray(vec2 pos, float aspect) {
+    float th = tan(radians(uFov) * 0.5);
+    vec2 c = (pos - 0.5) * 2.0;
+    vec3 d = vec3(c.x * th, -c.y * th / aspect, 1.0);
+    float r = radians(uRoll), cr = cos(r), sr = sin(r);
+    d.xy = vec2(cr * d.x + sr * d.y, -sr * d.x + cr * d.y);
+    float p = radians(uPitch), cp = cos(p), sp = sin(p);
+    d.yz = vec2(cp * d.y + sp * d.z, -sp * d.y + cp * d.z);
+    float y = radians(uYaw), cy = cos(y), sy = sin(y);
+    d.xz = vec2(cy * d.x + sy * d.z, -sy * d.x + cy * d.z);
+    return normalize(d);
+}
+
+vec3 to_uv(vec3 d) {
+    float lon = atan(d.x, d.z);
+    float lat = asin(clamp(d.y, -1.0, 1.0));
+    vec2 uv = vec2(0.5 + lon / radians(uCovH), 0.5 - lat / radians(uCovV));
+    float inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : -1.0;
+    return vec3(uv, inside);
+}
+
+// uv has its origin at the top left of the picture, which is also v = 0 of the offscreen texture
+// (mpv renders into it without flipping).
+vec4 tex(vec2 uv) { return texture(uTex, uv); }
+
+vec4 fetch(vec2 uv) {
+    vec2 es = eye_scale();
+    uv.x = (uCovH >= 359.9) ? fract(uv.x) : clamp(uv.x, 0.0, 1.0);
+    vec2 lo = 0.5 / uSize / es, hi = vec2(1.0) - lo;
+    uv = clamp(uv, lo, hi) * es;
+    return tex(uv);
+}
+
+vec4 fetch_cubic(vec2 uv) {
+    vec2 es = eye_scale();
+    vec2 size = uSize * es;
+    vec2 sp = uv * size;
+    vec2 t1 = floor(sp - 0.5) + 0.5;
+    vec2 f = sp - t1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t12 = t1 + w2 / w12;
+    vec2 t0 = (t1 - 1.0) / size, t3 = (t1 + 2.0) / size;
+    t12 /= size;
+    vec4 c = fetch(vec2(t12.x, t0.y)) * (w12.x * w0.y)
+           + fetch(vec2(t0.x, t12.y)) * (w0.x * w12.y)
+           + fetch(vec2(t12.x, t12.y)) * (w12.x * w12.y)
+           + fetch(vec2(t3.x, t12.y)) * (w3.x * w12.y)
+           + fetch(vec2(t12.x, t3.y)) * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(c / wsum, 0.0);
+}
+
+void main() {
+    vec2 ts = uTarget;
+    float aspect = ts.x / ts.y;
+    float py = uFlip == 1 ? gl_FragCoord.y / ts.y : 1.0 - gl_FragCoord.y / ts.y;
+    vec2 pos = vec2(gl_FragCoord.x / ts.x, py);
+    vec2 px = 1.0 / ts;
+
+    vec3 d0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec2 es = eye_scale();
+    vec2 texels = uSize * es;
+    float su = ang * (texels.x / radians(uCovH)) / max(sqrt(1.0 - d0.y * d0.y), 0.05);
+    float sv = ang * (texels.y / radians(uCovV));
+    float s = max(su, sv);
+
+    vec3 uvi = to_uv(d0);
+    if (s <= 1.0) {
+        if (uvi.z < 0.0) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        fragColor = vec4(fetch_cubic(uvi.xy).rgb, 1.0);
+        return;
+    }
+    int n = int(clamp(ceil(s), 2.0, 4.0));
+    vec4 sum = vec4(0.0);
+    float cnt = 0.0;
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            vec3 uv = to_uv(ray(pos + o * px, aspect));
+            if (uv.z > 0.0) sum += fetch(uv.xy);
+            cnt += 1.0;
+        }
+    }
+    fragColor = vec4(sum.rgb / cnt, 1.0);
+}
+";
