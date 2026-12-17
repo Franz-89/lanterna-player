@@ -41,7 +41,7 @@ final class BottomBarView: NSView {
     private lazy var restore = IconButton(symbol: Theme.symbolPipExit, pointSize: Theme.iconSize, label: Strings.pipRestore)
     private lazy var close = IconButton(symbol: Theme.symbolClose, pointSize: Theme.iconSize, label: Strings.pipClose)
 
-    /// The full bar, or the compact one of Picture-in-Picture (restore, play/pause, close).
+    /// The full bar, the compact one of Picture-in-Picture (restore, play/pause, close), or the audio one.
     private(set) var mode = BarMode.full
 
     /// The capsule behind the controls: tint, wash, rim and shadow, painted once per size.
@@ -91,6 +91,22 @@ final class BottomBarView: NSView {
     }
 
     private func layoutControls() {
+        if mode == .audio {
+            let frames = BarLayout.audioFrames(width: bounds.width)
+            for (item, view) in controls {
+                if let frame = frames[item] {
+                    view.isHidden = false
+                    view.frame = item == .seek || item == .volume ? BarLayout.sliderHitFrame(track: frame) : frame
+                } else {
+                    view.isHidden = true
+                }
+            }
+            if restore.superview != nil {
+                restore.isHidden = true
+                close.isHidden = true
+            }
+            return
+        }
         if mode == .pip {
             let frames = BarLayout.pipFrames(width: bounds.width)
             for (_, view) in controls { view.isHidden = true }
@@ -119,6 +135,7 @@ final class BottomBarView: NSView {
     func setMode(_ new: BarMode) {
         guard new != mode else { return }
         mode = new
+        glass.radius = new == .audio ? Theme.audioBarRadius : nil
         if new == .pip, restore.superview == nil {
             addSubview(restore)
             addSubview(close)

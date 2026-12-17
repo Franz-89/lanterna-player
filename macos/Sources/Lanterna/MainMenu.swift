@@ -170,7 +170,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             speed: controls.state.speed,
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip)
+            pip: window.isPip, audio: controls.isAudio)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -197,6 +197,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         var state = MenuState()
         state.hasMedia = controls.hasMedia
+        state.isAudioFile = controls.isAudio
         state.audio = items(.audio)
         state.audioCurrent = controls.state.audioTrack
         state.subtitles = items(.subtitle)
@@ -339,6 +340,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     private func setAspect(_ choice: AspectChoice) {
+        guard !controls.isAudio else { return }
         aspect = choice
         let ratio = choice.ratio
         player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
@@ -370,6 +372,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func takeScreenshot(_ sender: Any?) {
+        guard !controls.isAudio else { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Lanterna", isDirectory: true)
         let title = WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path)
         let name = ScreenshotName.make(title: title, date: Date())

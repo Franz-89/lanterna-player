@@ -18,6 +18,8 @@ final class ControlsController: NSObject {
     private(set) var info: MediaInfo?
     private(set) var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
+    /// An audio file is open: the compact window with the cover, no picture-only features.
+    private(set) var isAudio = false
     private var showRemaining = false
     private var menuOpen = false
     /// The settings panel: built the first time it is opened.
@@ -79,7 +81,11 @@ final class ControlsController: NSObject {
         self.player = player
         if let current = player.currentState() { state = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
-        player.onProjection = { [weak self] projection in self?.look.projectionChanged(projection) }
+        player.onProjection = { [weak self] projection in
+            // An audio file has no picture to look around in.
+            guard let self, !isAudio else { return }
+            look.projectionChanged(projection)
+        }
         syncBar()
     }
 
@@ -88,6 +94,7 @@ final class ControlsController: NSObject {
     func fileLoaded(_ loaded: MediaInfo) {
         info = loaded
         hasMedia = true
+        isAudio = loaded.kind == .audio
         folder = player?.folderPosition()
         preview.fileChanged(loaded)
         look.fileLoaded(loaded)
@@ -98,6 +105,10 @@ final class ControlsController: NSObject {
         view.topBar.title = title
         view.videoArea.title = title
         view.videoArea.hasMedia = true
+        view.audio.title = title
+        view.audio.details = isAudio ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
+        view.audio.cover = nil
+        applyAudioLayout()
         NSAccessibility.post(element: view, notification: .layoutChanged)
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
@@ -108,10 +119,15 @@ final class ControlsController: NSObject {
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
         hasMedia = false
+        isAudio = false
         info = nil
         folder = nil
         scrub = nil
         settling = nil
+        view.audio.title = ""
+        view.audio.details = ""
+        view.audio.cover = nil
+        applyAudioLayout()
         view.topBar.title = ""
         view.videoArea.title = ""
         view.videoArea.hasMedia = false
@@ -142,7 +158,7 @@ final class ControlsController: NSObject {
         let old = state
         state = new
         if hasMedia, old.paused != new.paused {
-            if !new.eofReached { view.glyph.pop(playing: !new.paused) }
+            if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
         }
         if new.eofReached, !old.eofReached { showControls() }
@@ -410,7 +426,7 @@ final class ControlsController: NSObject {
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging,
+            dragging: bar.seek.isDragging || bar.volume.isDragging, audio: isAudio,
             idle: Date().timeIntervalSince(lastActivity))
     }
 
@@ -432,7 +448,7 @@ final class ControlsController: NSObject {
 
     /// Starts or ends Picture-in-Picture. The settings panel closes first: there is no room for it.
     func togglePip() {
-        guard hasMedia || window.isPip else { return }
+        guard (hasMedia && !isAudio) || window.isPip else { return }
         if !window.isPip, settingsOpen { settingsPanel?.close() }
         window.togglePip()
     }
@@ -471,11 +487,22 @@ final class ControlsController: NSObject {
     // MARK: Window
 
     @objc private func windowGeometryChanged(_ notification: Notification) {
+        applyAudioLayout()
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
         subtitleLift.viewResized()
     }
+
+    /// The audio layout follows the window: compact (cover beside the bar) in the small window, the large cover
+    /// with the normal bar in fullscreen. A video keeps the plain layout.
+    private func applyAudioLayout() {
+        let fullScreen = window.styleMask.contains(.fullScreen)
+        view.setAudio(isAudio, compact: !fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
+    }
+
+    /// Sets the cover of the audio file being shown.
+    func setCover(_ image: CGImage?) { view.audio.cover = image }
 
     /// The traffic lights fade with the controls while playing.
     private func fadeTrafficLights(to alpha: CGFloat) {

@@ -34,7 +34,8 @@ final class SeekPreview {
         tooltip.setImage(nil)
         path = info?.path
         duration = info?.duration ?? 0
-        hasVideo = (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
+        // An audio file shows the time only, even with a cover (no frames to preview).
+        hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
         if let info, hasVideo { aspect = CGFloat(info.videoWidth) / CGFloat(info.videoHeight) }
         sourceBox.path = path
     }

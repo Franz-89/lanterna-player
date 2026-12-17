@@ -99,7 +99,13 @@ enum Strings {
     static let windowMenu = "Finestra"
     static let minimize = "Riduci a icona"
     static let zoom = "Ingrandisci"
-    static let openPanelMessage = "Scegli un video da riprodurre"
+    static let openPanelMessage = "Scegli un file da riprodurre"
+    /// The open panel's file type menu.
+    static let openFilterLabel = "Formato:"
+    static let mediaFiles = "Tutti i file multimediali"
+    static let videoFiles = "Video"
+    static let audioFiles = "Audio"
+    static let allFiles = "Tutti i file"
     static let cannotOpen = "Impossibile aprire il file"
     static let openFile = "Apri file"
     static let emptyHint = "Trascina qui un video o premi ⌘O"
@@ -143,6 +149,20 @@ enum Strings {
     }
     static func percent(_ value: Double) -> String { "\(Int(value.rounded())) per cento" }
     static func videoArea(title: String) -> String { title.isEmpty ? videoArea : "\(videoArea): \(title)" }
+
+    /// The window title of an audio file: "Titolo – Artista", or just the title without an artist.
+    static func audioWindowTitle(title: String, artist: String?) -> String {
+        guard let artist = artist?.trimmingCharacters(in: .whitespaces), !artist.isEmpty else { return title }
+        return "\(title) – \(artist)"
+    }
+
+    /// The line under the title of an audio file: "Artista · Album", or whichever of the two exists.
+    static func audioDetails(artist: String?, album: String?) -> String {
+        let artist = artist?.trimmingCharacters(in: .whitespaces) ?? ""
+        let album = album?.trimmingCharacters(in: .whitespaces) ?? ""
+        if artist.isEmpty || album.isEmpty { return artist + album }
+        return "\(artist) · \(album)"
+    }
 
     /// Label of a track: its language name (with the title when it adds something), else the title,
     /// else "Traccia N".

@@ -28,6 +28,7 @@ final class NowPlaying: NSObject {
         let pos = controller?.folderPosition()
         snapshot = MediaSnapshot(
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
+            isAudio: info.kind == .audio, artist: info.artist, album: info.album,
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
             speed: snapshot.speed, hasPrevious: (pos?.index ?? 0) > 0,
             hasNext: pos.map { $0.index + 1 < $0.count } ?? false)
@@ -48,6 +49,14 @@ final class NowPlaying: NSObject {
         snapshot.ended = state.eofReached
         snapshot.speed = state.speed
         publish()
+    }
+
+    /// The cover of the audio file `path` was found (`nil`: it has none).
+    func coverReady(_ image: CGImage?, path: String) {
+        guard currentPath == path, let image else { return }
+        let size = CGSize(width: image.width, height: image.height)
+        artwork = MPMediaItemArtwork(boundsSize: size) { _ in NSImage(cgImage: image, size: size) }
+        publish(force: true)
     }
 
     /// The file failed to open or was closed.
@@ -164,7 +173,7 @@ final class NowPlaying: NSObject {
     /// short-lived one: it is released right after, so no extra player stays around).
     private func requestArtwork(_ info: MediaInfo) {
         pendingArtwork = nil
-        guard info.videoWidth > 0, info.videoHeight > 0,
+        guard info.kind == .video, info.videoWidth > 0, info.videoHeight > 0,
             let secs = NowPlayingModel.artworkSeconds(duration: info.duration)
         else { return }
         artworkGeneration += 1

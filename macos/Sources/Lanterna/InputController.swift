@@ -61,7 +61,7 @@ final class InputController {
             window.toggleFullScreen(nil)
             return true
         case .togglePip:
-            guard controls.hasMedia else { return false }
+            guard controls.hasMedia, !controls.isAudio else { return false }
             controls.togglePip()
             return true
         default: break
@@ -81,7 +81,8 @@ final class InputController {
         case .seekStep(let direction): seek(Double(direction) * seekStep)
         case .seekSeconds(let seconds): seek(seconds)
         case .frameOrMinute(let forward):
-            if controls.state.paused {
+            // Audio has no frames: a minute either way, paused or not (as on Windows).
+            if controls.state.paused, !controls.isAudio {
                 player.frameStep(forward: forward)
                 controls.osd(forward ? Strings.frameForward : Strings.frameBack)
             } else {
@@ -191,7 +192,8 @@ final class InputController {
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
         if controls.look.endDrag(coast: true) { return }
-        guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia else { return }
+        // A click on the audio window pauses nothing: the cover and text are not a picture.
+        guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, !controls.isAudio else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.pendingPause = nil
             self?.player()?.togglePause()
