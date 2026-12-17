@@ -64,3 +64,11 @@ Common to every platform:
 - libmpv: `brew install mpv` provides `/opt/homebrew/lib/libmpv.dylib`, which the core tests find on their own. A self-contained build to ship inside the `.app` will be chosen in phase 4.
 - Build and test only the core: `cargo test -p lanterna-core`. The `windows` crate is Windows-only, so do not build the whole workspace on macOS.
 - The macOS shell (Swift + AppKit) goes in `macos/`; see phase 4 of the plan.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md), then open an [issue](https://github.com/Franz-89/lanterna-player/issues) or start a [discussion](https://github.com/Franz-89/lanterna-player/discussions). The maintainer reviews and merges every pull request.
+
+## License
+
+Lanterna is free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE). libmpv and FFmpeg ship under their own LGPL licences. The Lanterna name and logo are trademarks, see [TRADEMARK.md](TRADEMARK.md).
