@@ -17,3 +17,7 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 - [ ] Dialoghi più chiari: prova d'ascolto su un film vero, con uscita stereo e traccia 5.1; il filtro scelto è da confermare o correggere.
 - [ ] Ritardo dell'audio con cuffie o casse Bluetooth.
 - [ ] Uscita audio HDMI scelta dal menu Dispositivo.
+
+## Release 0.5.0
+
+- [ ] Aggiornamento automatico dalla 0.4.0 alla 0.5.0 sulla Lanterna installata: entro un giorno la si apre e la si chiude, poi da Impostazioni o dal pannello Informazioni si controlla che la versione sia 0.5.0.
