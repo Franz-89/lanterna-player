@@ -1,0 +1,255 @@
+//! Drawing helpers over `GtkSnapshot`: the glass panels, rims, gradients, focus ring and text of
+//! the controls. They are the GTK counterpart of `Canvas` in windows/src/ui/gfx.rs; everything is
+//! static geometry and gradients (no blur of the video behind).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use gtk::prelude::*;
+use gtk::{gdk, graphene, gsk, pango};
+
+use super::layout::Rect;
+use super::model::Icon;
+use super::raster;
+use crate::theme::{self, Color};
+
+pub fn rgba(c: Color) -> gdk::RGBA {
+    gdk::RGBA::new(c.r, c.g, c.b, c.a)
+}
+
+pub fn graphene_rect(r: Rect) -> graphene::Rect {
+    graphene::Rect::new(r.x, r.y, r.w, r.h)
+}
+
+fn rounded(r: Rect, radius: f32) -> gsk::RoundedRect {
+    gsk::RoundedRect::from_rect(graphene_rect(r), radius.clamp(0.0, r.w.min(r.h) / 2.0))
+}
+
+/// Horizontal alignment of a text inside its rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// Font of a text: size in logical pixels and weight.
+#[derive(Debug, Clone, Copy)]
+pub struct Font {
+    pub size: f32,
+    pub weight: pango::Weight,
+}
+
+impl Font {
+    pub const BODY: Font = Font { size: theme::FONT_BODY, weight: pango::Weight::Normal };
+    pub const OSD: Font = Font { size: theme::FONT_OSD, weight: pango::Weight::Semibold };
+}
+
+/// What a cached texture is for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Glass { w: u32, h: u32, radius: u32, tint: u32, scale: i32 },
+    Icon { icon: Icon, size: u32, color: u32, scale: i32 },
+    Medallion { d: u32, fill: u32, scale: i32 },
+}
+
+pub type Cache = HashMap<Key, gdk::Texture>;
+
+/// The colour as bits, to key a cache with it.
+fn bits(c: Color) -> u32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    q(c.r) << 24 | q(c.g) << 16 | q(c.b) << 8 | q(c.a)
+}
+
+/// Width of the stretched middle of a glass pill in its cached texture.
+const MIDDLE: f32 = 4.0;
+
+pub struct Painter<'a> {
+    pub snap: &'a gtk::Snapshot,
+    pub widget: &'a gtk::Widget,
+    cache: &'a RefCell<Cache>,
+    /// One physical pixel in logical pixels: the width of a crisp hairline.
+    pub hairline: f32,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(snap: &'a gtk::Snapshot, widget: &'a gtk::Widget, cache: &'a RefCell<Cache>) -> Painter<'a> {
+        let hairline = 1.0 / widget.scale_factor().max(1) as f32;
+        Painter { snap, widget, cache, hairline }
+    }
+
+    pub fn fill_rrect(&self, r: Rect, radius: f32, c: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 || c.a <= 0.0 {
+            return;
+        }
+        let rect = graphene_rect(r);
+        if radius <= 0.0 {
+            self.snap.append_color(&rgba(c), &rect);
+            return;
+        }
+        self.snap.push_rounded_clip(&rounded(r, radius));
+        self.snap.append_color(&rgba(c), &rect);
+        self.snap.pop();
+    }
+
+    pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, c: Color) {
+        self.fill_rrect(Rect::new(cx - radius, cy - radius, 2.0 * radius, 2.0 * radius), radius, c);
+    }
+
+    /// Border drawn inside `r`.
+    pub fn stroke_rrect(&self, r: Rect, radius: f32, width: f32, c: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 || c.a <= 0.0 {
+            return;
+        }
+        let rgba = rgba(c);
+        self.snap.append_border(&rounded(r, radius), &[width; 4], &[rgba, rgba, rgba, rgba]);
+    }
+
+    /// Vertical four-stop wash (positions 0, .24, .68, 1 as on Windows) clipped to a rounded rect.
+    pub fn wash(&self, r: Rect, radius: f32, colors: [Color; 4]) {
+        let stops: Vec<gsk::ColorStop> =
+            [0.0, 0.24, 0.68, 1.0].iter().zip(colors).map(|(p, c)| gsk::ColorStop::new(*p, rgba(c))).collect();
+        let rect = graphene_rect(r);
+        let clip = radius > 0.0;
+        if clip {
+            self.snap.push_rounded_clip(&rounded(r, radius));
+        }
+        self.snap.append_linear_gradient(
+            &rect,
+            &graphene::Point::new(r.x, r.y),
+            &graphene::Point::new(r.x, r.bottom()),
+            &stops,
+        );
+        if clip {
+            self.snap.pop();
+        }
+    }
+
+    /// A glass panel with its shadow, drawn once (see `raster`) and cached. A pill is cached at
+    /// its minimum width and stretched in the middle (three slices), so resizing the window never
+    /// draws a new texture.
+    pub fn glass(&self, r: Rect, radius: f32, tint: Color) {
+        let scale = self.widget.scale_factor().max(1);
+        let pad = raster::GLASS_PAD;
+        let radius = radius.clamp(0.0, r.w.min(r.h) / 2.0);
+        let narrow = 2.0 * radius + MIDDLE;
+        let tex = |w: f32| {
+            let key = Key::Glass { w: w.to_bits(), h: r.h.to_bits(), radius: radius.to_bits(), tint: bits(tint), scale };
+            self.cached(key, || raster::glass(w, r.h, radius, tint, scale))
+        };
+        let (top, height) = (r.y - pad, r.h + 2.0 * pad);
+        if r.w < narrow + 1.0 || radius <= 0.0 {
+            let w = r.w.round().max(1.0);
+            self.snap.append_texture(&tex(w), &graphene_rect(Rect::new(r.x - pad, top, w + 2.0 * pad, height)));
+            return;
+        }
+        let texture = tex(narrow);
+        let tw = narrow + 2.0 * pad;
+        let cap = pad + radius;
+        let left = Rect::new(r.x - pad, top, cap, height);
+        let right = Rect::new(r.x + r.w - radius, top, cap, height);
+        let mid_w = r.w - 2.0 * radius;
+        let full = |x: f32| graphene_rect(Rect::new(x, top, tw, height));
+        self.snap.save();
+        self.push_clip(left);
+        self.snap.append_texture(&texture, &full(r.x - pad));
+        self.pop();
+        self.push_clip(right);
+        self.snap.append_texture(&texture, &full(r.x + r.w + pad - tw));
+        self.pop();
+        // The middle columns are all alike: stretch a few of them across the gap.
+        self.push_clip(Rect::new(r.x + radius, top, mid_w, height));
+        let k = mid_w / MIDDLE;
+        self.translate(r.x + radius - cap * k, top);
+        self.snap.scale(k, 1.0);
+        self.snap.append_texture(&texture, &graphene_rect(Rect::new(0.0, 0.0, tw, height)));
+        self.pop();
+        self.snap.restore();
+    }
+
+    /// The disc behind the play button.
+    pub fn medallion(&self, r: Rect, fill: Color) {
+        let scale = self.widget.scale_factor().max(1);
+        let key = Key::Medallion { d: r.h.to_bits(), fill: bits(fill), scale };
+        let texture = self.cached(key, || raster::medallion(r.h, fill, scale));
+        self.snap.append_texture(&texture, &graphene_rect(r));
+    }
+
+    /// An icon centred at (`cx`, `cy`), `size` wide; cached by shape, size and colour.
+    pub fn icon(&self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color) {
+        if c.a <= 0.0 {
+            return;
+        }
+        let scale = self.widget.scale_factor().max(1);
+        let key = Key::Icon { icon, size: size.to_bits(), color: bits(c), scale };
+        let texture = self.cached(key, || raster::icon(icon, size, c, scale));
+        let ext = size + 2.0 * raster::ICON_PAD;
+        self.snap.append_texture(&texture, &graphene_rect(Rect::new(cx - ext / 2.0, cy - ext / 2.0, ext, ext)));
+    }
+
+    fn cached(&self, key: Key, make: impl FnOnce() -> gdk::Texture) -> gdk::Texture {
+        let mut cache = self.cache.borrow_mut();
+        if let Some(t) = cache.get(&key) {
+            return t.clone();
+        }
+        // Widths change while the window is resized: do not keep every size.
+        if cache.len() > 48 {
+            cache.clear();
+        }
+        let t = make();
+        cache.insert(key, t.clone());
+        t
+    }
+
+    pub fn focus(&self, r: Rect, radius: f32) {
+        self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 3.0, Color::black(0.65));
+        self.stroke_rrect(r.inflate(3.0, 3.0), radius + 3.0, 2.0, theme::FOCUS_RING);
+    }
+
+    pub fn push_clip(&self, r: Rect) {
+        self.snap.push_clip(&graphene_rect(r));
+    }
+
+    pub fn pop(&self) {
+        self.snap.pop();
+    }
+
+    pub fn translate(&self, x: f32, y: f32) {
+        self.snap.translate(&graphene::Point::new(x, y));
+    }
+
+    fn layout(&self, text: &str, font: Font) -> pango::Layout {
+        let layout = self.widget.create_pango_layout(Some(text));
+        let mut desc = pango::FontDescription::new();
+        desc.set_absolute_size(f64::from(font.size) * f64::from(pango::SCALE));
+        desc.set_weight(font.weight);
+        layout.set_font_description(Some(&desc));
+        layout
+    }
+
+    /// Width of `text` in logical pixels.
+    pub fn measure(&self, text: &str, font: Font) -> f32 {
+        let (w, _) = self.layout(text, font).pixel_size();
+        w as f32
+    }
+
+    /// One line of text, vertically centred in `r`; clipped to `r` and ellipsized when too wide.
+    pub fn text(&self, text: &str, r: Rect, align: Align, font: Font, c: Color) {
+        if text.is_empty() || c.a <= 0.0 {
+            return;
+        }
+        let layout = self.layout(text, font);
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+        layout.set_width((r.w * pango::SCALE as f32) as i32);
+        layout.set_alignment(match align {
+            Align::Left => pango::Alignment::Left,
+            Align::Center => pango::Alignment::Center,
+            Align::Right => pango::Alignment::Right,
+        });
+        let (_, h) = layout.pixel_size();
+        self.snap.save();
+        self.translate(r.x, (r.y + (r.h - h as f32) / 2.0).round());
+        self.snap.append_layout(&layout, &rgba(c));
+        self.snap.restore();
+    }
+}

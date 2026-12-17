@@ -8,6 +8,7 @@ use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
 
 use crate::theme;
+use crate::ui::{Layer, Parts};
 
 pub const APP_TITLE: &str = "Lanterna";
 
@@ -135,14 +136,15 @@ fn monitor_size(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
 }
 
 /// Creates and presents the window around `video`. `on_first_paint` runs once, right after the
-/// window's first frame has been painted; the video is added to the window just after it.
+/// window's first frame has been painted; the video is added to the window just after it. The
+/// returned parts are what the controls attach to.
 pub fn build(
     app: &adw::Application,
     title: &str,
     video: &impl IsA<gtk::Widget>,
     initial: Initial,
     on_first_paint: impl Fn() + 'static,
-) -> (adw::ApplicationWindow, Rc<Sizing>) {
+) -> (adw::ApplicationWindow, Rc<Sizing>, Parts) {
     let header = adw::HeaderBar::new();
     header.add_css_class("lanterna-header");
     header.set_valign(gtk::Align::Start);
@@ -152,6 +154,9 @@ pub fn build(
     // more than half a second. A black window shows meanwhile.
     let video: gtk::Widget = video.clone().upcast();
     let overlay = gtk::Overlay::new();
+    // The controls layer goes under the header bar, which fades with it.
+    let layer = Layer::new();
+    overlay.add_overlay(&layer);
     overlay.add_overlay(&header);
 
     let window = adw::ApplicationWindow::builder()
@@ -191,7 +196,7 @@ pub fn build(
         });
     });
     window.present();
-    (window, sizing)
+    (window, sizing, Parts { overlay, header, layer })
 }
 
 /// Fullscreen as on Windows: F11, F and Enter toggle it, Escape leaves it, and a double click on

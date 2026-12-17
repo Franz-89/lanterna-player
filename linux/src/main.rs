@@ -6,6 +6,7 @@ mod startup;
 mod strings;
 mod theme;
 mod timing;
+mod ui;
 mod util;
 mod video;
 mod window;
@@ -169,6 +170,7 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
     let video = VideoView::new(
         move || {
+            ui::first_frame_shown();
             if timing::mark_first_frame() && measure {
                 // Off this render: the frame is still being presented.
                 let app = quit_app.clone();
@@ -190,7 +192,7 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
     let startup_thread = session.startup.clone();
     let quit_app = app.clone();
     let initial = window::initial_size(session.controller.settings().window.as_ref(), window::first_monitor_size());
-    let (window, sizing) = window::build(app, &title, video.widget(), initial, move || {
+    let (window, sizing, parts) = window::build(app, &title, video.widget(), initial, move || {
         timing::mark_window();
         if measure && !has_file {
             // Nothing to play: report and leave without ever creating the player.
@@ -211,6 +213,9 @@ fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, mea
             watchdog_app.quit();
         });
     }
+
+    // The controller keeps the controls alive, so the handle is not needed yet.
+    let _controls = ui::Controls::attach(&window, parts, &session.controller);
 
     window.connect_close_request({
         let controller = session.controller.clone();
