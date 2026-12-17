@@ -52,13 +52,14 @@ enum InterfaceLanguage {
 
     /// The language for these settings (the saved choice, else the Mac's preferred languages, else English).
     static func resolve(_ settings: Settings?) -> Lang {
-        choose(setting: settings?.uiLanguage, system: Locale.preferredLanguages).lang
+        choose(setting: settings?.uiLanguage, system: SystemLanguage.preferred).lang
     }
 
     /// Picks the language before the first window is built. Reads the settings file (a few lines) by itself
     /// because the player, which owns the settings, is still starting on its own thread.
     static func applyAtLaunch() {
         let settings = try? loadSettings(dir: defaultDirs().configDir, language: SystemLanguage.current)
+        AppLanguagePreference.syncAtLaunch(setting: settings?.uiLanguage)
         Strings.setLanguage(resolve(settings))
     }
 }
