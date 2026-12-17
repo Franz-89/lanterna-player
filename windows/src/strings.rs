@@ -5,8 +5,10 @@ use crate::util::fmt_time;
 pub const APP_NAME: &str = "Lanterna";
 pub const EMPTY_HINT: &str = "Trascina qui un video o premi Ctrl+O";
 pub const OPEN_FILE: &str = "Apri file";
-pub const OPEN_DIALOG_TITLE: &str = "Apri video";
-pub const VIDEO_FILES: &str = "File video";
+pub const OPEN_DIALOG_TITLE: &str = "Apri file";
+pub const MEDIA_FILES: &str = "Tutti i file multimediali";
+pub const VIDEO_FILES: &str = "Video";
+pub const AUDIO_FILES: &str = "Audio";
 pub const ALL_FILES: &str = "Tutti i file";
 pub const ERROR_OPEN: &str = "Impossibile aprire il file";
 pub const ERROR_ENGINE: &str = "Impossibile avviare il motore video";
@@ -14,6 +16,7 @@ pub const MUTED: &str = "Audio disattivato";
 pub const UNMUTED: &str = "Audio attivato";
 pub const SCREENSHOT_SAVED: &str = "Schermata salvata";
 pub const SCREENSHOT_FAILED: &str = "Impossibile salvare la schermata";
+pub const MENU_SCREENSHOT: &str = "Salva schermata";
 pub const NO_SUBTITLES: &str = "Nessun sottotitolo";
 pub const NO_AUDIO_TRACKS: &str = "Nessuna traccia audio";
 pub const SUBTITLES_OFF: &str = "Sottotitoli: disattivati";
@@ -100,6 +103,22 @@ pub fn window_title(title: Option<&str>) -> String {
     match title {
         Some(t) if !t.is_empty() => format!("{t} \u{2014} {APP_NAME}"),
         _ => APP_NAME.to_string(),
+    }
+}
+
+pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
+    match artist.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(artist) => format!("{title} \u{2013} {artist}"),
+        None => window_title(Some(title)),
+    }
+}
+
+pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
+    let artist = artist.unwrap_or_default().trim();
+    let album = album.unwrap_or_default().trim();
+    match (artist, album) {
+        ("", part) | (part, "") => part.to_string(),
+        _ => format!("{artist} \u{b7} {album}"),
     }
 }
 

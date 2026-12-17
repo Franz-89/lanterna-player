@@ -69,6 +69,7 @@ impl App {
     pub(super) fn menu_state(&self) -> MenuState {
         MenuState {
             has_media: self.has_media,
+            audio_mode: self.win.audio,
             audio: self.track_items(TrackKind::Audio),
             audio_current: self.st.audio_track,
             subtitles: self.track_items(TrackKind::Subtitle),
@@ -121,7 +122,7 @@ impl App {
             }
             Action::LoadSubtitles => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles),
             Action::Speed(v) => self.set_speed(v),
-            Action::Aspect(a) => {
+            Action::Aspect(a) if !self.win.audio => {
                 self.aspect = a;
                 let ratio = a.ratio();
                 self.engine.run("aspect ratio", move |p| p.set_aspect_override(ratio));
@@ -130,6 +131,7 @@ impl App {
                 }
                 self.osd(&strings::aspect_ratio(a.label()));
             }
+            Action::Aspect(_) => {}
             Action::Projection(choice) => self.set_projection_choice(choice),
             Action::ResetView => self.execute(Command::ResetView),
             Action::ToggleTopmost => {
@@ -139,6 +141,7 @@ impl App {
             Action::TogglePip => self.execute(Command::TogglePip),
             Action::OpenFile => self.execute(Command::OpenFile),
             Action::OpenSettings => self.execute(Command::OpenSettings),
+            Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),
         }
     }

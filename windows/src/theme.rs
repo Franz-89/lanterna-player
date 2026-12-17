@@ -67,6 +67,14 @@ pub const TOP_SHADE: [Color; 4] = [
 ];
 
 // ---- bottom bar
+pub const AUDIO_CLIENT_W: u32 = 440;
+pub const AUDIO_CLIENT_H: u32 = 160;
+pub const AUDIO_MIN_W: u32 = 360;
+pub const AUDIO_PAD: f32 = 16.0;
+pub const AUDIO_BAR_H: f32 = 66.0;
+pub const AUDIO_COVER_RADIUS: f32 = 10.0;
+pub const AUDIO_COVER_FRACTION: f32 = 0.40;
+
 pub const BAR_MAX_W: f32 = 960.0;
 pub const BAR_H: f32 = 60.0;
 pub const BAR_MARGIN: f32 = 16.0;

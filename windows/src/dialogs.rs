@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use lanterna_core::playlist::VIDEO_EXTENSIONS;
+use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -23,7 +23,7 @@ use crate::util::wide;
 /// What the open dialog is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickKind {
-    Video,
+    Media,
     Subtitles,
 }
 
@@ -66,19 +66,22 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let extensions: &[&str] = if kind == PickKind::Video { VIDEO_EXTENSIONS } else { SUBTITLE_EXTENSIONS };
-            let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
-            let video_name = wide(if kind == PickKind::Video { strings::VIDEO_FILES } else { strings::SUBTITLE_FILES });
-            let video_spec = wide(&patterns.join(";"));
-            let all_name = wide(strings::ALL_FILES);
-            let all_spec = wide("*.*");
-            let filters = [
-                COMDLG_FILTERSPEC { pszName: PCWSTR(video_name.as_ptr()), pszSpec: PCWSTR(video_spec.as_ptr()) },
-                COMDLG_FILTERSPEC { pszName: PCWSTR(all_name.as_ptr()), pszSpec: PCWSTR(all_spec.as_ptr()) },
-            ];
+            let pattern = |extensions: &[&str]| extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+            let mut types = if kind == PickKind::Media {
+                let video = pattern(VIDEO_EXTENSIONS);
+                let audio = pattern(AUDIO_EXTENSIONS);
+                vec![(strings::MEDIA_FILES, format!("{video};{audio}")), (strings::VIDEO_FILES, video), (strings::AUDIO_FILES, audio)]
+            } else {
+                vec![(strings::SUBTITLE_FILES, pattern(SUBTITLE_EXTENSIONS))]
+            };
+            types.push((strings::ALL_FILES, "*.*".into()));
+            let types: Vec<_> = types.into_iter().map(|(name, spec)| (wide(name), wide(&spec))).collect();
+            let filters: Vec<_> = types.iter().map(|(name, spec)| COMDLG_FILTERSPEC {
+                pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()),
+            }).collect();
             dialog.SetFileTypes(&filters)?;
             dialog.SetFileTypeIndex(1)?;
-            let title = wide(if kind == PickKind::Video { strings::OPEN_DIALOG_TITLE } else { strings::LOAD_SUBTITLES_TITLE });
+            let title = wide(if kind == PickKind::Media { strings::OPEN_DIALOG_TITLE } else { strings::LOAD_SUBTITLES_TITLE });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;

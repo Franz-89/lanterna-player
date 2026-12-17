@@ -14,6 +14,7 @@
 ; Must match APP_USER_MODEL_ID in windows\src\util.rs.
 #define AppUserModelID "Lanterna.Player"
 #define ProgID "Lanterna.VideoFile"
+#define AudioProgID "Lanterna.AudioFile"
 
 [Setup]
 ; Stable identity of the application: never change it, upgrades and the uninstaller depend on it.
@@ -61,10 +62,12 @@ english.LaunchProgram=Launch %1
 italian.DesktopShortcut=Crea un collegamento sul desktop
 italian.RemoveUserData=Rimuovere anche impostazioni e cronologia?
 italian.FileTypeName=File video Lanterna
+italian.AudioFileTypeName=File audio Lanterna
 italian.AppDescription=Lettore video veloce e leggero.
 english.DesktopShortcut=Create a desktop shortcut
 english.RemoveUserData=Also remove settings and history?
 english.FileTypeName=Lanterna video file
+english.AudioFileTypeName=Lanterna audio file
 english.AppDescription=Fast, lightweight video player.
 
 [Tasks]
@@ -93,7 +96,13 @@ Root: HKA; Subkey: "Software\Classes\{#ProgID}\DefaultIcon"; ValueType: string; 
 Root: HKA; Subkey: "Software\Classes\{#ProgID}\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"
 Root: HKA; Subkey: "Software\Classes\{#ProgID}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 
-; "Open with" entries (keep the list in sync with VIDEO_EXTENSIONS in core\src\playlist.rs)
+Root: HKA; Subkey: "Software\Classes\{#AudioProgID}"; ValueType: string; ValueName: ""; ValueData: "{cm:AudioFileTypeName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#AudioProgID}"; ValueType: string; ValueName: "FriendlyTypeName"; ValueData: "{cm:AudioFileTypeName}"
+Root: HKA; Subkey: "Software\Classes\{#AudioProgID}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\{#AudioProgID}\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"
+Root: HKA; Subkey: "Software\Classes\{#AudioProgID}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+
+; "Open with" entries (keep in sync with VIDEO_EXTENSIONS and AUDIO_EXTENSIONS in core\src\formats.rs)
 Root: HKA; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.mk3d\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
@@ -123,6 +132,58 @@ Root: HKA; Subkey: "Software\Classes\.mxf\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.rm\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.rmvb\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.dv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.3gpp\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.3gp2\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m1v\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpe\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m2p\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.tod\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.tp\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.trp\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.evo\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wtv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dvr-ms\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ivf\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.nut\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.y4m\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.amv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.bik\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4b\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.w64\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aifc\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.caf\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.au\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.oga\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.spx\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ape\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wv\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.tta\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.tak\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpc\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.shn\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mka\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ac3\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.eac3\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dts\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.thd\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mlp\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mp2\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mpa\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.amr\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.awb\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ra\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dsf\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dff\OpenWithProgids"; ValueType: string; ValueName: "{#AudioProgID}"; ValueData: ""; Flags: uninsdeletevalue
 
 ; Application registration
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
@@ -157,6 +218,58 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".rm"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".rmvb"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dv"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".3gpp"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".3gp2"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m1v"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mpe"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m2p"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".tod"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".tp"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".trp"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".evo"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".wtv"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dvr-ms"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ivf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".nut"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".y4m"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".amv"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".bik"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m4b"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".w64"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aif"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aiff"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aifc"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".caf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".au"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ogg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".oga"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".opus"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".spx"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".wma"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ape"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".wv"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".tta"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".tak"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mpc"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".shn"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mka"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ac3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".eac3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dts"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".thd"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mlp"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mp2"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mpa"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".amr"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".awb"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ra"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dsf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dff"; ValueData: ""
 
 ; Capabilities, so Lanterna appears in Windows Settings > Default apps
 ; The parent key comes first: the uninstaller works in reverse order, so it is checked last, once Capabilities is gone.
@@ -192,6 +305,58 @@ Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType:
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rm"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rmvb"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dv"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gpp"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gp2"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m1v"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpe"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2p"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tod"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tp"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".trp"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".evo"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wtv"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dvr-ms"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ivf"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".nut"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".y4m"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".amv"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bik"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4b"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".w64"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aif"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aiff"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aifc"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".caf"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".au"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".oga"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".spx"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wma"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ape"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wv"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tta"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tak"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpc"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shn"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mka"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ac3"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".eac3"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dts"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".thd"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mlp"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp2"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpa"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".amr"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".awb"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ra"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dsf"; ValueData: "{#AudioProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".dff"; ValueData: "{#AudioProgID}"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Lanterna"; ValueData: "Software\Lanterna\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

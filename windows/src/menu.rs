@@ -74,6 +74,7 @@ pub enum Action {
     TogglePip,
     OpenFile,
     OpenSettings,
+    Screenshot,
     OpenAbout,
 }
 
@@ -87,6 +88,7 @@ pub struct TrackItem {
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
     pub has_media: bool,
+    pub audio_mode: bool,
     pub audio: Vec<TrackItem>,
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,
@@ -143,6 +145,7 @@ fn speed_label(v: f64) -> String {
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
+    let video = s.has_media && !s.audio_mode;
     let audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), strings::MENU_NO_TRACKS, false, false)]
     } else {
@@ -164,14 +167,15 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         Entry::Submenu { label: strings::MENU_AUDIO.into(), enabled: !s.audio.is_empty(), items: audio },
         Entry::Submenu { label: strings::MENU_SUBTITLES.into(), enabled: s.has_media, items: subtitles },
         Entry::Submenu { label: strings::MENU_SPEED.into(), enabled: s.has_media, items: speeds },
-        Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: s.has_media, items: aspects },
-        Entry::Submenu { label: strings::MENU_360.into(), enabled: s.has_media, items: spherical },
+        Entry::Submenu { label: strings::MENU_ASPECT.into(), enabled: video, items: aspects },
+        Entry::Submenu { label: strings::MENU_360.into(), enabled: video, items: spherical },
         Entry::Separator,
         plain(Action::ToggleTopmost, strings::ALWAYS_ON_TOP, s.topmost || s.pip, !s.pip),
-        plain(Action::TogglePip, format!("{}\tI", strings::PICTURE_IN_PICTURE), s.pip, s.has_media),
+        plain(Action::TogglePip, format!("{}\tI", strings::PICTURE_IN_PICTURE), s.pip, video),
         Entry::Separator,
         plain(Action::OpenFile, format!("{}\tCtrl+O", strings::MENU_OPEN_FILE), false, true),
         plain(Action::OpenSettings, format!("{}\tCtrl+,", strings::MENU_SETTINGS), false, true),
+        plain(Action::Screenshot, format!("{}\tCtrl+S", strings::MENU_SCREENSHOT), false, video),
         plain(Action::OpenAbout, strings::MENU_ABOUT, false, true),
     ]
 }

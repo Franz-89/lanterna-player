@@ -37,10 +37,18 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Auto-hide**: show on mouse move, key press or pause; hide after 2 s of no activity while playing, never while paused, while the pointer is over a control, or while dragging. Cursor hides with the controls (only over the client area).
 - **Subtitles clear of the bar**: while the control bar is shown (fade-out included, and in Picture-in-Picture), subtitles are lifted so their bottom sits 8 dip above the bar's top edge (mpv `sub-pos`, computed from the bar's real pixel rectangle and the window height, so it follows DPI, resizes, fullscreen and PiP; the settings panel changes only the bar's width, not its height). They return to mpv's normal position once the bar has fully hidden. It applies to text subtitles and to ASS lines placed by their style; ASS lines with an explicit `\pos` are not moved. Nothing is sent to mpv unless the wanted value changes.
 - **OSD feedback** (center top, pill): volume level, seek offset ("+5 s"), speed, subtitle/audio track change, "Ripresa da 12:34" (resume) — fades out after 1 s. Large center play/pause glyph that scales and fades on toggle (200 ms).
-- **Empty state** (no file): centered lantern-like glyph or the app name in light weight, "Trascina qui un video o premi Ctrl+O", and an "Apri file" button. Open via `IFileOpenDialog` with a video filter. Drag and drop of files onto the window works in all states (`IDropTarget` or `DragAcceptFiles`; first file opens, the rest are ignored for now).
+- **Empty state** (no file): centered lantern-like glyph or the app name in light weight, "Trascina qui un video o premi Ctrl+O", and an "Apri file" button. Open via `IFileOpenDialog` with filters "Tutti i file multimediali", "Video", "Audio", "Tutti i file"; the video and audio filters use the extension lists in `core/src/formats.rs`. Drag and drop of files onto the window works in all states (`IDropTarget` or `DragAcceptFiles`; first file opens, the rest are ignored for now).
 - **Errors**: unplayable file → OSD message "Impossibile aprire il file" plus the empty state; no modal dialogs.
 - **Window title**: "<title> — Lanterna"; "Lanterna" when empty.
 - All interface text in Italian for now, centralised in one `strings.rs` module (an i18n step will come later).
+
+## Audio mode
+
+When the file has no real video track (embedded cover art does not count), switch to a compact client area of 440 ? 160 DIP. Its width is resizable (minimum 360 DIP), its height is fixed, and changing mode changes only the size, keeping the window position. Remember audio width separately from video geometry. Opening a video again returns to the size fitted to the video.
+
+Show a square cover on the left, or the Lanterna symbol when missing; show the title, "Artist ? Album", a seek bar with times, and previous, play/pause, next and volume controls. Controls stay visible, there is no top title bar, and the cursor is never hidden. In fullscreen, center a large cover with title and artist below it and keep the normal bar visible.
+
+Disable Picture-in-Picture, 360 view, seek thumbnails, aspect ratio and screenshots in audio mode: grey out their menu items and make their keys do nothing. SMTC uses Music type with title, artist, album and cover for audio; video keeps Video type.
 
 ## Input
 

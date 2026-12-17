@@ -19,26 +19,31 @@ pub fn widgets() -> Vec<Widget> {
 }
 
 pub fn lantern(c: &Canvas) -> Result<()> {
-    let cx = theme::LANTERN_SIZE / 2.0;
+    draw_lantern(c, theme::LANTERN_SIZE / 2.0, 90.0, 1.0)
+}
+
+pub fn draw_lantern(c: &Canvas, cx: f32, cy: f32, s: f32) -> Result<()> {
+    let y = |v| cy + (v - 90.0) * s;
+    let rect = |x, top, w, h| Rect::new(cx + x * s, y(top), w * s, h * s);
     let warm = theme::WARM;
     let honey = theme::HONEY;
     let cream = theme::CREAM;
-    c.fill_glow(cx, 111.0, 110.0, theme::WARM_GLOW)?;
-    c.fill_glow(cx, 99.0, 50.0, warm.with_alpha(0.26))?;
+    c.fill_glow(cx, y(111.0), 110.0 * s, theme::WARM_GLOW)?;
+    c.fill_glow(cx, y(99.0), 50.0 * s, warm.with_alpha(0.26))?;
 
     // Bow, domed cap, amber lens and the hot core reflected in the glass.
-    c.stroke_rrect(Rect::new(cx - 11.0, theme::LANTERN_TOP, 22.0, 26.0), 11.0, 2.6, warm);
-    let lens = Rect::new(cx - 21.0, 73.0, 42.0, 53.0);
-    c.wash(lens, 10.0, [honey.faded(0.50), warm.faded(0.15), warm.faded(0.40), honey.faded(0.80)])?;
-    c.stroke_rrect(lens, 10.0, 2.0, warm);
-    c.fill_rrect(Rect::new(cx - 16.0, 82.0, 2.0, 23.0), 1.0, cream.faded(0.60));
-    c.fill_glow(cx, 101.0, 31.0, warm.faded(0.85))?;
-    c.fill_rrect(Rect::new(cx - 5.5, 87.0, 11.0, 25.0), 5.5, cream);
-    c.fill_rrect(Rect::new(cx - 2.5, 92.0, 5.0, 18.0), 2.5, theme::TEXT);
+    c.stroke_rrect(rect(-11.0, theme::LANTERN_TOP, 22.0, 26.0), 11.0 * s, 2.6 * s, warm);
+    let lens = rect(-21.0, 73.0, 42.0, 53.0);
+    c.wash(lens, 10.0 * s, [honey.faded(0.50), warm.faded(0.15), warm.faded(0.40), honey.faded(0.80)])?;
+    c.stroke_rrect(lens, 10.0 * s, 2.0 * s, warm);
+    c.fill_rrect(rect(-16.0, 82.0, 2.0, 23.0), s, cream.faded(0.60));
+    c.fill_glow(cx, y(101.0), 31.0 * s, warm.faded(0.85))?;
+    c.fill_rrect(rect(-5.5, 87.0, 11.0, 25.0), 5.5 * s, cream);
+    c.fill_rrect(rect(-2.5, 92.0, 5.0, 18.0), 2.5 * s, theme::TEXT);
     for y in [67.0, theme::LANTERN_BASE - 9.0] {
-        let cap = Rect::new(cx - 25.0, y, 50.0, 9.0);
-        c.wash(cap, 4.5, [cream, warm, warm, honey])?;
-        c.rim(cap, 4.5)?;
+        let cap = rect(-25.0, y, 50.0, 9.0);
+        c.wash(cap, 4.5 * s, [cream, warm, warm, honey])?;
+        c.rim(cap, 4.5 * s)?;
     }
 
     Ok(())

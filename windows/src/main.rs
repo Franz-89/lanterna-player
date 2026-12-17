@@ -148,6 +148,7 @@ fn run(
         let _ = boot_tx.send(BootParams {
             wid: container.0 as i64,
             settings: settings.clone(),
+            config_dir: dirs.config_dir.clone(),
             data_dir: dirs.data_dir.clone(),
             file: args.file.clone(),
             mpv_options: args.mpv_options.clone(),

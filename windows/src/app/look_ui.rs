@@ -21,7 +21,7 @@ const SAMPLE_KEEP: f64 = 0.25;
 impl App {
     /// True when the current video is shown as a sphere.
     pub(super) fn is_360(&self) -> bool {
-        self.has_media && self.projection.is_360()
+        self.has_media && !self.win.audio && self.projection.is_360()
     }
 
     /// The compass exists for 360 video outside Picture-in-Picture.
@@ -164,12 +164,18 @@ impl App {
 
     /// A 360 mode chosen from the menu (`None`: follow the file).
     pub(super) fn set_projection_choice(&mut self, choice: Option<ProjectionOverride>) {
+        if self.win.audio {
+            return;
+        }
         self.proj_choice = choice;
         self.engine.run("360 mode", move |p| p.set_projection(choice));
     }
 
     /// The player reported a new projection for the current file.
     pub(super) fn on_projection(&mut self, p: lanterna_core::Projection) {
+        if self.win.audio {
+            return;
+        }
         let was_360 = self.projection.is_360();
         self.projection = p;
         self.end_look(false);

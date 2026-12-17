@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, ProjectionOverride, SeekPrecision, Settings, TrackKind, ViewState};
+use lanterna_core::formats::MediaKind;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -16,7 +17,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, IsIconic, IsZoomed, KillTimer, MoveWindow, PostMessageW, SM_CXDRAG, SM_CYDRAG, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
+    DestroyWindow, IsIconic, KillTimer, MoveWindow, PostMessageW, SM_CXDRAG, SM_CYDRAG, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
     SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_APP, WM_CLOSE,
 };
 use windows::core::PCWSTR;
@@ -31,13 +32,14 @@ use crate::theme;
 use crate::timing;
 use crate::ui::anim::{Animator, Target};
 use crate::ui::bottom_bar::BarView;
-use crate::ui::thumb::{ThumbRequest, ThumbWorker};
+use crate::ui::thumb::{CoverArt, ThumbRequest, ThumbResult, ThumbWorker};
 use crate::ui::widgets::WidgetId;
 use crate::ui::{TooltipView, Ui};
 use crate::util::{fmt_time, wide};
 use crate::window::{self, WindowState};
 
 mod integrations;
+mod audio;
 mod look_ui;
 mod menu_ui;
 mod pip;
@@ -128,6 +130,8 @@ pub struct App {
     anim: Animator,
     anim_timer: bool,
     win: WindowState,
+    audio_resize_start: Option<u32>,
+    video_fit_pending: Option<(u32, u32)>,
     integrations: integrations::Integrations,
 
     // context menu, overlays and window modes
@@ -172,6 +176,7 @@ pub struct App {
 
     // thumbnails
     thumbs: Option<ThumbWorker>,
+    cover: Option<Arc<CoverArt>>,
     thumb_wanted: Option<f64>,
     thumb_shown_for: Option<f64>,
     last_tooltip: Option<TooltipView>,
@@ -283,6 +288,8 @@ impl App {
             anim: Animator::default(),
             anim_timer: false,
             win,
+            audio_resize_start: None,
+            video_fit_pending: None,
             integrations: integrations::Integrations::default(),
             pending_menu: None,
             menu_open: false,
@@ -316,6 +323,7 @@ impl App {
             osd_alpha: 0.0,
             glyph_progress: 1.0,
             thumbs: None,
+            cover: None,
             thumb_wanted: None,
             thumb_shown_for: None,
             last_tooltip: None,
@@ -368,6 +376,12 @@ impl App {
             }
         }
         self.after_geometry_change();
+        if self.win.audio {
+            self.sync_audio_labels();
+            if let Some(ui) = &mut self.ui {
+                ui.set_audio_cover(self.cover.clone());
+            }
+        }
         self.redraw_all();
     }
 
@@ -402,7 +416,7 @@ impl App {
         }
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
-        if self.engine_ready {
+        if self.engine_ready || self.has_media {
             self.engine.shutdown();
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
             std::thread::spawn(|| {
@@ -428,11 +442,17 @@ impl App {
             return;
         }
         self.settings.volume = self.st.volume.round().clamp(0.0, 130.0) as u32;
-        if let Some(g) = window::capture_geometry(self.hwnd, &self.win) {
+        if !self.win.audio && self.video_fit_pending.is_none()
+            && let Some(g) = window::capture_geometry(self.hwnd, &self.win)
+        {
             self.settings.window = Some(g);
         }
         if let Err(e) = self.settings.save(&self.config_dir) {
             log::warn!("cannot save settings: {e}");
+        }
+        if let Some(width) = self.win.audio_width {
+            let dir = self.config_dir.clone();
+            self.engine.run("save audio width", move |_| Ok(window::save_audio_width(&dir, width)?));
         }
     }
 
@@ -443,10 +463,21 @@ impl App {
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return;
         }
-        let (w, h) = self.client();
-        // SAFETY: moving our own child window.
-        unsafe {
-            let _ = MoveWindow(self.container, 0, 0, w, h, true);
+        if self.win.audio {
+            if self.win.audio_size_pending {
+                window::fit_to_audio(self.hwnd, &mut self.win);
+            }
+        } else {
+            if !self.win.fullscreen && self.video_fit_pending.is_some() && window::normal(self.hwnd)
+                && let Some(size) = self.video_fit_pending.take()
+            {
+                window::fit_to_video(self.hwnd, size);
+            }
+            let (w, h) = self.client();
+            // SAFETY: moving our own child window.
+            unsafe {
+                let _ = MoveWindow(self.container, 0, 0, w, h, true);
+            }
         }
         self.after_geometry_change();
         self.redraw_all();
@@ -454,6 +485,9 @@ impl App {
 
     fn after_geometry_change(&mut self) {
         let (scale, client) = (self.scale, self.client());
+        if self.win.audio {
+            self.sync_audio_layout();
+        }
         if let Some(ui) = self.ui.as_mut() {
             self.needs_commit = true;
             if let Err(e) = ui.set_geometry(scale, client) {
@@ -472,6 +506,9 @@ impl App {
     /// Keeps subtitles above the control bar while it is shown (including its fade-out) and puts
     /// them back once it is gone. Only talks to mpv when the wanted inset changes.
     fn sync_sub_inset(&mut self) {
+        if self.win.audio {
+            return;
+        }
         let Some(ui) = self.ui.as_ref() else { return };
         let height = ui.client_px().1.max(0) as u32;
         let inset = (self.controls_visible || ui.controls_t() > 0.0).then(|| ui.bar_top_inset_px());
@@ -484,6 +521,11 @@ impl App {
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
+        let height = if self.win.audio && !self.win.fullscreen && window::normal(self.hwnd) {
+            window::audio_outer_size(dpi, theme::AUDIO_MIN_W).1
+        } else {
+            suggested.bottom - suggested.top
+        };
         // SAFETY: repositioning our own window to the rectangle Windows suggested.
         unsafe {
             let _ = SetWindowPos(
@@ -492,7 +534,7 @@ impl App {
                 suggested.left,
                 suggested.top,
                 suggested.right - suggested.left,
-                suggested.bottom - suggested.top,
+                height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
@@ -501,11 +543,29 @@ impl App {
     }
 
     pub fn on_enter_size_move(&mut self) {
-        self.win.user_shaped = true;
+        if self.win.audio {
+            self.audio_resize_start = Some(self.audio_width_dip());
+        } else {
+            self.win.user_shaped = true;
+        }
+    }
+
+    pub fn on_exit_size_move(&mut self) {
+        let width = self.audio_width_dip();
+        if self.audio_resize_start.take().is_some_and(|start| start != width) {
+            self.win.audio_width = Some(width);
+        }
+    }
+
+    fn audio_width_dip(&self) -> u32 {
+        (self.client().0 as f32 * 96.0 / window::dpi_of(self.hwnd) as f32).round() as u32
     }
 
     pub fn toggle_fullscreen(&mut self) {
         window::toggle_fullscreen(self.hwnd, &mut self.win);
+        if self.win.audio {
+            self.after_geometry_change();
+        }
         self.sync_bar();
         self.activity();
     }
@@ -702,6 +762,9 @@ impl App {
     }
 
     fn pop_glyph(&mut self, playing: bool) {
+        if self.win.audio {
+            return;
+        }
         self.with_ui(|ui| ui.draw_glyph(playing));
         self.glyph_progress = 0.0;
         self.with_ui(|ui| ui.set_glyph_progress(0.0));
@@ -724,6 +787,14 @@ impl App {
 
     fn show_controls(&mut self) {
         if !self.controls_wanted() {
+            return;
+        }
+        if self.win.audio {
+            if !self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() < 1.0) {
+                self.controls_visible = true;
+                self.dirty_bar = true;
+                self.with_ui(|ui| ui.set_controls(1.0));
+            }
             return;
         }
         if !self.controls_visible {
@@ -753,7 +824,8 @@ impl App {
     }
 
     fn can_auto_hide(&self) -> bool {
-        self.controls_visible
+        !self.win.audio
+            && self.controls_visible
             && self.has_media
             && !self.st.paused
             && !self.st.eof_reached
@@ -766,6 +838,9 @@ impl App {
     }
 
     fn schedule_idle(&mut self) {
+        if self.win.audio {
+            return;
+        }
         // SAFETY: plain timer calls on our own window.
         unsafe {
             if self.can_auto_hide() {
@@ -808,7 +883,7 @@ impl App {
         for ev in self.events.drain() {
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
-                CoreEvent::Loaded(info) => self.on_loaded(info),
+                CoreEvent::Loaded(info, audio_width) => self.on_loaded(info, audio_width),
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
@@ -881,7 +956,7 @@ impl App {
         self.sync_bar();
     }
 
-    fn on_loaded(&mut self, info: MediaInfo) {
+    fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
         self.has_media = true;
         self.loading = false;
         let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
@@ -891,7 +966,12 @@ impl App {
         self.scrub = None;
         self.thumb_wanted = None;
         self.thumb_shown_for = None;
-        if let Some(w) = &self.thumbs {
+        let audio = info.kind == MediaKind::Audio;
+        let was_audio = self.win.audio;
+        if was_audio || audio {
+            self.clear_cover();
+            self.invalidate_audio_metadata();
+        } else if let Some(w) = &self.thumbs {
             w.cancel();
         }
         let (vw, vh) = (info.video_width, info.video_height);
@@ -901,8 +981,10 @@ impl App {
         self.proj_choice = None;
         self.end_look(false);
         self.cancel_view_motion();
-        self.sync_compass();
+        let cover_path = audio.then(|| PathBuf::from(&info.path));
         self.info = Some(info);
+        self.set_audio_mode(audio, audio_width);
+        self.sync_compass();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
             self.aspect = Aspect::Auto;
@@ -913,19 +995,28 @@ impl App {
             ui.set_thumb_aspect(vw, vh);
             ui.set_thumb(None)
         });
-        if self.win.is_pip() {
-            window::refit_pip(self.hwnd, self.display_aspect());
-        } else if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 {
-            // SAFETY: plain queries.
-            let normal = unsafe { !IsZoomed(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() };
-            if normal {
-                window::fit_to_video(self.hwnd, (vw, vh));
+        if let Some(path) = cover_path {
+            self.sync_audio_labels();
+            self.request_cover(path);
+            if !self.opts.measure {
+                self.schedule_integrations(150);
             }
+        } else if self.win.is_pip() {
+            window::refit_pip(self.hwnd, self.display_aspect());
+        } else if (was_audio || self.video_fit_pending.is_some()) && vw > 0 && vh > 0 {
+            if !self.win.fullscreen && window::normal(self.hwnd) {
+                self.video_fit_pending = None;
+                window::fit_to_video(self.hwnd, (vw, vh));
+            } else {
+                self.video_fit_pending = Some((vw, vh));
+            }
+        } else if !self.win.user_shaped && !self.win.fullscreen && vw > 0 && vh > 0 && window::normal(self.hwnd) {
+            window::fit_to_video(self.hwnd, (vw, vh));
         }
         if let Some(pos) = resumed {
             self.osd(&strings::resume(pos));
         }
-        if projection.is_unsupported() {
+        if !audio && projection.is_unsupported() {
             self.osd(strings::OSD_360_UNSUPPORTED);
         }
         self.after_media_change();
@@ -944,6 +1035,18 @@ impl App {
         self.has_media = false;
         self.loading = false;
         self.info = None;
+        if self.win.audio {
+            self.clear_cover();
+            self.set_audio_mode(false, None);
+            if !self.win.fullscreen && window::normal(self.hwnd)
+                && let Some(g) = &self.settings.window
+            {
+                // SAFETY: restoring the framed placement of our own window.
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, None, g.x, g.y, g.width as i32, g.height as i32, SWP_NOACTIVATE | SWP_NOZORDER);
+                }
+            }
+        }
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();
@@ -974,7 +1077,12 @@ impl App {
     }
 
     fn set_window_title(&self) {
-        let text = wide(&strings::window_title(Some(&self.title)));
+        let title = if self.win.audio {
+            strings::audio_window_title(&self.title, self.info.as_ref().and_then(|i| i.artist.as_deref()))
+        } else {
+            strings::window_title(Some(&self.title))
+        };
+        let text = wide(&title);
         // SAFETY: NUL-terminated string outliving the call.
         unsafe {
             let _ = SetWindowTextW(self.hwnd, PCWSTR(text.as_ptr()));
@@ -984,6 +1092,9 @@ impl App {
     // ------------------------------------------------------------------ opening files
 
     pub fn open_path(&mut self, path: PathBuf) {
+        if self.win.audio {
+            self.clear_cover();
+        }
         self.loading = true;
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));
@@ -994,7 +1105,7 @@ impl App {
 
     pub fn on_file_picked(&mut self) {
         match dialogs::take_picked() {
-            Some((PickKind::Video, p)) => self.open_path(p),
+            Some((PickKind::Media, p)) => self.open_path(p),
             Some((PickKind::Subtitles, p)) => self.load_subtitles(p),
             None => {}
         }
@@ -1028,7 +1139,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
         }
-        if self.has_media {
+        if self.has_media && !self.win.audio {
             self.engine.run("toggle pause", |p| p.toggle_pause());
         }
     }
@@ -1163,7 +1274,7 @@ impl App {
                 }
                 _ => {}
             }
-        } else if self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
+        } else if !self.win.audio && self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
             // Padding of the bar: swallow the click.
         } else if self.compass_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
@@ -1233,7 +1344,7 @@ impl App {
         if self.ignore_next_up {
             self.ignore_next_up = false;
             self.press = None;
-        } else if self.press.take().is_some() && self.has_media {
+        } else if self.press.take().is_some() && self.has_media && !self.win.audio {
             // A click on the video: toggle pause once the double-click time has passed without a second click.
             // SAFETY: plain timer call.
             unsafe {
@@ -1354,7 +1465,7 @@ impl App {
                 });
                 self.thumb_wanted = None;
                 self.thumb_shown_for = None;
-                if let Some(w) = &self.thumbs {
+                if !self.win.audio && let Some(w) = &self.thumbs {
                     w.cancel();
                 }
                 // SAFETY: plain timer call.
@@ -1372,7 +1483,7 @@ impl App {
         {
             text = format!("{text}  \u{b7}  {}", strings::chapter(i, &c.title));
         }
-        let with_thumb = self.info.as_ref().is_some_and(|i| i.video_width > 0)
+        let with_thumb = !self.win.audio && self.info.as_ref().is_some_and(|i| i.video_width > 0)
             && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
             && self.engine_ready;
         let view = TooltipView { text, anchor_px: self.mouse.0 as f32, with_thumb };
@@ -1395,29 +1506,37 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
+        if self.win.audio {
+            return;
+        }
         let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else { return };
         if self.thumb_shown_for.is_some_and(|t| (t - secs).abs() < 0.2) {
             return;
         }
         let path = PathBuf::from(&info.path);
-        let worker = self.thumbs.get_or_insert_with(|| {
+        self.thumb_worker().request(ThumbRequest::Frame { path, secs });
+    }
+
+    fn thumb_worker(&mut self) -> &ThumbWorker {
+        self.thumbs.get_or_insert_with(|| {
             ThumbWorker::spawn(self.libmpv.clone(), self.thumb_dir.clone(), self.hwnd, WM_THUMB)
-        });
-        worker.request(ThumbRequest { path, secs });
+        })
     }
 
     pub fn on_thumb_ready(&mut self) {
-        let Some(img) = self.thumbs.as_ref().and_then(ThumbWorker::take_result) else { return };
-        if self.last_tooltip.is_none() {
-            return;
+        match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
+            Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
+            Some(ThumbResult::Frame { secs, image }) if !self.win.audio && self.last_tooltip.is_some() => {
+                self.thumb_shown_for = Some(secs);
+                let view = self.last_tooltip.clone();
+                self.with_ui(|ui| {
+                    ui.set_thumb(Some(&image))?;
+                    ui.set_tooltip(view)
+                });
+                self.flush();
+            }
+            _ => {}
         }
-        self.thumb_shown_for = Some(img.secs);
-        let view = self.last_tooltip.clone();
-        self.with_ui(|ui| {
-            ui.set_thumb(Some((img.width, img.height, &img.bgra)))?;
-            ui.set_tooltip(view)
-        });
-        self.flush();
     }
 
     // ------------------------------------------------------------------ keyboard
@@ -1544,7 +1663,9 @@ impl App {
             Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
             Command::FrameOrMinute(d) => {
                 if self.st.paused {
-                    if d > 0 {
+                    if self.win.audio {
+                        self.seek_relative(f64::from(d) * 60.0);
+                    } else if d > 0 {
                         self.engine.run("frame step", |p| p.frame_step());
                         self.osd(strings::FRAME_FORWARD);
                     } else {
@@ -1574,7 +1695,7 @@ impl App {
             Command::PreviousFile => self.step_file(false),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
-            Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Video),
+            Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
             Command::LookStep { yaw, pitch } => {
@@ -1644,6 +1765,9 @@ impl App {
             self.osd(if forward { strings::LAST_FILE } else { strings::FIRST_FILE });
             return;
         }
+        if self.win.audio {
+            self.clear_cover();
+        }
         self.engine.run("change file", move |p| {
             if forward { p.next_in_folder() } else { p.previous_in_folder() }.map(|_| ())
         });
@@ -1692,6 +1816,9 @@ impl App {
     }
 
     fn screenshot(&mut self) {
+        if self.win.audio {
+            return;
+        }
         let Some(dir) = dialogs::screenshots_dir() else {
             self.osd(strings::SCREENSHOT_FAILED);
             return;

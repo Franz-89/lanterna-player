@@ -40,6 +40,8 @@ pub enum ElemId {
     Bar(WidgetId),
     /// The 360 compass (a "reset view" button).
     Compass,
+    AudioTitle,
+    AudioDetails,
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`.
@@ -62,6 +64,8 @@ impl ElemId {
             ElemId::Root => 0,
             ElemId::Bar(w) => 100 + w as i32,
             ElemId::Compass => 150,
+            ElemId::AudioTitle => 151,
+            ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::Row(i) => 300 + i as i32,

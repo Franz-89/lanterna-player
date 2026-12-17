@@ -1,50 +1,58 @@
-//! Seek-preview thumbnails: a worker thread owns the core `ThumbnailGenerator` (a second, headless
-//! mpv), decodes the JPEG it produces with WIC and hands premultiplied BGRA pixels to the UI.
+//! Seek previews and audio covers: a worker thread owns the core `ThumbnailGenerator` (a second,
+//! headless mpv), decodes its images with WIC and hands premultiplied BGRA pixels to the UI.
 //!
 //! Only the newest request matters: a request replaces the pending one, and results of requests
 //! made obsolete by [`ThumbWorker::cancel`] are dropped instead of being posted.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lanterna_core::ThumbnailGenerator;
 use lanterna_core::mpv::MpvLib;
-use windows::Win32::Foundation::{GENERIC_READ, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{E_INVALIDARG, GENERIC_READ, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+use std::os::windows::ffi::OsStrExt;
 use windows::core::PCWSTR;
 
-use crate::util::wide;
-
-#[derive(Debug, Clone)]
-pub struct ThumbRequest {
-    pub path: PathBuf,
-    pub secs: f64,
+pub enum ThumbRequest {
+    Frame { path: PathBuf, secs: f64 },
+    Cover(PathBuf),
 }
 
-/// A decoded preview.
-pub struct ThumbImage {
-    pub secs: f64,
+/// Premultiplied BGRA, ready for Direct2D.
+pub struct Image {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
 }
 
+pub struct CoverArt {
+    pub path: PathBuf,
+    pub image: Image,
+}
+
+pub enum ThumbResult {
+    Frame { secs: f64, image: Image },
+    Cover(CoverArt),
+}
+
 struct Slot {
+    generation: u64,
     request: Option<(u64, ThumbRequest)>,
-    result: Option<ThumbImage>,
+    result: Option<ThumbResult>,
     stop: bool,
 }
 
 struct Shared {
     slot: Mutex<Slot>,
     cv: Condvar,
-    generation: AtomicU64,
     failed: AtomicBool,
 }
 
@@ -60,9 +68,8 @@ impl ThumbWorker {
     /// Starts the worker; `message` is posted to `hwnd` whenever a new image is ready.
     pub fn spawn(libmpv: PathBuf, cache_dir: PathBuf, hwnd: HWND, message: u32) -> ThumbWorker {
         let shared = Arc::new(Shared {
-            slot: Mutex::new(Slot { request: None, result: None, stop: false }),
+            slot: Mutex::new(Slot { generation: 0, request: None, result: None, stop: false }),
             cv: Condvar::new(),
-            generation: AtomicU64::new(0),
             failed: AtomicBool::new(false),
         });
         let worker = Arc::clone(&shared);
@@ -83,20 +90,20 @@ impl ThumbWorker {
     }
 
     pub fn request(&self, req: ThumbRequest) {
-        let gen_id = self.shared.generation.load(Ordering::SeqCst);
-        lock(&self.shared.slot).request = Some((gen_id, req));
+        let mut slot = lock(&self.shared.slot);
+        slot.request = Some((slot.generation, req));
         self.shared.cv.notify_one();
     }
 
     /// Forgets pending work and the result of any request in flight.
     pub fn cancel(&self) {
-        self.shared.generation.fetch_add(1, Ordering::SeqCst);
         let mut s = lock(&self.shared.slot);
+        s.generation = s.generation.wrapping_add(1);
         s.request = None;
         s.result = None;
     }
 
-    pub fn take_result(&self) -> Option<ThumbImage> {
+    pub fn take_result(&self) -> Option<ThumbResult> {
         lock(&self.shared.slot).result.take()
     }
 }
@@ -138,36 +145,82 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
             }
         }
         let Some(g) = generator.as_ref() else { continue };
-        let produced = g.thumbnail_at(&req.path, req.secs).map_err(|e| e.to_string()).and_then(|p| decode(&p).map_err(|e| e.to_string()));
-        match produced {
-            Ok((width, height, bgra)) => {
-                if gen_id == shared.generation.load(Ordering::SeqCst) {
-                    lock(&shared.slot).result = Some(ThumbImage { secs: req.secs, width, height, bgra });
-                    // SAFETY: posting to a window handle; a stale handle only makes the call fail.
-                    unsafe {
-                        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), message, WPARAM(0), LPARAM(0));
-                    }
-                }
+        let result = match produce(g, req) {
+            Ok(Some(result)) => result,
+            Ok(None) => continue,
+            Err(e) => {
+                log::debug!("thumbnail or cover request failed: {e}");
+                continue;
             }
-            Err(e) => log::debug!("thumbnail at {:.1}s failed: {e}", req.secs),
+        };
+        let mut slot = lock(&shared.slot);
+        if !slot.stop && gen_id == slot.generation {
+            slot.result = Some(result);
+            drop(slot);
+            // SAFETY: posting to a window handle; a stale handle only makes the call fail.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), message, WPARAM(0), LPARAM(0));
+            }
         }
     }
 }
 
+fn produce(generator: &ThumbnailGenerator, req: ThumbRequest) -> Result<Option<ThumbResult>, String> {
+    let result = match req {
+        ThumbRequest::Frame { path, secs } => {
+            let path = generator.thumbnail_at(&path, secs).map_err(|e| e.to_string())?;
+            let image = decode(&path, false).map_err(|e| e.to_string())?;
+            ThumbResult::Frame { secs, image }
+        }
+        ThumbRequest::Cover(path) => {
+            let Some(path) = generator.cover_art(&path).map_err(|e| e.to_string())? else { return Ok(None) };
+            let path = std::path::absolute(&path).unwrap_or(path);
+            let image = decode(&path, true).map_err(|e| e.to_string())?;
+            ThumbResult::Cover(CoverArt { path, image })
+        }
+    };
+    Ok(Some(result))
+}
+
 /// Decodes an image file to premultiplied BGRA.
-fn decode(path: &Path) -> windows::core::Result<(u32, u32, Vec<u8>)> {
+fn decode(path: &Path, cover: bool) -> windows::core::Result<Image> {
     // SAFETY: WIC objects are used on this thread only; the buffer is sized for the frame.
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let name = wide(&path.to_string_lossy());
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         let decoder = factory.CreateDecoderFromFilename(PCWSTR(name.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
+        let clipper;
+        let scaler;
+        let source: &IWICBitmapSource = if cover {
+            // Centre-crop square artwork and bound the upload, even for large folder images.
+            let (mut w, mut h) = (0, 0);
+            frame.GetSize(&mut w, &mut h)?;
+            let d = w.min(h);
+            if d == 0 || w > i32::MAX as u32 || h > i32::MAX as u32 {
+                return Err(E_INVALIDARG.into());
+            }
+            clipper = factory.CreateBitmapClipper()?;
+            let rect = WICRect { X: ((w - d) / 2) as i32, Y: ((h - d) / 2) as i32, Width: d as i32, Height: d as i32 };
+            clipper.Initialize(&frame, &rect)?;
+            if d > 1024 {
+                scaler = factory.CreateBitmapScaler()?;
+                scaler.Initialize(&clipper, 1024, 1024, WICBitmapInterpolationModeFant)?;
+                &scaler
+            } else {
+                &clipper
+            }
+        } else {
+            &frame
+        };
         let converter = factory.CreateFormatConverter()?;
-        converter.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        converter.Initialize(source, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let (mut w, mut h) = (0u32, 0u32);
         converter.GetSize(&mut w, &mut h)?;
-        let mut buf = vec![0u8; w as usize * h as usize * 4];
-        converter.CopyPixels(std::ptr::null(), w * 4, &mut buf)?;
-        Ok((w, h, buf))
+        let pitch = w.checked_mul(4).ok_or(E_INVALIDARG)?;
+        let len = pitch.checked_mul(h).filter(|&n| n > 0).ok_or(E_INVALIDARG)?;
+        let mut bgra = vec![0u8; len as usize];
+        converter.CopyPixels(std::ptr::null(), pitch, &mut bgra)?;
+        Ok(Image { width: w, height: h, bgra })
     }
 }

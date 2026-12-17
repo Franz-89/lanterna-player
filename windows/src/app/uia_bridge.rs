@@ -33,6 +33,10 @@ impl App {
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
                 {
+                    if self.win.audio {
+                        out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
+                        out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
+                    }
                     out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
                 if self.compass_state().is_some() {
@@ -74,7 +78,7 @@ impl App {
             ElemId::AboutClose | ElemId::AboutVersion | ElemId::AboutLicences | ElemId::AboutNotices | ElemId::AboutItem(_) => {
                 Some(ElemId::AboutPane)
             }
-            ElemId::Bar(_) | ElemId::Compass | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
+            ElemId::Bar(_) | ElemId::Compass | ElemId::AudioTitle | ElemId::AudioDetails | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
         }
     }
 
@@ -292,6 +296,13 @@ impl App {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
             ElemId::Compass => self.compass_info(),
+            ElemId::AudioTitle | ElemId::AudioDetails => {
+                let details = id == ElemId::AudioDetails;
+                let (text, r) = self.ui.as_ref()?.audio_label(details)?;
+                let mut info = Info::new(text, Role::Text, if details { "AudioDetails" } else { "AudioTitle" });
+                info.rect = self.screen_rect(r);
+                Some(info)
+            }
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
@@ -329,6 +340,13 @@ impl App {
         }
         if self.compass_hit(p.x, p.y) {
             return Some(ElemId::Compass);
+        }
+        if self.win.audio && let Some(ui) = &self.ui {
+            for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
+                if ui.audio_label(details).is_some_and(|(_, r)| r.contains(p.x as f32, p.y as f32)) {
+                    return Some(id);
+                }
+            }
         }
         self.hit(p.x, p.y).map(ElemId::Bar)
     }

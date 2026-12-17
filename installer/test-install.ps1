@@ -10,7 +10,9 @@ $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Lanterna'
 $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Lanterna.lnk'
 $dataDir = Join-Path $env:APPDATA 'Lanterna'
 $sample = Join-Path $root 'samples\h264-1080p.mp4'
-$exts = 'mkv mk3d mp4 m4v mov qt 3gp 3g2 avi divx webm wmv asf flv f4v ts mts m2ts m2t mpg mpeg m2v vob ogv ogm mxf rm rmvb dv'.Split(' ')
+$videoExts = 'mkv mk3d mp4 m4v mov qt 3gp 3g2 avi divx webm wmv asf flv f4v ts mts m2ts m2t mpg mpeg m2v vob ogv ogm mxf rm rmvb dv 3gpp 3gp2 m1v mpe m2p tod tp trp evo wtv dvr-ms ivf nut y4m amv bik'.Split(' ')
+$audioExts = 'mp3 m4a m4b aac flac wav w64 aif aiff aifc caf au ogg oga opus spx wma ape wv tta tak mpc shn mka ac3 eac3 dts thd mlp mp2 mpa amr awb ra dsf dff'.Split(' ')
+$exts = $videoExts + $audioExts
 $failed = 0
 $started = New-Object System.Collections.Generic.List[int]
 
@@ -68,12 +70,24 @@ try {
     Check 'ProgID registered' (HkcuKey 'Software\Classes\Lanterna.VideoFile\shell\open\command')
     $cmdLine = (Get-ItemProperty 'HKCU:\Software\Classes\Lanterna.VideoFile\shell\open\command').'(default)'
     Check 'open command is "exe" "%1"' ($cmdLine -eq "`"$installDir\lanterna.exe`" `"%1`"")
+    Check 'Audio ProgID registered' (HkcuKey 'Software\Classes\Lanterna.AudioFile\shell\open\command')
+    $audioCmdLine = (Get-ItemProperty 'HKCU:\Software\Classes\Lanterna.AudioFile\shell\open\command').'(default)'
+    Check 'audio open command is "exe" "%1"' ($audioCmdLine -eq "`"$installDir\lanterna.exe`" `"%1`"")
     Check 'Applications\lanterna.exe registered' (HkcuKey 'Software\Classes\Applications\lanterna.exe\shell\open\command')
     Check 'Capabilities registered' (HkcuKey 'Software\Lanterna\Capabilities\FileAssociations')
     Check 'RegisteredApplications entry' ((Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Lanterna -eq 'Software\Lanterna\Capabilities')
-    $missing = $exts | Where-Object { -not (Get-ItemProperty "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue).'Lanterna.VideoFile' -and
-        -not ((Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue).GetValueNames() -contains 'Lanterna.VideoFile') }
-    Check "OpenWithProgids for all $($exts.Count) extensions" (-not $missing)
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+        $missing = $group.Exts | Where-Object {
+            $key = Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue
+            -not $key -or $key.GetValueNames() -notcontains $group.ProgID
+        }
+        Check "OpenWithProgids for $($group.ProgID) ($($group.Exts.Count) extensions)" (-not $missing)
+        $missingSupported = $group.Exts | Where-Object { (Get-Item 'HKCU:\Software\Classes\Applications\lanterna.exe\SupportedTypes').GetValueNames() -notcontains ".$_" }
+        Check "SupportedTypes for $($group.ProgID)" (-not $missingSupported)
+        $associations = Get-ItemProperty 'HKCU:\Software\Lanterna\Capabilities\FileAssociations'
+        $missingAssociations = $group.Exts | Where-Object { $associations.$(".$_") -ne $group.ProgID }
+        Check "FileAssociations for $($group.ProgID)" (-not $missingAssociations)
+    }
     Check 'default handlers unchanged after install' ((UserChoices) -eq $choicesBefore)
 
     # --- Launch through the registered "Open with" command ---
@@ -113,12 +127,17 @@ try {
     Check 'THIRD-PARTY-NOTICES.txt gone' (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt"))
     Check 'Start menu shortcut gone' (-not (Test-Path $lnk))
     Check 'ProgID key gone' (-not (HkcuKey 'Software\Classes\Lanterna.VideoFile'))
+    Check 'Audio ProgID key gone' (-not (HkcuKey 'Software\Classes\Lanterna.AudioFile'))
     Check 'Applications key gone' (-not (HkcuKey 'Software\Classes\Applications\lanterna.exe'))
     Check 'Capabilities key gone' (-not (HkcuKey 'Software\Lanterna'))
     Check 'RegisteredApplications value gone' (-not ((Get-Item 'HKCU:\Software\RegisteredApplications').GetValueNames() -contains 'Lanterna'))
-    $left = $exts | Where-Object { (Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue) -and
-        ((Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids").GetValueNames() -contains 'Lanterna.VideoFile') }
-    Check 'OpenWithProgids values gone' (-not $left)
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+        $left = $group.Exts | Where-Object {
+            $key = Get-Item "HKCU:\Software\Classes\.$_\OpenWithProgids" -ErrorAction SilentlyContinue
+            $key -and $key.GetValueNames() -contains $group.ProgID
+        }
+        Check "OpenWithProgids values gone for $($group.ProgID)" (-not $left)
+    }
     Check 'user data kept by silent uninstall' (Test-Path $canary)
     Check 'default handlers unchanged after uninstall' ((UserChoices) -eq $choicesBefore)
     # The app itself may rewrite settings.toml while it runs (window placement), so only presence is checked.
