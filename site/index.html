@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-ground="sand" data-buttons="pill" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lanterna: free desktop video player for Windows and Mac</title>
+<meta name="description" content="Lanterna plays local videos on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Lanterna: free desktop video player for Windows and Mac">
+<meta property="og:description" content="Lanterna plays local videos on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
+<meta property="og:url" content="https://lanternaplayer.com/">
+<meta property="og:image" content="https://lanternaplayer.com/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="lanterna.ico">
+<meta name="theme-color" content="#0b0d13">
+<link rel="canonical" href="https://lanternaplayer.com/">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="media/tour-poster.jpg" as="image" fetchpriority="high">
+<style>
+@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: "DM Mono"; src: url("fonts/dm-mono.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "DM Mono"; src: url("fonts/dm-mono-medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+</style>
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #0b0d13; --p-surface: #12151d; --p-ink: #ffffff; --p-muted: #c2c5ce;
+  --p-accent: #ffc263; --p-accent-ink: #0b0d13; --p-action: #ffc263; --p-action-ink: #0b0d13;
+  --p-inv-bg: #ffffff; --p-inv-surface: #ebebec; --p-inv-ink: #0b0d13; --p-inv-muted: #5b5d62;
+  --p-inv-accent: #0b0d13; --p-inv-accent-ink: #ffffff; --p-inv-action: #0b0d13; --p-inv-action-ink: #ffffff;
+  --font-display: "Instrument Sans", system-ui, sans-serif;
+  --font-text: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.028em;
+  --display-tracking-xl: -0.036em;
+  --display-stretch: 96%;
+  --ly-scale: 1.04;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/ui/toggles/fragment.css">
+<link rel="stylesheet" href="assets/ui/notify/fragment.css">
+<link rel="stylesheet" href="assets/ui/files/fragment.css">
+<link rel="stylesheet" href="assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/word-highlight/moment.js">
+<link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
+<link rel="stylesheet" href="lanterna.css">
+</head>
+<body>
+<!-- type: software
+     deal: hero centred, nav nav-centre, close close-word, footer footer-statement, rhythm surface-pairs, buttons pill, mark wordmark, lit-ground sand, effect hero-video (real tour video), card-ground silk-folds (features), grounds bg-mist (#speed)
+     moments: word-highlight (#speed), iris-opens (#controls) -->
+
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <a class="nav__logo" href="#top"><img src="lanterna.ico" width="32" height="32" alt="">Lanterna</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item">
+        <a class="nav__link" href="#playback">Player <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">Playback</p>
+              <a href="#playlist">Folder playlists<span>Next and previous with N and P</span></a>
+              <a href="#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
+              <a href="#speed">Startup speed<span>Compare first frames with VLC</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">Windows</p>
+              <a href="#features">Automatic tracks<span>Preferred audio and forced subtitles</span></a>
+              <a href="#controls">Keyboard shortcuts<span>Try playback and volume keys</span></a>
+              <a href="#faq">Questions<span>Files, settings and macOS</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#speed">Speed</a></div>
+      <div class="nav__item"><a class="nav__link" href="#features">Features</a></div>
+      <div class="nav__item"><a class="nav__link" href="#controls">Shortcuts</a></div>
+      <div class="nav__item"><a class="nav__link" href="#download">Download</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="#download" data-download-label>Download for Windows</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main-content" tabindex="-1">
+  <!-- SCREEN 1: HERO (hero-centred + real Lanterna feature tour video in live Windows player frame) -->
+  <section class="hero hero--centred" id="top" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero-text">
+        <div class="hero__c">
+          <h1 id="hero-h">Free video player for Windows and Mac</h1>
+          <p class="hero__lead">Resume videos with your preferred audio and subtitles on Windows 10 and 11 or macOS 14.</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-btn>Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+            <a class="btn btn--secondary" href="#controls">Try keyboard shortcuts</a>
+          </div>
+        </div>
+
+        <div class="hero__window" data-visual aria-label="Lanterna Windows video player playing the feature tour">
+          <div class="ly-piece lp-win ui" id="hero-player">
+            <video class="lp-video" id="lp-video" poster="media/tour-poster.jpg" muted autoplay loop playsinline preload="metadata" width="1280" height="720" aria-label="Lanterna feature tour video">
+              <track kind="subtitles" srclang="en" label="English" src="media/tour.en.vtt">
+            </video>
+
+            <div class="lp-top">
+              <div class="lp-title" id="lp-title">Lanterna<span>_Tour.mp4 — Lanterna</span></div>
+              <div class="lp-tc-chip" id="lp-ch-chip">CH 01 · Intro</div>
+            </div>
+
+            <div class="lp-osd" id="lp-osd" role="status" aria-live="polite"></div>
+
+            <div class="lp-centre-glyph" id="lp-centre-glyph" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+            </div>
+
+            <button class="lp-poster-play" id="lp-poster-play" type="button" aria-label="Play feature tour video" hidden>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+            </button>
+
+            <div class="lp-sub-overlay" id="lp-sub-overlay" hidden></div>
+
+            <div class="lp-pip" id="lp-pip" hidden>
+              <span>PiP · Always on top</span>
+              <span class="mono">Preview</span>
+            </div>
+
+            <div class="lp-bar" role="region" aria-label="Video player controls">
+              <button class="lp-btn lp-btn--prev" id="lp-prev" type="button" aria-label="Previous chapter">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3.5h1.5v9H3zm2.8 4.5 7.2 4.5v-9z"/></svg>
+              </button>
+              <button class="lp-btn lp-btn--play" id="lp-play" type="button" aria-label="Pause video" aria-pressed="true">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5.5 4h3v12h-3zm6 0h3v12h-3z"/></svg>
+              </button>
+              <button class="lp-btn lp-btn--next" id="lp-next" type="button" aria-label="Next chapter">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 3.5H13v9h-1.5zm-8.5 9 7.2-4.5L3 3.5z"/></svg>
+              </button>
+
+              <span class="lp-time lp-time--cur" id="lp-elapsed">00:00</span>
+
+              <div class="lp-seek" id="lp-seek" role="slider" tabindex="0" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="42" aria-valuenow="0" aria-valuetext="00:00 of 00:42">
+                <div class="lp-tip" id="lp-tip" aria-hidden="true">
+                  <div class="lp-tip__thumb" id="lp-tip-thumb"></div>
+                  <div class="lp-tip__meta"><strong id="lp-tip-ch">Intro</strong><span id="lp-tip-time">00:00</span></div>
+                </div>
+                <div class="lp-seek__track">
+                  <div class="lp-seek__buf" id="lp-buf"></div>
+                  <div class="lp-seek__played" id="lp-played"></div>
+                  <span class="lp-seek__gap" style="left:9.52%"></span>
+                  <span class="lp-seek__gap" style="left:24.76%"></span>
+                  <span class="lp-seek__gap" style="left:38.10%"></span>
+                  <span class="lp-seek__gap" style="left:48.57%"></span>
+                  <span class="lp-seek__gap" style="left:60.63%"></span>
+                  <span class="lp-seek__gap" style="left:72.54%"></span>
+                  <span class="lp-seek__gap" style="left:85.71%"></span>
+                </div>
+                <div class="lp-seek__knob" id="lp-knob"></div>
+              </div>
+
+              <button class="lp-time lp-time--rem" id="lp-total" type="button" aria-label="Toggle remaining or total time">−00:42</button>
+
+              <button class="lp-btn lp-btn--mute" id="lp-mute" type="button" aria-label="Unmute audio" aria-pressed="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.6l3.4-2.8v9.6L5.1 10H2.5z" fill="currentColor" stroke="none"/><path d="m10.8 5.8 3.4 4.4M14.2 5.8l-3.4 4.4"/></svg>
+              </button>
+
+              <div class="lp-vol" id="lp-vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="lp-vol__track"><div class="lp-vol__fill" id="lp-vol-fill"></div></div>
+              </div>
+
+              <button class="lp-btn lp-btn--sub" id="lp-sub" type="button" aria-label="Toggle English subtitles" aria-pressed="false">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M4.5 8.5h3M9.5 8.5h2M4.5 10.5h5"/></svg>
+              </button>
+
+              <button class="lp-btn lp-btn--fs" id="lp-fs" type="button" aria-label="Enter fullscreen" aria-pressed="false">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 2: APP-FRAME (folder playlist beside Lanterna's real Settings panel) -->
+  <section class="section" id="playback" aria-labelledby="playback-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 class="span-5" id="playback-h">Player settings and playlists</h2>
+        <div class="span-6 start-7 stack-4">
+          <p class="t-lead muted">Open a video to queue its folder. Press Ctrl+, to change playback settings.</p>
+          <a class="link" href="#features">See features</a>
+        </div>
+      </div>
+
+      <div class="ui app fill" data-visual role="region" aria-label="Playlist and settings demo with English labels">
+        <div class="app__pane app__pane--list" id="playlist">
+          <div class="ui ui-panel ui-win ui-win--compact" data-ui="window">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">Videos <i>/</i> <b>Reels</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search" aria-hidden="true"><span class="ui-win__ph">Playlist</span><span class="ui-kbd">N</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on">Folder<em>9</em></span>
+                <span class="ui-win__nav">Resumed<em>4</em></span>
+                <span class="ui-win__nav">Subtitles<em>6</em></span>
+                <span class="ui-win__label">Extensions</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">.</span>mkv / mp4</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">.</span>m4v / mov</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">.</span>webm / ts</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>File</span><span>Tracks</span><span>State</span><span>Time</span></div>
+                <ul class="ui-win__rows" id="playlist-rows">
+                  <li class="ui-win__row is-active" data-row><span class="ui-avatar" data-tone="1">MK</span><span class="ui-win__who">Projector_Study.mkv</span><span class="ui-win__sub">1080p · EN + forced</span><span class="ui-win__st is-you" data-st>Selected</span><span class="ui-win__age">28:14</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MP</span><span class="ui-win__who">Night_Train_4K.mp4</span><span class="ui-win__sub">4K HDR · External subs</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">41:18</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">MO</span><span class="ui-win__who">Workshop_Reel.mov</span><span class="ui-win__sub">1080p · 6 chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">12:40</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">WB</span><span class="ui-win__who">Lens_Assembly.webm</span><span class="ui-win__sub">Audio EN</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">09:05</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">TS</span><span class="ui-win__who">Broadcast_Clip.m2ts</span><span class="ui-win__sub">H.264 · Dual audio</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">54:12</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MV</span><span class="ui-win__who">Archive_Scan.m4v</span><span class="ui-win__sub">1080p · External subs</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">19:33</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">AV</span><span class="ui-win__who">Camera_Roll_07.avi</span><span class="ui-win__sub">720p · Stereo</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">04:51</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">MP</span><span class="ui-win__who">Final_Cut_Draft.mp4</span><span class="ui-win__sub">4K · 10 chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">36:08</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">MK</span><span class="ui-win__who">Sound_Check.mkv</span><span class="ui-win__sub">Audio · Chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">07:22</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="app__pane app__pane--open">
+          <div class="ui ui-settings lt-settings" id="settings">
+            <div class="lt-settings__head">
+              <span class="lt-settings__title">Settings</span>
+              <span class="lt-settings__kbd">Ctrl+,</span>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Preferred audio language</strong>
+                <span>Choose a track on open</span>
+              </div>
+              <span class="lt-val-pill">English, Italian</span>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Subtitle mode</strong>
+                <span>Auto includes forced subtitles</span>
+              </div>
+              <div class="lt-seg" role="group" aria-label="Subtitle mode">
+                <button type="button" aria-pressed="true" data-seg>Auto</button>
+                <button type="button" aria-pressed="false" data-seg>Always</button>
+                <button type="button" aria-pressed="false" data-seg>Never</button>
+              </div>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Remember playback position</strong>
+                <span>Resume away from either end</span>
+              </div>
+              <button class="lt-switch" type="button" role="switch" aria-checked="true" aria-label="Remember playback position" data-lt-switch><i></i></button>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Hardware decoding</strong>
+                <span>Use hardware when available</span>
+              </div>
+              <button class="lt-switch" type="button" role="switch" aria-checked="true" aria-label="Hardware decoding" data-lt-switch><i></i></button>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Seek and volume steps</strong>
+                <span>Saved in %APPDATA%\Lanterna</span>
+              </div>
+              <span class="lt-val-pill">5 s · 5%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 3: WORD-HIGHLIGHT STATEMENT + VLC FIRST-FRAME SPEED COMPARISON (Beat 2, bg-mist) -->
+  <section class="bg-mist" id="speed" data-moment="word-highlight" aria-labelledby="speed-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="speed-h">Startup speed vs VLC</h2>
+      </div>
+      <p class="mo-wh__text">Lanterna reached the <strong>first frame</strong> faster on both test clips. Shorter bars show faster starts.</p>
+
+      <div class="race-box">
+        <div class="race-head">
+          <div class="race-legend" aria-hidden="true">
+            <span class="race-legend__item"><span class="race-swatch race-swatch--lanterna"></span>Lanterna</span>
+            <span class="race-legend__item"><span class="race-swatch race-swatch--vlc"></span>VLC 3.0.24</span>
+          </div>
+          <div class="race-actions">
+            <span class="race-status" id="race-status" aria-live="polite">Launch to first frame</span>
+            <button class="btn btn--secondary" type="button" id="race-btn">Start comparison</button>
+          </div>
+        </div>
+
+        <ul class="speed-grid" aria-label="Lanterna vs VLC launch-to-first-frame speed comparison">
+          <li class="speed-card">
+            <div class="speed-card__top">
+              <span class="speed-card__fmt">1080p H.264</span>
+              <span class="speed-card__stat"><strong class="speed-card__pct">30%</strong><span class="speed-card__unit">faster than VLC</span></span>
+            </div>
+            <div class="speed-bars">
+              <div class="speed-bar-row">
+                <span class="speed-bar-row__name">Lanterna</span>
+                <div class="race-row__bar"><div class="race-row__fill" id="race-1080-lt" style="--w:54.4%;--p:1"></div></div>
+              </div>
+              <div class="speed-bar-row">
+                <span class="speed-bar-row__name speed-bar-row__name--muted">VLC</span>
+                <div class="race-row__bar"><div class="race-row__fill race-row__fill--vlc" id="race-1080-vlc" style="--w:70.7%;--p:1"></div></div>
+              </div>
+            </div>
+          </li>
+
+          <li class="speed-card">
+            <div class="speed-card__top">
+              <span class="speed-card__fmt">4K HDR10 HEVC</span>
+              <span class="speed-card__stat"><strong class="speed-card__pct">32%</strong><span class="speed-card__unit">faster than VLC</span></span>
+            </div>
+            <div class="speed-bars">
+              <div class="speed-bar-row">
+                <span class="speed-bar-row__name">Lanterna</span>
+                <div class="race-row__bar"><div class="race-row__fill" id="race-4k-lt" style="--w:75.8%;--p:1"></div></div>
+              </div>
+              <div class="speed-bar-row">
+                <span class="speed-bar-row__name speed-bar-row__name--muted">VLC</span>
+                <div class="race-row__bar"><div class="race-row__fill race-row__fill--vlc" id="race-4k-vlc" style="--w:100%;--p:1"></div></div>
+              </div>
+            </div>
+          </li>
+        </ul>
+
+        <p class="race-footnote">Benchmark on a single PC (Ryzen 5 3600, Radeon RX 6700 XT, Windows 10) against VLC 3.0.24. Launch to first frame on screen, median of 9 runs. Your results will vary.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREENS 4 & 5: FEATURES 2x2 (.g2, still silk-folds panels on lit sand) -->
+  <section class="section g2" id="features" aria-labelledby="features-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="features-h">Playback features</h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row m-nolift span-6">
+            <h3>Subtitle settings</h3>
+            <p>Load subtitles from subfolders.</p>
+            <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="11" data-fx-params='{"speed":0,"tone":1,"folds":0.65,"sheen":0.55,"calm":0.55,"calmY":0.85}'>
+              <div class="stage">
+                <div class="at-center" data-ui-loop>
+                  <div class="ui ui-panel ui-toggles" data-ui="toggles">
+                    <div class="ui-head">
+                      <svg class="ui-icon ui-toggles__ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9"/></svg>
+                      <div class="ui-title">Track rules</div>
+                      <span class="ui-spacer"></span>
+                      <div class="ui-meta" data-tg-count>3 of 3 on</div>
+                    </div>
+                    <ul class="ui-toggles__list">
+                      <li class="ui-tg">
+                        <span class="ui-tg__text"><span class="ui-tg__label">Preferred audio language</span><span class="ui-tg__sub">English, Italian</span></span>
+                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Preferred audio language"><i></i></button>
+                      </li>
+                      <li class="ui-tg">
+                        <span class="ui-tg__text"><span class="ui-tg__label">Forced subtitles rule</span><span class="ui-tg__sub">Use forced tracks</span></span>
+                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Forced subtitles rule"><i></i></button>
+                      </li>
+                      <li class="ui-tg">
+                        <span class="ui-tg__text"><span class="ui-tg__label">External subtitles</span><span class="ui-tg__sub">Scans folder and subfolders</span></span>
+                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="External subtitles"><i></i></button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card card--row m-nolift span-6">
+            <h3>Resume playback</h3>
+            <p>Resume unless near either end.</p>
+            <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="24" data-fx-params='{"speed":0,"tone":1,"folds":0.6,"sheen":0.5,"calm":0.55,"calmY":0.85}'>
+              <div class="stage">
+                <div class="at-center">
+                  <div class="ui ui-notify" data-ui="notify">
+                    <ul class="ui-notify__list" data-notify-list>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Resumed at 41:18<time>OSD</time></span><span class="ui-note__body">Night_Train_4K.mp4</span></span></li>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 6.5h2.5L9 3.5v9l-3.5-3H3z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Volume 75% · Speed 1.25x<time>1 s</time></span><span class="ui-note__body">Playback controls</span></span></li>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Screenshot saved<time>Ctrl+S</time></span><span class="ui-note__body">Video frame</span></span></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="grid">
+        <article class="card card--row m-nolift span-6">
+          <h3>Playlist shortcuts</h3>
+          <p>N plays the next file. P goes back.</p>
+          <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="37" data-fx-params='{"speed":0,"tone":1,"folds":0.62,"sheen":0.52,"calm":0.55,"calmY":0.85}'>
+            <div class="stage">
+              <div class="at-center">
+                <div class="ui ui-files" data-ui="files" data-reading="Scanning {n} of {total}">
+                  <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>14 video extensions recognised</span></div>
+                  <ul class="ui-files__grid">
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">City.mkv</span>
+                      <span class="ui-file__kind">MKV</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Dusk.mp4</span>
+                      <span class="ui-file__kind">MP4</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Rain.m4v</span>
+                      <span class="ui-file__kind">M4V</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Set.mov</span>
+                      <span class="ui-file__kind">MOV</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Clip.webm</span>
+                      <span class="ui-file__kind">WebM</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Sea.m2ts</span>
+                      <span class="ui-file__kind">M2TS</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Day.avi</span>
+                      <span class="ui-file__kind">AVI</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                    <li class="ui-file is-done">
+                      <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
+                      <span class="ui-file__name">Reel.ts</span>
+                      <span class="ui-file__kind">TS</span>
+                      <span class="ui-file__bar"><i></i></span>
+                      <span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card card--row m-nolift span-6">
+          <h3>Windows controls</h3>
+          <p>Press I for Picture-in-Picture.</p>
+          <div class="panel panel--flush">
+            <div class="dg" data-diagram><script type="application/json">{
+              "layout": "lanes",
+              "alt": "A double-clicked video enters Lanterna’s libmpv engine, splitting into hardware decoding, automatic audio and subtitles, and native Windows media keys and Picture-in-Picture.",
+              "curve": "curve",
+              "input": { "label": "video.mkv", "kindCompact": "pill", "icon": "video", "meta": "1080p" },
+              "core": { "label": "Lanterna", "icon": "ui:film" },
+              "lanes": [
+                { "label": "Video", "kindCompact": "pill", "icon": "ui:film", "meta": "Decode" },
+                { "label": "Tracks", "kindCompact": "pill", "icon": "ui:captions", "meta": "Auto" },
+                { "label": "PiP", "kindCompact": "pill", "icon": "ui:monitor", "meta": "Win 11" }
+              ],
+              "output": { "label": "First frame", "kindCompact": "pill", "icon": "ui:play", "done": true }
+            }</script></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 6: KEYBOARD & CONTROLS DECK (Beat 3: iris-opens transition onto surface-pairs band) -->
+  <section class="section ground-surface" id="controls" data-moment="iris-opens" data-moment-opts='{"from":"base"}' aria-labelledby="controls-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="controls-h">Player keyboard shortcuts</h2>
+        <p>Try a key or tap a shortcut. File commands and settings show a preview.</p>
+      </div>
+
+      <div class="kbd-deck ui" data-visual>
+        <div class="kbd-osd-bar">
+          <div class="kbd-osd-pill" id="deck-osd" role="status" aria-live="polite">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffc263" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
+            <span id="deck-osd-text">Playing · 1.0x · Space to pause</span>
+          </div>
+          <div class="kbd-speeds" role="group" aria-label="Playback speed">
+            <button class="kbd-speed-btn" type="button" data-speed="0.25" aria-pressed="false">0.25x</button>
+            <button class="kbd-speed-btn" type="button" data-speed="0.5" aria-pressed="false">0.5x</button>
+            <button class="kbd-speed-btn" type="button" data-speed="1" aria-pressed="true">1.0x</button>
+            <button class="kbd-speed-btn" type="button" data-speed="1.5" aria-pressed="false">1.5x</button>
+            <button class="kbd-speed-btn" type="button" data-speed="2" aria-pressed="false">2.0x</button>
+            <button class="kbd-speed-btn" type="button" data-speed="4" aria-pressed="false">4.0x</button>
+          </div>
+        </div>
+
+        <div class="kbd-grid">
+          <button class="kbd-key" type="button" data-key="Space">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16l10-8z M18 5v14 M21 5v14"/></svg>
+            <span class="kbd-cap">Space</span>
+            <span class="kbd-desc">Play or pause</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="ArrowLeft">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18 M8 7l-5 5 5 5 M16 7l5 5-5 5"/></svg>
+            <span class="kbd-cap">&larr; / &rarr;</span>
+            <span class="kbd-desc">Seek</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="KeyM">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z M16 9q3 3 0 6 M19 6q6 6 0 12"/></svg>
+            <span class="kbd-cap">M · &uarr; / &darr;</span>
+            <span class="kbd-desc">Volume</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="KeyF">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V4h5 M16 4h5v5 M21 15v5h-5 M8 20H3v-5"/></svg>
+            <span class="kbd-cap">F</span>
+            <span class="kbd-desc">Fullscreen</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="KeyI">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10V4H3v16h7 M12 12h9v7h-9z"/></svg>
+            <span class="kbd-cap">I</span>
+            <span class="kbd-desc">Picture-in-Picture</span>
+          </button>
+          <button class="kbd-key" type="button" title="N and P change files in the app" data-key="KeyN">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14l11-7z M19 5v14"/></svg>
+            <span class="kbd-cap">N / P</span>
+            <span class="kbd-desc">Tour chapters</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="Frame">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z M8 5v14 M16 5v14"/></svg>
+            <span class="kbd-cap">. / ,</span>
+            <span class="kbd-desc">Step one frame</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="CtrlO">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18V5h7l2 3h10v3 M2 19l3-8h17l-3 8z"/></svg>
+            <span class="kbd-cap">Ctrl+O</span>
+            <span class="kbd-desc">Open file</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="CtrlS">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h5l2-3h4l2 3h5v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>
+            <span class="kbd-cap">Ctrl+S</span>
+            <span class="kbd-desc">Screenshot</span>
+          </button>
+          <button class="kbd-key" type="button" data-key="CtrlComma">
+            <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10 M3 17h10m4 0h4 M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>
+            <span class="kbd-cap">Ctrl+,</span>
+            <span class="kbd-desc">Settings</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 7: DOWNLOAD & SYSTEM REQUIREMENTS (surface-pairs band 2, Calm) -->
+  <section class="section ground-surface" id="download" aria-labelledby="download-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="download-h">Download Lanterna</h2>
+        <p>Free for Windows and macOS. Install without administrator rights on Windows.</p>
+        <a class="link" href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a>
+      </div>
+      <div class="grid grid--top">
+        <div class="span-6 dl-card card m-nolift" data-platform="windows">
+          <h3>Windows</h3>
+          <ul class="rows" aria-label="Windows system requirements and install details">
+            <li><span class="rows__name">Operating system</span><span class="rows__value">Windows 10 (1809+) and 11, 64-bit</span></li>
+            <li><span class="rows__name">Install path</span><span class="rows__value">%LOCALAPPDATA%\<wbr>Programs\<wbr>Lanterna</span></li>
+            <li><span class="rows__name">Settings folder</span><span class="rows__value">%APPDATA%\<wbr>Lanterna</span></li>
+            <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with and Start menu</span></li>
+          </ul>
+          <div class="dl-file-row">
+            <img class="dl-icon" loading="lazy" src="lanterna.ico" width="72" height="72" alt="">
+            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.1.0-x64.exe</span>
+            <p class="dl-meta" data-dl-meta="windows">Version 0.1.0 · 36.4 MB</p>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-os="windows">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          </div>
+          <div class="dl-notes">
+            <p class="dl-note">The installer is unsigned. If Windows SmartScreen shows “Windows protected your PC”, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+          </div>
+        </div>
+        <div class="span-6 dl-card card m-nolift" data-platform="mac">
+          <h3>macOS</h3>
+          <ul class="rows" aria-label="macOS system requirements and install details">
+            <li><span class="rows__name">Operating system</span><span class="rows__value">macOS 14 Sonoma or later</span></li>
+            <li><span class="rows__name">Processor</span><span class="rows__value">Apple Silicon and Intel (universal app)</span></li>
+            <li><span class="rows__name">Install</span><span class="rows__value">Drag Lanterna to Applications</span></li>
+          </ul>
+          <div class="dl-file-row">
+            <img class="dl-icon" loading="lazy" src="lanterna.ico" width="72" height="72" alt="">
+            <span class="dl-file-name" data-dl-file="mac">Lanterna-0.1.0-macOS-universal.dmg</span>
+            <p class="dl-meta" data-dl-meta="mac">Version 0.1.0 · Universal disk image</p>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-os="mac">Download for Mac<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          </div>
+          <div class="dl-notes">
+            <p class="dl-note">The app is not notarized by Apple. If macOS blocks it on first launch, open <strong>System Settings</strong>, then <strong>Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong>, then confirm.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 8: OPEN FAQ (Calm before close) -->
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4">
+          <h2 id="faq-h">Questions about Lanterna</h2>
+          <p class="t-lead muted">Files, subtitles and saved settings.</p>
+          <a class="link" href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a>
+        </div>
+        <div class="span-6 start-7 faq">
+          <div class="faq__item">
+            <h3><img loading="lazy" src="assets/icons/video.svg" alt="" width="26" height="26">Which videos go in a playlist?</h3>
+            <p>Lanterna recognises 14 file extensions, including MKV, MP4, MOV, AVI and WebM.</p>
+          </div>
+          <div class="faq__item">
+            <h3>How does Lanterna find subtitles?</h3>
+            <p>Put them beside the video or in a subfolder. Lanterna loads them automatically.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Can I open a second video?</h3>
+            <p>Double-click another video to open it in the same window.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Does Lanterna remember my settings?</h3>
+            <p>Lanterna saves your volume, window size and position.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Can I use Lanterna on a Mac?</h3>
+            <p>Yes. Lanterna runs on macOS 14 Sonoma or later, on Apple Silicon and Intel. It is not notarized by Apple, so macOS blocks it on first launch. Open System Settings, then Privacy &amp; Security, scroll down and click <strong>Open Anyway</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- SCREEN 9: FOOTER.CLOSING (dealt footer-statement on sand + close-word) -->
+<footer class="footer closing footer--statement" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div>
+          <h2 id="close-h">Play your next video</h2>
+          <p class="t-lead">Free for Windows 10 and 11 and for macOS 14 or later.</p>
+        </div>
+        <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-btn>Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">Lanterna</p>
+    </div>
+
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 footer__col">
+          <h3>Player</h3>
+          <ul><li><a href="#playback">Playlists</a></li><li><a href="#speed">Startup speed</a></li></ul>
+        </div>
+        <div class="span-4 footer__col">
+          <h3>Playback</h3>
+          <ul><li><a href="#features">Features</a></li><li><a href="#controls">Shortcuts</a></li></ul>
+        </div>
+        <div class="span-4 footer__col">
+          <h3>Project</h3>
+          <ul><li><a href="https://github.com/Franz-89/lanterna-player" rel="noopener">GitHub</a></li><li><a href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a></li></ul>
+        </div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Lanterna</span>
+        <a href="https://mpv.io/" rel="noopener">Built on libmpv</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<nav class="actionbar" aria-label="Quick actions">
+  <a class="btn btn--primary" href="#download" data-download-label>Download for Windows</a>
+</nav>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/diagrams/mount.js"></script>
+<script type="module" src="lanterna.js"></script>
+</body>
+</html>

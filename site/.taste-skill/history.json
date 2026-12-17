@@ -1,0 +1,21 @@
+{
+ "palettes": [],
+ "types": [],
+ "dealt": [
+  "instrument",
+  "funnel",
+  "gabarito"
+ ],
+ "moments": [
+  {
+   "id": "iris-opens",
+   "at": "2026-12-16T16:23:26.124Z",
+   "seed": "90414d61"
+  },
+  {
+   "id": "word-highlight",
+   "at": "2026-12-16T16:23:26.124Z",
+   "seed": "90414d61"
+  }
+ ]
+}
