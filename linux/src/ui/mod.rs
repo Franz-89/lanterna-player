@@ -1638,7 +1638,8 @@ impl Inner {
     }
 
     /// A screen reader set the value of a slider (seconds for the seek bar, percent for the
-    /// volume): the same as dragging it there. Returns whether the value was taken.
+    /// volume): the same as dragging it there, except that a volume above zero unmutes, as the
+    /// keys do. Returns whether the value was taken.
     fn a11y_value(self: &Rc<Self>, id: WidgetId, value: f64) -> bool {
         if !self.s.borrow().wanted || !value.is_finite() {
             return false;
@@ -1656,6 +1657,10 @@ impl Inner {
             WidgetId::Volume => {
                 let v = value.clamp(0.0, 100.0).round();
                 self.controller.set_volume(v);
+                // Like the keys and the wheel: a volume above zero unmutes.
+                if v > 0.0 && self.controller.state().muted {
+                    self.controller.set_muted(false);
+                }
                 self.osd(&strings::volume(v), theme::OSD_HOLD);
             }
             _ => return false,
