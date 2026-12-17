@@ -192,11 +192,11 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
             _ => {}
         }
         if lock(&inner.queue).stop {
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Err(CoreError::Cancelled);
         }
         if began.elapsed() > JOB_TIMEOUT {
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Err(CoreError::Io("thumbnail generation timed out".into()));
         }
     }
@@ -208,6 +208,19 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<PathBuf> 
     }
     std::fs::rename(&frame, &job.out)?;
     Ok(job.out.clone())
+}
+
+/// Stops the current file and waits (up to 2 s) for its `EndFile`, so a late end-of-file
+/// event or frame of the abandoned file cannot leak into the next job.
+fn stop_and_drain(mpv: &Mpv) {
+    let _ = mpv.command(&["stop"]);
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(2) {
+        match mpv.wait_event(Duration::from_millis(100)) {
+            MpvEvent::EndFile { .. } | MpvEvent::Shutdown => break,
+            _ => {}
+        }
+    }
 }
 
 /// Removes leftover frames from the work directory before a job.
@@ -224,13 +237,14 @@ fn clear_frames(work: &Path) {
 /// The frame `vo=image` wrote for the current job. Its file name is not fixed: some mpv
 /// versions (0.41) keep counting across files in one instance (`00000002.jpg` for the
 /// second job), others restart at `00000001.jpg`. The directory is cleared before each job,
-/// so the one JPEG present is this job's.
+/// so normally one JPEG is present; if several are, the highest-numbered (newest) wins.
 fn find_frame(work: &Path) -> Option<PathBuf> {
     std::fs::read_dir(work)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .find(|p| is_jpeg(p) && p.is_file())
+        .filter(|p| is_jpeg(p) && p.is_file())
+        .max_by(|a, b| a.file_name().cmp(&b.file_name()))
 }
 
 fn is_jpeg(path: &Path) -> bool {
@@ -254,6 +268,9 @@ mod tests {
 
         let second = dir.path().join("00000002.jpg");
         std::fs::write(&second, b"frame").unwrap();
+        assert_eq!(find_frame(dir.path()), Some(second.clone()));
+
+        std::fs::write(dir.path().join("00000001.jpg"), b"older").unwrap();
         assert_eq!(find_frame(dir.path()), Some(second));
     }
 }
