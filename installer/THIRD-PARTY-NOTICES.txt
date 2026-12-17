@@ -2,17 +2,23 @@ Lanterna - third-party notices
 =============================
 
 Lanterna plays video through libmpv. The file libmpv-2.dll in this folder is built
-from unmodified source releases of mpv, FFmpeg and the libraries listed below, all
-linked into that single DLL. As a whole it is licensed under the GNU Lesser General
-Public License, version 2.1 or (at your option) any later version (LGPL-2.1-or-later);
-mpv is built with -Dgpl=false and FFmpeg without any GPL or non-free component.
+from unmodified source releases of mpv and the libraries listed below, linked into
+that DLL, except FFmpeg: FFmpeg is built as shared libraries, the DLLs avcodec-N.dll,
+avformat-N.dll, avutil-N.dll, avfilter-N.dll, swscale-N.dll and swresample-N.dll in this
+folder, which libmpv-2.dll uses, and ffmpeg.exe (the FFmpeg command-line program, linked
+against the same DLLs, which Lanterna runs to prepare video for casting to a TV). As a
+whole the set is licensed under the GNU Lesser General Public License, version 2.1 or
+(at your option) any later version (LGPL-2.1-or-later); mpv is built with -Dgpl=false
+and FFmpeg without any GPL, version 3 or non-free component (no x264, x265 or fdk-aac).
 The full licence texts are in the "licenses" folder next to this file
 (licenses\README.txt describes them and lists the exact build flags).
 
-Components of libmpv-2.dll
---------------------------
+Components of libmpv-2.dll and the FFmpeg DLLs
+---------------------------------------------
 mpv 0.42.0                 LGPL-2.1-or-later   https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
-FFmpeg 9.1                 LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+FFmpeg 9.1 (DLLs, ffmpeg.exe)  LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+AMF headers v1.5.3         MIT (headers only)  https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz
+nv-codec-headers n13.1.15.0  MIT (headers only)  https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.1.15.0.tar.gz
 libplacebo 7.387.0         LGPL-2.1-or-later   https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2
 FriBidi 1.0.18             LGPL-2.1-or-later   https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
 GNU libiconv 1.18          LGPL-2.1-or-later   https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz
@@ -37,13 +43,19 @@ libgcc, libstdc++          GPL-3.0 with the GCC Runtime Library Exception   http
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org).
 All rights reserved.
 
-Replacing libmpv-2.dll
-----------------------
-libmpv is a separate file, so you can use your own build. Close Lanterna, then replace
-libmpv-2.dll in this folder with a libmpv build of your own (any build that exports the
-standard libmpv 2.x client API, for example one made from a modified source release).
-Lanterna loads the file by that name from its own folder. Keep a copy of the original
-file if you want to go back.
+Replacing libmpv-2.dll and FFmpeg
+---------------------------------
+libmpv and FFmpeg are separate files, so you can use your own builds. Close Lanterna,
+then replace libmpv-2.dll in this folder with a libmpv build of your own (any build that
+exports the standard libmpv 2.x client API, for example one made from a modified source
+release). Lanterna loads the file by that name from its own folder. To use your own
+FFmpeg, replace the FFmpeg DLLs and ffmpeg.exe with builds of the same FFmpeg major
+version (the numbers in the DLL names must match), or build libmpv against yours with
+build-libmpv.sh. Keep a copy of the original files if you want to go back.
+
+The hardware encoders (AMD AMF, NVIDIA NVENC) and Windows Media Foundation in FFmpeg
+use the video driver or Windows through their own interfaces; no vendor library is
+shipped. The AMF and NVENC headers used to build them are MIT licensed.
 
 Source code and build script
 ----------------------------

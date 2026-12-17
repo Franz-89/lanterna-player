@@ -59,6 +59,10 @@ try {
     Check 'silent install exit code 0' ((Install $setup0 "$tmp\install.log") -eq 0)
     Check 'lanterna.exe installed' (Test-Path "$installDir\lanterna.exe")
     Check 'libmpv-2.dll installed' (Test-Path "$installDir\libmpv-2.dll")
+    Check 'ffmpeg.exe installed' (Test-Path "$installDir\ffmpeg.exe")
+    foreach ($n in 'avcodec', 'avformat', 'avutil', 'avfilter', 'swscale', 'swresample') {
+        Check "$n-*.dll installed" ((Get-ChildItem "$installDir\$n-*.dll" -ErrorAction SilentlyContinue | Measure-Object).Count -eq 1)
+    }
     Check 'licenses\README.txt installed' (Test-Path "$installDir\licenses\README.txt")
     Check 'licenses folder has all licence files' ((Get-ChildItem "$installDir\licenses" -Recurse -File).Count -eq (Get-ChildItem (Join-Path $root 'vendor\libmpv\licenses') -Recurse -File).Count)
     Check 'THIRD-PARTY-NOTICES.txt installed' (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt")
@@ -124,6 +128,7 @@ try {
     Check 'silent uninstall exit code 0' ($u.ExitCode -eq 0)
     for ($i = 0; $i -lt 20 -and (Test-Path $installDir); $i++) { Start-Sleep -Milliseconds 500 }  # uninstaller removes itself last
     Check 'install folder gone' (-not (Test-Path "$installDir\lanterna.exe"))
+    Check 'libmpv, FFmpeg DLLs and ffmpeg.exe gone' (-not (Test-Path "$installDir\libmpv-2.dll") -and -not (Test-Path "$installDir\ffmpeg.exe") -and -not (Get-ChildItem "$installDir\*.dll" -ErrorAction SilentlyContinue))
     Check 'licenses folder gone' (-not (Test-Path "$installDir\licenses"))
     Check 'THIRD-PARTY-NOTICES.txt gone' (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt"))
     Check 'Start menu shortcut gone' (-not (Test-Path $lnk))

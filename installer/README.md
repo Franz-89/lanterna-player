@@ -9,7 +9,7 @@ powershell -File installer\build.ps1            # version from windows\Cargo.tom
 powershell -File installer\build.ps1 -Version 0.1.1
 ```
 
-The script builds `lanterna.exe` in release mode, checks that `libmpv-2.dll` is next to it (and that `vendor\libmpv\licenses\README.txt` exists, otherwise it fails early) and compiles `lanterna.iss` with `ISCC.exe`. Output: `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned).
+The script builds `lanterna.exe` in release mode, checks that `libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, `avformat-N.dll`, `avutil-N.dll`, `avfilter-N.dll`, `swscale-N.dll`, `swresample-N.dll`) and `ffmpeg.exe` are next to it (they are copied from `vendor\libmpv\` into `target\release\` by `windows\build.rs`; and that `vendor\libmpv\licenses\README.txt` exists, otherwise it fails early) and compiles `lanterna.iss` with `ISCC.exe`. Output: `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned).
 
 ## What it registers
 
@@ -27,8 +27,9 @@ The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app se
 
 libmpv is an LGPL build made by `windows/tools/build-libmpv.sh`. The installer ships:
 
+- `{app}\libmpv-2.dll`, FFmpeg's DLLs and `ffmpeg.exe` (the DLL names carry FFmpeg's library version, so `lanterna.iss` installs them with wildcards): they must stay in the same folder as `lanterna.exe`;
 - `{app}\licenses\` with the licence texts from `vendor\libmpv\licenses\` (`README.txt` lists every component, its version, licence and source URL);
-- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
+- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` and the FFmpeg DLLs with other builds, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
 
 Both are removed on uninstall. Never ship a GPL libmpv build.
 

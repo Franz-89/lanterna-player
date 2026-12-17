@@ -14,7 +14,8 @@ fn main() {
     copy_licences();
 }
 
-/// Copies `vendor/libmpv/libmpv-2.dll` into `target/<profile>/` (and `deps/` so `cargo test` finds it too).
+/// Copies `vendor/libmpv/libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, ...) and `ffmpeg.exe` into `target/<profile>/`,
+/// the layout the installer produces (libmpv loads the FFmpeg DLLs from the executable's folder).
 fn copy_libmpv() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let src = manifest.join("../vendor/libmpv/libmpv-2.dll");
@@ -29,13 +30,27 @@ fn copy_libmpv() {
         println!("cargo:warning=cannot locate the target directory from {}", out.display());
         return;
     };
-    let dst = profile_dir.join("libmpv-2.dll");
-    let up_to_date = match (fs::metadata(&dst), fs::metadata(&src)) {
+    copy_if_changed(&src, &profile_dir.join("libmpv-2.dll"));
+    // The other binaries of the libmpv build: FFmpeg's DLLs and the ffmpeg program.
+    let Ok(entries) = fs::read_dir(src.parent().expect("vendor/libmpv")) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let is_ffmpeg_dll = name.ends_with(".dll")
+            && ["avcodec-", "avformat-", "avutil-", "avfilter-", "swscale-", "swresample-"].iter().any(|p| name.starts_with(p));
+        if is_ffmpeg_dll || name == "ffmpeg.exe" {
+            println!("cargo:rerun-if-changed={}", entry.path().display());
+            copy_if_changed(&entry.path(), &profile_dir.join(entry.file_name()));
+        }
+    }
+}
+
+fn copy_if_changed(src: &std::path::Path, dst: &std::path::Path) {
+    let up_to_date = match (fs::metadata(dst), fs::metadata(src)) {
         (Ok(a), Ok(b)) => a.len() == b.len() && a.modified().ok() >= b.modified().ok(),
         _ => false,
     };
-    if !up_to_date && let Err(e) = fs::copy(&src, &dst) {
-        println!("cargo:warning=cannot copy libmpv-2.dll to {}: {e}", dst.display());
+    if !up_to_date && let Err(e) = fs::copy(src, dst) {
+        println!("cargo:warning=cannot copy {} to {}: {e}", src.display(), dst.display());
     }
 }
 

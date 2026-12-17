@@ -4,7 +4,7 @@
 #ifndef AppVersion
   #error Pass the version with /DAppVersion=x.y.z (installer\build.ps1 does it).
 #endif
-; Folder holding lanterna.exe and libmpv-2.dll.
+; Folder holding lanterna.exe, libmpv-2.dll, the FFmpeg DLLs and ffmpeg.exe.
 #ifndef BuildDir
   #define BuildDir "..\target\release"
 #endif
@@ -82,6 +82,15 @@ Name: "autoupdate"; Description: "{cm:AutoUpdateTask}"
 [Files]
 Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
+; FFmpeg as shared libraries (libmpv-2.dll and ffmpeg.exe use them; the version number is part of the file names) and
+; the ffmpeg program. They must stay next to lanterna.exe: libmpv-2.dll finds its FFmpeg DLLs there. Removed on uninstall.
+Source: "{#BuildDir}\avcodec-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\avformat-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\avutil-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\avfilter-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\swscale-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\swresample-*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Source: "..\vendor\libmpv\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion

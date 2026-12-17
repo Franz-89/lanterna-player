@@ -27,8 +27,12 @@ if (-not (Test-Path $Iscc)) {
 if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
 cargo build --release -p lanterna
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-foreach ($f in 'target\release\lanterna.exe', 'target\release\libmpv-2.dll') {
+foreach ($f in 'target\release\lanterna.exe', 'target\release\libmpv-2.dll', 'target\release\ffmpeg.exe') {
     if (-not (Test-Path $f)) { throw "Missing $f" }
+}
+# FFmpeg's DLLs carry the library version in their names (avcodec-63.dll): exactly one of each must be there.
+foreach ($n in 'avcodec', 'avformat', 'avutil', 'avfilter', 'swscale', 'swresample') {
+    if ((Get-ChildItem "target\release\$n-*.dll" -ErrorAction SilentlyContinue | Measure-Object).Count -ne 1) { throw "Expected exactly one target\release\$n-*.dll (copy the whole libmpv build into vendor\libmpv and rebuild)" }
 }
 
 $isccArgs = @("/DAppVersion=$Version", "/DBuildDir=$root\target\release")

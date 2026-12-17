@@ -242,6 +242,86 @@
 - [x] Windows: selettore nel pannello impostazioni
 - [x] Verifica: test e clippy; prova reale con 1080p, 4K e un video piccolo su questo schermo per ogni scelta, con catture
 
+### 3.L Trasmissione alla TV: base comune e DLNA
+
+- Richiesta del 2026-12-17: trasmettere il video ai televisori. Obiettivo: fare meglio di VLC in ogni aspetto (salti, sottotitoli, carico sul PC, qualità).
+- Ordine deciso con l'utente: prima DLNA, provato sul suo televisore LG (webOS, che non ha Google Cast ma supporta DLNA); poi Google Cast (3.N). LG e Samsung, le marche più diffuse, supportano entrambe DLNA e nessuna delle due ha Google Cast.
+- AirPlay non si fa su Windows: Apple non pubblica il protocollo per l'invio e non lo concede alle app Windows; le implementazioni esistenti sono ricostruite e si rompono con gli aggiornamenti di tvOS. Si fa sul Mac con le API di sistema (Fase 4).
+- Come fa VLC 3.0 (letto nel sorgente, `modules/stream_out/chromecast`): reimpacchetta sempre tutto in un flusso MKV/WebM continuo dal proprio server; passano H.264, VP8, VP9, HEVC (non sul primo Chromecast), MP3, Opus, Vorbis, AAC fino a 2 canali; il resto lo converte con x264 solo su processore (1080p o 720p) e l'audio in MP3; nessun sottotitolo; avviso "consuma batteria" prima di convertire.
+- Base comune a DLNA e Google Cast:
+  - Tre casi per ogni file, decisi da una tabella di compatibilità nel nucleo (contenitore, codec video e audio, profilo, 10 bit, HDR, canali) e dalle capacità del dispositivo (per DLNA l'elenco `GetProtocolInfo` del televisore più una tabella per marca; per Google Cast i record TXT mDNS `md` e `ca`): diretto (file originale così com'è, nessun carico sul PC); reimpacchettamento (video copiato, audio convertito se il televisore non lo legge); conversione (video ricodificato su GPU, 1080p di default, 720p a scelta o con rete debole, 4K solo se il file lo è già e il televisore lo regge; HDR verso televisori SDR con tone mapping).
+  - GPU solo dove serve: decodifica D3D11VA, ridimensionamento e tone mapping su GPU, codifica NVENC (NVIDIA), AMF (AMD) o QSV (Intel); ripiego sull'encoder di Windows (`h264_mf`) a 720p. L'audio si converte sul processore (costo trascurabile). Bitrate generoso (circa 8–12 Mbit/s a 1080p): in rete locale compensa la minore efficienza degli encoder GPU. x264 escluso (GPL); OpenH264 escluso (brevetti se compilato da noi).
+  - FFmpeg ricompilato come librerie condivise usate da libmpv e da un piccolo `ffmpeg.exe` che prepara il flusso in un processo separato (se si blocca, il lettore non crolla). Si aggiungono solo: muxer mpegts, mp4, hls e webvtt; encoder aac, ac3, webvtt e quelli GPU; i filtri necessari. Resta tutto LGPL. Obiettivo: installer al massimo 4 MB più grande.
+  - Indice dei fotogrammi chiave letto dal file (Cues di MKV, `stss` di MP4, nessuna decodifica): serve per ripartire da un punto qualsiasi quando il video si copia.
+  - Server HTTP proprio, solo sull'interfaccia di rete locale, con un percorso casuale per sessione: serve solo il file in trasmissione, i suoi sottotitoli e la copertina. Richieste `Range` per i file diretti.
+  - Firewall: il televisore deve scaricare dal PC e rispondere alla ricerca. L'installazione è per utente e senza permessi di amministratore, quindi la regola (HTTP e SSDP/mDNS) si aggiunge al primo uso, con una sola richiesta UAC e una spiegazione. Sulle reti "Pubbliche" un messaggio spiega come procedere.
+  - Interfaccia: pulsante di trasmissione nella barra dei controlli, visibile solo se c'è un dispositivo; elenco dei dispositivi; durante la trasmissione la finestra diventa un telecomando (copertina o fotogramma, avanzamento, play/pausa, salti, volume del televisore, tracce). Alla fine della trasmissione la riproduzione riprende sul PC dallo stesso punto. Il PC non va in sospensione durante la trasmissione. Impostazione della qualità (Auto, 1080p, 720p). Testi nuovi nei file `i18n/`, tradotti da Codex.
+- DLNA (UPnP AV):
+  - Ricerca con SSDP (`M-SEARCH` di `urn:schemas-upnp-org:device:MediaRenderer:1`), descrizione del dispositivo, comandi SOAP ai servizi AVTransport (`SetAVTransportURI` con metadati DIDL-Lite, `Play`, `Pause`, `Seek`, `Stop`, `GetPositionInfo`), RenderingControl (volume) e ConnectionManager (`GetProtocolInfo`). Stato letto a intervalli regolari; eventi GENA solo se servono.
+  - Diretto: il file originale con le intestazioni DLNA (`contentFeatures.dlna.org` con `DLNA.ORG_OP=01`); il televisore salta da solo, anche dal suo telecomando. Su un LG recente la maggior parte dei file è in questo caso (MKV, MP4, H.264, HEVC, VP9, AV1 sui modelli recenti, AC3, E-AC3; DTS dipende dall'anno).
+  - Reimpacchettamento e conversione (deciso con la prova preliminare): flusso MPEG-TS continuo con lunghezza stimata e salti in byte (`DLNA.ORG_OP=01`, `Content-Length` stimata, risposte 206). Il televisore chiede una posizione in byte proporzionale al tempo; Lanterna la converte nel minuto corrispondente e fa ripartire `ffmpeg` da lì con `-copyts`, così il televisore mostra il tempo giusto. Funziona anche con i salti fatti dal telecomando del televisore.
+    - Precisione: con la stima l'arrivo può sbagliare di qualche secondo. Se il salto parte da Lanterna, si usa il minuto chiesto invece della conversione dai byte. La lunghezza si stima dal bitrate di uscita (video copiato: bitrate del file; conversione: bitrate scelto più l'audio).
+    - All'avvio il televisore chiede anche la fine del flusso: si risponde senza avviare la conversione.
+    - Scartati: lista HLS (il LG non la dichiara; scarica gli spezzoni ma non parte) e salti a tempo con `TimeSeekRange.dlna.org` (`DLNA.ORG_OP=10`: il LG chiede il minuto, poi chiude dopo 0,2 s e resta fermo, anche con `-copyts`). Ripiego per altri televisori, se servisse: salto comandato da Lanterna con un nuovo `SetAVTransportURI` dal nuovo punto.
+  - In un flusso continuo i dati partono verso il televisore appena prodotti, quindi il primo invio dopo un salto è già piccolo; il tempo che conta è quello per riaprire il file e preparare l'encoder, da tenere basso.
+  - Sottotitoli: quelli dentro un file diretto li mostra il televisore; quelli esterni testuali (SRT) passati con `CaptionInfo.sec` e metadati DIDL-Lite (verificato sul LG); se sono ASS o a immagine (PGS, VobSub), convertiti in SRT quando possibile, altrimenti stampati nel video con la conversione.
+- Prova preliminare del 2026-12-17 sul televisore dell'utente, LG OLED55C31LA (OLED C3 del 2023, webOS), con lo strumento di prova in Python e l'`ffmpeg` di sviluppo:
+  - Al primo invio da un PC nuovo il televisore chiede sullo schermo di consentire la connessione; finché non si accetta, `Play` non risponde e lo stato resta `TRANSITIONING`. L'interfaccia deve dire di accettare sul televisore.
+  - `GetProtocolInfo`: 68 voci (MP4, MKV, AVI, MPEG-TS, WMV/ASF, MPEG, molti formati audio); nessuna lista HLS.
+  - Riprodotti senza conversione: MP4 H.264 1080p, MKV H.264 con DTS 5.1 (audio sentito), HEVC 10 bit HDR10 4K. SRT esterno mostrato.
+  - Avvio: circa 7 s con il lettore del televisore chiuso, 2,5–4 s con il lettore già aperto. `Play` resta in attesa finché la riproduzione non parte (fino a 7,6 s): i comandi vanno mandati senza bloccare l'interfaccia.
+  - Salti sui file diretti: il comando `Seek` risponde in 130–500 ms e la riproduzione riprende dopo 0,7–1,3 s, dal fotogramma chiave precedente al punto chiesto.
+  - Salti con flusso continuo e salti in byte: video copiato con audio convertito circa 1,1 s; conversione con AMF o Media Foundation 1–1,7 s.
+  - Primo byte da `ffmpeg` (a caldo): video copiato circa 50 ms, AMF 180–240 ms, Media Foundation 150–220 ms. Su questo PC (Radeon RX 6700 XT) `h264_mf` è veloce quanto AMF.
+  - Rete: il file da 24 MB è stato scaricato dal televisore in circa 2 s (circa 100 Mbit/s in Wi-Fi).
+  - VLC non trasmette in DLNA su Windows (solo Chromecast), quindi per DLNA non c'è un confronto diretto.
+- Dispositivi di prova: il televisore LG dell'utente.
+- Obiettivi misurati sul LG: immagine sul televisore dopo un salto (diretto e reimpacchettamento circa 1 s, conversione sotto 1,5 s), carico di processore e GPU, qualità.
+
+- [x] Prova preliminare con l'`ffmpeg` di sviluppo e il LG: elenco dei formati accettati (`GetProtocolInfo` e prove reali), salti sui file diretti, modi per i flussi convertiti, sottotitoli esterni; tempi di avvio e di salto misurati. Decisioni annotate qui
+- Build fatta il 2026-12-17 (`windows/tools/build-libmpv.sh`): FFmpeg 9.1 LGPL condiviso (`avcodec-63`, `avformat-63`, `avutil-61`, `avfilter-12`, `swscale-10`, `swresample-7`), libmpv collegata a quelle, `ffmpeg.exe` da 0,5 MB. Aggiunti muxer mpegts, mp4, hls, webvtt, srt, adts; encoder aac, ac3, webvtt, srt, h264/hevc AMF, NVENC e Media Foundation; intestazioni AMF 1.5.3 e nv-codec-headers 13.1.15.0 (MIT). `scale_d3d11` disponibile.
+  - Misure: file installati 58,7 MB (+7,1 MB), installer 19,51 MB (+0,74 MB); avvio invariato (1080p 171–183 ms, 4K HDR 256–260 ms, uguale alla build vecchia nelle stesse prove). Test e clippy del workspace passano; flusso e salti sul LG rifatti con il nuovo `ffmpeg.exe` (video copiato e AMF).
+  - QSV (Intel) non incluso: libvpl 2.17 non compila con mingw senza patch. Le GPU Intel restano coperte da Media Foundation.
+  - AMF non accetta video a 10 bit in H.264: nella conversione serve `format=nv12` (o `scale_d3d11`) prima dell'encoder.
+  - `core/src/mpv.rs` carica libmpv con `LOAD_WITH_ALTERED_SEARCH_PATH`, così le DLL di FFmpeg si trovano accanto a libmpv anche nei test.
+  - Da ricordare: se cambia la versione di FFmpeg i nomi delle DLL cambiano, e l'installer deve togliere quelle vecchie; il nuovo installer della 3.J deve includere le DLL di FFmpeg e `ffmpeg.exe`. L'avviso di AMD nelle intestazioni AMF (nessuna licenza sui brevetti H.264/HEVC/AAC) va valutato insieme agli obblighi della Fase 5.
+- [x] Build: FFmpeg come librerie condivise, libmpv collegata a quelle, `ffmpeg.exe` piccolo con muxer, encoder AAC/AC3/WebVTT/GPU e filtri; licenze e note aggiornate; app invariata (test, avvio e dimensione misurati)
+- [ ] Nucleo: tabella di compatibilità (diretto, reimpacchettamento, conversione) per file e dispositivo, con test sui campioni
+- [ ] Nucleo: indice dei fotogrammi chiave, con test
+- [ ] Windows: server HTTP con `Range` e intestazioni DLNA, percorso casuale e solo rete locale; regola del firewall al primo uso
+- [ ] Windows: DLNA, cioè ricerca SSDP, descrizione del dispositivo, AVTransport, RenderingControl, ConnectionManager, stato a intervalli
+- [ ] Trasmissione diretta dei file compatibili, con sottotitoli
+- [ ] Reimpacchettamento e conversione su GPU (NVENC, AMF, QSV, ripiego `h264_mf`) a 1080p, 720p o 4K, tone mapping HDR, sottotitoli stampati nel video; salti in byte sul flusso continuo con lunghezza stimata
+- [ ] Interfaccia: pulsante, elenco dei dispositivi, telecomando, ripresa sul PC alla fine, nessuna sospensione, impostazione della qualità, testi in tutte le lingue
+- [ ] Verifica: test e clippy; prova reale sul LG con i tre casi (MP4 H.264, MKV H.264 + DTS, AVI/WMV, 4K HDR, sottotitoli SRT, ASS e PGS); salti ripetuti, cambio di traccia, perdita della rete; tempi e carico misurati
+
+### 3.M Release 0.4.0
+
+- [ ] Versione 0.4.0, installer costruito e provato, release `v0.4.0` su GitHub; aggiornamento automatico dalla 0.3.0
+- [ ] Sito: trasmissione alla TV descritta, dimensione dell'installer aggiornata, verificato online
+
+### 3.N Google Cast
+
+- Da confermare con l'utente dopo la 3.M: per provarlo serve un dispositivo Google (Chromecast con Google TV o simile), perché il LG non ha Google Cast.
+- Riusa la base comune della 3.L (tabella di compatibilità, server HTTP, conversione su GPU, interfaccia).
+- Protocollo Cast (CASTV2: TLS + protobuf sulla porta 8009) con il ricevitore predefinito di Google (nessuna registrazione); TLS tramite SChannel di Windows per non aggiungere peso. Ricerca dei dispositivi con mDNS (`_googlecast._tcp`), con l'API di Windows se disponibile dalla 1809, altrimenti in Rust.
+- Diretto: il file originale; il televisore salta da solo con le richieste `Range`.
+- Reimpacchettamento e conversione con spezzoni HLS a richiesta (come Plex e Jellyfin): la lista completa del film si genera subito dall'indice dei fotogrammi chiave, così il televisore conosce la durata e i salti sono suoi. Lo spezzone richiesto si prepara al momento; quando arriva una richiesta lontana dalla posizione corrente, il lavoro in corso si annulla e riparte da lì. Si prepara qualche spezzone in anticipo e si cancellano quelli vecchi.
+  - Con video copiato: confini sui fotogrammi chiave del file, raggruppati fino a circa 4 s. Un file con fotogrammi chiave ogni 10 s dà spezzoni da 10 s: inevitabile senza ricodificare.
+  - Con conversione: spezzoni fissi da 2 s, ognuno inizia con un fotogramma chiave.
+  - Invio progressivo: ogni spezzone si produce in frammenti fMP4 da circa 0,5 s, sempre della stessa durata, che partono verso il televisore mentre lo spezzone è ancora in preparazione (HTTP chunked). I frammenti non richiedono fotogrammi chiave e aggiungono poche centinaia di byte ciascuno, quindi non pesano né sulla qualità né sulle prestazioni: farli crescere dopo un salto non darebbe vantaggi.
+  - Avvio anticipato: se il salto parte da Lanterna, la preparazione dello spezzone di destinazione inizia subito, in parallelo con il comando al televisore, invece di aspettare la sua richiesta.
+- Sottotitoli: testuali (SRT, ASS, WebVTT, quelli dentro il file) convertiti in WebVTT e mandati come tracce (gli ASS perdono lo stile); a immagine (PGS, VobSub) stampati nel video con la conversione.
+- Dispositivi di prova: da decidere con l'utente. Ricerca del 2026-12-17: l'emulatore Android TV di Android Studio e Android dentro Docker su Windows non risultano utilizzabili come ricevitori Cast (le guide di Google presuppongono un dispositivo fisico; l'emulatore e Docker Desktop stanno dietro una rete virtuale che non fa passare la ricerca mDNS). Non esiste un ricevitore Cast open source completo. Serve un dispositivo vero sulla stessa rete.
+
+- [ ] Prova preliminare con l'`ffmpeg` di sviluppo e un dispositivo Google: lista HLS scritta a mano, spezzoni da 2, 4 e 6 s, invio progressivo a frammenti da 0,5 s; tempi di avvio e di salto misurati, anche con VLC. Decisioni annotate qui
+- [ ] Nucleo: lista HLS (video copiato e conversione), con test
+- [ ] Windows: ricerca mDNS e protocollo Cast (connessione, avvio, play/pausa, salti, volume, stato, tracce, disconnessione)
+- [ ] Trasmissione diretta, con sottotitoli in WebVTT
+- [ ] Spezzoni a richiesta con reimpacchettamento e conversione: annullamento e ripartenza sui salti, anticipo, pulizia, invio progressivo, avvio anticipato
+- [ ] Verifica: test e clippy; prova reale con i tre casi e i sottotitoli; salti ripetuti, cambio di traccia, perdita della rete; tempi e carico confrontati con VLC
+- [ ] Release e sito aggiornati
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
@@ -254,6 +334,7 @@
 - [ ] Controlli sovrapposti, barra dei menu, schermo intero nativo
 - [ ] Now Playing, Picture-in-Picture, gesti del trackpad
 - [ ] Associazione dei formati, firma e notarizzazione
+- [ ] AirPlay verso Apple TV e televisori compatibili con le API di sistema (AVKit), riusando server HTTP, tabella di compatibilità e spezzoni HLS della 3.L e della 3.N; DLNA e Google Cast come su Windows
 
 ## Fase 5 — Rilascio
 
