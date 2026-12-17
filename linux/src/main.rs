@@ -8,6 +8,7 @@ mod look360;
 mod menu;
 mod mpris;
 mod portal;
+mod session_end;
 mod startup;
 mod strings;
 mod theme;
@@ -154,14 +155,8 @@ fn main() -> glib::ExitCode {
         session.controller.shutdown();
     });
 
-    // SIGTERM and SIGINT close the window like the close button does, so size and volume are saved.
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        let app = app.clone();
-        on_unix_signal(signal, move || match app.active_window() {
-            Some(window) => window.close(),
-            None => app.quit(),
-        });
-    }
+    // Logout, shutdown and the stop signals save the resume position and the settings first.
+    session_end::install(&app, &controller);
 
     // Another instance already running means this process only forwards its file and exits.
     if app.register(gio::Cancellable::NONE).is_ok() {
@@ -172,7 +167,7 @@ fn main() -> glib::ExitCode {
 
 /// Runs `handler` on the main loop whenever the process gets `signal`. The glib bindings do not
 /// wrap `g_unix_signal_add`, so it is called directly; the handler lives as long as the process.
-fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
+pub(crate) fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
     unsafe extern "C" fn trampoline(data: *mut std::ffi::c_void) -> std::ffi::c_int {
         // SAFETY: `data` is the leaked `Box<Box<dyn Fn()>>` made below, never freed; the source
         // is attached to the default context, so this runs on the main thread that created it.
