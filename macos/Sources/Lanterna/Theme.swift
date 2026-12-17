@@ -94,6 +94,20 @@ enum Theme {
     /// Space between the groups of the bar (Windows uses a literal 8).
     static let barGroupGap: CGFloat = 8
 
+    // MARK: Audio window
+
+    /// The compact audio window's layout area (below the title bar) and its narrowest width.
+    static let audioClientW: CGFloat = 440
+    static let audioClientH: CGFloat = 160
+    static let audioMinW: CGFloat = 360
+    static let audioPad: CGFloat = 16
+    static let audioBarH: CGFloat = 66
+    /// Corner radius of the bar beside the cover (the other bars are capsules).
+    static let audioBarRadius: CGFloat = 12
+    static let audioCoverRadius: CGFloat = 10
+    /// Side of the large cover in fullscreen, as a share of the shorter side of the window.
+    static let audioCoverFraction: CGFloat = 0.40
+
     // MARK: Top bar
 
     static let topH: CGFloat = 96

@@ -65,8 +65,9 @@ final class LookController: NSObject {
         NotificationCenter.default.post(
             name: .lanternaSphereChanged, object: nil,
             userInfo: ["videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))])
-        apply(info.projection)
-        if info.projection.kind == .cubemap || info.projection.kind == .mesh { osd(Strings.osd360Unsupported) }
+        // An audio file has no picture to look around in, whatever its cover says.
+        apply(info.kind == .audio ? Look360Defaults.flat : info.projection)
+        if info.kind == .video, info.projection.kind == .cubemap || info.projection.kind == .mesh { osd(Strings.osd360Unsupported) }
     }
 
     /// No video any more (the file could not be played).

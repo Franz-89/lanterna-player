@@ -10,12 +10,25 @@ enum PipBarItem: CaseIterable {
     case restore, playPause, close
 }
 
-/// Which bar is shown: the full one, or the compact one of Picture-in-Picture.
+/// Which bar is shown: the full one, the compact one of Picture-in-Picture, or the two-row one beside the cover
+/// in the compact audio window.
 enum BarMode: Equatable {
-    case full, pip
+    case full, pip, audio
 
-    var height: CGFloat { self == .pip ? Theme.pipBarH : Theme.barH }
-    var margin: CGFloat { self == .pip ? Theme.pipBarMargin : Theme.barMargin }
+    var height: CGFloat {
+        switch self {
+        case .full: Theme.barH
+        case .pip: Theme.pipBarH
+        case .audio: Theme.audioBarH
+        }
+    }
+    var margin: CGFloat {
+        switch self {
+        case .full: Theme.barMargin
+        case .pip: Theme.pipBarMargin
+        case .audio: Theme.audioPad
+        }
+    }
     var maxWidth: CGFloat { self == .pip ? Theme.pipBarMaxW : Theme.barMaxW }
 }
 
@@ -40,6 +53,29 @@ enum BarLayout {
             .restore: box(Theme.pipBarPad, Theme.buttonSize),
             .playPause: box(((width - Theme.playSize) / 2).rounded(), Theme.playSize),
             .close: box(width - Theme.pipBarPad - Theme.buttonSize, Theme.buttonSize),
+        ]
+    }
+
+    /// The audio bar, two rows: the times and the seek bar on top, the buttons and the volume below. Only the
+    /// controls of the audio window are listed (no subtitles, no fullscreen).
+    static func audioFrames(width: CGFloat) -> [BarItem: CGRect] {
+        let timeY: CGFloat = 14, controlsY: CGFloat = 46
+        func button(_ x: CGFloat, _ side: CGFloat) -> CGRect { CGRect(x: x, y: controlsY - side / 2, width: side, height: side) }
+        let small: CGFloat = 28, play: CGFloat = 36, pad: CGFloat = 8
+        let elapsed = CGRect(x: pad, y: timeY - 10, width: 47, height: 20)
+        let total = CGRect(x: width - pad - 54, y: timeY - 10, width: 54, height: 20)
+        let seekX = elapsed.maxX + 8
+        let volumeW = min(max(width - 148, 34), Theme.volumeW)
+        let volumeX = width - pad - volumeW
+        return [
+            .elapsed: elapsed,
+            .seek: CGRect(x: seekX, y: timeY - Theme.seekTrackH / 2, width: max(total.minX - seekX - 8, 1), height: Theme.seekTrackH),
+            .total: total,
+            .previous: button(pad, small),
+            .playPause: button(pad + small, play),
+            .next: button(pad + small + play, small),
+            .mute: button(volumeX - small - 6, small),
+            .volume: CGRect(x: volumeX, y: controlsY - Theme.volumeTrackH / 2, width: volumeW, height: Theme.volumeTrackH),
         ]
     }
 
