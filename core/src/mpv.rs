@@ -802,6 +802,20 @@ struct RenderShared {
     active: Mutex<bool>,
 }
 
+/// `glFenceSync` as libmpv's render API sees it: creates no sync object and returns null.
+///
+/// libmpv 0.40 and 0.41 create a fence after every rendered frame and delete it only when they
+/// swap buffers themselves, which never happens with the render API (the host presents), so one
+/// fence leaks per frame (mpv issue #17217, fixed after 0.41). With Mesa drivers such as virgl
+/// each fence holds a file descriptor, and the process stops at the descriptor limit after about
+/// half a minute of video; elsewhere it leaks a little driver memory per frame. Every libmpv use
+/// of the result checks for null, so mpv simply stops creating these fences, as fixed versions
+/// do. The only other libmpv user is the reuse guard of persistently mapped upload buffers,
+/// needed only by direct rendering, which the player turns off with the render API.
+unsafe extern "C" fn no_fence_sync(_condition: u32, _flags: u32) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
 unsafe extern "C" fn gl_proc_trampoline(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
     if ctx.is_null() || name.is_null() {
         return std::ptr::null_mut();
@@ -810,6 +824,9 @@ unsafe extern "C" fn gl_proc_trampoline(ctx: *mut c_void, name: *const c_char) -
     // can call this function; `name` is a NUL-terminated string owned by libmpv.
     let (shared, name) = unsafe { (&*(ctx as *const RenderShared), CStr::from_ptr(name)) };
     let Ok(name) = name.to_str() else { return std::ptr::null_mut() };
+    if name == "glFenceSync" {
+        return no_fence_sync as *mut c_void;
+    }
     // A panic must not unwind into C.
     catch_unwind(AssertUnwindSafe(|| (shared.callbacks.get_proc_address)(name))).unwrap_or(0) as *mut c_void
 }
@@ -950,5 +967,23 @@ mod tests {
         assert!(missing_optional_option("osc", ERROR_OPTION_NOT_FOUND));
         assert!(!missing_optional_option("osc", -7));
         assert!(!missing_optional_option("hwdec", ERROR_OPTION_NOT_FOUND));
+    }
+
+    #[test]
+    fn render_api_hides_fence_sync_and_passes_other_names_through() {
+        let shared = RenderShared {
+            callbacks: GlRenderCallbacks {
+                get_proc_address: Box::new(|name| if name == "glClear" { 0x1234 } else { 0x5678 }),
+                on_update: Box::new(|| {}),
+            },
+            active: Mutex::new(true),
+        };
+        let ctx = (&shared as *const RenderShared).cast_mut().cast::<c_void>();
+        // SAFETY: `ctx` points to `shared`, alive for the whole test; names are NUL-terminated.
+        let lookup = |name: &CStr| unsafe { gl_proc_trampoline(ctx, name.as_ptr()) } as usize;
+        assert_eq!(lookup(c"glClear"), 0x1234);
+        assert_eq!(lookup(c"glFenceSync"), no_fence_sync as *const () as usize);
+        // SAFETY: the stub takes plain values and touches nothing.
+        assert!(unsafe { no_fence_sync(0x9117, 0) }.is_null());
     }
 }
