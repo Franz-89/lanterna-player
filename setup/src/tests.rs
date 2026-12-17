@@ -23,6 +23,8 @@ fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
     // Finishing is announced after the last cancellation check: the swap runs to the end.
     assert!(result.is_ok(), "{result:?}");
     assert!(engine.paths().install_dir.exists());
+    // The sandbox registry subtree must not outlive the test.
+    engine.registry.clear_sandbox().unwrap();
 }
 
 #[test]

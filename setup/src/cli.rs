@@ -142,8 +142,13 @@ fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Re
         std::fs::create_dir_all(root)?;
     }
     let path = log_path(path, test_root);
-    let file = OpenOptions::new().create(true).append(true).open(&path)
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)
         .map_err(|error| io::Error::new(error.kind(), format!("Cannot open log {}: {error}", path.display())))?;
+    // The log is UTF-8 (Windows error texts carry accents). A BOM on a new file lets Windows
+    // PowerShell 5.1 and Notepad read it as UTF-8 instead of the ANSI code page.
+    if file.metadata().map(|meta| meta.len() == 0).unwrap_or(false) {
+        let _ = file.write_all(b"\xEF\xBB\xBF");
+    }
     log::set_boxed_logger(Box::new(FileLog(Mutex::new(file)))).map_err(io::Error::other)?;
     log::set_max_level(log::LevelFilter::Info);
     Ok(())
@@ -223,6 +228,8 @@ mod tests {
         let _ = open_log(Some(outside.as_os_str()), Some(&root));
         assert!(!outside.exists());
         assert!(root.join("Lanterna-Setup.log").exists());
+        let log = std::fs::read(root.join("Lanterna-Setup.log")).unwrap();
+        assert!(log.starts_with(b"\xEF\xBB\xBF"), "a new log must start with a UTF-8 BOM");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
