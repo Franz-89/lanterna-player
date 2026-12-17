@@ -676,6 +676,8 @@ fn launch_installer_detached(installer: &Path) -> io::Result<()> {
         ..Default::default()
     };
     let mut pi = PROCESS_INFORMATION::default();
+    // Never inherit the install folder as working folder: the installer renames it.
+    let dir_wide = installer.parent().map(|dir| wide(&dir.to_string_lossy()));
     // SAFETY: valid mutable command buffer and initialized STARTUPINFOW / PROCESS_INFORMATION.
     unsafe {
         CreateProcessW(
@@ -686,7 +688,7 @@ fn launch_installer_detached(installer: &Path) -> io::Result<()> {
             false,
             DETACHED_PROCESS | CREATE_NO_WINDOW,
             None,
-            None,
+            dir_wide.as_ref().map_or_else(PCWSTR::null, |dir| PCWSTR(dir.as_ptr())),
             &raw mut si,
             &raw mut pi,
         )
