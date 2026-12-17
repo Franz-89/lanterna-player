@@ -26,8 +26,9 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(rows[1].selectedLabel, Strings.noLanguage)
         XCTAssertEqual(rows[2].selected, 1)
         XCTAssertEqual(rows[3].selected, 0)
-        XCTAssertEqual(rows[5].selectedLabel, "10 s")
-        XCTAssertEqual(rows[6].selectedLabel, "2 %")
+        XCTAssertEqual(rows[5].selectedLabel, Strings.windowSizeOriginal)
+        XCTAssertEqual(rows[6].selectedLabel, "10 s")
+        XCTAssertEqual(rows[7].selectedLabel, "2 %")
     }
 
     func testUnknownLanguageIsKeptAndListedFirst() {
@@ -54,6 +55,11 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(s.volumeStep, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .subtitleMode, index: 2), to: &s))
         XCTAssertEqual(s.subtitleMode, .off)
+        for (index, size) in [WindowSize.half, .original, .double, .custom].enumerated() {
+            s.windowSize = index == 1 ? .custom : .original
+            XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .windowSize, index: index), to: &s))
+            XCTAssertEqual(s.windowSize, size)
+        }
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .hardwareDecoding, index: 0), to: &s))
         XCTAssertFalse(s.hardwareDecoding)
         XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .hardwareDecoding, index: 0), to: &s))
@@ -69,7 +75,7 @@ final class SettingsModelTests: XCTestCase {
         _ = p.key(.tab(backwards: true)); _ = p.key(.tab(backwards: true))
         XCTAssertEqual(p.focus, .close)
         _ = p.key(.tab(backwards: true))
-        XCTAssertEqual(p.focus, .row(6))
+        XCTAssertEqual(p.focus, .row(7))
         XCTAssertEqual(p.key(.left), .changed(SettingsChange(row: .volumeStep, index: 0)))
         XCTAssertEqual(p.key(.left), .none)
         p.focus = .row(3)

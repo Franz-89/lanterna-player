@@ -8,7 +8,7 @@ import LanternaCore
 
 /// The settings the panel edits, in the order of the rows.
 enum SettingsRowID: CaseIterable {
-    case audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, seekStep, volumeStep
+    case audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep
 }
 
 enum SettingsControl: Equatable {
@@ -99,6 +99,7 @@ enum SettingsRows {
     static let seekSteps: [UInt32] = [5, 10]
     static let volumeSteps: [UInt32] = [2, 5, 10]
     static let modes: [SubtitleMode] = [.auto, .always, .off]
+    static let windowSizes: [WindowSize] = [.half, .original, .double, .custom]
 
     /// Choices of a language row (the languages, then "Nessuna") and the one matching `current` (the first
     /// preferred language). An unknown current language is listed first.
@@ -150,6 +151,11 @@ enum SettingsRows {
                 id: .hardwareDecoding, label: Strings.settingHwdec, hint: Strings.settingHwdecHint,
                 control: .toggle(on: s.hardwareDecoding)),
             SettingsRow(
+                id: .windowSize, label: Strings.settingWindowSize, hint: Strings.settingWindowSizeHint,
+                control: .stepper(
+                    options: [Strings.windowSizeHalf, Strings.windowSizeOriginal, Strings.windowSizeDouble, Strings.windowSizeCustom],
+                    selected: windowSizes.firstIndex(of: s.windowSize) ?? 1)),
+            SettingsRow(
                 id: .seekStep, label: Strings.settingSeekStep, hint: nil,
                 control: .segmented(
                     options: seekSteps.map { "\($0) s" }, selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
@@ -169,6 +175,7 @@ enum SettingsRows {
         case .subtitleMode: s.subtitleMode = modes.indices.contains(change.index) ? modes[change.index] : .auto
         case .rememberPosition: s.rememberPosition = change.index == 1
         case .hardwareDecoding: s.hardwareDecoding = change.index == 1
+        case .windowSize: s.windowSize = windowSizes.indices.contains(change.index) ? windowSizes[change.index] : .original
         case .seekStep: s.seekStepSecs = seekSteps.indices.contains(change.index) ? seekSteps[change.index] : 5
         case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
         }
