@@ -41,7 +41,7 @@ impl Aspect {
 
     pub fn label(self) -> &'static str {
         match self {
-            Aspect::Auto => strings::ASPECT_AUTO,
+            Aspect::Auto => strings::aspect_auto(),
             Aspect::Wide16x9 => "16:9",
             Aspect::Standard4x3 => "4:3",
             Aspect::Cinema21x9 => "21:9",
@@ -114,21 +114,21 @@ pub struct MenuState {
 pub fn projection_choices() -> [(Option<ProjectionOverride>, &'static str, &'static str); 4] {
     let mono = StereoLayout::Mono;
     [
-        (None, "auto", strings::PROJECTION_AUTO),
+        (None, "auto", strings::projection_auto()),
         (
             Some(ProjectionOverride::Equirectangular { stereo: mono }),
             "on",
-            strings::PROJECTION_ON,
+            strings::projection_on(),
         ),
         (
             Some(ProjectionOverride::Equirectangular180 { stereo: mono }),
             "on180",
-            strings::PROJECTION_ON_180,
+            strings::projection_on_180(),
         ),
         (
             Some(ProjectionOverride::Flat),
             "off",
-            strings::PROJECTION_OFF,
+            strings::projection_off(),
         ),
     ]
 }
@@ -196,26 +196,12 @@ fn plain(
     }
 }
 
-pub fn speed_label(v: f64) -> String {
-    if (v - 1.0).abs() < 1e-9 {
-        return strings::SPEED_NORMAL.to_string();
-    }
-    let mut t = format!("{v:.2}");
-    while t.ends_with('0') {
-        t.pop();
-    }
-    if t.ends_with('.') {
-        t.pop();
-    }
-    format!("{}\u{d7}", t.replace('.', ","))
-}
-
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
-            strings::MENU_NO_TRACKS,
+            strings::menu_no_tracks(),
             false,
             None,
         )]
@@ -233,7 +219,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     };
     let mut subtitles = vec![radio(
         Action::Subtitle(None),
-        strings::SUBTITLES_NONE,
+        strings::subtitles_none(),
         s.subtitle_current.is_none(),
     )];
     subtitles.extend(s.subtitles.iter().map(|t| {
@@ -246,7 +232,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     subtitles.push(Entry::Separator);
     subtitles.push(plain(
         Action::LoadSubtitles,
-        strings::LOAD_SUBTITLES,
+        strings::load_subtitles(),
         s.has_media,
         None,
     ));
@@ -255,7 +241,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|v| {
             radio(
                 Action::Speed(*v),
-                speed_label(*v),
+                strings::speed_label(*v),
                 (s.speed - v).abs() < 0.005,
             )
         })
@@ -271,57 +257,57 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     spherical.push(Entry::Separator);
     spherical.push(plain(
         Action::ResetView,
-        strings::RESET_VIEW,
+        strings::reset_view(),
         s.is_360,
         Some("r"),
     ));
     vec![
         Entry::Submenu {
-            label: strings::MENU_AUDIO.into(),
+            label: strings::menu_audio().into(),
             enabled: !s.audio.is_empty(),
             items: audio,
         },
         Entry::Submenu {
-            label: strings::MENU_SUBTITLES.into(),
+            label: strings::menu_subtitles().into(),
             enabled: s.has_media,
             items: subtitles,
         },
         Entry::Submenu {
-            label: strings::MENU_SPEED.into(),
+            label: strings::menu_speed().into(),
             enabled: s.has_media,
             items: speeds,
         },
         Entry::Submenu {
-            label: strings::MENU_ASPECT.into(),
+            label: strings::menu_aspect().into(),
             enabled: s.has_media,
             items: aspects,
         },
         Entry::Submenu {
-            label: strings::MENU_360.into(),
+            label: strings::menu_360().into(),
             enabled: s.has_media,
             items: spherical,
         },
         Entry::Separator,
         plain(
             Action::TogglePip,
-            strings::PICTURE_IN_PICTURE,
+            strings::picture_in_picture(),
             s.has_media,
             Some("i"),
         ),
         Entry::Separator,
         plain(
             Action::OpenFile,
-            strings::MENU_OPEN_FILE,
+            strings::menu_open_file(),
             true,
             Some("<Control>o"),
         ),
         plain(
             Action::OpenSettings,
-            strings::MENU_SETTINGS,
+            strings::menu_settings(),
             !s.pip,
             Some("<Control>comma"),
         ),
-        plain(Action::OpenAbout, strings::MENU_ABOUT, !s.pip, None),
+        plain(Action::OpenAbout, strings::menu_about(), !s.pip, None),
     ]
 }
 
@@ -417,11 +403,11 @@ mod tests {
         assert_eq!(
             shape,
             [
-                strings::MENU_AUDIO,
-                strings::MENU_SUBTITLES,
-                strings::MENU_SPEED,
-                strings::MENU_ASPECT,
-                strings::MENU_360,
+                strings::menu_audio(),
+                strings::menu_subtitles(),
+                strings::menu_speed(),
+                strings::menu_aspect(),
+                strings::menu_360(),
                 "-",
                 "pip",
                 "-",
@@ -436,8 +422,8 @@ mod tests {
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
-        assert_eq!(checked_labels(&entries[1]), vec![strings::SUBTITLES_NONE]);
-        assert_eq!(checked_labels(&entries[2]), vec![strings::SPEED_NORMAL]);
+        assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
+        assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
         assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
     }
 
@@ -448,14 +434,14 @@ mod tests {
         assert_eq!(
             labels(&e[4]),
             vec![
-                strings::PROJECTION_AUTO,
-                strings::PROJECTION_ON,
-                strings::PROJECTION_ON_180,
-                strings::PROJECTION_OFF,
-                strings::RESET_VIEW,
+                strings::projection_auto(),
+                strings::projection_on(),
+                strings::projection_on_180(),
+                strings::projection_off(),
+                strings::reset_view(),
             ]
         );
-        assert_eq!(checked_labels(&e[4]), vec![strings::PROJECTION_AUTO]);
+        assert_eq!(checked_labels(&e[4]), vec![strings::projection_auto()]);
         let reset = |e: &Entry| {
             matches!(
                 items(e).last(),
@@ -469,13 +455,16 @@ mod tests {
         };
         assert!(!reset(&e[4]), "reset is disabled while the video is flat");
         s.projection = Some(ProjectionOverride::Flat);
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::PROJECTION_OFF]);
+        assert_eq!(
+            checked_labels(&build(&s)[4]),
+            vec![strings::projection_off()]
+        );
         s.projection = Some(ProjectionOverride::Equirectangular180 {
             stereo: StereoLayout::Mono,
         });
         assert_eq!(
             checked_labels(&build(&s)[4]),
-            vec![strings::PROJECTION_ON_180]
+            vec![strings::projection_on_180()]
         );
         s.is_360 = true;
         assert!(reset(&build(&s)[4]));
@@ -503,7 +492,7 @@ mod tests {
         let speeds: Vec<String> = [
             "0,5\u{d7}",
             "0,75\u{d7}",
-            strings::SPEED_NORMAL,
+            strings::speed_normal(),
             "1,25\u{d7}",
             "1,5\u{d7}",
             "2\u{d7}",
@@ -513,7 +502,7 @@ mod tests {
         assert_eq!(labels(&e[2]), speeds);
         assert_eq!(
             labels(&e[3]),
-            vec![strings::ASPECT_AUTO, "16:9", "4:3", "21:9", "1:1"]
+            vec![strings::aspect_auto(), "16:9", "4:3", "21:9", "1:1"]
         );
     }
 
@@ -601,10 +590,10 @@ mod tests {
 
     #[test]
     fn speed_labels_and_aspect_keys() {
-        assert_eq!(speed_label(1.0), strings::SPEED_NORMAL);
-        assert_eq!(speed_label(0.75), "0,75\u{d7}");
-        assert_eq!(speed_label(1.5), "1,5\u{d7}");
-        assert_eq!(speed_label(2.0), "2\u{d7}");
+        assert_eq!(strings::speed_label(1.0), strings::speed_normal());
+        assert_eq!(strings::speed_label(0.75), "0,75\u{d7}");
+        assert_eq!(strings::speed_label(1.5), "1,5\u{d7}");
+        assert_eq!(strings::speed_label(2.0), "2\u{d7}");
         assert_eq!(Aspect::Cinema21x9.ratio(), Some(21.0 / 9.0));
         assert_eq!(Aspect::Auto.ratio(), None);
         for a in Aspect::ALL {

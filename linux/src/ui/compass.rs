@@ -7,6 +7,7 @@ use gtk::prelude::*;
 
 use super::layout::Rect;
 use super::paint::{Align, Font, Painter, rgba};
+use crate::strings;
 use crate::theme::{self, Color};
 
 /// Where the view points, as the compass shows it.
@@ -24,7 +25,15 @@ const FONT: Font = Font {
 };
 
 /// Cardinal letters at their bearings: north is the straight-ahead direction of the file.
-const CARDINALS: [(f32, &str); 4] = [(0.0, "N"), (90.0, "E"), (180.0, "S"), (270.0, "O")];
+/// Bearing and letter of the four compass marks, in the interface language.
+fn cardinals() -> [(f32, &'static str); 4] {
+    [
+        (0.0, strings::compass_north()),
+        (90.0, strings::compass_east()),
+        (180.0, strings::compass_south()),
+        (270.0, strings::compass_west()),
+    ]
+}
 
 /// Where the compass sits: the top right of the video area, below the header bar.
 pub fn rect(content_w: f32, top: f32) -> Rect {
@@ -92,7 +101,7 @@ pub fn draw(p: &Painter, r: Rect, view: CompassView, hot: bool) {
         }
     }
     // letters (they stay upright; only their places turn)
-    for (bearing, letter) in CARDINALS {
+    for (bearing, letter) in cardinals() {
         let (x, y) = at(cx, cy, bearing - view.yaw, radius * 0.66);
         let colour = if bearing == 0.0 {
             theme::WARM

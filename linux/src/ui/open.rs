@@ -41,18 +41,18 @@ pub fn dropped_paths(value: &glib::Value) -> (Vec<PathBuf>, usize) {
 /// The open dialog: "Video" (the default) and "Tutti i file".
 pub fn dialog() -> gtk::FileDialog {
     let video = gtk::FileFilter::new();
-    video.set_name(Some(strings::VIDEO_FILES));
+    video.set_name(Some(strings::video_files()));
     for ext in video_suffixes() {
         video.add_suffix(ext);
     }
     let all = gtk::FileFilter::new();
-    all.set_name(Some(strings::ALL_FILES));
+    all.set_name(Some(strings::all_files()));
     all.add_pattern("*");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&video);
     filters.append(&all);
     gtk::FileDialog::builder()
-        .title(strings::OPEN_DIALOG_TITLE)
+        .title(strings::open_dialog_title())
         .modal(true)
         .filters(&filters)
         .default_filter(&video)

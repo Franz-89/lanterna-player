@@ -155,7 +155,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             let r = compass::rect(layout::content_width(w, m.panel_t), m.panel_top);
             let heading = crate::look360::heading_degrees(f64::from(view.yaw));
             let fov = crate::look360::fov_degrees(f64::from(view.fov));
-            let mut s = Spec::new(Key::Compass, None, Role::Button, strings::RESET_VIEW, r);
+            let mut s = Spec::new(Key::Compass, None, Role::Button, strings::reset_view(), r);
             // Windows: the heading is the value, heading and field of view the help text.
             s.range = Some(Range {
                 min: 0.0,
@@ -180,42 +180,42 @@ fn bar_name(m: &Model, w: &Widget) -> String {
     let v = &m.bar.view;
     match w.id {
         WidgetId::PlayPause => if v.paused {
-            strings::ACC_PLAY
+            strings::acc_play()
         } else {
-            strings::ACC_PAUSE
+            strings::acc_pause()
         }
         .to_string(),
-        WidgetId::Previous => strings::ACC_PREVIOUS.to_string(),
-        WidgetId::Next => strings::ACC_NEXT.to_string(),
+        WidgetId::Previous => strings::acc_previous().to_string(),
+        WidgetId::Next => strings::acc_next().to_string(),
         WidgetId::Elapsed | WidgetId::Total => {
             let text = match &w.kind {
                 Kind::Label { text, .. } => text.as_str(),
                 _ => "",
             };
             let what = if w.id == WidgetId::Elapsed {
-                strings::ACC_ELAPSED
+                strings::acc_elapsed()
             } else {
-                strings::ACC_TOTAL
+                strings::acc_total()
             };
-            format!("{what}: {text}")
+            strings::accessibility_time(what, text)
         }
-        WidgetId::Seek => strings::ACC_SEEK.to_string(),
+        WidgetId::Seek => strings::acc_seek().to_string(),
         WidgetId::Mute => if v.muted {
-            strings::ACC_UNMUTE
+            strings::acc_unmute()
         } else {
-            strings::ACC_MUTE
+            strings::acc_mute()
         }
         .to_string(),
-        WidgetId::Volume => strings::ACC_VOLUME.to_string(),
-        WidgetId::Subtitles => strings::ACC_SUBTITLES.to_string(),
+        WidgetId::Volume => strings::acc_volume().to_string(),
+        WidgetId::Subtitles => strings::acc_subtitles().to_string(),
         WidgetId::Fullscreen => if v.fullscreen {
-            strings::ACC_WINDOWED
+            strings::acc_windowed()
         } else {
-            strings::ACC_FULLSCREEN
+            strings::acc_fullscreen()
         }
         .to_string(),
-        WidgetId::Restore => strings::PIP_RESTORE.to_string(),
-        WidgetId::Close => strings::PIP_CLOSE.to_string(),
+        WidgetId::Restore => strings::pip_restore().to_string(),
+        WidgetId::Close => strings::pip_close().to_string(),
     }
 }
 
@@ -270,7 +270,7 @@ fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         Key::Settings,
         None,
         Role::Group,
-        strings::SETTINGS_TITLE,
+        strings::settings_title(),
         at,
     ));
     let parent = Some(Key::Settings);
@@ -278,7 +278,7 @@ fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         Key::SettingsClose,
         parent,
         Role::Button,
-        strings::SETTINGS_CLOSE,
+        strings::settings_close(),
         SettingsPanel::close_rect(),
     );
     close.focusable = true;
@@ -334,7 +334,7 @@ fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
         Key::About,
         None,
         Role::Group,
-        strings::MENU_ABOUT,
+        strings::menu_about(),
         at,
     ));
     let parent = Some(Key::About);
@@ -349,27 +349,27 @@ fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
     out.extend(button(
         Key::AboutClose,
         AboutPart::Close,
-        strings::ABOUT_CLOSE,
+        strings::about_close(),
     ));
     out.push(Spec::new(
         Key::AboutVersion,
         parent,
         Role::Label,
-        format!("{} {}", strings::ABOUT_VERSION, a.version),
+        format!("{} {}", strings::about_version(), a.version),
         a.version_rect(),
     ));
     if a.has_licences {
         out.extend(button(
             Key::AboutLicences,
             AboutPart::Licences,
-            strings::ABOUT_OPEN_LICENSES,
+            strings::about_open_licenses(),
         ));
     }
     if a.has_notices {
         out.extend(button(
             Key::AboutNotices,
             AboutPart::Notices,
-            strings::ABOUT_OPEN_NOTICES,
+            strings::about_open_notices(),
         ));
     }
     for (n, text) in a.item_texts().into_iter().enumerate() {
@@ -887,16 +887,20 @@ mod tests {
         let mut m = playing();
         let specs = describe(&m, 1280.0, 720.0);
         let table: Vec<(WidgetId, Role, &str)> = vec![
-            (WidgetId::Previous, Role::Button, strings::ACC_PREVIOUS),
-            (WidgetId::PlayPause, Role::Button, strings::ACC_PAUSE),
-            (WidgetId::Next, Role::Button, strings::ACC_NEXT),
+            (WidgetId::Previous, Role::Button, strings::acc_previous()),
+            (WidgetId::PlayPause, Role::Button, strings::acc_pause()),
+            (WidgetId::Next, Role::Button, strings::acc_next()),
             (WidgetId::Elapsed, Role::Label, "Tempo trascorso: 01:23"),
-            (WidgetId::Seek, Role::Slider, strings::ACC_SEEK),
+            (WidgetId::Seek, Role::Slider, strings::acc_seek()),
             (WidgetId::Total, Role::Button, "Durata: 10:00"),
-            (WidgetId::Mute, Role::Button, strings::ACC_MUTE),
-            (WidgetId::Volume, Role::Slider, strings::ACC_VOLUME),
-            (WidgetId::Subtitles, Role::Button, strings::ACC_SUBTITLES),
-            (WidgetId::Fullscreen, Role::Button, strings::ACC_FULLSCREEN),
+            (WidgetId::Mute, Role::Button, strings::acc_mute()),
+            (WidgetId::Volume, Role::Slider, strings::acc_volume()),
+            (WidgetId::Subtitles, Role::Button, strings::acc_subtitles()),
+            (
+                WidgetId::Fullscreen,
+                Role::Button,
+                strings::acc_fullscreen(),
+            ),
         ];
         assert_eq!(
             specs.len(),
@@ -945,15 +949,15 @@ mod tests {
         let specs = describe(&m, 1280.0, 720.0);
         assert_eq!(
             find(&specs, Key::Bar(WidgetId::PlayPause)).name,
-            strings::ACC_PLAY
+            strings::acc_play()
         );
         assert_eq!(
             find(&specs, Key::Bar(WidgetId::Mute)).name,
-            strings::ACC_UNMUTE
+            strings::acc_unmute()
         );
         assert_eq!(
             find(&specs, Key::Bar(WidgetId::Fullscreen)).name,
-            strings::ACC_WINDOWED
+            strings::acc_windowed()
         );
         assert_eq!(
             find(&specs, Key::Bar(WidgetId::Volume))
@@ -1055,7 +1059,11 @@ mod tests {
         // In the order of the bar's widgets, as on Windows (and as Tab goes).
         assert_eq!(
             names,
-            vec![strings::ACC_PAUSE, strings::PIP_RESTORE, strings::PIP_CLOSE]
+            vec![
+                strings::acc_pause(),
+                strings::pip_restore(),
+                strings::pip_close()
+            ]
         );
         assert!(specs.iter().all(|s| s.role == Role::Button));
     }
@@ -1071,7 +1079,7 @@ mod tests {
         let c = find(&specs, Key::Compass);
         assert_eq!(
             (c.role, c.name.as_str()),
-            (Role::Button, strings::RESET_VIEW)
+            (Role::Button, strings::reset_view())
         );
         assert_eq!(
             c.description.as_deref(),
@@ -1143,7 +1151,7 @@ mod tests {
                     Key::Settings,
                     None,
                     Role::Group,
-                    strings::SETTINGS_TITLE,
+                    strings::settings_title(),
                     None,
                     false
                 ),
@@ -1151,7 +1159,7 @@ mod tests {
                     Key::SettingsClose,
                     settings,
                     Role::Button,
-                    strings::SETTINGS_CLOSE,
+                    strings::settings_close(),
                     None,
                     false
                 ),
@@ -1235,7 +1243,7 @@ mod tests {
         }];
         let mut a = AboutPanel::new(components, true, false, 600.0);
         a.focus = AboutPart::Licences;
-        let version = format!("{} {}", strings::ABOUT_VERSION, a.version);
+        let version = format!("{} {}", strings::about_version(), a.version);
         m.panel = Some(Panel::About(a));
         m.panel_open = true;
         let specs = describe(&m, 1280.0, 720.0);
@@ -1246,13 +1254,13 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                (Key::About, Role::Group, strings::MENU_ABOUT, false),
-                (Key::AboutClose, Role::Button, strings::ABOUT_CLOSE, false),
+                (Key::About, Role::Group, strings::menu_about(), false),
+                (Key::AboutClose, Role::Button, strings::about_close(), false),
                 (Key::AboutVersion, Role::Label, version.as_str(), false),
                 (
                     Key::AboutLicences,
                     Role::Button,
-                    strings::ABOUT_OPEN_LICENSES,
+                    strings::about_open_licenses(),
                     true
                 ),
                 (Key::AboutItem(0), Role::Label, "mpv, 0.40, LGPL", false),

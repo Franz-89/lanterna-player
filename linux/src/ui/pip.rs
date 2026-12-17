@@ -45,7 +45,10 @@ impl Inner {
         self.pip_changed(true);
         let first = !std::mem::replace(&mut self.s.borrow_mut().pip_hint_shown, true);
         if first {
-            self.osd(strings::PIP_KEEP_ON_TOP_HINT, theme::OSD_HOLD_ERROR);
+            self.osd(
+                || strings::pip_keep_on_top_hint().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            );
         }
     }
 

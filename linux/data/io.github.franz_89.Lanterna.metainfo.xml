@@ -7,6 +7,14 @@
   <name>Lanterna</name>
   <summary>Watch your video files</summary>
   <summary xml:lang="it">Guarda i tuoi file video</summary>
+  <summary xml:lang="es">Mira tus archivos de vídeo</summary>
+  <summary xml:lang="fr">Regardez vos fichiers vidéo</summary>
+  <summary xml:lang="de">Ihre Videodateien ansehen</summary>
+  <summary xml:lang="pt_BR">Assista aos seus arquivos de vídeo</summary>
+  <summary xml:lang="ru">Смотрите свои видеофайлы</summary>
+  <summary xml:lang="zh_CN">观看视频文件</summary>
+  <summary xml:lang="ja">動画ファイルを視聴</summary>
+  <summary xml:lang="ko">동영상 파일 감상</summary>
 
   <developer id="io.github.franz_89">
     <name>Francesco</name>
@@ -17,19 +25,56 @@
       Lanterna is a video player that opens quickly and stays out of the way. Open a file, drop it on
       the window or pick it from the file manager, and it plays.
     </p>
-    <p xml:lang="it">
-      Lanterna è un lettore video che si apre in fretta e non si mette in mezzo. Apri un file, trascinalo
-      sulla finestra o sceglilo dal gestore dei file, e parte.
-    </p>
+    <p xml:lang="it">Lanterna è un lettore video che si apre in fretta e non si mette in mezzo. Apri un file, trascinalo sulla finestra o sceglilo dal gestore dei file, e parte.</p>
+    <p xml:lang="es">Lanterna es un reproductor de vídeo que se abre rápido y no estorba. Abre un archivo, arrástralo a la ventana o elígelo desde el gestor de archivos y comenzará a reproducirse.</p>
+    <p xml:lang="fr">Lanterna est un lecteur vidéo qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, faites-le glisser sur la fenêtre ou choisissez-le dans le gestionnaire de fichiers pour lancer la lecture.</p>
+    <p xml:lang="de">Lanterna ist ein Videoplayer, der schnell startet und sich zurückhält. Öffnen Sie eine Datei, ziehen Sie sie auf das Fenster oder wählen Sie sie im Dateimanager aus, um sie abzuspielen.</p>
+    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeo que abre rápido e não atrapalha. Abra um arquivo, arraste-o para a janela ou escolha-o no gerenciador de arquivos para começar a reprodução.</p>
+    <p xml:lang="ru">Lanterna — видеопроигрыватель, который быстро запускается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, чтобы начать воспроизведение.</p>
+    <p xml:lang="zh_CN">Lanterna 是一款启动迅速、不打扰使用的视频播放器。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可开始播放。</p>
+    <p xml:lang="ja">Lanterna は、すばやく起動して操作を妨げない動画プレーヤーです。ファイルを開くか、ウィンドウにドラッグするか、ファイル マネージャーで選ぶと再生が始まります。</p>
+    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 재생이 시작됩니다.</p>
     <ul>
       <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
       <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
+      <li xml:lang="es">Reproduce casi cualquier formato, incluidos HEVC 4K y HDR10 (mostrado en SDR)</li>
+      <li xml:lang="fr">Lit presque tous les formats, dont HEVC 4K et HDR10 (affiché en SDR)</li>
+      <li xml:lang="de">Spielt fast jedes Format ab, darunter HEVC 4K und HDR10 (in SDR dargestellt)</li>
+      <li xml:lang="pt_BR">Reproduz quase todos os formatos, incluindo HEVC 4K e HDR10 (exibido em SDR)</li>
+      <li xml:lang="ru">Воспроизведение почти любых форматов, включая HEVC 4K и HDR10 (с отображением в SDR)</li>
+      <li xml:lang="zh_CN">播放几乎所有格式，包括 4K HEVC 和 HDR10（以 SDR 显示）</li>
+      <li xml:lang="ja">HEVC 4K や HDR10（SDR で表示）を含む、ほとんどの形式を再生</li>
+      <li xml:lang="ko">HEVC 4K와 HDR10(SDR로 표시)을 포함한 거의 모든 형식 재생</li>
       <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
       <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
+      <li xml:lang="es">Subtítulos y pistas de audio, con acceso al archivo siguiente y anterior de la misma carpeta</li>
+      <li xml:lang="fr">Sous-titres et pistes audio, avec accès aux fichiers suivant et précédent du même dossier</li>
+      <li xml:lang="de">Untertitel und Audiospuren sowie Zugriff auf die nächste und vorherige Datei im selben Ordner</li>
+      <li xml:lang="pt_BR">Legendas e faixas de áudio, com acesso aos arquivos seguinte e anterior da mesma pasta</li>
+      <li xml:lang="ru">Субтитры и аудиодорожки, переход к следующему и предыдущему файлам в той же папке</li>
+      <li xml:lang="zh_CN">字幕和音轨，并可切换到同一文件夹中的上一个或下一个文件</li>
+      <li xml:lang="ja">字幕と音声トラックに対応し、同じフォルダー内の次や前のファイルに移動</li>
+      <li xml:lang="ko">자막과 오디오 트랙을 지원하며 같은 폴더의 이전 및 다음 파일로 이동</li>
       <li>360° videos you can look around in with the mouse or the keyboard</li>
       <li xml:lang="it">Video a 360° in cui guardarsi intorno con il mouse o la tastiera</li>
+      <li xml:lang="es">Vídeos de 360° que puedes explorar con el ratón o el teclado</li>
+      <li xml:lang="fr">Vidéos à 360° à explorer avec la souris ou le clavier</li>
+      <li xml:lang="de">360°-Videos, in denen Sie sich mit Maus oder Tastatur umsehen können</li>
+      <li xml:lang="pt_BR">Vídeos em 360° que você pode explorar com o mouse ou o teclado</li>
+      <li xml:lang="ru">Видео 360° с обзором с помощью мыши или клавиатуры</li>
+      <li xml:lang="zh_CN">使用鼠标或键盘环视 360° 视频</li>
+      <li xml:lang="ja">マウスやキーボードで周囲を見回せる 360° 動画</li>
+      <li xml:lang="ko">마우스나 키보드로 둘러볼 수 있는 360° 동영상</li>
       <li>Picture-in-Picture, frame screenshots and media keys</li>
       <li xml:lang="it">Picture-in-Picture, fotogrammi salvati e tasti multimediali</li>
+      <li xml:lang="es">Imagen en imagen, capturas de fotogramas y teclas multimedia</li>
+      <li xml:lang="fr">Image dans l’image, captures d’images et touches multimédias</li>
+      <li xml:lang="de">Bild-in-Bild, Screenshots von Einzelbildern und Medientasten</li>
+      <li xml:lang="pt_BR">Picture-in-Picture, capturas de quadros e teclas de mídia</li>
+      <li xml:lang="ru">Картинка в картинке, снимки кадров и мультимедийные клавиши</li>
+      <li xml:lang="zh_CN">画中画、视频帧截图和媒体键</li>
+      <li xml:lang="ja">ピクチャ イン ピクチャ、フレームのスクリーンショット、メディア キー</li>
+      <li xml:lang="ko">화면 속 화면, 프레임 스크린샷 및 미디어 키</li>
     </ul>
   </description>
 
@@ -45,11 +90,27 @@
     <screenshot type="default">
       <caption>Playing a video</caption>
       <caption xml:lang="it">Un video in riproduzione</caption>
+      <caption xml:lang="es">Reproduciendo un vídeo</caption>
+      <caption xml:lang="fr">Lecture d’une vidéo</caption>
+      <caption xml:lang="de">Ein Video wird abgespielt</caption>
+      <caption xml:lang="pt_BR">Reproduzindo um vídeo</caption>
+      <caption xml:lang="ru">Воспроизведение видео</caption>
+      <caption xml:lang="zh_CN">正在播放视频</caption>
+      <caption xml:lang="ja">動画を再生中</caption>
+      <caption xml:lang="ko">동영상 재생 중</caption>
       <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/playing.png</image>
     </screenshot>
     <screenshot>
       <caption>Ready to open a file</caption>
       <caption xml:lang="it">Pronto ad aprire un file</caption>
+      <caption xml:lang="es">Listo para abrir un archivo</caption>
+      <caption xml:lang="fr">Prêt à ouvrir un fichier</caption>
+      <caption xml:lang="de">Bereit zum Öffnen einer Datei</caption>
+      <caption xml:lang="pt_BR">Pronto para abrir um arquivo</caption>
+      <caption xml:lang="ru">Всё готово к открытию файла</caption>
+      <caption xml:lang="zh_CN">准备打开文件</caption>
+      <caption xml:lang="ja">ファイルを開く準備ができました</caption>
+      <caption xml:lang="ko">파일을 열 준비가 되었습니다</caption>
       <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/empty.png</image>
     </screenshot>
   </screenshots>
@@ -101,6 +162,14 @@
       <description>
         <p>First Linux release, as a Flatpak.</p>
         <p xml:lang="it">Prima versione per Linux, come Flatpak.</p>
+        <p xml:lang="es">Primera versión para Linux, como Flatpak.</p>
+        <p xml:lang="fr">Première version pour Linux, au format Flatpak.</p>
+        <p xml:lang="de">Erste Linux-Version als Flatpak.</p>
+        <p xml:lang="pt_BR">Primeira versão para Linux, como Flatpak.</p>
+        <p xml:lang="ru">Первый выпуск для Linux в формате Flatpak.</p>
+        <p xml:lang="zh_CN">首个 Linux 版本，以 Flatpak 格式发布。</p>
+        <p xml:lang="ja">Flatpak として提供する初の Linux 版。</p>
+        <p xml:lang="ko">Flatpak으로 제공되는 첫 Linux 버전.</p>
       </description>
     </release>
   </releases>

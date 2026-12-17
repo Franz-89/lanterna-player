@@ -146,7 +146,10 @@ impl Inner {
         let fov = p.view().fov;
         self.sync_compass();
         self.osd(
-            &strings::field_of_view(look360::fov_degrees(fov)),
+            {
+                let degrees = look360::fov_degrees(fov);
+                move || strings::field_of_view(degrees)
+            },
             theme::OSD_HOLD,
         );
     }
@@ -282,7 +285,10 @@ impl Inner {
         self.sync_compass();
         self.sync_render();
         if projection.is_unsupported() {
-            self.osd(strings::OSD_360_UNSUPPORTED, theme::OSD_HOLD);
+            self.osd(
+                || strings::osd_360_unsupported().to_owned(),
+                theme::OSD_HOLD,
+            );
         }
     }
 
@@ -308,10 +314,12 @@ impl Inner {
         self.sync_render();
         if p.is_360() != was_360 {
             self.osd(
-                if p.is_360() {
-                    strings::OSD_360_ON
-                } else {
-                    strings::OSD_360_OFF
+                move || {
+                    if p.is_360() {
+                        strings::osd_360_on().to_owned()
+                    } else {
+                        strings::osd_360_off().to_owned()
+                    }
                 },
                 theme::OSD_HOLD,
             );
