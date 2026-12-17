@@ -1,16 +1,37 @@
 //! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
 
+mod gl;
+mod startup;
 mod theme;
 mod timing;
+mod video;
 mod window;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use lanterna_core::Player;
+
+use crate::startup::{Event, Startup};
+use crate::video::VideoView;
 
 const APP_ID: &str = "io.github.franz_89.Lanterna";
 
+/// What the running application shares between its signal handlers (main thread only).
+#[derive(Clone)]
+struct Session {
+    startup: Rc<Startup>,
+    player: Rc<RefCell<Option<Arc<Player>>>>,
+    video: Rc<RefCell<Option<VideoView>>>,
+}
+
 fn main() -> glib::ExitCode {
     timing::init();
+    set_locale();
 
     // `--measure` is ours: strip it before GApplication parses the command line.
     let mut measure = false;
@@ -21,33 +42,117 @@ fn main() -> glib::ExitCode {
             !is_measure
         })
         .collect();
-    let has_file = args.len() > 1;
+    let file = args.iter().skip(1).find(|arg| !arg.starts_with('-')).map(PathBuf::from);
+    let has_file = file.is_some();
+
+    // The player comes up in parallel with GTK from here on.
+    let startup = Rc::new(Startup::begin(file));
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
+    let session = Session {
+        startup: startup.clone(),
+        player: Rc::default(),
+        video: Rc::default(),
+    };
     app.connect_startup(|_| window::setup_style());
-    app.connect_activate(move |app| show(app, None, measure, has_file));
-    app.connect_open(move |app, files, _| show(app, files.first(), measure, has_file));
+    app.connect_activate({
+        let session = session.clone();
+        move |app| show(app, &session, None, measure, has_file)
+    });
+    app.connect_open({
+        let session = session.clone();
+        move |app, files, _| show(app, &session, files.first(), measure, has_file)
+    });
+    app.connect_shutdown(move |_| {
+        // Free the renderer while the GL context still exists, then stop the player.
+        if let Some(video) = session.video.take() {
+            video.release();
+        }
+        if let Some(player) = session.player.take() {
+            player.shutdown();
+        }
+    });
+
+    // Another instance already running means this process only forwards its file and exits.
+    if app.register(gio::Cancellable::NONE).is_ok() {
+        startup.decide(!app.is_remote());
+    }
     app.run_with_args(&args)
+}
+
+/// libmpv refuses to run unless numbers are formatted the C way, and GTK would otherwise reset the
+/// locale from the environment when it starts (possibly while the player thread is creating mpv).
+fn set_locale() {
+    // SAFETY: called first in `main`, before any other thread exists; the strings are NUL-terminated.
+    unsafe {
+        libc::setlocale(libc::LC_ALL, c"".as_ptr());
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+    gtk::disable_setlocale();
 }
 
 /// Shows the window, creating it on first use; later calls (a second launch handing over a file)
 /// reuse it.
-fn show(app: &adw::Application, file: Option<&gio::File>, measure: bool, has_file: bool) {
+fn show(app: &adw::Application, session: &Session, file: Option<&gio::File>, measure: bool, has_file: bool) {
     let title = window::title_for(file);
     if let Some(existing) = app.active_window() {
         existing.set_title(Some(&title));
         existing.present();
+        if let (Some(player), Some(path)) = (session.player.borrow().as_ref(), file.and_then(|f| f.path()))
+            && let Err(e) = player.open(&path)
+        {
+            eprintln!("lanterna: cannot open {}: {e}", path.display());
+        }
         return;
     }
+
     let quit_app = app.clone();
-    window::build(app, &title, move || {
+    let startup = session.startup.clone();
+    let video = VideoView::new(
+        move || {
+            if timing::mark_first_frame() && measure {
+                // Off this render: the frame is still being presented.
+                let app = quit_app.clone();
+                glib::idle_add_local_once(move || {
+                    timing::emit();
+                    app.quit();
+                });
+            }
+        },
+        move || startup.renderer_attached(),
+    );
+    *session.video.borrow_mut() = Some(video.clone());
+
+    let quit_app = app.clone();
+    let window = window::build(app, &title, video.widget(), move || {
         timing::mark_window();
-        if measure {
+        if measure && !has_file {
             timing::emit();
-            if !has_file {
+            quit_app.quit();
+        }
+    });
+
+    let session = session.clone();
+    let quit_app = app.clone();
+    startup::connect(move |event| match event {
+        Event::Ready(player) => {
+            *session.player.borrow_mut() = Some(player.clone());
+            video.set_player(player);
+        }
+        Event::FileLoaded(info) => {
+            let name = info.title.filter(|t| !t.is_empty()).unwrap_or_else(|| {
+                window::title_for(Some(&gio::File::for_path(&info.path)))
+            });
+            window.set_title(Some(&name));
+        }
+        Event::StartupFailed(message) | Event::Error(message) => {
+            eprintln!("lanterna: {message}");
+            if measure {
+                // Nothing will ever draw: report what was reached and stop.
+                timing::emit();
                 quit_app.quit();
             }
         }
