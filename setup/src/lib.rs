@@ -243,6 +243,8 @@ pub struct Engine {
     registry: Registry,
     cancel: Arc<AtomicBool>,
     close_timeout: Duration,
+    /// Set in test mode: every folder the engine touches must really lie below it.
+    test_root: Option<PathBuf>,
 }
 
 impl Engine {
@@ -265,7 +267,7 @@ impl Engine {
                 return Err(io::Error::other(format!("{} overlaps Lanterna user data", dir.display())));
             }
         }
-        Ok(Self { paths, registry, cancel: Arc::default(), close_timeout: CLOSE_TIMEOUT })
+        Ok(Self { paths, registry, cancel: Arc::default(), close_timeout: CLOSE_TIMEOUT, test_root: None })
     }
 
     /// A flag that cancels the running install while it extracts or closes the app. Once the new
@@ -303,7 +305,47 @@ impl Engine {
                 }
             }
         }
-        Self::new(paths, registry)
+        let mut engine = Self::new(paths, registry)?;
+        engine.test_root = test_root;
+        Ok(engine)
+    }
+
+    /// Makes the engine treat `root` as a test root (see `for_environment`).
+    #[must_use]
+    pub fn with_test_root(mut self, root: PathBuf) -> Self {
+        self.test_root = Some(root);
+        self
+    }
+
+    /// In test mode, refuses folders that reach outside the test root through a junction or
+    /// symbolic link: the check is on the real, resolved location, not on the spelling of the path.
+    fn check_sandbox(&self) -> io::Result<()> {
+        let Some(root) = &self.test_root else { return Ok(()) };
+        let real_root = fs::canonicalize(root)?;
+        let paths = &self.paths;
+        for path in [&paths.install_dir, &paths.start_menu_dir, &paths.desktop_dir, &paths.roaming_data_dir,
+            &paths.local_data_dir, &paths.settings_dir, &paths.temp_dir]
+        {
+            // Every existing folder between the root and the path must be a plain one.
+            let mut ancestors: Vec<&Path> = path.ancestors().take_while(|ancestor| is_inside(ancestor, root).unwrap_or(false)
+                && path_key(ancestor).ok() != path_key(root).ok()).collect();
+            ancestors.reverse();
+            for ancestor in &ancestors {
+                match fs::symlink_metadata(ancestor) {
+                    Ok(meta) if fs_ops::is_reparse_point(&meta) => return Err(io::Error::other(format!(
+                        "In test mode {} must not be a junction or link", ancestor.display()))),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                    Err(error) => return Err(error),
+                }
+            }
+            let existing = path.ancestors().find(|ancestor| ancestor.exists()).unwrap_or(path);
+            if !fs::canonicalize(existing)?.starts_with(&real_root) {
+                return Err(io::Error::other(format!(
+                    "In test mode {} resolves outside the test root", path.display())));
+            }
+        }
+        Ok(())
     }
 
     pub fn paths(&self) -> &Paths {
@@ -370,7 +412,8 @@ impl Engine {
         Ok(())
     }
 
-    /// Closes a running Lanterna that uses the files the swap will replace.
+    /// Closes a running Lanterna that uses the files the swap will replace. `on_progress` is called
+    /// only before the swap; it must not panic.
     fn close_running_app(&self, layout: &Layout, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
         let dir = &self.paths.install_dir;
         let files = match layout {
@@ -382,7 +425,7 @@ impl Engine {
         if let Some(outside) = files.iter().find(|file| !is_inside(file, dir).unwrap_or(false)) {
             return Err(io::Error::other(format!("{} is outside the install folder", outside.display())));
         }
-        restart::close_users(&files, self.close_timeout, &mut || on_progress(Progress::ClosingApp))
+        restart::close_users(&files, &dir.join(PLAYER), self.close_timeout, &mut || on_progress(Progress::ClosingApp))
     }
 
     fn install_locked(&self, data: &[u8], options: &InstallOptions, on_progress: &mut dyn FnMut(Progress))
@@ -390,7 +433,8 @@ impl Engine {
     {
         let dir = &self.paths.install_dir;
         let (parent, name) = self.install_location();
-        let retire_inno = self.registered_here(INNO_KEY)?;
+        self.check_sandbox()?;
+        let retire_inno = self.inno_uninstaller()?.is_some();
         self_delete::clean_stale(&self.paths.temp_dir, None);
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
@@ -410,10 +454,15 @@ impl Engine {
 
         self.check_cancelled()?;
         self.close_running_app(&layout, on_progress)?;
-        // Last chance to cancel: the swap below cannot be interrupted.
+        // The folder may have changed while the app was closing: what is ours is decided again.
+        let layout = self.inspect_install_dir(&files)?;
+        self.check_sandbox()?;
+        // Last chance to cancel and the last progress event: the swap below cannot be interrupted,
+        // and a callback that panicked after it would leave the old registrations behind.
+        // The callback must not panic; a UI should only forward the event through a channel.
         self.check_cancelled()?;
-        let swap = self.swap_in(layout, stage.path(), &files)?;
         on_progress(Progress::Finishing);
+        let swap = self.swap_in(layout, stage.path(), &files)?;
         // Whatever the swap did not move is leftover staging that the guard removes.
         drop(stage);
 
@@ -570,8 +619,10 @@ impl Engine {
     }
 
     fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+        self.check_sandbox()?;
         let layout = self.inspect_install_dir(&[])?;
         self.close_running_app(&layout, on_progress)?;
+        let layout = self.inspect_install_dir(&[])?;
         on_progress(Progress::Finishing);
         self.clean_old()?;
         if let Ok(exe) = std::env::current_exe() {
@@ -650,8 +701,8 @@ impl Engine {
             return Ok(Layout::Whole);
         }
         // Inno's file set applies only to a folder registered by Inno Setup for this very location.
-        let owned = if self.registered_here(INNO_KEY)? {
-            Owned::Inno
+        let owned = if let Some(uninstaller) = self.inno_uninstaller()? {
+            Owned::Inno(uninstaller)
         } else if let Some(owned) = Owned::from_manifest(dir) {
             owned
         } else if dir.join(PLAYER).is_file() || self.registered_here(UNINSTALL_KEY)? {
@@ -661,6 +712,23 @@ impl Engine {
         };
         let scan = ownership::scan(dir, &owned)?;
         Ok(if scan.foreign { Layout::Shared { known: scan.known, owned } } else { Layout::Whole })
+    }
+
+    /// The uninstaller files of Lanterna's own Inno install in this folder: the key must be
+    /// registered for this folder and its `UninstallString` must name an `unins###.exe` inside it.
+    fn inno_uninstaller(&self) -> io::Result<Option<std::collections::BTreeSet<String>>> {
+        if !self.registered_here(INNO_KEY)? {
+            return Ok(None);
+        }
+        let Some(Value::String(command)) = self.registry.get(INNO_KEY, "UninstallString")? else {
+            log::warn!("The Inno Setup entry has no UninstallString: its uninstaller is left alone");
+            return Ok(None);
+        };
+        let found = ownership::inno_uninstaller(&command, &self.paths.install_dir);
+        if found.is_none() {
+            log::warn!("The Inno Setup uninstaller {command} is not in the install folder: it is left alone");
+        }
+        Ok(found)
     }
 
     fn registered_here(&self, key: &str) -> io::Result<bool> {

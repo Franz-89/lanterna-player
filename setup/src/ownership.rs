@@ -11,9 +11,8 @@ use crate::payload;
 
 pub(crate) const MANIFEST_FILE: &str = "install-manifest.json";
 
-/// Files of an Inno Setup install of Lanterna 0.2.0 (it has no manifest).
-const INNO_FILES: [&str; 5] =
-    ["lanterna.exe", "libmpv-2.dll", "third-party-notices.txt", "unins000.exe", "unins000.dat"];
+/// Files of an Inno Setup install of Lanterna 0.2.0 (it has no manifest), apart from its uninstaller.
+const INNO_FILES: [&str; 3] = ["lanterna.exe", "libmpv-2.dll", "third-party-notices.txt"];
 
 const PRODUCT: &str = "Lanterna";
 const SCHEMA: u32 = 1;
@@ -43,8 +42,9 @@ pub(crate) fn write_manifest(dir: &Path, payload: &payload::Manifest) -> io::Res
 pub(crate) enum Owned {
     /// A valid manifest written by this installer.
     Manifest(BTreeSet<String>),
-    /// An Inno Setup install registered for this very folder.
-    Inno,
+    /// An Inno Setup install registered for this very folder, with the names (lowercase) of
+    /// its own uninstaller files. Another program's `unins000.*` in the same folder is not ours.
+    Inno(BTreeSet<String>),
     /// Lanterna files without a trustworthy manifest: only these file names.
     Names(BTreeSet<String>),
     /// Nothing in the folder is ours.
@@ -72,7 +72,8 @@ impl Owned {
             Self::Nothing => false,
             Self::Manifest(files) => key == MANIFEST_FILE || key == UNINSTALLER_FILE || files.contains(&key),
             Self::Names(names) => names.contains(&key),
-            Self::Inno => INNO_FILES.contains(&key.as_str()) || key.starts_with("licenses/"),
+            Self::Inno(uninstaller) => INNO_FILES.contains(&key.as_str()) || key.starts_with("licenses/")
+                || uninstaller.contains(&key),
         }
     }
 }
@@ -238,4 +239,26 @@ pub(crate) fn place(stage: &Path, dir: &Path, files: &[String], failed: &Path) -
         }
     }
     Ok(placed)
+}
+
+/// The uninstaller of Lanterna's Inno install and its companion files (lowercase names), taken from
+/// the `UninstallString` of the Inno key. `None` when it is missing or not an `unins###.exe` that
+/// sits directly in `dir`.
+pub(crate) fn inno_uninstaller(command: &str, dir: &Path) -> Option<BTreeSet<String>> {
+    let command = command.trim();
+    let path = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => command.get(..command.to_ascii_lowercase().find(".exe")? + 4)?,
+    };
+    let path = Path::new(path);
+    if !path.is_absolute() || crate::path_key(path.parent()?).ok()? != crate::path_key(dir).ok()? {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe")?;
+    let digits = stem.strip_prefix("unins")?;
+    if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some([format!("{stem}.exe"), format!("{stem}.dat"), format!("{stem}.msg")].into_iter().collect())
 }
