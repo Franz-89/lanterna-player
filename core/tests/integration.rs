@@ -2254,6 +2254,11 @@ fn a_preview_that_cannot_load_falls_back_to_the_original_at_the_same_position_an
         wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
         let info = f.rec.loaded.lock().unwrap()[0].clone();
         assert_merged_and_playing(&f, &info);
+        // Paused at a known place, so "the same position" can be checked exactly.
+        f.player.set_paused(true).unwrap();
+        f.player.seek_absolute(1.0).unwrap();
+        wait_for(10, "paused at one second", || (f.player.state().position - 1.0).abs() < 0.05);
+        let restarts = f.rec.restarts.load(Ordering::SeqCst);
         // The preview was found when the file was opened; it is gone when it is needed.
         std::fs::remove_file(dir.path().join("LRV_20990101_000000_11_001.insv")).unwrap();
         f.player.simulate_slow_playback();
@@ -2264,8 +2269,11 @@ fn a_preview_that_cannot_load_falls_back_to_the_original_at_the_same_position_an
         assert_eq!(again.resume_position, None);
         wait_for(10, "the slow-playback notice", || f.rec.slow_notices.load(Ordering::SeqCst) == 1);
         assert_eq!(played_size(&f), (1920, 960), "the merged original plays");
-        wait_for(10, "playback goes on from the same position", || f.player.state().position > 0.8);
-        assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
+        wait_for(10, "first frame of the original again", || f.rec.restarts.load(Ordering::SeqCst) > restarts);
+        let position = f.player.state().position;
+        assert!((position - 1.0).abs() < 0.1, "the original starts again at {position}, not at one second");
+        let errors = f.rec.errors.lock().unwrap().clone();
+        assert!(errors.is_empty(), "{errors:?}");
         assert!(!f.rec.eof.lock().unwrap().contains(&EndReason::Error));
         // Neither a second preview attempt nor a second notice, whoever asks.
         f.player.simulate_slow_playback();
@@ -2313,6 +2321,14 @@ fn casting_describes_the_original_while_the_preview_plays() {
         wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
         wait_for(20, "first frame of the preview", || f.player.mpv_property("path").is_ok_and(|p| p.contains("LRV_")));
         assert_eq!(f.player.cast_media().unwrap(), original);
+        // A subtitle added on the preview is cast with the id the preview gives it.
+        f.player.add_subtitle_file(&sample("subs.ass")).unwrap();
+        wait_for(10, "external subtitle selected", || f.player.state().subtitle_track.is_some());
+        let sid = f.player.state().subtitle_track.unwrap();
+        let media = f.player.cast_media().unwrap();
+        assert_eq!(media.video, original.video, "still the original");
+        let sub = media.subtitles.iter().find(|s| s.id == sid).expect("the added subtitle");
+        assert!(sub.external && sub.external_path.as_deref().is_some_and(|p| p.ends_with("subs.ass")), "{sub:?}");
         f.player.shutdown();
     });
 }
@@ -2331,6 +2347,11 @@ fn the_speed_watch_looks_again_when_playback_resumes_after_the_end() {
         wait_for(5, "the watch rests at the end", || !f.player.speed_watch_running());
         f.player.seek_absolute(0.5).unwrap();
         wait_for(10, "watching again after the seek back", || f.player.speed_watch_running());
+        // A second end (mpv pauses at the end of a file) and a second seek back: the same again.
+        f.player.set_paused(false).unwrap();
+        wait_for(20, "the watch rests at the second end", || !f.player.speed_watch_running());
+        f.player.seek_absolute(0.5).unwrap();
+        wait_for(10, "watching again after the second seek back", || f.player.speed_watch_running());
         f.player.shutdown();
     });
 }
@@ -2362,21 +2383,29 @@ fn selecting_a_playlist_entry_keeps_the_entry_equal_to_the_file_that_plays() {
         return;
     }
     run(60, |dll| {
+        // A pair opened from its `_10_` file while its `_00_` file is unusable: the entry names `_10_`.
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("VID_20990101_000000_00_001.insv");
-        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
-        std::fs::copy(sample(INSTA_PAIR_SECOND), dir.path().join("VID_20990101_000000_10_001.insv")).unwrap();
+        std::fs::write(&first, b"not an mp4").unwrap();
+        let second = dir.path().join("VID_20990101_000000_10_001.insv");
+        std::fs::copy(sample(INSTA_PAIR_SECOND), &second).unwrap();
         let other = dir.path().join("VID_20990101_000001_00_002.insv");
         std::fs::copy(sample(INSTA_TWO_TRACKS), &other).unwrap();
         let f = start(&dll, |_| {});
-        f.player.open(&first).unwrap();
+        f.player.open(&second).unwrap();
         wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
-        assert!(f.player.play_playlist_item(1, &other).unwrap());
-        wait_for(20, "second file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
-        let info = f.rec.loaded.lock().unwrap()[1].clone();
+        let rows = f.player.playlist().expect("playlist").items().to_vec();
+        let row_of = |p: &Path| rows.iter().position(|r| r == p).expect("the row");
+        assert!(f.player.play_playlist_item(row_of(&other), &other).unwrap());
+        wait_for(20, "other file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        // The `_00_` file can be used now: selecting the `_10_` row plays it, and the entry says so.
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        assert!(f.player.play_playlist_item(row_of(&second), &second).unwrap());
+        wait_for(20, "the pair loaded again", || f.rec.loaded.lock().unwrap().len() == 3);
+        let info = f.rec.loaded.lock().unwrap()[2].clone();
         let list = f.player.playlist().expect("playlist");
-        assert_eq!(Path::new(&info.path), other);
-        assert_eq!(list.current(), Some(other.as_path()));
+        assert_eq!(Path::new(&info.path), first, "the file that plays");
+        assert_eq!(list.current(), Some(first.as_path()), "the entry is the file that plays");
         f.player.shutdown();
     });
 }
