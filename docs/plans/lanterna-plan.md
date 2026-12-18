@@ -414,6 +414,24 @@
 - [x] Voci di sistema (menu aggiunti da macOS, pannello «Apri») nella lingua scelta, dal riavvio successivo
 - [x] Esc con il pannello impostazioni aperto lo chiude soltanto, anche a schermo intero (come su Windows)
 
+### 4.E Secondo allineamento con Windows (0.4.0 → 0.7.1 e Insta360)
+
+- Richiesta del 2026-12-18: allineare il Mac a Windows, che nel frattempo ha aggiunto molte funzioni. Confronto fatto lo stesso giorno: 143 commit di `initial-development` dopo l'ultima unione (`bcea915`, 2026-12-17).
+- Da portare: trasmissione alla TV via DLNA (3.L, con lo stile dei sottotitoli ASS), posizione di ripresa salvata a fine sessione, interfaccia 3.O, funzioni di uso comune 3.P, funzioni video 3.Q, sottotitoli generati e tradotti in locale 3.R, file Insta360 3.S con i seguiti e i file DJI Osmo 360 `.osv` (la parte fatta della 3.T).
+- Solo Windows, niente da portare: installer e release Windows, regola del firewall di Windows (sul Mac c'è il permesso di rete locale), registro ed Esplora risorse, SMTC (sul Mac c'è Now Playing), UI Automation (sul Mac c'è VoiceOver), percorsi GPU AMF/D3D12 per HDR e Insta360, sito. Gli aggiornamenti automatici restano rimandati alla 4.C.
+- Si porteranno quando Windows li finisce: traduzione automatica dei sottotitoli (3.U, PR aperta), Google Cast (3.N), 3.V–3.Z.
+- Stessa regola della 4.D: dentro la finestra gli stessi valori di Windows; cornice, menu, scorciatoie e dialoghi di sistema da Mac. I testi nuovi vengono dagli stessi file `windows-kit/i18n/*.toml`.
+- Ordine: prima l'unione, poi un passo alla volta perché quasi tutti toccano menu, impostazioni e `PlayerController`; DLNA, sottotitoli generati e Insta360 si possono fare in parallelo in cartelle di lavoro separate.
+- [ ] Passo 35: unione di `initial-development` in `macos-development`; nucleo, FFI e app Mac compilano, test del nucleo e Swift passano
+- [ ] Passo 36: posizione di ripresa salvata quando la sessione finisce (uscita, spegnimento, fine sessione, `SIGTERM`/`SIGHUP`/`SIGINT`)
+- [ ] Passo 37: interfaccia 3.O (menu contestuale riordinato con i sottomenu come Windows, pannello dei tasti generato dalla tabella dei tasti, conferme più chiare)
+- [ ] Passo 38: funzioni di uso comune 3.P (ritardi di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, uscita audio, file recenti nella schermata vuota, più file trascinati come playlist, impostazioni in gruppi)
+- [ ] Passo 39: funzioni video 3.Q (riempi lo schermo, rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale, pannello playlist)
+- [ ] Passo 40: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli; `ffmpeg` con VideoToolbox; permesso di rete locale)
+- [ ] Passo 41: sottotitoli generati e tradotti in locale 3.R (whisper.cpp e llama.cpp con Metal, generazione avanti rispetto alla riproduzione, avanzamento, annullamento, traduzione, impostazioni)
+- [ ] Passo 42: file Insta360 e DJI Osmo 360 (lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi con icone, miniature, playlist, livellamento dell'orizzonte, sfera di orientamento al posto della bussola)
+- [ ] Passo 43: verifica finale della 4.E sul Mac: build release universale, giro completo a schermo con le funzioni nuove, test, documentazione
+
 ## Fase 5 — Rilascio
 
 - [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
