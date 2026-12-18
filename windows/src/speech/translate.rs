@@ -700,7 +700,9 @@ fn translate_with(
         let done = logic::done_ranges((start, end), &failed);
         let cues: Vec<Cue> = translated.into_iter().map(|t| t.cue).collect();
         let saved = claim.write(&cfg.stop, || {
-            cache.set_info(Some(&cfg.target), plan.model.id());
+            // A translation is in the target language by definition: settled from the start.
+            cache.lock_language(&cfg.target);
+            cache.set_model(plan.model.id());
             cache.remove_cues_in((start, end));
             cache.add_chunk_ranges(&done, cues)
         });
