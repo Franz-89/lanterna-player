@@ -1461,6 +1461,7 @@ mod tests {
             resume_position: None,
             projection: Projection::flat(),
             insta360_missing_twin: false,
+            insta360_missing_lens: false,
             insta360_preview: preview,
             loaded_at: Instant::now(),
         }

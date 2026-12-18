@@ -356,10 +356,7 @@ impl Inner {
             return;
         };
         let Some(ffmpeg) = crate::cast::find_ffmpeg() else {
-            self.osd(
-                || strings::text(Key::SpeechErrorFfmpeg).to_string(),
-                theme::OSD_HOLD_ERROR,
-            );
+            self.osd_error(|| strings::text(Key::SpeechErrorFfmpeg).to_string());
             return;
         };
         let settings = self.controller.settings();
@@ -395,10 +392,7 @@ impl Inner {
         if let Err(e) = worker::spawn(config) {
             log::warn!("speech: cannot start the thread: {e}");
             self.speech.borrow().feed.ended(feed_run);
-            self.osd(
-                || strings::text(Key::SpeechErrorUnknown).to_string(),
-                theme::OSD_HOLD_ERROR,
-            );
+            self.osd_error(|| strings::text(Key::SpeechErrorUnknown).to_string());
             return;
         }
         self.speech.borrow_mut().run = Some(Run {
@@ -684,10 +678,9 @@ impl Inner {
                         || strings::text(Key::OsdSpeechDone).to_string(),
                         theme::OSD_HOLD,
                     ),
-                    Outcome::Failed(fail) => self.osd(
-                        move || strings::text(failure_key(fail)).to_string(),
-                        theme::OSD_HOLD_ERROR,
-                    ),
+                    Outcome::Failed(fail) => {
+                        self.osd_error(move || strings::text(failure_key(fail)).to_string())
+                    }
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
                 self.speech_menu_changed();
@@ -762,10 +755,9 @@ impl Inner {
                         || strings::text(Key::OsdSpeechDeleted).to_string(),
                         theme::OSD_HOLD,
                     ),
-                    Some(false) => self.osd(
-                        || strings::text(Key::OsdSpeechDeleteFailed).to_string(),
-                        theme::OSD_HOLD_ERROR,
-                    ),
+                    Some(false) => {
+                        self.osd_error(|| strings::text(Key::OsdSpeechDeleteFailed).to_string())
+                    }
                     None => {}
                 }
                 self.refresh_settings_rows();
@@ -792,10 +784,7 @@ impl Inner {
         if !self.speech.borrow().deleting {
             return false;
         }
-        self.osd(
-            || strings::text(Key::SpeechDeleteBusy).to_string(),
-            theme::OSD_HOLD,
-        );
+        self.osd_warning(|| strings::text(Key::SpeechDeleteBusy).to_string());
         true
     }
 
@@ -803,10 +792,7 @@ impl Inner {
     pub(super) fn speech_delete_models(self: &Rc<Self>) {
         let phase = self.speech.borrow().run.as_ref().map(|r| r.phase);
         if logic::models_busy(phase, self.translate.borrow().phase()) {
-            self.osd(
-                || strings::text(Key::SpeechDeleteBusy).to_string(),
-                theme::OSD_HOLD,
-            );
+            self.osd_warning(|| strings::text(Key::SpeechDeleteBusy).to_string());
             return;
         }
         // A run that only waits (for the playback, for the text) goes away with its server.

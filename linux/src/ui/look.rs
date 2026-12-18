@@ -1,5 +1,5 @@
 //! Interaction with 360 degree videos: drag to look around (with inertia), zoom (Ctrl+wheel, pinch
-//! and keys), keyboard rotation, the animated reset and the compass. Everything runs on the main
+//! and keys), keyboard rotation, the animated reset and the orientation sphere. Everything runs on the main
 //! loop and talks to the player directly through its cheap, non-blocking view setters. Mirrors
 //! `windows/src/app/look_ui.rs`.
 
@@ -11,8 +11,8 @@ use gtk::{gdk, glib};
 use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
 
 use super::anim::Target;
-use super::compass::{self, CompassView};
 use super::layout::{self, Rect};
+use super::orient_sphere::{self, OrientView};
 use super::{Inner, alive};
 use crate::look360::{self, Inertia, Sample};
 use crate::{strings, theme};
@@ -37,7 +37,7 @@ impl Inner {
     }
 
     /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
-    /// instead (as on Windows, where the compass and the drag look go with the full window).
+    /// instead (as on Windows, where the orientation sphere and the drag look go with the full window).
     pub(super) fn drag_looks_around(&self) -> bool {
         self.is_360() && !crate::window::is_pip()
     }
@@ -46,28 +46,30 @@ impl Inner {
         self.s.borrow().epoch.elapsed().as_secs_f64()
     }
 
-    // ------------------------------------------------------------------ compass
+    // ------------------------------------------------------------------ orientation sphere
 
-    /// Pushes the current view to the compass (or hides it for a flat video).
-    pub(super) fn sync_compass(&self) {
+    /// Pushes the current view to the orientation sphere (or hides it for a flat video).
+    pub(super) fn sync_orient(&self) {
         // The picture is projected by the host: a new view (or projection) needs a new draw.
         self.video.redraw();
         let view = if self.is_360() && !crate::window::is_pip() {
             self.controller
                 .player()
                 .map(|p| p.view())
-                .map(|v| CompassView {
+                .map(|v| OrientView {
                     yaw: v.yaw as f32,
+                    pitch: v.pitch as f32,
+                    roll: v.roll as f32,
                     fov: v.fov as f32,
                 })
         } else {
             None
         };
         let changed = self.layer.with(|m| {
-            let changed = m.compass != view;
-            m.compass = view;
+            let changed = m.orient != view;
+            m.orient = view;
             if view.is_none() {
-                m.compass_hot = false;
+                m.orient_hot = false;
             }
             changed
         });
@@ -76,31 +78,31 @@ impl Inner {
         }
     }
 
-    fn compass_rect(&self) -> Rect {
+    fn orient_rect(&self) -> Rect {
         let (w, panel_t, top) = (
             self.layer.width() as f32,
             self.layer.read(|m| m.reserve_t()),
             self.layer.read(|m| m.panel_top),
         );
-        compass::rect(layout::content_width(w, panel_t), top)
+        orient_sphere::rect(layout::content_width(w, panel_t), top)
     }
 
-    /// Whether the controls are showing and the point is on the compass.
-    pub(super) fn compass_hit(&self, x: f32, y: f32) -> bool {
+    /// Whether the controls are showing and the point is on the orientation sphere.
+    pub(super) fn orient_hit(&self, x: f32, y: f32) -> bool {
         let shown = {
             let s = self.s.borrow();
             s.controls_visible
                 && self
                     .layer
-                    .read(|m| m.compass.is_some() && m.controls_t >= 0.5)
+                    .read(|m| m.orient.is_some() && m.controls_t >= 0.5)
         };
-        shown && self.compass_rect().contains(x, y)
+        shown && self.orient_rect().contains(x, y)
     }
 
-    pub(super) fn set_compass_hot(&self, hot: bool) {
+    pub(super) fn set_orient_hot(&self, hot: bool) {
         let changed = self.layer.with(|m| {
-            let hot = hot && m.compass.is_some();
-            std::mem::replace(&mut m.compass_hot, hot) != hot
+            let hot = hot && m.orient.is_some();
+            std::mem::replace(&mut m.orient_hot, hot) != hot
         });
         if changed {
             self.layer.queue_draw();
@@ -124,7 +126,7 @@ impl Inner {
         {
             eprintln!("lanterna: rotate view: {e}");
         }
-        self.sync_compass();
+        self.sync_orient();
     }
 
     pub(super) fn look_step(&self, yaw: i32, pitch: i32) {
@@ -145,7 +147,7 @@ impl Inner {
             eprintln!("lanterna: zoom view: {e}");
         }
         let fov = p.view().fov;
-        self.sync_compass();
+        self.sync_orient();
         self.osd(
             {
                 let degrees = look360::fov_degrees(fov);
@@ -192,7 +194,7 @@ impl Inner {
             let v = look360::lerp_view(&from, &to, f64::from(t));
             let _ = p.set_view(v.yaw, v.pitch, v.fov);
         }
-        self.sync_compass();
+        self.sync_orient();
     }
 
     /// A touchpad pinch: `scale` is the pinch so far (1 at the start).
@@ -292,13 +294,10 @@ impl Inner {
             // A sphere is never cropped: fill screen is off until the next toggle.
             s.fill_screen &= !projection.is_360();
         }
-        self.sync_compass();
+        self.sync_orient();
         self.sync_render();
         if projection.is_unsupported() {
-            self.osd(
-                || strings::osd_360_unsupported().to_owned(),
-                theme::OSD_HOLD,
-            );
+            self.osd_warning(|| strings::osd_360_unsupported().to_owned());
         }
     }
 
@@ -311,7 +310,7 @@ impl Inner {
             s.projection = Projection::flat();
             s.proj_choice = None;
         }
-        self.sync_compass();
+        self.sync_orient();
         self.sync_render();
     }
 
@@ -328,7 +327,7 @@ impl Inner {
         };
         self.end_look(false);
         self.cancel_view_motion();
-        self.sync_compass();
+        self.sync_orient();
         self.sync_render();
         if p.is_360() != was_360 {
             self.osd(

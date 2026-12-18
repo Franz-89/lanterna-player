@@ -392,10 +392,7 @@ impl Inner {
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
             self.translate.borrow_mut().run = None;
-            self.osd(
-                || strings::text(Key::TranslationErrorUnknown).to_string(),
-                theme::OSD_HOLD_ERROR,
-            );
+            self.osd_error(|| strings::text(Key::TranslationErrorUnknown).to_string());
             self.refresh_menu_if_closed();
         }
     }
@@ -585,10 +582,7 @@ impl Inner {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         self.translate.borrow_mut().run = None;
-                        self.osd(
-                            || strings::text(Key::TranslationErrorSource).to_string(),
-                            theme::OSD_HOLD_ERROR,
-                        );
+                        self.osd_error(|| strings::text(Key::TranslationErrorSource).to_string());
                         self.refresh_menu_if_closed();
                     }
                     _ => {}
@@ -644,9 +638,7 @@ impl Inner {
                     ),
                     // Caught up with generated text that is not growing: starts again when it does.
                     TOutcome::UpTo => self.translate.borrow_mut().follow = generated,
-                    TOutcome::Failed(fail) => {
-                        self.osd(move || failure_message(fail), theme::OSD_HOLD_ERROR)
-                    }
+                    TOutcome::Failed(fail) => self.osd_error(move || failure_message(fail)),
                     TOutcome::Cancelled | TOutcome::Declined => {}
                 }
                 self.refresh_menu_if_closed();
@@ -780,10 +772,7 @@ impl Inner {
                     }
                     Err(e) => {
                         log::warn!("translate: {e}");
-                        i.osd(
-                            || strings::text(Key::TranslationKeyNotSaved).to_string(),
-                            theme::OSD_HOLD_ERROR,
-                        );
+                        i.osd_error(|| strings::text(Key::TranslationKeyNotSaved).to_string());
                     }
                 }
                 i.refresh_settings_rows();

@@ -14,9 +14,10 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
 use super::a11y;
-use super::compass::{self, CompassView};
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
 use super::model::{Bar, Icon, Kind, Slider, Widget};
+use super::notice::{self, Severity};
+use super::orient_sphere::{self, OrientView};
 use super::paint::{Align, Cache, Font, Painter};
 use super::panel::Panel;
 use crate::theme::{self, Color};
@@ -84,6 +85,8 @@ pub struct Model {
     /// How many files Continue watching has (the rows that fit in the window are shown).
     pub recent_count: usize,
     pub osd_text: String,
+    /// How serious the message is: the icon beside it.
+    pub osd_severity: Severity,
     pub osd_alpha: f32,
     /// The permanent line while casting ("Casting to <TV> \u{b7} state"); empty otherwise.
     pub status: String,
@@ -102,10 +105,10 @@ pub struct Model {
     pub panel_top: f32,
     /// Picture-in-Picture: the bar is the compact one.
     pub pip: bool,
-    /// The 360 compass while the video is a sphere; `None` for a flat video.
-    pub compass: Option<CompassView>,
-    /// The pointer is over the compass.
-    pub compass_hot: bool,
+    /// The 360 orientation sphere while the video is a sphere; `None` for a flat video.
+    pub orient: Option<OrientView>,
+    /// The pointer is over the orientation sphere.
+    pub orient_hot: bool,
     /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
     /// onto the sphere); empty otherwise.
     pub subtitle: String,
@@ -184,6 +187,7 @@ impl Default for Model {
             empty: true,
             recent_count: 0,
             osd_text: String::new(),
+            osd_severity: Severity::Info,
             osd_alpha: 0.0,
             status: String::new(),
             glyph_progress: 1.0,
@@ -195,8 +199,8 @@ impl Default for Model {
             panel_t: 0.0,
             panel_top: 0.0,
             pip: false,
-            compass: None,
-            compass_hot: false,
+            orient: None,
+            orient_hot: false,
             subtitle: String::new(),
             audio: None,
         }
@@ -416,13 +420,13 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         if let Some(tip) = &m.tooltip {
             draw_tooltip(p, tip, r.y, cw);
         }
-        if let Some(view) = m.compass {
-            // The compass fades and slides with the controls, from the top.
-            let c = compass::rect(cw, m.panel_top);
+        if let Some(view) = m.orient {
+            // The orientation sphere fades and slides with the controls, from the top.
+            let c = orient_sphere::rect(cw, m.panel_top);
             p.snap.save();
             p.translate(0.0, -slide);
             p.glass(c, c.w / 2.0, theme::GLASS);
-            compass::draw(p, c, view, m.compass_hot);
+            orient_sphere::draw(p, c, view, m.orient_hot);
             p.snap.restore();
         }
         p.snap.pop();
@@ -746,7 +750,8 @@ fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
 
 fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.osd_text, Font::OSD);
-    let width = layout::osd_width(text_w, w);
+    let severity = m.osd_severity;
+    let width = notice::pill_width(text_w, severity, w);
     let hgt = theme::OSD_PILL_H;
     let top = osd_top(m, w, h);
     let a = m.osd_alpha;
@@ -758,17 +763,29 @@ fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     );
     p.snap.push_opacity(f64::from(a));
     p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
+    let lead = severity.icon_extent();
     p.text(
         &m.osd_text,
         Rect::new(
-            body.x + theme::OSD_PAD_X,
+            body.x + theme::OSD_PAD_X + lead,
             body.y,
-            (width - 2.0 * theme::OSD_PAD_X).max(0.0),
+            notice::text_width(width, severity),
             hgt,
         ),
         Align::Center,
         Font::OSD,
         theme::TEXT,
+    );
+    let icon = theme::OSD_ICON;
+    notice::draw_icon(
+        p,
+        severity,
+        Rect::new(
+            body.x + theme::OSD_PAD_X,
+            body.y + (hgt - icon) / 2.0,
+            icon,
+            icon,
+        ),
     );
     p.snap.pop();
 }
@@ -842,10 +859,74 @@ pub(super) mod tests {
                 m.osd_text =
                     crate::strings::text_with(key, &[("file", "VID_20250901_103740_10_015.insv")]);
                 m.osd_alpha = 1.0;
+                m.osd_severity = Severity::Warning;
                 frame(&format!("osd-insta360-{name}-{}", lang.code()), &m);
             }
         }
         crate::strings::set_language(Lang::En);
+        // One notice of each severity, and the icons four times larger.
+        for (name, severity, key) in [
+            ("info", Severity::Info, Key::ScreenshotSaved),
+            ("warning", Severity::Warning, Key::OsdInsta360MissingLens),
+            ("error", Severity::Error, Key::ErrorOpen),
+        ] {
+            let mut m = model(AbLoop::Off);
+            m.osd_text = crate::strings::text(key).to_owned();
+            m.osd_alpha = 1.0;
+            m.osd_severity = severity;
+            frame(&format!("osd-{name}"), &m);
+        }
+        let zoomed = |name: &str, size: f32, scale: f32, paint: &dyn Fn(&Painter)| {
+            let snap = gtk::Snapshot::new();
+            snap.scale(scale, scale);
+            snap.append_color(
+                &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+                &gtk::graphene::Rect::new(0.0, 0.0, size, size),
+            );
+            let cache = RefCell::new(crate::ui::paint::Cache::new());
+            paint(&Painter::new(&snap, &widget, &cache));
+            let node = snap.to_node().expect("something was drawn");
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+            renderer
+                .render_texture(&node, None)
+                .save_to_png(format!("{dir}/{name}.png"))
+                .unwrap();
+            renderer.unrealize();
+        };
+        zoomed("notice-icons-x4", 40.0, 4.0, &|p| {
+            let icon = theme::OSD_ICON;
+            p.fill_rrect(Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, theme::FLOATING_GLASS);
+            notice::draw_icon(p, Severity::Warning, Rect::new(3.0, 3.0, icon, icon));
+            notice::draw_icon(p, Severity::Error, Rect::new(23.0, 3.0, icon, icon));
+        });
+        // The orientation sphere at rest, turned (yaw, pitch, roll) and under the pointer.
+        let d = theme::ORIENT_SIZE;
+        for (name, yaw, pitch, roll, hot) in [
+            ("front", 0.0, 0.0, 0.0, false),
+            ("turned", 60.0, 25.0, 10.0, false),
+            ("back-hot", 180.0, -30.0, 0.0, true),
+        ] {
+            let view = OrientView {
+                yaw,
+                pitch,
+                roll,
+                fov: 100.0,
+            };
+            zoomed(&format!("orient-{name}-x4"), d, 4.0, &|p| {
+                let r = Rect::new(0.0, 0.0, d, d);
+                p.glass(r, d / 2.0, theme::GLASS);
+                orient_sphere::draw(p, r, view, hot);
+            });
+        }
+        let mut m = model(AbLoop::Off);
+        m.orient = Some(OrientView {
+            yaw: 60.0,
+            pitch: 25.0,
+            roll: 10.0,
+            fov: 100.0,
+        });
+        frame("orient", &m);
         let mut m = model(AbLoop::Range(120.0, 300.0));
         let names = [
             "Holiday in Lisbon.mp4",

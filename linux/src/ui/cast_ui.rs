@@ -16,6 +16,7 @@ use gtk::{gdk, glib};
 use lanterna_core::cast::CastPrefs;
 
 use super::layout::WidgetId;
+use super::notice::Severity;
 use super::{Inner, alive};
 use crate::cast::{
     self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Phase, SleepGuard,
@@ -411,8 +412,9 @@ impl Inner {
         self.sync_bar();
     }
 
-    /// Leaves the cast mode. `stop_tv`: the TV still has to be stopped (on a worker).
-    fn end_cast(self: &Rc<Self>, resume: Resume, notice: Option<Key>, stop_tv: bool) {
+    /// Leaves the cast mode. `stop_tv`: the TV still has to be stopped (on a worker). `notice` says
+    /// why, with how serious that is.
+    fn end_cast(self: &Rc<Self>, resume: Resume, notice: Option<(Key, Severity)>, stop_tv: bool) {
         let active = {
             let mut c = self.cast.borrow_mut();
             if let Some(timer) = c.recast_timer.take() {
@@ -441,8 +443,10 @@ impl Inner {
         }
         // Dropping `active` here gives the computer back its permission to suspend.
         drop(active);
-        if let Some(key) = notice {
-            self.osd_key(key, theme::OSD_HOLD_ERROR);
+        if let Some((key, severity)) = notice {
+            // Even a plain one (the video ended) stays long enough to be read.
+            let hold = severity.hold().max(theme::OSD_HOLD_LONG);
+            self.osd_as(severity, move || strings::text(key).to_owned(), hold);
         }
         self.sync_bar();
         self.refresh_cast_menus();
@@ -547,7 +551,7 @@ impl Inner {
                     return;
                 }
                 if let Some(key) = cast::plan_notice(&reasons) {
-                    self.osd_key(key, theme::OSD_HOLD_ERROR);
+                    self.osd_warning(move || strings::text(key).to_owned());
                 }
                 self.sync_bar();
             }
@@ -569,7 +573,7 @@ impl Inner {
                     Failure::NoFfmpeg => Key::CastNoFfmpeg,
                     Failure::Other => Key::CastFailed,
                 };
-                self.end_cast(resume, Some(notice), true);
+                self.end_cast(resume, Some((notice, Severity::Error)), true);
             }
             CastEvent::Tv { id, event } => {
                 let Some(Some(effects)) =
@@ -627,24 +631,36 @@ impl Inner {
             }) else {
                 return;
             };
-            let hold = theme::OSD_HOLD_ERROR;
             match effect {
-                Effect::Hint(key) => self.osd_key(key, hold),
-                Effect::CommandFailed => self.osd_key(Key::CastCommandFailed, theme::OSD_HOLD),
+                // Asking to accept is an instruction, the others say something does not work as it
+                // should.
+                Effect::Hint(Key::CastHintAccept) => {
+                    self.osd_key(Key::CastHintAccept, theme::OSD_HOLD_LONG)
+                }
+                Effect::Hint(key) => self.osd_warning(move || strings::text(key).to_owned()),
+                Effect::CommandFailed => {
+                    self.osd_error(|| strings::text(Key::CastCommandFailed).to_owned())
+                }
                 Effect::Leave(Leave::Ended) => self.end_cast(
                     Resume::Pause((duration - 1.0).max(0.0)),
-                    Some(Key::CastEnded),
+                    Some((Key::CastEnded, Severity::Info)),
                     true,
                 ),
-                Effect::Leave(Leave::StoppedOnTv) => {
-                    self.end_cast(Resume::Pause(position), Some(Key::CastStoppedOnTv), true)
-                }
-                Effect::Leave(Leave::Lost) => {
-                    self.end_cast(Resume::Pause(position), Some(Key::CastLost), true)
-                }
-                Effect::Leave(Leave::LoadFailed) => {
-                    self.end_cast(Resume::Pause(position), Some(Key::CastFailed), true)
-                }
+                Effect::Leave(Leave::StoppedOnTv) => self.end_cast(
+                    Resume::Pause(position),
+                    Some((Key::CastStoppedOnTv, Severity::Info)),
+                    true,
+                ),
+                Effect::Leave(Leave::Lost) => self.end_cast(
+                    Resume::Pause(position),
+                    Some((Key::CastLost, Severity::Error)),
+                    true,
+                ),
+                Effect::Leave(Leave::LoadFailed) => self.end_cast(
+                    Resume::Pause(position),
+                    Some((Key::CastFailed, Severity::Error)),
+                    true,
+                ),
             }
         }
     }

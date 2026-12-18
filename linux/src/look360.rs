@@ -1,5 +1,5 @@
 //! Pure maths of the 360 degree interaction: drag to angles, release velocity, inertia decay,
-//! the animated return to the initial view and the numbers the compass shows. Nothing here touches
+//! the animated return to the initial view and the numbers the orientation sphere shows. Nothing here touches
 //! the toolkit, so all of it is unit tested. Same maths as the Windows app.
 
 use lanterna_core::{FOV_MAX, FOV_MIN, ViewState};
@@ -129,7 +129,7 @@ pub fn lerp_view(from: &ViewState, to: &ViewState, t: f64) -> ViewState {
 }
 
 /// Heading shown to the user: the yaw as a compass bearing, 0..359 (0 straight ahead, 90 to the right).
-/// Not used by the drawn compass; it is the number its accessible description reads.
+/// Not used by the drawn orientation sphere; it is the number its accessible description reads.
 pub fn heading_degrees(yaw: f64) -> u32 {
     (yaw.rem_euclid(360.0).round() as u32) % 360
 }
