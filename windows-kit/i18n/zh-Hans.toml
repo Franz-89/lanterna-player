@@ -466,4 +466,4 @@ translation_error_http_key = "密钥绝不会通过未加密的 http:// 发送�
 osd_insta360_slow = "此电脑播放 360° 视频时可能会较慢"
 osd_insta360_preview = "此电脑无法实时播放原始视频，正在显示低分辨率预览"
 osd_insta360_missing_twin = "360画面有一半是黑色的：{file}缺失或无法使用"
-osd_insta360_missing_lens = "Half of the 360 view is black: one lens of this video cannot be used"
+osd_insta360_missing_lens = "360画面有一半是黑色的：此视频的一个镜头无法使用"
