@@ -681,6 +681,16 @@ impl Sizing {
         self.apply(window);
     }
 
+    /// The picture was turned: the open video is sized again for its new shape, as for a new file.
+    /// A window the user sized themselves (Custom) keeps its size, as on Windows.
+    pub fn rotated(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
+        self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
+        self.mode.set(mode);
+        if mode != WindowSize::Custom {
+            self.apply(window);
+        }
+    }
+
     /// The setting changed: the open video is sized again (a file already open keeps its own size
     /// until then).
     pub fn mode_changed(&self, window: &adw::ApplicationWindow, mode: WindowSize) {

@@ -26,6 +26,53 @@ pub enum Icon {
     ChevronRight,
 }
 
+/// The A-B repeat of the open file: nothing, a first point waiting for the second, or the range
+/// that loops. Seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AbLoop {
+    #[default]
+    Off,
+    Point(f64),
+    Range(f64, f64),
+}
+
+impl AbLoop {
+    /// What pressing B does at `position`: the first press sets A, the second sets B (in either
+    /// order), the third clears. An empty range and a position that is not a time are ignored.
+    pub fn advance(self, position: f64) -> AbLoop {
+        if matches!(self, AbLoop::Range(_, _)) {
+            return AbLoop::Off;
+        }
+        if !position.is_finite() || position < 0.0 {
+            return self;
+        }
+        match self {
+            AbLoop::Off => AbLoop::Point(position),
+            AbLoop::Point(a) if (position - a).abs() >= 0.001 => {
+                AbLoop::Range(a.min(position), a.max(position))
+            }
+            _ => self,
+        }
+    }
+
+    /// The range mpv loops over, once both points are set.
+    pub fn range(self) -> Option<(f64, f64)> {
+        match self {
+            AbLoop::Range(a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    /// The label of the menu entry: what the next press does.
+    pub fn menu_key(self) -> crate::strings::Key {
+        match self {
+            AbLoop::Off => crate::strings::Key::MenuRepeatAb,
+            AbLoop::Point(_) => crate::strings::Key::MenuSetPointB,
+            AbLoop::Range(_, _) => crate::strings::Key::MenuClearAb,
+        }
+    }
+}
+
 /// What the bar shows; built by the controls from the playback state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarView {
@@ -47,6 +94,8 @@ pub struct BarView {
     pub show_remaining: bool,
     /// Chapter start times in seconds.
     pub chapters: Vec<f64>,
+    /// The A-B repeat, drawn on the seek bar.
+    pub ab_loop: AbLoop,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +111,8 @@ pub struct Slider {
     pub value: f32,
     /// Buffered extent, 0..1 (seek slider only).
     pub buffered: f32,
+    /// The A-B repeat, 0..1: the first point alone, or both (seek slider only).
+    pub loop_points: Option<(f32, Option<f32>)>,
     /// Chapter boundaries, 0..1.
     pub ticks: Vec<f32>,
     pub track_h: f32,
@@ -139,6 +190,7 @@ fn slider(track_h: f32, hover_h: f32) -> Kind {
     Kind::Slider(Slider {
         value: 0.0,
         buffered: 0.0,
+        loop_points: None,
         ticks: Vec::new(),
         track_h,
         track_hover_h: hover_h,
@@ -299,6 +351,11 @@ impl Bar {
                 s.value = frac(v.position);
                 s.buffered = frac(v.buffered).max(s.value);
                 s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+                s.loop_points = match v.ab_loop {
+                    AbLoop::Off => None,
+                    AbLoop::Point(a) => Some((frac(a), None)),
+                    AbLoop::Range(a, b) => Some((frac(a), Some(frac(b)))),
+                };
             }
         });
         let silent = v.muted || v.volume <= 0.5;
@@ -400,6 +457,59 @@ mod tests {
         bar.set_pip(false);
         assert!(!bar.widget(WidgetId::Restore).unwrap().visible);
         assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
+    }
+
+    #[test]
+    fn ab_repeat_sets_points_then_clears() {
+        let a = AbLoop::Off.advance(83.0);
+        assert_eq!(a, AbLoop::Point(83.0));
+        assert_eq!(a.range(), None);
+        let active = a.advance(130.0);
+        assert_eq!(active.range(), Some((83.0, 130.0)));
+        assert_eq!(active.advance(90.0), AbLoop::Off);
+    }
+
+    #[test]
+    fn ab_repeat_accepts_reverse_points_and_ignores_empty_ranges() {
+        let a = AbLoop::Point(9.0);
+        assert_eq!(a.advance(4.0), AbLoop::Range(4.0, 9.0));
+        assert_eq!(a.advance(9.0), a);
+        assert_eq!(a.advance(f64::NAN), a);
+        assert_eq!(AbLoop::Off.advance(-1.0), AbLoop::Off);
+    }
+
+    #[test]
+    fn ab_menu_label_follows_the_next_press() {
+        use crate::strings::Key;
+        assert_eq!(AbLoop::Off.menu_key(), Key::MenuRepeatAb);
+        assert_eq!(AbLoop::Point(1.0).menu_key(), Key::MenuSetPointB);
+        assert_eq!(AbLoop::Range(1.0, 2.0).menu_key(), Key::MenuClearAb);
+    }
+
+    #[test]
+    fn seek_track_shows_the_pending_marker_and_the_completed_range() {
+        let mut bar = Bar::new();
+        let mut view = BarView {
+            duration: 100.0,
+            has_media: true,
+            ab_loop: AbLoop::Point(25.0),
+            ..BarView::default()
+        };
+        let points = |b: &Bar| {
+            b.widget(WidgetId::Seek)
+                .unwrap()
+                .slider()
+                .unwrap()
+                .loop_points
+        };
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), Some((0.25, None)));
+        view.ab_loop = AbLoop::Range(25.0, 75.0);
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), Some((0.25, Some(0.75))));
+        view.ab_loop = AbLoop::Off;
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), None);
     }
 
     #[test]

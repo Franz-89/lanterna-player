@@ -79,6 +79,19 @@ enum Raw {
         generation: u64,
         entries: Vec<RecentEntry>,
     },
+    /// The rotation of the file `path` was set: the user's part and the effective orientation
+    /// (the file's own rotation added), in degrees clockwise.
+    Rotated {
+        path: String,
+        degrees: u32,
+        effective: u32,
+    },
+    /// An A-B loop was refused: the file it was set for is no longer the loaded one.
+    AbLoopRefused {
+        path: String,
+    },
+    /// The playlist or its order changed.
+    Playlist,
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -303,6 +316,15 @@ pub enum Update {
     Repeat(Repeat),
     /// A file of "Continue watching" was resumed from this position (seconds).
     Resumed(f64),
+    /// The picture was turned: the user's rotation and the effective orientation of the file.
+    Rotated {
+        degrees: u32,
+        effective: u32,
+    },
+    /// The A-B loop could not be set: the file changed meanwhile.
+    AbLoopRefused,
+    /// The playlist order (shuffle) changed: read the player.
+    Playlist,
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -598,6 +620,33 @@ impl Controller {
                     }
                 }
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
+                Raw::Rotated {
+                    path,
+                    degrees,
+                    effective,
+                } => {
+                    {
+                        let mut cached = self.file_prefs.borrow_mut();
+                        if cached.0 == path {
+                            cached.1.rotation = (degrees != 0).then_some(degrees);
+                        }
+                    }
+                    let current = {
+                        let mut media = self.media.borrow_mut();
+                        media.as_mut().filter(|m| m.path == path).map(|m| {
+                            m.video_rotation = effective;
+                        })
+                    };
+                    if current.is_some() {
+                        self.notify(&Update::Rotated { degrees, effective });
+                    }
+                }
+                Raw::AbLoopRefused { path } => {
+                    if self.media.borrow().as_ref().is_some_and(|m| m.path == path) {
+                        self.notify(&Update::AbLoopRefused);
+                    }
+                }
+                Raw::Playlist => self.notify(&Update::Playlist),
                 Raw::Recent {
                     generation,
                     entries,
@@ -867,6 +916,76 @@ impl Controller {
             })();
             bridge.push(Raw::Screenshot(result.is_ok()));
             result
+        });
+    }
+
+    /// Fill screen: the picture crops the black bars (a session setting; a sphere ignores it).
+    pub fn set_fill_screen(&self, enabled: bool) {
+        self.run("fill screen", Some("fill-screen"), move |p| {
+            p.set_fill_screen(enabled)
+        });
+    }
+
+    /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and
+    /// remembers it for the file; [`Update::Rotated`] follows. Nothing happens when the file is
+    /// already turned that far, is a sphere, or is not the open one any more.
+    pub fn rotate(&self, degrees: u32) {
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        let bridge = self.bridge.clone();
+        self.run("video rotation", None, move |p| {
+            if p.state().path.as_deref() == Some(path.as_str())
+                && !p.projection().is_360()
+                && p.file_preferences().rotation.unwrap_or_default() != degrees
+            {
+                p.set_rotation(degrees)?;
+                let effective = (p.source_rotation()? + degrees) % 360;
+                bridge.push(Raw::Rotated {
+                    path,
+                    degrees,
+                    effective,
+                });
+            }
+            Ok(())
+        });
+    }
+
+    /// Loops the open file `path` over `range` (seconds), or stops looping. A file that is no
+    /// longer the open one is left alone and reported as [`Update::AbLoopRefused`].
+    pub fn set_ab_loop(&self, path: String, range: Option<(f64, f64)>) {
+        let bridge = self.bridge.clone();
+        self.run("A-B repeat", None, move |p| {
+            if !p.set_ab_loop(&path, range)? && range.is_some() {
+                bridge.push(Raw::AbLoopRefused { path });
+            }
+            Ok(())
+        });
+    }
+
+    /// Plays the playlist in shuffled order, or in its own; [`Update::Playlist`] follows.
+    pub fn set_shuffle(&self, enabled: bool) {
+        let bridge = self.bridge.clone();
+        self.run("shuffle", None, move |p| {
+            p.set_shuffle(enabled)?;
+            bridge.push(Raw::Playlist);
+            Ok(())
+        });
+    }
+
+    /// Plays row `index` of the playlist (`path` is the file the row showed: a stale row is
+    /// ignored). A file that ended is played at once.
+    pub fn play_playlist_item(&self, index: usize, path: PathBuf, at_end: bool) {
+        let bridge = self.bridge.clone();
+        self.run("jump to playlist item", None, move |p| {
+            match p.play_playlist_item(index, &path) {
+                Ok(true) if at_end => p.set_paused(false),
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
+                    Err(e)
+                }
+            }
         });
     }
 

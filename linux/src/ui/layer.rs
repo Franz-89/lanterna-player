@@ -606,6 +606,26 @@ fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, expanded: f32
         p.pop();
     }
     if enabled {
+        if let Some((a, b)) = s.loop_points {
+            let ax = track.x + track.w * a;
+            match b {
+                // The repeated stretch is the track itself in the warm colour.
+                Some(b) => {
+                    let width = track.w * (b - a);
+                    p.fill_rrect(
+                        Rect::new(ax, track.y, width.max(1.0), th),
+                        (width / 2.0).clamp(0.0, th / 2.0),
+                        theme::WARM,
+                    );
+                }
+                // The first point alone is a tick across the track.
+                None => p.fill_rrect(
+                    Rect::new(ax - 1.0, track.y - 4.0, 2.0, th + 8.0),
+                    1.0,
+                    theme::WARM,
+                ),
+            }
+        }
         let knob = lerp(3.5, theme::KNOB_R, expanded);
         p.fill_circle(played_x, cy + 0.75, knob + 1.0, Color::black(0.28));
         p.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
@@ -751,4 +771,96 @@ fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
         theme::TEXT,
     );
     p.snap.pop();
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::ui::model::{AbLoop, BarView};
+    use crate::ui::playlist::PlaylistPanel;
+
+    /// Draws a frame of the layer (the bar with the A-B repeat, the playlist panel) over a stand-in
+    /// for a video into PNG files in `dir`, to look at them. Called by `ui::render_png`, which has
+    /// initialised GTK.
+    pub(crate) fn render_png(dir: &str) {
+        crate::strings::set_language(crate::strings::Lang::En);
+        let (w, h) = (1280.0_f32, 720.0_f32);
+        let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
+        let view = |ab_loop| BarView {
+            has_media: true,
+            position: 150.0,
+            duration: 600.0,
+            buffered: 330.0,
+            volume: 80.0,
+            has_previous: true,
+            has_next: true,
+            ab_loop,
+            ..BarView::default()
+        };
+        let frame = |name: &str, m: &Model| {
+            let snap = gtk::Snapshot::new();
+            snap.append_color(
+                &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+                &gtk::graphene::Rect::new(0.0, 0.0, w, h),
+            );
+            let cache = RefCell::new(crate::ui::paint::Cache::new());
+            draw(&Painter::new(&snap, &widget, &cache), m, w, h);
+            let node = snap.to_node().expect("something was drawn");
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+            renderer
+                .render_texture(&node, None)
+                .save_to_png(format!("{dir}/{name}-{}x{}.png", w as i32, h as i32))
+                .unwrap();
+            renderer.unrealize();
+        };
+        let model = |ab_loop| {
+            let mut m = Model {
+                wanted: true,
+                empty: false,
+                controls_t: 1.0,
+                panel_top: 47.0,
+                ..Model::default()
+            };
+            m.sync_geometry(w, h);
+            m.bar.apply_view(&view(ab_loop));
+            m
+        };
+        frame("ab-point", &model(AbLoop::Point(120.0)));
+        frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
+        let mut m = model(AbLoop::Range(120.0, 300.0));
+        let names = [
+            "Holiday in Lisbon.mp4",
+            "Trailer (final cut).mkv",
+            "A very long file name that does not fit the width of the playlist panel.mp4",
+            "Concert 2024 - part 1.webm",
+            "Concert 2024 - part 2.webm",
+            "Interview.mov",
+            "Rotated phone clip.mp4",
+            "Sunset timelapse.mp4",
+            "Tutorial 01.mp4",
+            "Tutorial 02.mp4",
+            "Tutorial 03.mp4",
+            "Tutorial 04.mp4",
+        ];
+        let at = layout::panel_rect(w, h, m.panel_top, theme::SETTINGS_W);
+        let mut panel = PlaylistPanel::new(
+            at.w,
+            at.h,
+            names
+                .iter()
+                .map(|n| std::path::PathBuf::from(format!("/media/{n}")))
+                .collect(),
+            2,
+        );
+        panel.hot = Some(crate::ui::playlist::Part::File(5));
+        panel.focus_part(crate::ui::playlist::Part::File(3));
+        m.panel = Some(Panel::Playlist(panel));
+        m.panel_open = true;
+        m.panel_t = 1.0;
+        m.sync_geometry(w, h);
+        frame("playlist", &m);
+    }
 }

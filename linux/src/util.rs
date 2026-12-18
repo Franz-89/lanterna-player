@@ -35,9 +35,28 @@ pub fn sanitize_file_name(s: &str) -> String {
         .to_string()
 }
 
+/// The size of a picture as it is shown: width and height swap for a quarter turn (`rotation` in
+/// degrees clockwise).
+pub fn rotated_size(size: (u32, u32), rotation: u32) -> (u32, u32) {
+    if matches!(rotation % 360, 90 | 270) {
+        (size.1, size.0)
+    } else {
+        size
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quarter_turn_swaps_the_shown_size() {
+        assert_eq!(rotated_size((1920, 1080), 0), (1920, 1080));
+        assert_eq!(rotated_size((1920, 1080), 90), (1080, 1920));
+        assert_eq!(rotated_size((1920, 1080), 180), (1920, 1080));
+        assert_eq!(rotated_size((1920, 1080), 270), (1080, 1920));
+        assert_eq!(rotated_size((0, 0), 90), (0, 0));
+    }
 
     #[test]
     fn file_names_are_sanitised() {

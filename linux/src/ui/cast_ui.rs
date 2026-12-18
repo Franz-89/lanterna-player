@@ -110,7 +110,7 @@ impl Inner {
         (self.cast_available(), self.cast_active())
     }
 
-    fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
+    pub(super) fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
         self.osd(move || strings::text(key).to_owned(), hold);
     }
 

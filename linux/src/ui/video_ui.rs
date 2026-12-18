@@ -1,0 +1,147 @@
+//! The video and playback preferences added in the 3.Q group of the Windows app: fill the screen,
+//! rotation, the A-B repeat and shuffle (windows/src/app/preferences.rs is the model). The state is
+//! the app's; mpv is driven through the controller, and the files' own memory (the rotation of a
+//! file) lives in the core.
+
+use std::rc::Rc;
+
+use super::Inner;
+use super::model::AbLoop;
+use crate::strings::{self, Key};
+use crate::theme;
+use crate::util::{fmt_time, rotated_size};
+
+/// The playback message for the state of the A-B repeat after a press of B.
+pub(super) fn ab_text(ab: AbLoop) -> String {
+    match ab {
+        AbLoop::Off => strings::text(Key::AbCleared).to_owned(),
+        AbLoop::Point(a) => strings::text_with(Key::AbPoint, &[("a", &fmt_time(a))]),
+        AbLoop::Range(a, b) => {
+            strings::text_with(Key::AbRange, &[("a", &fmt_time(a)), ("b", &fmt_time(b))])
+        }
+    }
+}
+
+impl Inner {
+    /// A-B repeat needs a file with a length, and is not offered while a TV plays it.
+    pub(super) fn can_repeat_ab(&self) -> bool {
+        self.s.borrow().wanted && !self.cast_active() && self.controller.state().duration > 0.0
+    }
+
+    /// Forgets the loop (and its marks on the bar) as another file is about to start.
+    pub(super) fn clear_ab_loop(&self) {
+        if std::mem::take(&mut self.s.borrow_mut().ab_loop) != AbLoop::Off {
+            self.sync_bar();
+        }
+    }
+
+    /// B: the first press marks A at the current position, the second marks B and starts the loop,
+    /// the third clears it.
+    pub(super) fn cycle_ab_loop(self: &Rc<Self>) {
+        if !self.can_repeat_ab() {
+            return;
+        }
+        let Some(path) = self.controller.media().map(|m| m.path) else {
+            return;
+        };
+        let st = self.controller.state();
+        let position = self.shown_position(&st).clamp(0.0, st.duration);
+        let old = self.s.borrow().ab_loop;
+        let new = old.advance(position);
+        self.s.borrow_mut().ab_loop = new;
+        if new.range() != old.range() {
+            self.controller.set_ab_loop(path, new.range());
+        }
+        self.sync_bar();
+        self.osd(move || ab_text(new), theme::OSD_HOLD);
+    }
+
+    /// The player could not set the loop (another file took over): the marks go.
+    pub(super) fn ab_loop_refused(&self) {
+        self.clear_ab_loop();
+    }
+
+    /// Z: the picture fills the window, cropping what does not fit.
+    pub(super) fn toggle_fill_screen(self: &Rc<Self>) {
+        if self.is_audio() || self.is_360() {
+            return;
+        }
+        let enabled = {
+            let mut s = self.s.borrow_mut();
+            s.fill_screen = !s.fill_screen;
+            s.fill_screen
+        };
+        self.controller.set_fill_screen(enabled);
+        self.osd_key(
+            if enabled {
+                Key::FillScreenOn
+            } else {
+                Key::FillScreenOff
+            },
+            theme::OSD_HOLD,
+        );
+    }
+
+    /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
+    pub(super) fn rotate_video(&self, degrees: u32) {
+        if self.is_audio() || self.is_360() {
+            return;
+        }
+        self.controller.rotate(degrees);
+    }
+
+    /// The core turned the picture: the shapes that depend on it follow (the preview aspect, the
+    /// compact window), and the message says how far it is turned.
+    pub(super) fn on_rotated(self: &Rc<Self>, degrees: u32, effective: u32) {
+        {
+            let mut s = self.s.borrow_mut();
+            s.rotation = effective;
+            let (w, h) = rotated_size(s.video_size, effective);
+            if w > 0 && h > 0 {
+                s.thumb_aspect = w as f32 / h as f32;
+            }
+        }
+        self.refit_pip();
+        self.osd(
+            move || strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
+            theme::OSD_HOLD,
+        );
+    }
+
+    /// The menu entry: shuffle on or off for the playlist; the state is read back from the player.
+    pub(super) fn toggle_shuffle(self: &Rc<Self>) {
+        let (wanted, count, shuffled) = {
+            let s = self.s.borrow();
+            (s.wanted, s.folder.map_or(0, |(_, count)| count), s.shuffled)
+        };
+        if !wanted || count < 2 {
+            return;
+        }
+        let enabled = !shuffled;
+        self.controller.set_shuffle(enabled);
+        self.osd_key(
+            if enabled {
+                Key::ShuffleOn
+            } else {
+                Key::ShuffleOff
+            },
+            theme::OSD_HOLD,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_loop_message_names_the_points() {
+        strings::set_language(strings::Lang::En);
+        assert_eq!(ab_text(AbLoop::Off), "A-B repeat cleared");
+        assert_eq!(ab_text(AbLoop::Point(83.0)), "A: 01:23");
+        assert_eq!(
+            ab_text(AbLoop::Range(83.0, 130.0)),
+            "A-B: 01:23 \u{2013} 02:10"
+        );
+    }
+}

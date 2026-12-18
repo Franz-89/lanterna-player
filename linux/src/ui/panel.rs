@@ -1,4 +1,4 @@
-//! The side panel laid over the video: the settings or the about panel, drawn in panel-local
+//! The side panel laid over the video: the settings, about, shortcuts or playlist panel, drawn in panel-local
 //! coordinates (the origin is the panel's top-left corner) like windows/src/ui/settings_panel.rs and
 //! about_panel.rs. The layer places the glass body and fades and slides it in.
 
@@ -8,6 +8,7 @@ use super::about::{AboutPanel, Part as AboutPart};
 use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Font, Painter};
+use super::playlist::PlaylistPanel;
 use super::settings::{Control, Part, Row, SettingsPanel, Stop};
 use super::shortcuts::ShortcutsPanel;
 use crate::strings;
@@ -18,6 +19,7 @@ pub enum Panel {
     Settings(SettingsPanel),
     About(AboutPanel),
     Shortcuts(ShortcutsPanel),
+    Playlist(PlaylistPanel),
 }
 
 impl Panel {
@@ -27,6 +29,7 @@ impl Panel {
             Panel::Settings(p) => p.set_height(height),
             Panel::About(p) => p.set_height(height),
             Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
+            Panel::Playlist(p) => p.set_height(height),
         }
     }
 
@@ -44,6 +47,7 @@ impl Panel {
             Panel::Settings(p) => p.height,
             Panel::About(p) => p.height,
             Panel::Shortcuts(p) => p.height,
+            Panel::Playlist(p) => p.height,
         }
     }
 
@@ -52,6 +56,7 @@ impl Panel {
             Panel::Settings(s) => draw_settings(p, s),
             Panel::About(a) => draw_about(p, a),
             Panel::Shortcuts(s) => s.draw(p),
+            Panel::Playlist(l) => l.draw(p),
         }
     }
 }

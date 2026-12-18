@@ -21,7 +21,7 @@ impl Inner {
         if let Some(r) = s.aspect.ratio() {
             return r as f32;
         }
-        match s.video_size {
+        match crate::util::rotated_size(s.video_size, s.rotation) {
             (w, h) if w > 0 && h > 0 => w as f32 / h as f32,
             _ => 16.0 / 9.0,
         }

@@ -13,6 +13,7 @@ use super::anim::Target;
 use super::layout::{self, Rect};
 use super::paint::{self, Font};
 use super::panel::Panel;
+use super::playlist;
 use super::settings::{self, PanelKey, SettingsPanel};
 use super::shortcuts::{self, ShortcutsPanel};
 use super::{Inner, theme};
@@ -32,6 +33,7 @@ pub(super) enum PanelPart {
     Settings(settings::Part),
     About(about::Part),
     Shortcuts(shortcuts::Part),
+    Playlist(playlist::Part),
 }
 
 /// Where the licence texts of the bundled libraries were found.
@@ -204,7 +206,7 @@ impl Inner {
     }
 
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
-    fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
+    pub(super) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
         let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
         self.focus_clear();
         self.set_hot(None);
@@ -255,6 +257,7 @@ impl Inner {
             Some(Panel::Settings(s)) => s.hit(lx, ly).map(PanelPart::Settings),
             Some(Panel::About(a)) => a.hit(lx, ly).map(PanelPart::About),
             Some(Panel::Shortcuts(s)) => s.hit(lx, ly).map(PanelPart::Shortcuts),
+            Some(Panel::Playlist(l)) => l.hit(lx, ly).map(PanelPart::Playlist),
             None => None,
         }))
     }
@@ -289,6 +292,13 @@ impl Inner {
                 };
                 !pressed && std::mem::replace(&mut s.hot, new) != new
             }
+            Some(Panel::Playlist(l)) => {
+                let new = match hot {
+                    Some(PanelPart::Playlist(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut l.hot, new) != new
+            }
             None => false,
         });
         if changed {
@@ -303,6 +313,7 @@ impl Inner {
             Some(Panel::Settings(s)) => s.hot = None,
             Some(Panel::About(a)) => a.hot = None,
             Some(Panel::Shortcuts(s)) => s.hot = None,
+            Some(Panel::Playlist(l)) => l.hot = None,
             None => {}
         });
         self.layer.queue_draw();
@@ -345,6 +356,12 @@ impl Inner {
             (Some(Panel::About(a)), None) => a.pressed = None,
             (Some(Panel::Shortcuts(s)), Some(PanelPart::Shortcuts(p))) => s.pressed = Some(p),
             (Some(Panel::Shortcuts(s)), None) => s.pressed = None,
+            (Some(Panel::Playlist(l)), Some(PanelPart::Playlist(p))) => {
+                l.pressed = Some(p);
+                // The keyboard ring goes away while the pointer is in use.
+                l.focus_visible = false;
+            }
+            (Some(Panel::Playlist(l)), None) => l.pressed = None,
             _ => {}
         });
         self.layer.queue_draw();
@@ -392,6 +409,13 @@ impl Inner {
                 });
                 self.shortcuts_outcome(outcome);
             }
+            PanelPart::Playlist(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Playlist(l)) => l.click(p),
+                    _ => playlist::Outcome::None,
+                });
+                self.playlist_outcome(outcome);
+            }
         }
         self.layer.queue_draw();
     }
@@ -412,6 +436,7 @@ impl Inner {
             Some(Panel::Settings(s)) => s.scroll_by(by),
             Some(Panel::About(a)) => a.scroll_by(by),
             Some(Panel::Shortcuts(s)) => s.scroll_by(by),
+            Some(Panel::Playlist(l)) => l.scroll_by(by),
             None => {}
         });
         self.layer.queue_draw();
@@ -509,6 +534,12 @@ impl Inner {
         if ctrl || alt {
             return false;
         }
+        if self
+            .layer
+            .read(|m| matches!(m.panel, Some(Panel::Playlist(_))))
+        {
+            return self.playlist_key(key, shift);
+        }
         let scroll = match key {
             gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(about::Scroll::Page(-1)),
             gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(about::Scroll::Page(1)),
@@ -520,6 +551,7 @@ impl Inner {
             self.layer.with(|m| match &mut m.panel {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
                 Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
+                Some(Panel::Playlist(_)) => {}
                 Some(Panel::Settings(s)) => s.scroll_by(match scroll {
                     about::Scroll::Page(d) => d as f32 * 300.0,
                     about::Scroll::Home => -1.0e6,
@@ -550,7 +582,7 @@ impl Inner {
             Some(Panel::Settings(s)) => Some(Reported::Settings(s.key(key))),
             Some(Panel::About(a)) => Some(Reported::About(a.key(key))),
             Some(Panel::Shortcuts(s)) => Some(Reported::Shortcuts(s.key(key))),
-            None => None,
+            Some(Panel::Playlist(_)) | None => None,
         });
         match reported {
             Some(Reported::Settings(outcome)) => self.settings_outcome(outcome),

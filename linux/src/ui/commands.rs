@@ -241,6 +241,9 @@ impl Inner {
             Command::AudioDelay(step) => self.change_delay(true, Some(step)),
             Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
             Command::CycleRepeat => self.cycle_repeat(),
+            Command::RepeatAb => self.cycle_ab_loop(),
+            Command::ToggleFillScreen => self.toggle_fill_screen(),
+            Command::ShowPlaylist => self.toggle_playlist(),
             Command::OpenFile => self.open_dialog(),
             Command::Screenshot if self.is_audio() => {}
             Command::Screenshot => self.screenshot(),
@@ -340,9 +343,11 @@ impl Inner {
             );
         } else if forward {
             self.cast_leave_for_new_file();
+            self.clear_ab_loop();
             self.controller.next_in_folder();
         } else {
             self.cast_leave_for_new_file();
+            self.clear_ab_loop();
             self.controller.previous_in_folder();
         }
     }
