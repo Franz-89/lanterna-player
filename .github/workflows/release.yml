@@ -358,16 +358,18 @@ jobs:
         shell: bash
         run: |
           exe="dist/Lanterna-Setup-$VERSION-x64.exe"
-          dmg="dist/Lanterna-$VERSION-macOS-universal.dmg"
-          for f in "$exe" "$dmg"; do
-            if [ ! -f "$f" ]; then
-              echo "::error::$f is missing from the build artifacts"
-              exit 1
-            fi
-          done
+          if [ ! -f "$exe" ]; then
+            echo "::error::$exe is missing from the build artifact"
+            exit 1
+          fi
           actual=$(sha256sum "$exe" | cut -d' ' -f1)
           if [ "$actual" != "$EXPECTED_SHA256" ]; then
             echo "::error::The installer changed between the build and the publish job (SHA-256 $actual, expected $EXPECTED_SHA256)"
+            exit 1
+          fi
+          dmg="dist/Lanterna-$VERSION-macOS-universal.dmg"
+          if [ ! -f "$dmg" ]; then
+            echo "::error::$dmg is missing from the macOS build artifact"
             exit 1
           fi
           actual=$(sha256sum "$dmg" | cut -d' ' -f1)
@@ -395,17 +397,25 @@ jobs:
             exit 1
           fi
 
-      - name: Verify the published assets
+      - name: Verify the published asset
         shell: bash
         run: |
-          check() {
-            digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$1\") | .digest")
-            if [ "$digest" != "sha256:$2" ]; then
-              echo "::error::Release v$VERSION asset $1 has digest '$digest', expected sha256:$2"
-              exit 1
-            fi
-            echo "::notice::Published $1 (sha256:$2)"
-          }
-          check "Lanterna-Setup-$VERSION-x64.exe" "$EXPECTED_SHA256"
-          check "Lanterna-$VERSION-macOS-universal.dmg" "$EXPECTED_DMG_SHA256"
+          name="Lanterna-Setup-$VERSION-x64.exe"
+          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          if [ "$digest" != "sha256:$EXPECTED_SHA256" ]; then
+            echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_SHA256"
+            exit 1
+          fi
+          echo "::notice::Published Lanterna $VERSION ($name, sha256:$EXPECTED_SHA256)"
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the published macOS asset
+        shell: bash
+        run: |
+          name="Lanterna-$VERSION-macOS-universal.dmg"
+          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          if [ "$digest" != "sha256:$EXPECTED_DMG_SHA256" ]; then
+            echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_DMG_SHA256"
+            exit 1
+          fi
+          echo "::notice::Published $name (sha256:$EXPECTED_DMG_SHA256)"
