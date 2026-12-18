@@ -102,6 +102,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           gh release download $env:LIBMPV_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:LIBMPV_ASSET --dir "$env:RUNNER_TEMP\libmpv-dl"
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Cannot download $env:LIBMPV_ASSET from release $env:LIBMPV_TAG"; exit 1 }
           $zip = Join-Path "$env:RUNNER_TEMP\libmpv-dl" $env:LIBMPV_ASSET
@@ -129,6 +130,7 @@ jobs:
       - name: Clippy
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           cargo clippy --workspace --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::cargo clippy reported warnings"; exit 1 }
 
@@ -138,10 +140,15 @@ jobs:
         # d3d11 and hardware decoding, which a headless runner cannot do. The core tests run
         # one at a time because they share libmpv and are timing-sensitive (as in
         # CONTRIBUTING.md). Tests that need samples/ (not in git) or a hardware encoder
-        # skip themselves on the runner.
+        # skip themselves on the runner. Also excluded: setup/tests/lifecycle.rs, which runs real
+        # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
+        # process exit without a report on the hosted runner: run it locally before a release.
         run: |
-          cargo test --workspace --exclude lanterna-core
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows, windows-kit or setup crates"; exit 1 }
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test -p lanterna -p lanterna-kit
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows-kit crates"; exit 1 }
+          cargo test -p lanterna-setup --lib --bins
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the setup crate"; exit 1 }
           cargo test -p lanterna-core --lib --test cast_controller --test cast_http --test cast_transcode --test dlna --test integration -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
 
@@ -149,6 +156,7 @@ jobs:
         id: installer
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           powershell -File installer\build.ps1
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer\build.ps1 failed"; exit 1 }
           $exe = "installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
