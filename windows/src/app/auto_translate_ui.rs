@@ -415,7 +415,7 @@ impl App {
         if self.loading || !allowed {
             return;
         }
-        self.translate_begin(target, source, self.auto.online.clone(), !self.auto.enabling || self.auto_ready());
+        self.translate_begin(target, source, self.auto.online.clone(), !self.auto.enabling || self.auto_ready(), false);
         let Some(session) = self.translate_session() else {
             self.auto.enabling = false;
             return;

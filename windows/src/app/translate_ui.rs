@@ -256,11 +256,12 @@ impl App {
             self.translation_setup();
             return;
         }
-        self.translate_begin(target, source, online, false);
+        self.translate_begin(target, source, online, false, true);
     }
 
     /// The caller has already checked the engine. Only explicit requests may ask for setup.
-    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, online: Option<Form>, silent: bool) {
+    /// `announce` shows the starting message; the automatic translation has its own indicator instead.
+    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, online: Option<Form>, silent: bool, announce: bool) {
         let engine = self.settings.translation_engine;
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match &self.info {
@@ -305,7 +306,9 @@ impl App {
         if !setup_only {
             self.translate.target = Some(target);
             self.translate.follow = None;
-            self.osd(Key::OsdTranslateStarting);
+            if announce {
+                self.osd(Key::OsdTranslateStarting);
+            }
         }
         let generated = match &source {
             SubtitleSource::Generated(key) => Some(key.clone()),
