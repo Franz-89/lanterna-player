@@ -129,9 +129,10 @@ struct ImuAxes {
     model: &'static str,
     eq_size: Option<(u32, u32)>,
     axes: [[f64; 3]; 3],
-    /// The 16-bit gyroscope is proven to share the accelerometer's axes and to have the full scale
-    /// the metadata gives (`gyro_range` degrees per second): the camera gets the continuous level
-    /// ([`level_track`]). See `GYRO_FIT` below for how.
+    /// The gyroscope is proven to share the accelerometer's axes and to have the unit the format
+    /// gives it (16-bit: the full scale of the metadata's `gyro_range` degrees per second; doubles:
+    /// radians per second): the camera gets the continuous level ([`level_track`]). See `GYRO_FIT`
+    /// below for how.
     gyro: bool,
 }
 
@@ -166,10 +167,18 @@ const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0,
 /// 1.39 against 2.10: at least 1.5 times) and the best full scale is 2000 degrees per second, the
 /// metadata's `gyro_range`. The X5 sample (a motorbike leaning through bends, whose accelerometer
 /// follows the lean) cannot tell: no gyroscope at all scores better than any mapping, so the X5
-/// keeps the fixed level. The ONE X2 stores doubles in an unknown unit and there is no sample to
-/// fit: fixed level too.
+/// keeps the fixed level.
+///
+/// The ONE X2 stores doubles (no range in its metadata). On five handheld recordings of one ONE X2
+/// (22 to 103 s) its own axes win all 48 permutations, by 1.58 to 2.25 times on four recordings and
+/// 1.24 times on one, and the best full scale is exactly 1.0: the doubles are radians per second
+/// (0.75 and 1.5 both score worse). With them the residual is 1.7 to 3.6 times lower than with no
+/// gyroscope (6.87 against 23.66 degrees, 2.60 against 5.14, 3.27 against 5.47, 4.27 against 15.33,
+/// 1.65 against 5.26). A sixth, mildly rotating recording (145 s) cannot tell, like the X5's: its
+/// accelerometer follows the lean (0.77 against 0.82 with no gyroscope). The long quiet recordings
+/// near a tripod cannot tell anything either.
 const IMU_AXES: [ImuAxes; 5] = [
-    ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2, gyro: false },
+    ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2, gyro: true },
     ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_X3, gyro: true },
     ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW, gyro: true },
     ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW, gyro: false },
@@ -197,16 +206,17 @@ fn determinant(m: &[[f64; 3]; 3]) -> f64 {
 
 /// The conversion of a camera's motion samples into the frame of the 360 view, ready for
 /// [`horizon::fuse`]: accelerometer and gyroscope turned by the camera's axis table, the gyroscope
-/// scaled from its counts to radians per second. `None` unless the camera's gyroscope is proven
-/// (`gyro` in [`IMU_AXES`]) and the record is 16-bit with a known gyroscope range.
+/// scaled to radians per second: from its counts at the metadata's full scale for 16-bit records,
+/// not at all for double records (already radians per second, see `GYRO_FIT`). `None` unless the
+/// camera's gyroscope is proven (`gyro` in [`IMU_AXES`]) and the record is either 16-bit with a
+/// known gyroscope range or doubles.
 ///
 /// The view frame (x right, y up, z forward) is left-handed while the sensors are right-handed, so
 /// every table is a reflection; a rotation rate is an axial vector and takes the reflection's
 /// determinant as an extra sign, which keeps `da/dt = -w x a` true in view components.
 pub fn motion_in_view(model: Option<&str>, eq_size: (u32, u32), format: insta360::MotionFormat) -> Option<impl FnMut(insta360::RawMotion) -> horizon::ImuSample> {
     let entry = imu_entry(model, eq_size).filter(|e| e.gyro)?;
-    let range = format.gyro_range.filter(|_| format.sixteen_bit)?;
-    let k = gyro_scale(&entry.axes, range);
+    let k = if format.sixteen_bit { gyro_scale(&entry.axes, format.gyro_range?) } else { determinant(&entry.axes).signum() };
     Some(move |raw| sample_in_view(&entry.axes, k, &IDENTITY, &raw))
 }
 
@@ -384,8 +394,8 @@ impl DualFisheye {
 }
 
 impl DualFisheye {
-    /// The geometry of a DJI Osmo 360 calibration ([`dji::Calibration`]: lens 0 = video track 0 = the
-    /// left half of the merged frame). Each lens image is `width` x `height` pixels of its own track, and
+    /// The geometry of a DJI 360 calibration ([`dji::Calibration`]: lens 0 = video track 0 = the
+    /// left half of the merged frame; the Osmo 360 II has its front lens there, the Osmo 360 its back one). Each lens image is `width` x `height` pixels of its own track, and
     /// the merged frame is the two side by side, so with `H` = `height`:
     /// - `u = (cx + i W) / 2W`, `v = cy / H` (lens `i` = 0 or 1), whatever size the track was coded at,
     ///   because the calibration size is the reference;
@@ -603,7 +613,7 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
                 None => lenses,
             }
         }
-        // A DJI Osmo 360 (`.osv`, no trailer) carries its calibration in the `djmd` data track.
+        // A DJI 360 camera (`.osv`, no trailer) carries its calibration in the `djmd` data track.
         _ => dji::read_calibration(path).map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_dji(&c)),
     };
     Some(Projection::dual_fisheye(lenses))
@@ -1754,6 +1764,79 @@ mod tests {
         }
     }
 
+    /// The folder of the user's own ONE X2 recordings, read in place: `LANTERNA_ONEX2_DIR`, else
+    /// `Desktop\360\INSV` of the user profile.
+    fn onex2_dir() -> Option<std::path::PathBuf> {
+        std::env::var_os("LANTERNA_ONEX2_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Desktop").join("360").join("INSV")))
+    }
+
+    /// The fit of the ONE X2's gyroscope column (GYRO_FIT): its doubles in the accelerometer's axes
+    /// at 1 rad/s per unit beat every other signed permutation by a clear margin, and 1.0 is the
+    /// best of the scales tried. Printed for the record.
+    #[test]
+    fn real_onex2_gyroscopes_fit_their_accelerometers_in_radians_per_second() {
+        let Some(dir) = onex2_dir() else {
+            println!("SKIPPED: no home folder for the ONE X2 recordings");
+            return;
+        };
+        let (model, eq) = ("Insta360 ONE X2", (6080, 3040));
+        for file in ["VID_20251031_150957_00_020.insv", "VID_20251031_153043_00_024.insv"] {
+            let p = dir.join(file);
+            if !p.is_file() {
+                println!("SKIPPED: {} not found", p.display());
+                continue;
+            }
+            let eq = insta360::inspect(&p).and_then(|i| i.trailer).and_then(|t| t.calibration).map_or(eq, |c| (c.eq_width, c.eq_height));
+            let mut format = None;
+            let raw = insta360::read_motion(&p, &|| false, |f| {
+                format = Some(f);
+                Some(|s| s)
+            })
+            .expect(file);
+            assert!(!format.expect("format").sixteen_bit, "{file}");
+            let entry = imu_entry(Some(model), eq).expect(model);
+            assert!(entry.gyro, "{model}");
+            let axes = entry.axes;
+            let sign = determinant(&axes).signum();
+            let fit = |gyro_axes: &Rotation, k: f64| horizon::gyro_fit_residual(&raw.iter().map(|s| sample_in_view(&axes, k * sign, gyro_axes, s)).collect::<Vec<_>>());
+            let mut ranked: Vec<(f64, Rotation)> = signed_permutations().iter().map(|m| (fit(m, 1.0), *m)).collect();
+            ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let scales: Vec<(f64, f64)> = [0.5, 0.75, 1.0, 1.5, 2.0].iter().map(|k| (*k, fit(&IDENTITY, *k))).collect();
+            let none = fit(&IDENTITY, 0.0);
+            println!("{file}: best {:.2} {:?}, next {:.2}, no gyroscope {none:.2}; own axes by scale {scales:.2?}", ranked[0].0, ranked[0].1, ranked[1].0);
+            assert_eq!(ranked[0].1, IDENTITY, "{file}: the gyroscope's own axes fit best");
+            assert!(ranked[1].0 > 1.4 * ranked[0].0, "{file}: by a clear margin ({:.2}x)", ranked[1].0 / ranked[0].0);
+            let best = scales.iter().min_by(|a, b| a.1.total_cmp(&b.1)).expect("scales").0;
+            assert_eq!(best, 1.0, "{file}: best scale");
+            assert!(ranked[0].0 < none, "{file}: better than no gyroscope");
+        }
+    }
+
+    /// A ONE X2 file gets a moving track from its doubles (its LRV preview too, which takes the
+    /// original's trailer); the up direction swings while the camera is handheld.
+    #[test]
+    fn real_onex2_recordings_get_a_moving_up_track() {
+        let Some(dir) = onex2_dir() else {
+            println!("SKIPPED: no home folder for the ONE X2 recordings");
+            return;
+        };
+        let p = dir.join("VID_20251031_150957_00_020.insv");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        let track = level_track(&p, &|| false).expect("track");
+        let spread = (0..=600).map(|i| degrees_between(track.at(f64::from(i) / 10.0), track.at(0.0))).fold(0.0, f64::max);
+        println!("ONE X2: track {:.2} .. {:.2} s, spread {spread:.1} degrees over 0..60 s", track.start(), track.end());
+        assert!(track.end() > 60.0 && spread > 5.0, "{spread}");
+        let lrv = dir.join("LRV_20251031_150957_11_020.insv");
+        if lrv.is_file() {
+            assert_eq!(level_track(&lrv, &|| false).expect("lrv track"), track);
+        }
+    }
+
     fn degrees_between(a: [f64; 3], b: [f64; 3]) -> f64 {
         let n = (a.iter().map(|x| x * x).sum::<f64>() * b.iter().map(|x| x * x).sum::<f64>()).sqrt();
         ((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / n).clamp(-1.0, 1.0).acos().to_degrees()
@@ -1896,6 +1979,44 @@ mod tests {
         near(a.half_fov, 99.11, 0.011);
         near(b.half_fov, 98.56, 0.011);
         assert!(a.k[0] > 0.06 && b.k[0] > 0.06);
+    }
+
+    #[test]
+    fn the_real_osmo_360_ii_clip_is_a_calibrated_dual_fisheye_starting_on_its_front_lens() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        let p = dir.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        // Two HEVC tracks of equal size make the merged dual fisheye; the data, audio and preview
+        // tracks do not count as video.
+        let info = insta360::inspect(&p).expect("inspect");
+        assert_eq!(info.layout, insta360::Layout::TwoTracks);
+        assert_eq!(info.video_tracks.len(), 2);
+        assert!(info.trailer.is_none() && info.has_audio);
+        let found = detect(&p).expect("projection").lenses.expect("lenses");
+        assert_eq!(found.level, None);
+        assert!(!Projection::dual_fisheye(found).can_level());
+        let (a, b) = (found.lenses[0], found.lenses[1]);
+        println!("360 II lens 1 (track 0): yaw {:.4} pitch {:.4} roll {:.4} u {:.5} v {:.5} fov {:.2}", a.yaw, a.pitch, a.roll, a.u, a.v, a.half_fov);
+        println!("360 II lens 2 (track 1): yaw {:.4} pitch {:.4} roll {:.4} u {:.5} v {:.5} fov {:.2}", b.yaw, b.pitch, b.roll, b.u, b.v, b.half_fov);
+        // The front lens is lens 1 (track 0, the left half), the back lens lens 2.
+        assert!(a.yaw.abs() < 1.0, "{}", a.yaw);
+        assert!(b.yaw.abs() > 179.0, "{}", b.yaw);
+        let near = |got: f64, want: f64, tol: f64| assert!((got - want).abs() <= tol, "{got} {want}");
+        near(a.yaw, -0.1511, 2e-3);
+        near(a.pitch, 0.8553, 2e-3);
+        near(a.roll, 0.3143, 2e-3);
+        near(b.yaw, 179.8963, 2e-3);
+        near(b.pitch, 0.8467, 2e-3);
+        near(b.roll, 0.0552, 2e-3);
+        near(a.u, 1922.37 / 7680.0, 1e-5);
+        near(b.u, (1917.94 + 3840.0) / 7680.0, 1e-5);
+        near(a.v, 1919.53 / 3840.0, 1e-5);
+        near(b.v, 1915.26 / 3840.0, 1e-5);
+        assert!(a.k[0] > 0.06 && b.k[0] > 0.06);
+        assert!(a.half_fov > 90.0 && b.half_fov > 90.0);
     }
 
     #[test]
