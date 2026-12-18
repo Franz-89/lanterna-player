@@ -1,15 +1,22 @@
 name: Whisper runtime
 
-# Service build, not a Lanterna release: builds whisper.cpp with the Vulkan
-# backend for Windows x64 and publishes it as a prerelease asset that the
-# player downloads at runtime. Runs only when a whisper-runtime-<n> tag is pushed.
+# Service build, not a Lanterna release: builds the speech engines Lanterna downloads at runtime for
+# local subtitle generation and translation, and publishes them as one prerelease:
+#   - whisper.cpp with the Vulkan backend for Windows x64 (a zip);
+#   - whisper-server and llama-server for Linux x86_64 and aarch64 (tarballs, linux/tools/build-speech-runtime.sh).
+# The release is created only when a whisper-runtime-<n> tag is pushed. A pull request that changes this
+# file or the Linux build script builds the Linux engines only (no Windows, no release), to test them.
 on:
   push:
     tags:
       - 'whisper-runtime-*'
+  pull_request:
+    paths:
+      - '.github/workflows/whisper-runtime.yml'
+      - 'linux/tools/build-speech-runtime.sh'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   WHISPER_TAG: v1.9.6
@@ -30,7 +37,8 @@ env:
     -DWHISPER_BUILD_TESTS=OFF
 
 jobs:
-  build:
+  windows:
+    if: github.event_name == 'push'
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -92,17 +100,77 @@ jobs:
           Built by:          $env:GITHUB_REPOSITORY @ $env:GITHUB_SHA ($env:GITHUB_REF_NAME)
           "@ -replace '(?m)^ +','' | Set-Content -Encoding utf8 $out\BUILD.txt
           Compress-Archive -Path "$out\*" -DestinationPath whisper-runtime-x64.zip
-          $h = (Get-FileHash whisper-runtime-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$h  whisper-runtime-x64.zip" | Set-Content -Encoding ascii SHA256SUMS.txt
-          Get-Content SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-windows-x64
+          path: whisper-runtime-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # Ubuntu 24.04 is the oldest runner image whose apt has everything the Vulkan backend needs on both
+  # processors: glslc (the shader compiler), spirv-headers and recent Vulkan headers. The LunarG SDK
+  # (what the Windows job uses) has no aarch64 Linux build, and 22.04 has neither glslc nor current
+  # headers. The resulting programs need glibc 2.39, which every distribution that can run the app
+  # (GTK 4.20, libadwaita 1.8) already has.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ git libvulkan-dev glslc spirv-headers
+
+      - name: Build whisper-server
+        run: linux/tools/build-speech-runtime.sh whisper out
+
+      - name: Build llama-server
+        run: linux/tools/build-speech-runtime.sh llama out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-linux-${{ matrix.arch }}
+          path: |
+            out/whisper-runtime-linux-${{ matrix.arch }}.tar.gz
+            out/llama-runtime-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: runtime-*
+          path: assets
+          merge-multiple: true
 
       - name: Publish prerelease
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cd assets
+          ls -l
+          test "$(ls | wc -l)" -eq 5
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
           n="${GITHUB_REF_NAME#whisper-runtime-}"
-          gh release create "$GITHUB_REF_NAME" whisper-runtime-x64.zip SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" ./* \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "Whisper runtime $n (service build, not a Lanterna release)" \
-            --notes "Service build of whisper.cpp ${WHISPER_TAG} (${WHISPER_SHA}) with the Vulkan backend (SDK ${VULKAN_SDK_VERSION}) for Windows x64, downloaded at runtime by Lanterna for local subtitle generation. Not a Lanterna release."
+            --notes "Service build of the speech engines Lanterna downloads at runtime for local subtitle generation and translation, not a Lanterna release. Windows x64: whisper.cpp ${WHISPER_TAG} (${WHISPER_SHA}) with the Vulkan backend (SDK ${VULKAN_SDK_VERSION}). Linux x86_64 and aarch64: whisper.cpp ${WHISPER_TAG} and llama.cpp b13435 (llama-server) with an optional Vulkan backend; the exact sources are in BUILD.txt inside each archive."

@@ -89,10 +89,13 @@ modules:
       # PNG and JPEG encoders are what mpv's screenshots use. Casting to a TV adds AAC and AC-3 for the
       # sound, SRT for the subtitles and the VA-API video encoders (Intel and AMD GPUs); no software
       # H.264 encoder: x264 is GPL and OpenH264 is not in the runtime (see docs/linux-app-spec.md).
+      # Subtitle generation reads the audio of a media file as 16 kHz mono WAV from `ffmpeg ... -f wav -`
+      # (whisper-server's input), hence pcm_s16le and wav. Decoders, demuxers, protocols and filters
+      # (aresample, via libswresample) are left at their defaults.
       - --disable-encoders
-      - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi
+      - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le
       - --disable-muxers
-      - --enable-muxer=mpegts,adts,srt
+      - --enable-muxer=mpegts,adts,srt,wav
       # The `subtitles` filter that burns text subtitles into a converted video.
       - --enable-libass
       - --enable-libdav1d
@@ -213,6 +216,31 @@ modules:
           project-id: 5348
           stable-only: true
           url-template: https://github.com/mpv-player/mpv/archive/v$version.tar.gz
+
+  # whisper.cpp: the speech engine behind "Generate subtitles". Only the whisper-server program is
+  # built and installed, statically (no shared libraries to ship) and for the CPU only: the GNOME SDK
+  # has no glslc, which the Vulkan backend needs. Lanterna starts it as /app/bin/whisper-server.
+  - name: whisper-cpp
+    buildsystem: simple
+    build-commands:
+      - >-
+        cmake -S . -B build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DBUILD_SHARED_LIBS=OFF
+        -DGGML_BACKEND_DL=OFF
+        -DGGML_NATIVE=OFF
+        -DWHISPER_BUILD_SERVER=ON
+        -DWHISPER_BUILD_EXAMPLES=ON
+        -DWHISPER_BUILD_TESTS=OFF
+        -DWHISPER_SDL2=OFF
+      - cmake --build build --target whisper-server --parallel
+      - install -Dm755 build/bin/whisper-server /app/bin/whisper-server
+      - install -Dm644 LICENSE /app/share/lanterna/licenses/whisper.cpp-LICENSE
+    sources:
+      - type: git
+        url: https://github.com/ggml-org/whisper.cpp.git
+        tag: v1.9.6
+        commit: 96ec4d9823e9d0211944172da35f9f29134af990
 
   - name: lanterna
     buildsystem: simple
