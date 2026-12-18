@@ -30,6 +30,7 @@ use super::layout::{self, Rect, WidgetId};
 use super::model::{Kind, Widget};
 use super::panel::Panel;
 use super::settings::{Control, Part as SettingsPart, SettingsPanel, Stop};
+use super::shortcuts::ShortcutsPanel;
 use crate::strings;
 use crate::util::fmt_time;
 
@@ -56,6 +57,10 @@ pub enum Key {
     AboutLicences,
     AboutNotices,
     AboutItem(usize),
+    Shortcuts,
+    ShortcutsClose,
+    /// Line `.0` of the shortcuts panel (a heading or a shortcut).
+    ShortcutsLine(usize),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -198,6 +203,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
     match panel {
         Some(Panel::Settings(s)) => settings_specs(s, at, &mut out),
         Some(Panel::About(a)) => about_specs(a, at, &mut out),
+        Some(Panel::Shortcuts(s)) => shortcuts_specs(s, at, &mut out),
         None => {}
     }
     out
@@ -406,6 +412,37 @@ fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
             Role::Label,
             text,
             a.item_rect(n),
+        ));
+    }
+}
+
+fn shortcuts_specs(s: &ShortcutsPanel, at: Rect, out: &mut Vec<Spec>) {
+    out.push(Spec::new(
+        Key::Shortcuts,
+        None,
+        Role::Group,
+        strings::shortcuts_title(),
+        at,
+    ));
+    let parent = Some(Key::Shortcuts);
+    let mut close = Spec::new(
+        Key::ShortcutsClose,
+        parent,
+        Role::Button,
+        strings::shortcuts_close(),
+        ShortcutsPanel::close_rect(),
+    );
+    close.focusable = true;
+    close.focused = s.focus_visible;
+    out.push(close);
+    let spoken = s.spoken_lines();
+    for (n, ((_, top, h), text)) in s.lines().into_iter().zip(spoken).enumerate() {
+        out.push(Spec::new(
+            Key::ShortcutsLine(n),
+            parent,
+            Role::Label,
+            text,
+            s.line_rect(top, h),
         ));
     }
 }
@@ -1322,5 +1359,32 @@ mod tests {
                 (Key::AboutItem(0), Role::Label, "mpv, 0.40, LGPL", false),
             ]
         );
+    }
+
+    #[test]
+    fn shortcuts_panel_lists_the_close_button_then_headings_and_shortcuts() {
+        strings::set_language(strings::Lang::En);
+        let mut m = Model::default();
+        let panel = ShortcutsPanel::new(600.0);
+        let spoken = panel.spoken_lines();
+        m.panel = Some(Panel::Shortcuts(panel));
+        m.panel_open = true;
+        let specs = describe(&m, 1280.0, 720.0);
+        assert_eq!(specs.len(), 2 + spoken.len());
+        assert_eq!(
+            (specs[0].key, specs[0].role, specs[0].name.as_str()),
+            (Key::Shortcuts, Role::Group, strings::shortcuts_title())
+        );
+        assert_eq!(
+            (specs[1].key, specs[1].role, specs[1].name.as_str()),
+            (
+                Key::ShortcutsClose,
+                Role::Button,
+                strings::shortcuts_close()
+            )
+        );
+        assert_eq!(specs[2].name, "Playback");
+        assert_eq!(specs[3].name, "Space or K: Play / pause");
+        assert!(specs[2..].iter().all(|s| s.role == Role::Label));
     }
 }

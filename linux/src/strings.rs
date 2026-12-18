@@ -237,10 +237,12 @@ text_functions! {
     menu_audio => MenuAudio,
     menu_button => MenuButton,
     menu_no_tracks => MenuNoTracks,
+    menu_playback => MenuPlayback,
     menu_open_file => MenuOpenFile,
     menu_settings => MenuSettings,
     menu_speed => MenuSpeed,
     menu_subtitles => MenuSubtitles,
+    menu_video => MenuVideo,
     mode_always => ModeAlways,
     mode_auto => ModeAuto,
     mode_never => ModeNever,
@@ -282,6 +284,9 @@ text_functions! {
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
+    shortcuts_close => ShortcutsClose,
+    shortcuts_spoken_or => ShortcutsSpokenOr,
+    shortcuts_title => ShortcutsTitle,
     speed_normal => SpeedNormal,
     subtitle_files => SubtitleFiles,
     subtitles_failed => SubtitlesFailed,
@@ -294,6 +299,14 @@ text_functions! {
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
     video_files => VideoFiles,
+}
+
+/// Spoken name of a shortcut line: the keys, then what they do.
+pub fn shortcut_spoken(keys: &str, description: &str) -> String {
+    format_text(
+        Key::ShortcutsSpoken,
+        &[("keys", keys), ("description", description)],
+    )
 }
 
 /// OSD text for the field of view of a 360 video.

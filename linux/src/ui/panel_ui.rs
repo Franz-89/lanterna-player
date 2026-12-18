@@ -14,6 +14,7 @@ use super::layout::{self, Rect};
 use super::paint::{self, Font};
 use super::panel::Panel;
 use super::settings::{self, PanelKey, SettingsPanel};
+use super::shortcuts::{self, ShortcutsPanel};
 use super::{Inner, theme};
 use crate::input::Key;
 use crate::strings;
@@ -30,6 +31,7 @@ pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 pub(super) enum PanelPart {
     Settings(settings::Part),
     About(about::Part),
+    Shortcuts(shortcuts::Part),
 }
 
 /// Where the licence texts of the bundled libraries were found.
@@ -153,6 +155,26 @@ impl Inner {
         });
     }
 
+    /// F1 and Ctrl+?: opens the shortcuts panel, or closes it when it is the one showing.
+    pub(super) fn toggle_shortcuts(self: &Rc<Self>) {
+        let showing = self.panel_open()
+            && self
+                .layer
+                .read(|m| matches!(m.panel, Some(Panel::Shortcuts(_))));
+        if showing {
+            self.close_panel();
+        } else {
+            self.open_shortcuts();
+        }
+    }
+
+    pub(super) fn open_shortcuts(self: &Rc<Self>) {
+        if crate::window::is_pip() {
+            return;
+        }
+        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(height)));
+    }
+
     pub(super) fn open_about(self: &Rc<Self>) {
         if crate::window::is_pip() {
             return;
@@ -223,6 +245,7 @@ impl Inner {
         Some(self.layer.read(|m| match &m.panel {
             Some(Panel::Settings(s)) => s.hit(lx, ly).map(PanelPart::Settings),
             Some(Panel::About(a)) => a.hit(lx, ly).map(PanelPart::About),
+            Some(Panel::Shortcuts(s)) => s.hit(lx, ly).map(PanelPart::Shortcuts),
             None => None,
         }))
     }
@@ -250,6 +273,13 @@ impl Inner {
                 };
                 !pressed && std::mem::replace(&mut a.hot, new) != new
             }
+            Some(Panel::Shortcuts(s)) => {
+                let new = match hot {
+                    Some(PanelPart::Shortcuts(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut s.hot, new) != new
+            }
             None => false,
         });
         if changed {
@@ -263,6 +293,7 @@ impl Inner {
         self.layer.with(|m| match &mut m.panel {
             Some(Panel::Settings(s)) => s.hot = None,
             Some(Panel::About(a)) => a.hot = None,
+            Some(Panel::Shortcuts(s)) => s.hot = None,
             None => {}
         });
         self.layer.queue_draw();
@@ -303,6 +334,8 @@ impl Inner {
             (Some(Panel::Settings(s)), None) => s.pressed = None,
             (Some(Panel::About(a)), Some(PanelPart::About(p))) => a.pressed = Some(p),
             (Some(Panel::About(a)), None) => a.pressed = None,
+            (Some(Panel::Shortcuts(s)), Some(PanelPart::Shortcuts(p))) => s.pressed = Some(p),
+            (Some(Panel::Shortcuts(s)), None) => s.pressed = None,
             _ => {}
         });
         self.layer.queue_draw();
@@ -343,6 +376,13 @@ impl Inner {
                 });
                 self.about_outcome(outcome);
             }
+            PanelPart::Shortcuts(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Shortcuts(s)) => s.click(p),
+                    _ => shortcuts::Outcome::None,
+                });
+                self.shortcuts_outcome(outcome);
+            }
         }
         self.layer.queue_draw();
     }
@@ -362,6 +402,7 @@ impl Inner {
         self.layer.with(|m| match &mut m.panel {
             Some(Panel::Settings(s)) => s.scroll_by(by),
             Some(Panel::About(a)) => a.scroll_by(by),
+            Some(Panel::Shortcuts(s)) => s.scroll_by(by),
             None => {}
         });
         self.layer.queue_draw();
@@ -406,6 +447,12 @@ impl Inner {
         self.update_tooltip();
         self.measure_footnote();
         self.layer.queue_draw();
+    }
+
+    fn shortcuts_outcome(self: &Rc<Self>, outcome: shortcuts::Outcome) {
+        if outcome == shortcuts::Outcome::Close {
+            self.close_panel();
+        }
     }
 
     fn about_outcome(self: &Rc<Self>, outcome: about::Outcome) {
@@ -460,6 +507,7 @@ impl Inner {
         if let Some(scroll) = scroll {
             self.layer.with(|m| match &mut m.panel {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
+                Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
                 Some(Panel::Settings(s)) => s.scroll_by(match scroll {
                     about::Scroll::Page(d) => d as f32 * 300.0,
                     about::Scroll::Home => -1.0e6,
@@ -481,14 +529,21 @@ impl Inner {
             gdk::Key::space | gdk::Key::Return | gdk::Key::KP_Enter => PanelKey::Activate,
             _ => return false,
         };
-        let which = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Settings(s)) => Some(Ok(s.key(key))),
-            Some(Panel::About(a)) => Some(Err(a.key(key))),
+        enum Reported {
+            Settings(settings::Outcome),
+            About(about::Outcome),
+            Shortcuts(shortcuts::Outcome),
+        }
+        let reported = self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Settings(s)) => Some(Reported::Settings(s.key(key))),
+            Some(Panel::About(a)) => Some(Reported::About(a.key(key))),
+            Some(Panel::Shortcuts(s)) => Some(Reported::Shortcuts(s.key(key))),
             None => None,
         });
-        match which {
-            Some(Ok(outcome)) => self.settings_outcome(outcome),
-            Some(Err(outcome)) => self.about_outcome(outcome),
+        match reported {
+            Some(Reported::Settings(outcome)) => self.settings_outcome(outcome),
+            Some(Reported::About(outcome)) => self.about_outcome(outcome),
+            Some(Reported::Shortcuts(outcome)) => self.shortcuts_outcome(outcome),
             None => {}
         }
         self.layer.queue_draw();

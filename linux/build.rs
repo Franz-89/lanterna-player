@@ -94,6 +94,7 @@ fn generate_i18n() {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(dead_code, reason = "Texts shared with Windows that Linux does not show (installer, file types, casting)")]
+#[allow(clippy::enum_variant_names, reason = "The names of the keys of a keyboard (KeyEsc, KeyLeft...) are texts too")]
 pub enum Key {
 "#);
     for variant in &key_variants {

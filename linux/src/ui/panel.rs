@@ -9,6 +9,7 @@ use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Font, Painter};
 use super::settings::{Control, Part, Row, SettingsPanel, Stop};
+use super::shortcuts::{Line, Part as ShortcutsPart, ShortcutsPanel};
 use crate::strings;
 use crate::theme::{self, Color};
 
@@ -16,6 +17,7 @@ use crate::theme::{self, Color};
 pub enum Panel {
     Settings(SettingsPanel),
     About(AboutPanel),
+    Shortcuts(ShortcutsPanel),
 }
 
 impl Panel {
@@ -23,6 +25,7 @@ impl Panel {
         match self {
             Panel::Settings(p) => p.set_height(height),
             Panel::About(p) => p.set_height(height),
+            Panel::Shortcuts(p) => p.set_height(height),
         }
     }
 
@@ -30,6 +33,7 @@ impl Panel {
         match self {
             Panel::Settings(p) => p.height,
             Panel::About(p) => p.height,
+            Panel::Shortcuts(p) => p.height,
         }
     }
 
@@ -37,6 +41,7 @@ impl Panel {
         match self {
             Panel::Settings(s) => draw_settings(p, s),
             Panel::About(a) => draw_about(p, a),
+            Panel::Shortcuts(s) => draw_shortcuts(p, s),
         }
     }
 }
@@ -401,6 +406,56 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
                 Font::NOTE,
                 theme::TEXT_DIM,
             );
+        }
+    });
+}
+
+// -------------------------------------------------------------------------------------- shortcuts
+
+pub fn draw_shortcuts(p: &Painter, s: &ShortcutsPanel) {
+    let f = Frame {
+        title: strings::shortcuts_title(),
+        close_bg: highlight(
+            s.hot == Some(ShortcutsPart::Close),
+            s.pressed == Some(ShortcutsPart::Close),
+        ),
+        close_focused: s.focus_visible,
+        height: s.height,
+        max_scroll: s.max_scroll(),
+        scroll: s.scroll,
+    };
+    frame(p, f, || {
+        for (line, top, h) in s.lines() {
+            let r = s.line_rect(top, h);
+            if !s.is_visible(r) {
+                continue;
+            }
+            match line {
+                Line::Heading(g) => p.text(
+                    &s.groups[g].title,
+                    Rect::new(r.x, r.y + 8.0, r.w, 22.0),
+                    Align::Left,
+                    Font::BODY,
+                    theme::TEXT,
+                ),
+                Line::Entry(g, e) => {
+                    let entry = &s.groups[g].entries[e];
+                    p.text(
+                        &entry.description,
+                        Rect::new(r.x, r.y + 3.0, r.w, 20.0),
+                        Align::Left,
+                        Font::BODY,
+                        theme::TEXT,
+                    );
+                    p.text(
+                        &entry.keys(),
+                        Rect::new(r.x, r.y + 24.0, r.w, 18.0),
+                        Align::Left,
+                        Font::NOTE,
+                        theme::TEXT_DIM,
+                    );
+                }
+            }
         }
     });
 }
