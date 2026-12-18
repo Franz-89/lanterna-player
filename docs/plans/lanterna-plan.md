@@ -633,7 +633,8 @@
 - [x] Verifica: test e clippy; prova nell'app con file veri (ONE X2, X3, ONE RS, X5, anteprima LRV) e video normali dopo un `.insv`; X3 e ONE X2 a piena velocità senza fotogrammi persi, X5 con avviso dopo il rallentamento
 - [x] Sistemare i punti minori rimasti dalla revisione finale (anteprima LRV che non si apre, avviso in ritardo sul file successivo, letture di file sul thread degli eventi, trasmissione durante l'anteprima, file a due tracce con una lente inutilizzabile, calcoli doppi nello shader, aggiustamenti per camera legati anche al modello, campioni deterministici, lettura anticipata del X5)
 - [x] Avvisi con icona: triangolo giallo per gli avvisi, cerchio rosso per gli errori (file che non si apre, ecc.); avvisi ed errori restano 8 s. Prova sul X5: nessuna opzione di cache o lettura anticipata aiuta, il limite è la copia dei fotogrammi dalla scheda video (una traccia: 0,46× con copia, 1,0× senza)
-- [ ] Livellare l'orizzonte (il X5 esce inclinato senza giroscopio): almeno un livellamento fisso dall'accelerometro
+- [x] Livellare l'orizzonte con un raddrizzamento fisso dall'accelerometro (primi 10 s), voce "Raddrizza orizzonte" nel menu 360, attiva di default: verificato su X5, ONE X2 e ONE RS 1 pollice (anteprima LRV compresa)
+- [ ] Raddrizzamento per X3 e X4: servono video inclinati per verificare il verso degli assi del sensore
 - [ ] Al posto della bussola, nei video a 360° una piccola sfera con i tre assi che mostra dove si guarda
 - [ ] Release e sito aggiornati
 
