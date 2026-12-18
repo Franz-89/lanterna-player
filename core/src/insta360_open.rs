@@ -111,8 +111,9 @@ fn build(
             if same_size {
                 Some(two_lenses(primary, Some(twin), main_audio))
             } else {
-                // Unreadable twin or lens images of different sizes: show the lens that can be played.
-                Some(one_lens(opened, info.has_audio))
+                // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
+                // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
+                if other.is_some() { Some(one_lens(primary, main_audio)) } else { Some(one_lens(opened, info.has_audio)) }
             }
         }
         Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio)),
@@ -235,6 +236,20 @@ mod tests {
         assert_eq!((p.missing_twin, p.merged_size), (true, Some((7680, 3840))));
         let none = info(Layout::TwoTracks, vec![], true);
         assert_eq!(build(Path::new("D:/cam/x.insv"), &none, true, same_size), None);
+    }
+
+    #[test]
+    fn an_opened_second_lens_file_with_an_unusable_pair_plays_the_00_file_and_its_audio() {
+        let opened_info = info(pair(true), vec![track(2880, 2880)], false);
+        let p = build(Path::new("D:/cam/VID_1_10_001.insv"), &opened_info, true, |_| {
+            Some(info(pair(true), vec![track(3072, 3072)], true))
+        })
+        .unwrap();
+        assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
+        assert!(p.options.contains("[aid1]anull[ao]") && p.missing_twin);
+        let q = build(Path::new("D:/cam/VID_1_10_001.insv"), &opened_info, true, |_| None).unwrap();
+        assert_eq!(q.main, PathBuf::from("D:/cam/VID_1_10_001.insv"));
+        assert!(!q.options.contains("aid1"));
     }
 
     #[test]
