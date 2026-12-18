@@ -321,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shutDown = true
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.cast.shutdown()
+        controls?.speech.shutdown()
         remember()
         if !measure { recent.finish(with: controller?.currentState()) }
         renderer?.detach()

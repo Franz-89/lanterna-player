@@ -209,6 +209,19 @@ pub struct OnlineForm {
     pub key: String,
 }
 
+/// Why the dialog of the online service could not test or save: the reason, in words.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum OnlineError {
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+impl From<String> for OnlineError {
+    fn from(message: String) -> Self {
+        OnlineError::Failed { message }
+    }
+}
+
 /// A service the dialog offers.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct OnlineService {
@@ -650,19 +663,19 @@ impl SpeechController {
 
     /// Asks the service a short question to see that the form works. Blocks: call off the main thread.
     /// `Ok` is the text of the answer; `Err` the reason in words.
-    pub fn test_online(&self, form: OnlineForm) -> Result<(), String> {
+    pub fn test_online(&self, form: OnlineForm) -> Result<(), OnlineError> {
         let f = Form { service: form.service, address: form.address, model: form.model, key: form.key };
         if f.sends_key_in_clear() {
-            return Err(crate::strings::text(crate::strings::Key::TranslationReasonAddress).to_string());
+            return Err(crate::strings::text(crate::strings::Key::TranslationReasonAddress).to_string().into());
         }
-        form::test_service(&f)
+        Ok(form::test_service(&f)?)
     }
 
     /// Saves the form: the key goes into the Keychain, then the service into the settings. Blocks: call off the main thread.
-    pub fn save_online(&self, saved: OnlineForm) -> Result<(), String> {
+    pub fn save_online(&self, saved: OnlineForm) -> Result<(), OnlineError> {
         let f = Form { service: saved.service, address: saved.address, model: saved.model, key: saved.key };
         if !f.is_usable() {
-            return Err("the form is not complete".into());
+            return Err(String::from("the form is not complete").into());
         }
         let settings = self.shared.settings();
         let old = settings.translation_service.clone().map(|id| {

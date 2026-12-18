@@ -248,6 +248,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.settingsEnabled = MenuRules.isEnabled(.settings, context)
         state.aboutEnabled = MenuRules.isEnabled(.about, context)
         state.cast = controls.cast.menuState
+        state.speech = controls.speech.menuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
@@ -376,6 +377,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .openRecent(let url): openPath(url.path)
         case .clearRecents: recents.clear()
         case .castTo, .castStop, .castSearch, .toggleKeepSubStyle: controls.cast.run(action)
+        case .speechToggle: controls.speech.toggleGeneration()
+        case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
+        case .translateToggle: controls.speech.toggleTranslation()
         }
     }
 

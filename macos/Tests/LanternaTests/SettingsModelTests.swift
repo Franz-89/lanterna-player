@@ -8,7 +8,9 @@ final class SettingsModelTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
+            translationAddress: nil, translationModel: nil, translationNotice: [])
         edit(&s)
         return s
     }
@@ -36,6 +38,42 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(row(.volumeStep).selectedLabel, "2 %")
     }
 
+    /// The speech rows: a choice of model, a choice of translation engine, and two rows with a value and a button.
+    func testSpeechRowsChooseTheModelAndOfferTheButtons() {
+        var s = settings()
+        let rows = SettingsRows.rows(for: s, serviceSummary: "OpenAI", speechBytes: 574_041_195)
+        func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
+        XCTAssertEqual(row(.speechModel).selectedLabel, Strings.text(.speechModelAuto))
+        XCTAssertEqual(row(.translationEngine).selectedLabel, Strings.text(.translationEngineLocal))
+        XCTAssertEqual(row(.translationService).control, .action(value: "OpenAI", button: Strings.text(.translationServiceSetup)))
+        XCTAssertEqual(
+            row(.speechSpace).control,
+            .action(value: Strings.format(.speechSpaceValue, ["size": "574"]), button: Strings.text(.speechSpaceDelete)))
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .speechModel, index: 1), to: &s))
+        XCTAssertEqual(s.speechModel, .accurate)
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationEngine, index: 1), to: &s))
+        XCTAssertEqual(s.translationEngine, .online)
+        // The buttons change no setting.
+        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .speechSpace, index: 1), to: &s))
+        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .translationService, index: 1), to: &s))
+    }
+
+    /// An action row has its button at the right end (38% of the control, at most 150 points) and pressing it reports a change.
+    func testAnActionRowIsPressedLikeAButton() {
+        let rows = SettingsRows.rows(for: settings(), speechBytes: 1_000_000)
+        var panel = SettingsPanelModel(rows: rows, height: 900)
+        let i = index(.speechSpace, in: rows)
+        let button = SettingsPanelModel.actionButton(panel.controlRect(i))
+        XCTAssertEqual(button.width, min(panel.controlRect(i).width * 0.38, 150))
+        XCTAssertEqual(button.maxX, panel.controlRect(i).maxX)
+        XCTAssertEqual(panel.parts().first { $0.part == .action(i) }?.rect, button)
+        XCTAssertEqual(panel.click(.action(i)), .changed(SettingsChange(row: .speechSpace, index: 1)))
+        // The arrow keys only move through the rows; Return presses the button.
+        panel.focus = .row(i)
+        XCTAssertEqual(panel.key(.right), .none)
+        XCTAssertEqual(panel.key(.activate), .changed(SettingsChange(row: .speechSpace, index: 1)))
+    }
+
     /// The groups of the Windows panel, in its order, with a title on the first row of each.
     func testRowsAreInTheGroupsOfTheWindowsPanel() {
         let rows = SettingsRows.rows(for: settings())
@@ -43,6 +81,7 @@ final class SettingsModelTests: XCTestCase {
             .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .castQuality,
             .audioLanguage, .clearerDialogue, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
+            .speechModel, .translationEngine, .translationService, .speechSpace,
             .uiLanguage, .windowSize,
         ])
         XCTAssertEqual(rows.compactMap(\.id.heading), [.menuPlayback, .menuAudio, .menuSubtitles, .shortcutsWindow])
@@ -95,7 +134,9 @@ final class SettingsModelTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
+            translationAddress: nil, translationModel: nil, translationNotice: [])
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -206,7 +247,9 @@ final class SettingsGeometryTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
+            translationAddress: nil, translationModel: nil, translationNotice: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
         panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
@@ -250,7 +293,9 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
+            translationAddress: nil, translationModel: nil, translationNotice: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
         window.contentView!.addSubview(panel)

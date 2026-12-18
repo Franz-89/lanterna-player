@@ -23,11 +23,15 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onUserSeek: (() -> Void)?
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     var onSlow: (() -> Void)?
+    /// The track list of the loaded file changed (a subtitle track was added or removed).
+    var onTracks: (([Track]) -> Void)?
 
     private(set) var player: Player?
     private(set) var settings: Settings?
     /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
     weak var cast: CastController?
+    /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
+    var speech: SpeechUI?
     var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
     private let lock = NSLock()
     private var pendingState: PlaybackState?
@@ -49,6 +53,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func updateSettings(_ new: Settings) {
         let levelChanged = settings?.levelHorizon != new.levelHorizon
         settings = new
+        speech?.settingsChanged(new)
         if levelChanged {
             NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
         }
@@ -63,6 +68,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func open(_ path: String) throws {
         // Another file: the TV stops and the new file plays here.
         cast?.leaveForNewFile()
+        speech?.opening()
         try player?.open(path: path)
     }
 
@@ -132,6 +138,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
         cast?.leaveForNewFile()
+        speech?.opening()
         run("change file") { player in
             let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }
@@ -194,6 +201,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onSlowPlayback() {
         DispatchQueue.main.async { [self] in onSlow?() }
+    }
+
+    func onTracksChanged(tracks: [Track]) {
+        DispatchQueue.main.async { [self] in onTracks?(tracks) }
     }
 
     func onProjectionChanged(projection: Projection) {

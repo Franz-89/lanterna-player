@@ -64,6 +64,12 @@ enum MenuAction: Equatable {
     case castSearch
     /// Keep the look of ASS subtitles while casting (they are printed into the video).
     case toggleKeepSubStyle
+    /// Generate subtitles from the audio, or stop the run that does.
+    case speechToggle
+    /// The language of the speech to recognize; `nil` detects it.
+    case spokenLanguage(String?)
+    /// Translate the selected subtitles, or stop the translation that runs.
+    case translateToggle
 }
 
 struct TrackItem: Equatable {
@@ -108,6 +114,9 @@ struct MenuState {
     var recents: [RecentFile] = []
     /// The TVs found, and whether a cast or a search is running.
     var cast = CastMenuState()
+    /// Generated and translated subtitles: the runs, the spoken language and what can be started.
+    var speech = SpeechMenuState(
+        run: .idle, language: nil, canGenerate: false, translateRun: .idle, translateTarget: "", translate: .noSubtitle)
     /// The "keep the subtitle style" entry of the Subtitles menu.
     var subStyle = SubStyleMenuState()
 }
@@ -205,7 +214,42 @@ enum MenuModel {
                 ? choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyleNoEncoder), checked: false, enabled: false)
                 : choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyle), checked: s.subStyle.on, enabled: true))
         }
+        entries += speechEntries(s, video: video)
         return entries
+    }
+
+    /// The entry that generates (or stops generating) subtitles, the language of the speech, and the entry that
+    /// translates the selected subtitles. The same words and order as the Windows menu.
+    static func speechEntries(_ s: MenuState, video: Bool) -> [MenuEntry] {
+        let speech = s.speech
+        let generate: (String, Bool)
+        switch speech.run {
+        case .idle: generate = (Strings.text(.menuSpeechGenerate), speech.canGenerate && video)
+        case .downloading(let percent): generate = (Strings.format(.menuSpeechCancelDownload, ["percent": "\(percent)"]), true)
+        case .generating(let percent): generate = (Strings.format(.menuSpeechStop, ["percent": "\(percent)"]), true)
+        }
+        var languages = [choice(.spokenLanguage(nil), Strings.text(.speechLanguageAuto), checked: speech.language == nil)]
+        languages += SettingsRows.languages.map {
+            choice(.spokenLanguage($0.code), $0.name, checked: speech.language == $0.code)
+        }
+        let name = Strings.languageName(speech.translateTarget) ?? speech.translateTarget.uppercased()
+        let translate: (String, Bool)
+        switch speech.translateRun {
+        case .downloading(let percent): translate = (Strings.format(.menuSpeechCancelDownload, ["percent": "\(percent)"]), true)
+        case .translating(let percent): translate = (Strings.format(.menuTranslateStop, ["percent": "\(percent)"]), true)
+        case .idle:
+            switch speech.translate {
+            case .ready: translate = (Strings.format(.menuTranslate, ["language": name]), video)
+            case .sameLanguage: translate = (Strings.format(.menuTranslateSame, ["language": name]), false)
+            case .pictures: translate = (Strings.format(.menuTranslatePictures, ["language": name]), false)
+            case .noSubtitle: translate = (Strings.format(.menuTranslate, ["language": name]), false)
+            }
+        }
+        return [
+            choice(.speechToggle, generate.0, checked: speech.run != .idle, enabled: generate.1),
+            .submenu(title: Strings.text(.menuSpeechLanguage), enabled: true, items: languages),
+            choice(.translateToggle, translate.0, checked: speech.translateRun != .idle, enabled: translate.1),
+        ]
     }
 
     static func repeatModes(_ s: MenuState) -> [MenuEntry] {

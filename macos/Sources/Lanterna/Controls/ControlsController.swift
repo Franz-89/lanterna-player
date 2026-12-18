@@ -24,6 +24,13 @@ final class ControlsController: NSObject {
         cast.onChange = { [weak self] in self?.castChanged() }
         return cast
     }()
+    /// Generated and translated subtitles (the core's controller is made when the player is connected).
+    private(set) lazy var speech: SpeechUI = {
+        let speech = SpeechUI(controls: self)
+        speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
+        speech.onSetupOnline = { [weak self] in self?.showTranslationSetup() }
+        return speech
+    }()
     private(set) var info: MediaInfo?
     private(set) var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
@@ -104,6 +111,9 @@ final class ControlsController: NSObject {
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.cast = cast
+        player.speech = speech
+        if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
+        player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
         cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
             // An audio file has no picture to look around in.
@@ -132,6 +142,7 @@ final class ControlsController: NSObject {
             return
         }
         info = loaded
+        speech.loaded(loaded)
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
         hasMedia = true
@@ -165,6 +176,19 @@ final class ControlsController: NSObject {
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
         syncBar()
         activity()
+    }
+
+    /// The tracks of the loaded file changed (a generated, translated or loaded subtitle was added): the menus list them.
+    func tracksChanged(_ tracks: [Track]) {
+        guard info != nil else { return }
+        info?.tracks = tracks
+        speech.tracksChanged(tracks)
+    }
+
+    /// Settings the speech features changed in the core (the measured speed, the accepted notice, the service).
+    func applySpeechSettings(_ settings: Settings) {
+        player?.updateSettings(settings)
+        settingsPanel?.refreshSpeechRows()
     }
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
@@ -211,6 +235,7 @@ final class ControlsController: NSObject {
         if volumeDragging { new.volume = localState.volume }
         let old = localState
         localState = new
+        speech.stateChanged()
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
         if hasMedia, old.paused != new.paused, !cast.isActive {
             if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
@@ -438,6 +463,11 @@ final class ControlsController: NSObject {
         if settings != before { player.updateSettings(settings) }
     }
 
+    /// The dialog of the online translation service. Until it is drawn the service cannot be set up here.
+    func showTranslationSetup() {
+        speech.dialogClosed()
+    }
+
     // MARK: TV casting
 
     /// The player the cast commands and the resume go through.
@@ -456,6 +486,7 @@ final class ControlsController: NSObject {
 
     /// The list of TVs or the cast mode changed: the bar and the status line are redrawn.
     private func castChanged() {
+        speech.castChanged(active: cast.isActive)
         syncBar()
         reschedule()
     }
@@ -548,6 +579,14 @@ final class ControlsController: NSObject {
         }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
+        created.speechRows = { [weak self] in
+            guard let speech = self?.speech else { return ("", 0) }
+            return (speech.serviceSummary, speech.spaceUsed)
+        }
+        created.onAction = { [weak self] row in
+            guard let self else { return }
+            if row == .speechSpace { speech.deleteModels() } else { showTranslationSetup() }
+        }
         settingsPanel = created
         return created
     }
@@ -556,6 +595,7 @@ final class ControlsController: NSObject {
     /// (the bar names, the compass, the empty state's neighbours, the open panels, the audio details).
     func refreshLanguage() {
         view.refreshLanguage()
+        speech.languageChanged()
         settingsPanel?.languageChanged()
         if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }

@@ -234,4 +234,62 @@ import Testing
         store.clear()
         #expect(RecentFiles.list(store) { _ in true }.isEmpty)
     }
+
+    // MARK: Generated and translated subtitles
+
+    private func speechEntries(_ speech: SpeechMenuState, hasMedia: Bool = true) -> [MenuEntry] {
+        var state = MenuState()
+        state.hasMedia = hasMedia
+        state.speech = speech
+        return MenuModel.subtitles(state).filter {
+            switch $0 {
+            case .item(let action, _, _, _, _): [.speechToggle, .translateToggle].contains(action)
+            case .submenu(let title, _, _): title == Strings.text(.menuSpeechLanguage)
+            case .separator: false
+            }
+        }
+    }
+
+    private func idle(canGenerate: Bool, translate: TranslateAvailability) -> SpeechMenuState {
+        SpeechMenuState(run: .idle, language: nil, canGenerate: canGenerate, translateRun: .idle, translateTarget: "it", translate: translate)
+    }
+
+    @Test func theSubtitlesMenuEndsWithGenerateSpokenLanguageAndTranslate() {
+        let entries = speechEntries(idle(canGenerate: true, translate: .ready))
+        #expect(entries.count == 3)
+        guard case .item(.speechToggle, let generate, false, true, _) = entries[0] else { Issue.record("generate: \(entries[0])"); return }
+        #expect(generate == Strings.text(.menuSpeechGenerate))
+        guard case .submenu(_, true, let languages) = entries[1] else { Issue.record("language"); return }
+        // Automatic, then the ten languages; Automatic is the one that is checked.
+        #expect(languages.count == 11)
+        guard case .item(.spokenLanguage(nil), _, true, _, _) = languages[0] else { Issue.record("automatic"); return }
+        guard case .item(.translateToggle, let translate, false, true, _) = entries[2] else { Issue.record("translate: \(entries[2])"); return }
+        #expect(translate == Strings.format(.menuTranslate, ["language": Strings.languageName("it") ?? ""]))
+    }
+
+    @Test func generatingShowsTheProgressAndStopsThere() {
+        var speech = idle(canGenerate: false, translate: .noSubtitle)
+        speech.run = .generating(percent: 42)
+        guard case .item(.speechToggle, let stop, true, true, _) = speechEntries(speech)[0] else { Issue.record("stop"); return }
+        #expect(stop == Strings.format(.menuSpeechStop, ["percent": "42"]))
+        speech.run = .downloading(percent: 7)
+        guard case .item(.speechToggle, let cancel, true, true, _) = speechEntries(speech)[0] else { Issue.record("cancel"); return }
+        #expect(cancel == Strings.format(.menuSpeechCancelDownload, ["percent": "7"]))
+    }
+
+    @Test func theGenerateEntryIsOffWhenNothingCanBeGenerated() {
+        guard case .item(_, _, _, false, _) = speechEntries(idle(canGenerate: false, translate: .ready))[0] else { Issue.record("enabled"); return }
+    }
+
+    @Test func theTranslateEntryNamesWhyItIsOff() {
+        let name = Strings.languageName("it") ?? ""
+        for (avail, key) in [(TranslateAvailability.sameLanguage, Key.menuTranslateSame), (.pictures, .menuTranslatePictures)] {
+            guard case .item(.translateToggle, let title, _, false, _) = speechEntries(idle(canGenerate: true, translate: avail))[2] else { Issue.record("\(avail)"); return }
+            #expect(title == Strings.format(key, ["language": name]))
+        }
+        var running = idle(canGenerate: true, translate: .ready)
+        running.translateRun = .translating(percent: 30)
+        guard case .item(.translateToggle, let stop, true, true, _) = speechEntries(running)[2] else { Issue.record("stop"); return }
+        #expect(stop == Strings.format(.menuTranslateStop, ["percent": "30"]))
+    }
 }
