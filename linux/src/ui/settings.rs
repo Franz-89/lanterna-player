@@ -5,11 +5,16 @@
 
 use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
-use lanterna_core::speech::ModelChoice;
+use std::sync::Arc;
+
+use lanterna_core::speech::{CpuCheck, ModelChoice, TranslationChoice, TranslationModel};
 use lanterna_core::{Settings, SubtitleMode};
 
 use super::layout::Rect;
 use crate::menu::SUBTITLE_SIZES;
+use crate::speech::gpu::{GIB, Hardware};
+use crate::speech::logic::Gpu;
+use crate::speech::models::{self, Capacity, CpuFacts, CpuReason, CpuState, Placement, Why};
 use crate::strings;
 use crate::theme;
 
@@ -29,6 +34,12 @@ pub enum RowId {
     SubtitleBackground,
     /// The model that recognizes the speech of generated subtitles.
     SpeechModel,
+    /// The graphics card the translation and the recognition use (shown, not chosen).
+    GraphicsCard,
+    /// The model that translates the subtitles.
+    TranslationModel,
+    /// The check of the processor for translating without a graphics card, with its button.
+    ProcessorCheck,
     /// Translate the subtitles by itself when they are in another language.
     TranslateAuto,
     /// The space the speech models use, with the button that deletes them.
@@ -75,6 +86,10 @@ pub enum Control {
     Switch {
         on: bool,
     },
+    /// A value that only informs: nothing to choose or press.
+    Info {
+        value: String,
+    },
     /// A value with a button next to it that does something instead of choosing.
     Action {
         value: String,
@@ -87,6 +102,10 @@ pub struct Row {
     pub id: RowId,
     pub label: &'static str,
     pub hint: Option<&'static str>,
+    /// Lines under the control that say what the hardware allows (several, one per line).
+    pub detail: Option<String>,
+    /// Options that cannot be chosen now (a segment, or the button of an action row), by position.
+    pub disabled: Vec<bool>,
     pub control: Control,
 }
 
@@ -95,14 +114,25 @@ impl Row {
         match &self.control {
             Control::Stepper { options, .. } | Control::Segmented { options, .. } => options.len(),
             Control::Switch { .. } | Control::Action { .. } => 2,
+            Control::Info { .. } => 1,
         }
+    }
+
+    /// The option `index` cannot be chosen now.
+    pub fn is_disabled(&self, index: usize) -> bool {
+        self.disabled.get(index).copied().unwrap_or(false)
+    }
+
+    /// The row only informs: the keyboard skips it.
+    pub fn is_info(&self) -> bool {
+        matches!(self.control, Control::Info { .. })
     }
 
     pub fn selected(&self) -> usize {
         match &self.control {
             Control::Stepper { selected, .. } | Control::Segmented { selected, .. } => *selected,
             Control::Switch { on } => usize::from(*on),
-            Control::Action { .. } => 0,
+            Control::Action { .. } | Control::Info { .. } => 0,
         }
     }
 
@@ -117,16 +147,24 @@ impl Row {
                 strings::setting_no()
             }
             .to_string(),
-            Control::Action { value, .. } => value.clone(),
+            Control::Action { value, .. } | Control::Info { value } => value.clone(),
         }
     }
 
     pub fn height(&self) -> f32 {
-        if matches!(self.control, Control::Switch { .. }) {
+        let base = if matches!(self.control, Control::Switch { .. }) {
             theme::SETTINGS_SWITCH_ROW_H
         } else {
             theme::SETTINGS_ROW_H
-        }
+        };
+        base + self.detail_height()
+    }
+
+    /// Space the detail lines take under the control.
+    pub fn detail_height(&self) -> f32 {
+        self.detail
+            .as_deref()
+            .map_or(0.0, |d| DETAIL_LINE_H * detail_lines(d) as f32 + DETAIL_GAP)
     }
 }
 
@@ -184,6 +222,32 @@ pub const SPEECH_MODELS: [(ModelChoice, strings::Key); 3] = [
     (ModelChoice::Accurate, strings::Key::SpeechModelAccurate),
     (ModelChoice::Fast, strings::Key::SpeechModelFast),
 ];
+/// The choices of the translation model, in display order.
+pub const TRANSLATION_MODELS: [(TranslationChoice, strings::Key); 3] = [
+    (TranslationChoice::Auto, strings::Key::TranslationModelAuto),
+    (
+        TranslationChoice::Light,
+        strings::Key::TranslationModelLight,
+    ),
+    (
+        TranslationChoice::Accurate,
+        strings::Key::TranslationModelAccurate,
+    ),
+];
+/// Height of one line of a detail text and the gap above it, in dip.
+pub const DETAIL_LINE_H: f32 = 17.0;
+pub const DETAIL_GAP: f32 = 6.0;
+/// How many characters of a detail line fit the width of the panel.
+const DETAIL_CHARS: usize = 46;
+
+/// The lines a detail text takes: each of its own lines, wrapped to the width of the panel.
+pub fn detail_lines(detail: &str) -> usize {
+    detail
+        .lines()
+        .map(|l| l.chars().count().div_ceil(DETAIL_CHARS).max(1))
+        .sum::<usize>()
+        .max(1)
+}
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 /// The quality choices of casting to a TV, in the order the row shows them.
@@ -272,17 +336,276 @@ pub fn ui_language_options(current: Option<&str>) -> (Vec<String>, usize) {
     (options, selected)
 }
 
-/// The rows for the current settings; `speech_bytes` is the space the speech models use.
+/// What the Subtitles group shows about the computer: the graphics card, the processor check and
+/// what the translation models can do on them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelsView {
+    /// `None` until the hardware has been read.
+    pub hardware: Option<Arc<Hardware>>,
+    pub cpu: CpuState,
+    pub cpu_secs: Option<f64>,
+    /// The processor path applies (no card that can translate, processor requirements met), even
+    /// after a failed check, so that the user can run it again.
+    pub cpu_eligible: bool,
+    /// A processor check is running.
+    pub calibrating: bool,
+}
+
+impl ModelsView {
+    pub fn unknown() -> ModelsView {
+        ModelsView {
+            hardware: None,
+            cpu: CpuState::Untested,
+            cpu_secs: None,
+            cpu_eligible: false,
+            calibrating: false,
+        }
+    }
+
+    pub fn with_calibrating(self, calibrating: bool) -> ModelsView {
+        ModelsView {
+            calibrating,
+            ..self
+        }
+    }
+
+    pub fn from_hardware(
+        hardware: Option<Arc<Hardware>>,
+        ram_available: u64,
+        saved: Option<&CpuCheck>,
+    ) -> ModelsView {
+        let Some(hw) = hardware else {
+            return Self::unknown();
+        };
+        let facts = CpuFacts {
+            logical: hw.cpu.logical,
+            avx2: hw.cpu.avx2,
+            ram_total: hw.cpu.ram_total,
+            ram_available,
+        };
+        let req = models::cpu_requirements(&facts);
+        let model_id = TranslationModel::Light.id();
+        let cpu = models::cpu_state(req, saved, &hw.cpu.name, model_id);
+        let cpu_secs = matches!(cpu, CpuState::Passed | CpuState::TooSlow)
+            .then(|| {
+                saved
+                    .filter(|c| c.cpu == hw.cpu.name && c.model == model_id)
+                    .map(|c| c.secs)
+            })
+            .flatten();
+        let has_translation_gpu =
+            hw.gpu.kind == Gpu::Discrete && hw.gpu.vram >= models::LIGHT_MIN_VRAM;
+        ModelsView {
+            hardware: Some(hw),
+            cpu,
+            cpu_secs,
+            cpu_eligible: !has_translation_gpu && req.is_ok(),
+            calibrating: false,
+        }
+    }
+}
+
+fn format_gib_localized(gib: f32) -> String {
+    let raw = if (gib - gib.round()).abs() < 0.05 {
+        format!("{}", gib.round() as u32)
+    } else {
+        format!("{gib:.1}")
+    };
+    raw.replace('.', strings::text(strings::Key::DecimalSeparator))
+}
+
+fn format_secs_localized(secs: f64) -> String {
+    let rounded = (secs * 10.0).round() / 10.0;
+    let raw = if (rounded - rounded.round()).abs() < 0.05 {
+        format!("{}", rounded.round() as u64)
+    } else {
+        format!("{rounded:.1}")
+    };
+    raw.replace('.', strings::text(strings::Key::DecimalSeparator))
+}
+
+fn why_reason_text(why: Why) -> String {
+    use strings::Key;
+    match why {
+        Why::NeedsGpu { gib_needed } => strings::text_with(
+            Key::TranslationNeedsGpu,
+            &[("size", &format_gib_localized(gib_needed))],
+        ),
+        Why::Cpu(CpuReason::NoAvx2) => strings::text(Key::TranslationCpuNoAvx2).to_string(),
+        Why::Cpu(CpuReason::FewProcessors) => {
+            strings::text(Key::TranslationCpuFewProcessors).to_string()
+        }
+        Why::Cpu(CpuReason::LittleRam) => strings::text(Key::TranslationCpuLittleRam).to_string(),
+        Why::Cpu(CpuReason::LowFreeRam) => strings::text(Key::TranslationCpuLowFreeRam).to_string(),
+        Why::TooSlow => strings::text(Key::TranslationTooSlowReason).to_string(),
+    }
+}
+
+/// The lines under the translation model row: what each model does here, or why it cannot.
+fn translation_model_detail(
+    gpu: Gpu,
+    vram: u64,
+    light: Result<Placement, Why>,
+    accurate: Result<Placement, Why>,
+) -> String {
+    use strings::Key;
+    if light.is_ok() && accurate.is_ok() {
+        return if gpu == Gpu::Discrete && vram < models::AUTO_ACCURATE_VRAM {
+            strings::text(Key::TranslationModelHint8gb).to_string()
+        } else {
+            strings::text(Key::TranslationModelHintGpu).to_string()
+        };
+    }
+    let mut lines = Vec::new();
+    match light {
+        Ok(Placement::Gpu) => {
+            lines.push(strings::text(Key::TranslationModelHintLightGpu).to_string())
+        }
+        Ok(Placement::Cpu) => lines.push(strings::text(Key::TranslationModelHintCpu).to_string()),
+        Err(why) => lines.push(strings::text_with(
+            Key::TranslationModelHintDisabled,
+            &[
+                ("model", strings::text(Key::TranslationModelLight)),
+                ("reason", &why_reason_text(why)),
+            ],
+        )),
+    }
+    if let Err(why) = accurate {
+        lines.push(strings::text_with(
+            Key::TranslationModelHintDisabled,
+            &[
+                ("model", strings::text(Key::TranslationModelAccurate)),
+                ("reason", &why_reason_text(why)),
+            ],
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The processor check: while it measures the row says so and its button is off; afterwards it
+/// shows the result and the button runs the check again.
+fn processor_check_row(
+    cpu: CpuState,
+    cpu_secs: Option<f64>,
+    calibrating: bool,
+) -> (Control, Vec<bool>) {
+    use strings::Key;
+    let value = if calibrating {
+        strings::text(Key::ProcessorCheckRunning).to_string()
+    } else {
+        match (cpu, cpu_secs) {
+            (CpuState::Passed, Some(secs)) => strings::text_with(
+                Key::ProcessorCheckValue,
+                &[
+                    ("secs", &format_secs_localized(secs)),
+                    ("result", strings::text(Key::ProcessorCheckOk)),
+                ],
+            ),
+            (CpuState::TooSlow, Some(secs)) => strings::text_with(
+                Key::ProcessorCheckValue,
+                &[
+                    ("secs", &format_secs_localized(secs)),
+                    ("result", strings::text(Key::ProcessorCheckSlow)),
+                ],
+            ),
+            _ => strings::text(Key::ProcessorCheckNever).to_string(),
+        }
+    };
+    (
+        Control::Action {
+            value,
+            button: strings::text(Key::ProcessorCheckRun),
+        },
+        vec![calibrating],
+    )
+}
+
+/// The rows for the current settings, with the hardware not read yet.
+#[cfg(test)]
 pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
+    rows_with(s, speech_bytes, &ModelsView::unknown())
+}
+
+/// The rows for the current settings; `speech_bytes` is the space the speech models use.
+pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> Vec<Row> {
     let (ui, ui_i) = ui_language_options(s.ui_language.as_deref());
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
     let segmented =
         |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
-    vec![
+    let (speech_selected, speech_disabled, speech_detail) = match &models_view.hardware {
+        Some(hw) => {
+            let fits = models::speech_accurate_fits(hw.gpu.kind, hw.gpu.vram);
+            let effective =
+                models::effective_speech_choice(s.speech_model, hw.gpu.kind, hw.gpu.vram);
+            (
+                SPEECH_MODELS
+                    .iter()
+                    .position(|(c, _)| *c == effective)
+                    .unwrap_or(0),
+                vec![false, !fits, false],
+                (!fits).then(|| strings::text(strings::Key::SpeechAccurateNeedsGpu).to_string()),
+            )
+        }
+        None => (
+            SPEECH_MODELS
+                .iter()
+                .position(|(c, _)| *c == s.speech_model)
+                .unwrap_or(0),
+            Vec::new(),
+            None,
+        ),
+    };
+    let gpu_value = match &models_view.hardware {
+        None => strings::text(strings::Key::GraphicsCardReading).to_string(),
+        Some(hw) if hw.gpu.kind == Gpu::Discrete && hw.gpu.vram > 0 && !hw.gpu.name.is_empty() => {
+            let gb = ((hw.gpu.vram as f64) / (GIB as f64)).round().max(1.0) as u64;
+            strings::text_with(
+                strings::Key::GraphicsCardValue,
+                &[("name", &hw.gpu.name), ("size", &gb.to_string())],
+            )
+        }
+        Some(_) => strings::text(strings::Key::GraphicsCardNone).to_string(),
+    };
+    let (tr_selected, tr_disabled, tr_detail) = match &models_view.hardware {
+        None => (
+            TRANSLATION_MODELS
+                .iter()
+                .position(|(c, _)| *c == s.translation_choice)
+                .unwrap_or(0),
+            Vec::new(),
+            None,
+        ),
+        Some(hw) => {
+            let cap = Capacity {
+                gpu: hw.gpu.kind,
+                vram: hw.gpu.vram,
+                cpu: models_view.cpu,
+            };
+            let light = models::availability(TranslationModel::Light, &cap);
+            let accurate = models::availability(TranslationModel::Accurate, &cap);
+            let effective = models::effective_choice(s.translation_choice, &cap);
+            (
+                TRANSLATION_MODELS
+                    .iter()
+                    .position(|(c, _)| *c == effective)
+                    .unwrap_or(0),
+                vec![false, light.is_err(), accurate.is_err()],
+                Some(translation_model_detail(
+                    hw.gpu.kind,
+                    hw.gpu.vram,
+                    light,
+                    accurate,
+                )),
+            )
+        }
+    };
+    [
         // Playback
         Row {
             id: RowId::RememberPosition,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_remember(),
             hint: Some(strings::setting_remember_hint()),
             control: Control::Switch {
@@ -291,6 +614,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::RememberRecent,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::remember_recent(),
             hint: Some(strings::remember_recent_hint()),
             control: Control::Switch {
@@ -299,6 +624,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::HardwareDecoding,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_hwdec(),
             hint: Some(strings::setting_hwdec_hint()),
             control: Control::Switch {
@@ -307,6 +634,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SeekStep,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_seek_step(),
             hint: None,
             control: segmented(
@@ -319,6 +648,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::CastQuality,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::text(strings::Key::SettingCastQuality),
             hint: Some(strings::text(strings::Key::SettingCastQualityHint)),
             control: segmented(
@@ -335,6 +666,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         // Audio
         Row {
             id: RowId::AudioLanguage,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_audio_language(),
             hint: None,
             control: Control::Stepper {
@@ -344,6 +677,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::ClearerDialogue,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::clearer_dialogue(),
             hint: None,
             control: Control::Switch {
@@ -352,6 +687,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::VolumeStep,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_volume_step(),
             hint: None,
             control: segmented(
@@ -368,6 +705,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         // Subtitles
         Row {
             id: RowId::SubtitleLanguage,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_subtitle_language(),
             hint: None,
             control: Control::Stepper {
@@ -377,6 +716,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SubtitleMode,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_subtitle_mode(),
             hint: None,
             control: segmented(
@@ -393,6 +734,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SubtitleSize,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::subtitle_size(),
             hint: None,
             control: Control::Stepper {
@@ -408,6 +751,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SubtitleBackground,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::subtitle_background(),
             hint: None,
             control: Control::Switch {
@@ -416,6 +761,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SpeechModel,
+            detail: speech_detail,
+            disabled: speech_disabled,
             label: strings::text(strings::Key::SettingSpeechModel),
             hint: Some(strings::text(strings::Key::SettingSpeechModelHint)),
             control: segmented(
@@ -423,14 +770,53 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
                     .iter()
                     .map(|(_, key)| strings::text(*key).to_string())
                     .collect(),
-                SPEECH_MODELS
-                    .iter()
-                    .position(|(choice, _)| *choice == s.speech_model)
-                    .unwrap_or(0),
+                speech_selected,
             ),
         },
         Row {
+            id: RowId::GraphicsCard,
+            detail: None,
+            disabled: Vec::new(),
+            label: strings::text(strings::Key::SettingGraphicsCard),
+            hint: None,
+            control: Control::Info { value: gpu_value },
+        },
+        Row {
+            id: RowId::TranslationModel,
+            detail: tr_detail,
+            disabled: tr_disabled,
+            label: strings::text(strings::Key::SettingTranslationModel),
+            hint: None,
+            control: segmented(
+                TRANSLATION_MODELS
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                tr_selected,
+            ),
+        },
+    ]
+    .into_iter()
+    .chain(models_view.cpu_eligible.then(|| {
+        let (control, disabled) = processor_check_row(
+            models_view.cpu,
+            models_view.cpu_secs,
+            models_view.calibrating,
+        );
+        Row {
+            id: RowId::ProcessorCheck,
+            detail: None,
+            disabled,
+            label: strings::text(strings::Key::SettingProcessorCheck),
+            hint: None,
+            control,
+        }
+    }))
+    .chain([
+        Row {
             id: RowId::TranslateAuto,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::text(strings::Key::SettingTranslateAuto),
             hint: Some(strings::text(strings::Key::SettingTranslateAutoHint)),
             control: Control::Switch {
@@ -439,6 +825,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::SpeechSpace,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::text(strings::Key::SettingSpeechSpace),
             hint: None,
             control: Control::Action {
@@ -455,6 +843,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         // Window
         Row {
             id: RowId::UiLanguage,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_ui_language(),
             hint: None,
             control: Control::Stepper {
@@ -464,6 +854,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
         },
         Row {
             id: RowId::WindowSize,
+            detail: None,
+            disabled: Vec::new(),
             label: strings::setting_window_size(),
             hint: Some(strings::setting_window_size_hint()),
             control: Control::Stepper {
@@ -477,7 +869,8 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
                     .unwrap_or(1),
             },
         },
-    ]
+    ])
+    .collect()
 }
 
 /// Writes a change into the settings. Returns false when nothing changed.
@@ -515,8 +908,15 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         // A button, not a setting: the window asks and deletes.
+        RowId::TranslationModel => {
+            s.translation_choice = TRANSLATION_MODELS
+                .get(c.index)
+                .map(|(choice, _)| *choice)
+                .unwrap_or_default()
+        }
         RowId::TranslateAuto => s.translate_auto = c.index == 1,
-        RowId::SpeechSpace => {}
+        // Buttons and information, not settings: the application handles their actions itself.
+        RowId::SpeechSpace | RowId::GraphicsCard | RowId::ProcessorCheck => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::CastQuality => {
@@ -574,8 +974,14 @@ impl SettingsPanel {
     /// Rebuilds the rows from the settings after a change. A language row lists an unknown stored
     /// language first, so the position of a choice shifts when the stored list changes: the rows must
     /// follow, or the next choice would be read against the old list.
-    pub fn refresh(&mut self, s: &Settings, speech_bytes: u64) {
-        self.rows = rows_for(s, speech_bytes);
+    pub fn refresh(&mut self, s: &Settings, speech_bytes: u64, models_view: &ModelsView) {
+        self.rows = rows_with(s, speech_bytes, models_view);
+        // Rows may have come or gone: the focus stays on a stop that exists.
+        let stops = self.stops();
+        if !stops.contains(&self.focus) {
+            self.focus = Stop::Close;
+        }
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
     /// Top of row `i` in the content, below the title of its group when it opens one.
@@ -655,6 +1061,7 @@ impl SettingsPanel {
             let r = self.control_rect(i);
             match &row.control {
                 Control::Switch { .. } => out.push((Part::Toggle(i), r)),
+                Control::Info { .. } => {}
                 Control::Action { .. } => out.push((Part::Next(i), Self::action_button(r))),
                 Control::Stepper { .. } => {
                     out.push((
@@ -697,7 +1104,11 @@ impl SettingsPanel {
 
     pub fn stops(&self) -> Vec<Stop> {
         std::iter::once(Stop::Close)
-            .chain((0..self.rows.len()).map(Stop::Row))
+            .chain(
+                (0..self.rows.len())
+                    .filter(|i| !self.rows[*i].is_info())
+                    .map(Stop::Row),
+            )
             .collect()
     }
 
@@ -726,14 +1137,21 @@ impl SettingsPanel {
     /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
     pub fn choose(&mut self, i: usize, index: usize) -> Outcome {
         let row = &mut self.rows[i];
+        if row.is_info() {
+            return Outcome::None;
+        }
         if matches!(row.control, Control::Action { .. }) {
-            return Outcome::Changed(Change {
-                row: row.id,
-                index: 1,
-            });
+            return if row.is_disabled(0) {
+                Outcome::None
+            } else {
+                Outcome::Changed(Change {
+                    row: row.id,
+                    index: 1,
+                })
+            };
         }
         let index = index.min(row.option_count() - 1);
-        if index == row.selected() {
+        if index == row.selected() || row.is_disabled(index) {
             return Outcome::None;
         }
         match &mut row.control {
@@ -741,7 +1159,7 @@ impl SettingsPanel {
                 *selected = index
             }
             Control::Switch { on } => *on = index == 1,
-            Control::Action { .. } => {}
+            Control::Action { .. } | Control::Info { .. } => {}
         }
         Outcome::Changed(Change { row: row.id, index })
     }
@@ -757,11 +1175,18 @@ impl SettingsPanel {
         }
         let n = self.rows[i].option_count() as i32;
         let at = self.rows[i].selected() as i32;
-        let next = if wrap {
-            (at + delta).rem_euclid(n)
-        } else {
-            (at + delta).clamp(0, n - 1)
-        };
+        let mut next = at;
+        // The arrows pass over options that cannot be chosen.
+        for _ in 0..n {
+            next = if wrap {
+                (next + delta).rem_euclid(n)
+            } else {
+                (next + delta).clamp(0, n - 1)
+            };
+            if !self.rows[i].is_disabled(next as usize) {
+                break;
+            }
+        }
         self.choose(i, next as usize)
     }
 
@@ -1217,7 +1642,7 @@ mod tests {
                 panic!("a change")
             };
             assert!(apply_change(&mut s, c));
-            p.refresh(&s, 0);
+            p.refresh(&s, 0, &ModelsView::unknown());
             shown.push((p.rows[audio].selected_label(), s.audio_languages[0].clone()));
         }
         assert_eq!(shown[0], ("Italiano".to_string(), "it".to_string()));
@@ -1315,7 +1740,12 @@ mod tests {
         let mut settings = Settings::default();
         let rows = rows_for(&settings, 0);
         let i = at(&rows, RowId::TranslateAuto);
-        assert_eq!(i, at(&rows, RowId::SpeechModel) + 1);
+        // The graphics card and the translation model rows sit between them.
+        assert_eq!(i, at(&rows, RowId::TranslationModel) + 1);
+        assert_eq!(
+            at(&rows, RowId::TranslationModel),
+            at(&rows, RowId::SpeechModel) + 2
+        );
         assert_eq!(rows[i].control, Control::Switch { on: false });
         assert_eq!(rows[i].label, "Translate subtitles automatically");
         assert_eq!(rows[i].hint, Some("Everything stays on this PC."));
@@ -1328,5 +1758,257 @@ mod tests {
             assert_eq!(settings.translate_auto, on);
             assert!(!apply_change(&mut settings, change), "no change, no save");
         }
+    }
+
+    // -------------------------------------------------------- hardware rows (graphics card, model)
+
+    use crate::speech::gpu::{self, CpuInfo, GpuInfo};
+
+    fn hardware(kind: Gpu, vram_gib: u64, avx2: bool) -> Arc<Hardware> {
+        Arc::new(Hardware {
+            gpu: GpuInfo {
+                kind,
+                name: "Test Radeon".into(),
+                vram: vram_gib * GIB,
+                index: 1,
+            },
+            cpu: CpuInfo {
+                name: "Test CPU".into(),
+                logical: 8,
+                avx2,
+                ram_total: 16 * GIB,
+            },
+        })
+    }
+
+    fn view(hw: Arc<Hardware>, saved: Option<&CpuCheck>) -> ModelsView {
+        ModelsView::from_hardware(Some(hw), 8 * GIB, saved)
+    }
+
+    fn rows_on(s: &Settings, v: &ModelsView) -> Vec<Row> {
+        rows_with(s, 0, v)
+    }
+
+    #[test]
+    fn unknown_hardware_says_checking_and_disables_nothing() {
+        strings::set_language(strings::Lang::En);
+        let rows = rows_on(&Settings::default(), &ModelsView::unknown());
+        let card = &rows[at(&rows, RowId::GraphicsCard)];
+        assert_eq!(card.selected_label(), "Checking PC\u{2026}");
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert!(tr.disabled.is_empty() && tr.detail.is_none());
+        assert!(rows.iter().all(|r| r.id != RowId::ProcessorCheck));
+    }
+
+    #[test]
+    fn a_big_card_offers_both_models_and_shows_its_name_and_memory() {
+        strings::set_language(strings::Lang::En);
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::Discrete, 12, true), None),
+        );
+        assert_eq!(
+            rows[at(&rows, RowId::GraphicsCard)].selected_label(),
+            "Test Radeon \u{b7} 12 GB"
+        );
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert_eq!(tr.disabled, vec![false, false, false]);
+        assert_eq!(
+            tr.detail.as_deref(),
+            Some("Light (1.3 GB) \u{b7} Accurate (5.1 GB)")
+        );
+        assert!(
+            rows.iter().all(|r| r.id != RowId::ProcessorCheck),
+            "a card is used, not the processor"
+        );
+        // 8 GB: both fit, with the note that Accurate may slow the generation down.
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::Discrete, 8, true), None),
+        );
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert_eq!(tr.disabled, vec![false, false, false]);
+        assert!(tr.detail.as_deref().unwrap().contains("may slow down"));
+    }
+
+    #[test]
+    fn a_small_card_or_none_dims_accurate_and_the_processor_check_shows() {
+        strings::set_language(strings::Lang::En);
+        // 6 GB: Light on the card, Accurate dimmed with its reason.
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::Discrete, 6, true), None),
+        );
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert_eq!(tr.disabled, vec![false, false, true]);
+        assert!(
+            tr.detail
+                .as_deref()
+                .unwrap()
+                .contains("Accurate: needs a dedicated graphics card with 7.5 GB")
+        );
+        // No card: the processor does Light; the card row says so and the check row appears.
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::None, 0, true), None),
+        );
+        assert_eq!(
+            rows[at(&rows, RowId::GraphicsCard)].selected_label(),
+            "No graphics card for AI: translation runs on the processor"
+        );
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert_eq!(tr.disabled, vec![false, false, true]);
+        let check = &rows[at(&rows, RowId::ProcessorCheck)];
+        assert_eq!(check.selected_label(), "Not run yet");
+        // A processor without AVX2 cannot translate: both dimmed, and no check to run.
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::None, 0, false), None),
+        );
+        assert_eq!(
+            rows[at(&rows, RowId::TranslationModel)].disabled,
+            vec![false, true, true]
+        );
+        assert!(rows.iter().all(|r| r.id != RowId::ProcessorCheck));
+    }
+
+    #[test]
+    fn a_saved_choice_that_no_longer_fits_acts_as_automatic_and_stays_saved() {
+        strings::set_language(strings::Lang::En);
+        let s = Settings {
+            translation_choice: TranslationChoice::Accurate,
+            ..Settings::default()
+        };
+        let rows = rows_on(&s, &view(hardware(Gpu::Discrete, 4, true), None));
+        let tr = &rows[at(&rows, RowId::TranslationModel)];
+        assert_eq!(tr.selected(), 0, "shown as Automatic");
+        assert_eq!(s.translation_choice, TranslationChoice::Accurate);
+        // A dimmed segment cannot be picked, by pointer or by key.
+        let mut p = SettingsPanel::new(rows, 700.0);
+        let i = at(&p.rows, RowId::TranslationModel);
+        assert_eq!(p.choose(i, 2), Outcome::None);
+        p.focus = Stop::Row(i);
+        assert_eq!(
+            p.key(PanelKey::Right),
+            Outcome::Changed(Change {
+                row: RowId::TranslationModel,
+                index: 1
+            })
+        );
+        assert_eq!(
+            p.key(PanelKey::Right),
+            Outcome::None,
+            "the arrow does not land on a dimmed segment"
+        );
+        let mut saved = Settings::default();
+        assert!(apply_change(
+            &mut saved,
+            Change {
+                row: RowId::TranslationModel,
+                index: 2
+            }
+        ));
+        assert_eq!(saved.translation_choice, TranslationChoice::Accurate);
+    }
+
+    #[test]
+    fn the_speech_accurate_option_is_dimmed_under_two_gigabytes() {
+        strings::set_language(strings::Lang::En);
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::None, 0, true), None),
+        );
+        let speech = &rows[at(&rows, RowId::SpeechModel)];
+        assert_eq!(speech.disabled, vec![false, true, false]);
+        assert_eq!(
+            speech.detail.as_deref(),
+            Some("Accurate needs a graphics card with at least 2 GB")
+        );
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::Integrated, 4, true), None),
+        );
+        assert_eq!(
+            rows[at(&rows, RowId::SpeechModel)].disabled,
+            vec![false, false, false]
+        );
+    }
+
+    #[test]
+    fn the_processor_check_row_shows_the_result_and_its_button_is_off_while_it_runs() {
+        strings::set_language(strings::Lang::En);
+        let hw = hardware(Gpu::None, 0, true);
+        let check = |secs: f64| CpuCheck {
+            cpu: "Test CPU".into(),
+            model: TranslationModel::Light.id().into(),
+            secs,
+            limit: 20.0,
+        };
+        let row_of = |v: &ModelsView| {
+            let rows = rows_on(&Settings::default(), v);
+            rows[at(&rows, RowId::ProcessorCheck)].clone()
+        };
+        assert_eq!(
+            row_of(&view(hw.clone(), Some(&check(11.24)))).selected_label(),
+            "11.2 s per 10 lines: OK"
+        );
+        assert_eq!(
+            row_of(&view(hw.clone(), Some(&check(25.0)))).selected_label(),
+            "25 s per 10 lines: too slow"
+        );
+        // A verdict of another processor does not count.
+        let other = CpuCheck {
+            cpu: "Other".into(),
+            ..check(5.0)
+        };
+        assert_eq!(
+            row_of(&view(hw.clone(), Some(&other))).selected_label(),
+            "Not run yet"
+        );
+        let running = row_of(&view(hw.clone(), None).with_calibrating(true));
+        assert_eq!(running.selected_label(), "Measuring\u{2026}");
+        assert!(running.is_disabled(0));
+        let mut p = SettingsPanel::new(vec![running], 700.0);
+        assert_eq!(
+            p.choose(0, 1),
+            Outcome::None,
+            "a running check cannot be started again"
+        );
+        let idle = row_of(&view(hw, None));
+        assert!(!idle.is_disabled(0));
+        let mut p = SettingsPanel::new(vec![idle], 700.0);
+        assert_eq!(
+            p.choose(0, 1),
+            Outcome::Changed(Change {
+                row: RowId::ProcessorCheck,
+                index: 1
+            })
+        );
+    }
+
+    #[test]
+    fn the_keyboard_skips_the_graphics_card_row() {
+        strings::set_language(strings::Lang::En);
+        let rows = rows_on(
+            &Settings::default(),
+            &view(hardware(Gpu::Discrete, 12, true), None),
+        );
+        let (speech, card, tr) = (
+            at(&rows, RowId::SpeechModel),
+            at(&rows, RowId::GraphicsCard),
+            at(&rows, RowId::TranslationModel),
+        );
+        let mut p = SettingsPanel::new(rows, 700.0);
+        assert!(!p.stops().contains(&Stop::Row(card)));
+        p.focus = Stop::Row(speech);
+        p.key(PanelKey::Down);
+        assert_eq!(p.focus, Stop::Row(tr));
+        p.key(PanelKey::Up);
+        assert_eq!(p.focus, Stop::Row(speech));
+        assert!(p.parts().iter().all(|(part, _)| !matches!(part,
+            Part::Segment(i, _) | Part::Previous(i) | Part::Next(i) | Part::Toggle(i) if *i == card)));
+        // The detail lines make the row taller.
+        assert!(p.rows[tr].height() > theme::SETTINGS_ROW_H);
+        let _ = gpu::GIB;
     }
 }

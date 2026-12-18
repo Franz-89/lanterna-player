@@ -15,6 +15,7 @@ use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use super::coord::{Claim, Feed};
 use super::engine::{self, Engine, Resolution};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::models::Placement;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::strings::{self, Key};
@@ -242,9 +243,17 @@ fn start_server_once(
     let port = free_port().map_err(|_| (Outcome::Failed(Fail::Engine), false))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
     let args = logic::server_args(&model_file, port, threads, no_gpu);
+    // The recognition runs on the card the hardware reading chose, never on another one a laptop
+    // may also have; with no card (or an engine without one) the variable is cleared.
+    let placement = if no_gpu {
+        Placement::Cpu
+    } else {
+        Placement::Gpu
+    };
+    let envs = logic::server_env(&gpu::hardware().gpu, placement);
     let _ = std::fs::create_dir_all(&cfg.dirs.data);
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
-    let server = Server::start(exe, &args, log).map_err(|e| {
+    let server = Server::start(exe, &args, &envs, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
         (Outcome::Failed(Fail::Engine), false)
     })?;

@@ -17,7 +17,9 @@ mod e2e;
 pub mod engine;
 pub mod gpu;
 pub mod install;
+pub mod keyring;
 pub mod logic;
+pub mod models;
 pub mod procs;
 pub mod translate;
 #[cfg(test)]
@@ -108,6 +110,8 @@ pub enum AskKind {
     Download,
     /// "OK" and "Cancel".
     Ok,
+    /// "Delete the model" and "Keep it".
+    DeleteKeep,
 }
 
 /// A yes/no question a worker thread asks the window. The window shows it and calls
@@ -230,6 +234,11 @@ pub enum TOutcome {
     Cancelled,
     /// The user said no to a question, or this computer cannot translate locally.
     Declined,
+    /// What the window found ready a moment ago was not (little free memory right now, a component
+    /// gone between its check and the start): nothing is wrong with the opt-in and nothing is saved.
+    NotReady,
+    /// The processor check found the processor too slow for translating as the video plays.
+    TooSlow,
     Failed(TFail),
 }
 
@@ -245,6 +254,22 @@ pub enum TranslateEvent {
         session: u64,
         percent: u8,
     },
+    /// The processor check of `session` begins.
+    Calibrating {
+        session: u64,
+    },
+    /// The processor check of `session` is over; `check` is `None` when it was aborted. A verdict
+    /// measured under a debug override (`persist` false) is kept for the session only.
+    Calibrated {
+        session: u64,
+        check: Option<lanterna_core::speech::CpuCheck>,
+        persist: bool,
+    },
+    /// The keys of the retired online services were removed from the keyring (the real ones, not a
+    /// test schema): the setting remembers it so that it is not tried again.
+    CredentialsCleaned,
+    /// Translation model files changed on disk (an old model removed, a slow model deleted).
+    ModelsChanged,
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track {
         session: u64,
@@ -281,6 +306,9 @@ pub enum TranslateEvent {
     LookupAbandoned {
         request: u64,
     },
+    /// The hardware has been read (graphics card and processor): the settings and any start that
+    /// waited for it can go on.
+    Hardware,
     /// What is known about the local engine on this computer; `request` numbers the check.
     Local {
         request: u64,

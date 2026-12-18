@@ -27,6 +27,8 @@ pub enum Buttons {
     YesNo,
     /// "Yes, translate" and "No": the question of the automatic translation.
     Translate,
+    /// "Delete the model" and "Keep it".
+    DeleteKeep,
 }
 
 impl Buttons {
@@ -37,6 +39,7 @@ impl Buttons {
             Buttons::YesNo => (Key::SettingYes, Key::SettingNo),
             Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
             Buttons::Translate => (Key::TranslateAskYes, Key::TranslateAskNo),
+            Buttons::DeleteKeep => (Key::TranslationDeleteModel, Key::TranslationKeepModel),
         };
         (strings::text(accept), strings::text(refuse))
     }
@@ -184,6 +187,7 @@ mod tests {
                 Buttons::YesNo,
                 Buttons::Download,
                 Buttons::Translate,
+                Buttons::DeleteKeep,
             ] {
                 let (accept, refuse) = buttons.labels();
                 assert!(!accept.is_empty() && !refuse.is_empty(), "{lang:?}");

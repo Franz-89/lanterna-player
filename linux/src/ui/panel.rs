@@ -9,7 +9,7 @@ use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Font, Painter};
 use super::playlist::PlaylistPanel;
-use super::settings::{Control, Part, Row, SettingsPanel, Stop};
+use super::settings::{self, Control, Part, Row, SettingsPanel, Stop};
 use super::shortcuts::ShortcutsPanel;
 use crate::strings;
 use crate::theme::{self, Color};
@@ -253,7 +253,17 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 p.focus(pill, rad);
             }
         }
+        Control::Info { value } => {
+            p.text(
+                value,
+                Rect::new(r.x + 14.0, r.y, r.w - 28.0, r.h),
+                Align::Left,
+                Font::BUTTON,
+                theme::TEXT,
+            );
+        }
         Control::Action { value, button } => {
+            let off = row.is_disabled(0);
             let b = SettingsPanel::action_button(r);
             p.text(
                 value,
@@ -266,10 +276,20 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
             p.fill_rrect(
                 face,
                 radius - 4.0,
-                hl(Part::Next(i)).unwrap_or(theme::BUTTON_BG),
+                if off { None } else { hl(Part::Next(i)) }.unwrap_or(theme::BUTTON_BG),
             );
             p.stroke_rrect(face, radius - 4.0, p.hairline, theme::BUTTON_BORDER);
-            p.text(button, b, Align::Center, Font::BUTTON, theme::TEXT);
+            p.text(
+                button,
+                b,
+                Align::Center,
+                Font::BUTTON,
+                if off {
+                    theme::TEXT_DIM.faded(0.5)
+                } else {
+                    theme::TEXT
+                },
+            );
         }
         Control::Stepper { options, selected } => {
             let arrow = SettingsPanel::stepper_arrow_w();
@@ -313,7 +333,8 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                     p.wash(face, radius - 3.0, theme::GLASS_LIGHT);
                     p.rim(face, radius - 3.0);
                 }
-                if let Some(bg) = hl(Part::Segment(i, j)) {
+                let off = row.is_disabled(j);
+                if let Some(bg) = hl(Part::Segment(i, j)).filter(|_| !off) {
                     p.fill_rrect(face, radius - 3.0, bg);
                 }
                 p.text(
@@ -321,7 +342,9 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                     seg,
                     Align::Center,
                     Font::BUTTON,
-                    if j == *selected {
+                    if off {
+                        theme::TEXT_DIM.faded(0.45)
+                    } else if j == *selected {
                         theme::TEXT
                     } else {
                         theme::TEXT_DIM
@@ -329,6 +352,19 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 );
             }
         }
+    }
+    if let Some(detail) = &row.detail {
+        p.text_wrapped(
+            detail,
+            Rect::new(
+                r.x + 2.0,
+                r.bottom() + settings::DETAIL_GAP - 2.0,
+                r.w - 4.0,
+                row.detail_height() - settings::DETAIL_GAP,
+            ),
+            Font::NOTE,
+            theme::TEXT_DIM,
+        );
     }
 }
 

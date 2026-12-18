@@ -59,9 +59,10 @@ impl Inner {
         let mut current = self.controller.settings();
         change(&mut current);
         let speech_bytes = self.speech_space();
+        let view = self.models_view_for(&current);
         self.layer.with(|m| {
             if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.refresh(&current, speech_bytes);
+                s.refresh(&current, speech_bytes, &view);
             }
         });
         self.controller.update_settings(current);

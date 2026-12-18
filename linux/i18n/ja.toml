@@ -10,4 +10,3 @@ cast_no_ffmpeg = "このファイルをテレビにキャストするにはFFmpe
 
 # Subtitle translation on Linux
 translation_local_unavailable = "このバージョンでは、このコンピューターでの翻訳は利用できません。"
-translation_no_gpu = "このコンピューターでの翻訳にはグラフィックカードが必要です。ない場合、数行の翻訳に数分かかります。"

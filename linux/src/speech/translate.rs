@@ -9,23 +9,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use lanterna_core::speech::catalog::{self, Component};
+use lanterna_core::speech::catalog::{self, Component, CpuCheck, TranslationChoice};
 use lanterna_core::speech::planner::{self, PlanRequest, merge_ranges};
 use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, TranslationModel, cache_key,
-    cache_key_for_file,
+    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
 };
 
 use super::coord::{Claim, Feed};
 use super::engine::{self, Resolution};
-use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::gpu::{self, Hardware};
+use super::logic::{self, IDLE_STOP_SECS};
+use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
 use super::procs::{Server, ServerSlot, free_port};
 use super::{
     AskKind, Dirs, Events, Fail, Outcome, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
-    ask_with, gpu, install,
+    ask_with, install,
 };
 use crate::strings::{self, Key};
 
@@ -64,6 +65,15 @@ pub struct Config {
     /// Only gets the engine and the model ready (the question, the download) and ends: the opt-in
     /// of the automatic translation, before there is anything to translate.
     pub setup_only: bool,
+    /// A background resumption must never ask, even if a model disappeared.
+    pub silent: bool,
+    /// The translation model the user chose (or automatic) and the hardware it is chosen from.
+    pub choice: TranslationChoice,
+    pub hardware: Arc<Hardware>,
+    /// The saved verdict of the processor check, if there is one.
+    pub cpu_check: Option<CpuCheck>,
+    /// Run the processor check again even when a verdict was saved.
+    pub force_calibration: bool,
 }
 
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
@@ -162,15 +172,70 @@ fn ask(cfg: &Config, text: String, kind: AskKind, link: Option<String>) -> bool 
     )
 }
 
-/// What the confirmation of the local model says: the parts, the total and the folder.
+fn format_gib(gib: f32) -> String {
+    if (gib - gib.round()).abs() < 0.05 {
+        format!("{}", gib.round() as u32)
+    } else {
+        format!("{gib:.1}")
+    }
+}
+
+/// The words that say why local translation cannot run on this computer.
+pub fn unavailable_reason_text(why: Why) -> String {
+    let reason = match why {
+        Why::Cpu(models::CpuReason::NoAvx2) => strings::text(Key::TranslationCpuNoAvx2).to_string(),
+        Why::Cpu(models::CpuReason::FewProcessors) => {
+            strings::text(Key::TranslationCpuFewProcessors).to_string()
+        }
+        Why::Cpu(models::CpuReason::LittleRam) => {
+            strings::text(Key::TranslationCpuLittleRam).to_string()
+        }
+        Why::Cpu(models::CpuReason::LowFreeRam) => {
+            strings::text(Key::TranslationCpuLowFreeRam).to_string()
+        }
+        Why::TooSlow => strings::text(Key::TranslationTooSlowReason).to_string(),
+        Why::NeedsGpu { gib_needed } => strings::text_with(
+            Key::TranslationNeedsGpu,
+            &[("size", &format_gib(gib_needed))],
+        ),
+    };
+    strings::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
+}
+
+/// How a run ends when no plan fits: a lasting reason is a refusal that undoes an opt-in, a passing
+/// one (little free memory right now) is only not-ready.
+fn unavailable_outcome(why: Why) -> TOutcome {
+    if why.is_temporary() {
+        TOutcome::NotReady
+    } else {
+        TOutcome::Declined
+    }
+}
+
+fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
+    strings::text_with(
+        Key::TranslationCalibrationSlow,
+        &[
+            ("secs", &format!("{secs:.1}")),
+            ("limit", &format!("{}", limit.round() as u64)),
+            ("size", &logic::megabytes(model_bytes).to_string()),
+        ],
+    )
+}
+
+/// What the confirmation of the local model says: the parts, the total, the folder, and a note
+/// about deleting the old model when one is on disk.
 pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
     let items: Vec<String> = components
         .iter()
         .map(|c| {
-            let name = if c.kind == catalog::ComponentKind::TranslationEngine {
-                Key::TranslationComponentEngine
-            } else {
-                Key::TranslationComponentModelLight
+            let name = match c.id {
+                id if id == catalog::LLAMA_SERVER.id => Key::TranslationComponentEngine,
+                id if id == catalog::HY_MT3_ACCURATE.id => Key::TranslationComponentModelAccurate,
+                _ if c.kind == catalog::ComponentKind::TranslationEngine => {
+                    Key::TranslationComponentEngine
+                }
+                _ => Key::TranslationComponentModelLight,
             };
             strings::text_with(
                 Key::SpeechDownloadItem,
@@ -182,23 +247,127 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
         })
         .collect();
     let total = logic::megabytes(logic::total_bytes(components)).to_string();
-    strings::text_with(
+    let mut text = strings::text_with(
         Key::TranslationConfirmDownload,
         &[
             ("items", &items.join("\n")),
             ("total", &total),
             ("folder", &folder.to_string_lossy()),
         ],
-    )
+    );
+    if !logic::legacy_translation_files(folder).is_empty() {
+        let note = strings::text_with(
+            Key::TranslationConfirmDeleteOld,
+            &[(
+                "size",
+                &logic::megabytes(logic::legacy_translation_bytes(folder)).to_string(),
+            )],
+        );
+        text.push('\n');
+        text.push_str(&note);
+    }
+    text
+}
+
+/// Held while a model file is verified and the old one is removed on its account, and while a model
+/// is deleted: runs of different sessions never see one of them half done.
+static MODEL_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Removes the old translation files only after `model` has been verified by SHA-256 (just
+/// downloaded and still there, or checked on disk here) and the run was not cancelled meanwhile.
+/// Never trusts the size alone.
+fn cleanup_legacy_if_verified(
+    root: &Path,
+    model: &Component,
+    just_downloaded: bool,
+    stop: &AtomicBool,
+) -> u64 {
+    if logic::legacy_translation_files(root).is_empty() {
+        return 0;
+    }
+    let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let verified = if just_downloaded {
+        model.main_file(root).is_file()
+    } else {
+        install::verify_component(root, model)
+    };
+    // Hashing takes long: a cancellation that came meanwhile leaves the old model where it is.
+    logic::cleanup_legacy(root, verified && !stop.load(Ordering::SeqCst))
+}
+
+/// Stops the running `llama-server` and waits for it to exit before removing `model_path`, leaving
+/// the engine untouched. True when the file is gone. A run cancelled meanwhile deletes nothing.
+fn delete_model_after_stopping_server(
+    slot: &ServerSlot,
+    stop: &AtomicBool,
+    backend: &mut Backend,
+    model_path: &Path,
+) -> bool {
+    slot.stop_and_wait();
+    backend.forget_server();
+    let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if stop.load(Ordering::SeqCst) {
+        return false;
+    }
+    match std::fs::remove_file(model_path) {
+        Ok(()) => {
+            log::info!("translate: deleted slow model {}", model_path.display());
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            log::warn!("translate: could not delete {}: {e}", model_path.display());
+            false
+        }
+    }
 }
 
 /// How the translation reaches its model.
 enum Backend {
-    /// `llama-server` on this computer, started when needed.
-    Local { exe: PathBuf, port: Option<u16> },
+    /// `llama-server` on this computer, started when needed, with the model and the place the
+    /// choice from the hardware gave.
+    Local {
+        exe: PathBuf,
+        plan: Plan,
+        port: Option<u16>,
+    },
     /// A chat server that is already running (tests only).
     #[cfg(test)]
     Fixed(ChatClient),
+}
+
+impl Backend {
+    /// A client of the running server, starting one when there is none (or it died).
+    fn ensure_client(&mut self, cfg: &Config) -> Result<ChatClient, TOutcome> {
+        match self {
+            #[cfg(test)]
+            Backend::Fixed(client) => Ok(client.clone()),
+            Backend::Local { exe, plan, port } => {
+                let p = match *port {
+                    Some(p) if !cfg.slot.exited() => p,
+                    _ => {
+                        let p = start_llama(cfg, exe, *plan)?;
+                        *port = Some(p);
+                        p
+                    }
+                };
+                let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
+                let mut client =
+                    ChatClient::new(transport, &format!("http://127.0.0.1:{p}"), plan.model.id());
+                client.timeout = Duration::from_secs(180);
+                Ok(client)
+            }
+        }
+    }
+
+    /// The server was stopped: the next request starts a new one.
+    fn forget_server(&mut self) {
+        // In tests there is a second kind of backend, so the pattern can fail.
+        #[allow(irrefutable_let_patterns)]
+        if let Backend::Local { port, .. } = self {
+            *port = None;
+        }
+    }
 }
 
 /// What the local engine needs before it can start.
@@ -235,6 +404,7 @@ fn run(cfg: &Config) -> TOutcome {
     // A complete saved translation is served before the engine or the model are looked at: only new
     // translation work needs them.
     if !cfg.setup_only
+        && !cfg.force_calibration
         && let Some((srt, true)) = check_cache(
             &cfg.dirs,
             &cfg.media,
@@ -276,69 +446,205 @@ fn run(cfg: &Config) -> TOutcome {
         let mut backend = Backend::Fixed(client);
         return translate(cfg, &mut backend);
     }
-    let mut backend = {
-        let LocalPlan::Ready { exe, download } = local_plan(
-            engine::resolve_llama_here(&cfg.dirs.models),
-            &cfg.dirs.models,
-        ) else {
+    let LocalPlan::Ready { exe, download } = local_plan(
+        engine::resolve_llama_here(&cfg.dirs.models),
+        &cfg.dirs.models,
+    ) else {
+        if !cfg.silent {
             ask(
                 cfg,
                 strings::text(Key::TranslationLocalUnavailable).to_string(),
                 AskKind::Ok,
                 None,
             );
-            return TOutcome::Declined;
-        };
-        if gpu::detect() != Gpu::Discrete {
-            ask(
-                cfg,
-                strings::text(Key::TranslationNoGpu).to_string(),
-                AskKind::Ok,
-                None,
-            );
-            return TOutcome::Declined;
         }
-        let missing = logic::missing_translation_components(&cfg.dirs.models, download);
-        if !missing.is_empty() {
-            if missing.iter().any(|c| !c.is_pinned()) {
-                return TOutcome::Failed(TFail::Download(Fail::Unavailable));
-            }
-            let text = confirm_text(&missing, &cfg.dirs.models);
-            let agreed = ask(cfg, text, AskKind::Download, None);
-            if stopped(cfg) {
-                return TOutcome::Cancelled;
-            }
-            if !agreed {
-                return TOutcome::Declined;
-            }
-            phase(cfg, TPhase::Downloading);
-            let downloaded =
-                install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
-                    send(
-                        cfg,
-                        TranslateEvent::Progress {
-                            session: cfg.session,
-                            percent,
-                        },
-                    );
-                });
-            if let Err(outcome) = downloaded {
-                return match outcome {
-                    Outcome::Cancelled => TOutcome::Cancelled,
-                    Outcome::Failed(fail) => TOutcome::Failed(TFail::Download(fail)),
-                    _ => TOutcome::Failed(TFail::Unknown),
-                };
-            }
-        }
-        Backend::Local { exe, port: None }
+        return TOutcome::Declined;
     };
+    let saved_check = (!cfg.force_calibration)
+        .then_some(cfg.cpu_check.as_ref())
+        .flatten();
+    let cap = models::capacity(&cfg.hardware, gpu::available_ram(), saved_check);
+    let Some(plan) = models::choose(cfg.choice, &cap) else {
+        let why = models::availability(catalog::TranslationModel::Light, &cap)
+            .err()
+            .unwrap_or(Why::TooSlow);
+        if !cfg.silent {
+            ask(cfg, unavailable_reason_text(why), AskKind::Ok, None);
+        }
+        return unavailable_outcome(why);
+    };
+    let model = plan.model.component();
+    let missing = logic::missing_translation_components(&cfg.dirs.models, download, plan.model);
+    let mut downloaded_model = false;
+    if !missing.is_empty() {
+        // The window found everything installed a moment ago: this is not a refusal of the user.
+        if cfg.silent {
+            return TOutcome::NotReady;
+        }
+        if missing.iter().any(|c| !c.is_pinned()) {
+            return TOutcome::Failed(TFail::Download(Fail::Unavailable));
+        }
+        let text = confirm_text(&missing, &cfg.dirs.models);
+        let agreed = ask(cfg, text, AskKind::Download, None);
+        if stopped(cfg) {
+            return TOutcome::Cancelled;
+        }
+        if !agreed {
+            return TOutcome::Declined;
+        }
+        phase(cfg, TPhase::Downloading);
+        let downloaded =
+            install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
+                send(
+                    cfg,
+                    TranslateEvent::Progress {
+                        session: cfg.session,
+                        percent,
+                    },
+                );
+            });
+        if let Err(outcome) = downloaded {
+            return match outcome {
+                Outcome::Cancelled => TOutcome::Cancelled,
+                Outcome::Failed(fail) => TOutcome::Failed(TFail::Download(fail)),
+                _ => TOutcome::Failed(TFail::Unknown),
+            };
+        }
+        downloaded_model = missing.iter().any(|c| c.id == model.id);
+        send(cfg, TranslateEvent::ModelsChanged);
+    }
     if stopped(cfg) {
         return TOutcome::Cancelled;
+    }
+    if cleanup_legacy_if_verified(&cfg.dirs.models, model, downloaded_model, &cfg.stop) > 0 {
+        send(cfg, TranslateEvent::ModelsChanged);
+    }
+    let overrides = models::DebugOverrides::from_env();
+    let limit = models::calibration_limit(&overrides);
+    let mut backend = Backend::Local {
+        exe,
+        plan,
+        port: None,
+    };
+    finish_with_calibration(
+        cfg,
+        plan,
+        cap.cpu,
+        &mut backend,
+        (limit, overrides.fakes_verdict()),
+        |secs, limit, size_bytes| {
+            let text = calibration_slow_text(secs, limit, size_bytes);
+            ask(cfg, text, AskKind::DeleteKeep, None)
+        },
+    )
+}
+
+/// Runs the processor check when the plan uses the processor and the verdict is not known yet (or a
+/// new check is forced), reusing the server it started for the translation when the check passes.
+fn finish_with_calibration(
+    cfg: &Config,
+    plan: Plan,
+    cpu_state: CpuState,
+    backend: &mut Backend,
+    (limit, overridden): (f64, bool),
+    ask_delete: impl FnOnce(f64, f64, u64) -> bool,
+) -> TOutcome {
+    if stopped(cfg) {
+        return TOutcome::Cancelled;
+    }
+    let needs_calibration = plan.placement == Placement::Cpu
+        && (cfg.force_calibration || cpu_state == CpuState::Untested);
+    if needs_calibration
+        && let Err(outcome) = calibrate_cpu(cfg, plan, backend, (limit, overridden), ask_delete)
+    {
+        return outcome;
     }
     if cfg.setup_only {
         return TOutcome::Complete;
     }
-    translate(cfg, &mut backend)
+    translate(cfg, backend)
+}
+
+/// Translates ten fixed lines on the processor and times it. A processor that is too slow ends the
+/// run (after offering to delete the model); one that passes keeps its server for the translation.
+fn calibrate_cpu(
+    cfg: &Config,
+    plan: Plan,
+    backend: &mut Backend,
+    (limit, overridden): (f64, bool),
+    ask_delete: impl FnOnce(f64, f64, u64) -> bool,
+) -> Result<(), TOutcome> {
+    send(
+        cfg,
+        TranslateEvent::Calibrating {
+            session: cfg.session,
+        },
+    );
+    let client = backend.ensure_client(cfg)?;
+    let lines: Vec<String> = models::CALIBRATION_LINES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let began = Instant::now();
+    let result = client.translate_batch(&[], &lines, &cfg.target_name);
+    let elapsed = began.elapsed();
+    if stopped(cfg) {
+        return Err(TOutcome::Cancelled);
+    }
+    if let Err(e) = result {
+        log::warn!(
+            "translate: processor check aborted: {}",
+            logic::describe_failure(&e)
+        );
+        return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(
+            &e,
+        ))));
+    }
+    let outcome = models::classify(elapsed, limit);
+    // A verdict under the calibration-time override still counts for this session, but is not saved.
+    let check = models::to_save(
+        outcome,
+        &cfg.hardware.cpu.name,
+        plan.model.id(),
+        limit,
+        false,
+    );
+    send(
+        cfg,
+        TranslateEvent::Calibrated {
+            session: cfg.session,
+            check,
+            persist: !overridden,
+        },
+    );
+    match outcome {
+        CalibrationOutcome::Passed(secs) => {
+            log::info!("translate: processor check passed ({secs:.1} s <= {limit:.1} s)");
+            Ok(())
+        }
+        CalibrationOutcome::TooSlow(secs) => {
+            log::info!("translate: processor check too slow ({secs:.1} s > {limit:.1} s)");
+            if !cfg.silent {
+                let model_path = plan.model.component().main_file(&cfg.dirs.models);
+                let size = std::fs::metadata(&model_path)
+                    .map(|m| m.len())
+                    .unwrap_or(plan.model.component().size);
+                if ask_delete(secs, limit, size)
+                    && !stopped(cfg)
+                    && delete_model_after_stopping_server(
+                        &cfg.slot,
+                        &cfg.stop,
+                        backend,
+                        &model_path,
+                    )
+                {
+                    send(cfg, TranslateEvent::ModelsChanged);
+                }
+            }
+            Err(TOutcome::TooSlow)
+        }
+        CalibrationOutcome::Aborted => Err(TOutcome::Cancelled),
+    }
 }
 
 /// The lines to translate and the stretches of time they cover.
@@ -372,12 +678,15 @@ fn read_source(cfg: &Config, fixed: Option<&Vec<Cue>>) -> Text {
     }
 }
 
-fn start_llama(cfg: &Config, exe: &Path) -> Result<u16, TOutcome> {
+fn start_llama(cfg: &Config, exe: &Path, plan: Plan) -> Result<u16, TOutcome> {
     phase(cfg, TPhase::Starting);
-    let model = catalog::HY_MT3_LIGHT.main_file(&cfg.dirs.models);
+    let model = plan.model.component().main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
+    let threads = logic::thread_count(cfg.hardware.cpu.logical as usize);
+    let args = logic::llama_args(&model, port, plan.placement, threads);
+    let envs = logic::server_env(&cfg.hardware.gpu, plan.placement);
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
-    let server = Server::start(exe, &logic::llama_args(&model, port), log).map_err(|e| {
+    let server = Server::start(exe, &args, &envs, log).map_err(|e| {
         log::warn!("translate: cannot start {}: {e}", exe.display());
         TOutcome::Failed(TFail::Engine)
     })?;
@@ -616,10 +925,10 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let client = match backend {
             #[cfg(test)]
             Backend::Fixed(client) => client.clone(),
-            Backend::Local { exe, port } => {
+            Backend::Local { exe, plan, port } => {
                 let port = match *port {
                     Some(p) if !cfg.slot.exited() => p,
-                    _ => match start_llama(cfg, exe) {
+                    _ => match start_llama(cfg, exe, *plan) {
                         Ok(p) => {
                             *port = Some(p);
                             phase(cfg, TPhase::Translating);
@@ -629,8 +938,11 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                     },
                 };
                 let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
-                let mut client =
-                    ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), "hy-mt3");
+                let mut client = ChatClient::new(
+                    transport,
+                    &format!("http://127.0.0.1:{port}"),
+                    plan.model.id(),
+                );
                 client.timeout = Duration::from_secs(180);
                 client
             }
@@ -688,7 +1000,7 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let saved = claim.write(&cfg.stop, || {
             // A translation is in the target language by definition: settled from the start.
             cache.lock_language(&cfg.target);
-            cache.set_model(TranslationModel::Light.id());
+            cache.set_model(catalog::TranslationModel::Light.id());
             cache.remove_cues_in((start, end));
             cache.add_chunk_ranges(&done, cues)
         });
@@ -727,6 +1039,7 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::speech::logic::Gpu;
     use crate::strings::Lang;
 
     #[test]
@@ -808,6 +1121,11 @@ mod tests {
             slot: Arc::new(ServerSlot::default()),
             feed: Arc::new(Feed::default()),
             setup_only: false,
+            silent: false,
+            choice: TranslationChoice::Auto,
+            hardware: super::super::gpu::test_hardware(super::super::logic::Gpu::Discrete, 12),
+            cpu_check: None,
+            force_calibration: false,
         }
     }
 
@@ -860,6 +1178,8 @@ mod tests {
                 let answer = reply(&String::from_utf8_lossy(&got));
                 let (status, body) = match answer.strip_prefix("401 ") {
                     Some(rest) => ("401 Unauthorized", rest.to_string()),
+                    // A whole answer body, with the finish reason and all.
+                    None if answer.starts_with("RAW ") => ("200 OK", answer[4..].to_string()),
                     None => (
                         "200 OK",
                         format!(
@@ -1136,38 +1456,331 @@ mod tests {
         }
     }
 
+    fn weak_hardware() -> Arc<Hardware> {
+        let mut hw = (*gpu::test_hardware(Gpu::None, 0)).clone();
+        hw.cpu.avx2 = false;
+        Arc::new(hw)
+    }
+
+    fn asked(events: &Arc<Events>) -> Vec<super::super::Question> {
+        events
+            .take()
+            .into_iter()
+            .filter_map(|e| match e {
+                SpeechEvent::Ask { question, .. } => Some(question),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_local_run_without_an_engine_says_so_and_declines() {
+    fn a_run_on_a_computer_that_cannot_translate_says_why_and_declines() {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
-        let cfg = config(
+        let mut cfg = config(
             dir.path(),
             &events,
             Source::Generated { key: "k".into() },
             100.0,
         );
+        cfg.hardware = weak_hardware();
         // Nobody answers: the question ends with "no" as soon as the run is stopped.
         let stop = Arc::clone(&cfg.stop);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             stop.store(true, Ordering::SeqCst);
         });
-        // Only meaningful where no llama-server is installed; the test machine may have one.
-        if !matches!(
-            engine::resolve_llama_here(&cfg.dirs.models),
-            Resolution::Found(_)
-        ) {
-            assert_eq!(run(&cfg), TOutcome::Declined);
-            let asked: Vec<_> = events
-                .take()
-                .into_iter()
-                .filter_map(|e| match e {
-                    SpeechEvent::Ask { question, .. } => Some(question),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(asked.len(), 1);
-            assert!(asked[0].translation && asked[0].kind == AskKind::Ok);
+        // The engine can always be had (found or downloadable): the refusal is about the hardware.
+        assert_eq!(run(&cfg), TOutcome::Declined);
+        let questions = asked(&events);
+        assert_eq!(questions.len(), 1);
+        assert!(questions[0].translation && questions[0].kind == AskKind::Ok);
+        assert!(
+            questions[0]
+                .text
+                .contains(&unavailable_reason_text(Why::Cpu(
+                    models::CpuReason::NoAvx2
+                ))),
+            "{}",
+            questions[0].text
+        );
+    }
+
+    #[test]
+    fn a_silent_run_never_asks_and_only_a_lasting_reason_is_a_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(
+            dir.path(),
+            &events,
+            Source::Generated { key: "k".into() },
+            100.0,
+        );
+        cfg.silent = true;
+        cfg.hardware = weak_hardware();
+        assert_eq!(run(&cfg), TOutcome::Declined);
+        assert!(asked(&events).is_empty());
+        // Little free memory right now is not a refusal of the user.
+        assert_eq!(
+            unavailable_outcome(Why::Cpu(models::CpuReason::LowFreeRam)),
+            TOutcome::NotReady
+        );
+        for why in [
+            Why::TooSlow,
+            Why::NeedsGpu { gib_needed: 7.5 },
+            Why::Cpu(models::CpuReason::NoAvx2),
+        ] {
+            assert_eq!(unavailable_outcome(why), TOutcome::Declined);
         }
+        // A model that is gone when a silent run starts is not ready, and nothing is asked.
+        cfg.hardware = gpu::test_hardware(Gpu::Discrete, 12);
+        assert_eq!(run(&cfg), TOutcome::NotReady);
+        assert!(asked(&events).is_empty());
+    }
+
+    fn cpu_plan() -> Plan {
+        Plan {
+            model: catalog::TranslationModel::Light,
+            placement: Placement::Cpu,
+        }
+    }
+
+    fn reply_body(content: &str, finish: &str) -> String {
+        format!(
+            r#"{{"choices":[{{"message":{{"content":{}}},"finish_reason":"{finish}"}}]}}"#,
+            json_string(content)
+        )
+    }
+
+    fn ten_lines() -> String {
+        (1..=10)
+            .map(|i| format!("{i}. Riga {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// What a processor check did: how the run ended, the verdicts it sent (check, persist) and
+    /// whether it asked about deleting the model and then reported the files changed.
+    struct Checked {
+        outcome: TOutcome,
+        verdicts: Vec<(Option<CpuCheck>, bool)>,
+        asked_and_changed: bool,
+    }
+
+    /// Runs the processor check against a server that answers `body`.
+    fn calibrate_against(
+        body: String,
+        (limit, overridden): (f64, bool),
+        delete: bool,
+        dir: &std::path::Path,
+    ) -> Checked {
+        let events = Events::new();
+        let mut cfg = config(dir, &events, Source::Generated { key: "k".into() }, 30.0);
+        cfg.hardware = gpu::test_hardware(Gpu::None, 0);
+        cfg.setup_only = true;
+        let (port, served) = chat_server(1, move |_| format!("RAW {body}"));
+        let client = ChatClient::new(
+            Arc::new(LocalHttp),
+            &format!("http://127.0.0.1:{port}"),
+            "m",
+        );
+        let mut backend = Backend::Fixed(client);
+        let asked = std::cell::Cell::new(false);
+        let outcome = finish_with_calibration(
+            &cfg,
+            cpu_plan(),
+            CpuState::Untested,
+            &mut backend,
+            (limit, overridden),
+            |_, _, _| {
+                asked.set(true);
+                delete
+            },
+        );
+        served.join().unwrap();
+        let events_seen = events.take();
+        let verdicts = events_seen
+            .iter()
+            .filter_map(|e| match e {
+                SpeechEvent::Translate(TranslateEvent::Calibrated { check, persist, .. }) => {
+                    Some((check.clone(), *persist))
+                }
+                _ => None,
+            })
+            .collect();
+        let changed = events_seen
+            .iter()
+            .any(|e| matches!(e, SpeechEvent::Translate(TranslateEvent::ModelsChanged)));
+        Checked {
+            outcome,
+            verdicts,
+            asked_and_changed: asked.get() && changed,
+        }
+    }
+
+    #[test]
+    fn a_verdict_needs_ten_nonempty_numbered_lines_from_a_complete_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |body: String| {
+            let checked = calibrate_against(body, (20.0, false), false, dir.path());
+            (checked.outcome, checked.verdicts)
+        };
+        // Ten numbered lines, but the server stopped at its token limit: no verdict.
+        let (outcome, verdicts) = run(reply_body(&ten_lines(), "length"));
+        assert!(matches!(outcome, TOutcome::Failed(_)), "{outcome:?}");
+        assert!(verdicts.is_empty());
+        // An empty entry that prose would fill in: no verdict.
+        let filled = ten_lines().replace("5. Riga 5", "5.\nsome prose");
+        let (outcome, verdicts) = run(reply_body(&filled, "stop"));
+        assert!(matches!(outcome, TOutcome::Failed(_)), "{outcome:?}");
+        assert!(verdicts.is_empty());
+        // A complete answer gives a verdict that is saved.
+        let (outcome, verdicts) = run(reply_body(&ten_lines(), "stop"));
+        assert_eq!(outcome, TOutcome::Complete);
+        match verdicts.as_slice() {
+            [(Some(check), true)] => {
+                assert_eq!(check.cpu, "Test CPU");
+                assert_eq!(check.model, catalog::TranslationModel::Light.id());
+                assert_eq!(check.limit, 20.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_verdict_under_the_debug_override_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let verdicts = calibrate_against(
+            reply_body(&ten_lines(), "stop"),
+            (20.0, true),
+            false,
+            dir.path(),
+        )
+        .verdicts;
+        assert!(
+            matches!(verdicts.as_slice(), [(Some(_), false)]),
+            "{verdicts:?}"
+        );
+    }
+
+    #[test]
+    fn a_too_slow_processor_offers_to_delete_the_model_and_ends_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = cpu_plan()
+            .model
+            .component()
+            .main_file(&dir.path().join("models"));
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        // A limit nobody can meet: the verdict is "too slow".
+        for (delete, kept) in [(false, true), (true, false)] {
+            std::fs::write(&model, b"model").unwrap();
+            let checked = calibrate_against(
+                reply_body(&ten_lines(), "stop"),
+                (1e-9, false),
+                delete,
+                dir.path(),
+            );
+            assert_eq!(checked.outcome, TOutcome::TooSlow);
+            assert!(matches!(checked.verdicts.as_slice(), [(Some(c), true)] if c.secs > c.limit));
+            assert_eq!(model.exists(), kept, "delete answer {delete}");
+            assert_eq!(checked.asked_and_changed, delete);
+        }
+    }
+
+    #[test]
+    fn the_old_model_goes_only_after_the_new_one_is_verified_and_the_run_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = root
+            .join("translation")
+            .join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let new = catalog::HY_MT3_LIGHT.main_file(root);
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        let stop = AtomicBool::new(false);
+        std::fs::write(&old, b"old").unwrap();
+        // A file that is there but is not the pinned one never counts as verified.
+        std::fs::write(&new, b"not the model").unwrap();
+        assert_eq!(
+            cleanup_legacy_if_verified(root, &catalog::HY_MT3_LIGHT, false, &stop),
+            0
+        );
+        assert!(old.exists());
+        // Just downloaded (and so verified by the download), but the run was stopped meanwhile.
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(
+            cleanup_legacy_if_verified(root, &catalog::HY_MT3_LIGHT, true, &stop),
+            0
+        );
+        assert!(old.exists());
+        stop.store(false, Ordering::SeqCst);
+        assert_eq!(
+            cleanup_legacy_if_verified(root, &catalog::HY_MT3_LIGHT, true, &stop),
+            3
+        );
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn the_confirmation_names_the_old_model_only_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        strings::set_language(strings::Lang::En);
+        let parts: Vec<&Component> = vec![&catalog::LLAMA_SERVER, &catalog::HY_MT3_ACCURATE];
+        let text = confirm_text(&parts, dir.path());
+        assert!(
+            text.contains("Translation model, accurate (Hy-MT3 7B)"),
+            "{text}"
+        );
+        assert!(!text.contains("old translation model"), "{text}");
+        let old = dir
+            .path()
+            .join("translation")
+            .join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, vec![0u8; 3 * 1024 * 1024]).unwrap();
+        let text = confirm_text(&parts, dir.path());
+        assert!(
+            text.contains("The old translation model (3 MB) will be deleted"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_model_is_deleted_only_after_the_server_has_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("m.gguf");
+        std::fs::write(&file, b"x").unwrap();
+        let slot = ServerSlot::default();
+        let stop = AtomicBool::new(false);
+        let mut backend = Backend::Local {
+            exe: "llama-server".into(),
+            plan: cpu_plan(),
+            port: Some(1234),
+        };
+        let sleeper = Server::start(Path::new("/bin/sleep"), &["30".into()], &[], None).unwrap();
+        let pid = sleeper.pid();
+        slot.set(sleeper);
+        assert!(delete_model_after_stopping_server(
+            &slot,
+            &stop,
+            &mut backend,
+            &file
+        ));
+        assert!(!file.exists());
+        assert!(!slot.is_running());
+        assert!(matches!(backend, Backend::Local { port: None, .. }));
+        // The process is gone (waited for), not merely asked to leave.
+        // SAFETY: signal 0 only checks whether the process exists.
+        assert_ne!(unsafe { libc::kill(pid as i32, 0) }, 0);
+        // A run cancelled meanwhile deletes nothing.
+        std::fs::write(&file, b"x").unwrap();
+        stop.store(true, Ordering::SeqCst);
+        assert!(!delete_model_after_stopping_server(
+            &slot,
+            &stop,
+            &mut backend,
+            &file
+        ));
+        assert!(file.exists());
     }
 }

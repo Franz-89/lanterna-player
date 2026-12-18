@@ -339,8 +339,12 @@ fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         let control = p.control_rect(i);
         let focused = p.focus == Stop::Row(i);
         let mut s = Spec::new(Key::Row(i), parent, Role::Group, row.label, control);
-        s.focusable = true;
+        s.focusable = !row.is_info();
         match &row.control {
+            Control::Info { value } => {
+                // Read-only: the label with the value as its description.
+                s.description = Some(value.clone());
+            }
             Control::Switch { on } => {
                 s.role = Role::CheckBox;
                 s.checked = Some(*on);
@@ -1259,6 +1263,8 @@ mod tests {
         vec![
             Row {
                 id: RowId::AudioLanguage,
+                detail: None,
+                disabled: Vec::new(),
                 label: "Lingua audio",
                 hint: None,
                 control: Control::Stepper {
@@ -1268,6 +1274,8 @@ mod tests {
             },
             Row {
                 id: RowId::SubtitleMode,
+                detail: None,
+                disabled: Vec::new(),
                 label: "Sottotitoli",
                 hint: None,
                 control: Control::Segmented {
@@ -1277,6 +1285,8 @@ mod tests {
             },
             Row {
                 id: RowId::RememberPosition,
+                detail: None,
+                disabled: Vec::new(),
                 label: "Riprendi",
                 hint: Some("Dal punto lasciato"),
                 control: Control::Switch { on: true },
@@ -1401,6 +1411,8 @@ mod tests {
         let mut m = Model::default();
         let row = Row {
             id: RowId::SpeechSpace,
+            detail: None,
+            disabled: Vec::new(),
             label: "Spazio",
             hint: None,
             control: Control::Action {
