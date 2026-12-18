@@ -1209,6 +1209,7 @@ impl App {
                     self.after_media_change();
                 }
                 CoreEvent::Notice(key) => self.osd(key),
+                CoreEvent::LongNotice(key) => self.osd_for(key, theme::OSD_HOLD_ERROR),
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -1339,6 +1340,7 @@ impl App {
         self.end_look(false);
         self.cancel_view_motion();
         let cover_path = audio.then(|| PathBuf::from(&info.path));
+        let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
         self.set_audio_mode(audio, audio_width);
         self.sync_compass();
@@ -1377,6 +1379,9 @@ impl App {
         }
         if !audio && projection.is_unsupported() {
             self.osd(Key::Osd360Unsupported);
+        }
+        if let Some(message) = insta360_notice {
+            self.osd_for(message, theme::OSD_HOLD_ERROR);
         }
         self.after_media_change();
         self.activity();
@@ -2296,6 +2301,20 @@ impl App {
             p.screenshot(&path)
         });
     }
+}
+
+/// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview, or
+/// the other half of the recording is not on disk.
+fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
+    if info.insta360_preview {
+        return Some(Osd::Text(Key::OsdInsta360Preview));
+    }
+    if !info.insta360_missing_twin {
+        return None;
+    }
+    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path)).filter(|t| !t.exists())?;
+    let name = twin.file_name()?.to_string_lossy().into_owned();
+    Some(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)])))
 }
 
 #[cfg(test)]

@@ -463,3 +463,6 @@ setting_translation_engine_hint = "オンラインではテキストのみをサ
 setting_translation_service = "オンライン翻訳サービス"
 translation_key_elsewhere = "保存したキーは、同じサービスと同じアドレスでのみ使われます。こちらのキーを入力してください。"
 translation_error_http_key = "キーは、暗号化されていない http:// で他のコンピューターに送信されることはありません。https:// のアドレスを使用してください。"
+osd_insta360_slow = "This PC may play this 360 video slowly"
+osd_insta360_preview = "This PC can't play the original in real time: showing the low-resolution preview"
+osd_insta360_missing_twin = "The other half of this 360 recording ({file}) was not found, so half of the view is black"

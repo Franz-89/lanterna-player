@@ -47,6 +47,8 @@ pub enum CoreEvent {
     Failed(String),
     /// String key for the on-screen display, from a worker thread.
     Notice(Key),
+    /// Like `Notice`, for a whole sentence: it stays on screen longer.
+    LongNotice(Key),
     FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
     DelayChanged { path: String, audio: bool, ms: i64 },
     Rotated { path: String, degrees: u32, effective: u32 },
@@ -159,6 +161,9 @@ impl PlayerListener for UiListener {
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.events.push(CoreEvent::Projection(projection));
+    }
+    fn on_slow_playback(&self) {
+        self.events.push(CoreEvent::LongNotice(Key::OsdInsta360Slow));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {

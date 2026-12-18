@@ -463,3 +463,6 @@ setting_translation_engine_hint = "В онлайн-сервис отправля
 setting_translation_service = "Онлайн-сервис перевода"
 translation_key_elsewhere = "Сохранённый ключ используется только с тем же сервисом и адресом. Введите ключ для этого."
 translation_error_http_key = "Ключ никогда не отправляется по незащищённому http:// на другой компьютер. Используйте адрес https://."
+osd_insta360_slow = "This PC may play this 360 video slowly"
+osd_insta360_preview = "This PC can't play the original in real time: showing the low-resolution preview"
+osd_insta360_missing_twin = "The other half of this 360 recording ({file}) was not found, so half of the view is black"
