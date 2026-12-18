@@ -412,6 +412,7 @@
 - [x] Audio: finestra compatta, copertina, schermo intero audio, funzioni video disattivate, Now Playing come musica, filtri di «Apri», tipi di documento audio e nuovi formati video
 - [x] Lingue dell'interfaccia: 10 lingue dagli stessi file di Windows, scelta all'avvio e cambio immediato dalle impostazioni
 - [x] Voci di sistema (menu aggiunti da macOS, pannello «Apri») nella lingua scelta, dal riavvio successivo
+- [x] Esc con il pannello impostazioni aperto lo chiude soltanto, anche a schermo intero (come su Windows)
 
 ## Fase 5 — Rilascio
 

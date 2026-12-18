@@ -157,3 +157,22 @@ final class WindowMemoryTests: XCTestCase {
             NSSize(width: 720, height: 405))
     }
 }
+
+final class MonitorRoutingTests: XCTestCase {
+    private final class Owner {}
+
+    func testConsumedEventIsDropped() {
+        let owner = Owner()
+        XCTAssertNil(MonitorRouting.result(owner: owner, event: 53) { _, _ in nil })
+    }
+
+    func testPassedOnEventIsKept() {
+        let owner = Owner()
+        XCTAssertEqual(MonitorRouting.result(owner: owner, event: 53) { _, event in event }, 53)
+    }
+
+    func testMissingOwnerPassesEventOn() {
+        let owner: Owner? = nil
+        XCTAssertEqual(MonitorRouting.result(owner: owner, event: 53) { _, _ in nil }, 53)
+    }
+}

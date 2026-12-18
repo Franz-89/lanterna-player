@@ -197,3 +197,14 @@ enum DragRule {
         hypot(now.x - start.x, now.y - start.y) >= threshold
     }
 }
+
+/// What a local event monitor hands back to AppKit. `nil` means "consumed, deliver it to nobody".
+/// The obvious `self?.handle(event) ?? event` cannot do that: optional chaining flattens a consumed (`nil`) answer
+/// into the same `nil` as a missing owner, so `?? event` gave the key back and a key taken by the open settings panel
+/// (Esc) also reached the player shortcuts (Esc left full screen). Only a missing owner passes the event on.
+enum MonitorRouting {
+    static func result<Owner: AnyObject, Event>(owner: Owner?, event: Event, handle: (Owner, Event) -> Event?) -> Event? {
+        guard let owner else { return event }
+        return handle(owner, event)
+    }
+}
