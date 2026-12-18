@@ -217,9 +217,67 @@ modules:
           stable-only: true
           url-template: https://github.com/mpv-player/mpv/archive/v$version.tar.gz
 
+  # shaderc: only its glslc shader compiler, which ggml's Vulkan backend needs to build whisper.cpp
+  # (the GNOME SDK has glslangValidator but no glslc). A build-time tool: everything it installs is
+  # removed by cleanup once the app is built, so nothing of it ships. glslang, SPIRV-Tools and
+  # SPIRV-Headers are the revisions shaderc v2026.5 pins in its DEPS file.
+  - name: shaderc
+    buildsystem: simple
+    build-commands:
+      - >-
+        cmake -S . -B build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX=/app
+        -DSHADERC_SKIP_TESTS=ON
+        -DSHADERC_SKIP_EXAMPLES=ON
+        -DSHADERC_SKIP_COPYRIGHT_CHECK=ON
+        -DSHADERC_ENABLE_WERROR_COMPILE=OFF
+        -DSPIRV_SKIP_TESTS=ON
+        -DSPIRV_SKIP_EXECUTABLES=ON
+        -DENABLE_GLSLANG_BINARIES=OFF
+        -DBUILD_TESTING=OFF
+      - cmake --build build --target glslc_exe --parallel
+      - install -Dm755 build/glslc/glslc /app/bin/glslc
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/google/shaderc.git
+        tag: v2026.5
+        commit: a990be083b48bd2357fe0c2db553ca92ac125494
+      - type: git
+        url: https://github.com/KhronosGroup/glslang.git
+        commit: d1af4663be4afac702c852479b233a93272165b9
+        dest: third_party/glslang
+      - type: git
+        url: https://github.com/KhronosGroup/SPIRV-Tools.git
+        commit: bae21b0eccf2959ae63addd37723403a30eb1070
+        dest: third_party/spirv-tools
+      - type: git
+        url: https://github.com/KhronosGroup/SPIRV-Headers.git
+        commit: fb1379425b16e58dcbdda7be0f8604a7f5cdce78
+        dest: third_party/spirv-headers
+
+  # SPIRV-Headers: the SPIR-V header files, which ggml's Vulkan backend finds as a CMake package.
+  # Headers only, build-time: removed by cleanup. Same revision as the copy inside shaderc above.
+  - name: spirv-headers
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSPIRV_HEADERS_SKIP_EXAMPLES=ON
+      - -DSPIRV_HEADERS_SKIP_INSTALL=OFF
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/KhronosGroup/SPIRV-Headers.git
+        commit: fb1379425b16e58dcbdda7be0f8604a7f5cdce78
+
   # whisper.cpp: the speech engine behind "Generate subtitles". Only the whisper-server program is
-  # built and installed, statically (no shared libraries to ship) and for the CPU only: the GNOME SDK
-  # has no glslc, which the Vulkan backend needs. Lanterna starts it as /app/bin/whisper-server.
+  # built and installed, statically (no shared libraries to ship), with ggml's Vulkan backend so the
+  # graphics card does the recognition. Without a Vulkan device ggml's Vulkan registration returns
+  # nothing and the CPU backend runs; Lanterna also passes -ng when its own probe finds no card.
+  # Lanterna starts it as /app/bin/whisper-server.
   - name: whisper-cpp
     buildsystem: simple
     build-commands:
@@ -229,6 +287,8 @@ modules:
         -DBUILD_SHARED_LIBS=OFF
         -DGGML_BACKEND_DL=OFF
         -DGGML_NATIVE=OFF
+        -DGGML_VULKAN=ON
+        -DVulkan_GLSLC_EXECUTABLE=/app/bin/glslc
         -DWHISPER_BUILD_SERVER=ON
         -DWHISPER_BUILD_EXAMPLES=ON
         -DWHISPER_BUILD_TESTS=OFF

@@ -1,7 +1,9 @@
 //! End to end: the worker with a real `whisper-server`, a real model and ffmpeg, without a window.
 //! Ignored by default; run with `cargo test e2e -- --ignored --nocapture` and
 //!
-//! - `LANTERNA_WHISPER_SERVER`: the `whisper-server` program;
+//! - `LANTERNA_WHISPER_SERVER`: the `whisper-server` program; leave it unset (and have no
+//!   `whisper-server` on `PATH`) to check the published engine instead: the app downloads it for
+//!   this processor, checks its size and SHA-256 against the catalog and unpacks it, and the run uses it;
 //! - `LANTERNA_SPEECH_SAMPLE`: a media file with speech in it, at least a minute long (so that
 //!   it takes more than one chunk);
 //! - `LANTERNA_SPEECH_MODEL` (optional): a ggml `small-q5_1` model file to use; without it the
@@ -159,14 +161,10 @@ impl Harness {
 }
 
 #[test]
-#[ignore = "needs a whisper-server, a model and a sample: see the module documentation"]
+#[ignore = "needs a sample and a model or a download: see the module documentation"]
 fn generates_cues_ahead_and_a_cancelled_run_stops_promptly() {
     let sample = env_path("LANTERNA_SPEECH_SAMPLE");
-    assert!(
-        std::env::var_os(super::engine::ENV_SERVER).is_some(),
-        "{} is not set",
-        super::engine::ENV_SERVER
-    );
+    let engine_from_env = std::env::var_os(super::engine::ENV_SERVER).is_some();
     let work = tempfile::tempdir().unwrap();
     let models = std::env::var_os("LANTERNA_SPEECH_MODELS_DIR")
         .map_or_else(|| work.path().join("models"), PathBuf::from);
@@ -209,6 +207,22 @@ fn generates_cues_ahead_and_a_cancelled_run_stops_promptly() {
         )
     });
     eprintln!("the model was downloaded: {downloaded}");
+    let engine_downloaded = run.seen.iter().any(|e| {
+        matches!(
+            e,
+            SpeechEvent::Phase {
+                phase: Phase::Downloading(Part::Engine),
+                ..
+            }
+        )
+    });
+    eprintln!("the engine was downloaded: {engine_downloaded}");
+    if !engine_from_env {
+        assert!(
+            engine_downloaded,
+            "no engine was found, so the pinned one must have been downloaded"
+        );
+    }
     let srt = run
         .seen
         .iter()

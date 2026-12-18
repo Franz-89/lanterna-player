@@ -112,8 +112,8 @@ pub const COMPONENTS: [Component; 5] = [WHISPER_RUNTIME, WHISPER_TURBO, WHISPER_
 
 // The Linux engines: `whisper-server` and `llama-server` built by the `whisper-runtime` workflow,
 // one `.tar.gz` per processor, the programs at the root of the archive with their libraries beside
-// them. They stay unpinned (and are never downloaded) until that service release exists. The
-// Flatpak never downloads them: it builds whisper.cpp into the app.
+// them. Size and SHA-256 are those of the `whisper-runtime-3` service release (its
+// `SHA256SUMS.txt`). The Flatpak never downloads them: it builds whisper.cpp into the app.
 
 macro_rules! linux_release_url {
     ($file:literal) => {
@@ -126,8 +126,8 @@ pub const WHISPER_RUNTIME_LINUX_X86_64: Component = Component {
     kind: ComponentKind::Engine,
     file_name: "whisper-runtime-linux-x86_64.tar.gz",
     url: linux_release_url!("whisper-runtime-linux-x86_64.tar.gz"),
-    size: UNPINNED_SIZE,
-    sha256: UNPINNED_SHA256,
+    size: 18_689_586,
+    sha256: "6ab95026cc450f8936e06e31faf64e527795a672f2ff6ca1772958c3b89be7b8",
     zip: true,
     subdir: "whisper-runtime",
     marker: Some("whisper-server"),
@@ -138,8 +138,8 @@ pub const WHISPER_RUNTIME_LINUX_AARCH64: Component = Component {
     kind: ComponentKind::Engine,
     file_name: "whisper-runtime-linux-aarch64.tar.gz",
     url: linux_release_url!("whisper-runtime-linux-aarch64.tar.gz"),
-    size: UNPINNED_SIZE,
-    sha256: UNPINNED_SHA256,
+    size: 14_935_323,
+    sha256: "1a7bc8993e5bf9d99acf1daf2be355aebc5e7a29082b51515529aec42b8a13a0",
     zip: true,
     subdir: "whisper-runtime",
     marker: Some("whisper-server"),
@@ -150,8 +150,8 @@ pub const LLAMA_SERVER_LINUX_X86_64: Component = Component {
     kind: ComponentKind::TranslationEngine,
     file_name: "llama-runtime-linux-x86_64.tar.gz",
     url: linux_release_url!("llama-runtime-linux-x86_64.tar.gz"),
-    size: UNPINNED_SIZE,
-    sha256: UNPINNED_SHA256,
+    size: 23_653_534,
+    sha256: "77f0cd5e327db434aa20ed4b437d11ee2c51ee490cfeac85eb403ff05764a4e6",
     zip: true,
     subdir: "llama-server",
     marker: Some("llama-server"),
@@ -162,8 +162,8 @@ pub const LLAMA_SERVER_LINUX_AARCH64: Component = Component {
     kind: ComponentKind::TranslationEngine,
     file_name: "llama-runtime-linux-aarch64.tar.gz",
     url: linux_release_url!("llama-runtime-linux-aarch64.tar.gz"),
-    size: UNPINNED_SIZE,
-    sha256: UNPINNED_SHA256,
+    size: 18_446_054,
+    sha256: "f1eb376de996117702bcb9afdcc0498e399b9cd6bb5f7b24ecfcf7d79b5eea00",
     zip: true,
     subdir: "llama-server",
     marker: Some("llama-server"),

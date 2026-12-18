@@ -1138,8 +1138,11 @@ mod tests {
             local_plan(Resolution::Found(found), models),
             LocalPlan::Ready { download: None, .. }
         ));
-        // The Linux engine is not published yet: it counts as no engine at all.
-        let unpublished: &'static Component = &catalog::LLAMA_SERVER_LINUX_X86_64;
+        // An engine that is not pinned (not published) counts as no engine at all.
+        let unpublished: &'static Component = Box::leak(Box::new(Component {
+            size: catalog::UNPINNED_SIZE,
+            ..catalog::LLAMA_SERVER_LINUX_X86_64
+        }));
         assert!(!unpublished.is_pinned());
         assert!(matches!(
             local_plan(Resolution::Download(unpublished), models),
