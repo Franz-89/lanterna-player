@@ -25,6 +25,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
     UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_ListControlTypeId, UIA_ListItemControlTypeId, StructureChangeType_ChildrenInvalidated, UiaRaiseStructureChangedEvent,
     UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, UiaReturnRawElementProvider,
     UiaRootObjectId,
 };
@@ -61,6 +62,10 @@ pub enum ElemId {
     ShortcutsClose,
     /// Line `.0` of the shortcuts panel: a topic title or a shortcut, in reading order.
     ShortcutsItem(usize),
+    PlaylistPane,
+    PlaylistClose,
+    PlaylistList,
+    PlaylistItem(usize),
 }
 
 impl ElemId {
@@ -101,6 +106,10 @@ impl ElemId {
             ElemId::ShortcutsPane => 220,
             ElemId::ShortcutsClose => 221,
             ElemId::ShortcutsItem(i) => 7000 + i as i32,
+            ElemId::PlaylistPane => 230,
+            ElemId::PlaylistClose => 231,
+            ElemId::PlaylistList => 232,
+            ElemId::PlaylistItem(i) => i32::MIN + i as i32,
         }
     }
 }
@@ -114,6 +123,8 @@ pub enum Role {
     RadioButton,
     Group,
     Pane,
+    List,
+    ListItem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -370,6 +381,8 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
                     Role::RadioButton => UIA_RadioButtonControlTypeId,
                     Role::Group => UIA_GroupControlTypeId,
                     Role::Pane => UIA_PaneControlTypeId,
+                    Role::List => UIA_ListControlTypeId,
+                    Role::ListItem => UIA_ListItemControlTypeId,
                 }
                 .0,
             )
@@ -421,6 +434,9 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
+        if matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_)) && !query(|a| a.uia_focus_playlist(self.id))? {
+            return Err(unavailable());
+        }
         Ok(())
     }
 
@@ -496,7 +512,12 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        null()
+        if matches!(self.id, ElemId::PlaylistItem(_)) {
+            info_of(self.id)?;
+            Ok(element(self.hwnd, ElemId::PlaylistList))
+        } else {
+            null()
+        }
     }
 }
 
@@ -530,6 +551,18 @@ pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 pub fn clients_are_listening() -> bool {
     // SAFETY: plain query.
     unsafe { UiaClientsAreListening() }.as_bool()
+}
+
+pub fn raise_playlist_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        let provider = element(hwnd.0 as isize, ElemId::PlaylistList);
+        // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+        if let Err(e) = unsafe {
+            UiaRaiseStructureChangedEvent(&provider, StructureChangeType_ChildrenInvalidated, std::ptr::null_mut(), 0)
+        } {
+            log::debug!("cannot raise the playlist change event: {e}");
+        }
+    }
 }
 
 /// Tells listening clients that the name of `id` changed, so cached names are dropped.

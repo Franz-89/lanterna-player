@@ -9,13 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use lanterna_core::TrackKind;
 use lanterna_core::cast::CastPrefs;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::{App, Osd, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
 use crate::cast::{self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Phase};
 use crate::input::{self, Command};
-use crate::menu::{CastDeviceItem, CastMenu};
+use crate::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::smtc::MediaKey;
 use crate::strings::{self, Key};
 use crate::theme;
@@ -112,6 +113,31 @@ impl App {
         CastMenu { devices, casting: self.cast_active(), searching: self.cast.is_searching() }
     }
 
+    /// The entry that keeps the look of ASS subtitles: shown when the selected track is ASS/SSA and a TV
+    /// is being cast to (or could be).
+    pub(super) fn sub_style_menu_state(&self) -> SubStyleMenu {
+        let ass = self.st.subtitle_track.is_some_and(|id| {
+            self.info.as_ref().is_some_and(|info| {
+                info.tracks.iter().any(|t| {
+                    t.kind == TrackKind::Subtitle && t.id == id && matches!(t.codec.as_deref(), Some("ass" | "ssa"))
+                })
+            })
+        });
+        SubStyleMenu {
+            shown: ass && (self.cast_active() || self.cast_available()),
+            on: self.cast.keep_sub_style,
+            // Known once the first cast has probed the encoders; before that the cast itself falls back.
+            no_encoder: self.cast.encoders.get().is_some_and(|caps| !caps.h264),
+        }
+    }
+
+    /// The choice is kept for the session; while casting the TV plays again from where it is.
+    pub(super) fn toggle_keep_sub_style(&mut self) {
+        self.cast.keep_sub_style = !self.cast.keep_sub_style;
+        log::info!("cast: keep the subtitle style {}", if self.cast.keep_sub_style { "on" } else { "off" });
+        self.cast_tracks_changed();
+    }
+
     pub(super) fn cast_menu_action(&mut self, action: crate::menu::Action) {
         use crate::menu::Action;
         match action {
@@ -155,7 +181,8 @@ impl App {
             path,
             title,
             start_at,
-            prefs: CastPrefs { quality: self.settings.cast_quality, audio_track: self.st.audio_track, sub_track: self.st.subtitle_track },
+            prefs: CastPrefs { quality: self.settings.cast_quality, audio_track: self.st.audio_track, sub_track: self.st.subtitle_track,
+                keep_sub_style: self.cast.keep_sub_style },
             events: Arc::clone(&self.events),
             slot: Arc::clone(slot),
             cancel: Arc::clone(cancel),
@@ -183,6 +210,10 @@ impl App {
             return;
         }
         log::info!("cast: starting on {} ({}) at {:.1} s", known.device.name, known.device.ip, self.st.position);
+        // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
+        // or translates subtitles stops (with its servers), and does not come back by itself.
+        self.speech_cancel(false);
+        self.translate_cancel(false);
         self.cast.active = Some(active);
         // The picture stays where it is while the TV plays; the file is not unloaded.
         self.engine.run("pause for casting", |p| p.set_paused(true));

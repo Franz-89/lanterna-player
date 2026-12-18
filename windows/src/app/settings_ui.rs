@@ -16,7 +16,7 @@ pub(super) const WHEEL_STEP: f32 = 48.0;
 
 impl App {
     pub(super) fn toggle_settings(&mut self) {
-        if self.settings_open && !self.about_open && !self.shortcuts_open {
+        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
             self.close_settings();
         } else {
             self.open_settings();
@@ -24,7 +24,7 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
-        if (self.settings_open && !self.about_open && !self.shortcuts_open)
+        if (self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open)
             || self.win.is_pip()
             || self.ui.is_none()
         {
@@ -33,8 +33,10 @@ impl App {
         self.settings_open = true;
         self.about_open = false;
         self.shortcuts_open = false;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.focus_clear();
-        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+        let rows = self.settings_rows();
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
         self.update_tooltip();
@@ -51,9 +53,16 @@ impl App {
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.flush();
+    }
+
+    /// The rows of the panel for the current settings and the space the speech models use.
+    fn settings_rows(&self) -> Vec<settings_panel::Row> {
+        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space())
     }
 
     pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -65,6 +74,8 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
+            Outcome::Changed(change) if change.row == RowId::TranslationService => self.translation_setup(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::WindowSize {
@@ -88,8 +99,8 @@ impl App {
         if live {
             let new = self.settings.clone();
             self.engine.run("update settings", move |p| p.update_settings(new));
-            if self.settings_open && !self.about_open && !self.shortcuts_open {
-                let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+            if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+                let rows = self.settings_rows();
                 if let Some(panel) = self.settings_model() {
                     panel.rows = rows;
                     self.dirty_settings = true;
@@ -107,6 +118,9 @@ impl App {
         }
         if self.shortcuts_open {
             return self.shortcuts_hover(x, y);
+        }
+        if self.playlist_open {
+            return self.playlist_hover(x, y);
         }
         let hit = self
             .ui
@@ -130,6 +144,9 @@ impl App {
         }
         if self.shortcuts_open {
             return self.shortcuts_button_down(x, y);
+        }
+        if self.playlist_open {
+            return self.playlist_button_down(x, y);
         }
         match self.ui.as_ref().and_then(|u| u.settings_hit(x, y)) {
             None => {
@@ -160,6 +177,9 @@ impl App {
         if self.shortcuts_open {
             return self.shortcuts_button_up(x, y);
         }
+        if self.playlist_open {
+            return self.playlist_button_up(x, y);
+        }
         let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else {
             return false;
         };
@@ -182,6 +202,9 @@ impl App {
         if self.shortcuts_open {
             return self.shortcuts_capture_lost();
         }
+        if self.playlist_open {
+            return self.playlist_capture_lost();
+        }
         if let Some(m) = self.settings_model() {
             m.pressed = None;
             self.dirty_settings = true;
@@ -195,6 +218,9 @@ impl App {
         if self.shortcuts_open {
             return self.shortcuts_wheel(delta);
         }
+        if self.playlist_open {
+            return self.playlist_wheel(delta);
+        }
         let over = self
             .ui
             .as_ref()
@@ -207,12 +233,15 @@ impl App {
     }
 
     /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
-    pub(super) fn settings_key(&mut self, vk: u16, mods: Mods) -> bool {
+    pub(super) fn settings_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
         if self.about_open {
             return self.about_key(vk, mods);
         }
         if self.shortcuts_open {
             return self.shortcuts_key(vk, mods);
+        }
+        if self.playlist_open {
+            return self.playlist_key(vk, mods, repeat);
         }
         let key = match vk {
             v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },

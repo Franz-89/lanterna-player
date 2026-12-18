@@ -1019,6 +1019,11 @@ mod tests {
         assert!(has_seq(&a, &["-c:v", "hevc_amf"]) && has_seq(&a, &["-profile:v", "main10"]));
         assert_eq!(after(&a, "-b:v"), "4800k", "HEVC takes 60 % of 8 Mb/s");
         assert!(!a.contains(&"-color_trc".to_string()), "the GPU frames keep their own tags");
+        // AMF on the safe pipeline sets the tags explicitly; the mastering display and content light level SEI
+        // come from the frame side data, which survives `scale`/`format` (checked with the real encoder in
+        // `core/tests/cast_transcode.rs`), so no option is needed for them.
+        let safe = FfmpegArgs::build_with(&plan, &m, Path::new("a.mkv"), 0.0, &AMF, Pipeline::Safe).unwrap();
+        assert!(has_seq(&safe, &["-c:v", "hevc_amf"]) && has_seq(&safe, &["-color_primaries", "bt2020", "-color_trc", "smpte2084"]));
         // CPU filters and NVENC: p010 as well, tags set explicitly.
         let a = build(&plan, &m, 0.0, &NVENC);
         assert!(has_seq(&a, &["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"]));
@@ -1064,6 +1069,23 @@ mod tests {
         // si is the number among the subtitle streams of the file (the second one), not its stream index.
         assert_eq!(after(&a, "-vf"), "scale=1280:720,subtitles=C\\\\:/films/a b.mkv:si=1,format=nv12");
         assert_eq!(after(&a, "-c:v"), "h264_amf");
+    }
+
+    #[test]
+    fn keeping_the_style_of_embedded_ass_burns_it_in_with_the_files_own_fonts() {
+        let m = media(
+            video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr),
+            vec![audio(1, 1, AudioCodec::Aac, 2, true)],
+            vec![sub(1, Some(2), SubCodec::Ass, None)],
+        );
+        let prefs = CastPrefs { sub_track: Some(1), keep_sub_style: true, ..Default::default() };
+        let plan = decide(&m, &lg(), &prefs, &AMF).unwrap();
+        assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
+        // The filter opens the media file itself, so libass picks up the font attachments of the MKV.
+        let a = build(&plan, &m, 12.5, &AMF);
+        assert_eq!(after(&a, "-vf"), "scale=1920:1080,subtitles=C\\\\:/films/a b.mkv:si=0,format=nv12");
+        assert_eq!(after(&a, "-c:v"), "h264_amf");
+        assert!(pos(&a, "-ss") < pos(&a, "-i") && a.contains(&"-copyts".to_string()));
     }
 
     #[test]

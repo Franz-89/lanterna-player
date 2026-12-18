@@ -377,7 +377,7 @@
   - Misure su questo PC: reimpacchettamento primo byte 26–46 ms, 67× il tempo reale; 4K HEVC 10 bit → 1080p AMF primo byte 0,2–0,5 s (1,4–1,6 s da metà file), 3,6–4,2×, `ffmpeg` usa circa l'11% di un thread. `-fflags +nobuffer` peggiora, non usato.
   - Provato sul LG: MKV con la seconda traccia audio reimpacchettato (avvio 3,2 s, salto ok); MJPEG 1080p con AC-3 convertito con AMF (avvio 3,5 s, salto a 1:40 ripreso in 0,3 s). Nessun `ffmpeg` rimasto aperto.
   - Corretti nel frattempo: i video senza audio venivano reimpacchettati invece che mandati così come sono; il 403/503 del server a volte si perdeva (reset di Windows chiudendo con dati non letti).
-  - Da verificare nella prova finale: NVENC (nessuna NVIDIA qui), sottotitoli PGS/DVD stampati (manca un file di prova), uscita 4K, tone mapping su un film HDR vero; AMF perde i metadati HDR10 di mastering quando l'HDR è mantenuto; h264_mf produce Baseline.
+  - Da verificare nella prova finale: NVENC (nessuna NVIDIA qui), sottotitoli PGS/DVD stampati (manca un file di prova), uscita 4K, tone mapping su un film HDR vero; h264_mf produce Baseline. Il dubbio su AMF e i metadati HDR10 è chiarito il 2026-12-18: con FFmpeg 9.1 `hevc_amf` scrive mastering display, livello di luce e i colori BT.2020/PQ su tutte e due le strade (test `kept_hdr10_carries_mastering_metadata_and_colour_tags_on_both_pipelines`).
 - [x] Reimpacchettamento e conversione su GPU (NVENC, AMF, QSV, ripiego `h264_mf`) a 1080p, 720p o 4K, tone mapping HDR, sottotitoli stampati nel video; salti in byte sul flusso continuo con lunghezza stimata
 - [x] Interfaccia: pulsante, elenco dei dispositivi, richiesta della regola del firewall prima di avviare il server (con avviso sulle reti pubbliche), avviso di accettare la connessione sul televisore, telecomando, ripresa sul PC alla fine, nessuna sospensione, impostazione della qualità, testi in tutte le lingue
 - Interfaccia fatta (`windows/src/cast.rs`, `windows/src/app/cast_ui.rs`): ricerca 3 s dopo l'avvio e poi ogni 5 minuti, solo su schede Ethernet e Wi-Fi con indirizzo privato; pulsante nella barra visibile solo con un televisore; sottomenu "Trasmetti alla TV" nel menu contestuale (con 3.O diventa la dodicesima voce al primo livello: da sistemare lì); impostazione Auto/1080p/720p/4K; 32 testi nuovi in tutte le lingue (traduzioni di Codex).
@@ -386,7 +386,7 @@
 - [x] Verifica: test e clippy; prova reale sul LG dall'app con MP4 H.264, MKV H.264 + DTS, AVI, WMV, 4K HDR, sottotitoli SRT; salti ripetuti, cambio di traccia; tempi e carico misurati
 - Prova dall'app (17 dicembre 2026): richiesta del firewall con spiegazione e UAC (regola solo per reti private e di dominio); MP4 diretto parte in 2,5 s, pausa, ripresa, salti e volume dal PC; WMV convertito con salto a metà; MKV con due audio, cambio di traccia (anche tre di fila) rilancia con la traccia giusta; 4K HDR10 diretto parte in 3 s e la fine del video chiude la trasmissione; Interrompi riprende sul PC dal punto del televisore; chiudere Lanterna ferma il televisore, nessun ffmpeg rimasto, sospensione bloccata solo durante la trasmissione. Test `cargo test --workspace` e clippy puliti.
 - [x] Verifica residua: sottotitoli ASS guardati sul televisore, PGS, perdita della rete durante la trasmissione, primo salvataggio di un televisore trovato con SSDP dentro l'app
-- Il LG via DLNA non mostra i sottotitoli dentro il file (ASS in MKV) e non offre tracce da attivare, mentre mostra l'SRT separato con gli accenti: i sottotitoli di testo interni ora vengono estratti in SRT con ffmpeg (in memoria, una volta per file e traccia) e mandati separati, con il video sempre diretto; lo stile ASS si perde. Confermato sul televisore.
+- Il LG via DLNA non mostra i sottotitoli dentro il file (ASS in MKV) e non offre tracce da attivare, mentre mostra l'SRT separato con gli accenti: i sottotitoli di testo interni ora vengono estratti in SRT con ffmpeg (in memoria, una volta per file e traccia) e mandati separati, con il video sempre diretto; lo stile ASS si perde. Confermato sul televisore. Dal 2026-12-18, con un ASS scelto, il menu Sottotitoli durante la trasmissione offre "Mantieni lo stile dei sottotitoli (li stampa nell'immagine)": spento di serie perché obbliga a convertire il video; acceso, stampa l'ASS con i caratteri allegati al file (filtro `subtitles` di libass) e riparte dal punto raggiunto. Provato con ffmpeg e AMF su un MKV con un carattere allegato; sul televisore è in `docs/verifiche-utente.md`.
 - PGS: stampati sul video durante la conversione (file di prova generato con 12 sottotitoli), visti sul televisore.
 - Perdita della rete (televisore staccato): prima Lanterna non chiudeva mai la trasmissione perché il collegamento segnalava l'errore una volta sola; ora lo segnala ogni 3 interrogazioni fallite e dopo circa 15-30 s la trasmissione si chiude con l'avviso e il video in pausa sul PC al punto del televisore.
 - Il LG dopo il riavvio cambia porta (da 1819 a 1212): la ricerca aggiorna l'indirizzo salvato.
@@ -487,7 +487,7 @@
 - [x] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
 - [x] Testi nuovi in tutte le lingue
 - [x] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; prova d'uso della 3.O; avvio invariato (cuffie Bluetooth e uscita HDMI in `docs/verifiche-utente.md`)
-- [ ] Release e sito aggiornati
+- [x] Release e sito aggiornati (0.5.0, 2026-12-18)
 
 - Menu (11 voci al primo livello): Traccia audio ▸ (tracce, Ritardo: valore, Azzera ritardo, Dispositivo di uscita ▸, Dialoghi più chiari), Sottotitoli ▸ (tracce, Carica, Ritardo: valore, Azzera, Dimensione ▸, Sfondo scuro), Riproduzione ▸ (Velocità ▸, Ripetizione ▸), Video ▸, Apri recenti ▸ (fino a 10 file e Cancella elenco).
 - Tasti: G/H ritardo dei sottotitoli ±100 ms, Maiusc+G/Maiusc+H ritardo dell'audio ±50 ms, D dialoghi più chiari, Ctrl+R ripetizione; messaggio sullo schermo a ogni cambio; elencati nel riquadro F1.
@@ -509,13 +509,20 @@
 - Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
 
 - [x] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test (fatto con il nucleo della 3.P)
-- [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
-- [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
-- [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
-- [ ] Windows: casuale e pannello playlist
-- [ ] Testi nuovi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
-- [ ] Release e sito aggiornati
+- [x] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
+- [x] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
+- [x] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
+- [x] Windows: casuale e pannello playlist
+- [x] Testi nuovi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
+- [x] Release e sito aggiornati (0.6.0, 2026-12-18)
+
+- Menu Video: Riempi lo schermo (Z; `panscan`, spento con i video a 360°), Ruota ▸ 0°/90°/180°/270° (si somma alla rotazione del file, ricordata per file; la finestra si adatta come all'apertura di un file, anche in Picture-in-Picture e al ripristino da massimizzata).
+- Menu Riproduzione: Ripeti A-B (B: primo punto, secondo punto, annulla; tratto arancione sulla barra, annullato al cambio di file), Casuale (spento con un solo file), Playlist (Ctrl+P: pannello laterale con il file corrente evidenziato, clic o Invio per saltare, Esc per chiudere; Spazio e Invio attivano la riga solo con l'anello di focus visibile).
+- Deinterlacciamento: `deinterlace=auto` di mpv 0.42 all'avvio; attivo sul campione MPEG-2 interlacciato, spento sui progressivi (test d'integrazione).
+- Campioni nuovi in `tools/make-samples.sh`: `mpeg2-interlaced.ts` e `rotated-90.mp4` (rotazione nei metadati).
+- Avvio (`--measure`, release, mediana di 7 prove): 1080p 156 ms contro 157 della 0.5.0; HEVC 2160p 208-247 contro 209-213, nel rumore.
+- Codex ha finito la quota a metà lavoro (2026-12-18): il resto l'ha completato un agente Claude.
 
 ### 3.R Sottotitoli generati e tradotti in locale
 
@@ -548,12 +555,27 @@
 - Decisioni sulla traduzione:
   - Locale: Gemma 3 4B via `llama-server` (Vulkan), scaricato solo su richiesta con i termini d'uso mostrati prima del download, a gruppi di 10 righe con 2 righe di contesto. Presentata come traduzione automatica approssimativa. Senza GPU adatta la traduzione locale non si offre (sul processore un 4B impiega minuti per 30 righe).
   - Esterna, facoltativa: un solo client compatibile con l'API di OpenAI copre Gemini, Claude e OpenAI (modelli veloci: fascia Flash, Haiku, mini) con la chiave dell'utente in Gestione credenziali, e Ollama o LM Studio in locale. Esce dal PC solo il testo dei sottotitoli, dopo un avviso esplicito.
-- [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
-- [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
-- [ ] Traduzione nella lingua dei sottotitoli preferita
-- [ ] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale su più film; avvio invariato; nessun download senza conferma
-- [ ] Release e sito aggiornati
+- Architettura (decisa il 2026-12-18):
+  - Processi esterni, figli di Lanterna in un Job object (si chiudono con lei): `whisper-server.exe` tiene il modello caricato e riceve un pezzo alla volta via HTTP su 127.0.0.1; `ffmpeg.exe` (già incluso) estrae pezzi di 30 s a 16 kHz mono dalla traccia audio in uso; `llama-server.exe` per la traduzione locale.
+  - File scaricati in `%LOCALAPPDATA%\Lanterna\models`, archivi zip estratti con il `tar.exe` di Windows (presente da Windows 10 1809). Sottotitoli generati in `%LOCALAPPDATA%\Lanterna\subtitles`, uno per file, lingua e traccia audio, con l'elenco dei tratti già fatti.
+  - Catalogo fisso nel codice: per ogni componente URL, dimensione e SHA-256. Motore whisper dalla release di servizio del progetto; modelli da Hugging Face `ggerganov/whisper.cpp` e `ggml-org/gemma-3-4b-it-qat-GGUF` a una revisione fissata; `llama-server` dalla release Vulkan ufficiale di llama.cpp.
+  - Nessun download senza conferma: la finestra di conferma dice cosa, quanto pesa e dove va.
+- [x] Motore: build Vulkan di whisper.cpp nella CI (tag `whisper-runtime-*`, release di servizio non "Latest"), provata qui sulla GPU e sul solo processore
+  - `whisper-runtime-2` (whisper.cpp v1.9.6, Vulkan SDK 1.4.370.0, runtime MSVC statico, backend caricati a richiesta): 19,5 MB. Sulla RX 6700 XT turbo q5_0 11,6× il tempo reale (caricamento compreso); solo processore (`-ng`) small q5_1 2,4×; senza il backend Vulkan ripiega sul processore. `whisper-runtime-1` (aveva bisogno del runtime Visual C++) è stata eliminata il 2026-12-18 insieme al suo tag.
+  - whisper-server: `POST /inference` multipart (`file`, `response_format=verbose_json`, `language`, `temperature`); la lingua predefinita è `en`, quindi si manda sempre `auto` o il codice. `POST /load` con `model=<percorso>` cambia modello senza riavviare.
+- [x] Nucleo: catalogo dei componenti, cache dei sottotitoli generati con i tratti già fatti, scelta del prossimo pezzo avanti rispetto alla riproduzione, client di whisper-server e del server di traduzione (API compatibile con OpenAI), con test
+- [x] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
+- [x] Traduzione nella lingua dei sottotitoli preferita
+- [x] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale su letture in italiano e inglese (i film veri, con musica e rumore, sono in `docs/verifiche-utente.md`); avvio invariato; nessun download senza conferma
+
+- Menu Sottotitoli: Genera sottotitoli… (poi "Interrompi (NN%)" o "Annulla download (NN%)"), Lingua parlata ▸ (Automatica e le lingue), Traduci in <lingua> (lingua preferita dei sottotitoli, altrimenti quella dell'interfaccia; spenta se la lingua è già quella o se i sottotitoli sono immagini).
+- Download: conferma con cosa, quanto e dove; motore 20 MB più modello accurato 574 MB con una scheda video dedicata (trovata con Vulkan), veloce 190 MB altrimenti; per la traduzione locale llama-server 31 MB più Gemma 2,5 GB, con il link ai termini d'uso Gemma. `.part` per ogni download, verifica di dimensione e SHA-256, zip estratti con `tar.exe`.
+- Tempi su questo PC: dal clic alla prima riga 6,2 s col modello accurato (poi 22× il tempo reale), 5,3 s con quello veloce; traduzione locale pronta in 5,2 s, prime righe tradotte in 3,4 s. A fine finestra di anticipo la generazione completa il resto del file in sottofondo.
+- Traduzione online: OpenAI, Google Gemini, Anthropic Claude, Ollama e LM Studio sul PC, o un altro servizio compatibile con OpenAI. Chiave in Gestione credenziali di Windows per servizio e indirizzo, mai in `settings.toml` né nei log; avviso prima del primo invio (solo il testo dei sottotitoli); `http://` verso un altro computer rifiutato se c'è una chiave; nessun redirect seguito.
+- ffmpeg.exe ricompilato con l'encoder PCM e il muxer WAV per i pezzi di audio (+11 KB, avvio invariato: 1080p 160 ms, HEVC 2160p 198 ms).
+- Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
+- [x] Release e sito aggiornati (0.7.0, 2026-12-18)
 
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
@@ -665,9 +687,10 @@
 
 ## Fase 5 — Rilascio
 
-- [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- [x] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
 - Informazioni (passo 26): i crediti nel pannello «Informazioni su Lanterna» sono fatti sul Mac (elenco dei componenti dal README delle licenze, pulsanti per la cartella `Licenses` e per `THIRD-PARTY-NOTICES.txt`); resta da verificare il resto degli obblighi.
 - Fatti (passo 23): la libmpv dell'app macOS è ora LGPL-2.1 o successiva nel complesso: mpv con `-Dgpl=false`, FFmpeg senza `--enable-gpl`, `--enable-version3` e `--enable-nonfree` (lo script si ferma se configure riporta un'altra licenza), libplacebo e FriBidi LGPL-2.1+, libass ISC, HarfBuzz MIT, FreeType FTL, dav1d BSD-2. Librerie dinamiche separate (sostituibili). Testi delle licenze e README con versioni e URL dei sorgenti in `Contents/Resources/Licenses`. Mancano: sorgenti (o offerta scritta) distribuiti con i binari, crediti nella finestra Informazioni, riga di credito FTL nella documentazione; la libmpv di Windows (build shinchiro) non è stata esaminata.
+- Fatto il 2026-12-18: sorgenti corrispondenti pubblicati nella release di servizio `libmpv-sources-1` (i 22 archivi fissati dallo script, verificati con SHA-256, lo script e le istruzioni; 71 MB); `THIRD-PARTY-NOTICES.txt` e `licenses/README.txt` con URL del progetto e del sito, dove sono i sorgenti, offerta scritta valida 3 anni e i componenti scaricati a richiesta (motore whisper.cpp, modelli whisper, llama.cpp, Gemma con i suoi termini d'uso). Entrano nell'installer dalla prossima versione dopo la 0.7.0. Per il Mac resta da fare lo stesso con la sua build.
 - Windows (fatto): libmpv LGPL compilata dai sorgenti con `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versioni fissate e verificate con SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). DLL da 51,6 MB invece di 123, avvio più rapido (1080p 191 contro 205 ms, 4K HDR 194 contro 229) e meno memoria; installer da 17,8 MB invece di 34,7, con i testi delle licenze e `THIRD-PARTY-NOTICES.txt`. Pannello "Informazioni su Lanterna" (menu contestuale) con versione, componenti e licenze lette da `licenses/README.txt`, pulsanti per aprire licenze e note. Mancano, come sul Mac: sorgenti o offerta scritta con i binari e URL pubblico del progetto nelle note.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS

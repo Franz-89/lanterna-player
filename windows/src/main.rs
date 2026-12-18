@@ -3,14 +3,18 @@
 //!
 //! Usage: `lanterna.exe [file ...]`. Developer switches: `--measure` (print startup timings and
 //! quit), `--profile-dir <dir>` (keep settings, resume data and caches there), `--verbose`
-//! (log everything), `--mpv-opt key=value`, `--dpi <n>` (draw at another scale).
+//! (log everything), `--mpv-opt key=value`, `--dpi <n>` (draw at another scale). Debug builds
+//! also take `--models-dir <dir>` (where the speech models go; with `--profile-dir` alone they
+//! and the generated subtitles stay inside the profile).
 
 #![windows_subsystem = "windows"]
 
 mod app;
 mod cast;
 mod confirm;
+mod credential;
 mod dialogs;
+mod download;
 mod engine;
 mod firewall;
 mod input;
@@ -19,8 +23,10 @@ mod look360;
 mod menu;
 mod single;
 mod smtc;
+mod speech;
 mod taskbar;
 mod timing;
+mod translation_dialog;
 mod ui;
 mod uia;
 mod update;
@@ -52,6 +58,9 @@ struct Args {
     measure: bool,
     verbose: bool,
     profile_dir: Option<PathBuf>,
+    /// Debug builds: the folder of the speech models (so a test never touches the real one).
+    #[cfg(debug_assertions)]
+    models_dir: Option<PathBuf>,
     mpv_options: Vec<(String, String)>,
     dpi: Option<u32>,
     /// Debug builds: show the confirmation dialogs and quit.
@@ -75,6 +84,8 @@ impl Args {
                 #[cfg(debug_assertions)]
                 "--debug-lang" => out.debug_lang = it.next().and_then(|v| v.into_string().ok()),
                 "--profile-dir" => out.profile_dir = it.next().map(PathBuf::from),
+                #[cfg(debug_assertions)]
+                "--models-dir" => out.models_dir = it.next().map(PathBuf::from),
                 "--dpi" => out.dpi = it.next().and_then(|v| v.to_string_lossy().parse().ok()).filter(|d| (48..=480).contains(d)),
                 "--mpv-opt" => {
                     if let Some(kv) = it.next().and_then(|v| v.into_string().ok())
@@ -175,6 +186,11 @@ fn run(
         });
 
         let measure = args.measure;
+        #[cfg(debug_assertions)]
+        let models_override = args.models_dir.clone();
+        #[cfg(not(debug_assertions))]
+        let models_override = None;
+        let speech_dirs = speech::Dirs::resolve(&dirs.data_dir, args.profile_dir.is_some(), models_override);
         let win = window::WindowState::new(settings.window.is_some());
         app::install(App::new(AppInit {
             hwnd,
@@ -183,6 +199,7 @@ fn run(
             settings,
             config_dir: dirs.config_dir,
             data_dir: dirs.data_dir,
+            speech_dirs,
             libmpv,
             engine,
             events,

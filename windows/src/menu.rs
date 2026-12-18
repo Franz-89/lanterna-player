@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCSTR, PWSTR, w};
 
+use crate::app::AbLoop;
 use crate::input::{Command, menu_keys};
 use crate::strings::{self, Key};
 use crate::ui::empty::recent_name;
@@ -73,11 +74,22 @@ pub enum Action {
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
     ToggleSubtitleBackground,
+    /// Start generating subtitles, or stop the download or the generation that is running.
+    SpeechToggle,
+    /// The language of the speech to recognize; `None` detects it.
+    SpokenLanguage(Option<String>),
+    /// Translate the selected subtitles, or stop the translation (or its download) that runs.
+    TranslateToggle,
     Repeat(Repeat),
+    RepeatAb,
+    ToggleShuffle,
+    OpenPlaylist,
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
     Speed(f64),
     Aspect(Aspect),
+    ToggleFillScreen,
+    Rotate(u32),
     /// The 360 mode of the current file: `None` follows the file's metadata.
     Projection(Option<ProjectionOverride>),
     ResetView,
@@ -93,6 +105,8 @@ pub enum Action {
     CastTo(u64),
     CastStop,
     CastSearch,
+    /// Keep the look of ASS subtitles while casting (they are printed into the video).
+    ToggleKeepSubStyle,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,10 +133,66 @@ pub struct CastMenu {
     pub searching: bool,
 }
 
+/// The "keep the subtitle style" entry of the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubStyleMenu {
+    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
+    pub shown: bool,
+    /// The choice, kept for the session.
+    pub on: bool,
+    /// No video encoder exists on this PC: the entry is greyed and says so.
+    pub no_encoder: bool,
+}
+
+/// Where the generated subtitles are, for the Subtitles submenu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpeechMenu {
+    pub run: SpeechRun,
+    /// ISO 639-1 code the user fixed; `None` detects it.
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeechRun {
+    /// Nothing runs; `can_start` says whether the file allows it.
+    #[default]
+    Idle,
+    /// The files are downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Generating; the percent of the file covered.
+    Generating(u8),
+}
+
+/// The translation of the subtitles, for the Subtitles submenu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslateMenu {
+    pub run: TranslateRun,
+    /// The target language, in the user's language.
+    pub language: String,
+    pub avail: crate::speech::logic::TranslateAvail,
+}
+
+impl Default for TranslateMenu {
+    fn default() -> Self {
+        TranslateMenu { run: TranslateRun::Idle, language: String::new(), avail: crate::speech::logic::TranslateAvail::NoSubtitle }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslateRun {
+    #[default]
+    Idle,
+    /// The translation model is downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Translating; the percent of the file covered.
+    Translating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
     pub has_media: bool,
+    pub loading: bool,
     pub audio_mode: bool,
     pub audio: Vec<TrackItem>,
     pub audio_current: Option<i64>,
@@ -137,15 +207,25 @@ pub struct MenuState {
     pub topmost: bool,
     pub pip: bool,
     pub cast: CastMenu,
+    pub sub_style: SubStyleMenu,
     pub prefs: FilePrefs,
     pub subtitle_size: SubtitleSize,
     pub subtitle_background: bool,
     pub repeat: Repeat,
+    pub ab_loop: AbLoop,
+    pub can_repeat_ab: bool,
+    pub playlist_count: usize,
+    pub shuffled: bool,
+    pub fill_screen: bool,
     pub audio_devices: Vec<AudioDevice>,
     pub audio_device: Option<String>,
     pub clearer_dialogue: bool,
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
+    pub speech: SpeechMenu,
+    pub translate: TranslateMenu,
+    /// A local file with an audio stream, not being cast: subtitles can be generated for it.
+    pub can_generate: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +246,8 @@ pub const REPEAT_MODES: [(Repeat, Key); 3] = [
     (Repeat::File, Key::RepeatFile),
     (Repeat::Folder, Key::RepeatFolder),
 ];
+
+pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
 
 pub fn repeat_label(repeat: Repeat) -> &'static str {
     strings::text(match repeat {
@@ -228,6 +310,47 @@ fn output_devices(s: &MenuState) -> Vec<Entry> {
     items
 }
 
+/// The entry that generates (or stops generating) subtitles, and the language of the speech.
+fn speech_items(s: &MenuState) -> [Entry; 2] {
+    let (label, enabled) = match s.speech.run {
+        SpeechRun::Idle => (strings::text(Key::MenuSpeechGenerate).to_string(), s.can_generate),
+        SpeechRun::Downloading(percent) => {
+            (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true)
+        }
+        SpeechRun::Generating(percent) => {
+            (strings::text_with(Key::MenuSpeechStop, &[("percent", &percent.to_string())]), true)
+        }
+    };
+    let running = s.speech.run != SpeechRun::Idle;
+    let mut languages = vec![radio(Action::SpokenLanguage(None), strings::text(Key::SpeechLanguageAuto), s.speech.language.is_none())];
+    languages.extend(crate::ui::settings_panel::LANGUAGES.iter().map(|(code, key)| {
+        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::text(*key), s.speech.language.as_deref() == Some(*code))
+    }));
+    [
+        plain(Action::SpeechToggle, label, running, enabled),
+        Entry::Submenu { label: strings::text(Key::MenuSpeechLanguage).into(), enabled: true, items: languages },
+    ]
+}
+
+/// The entry that translates the selected subtitles into the target language, or stops that. When
+/// the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate_item(s: &MenuState, video: bool) -> Entry {
+    use crate::speech::logic::TranslateAvail;
+    let t = &s.translate;
+    let language = [("language", t.language.as_str())];
+    let (label, enabled) = match t.run {
+        TranslateRun::Downloading(percent) => (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Translating(percent) => (strings::text_with(Key::MenuTranslateStop, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready => (strings::text_with(Key::MenuTranslate, &language), video),
+            TranslateAvail::SameLanguage => (strings::text_with(Key::MenuTranslateSame, &language), false),
+            TranslateAvail::Pictures => (strings::text_with(Key::MenuTranslatePictures, &language), false),
+            TranslateAvail::NoSubtitle => (strings::text_with(Key::MenuTranslate, &language), false),
+        },
+    };
+    plain(Action::TranslateToggle, label, t.run != TranslateRun::Idle, enabled)
+}
+
 fn recent_menu(s: &MenuState) -> Entry {
     let enabled = s.remember_recent && !s.recent.is_empty();
     let mut items = Vec::new();
@@ -266,6 +389,7 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let video = s.has_media && !s.audio_mode;
+    let flat_video = video && !s.is_360 && !s.loading;
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), strings::menu_no_tracks(), false, false)]
     } else {
@@ -292,6 +416,15 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         }).collect(),
     });
     subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyleNoEncoder), false, false)
+        } else {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyle), s.sub_style.on, true)
+        });
+    }
+    subtitles.extend(speech_items(s));
+    subtitles.push(translate_item(s, video));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
     let mut spherical: Vec<Entry> = projection_choices()
@@ -312,12 +445,30 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: s.has_media,
             items: REPEAT_MODES.into_iter().map(|(mode, key)| radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)).collect(),
         },
+        plain(Action::RepeatAb, menu_keys(strings::text(s.ab_loop.menu_key()), &[Command::RepeatAb]),
+            s.ab_loop != AbLoop::Off, s.can_repeat_ab),
+        plain(Action::ToggleShuffle, strings::text(Key::MenuShuffle), s.shuffled,
+            s.has_media && !s.loading && s.playlist_count > 1),
+        plain(Action::OpenPlaylist, menu_keys(strings::text(Key::PlaylistTitle), &[Command::ShowPlaylist]),
+            false, s.has_media && !s.loading && s.playlist_count > 0 && !s.pip),
     ];
     let video_items = vec![
         Entry::Submenu {
             label: strings::menu_aspect().into(),
             enabled: video,
             items: aspects,
+        },
+        plain(Action::ToggleFillScreen, menu_keys(strings::text(Key::MenuFillScreen), &[Command::ToggleFillScreen]),
+            s.fill_screen, flat_video),
+        Entry::Submenu {
+            label: strings::text(Key::MenuRotate).into(),
+            enabled: flat_video,
+            items: ROTATIONS.into_iter().map(|degrees| {
+                Entry::Item {
+                    action: Action::Rotate(degrees), label: format!("{degrees}°"),
+                    checked: s.prefs.rotation.unwrap_or_default() == degrees, radio: true, enabled: flat_video,
+                }
+            }).collect(),
         },
         Entry::Submenu {
             label: strings::menu_360().into(),
@@ -566,6 +717,130 @@ mod tests {
     /// The 360 submenu of the Video submenu.
     fn spherical(entries: &[Entry]) -> Entry {
         submenu_with(items(entries, 3), strings::menu_360()).clone()
+    }
+
+    fn item_with(items: &[Entry], action: Action) -> &Entry {
+        items.iter().find(|e| matches!(e, Entry::Item { action: a, .. } if *a == action)).expect("item present")
+    }
+
+    #[test]
+    fn video_preferences_are_checked_and_unavailable_for_non_flat_video() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.fill_screen = true;
+        s.prefs.rotation = Some(90);
+        let menu = build(&s);
+        let video = items(&menu, 3);
+        assert!(matches!(item_with(video, Action::ToggleFillScreen),
+            Entry::Item { enabled: true, checked: true, label, .. } if label == "Fill screen\tZ"));
+        let rotate = submenu_with(video, strings::text(Key::MenuRotate));
+        assert_eq!(checked_labels(rotate), ["90°"]);
+        assert!(matches!(rotate, Entry::Submenu { enabled: true, items, .. }
+            if items.len() == 4 && items.iter().all(|e| matches!(e, Entry::Item { radio: true, enabled: true, .. }))));
+        for (audio_mode, is_360) in [(true, false), (false, true)] {
+            s.audio_mode = audio_mode;
+            s.is_360 = is_360;
+            let menu = build(&s);
+            let video = items(&menu, 3);
+            assert!(matches!(item_with(video, Action::ToggleFillScreen), Entry::Item { enabled: false, .. }));
+            assert!(matches!(submenu_with(video, strings::text(Key::MenuRotate)), Entry::Submenu { enabled: false, .. }));
+        }
+    }
+
+    #[test]
+    fn playback_preferences_show_the_loop_state_and_playlist_availability() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.can_repeat_ab = true;
+        s.playlist_count = 1;
+        for (ab, expected, checked) in [
+            (AbLoop::Off, "Repeat A-B", false),
+            (AbLoop::Point(1.0), "Set point B", true),
+            (AbLoop::Range(1.0, 2.0), "Clear A-B", true),
+        ] {
+            s.ab_loop = ab;
+            let menu = build(&s);
+            let playback = items(&menu, 2);
+            assert!(matches!(item_with(playback, Action::RepeatAb), Entry::Item { enabled: true, checked: c, label, .. }
+                if *c == checked && *label == format!("{expected}\tB")));
+            assert!(matches!(item_with(playback, Action::ToggleShuffle), Entry::Item { enabled: false, .. }));
+            assert!(matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: true, label, .. }
+                if label == "Playlist\tCtrl+P"));
+            assert_eq!(playback.len(), 5);
+            assert!(items(&menu, 3).len() <= 8);
+        }
+        s.playlist_count = 3;
+        s.shuffled = true;
+        s.pip = true;
+        s.can_repeat_ab = false;
+        let menu = build(&s);
+        let playback = items(&menu, 2);
+        assert!(matches!(item_with(playback, Action::ToggleShuffle), Entry::Item { enabled: true, checked: true, .. }));
+        assert!(matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: false, .. }));
+        assert!(matches!(item_with(playback, Action::RepeatAb), Entry::Item { enabled: false, .. }));
+    }
+
+    #[test]
+    fn generating_subtitles_follows_the_file_and_the_state_of_the_run() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let entry = |s: &MenuState| item_with(items(&build(s), 1), Action::SpeechToggle).clone();
+        // Not usable (a stream, a file without sound, casting): shown, never hidden, but disabled.
+        assert!(matches!(entry(&s), Entry::Item { enabled: false, checked: false, label, .. } if label == "Generate subtitles…"));
+        s.can_generate = true;
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: false, label, .. } if label == "Generate subtitles…"));
+        // While something runs the same entry stops it, with the progress; it stays usable even
+        // when the file would not allow starting (the user must always be able to stop).
+        s.can_generate = false;
+        s.speech.run = SpeechRun::Downloading(42);
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: true, label, .. } if label == "Cancel download (42%)"));
+        s.speech.run = SpeechRun::Generating(7);
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: true, label, .. } if label == "Stop generating subtitles (7%)"));
+    }
+
+    #[test]
+    fn translating_follows_the_subtitle_and_the_state_of_the_run() {
+        use crate::speech::logic::TranslateAvail;
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.has_media = true;
+        s.translate.language = "Italian".into();
+        let entry = |s: &MenuState| item_with(items(&build(s), 1), Action::TranslateToggle).clone();
+        let label_enabled = |s: &MenuState| match entry(s) {
+            Entry::Item { label, enabled, checked, .. } => (label, enabled, checked),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(label_enabled(&s), ("Translate into Italian".to_string(), false, false), "no subtitle chosen");
+        s.translate.avail = TranslateAvail::Ready;
+        s.audio_mode = false;
+        assert_eq!(label_enabled(&s), ("Translate into Italian".to_string(), true, false));
+        s.translate.avail = TranslateAvail::SameLanguage;
+        assert_eq!(label_enabled(&s), ("Translate into Italian (same language)".to_string(), false, false));
+        s.translate.avail = TranslateAvail::Pictures;
+        assert!(!label_enabled(&s).1 && label_enabled(&s).0.contains("pictures"));
+        s.translate.run = TranslateRun::Translating(12);
+        assert_eq!(label_enabled(&s), ("Stop translating (12%)".to_string(), true, true), "stopping stays possible whatever the subtitle");
+        s.translate.run = TranslateRun::Downloading(3);
+        assert_eq!(label_enabled(&s), ("Cancel download (3%)".to_string(), true, true));
+    }
+
+    #[test]
+    fn the_spoken_language_is_automatic_or_one_of_the_ten_and_the_submenu_stays_small() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let menu = build(&s);
+        let language = submenu_with(items(&menu, 1), strings::text(Key::MenuSpeechLanguage)).clone();
+        assert_eq!(checked_labels(&language), ["Automatic"]);
+        let Entry::Submenu { items: choices, .. } = &language else { panic!("a submenu") };
+        assert_eq!(choices.len(), 11);
+        assert!(choices.iter().all(|e| matches!(e, Entry::Item { radio: true, enabled: true, .. })));
+        s.speech.language = Some("de".into());
+        let menu = build(&s);
+        assert_eq!(checked_labels(submenu_with(items(&menu, 1), strings::text(Key::MenuSpeechLanguage))), ["German"]);
+        // 3.O: at most 8 entries besides the track list, the translation included.
+        let subtitles = items(&menu, 1);
+        let besides_tracks = subtitles.iter().filter(|e| !matches!(e, Entry::Separator)).count() - 2;
+        assert!(besides_tracks <= 8, "{besides_tracks} entries: 3.O allows 8 besides the tracks");
     }
 
     #[test]
@@ -914,6 +1189,26 @@ mod tests {
         let entries = build_cast(&c);
         assert!(matches!(&entries[0], Entry::Item { action: Action::CastStop, enabled: true, .. }));
         assert!(!entries.iter().any(|e| matches!(e, Entry::Item { action: Action::CastTo(_), .. })));
+    }
+
+    fn keep_style_entry(s: &MenuState) -> Option<Entry> {
+        let Entry::Submenu { items, .. } = &build(s)[1] else { panic!("subtitles") };
+        items.iter().find(|e| matches!(e, Entry::Item { action: Action::ToggleKeepSubStyle, .. })).cloned()
+    }
+
+    #[test]
+    fn the_keep_style_entry_shows_only_for_ass_subtitles_and_follows_the_choice() {
+        let mut s = state();
+        assert_eq!(keep_style_entry(&s), None);
+        s.sub_style = SubStyleMenu { shown: true, on: false, no_encoder: false };
+        let Some(Entry::Item { label, checked: false, radio: false, enabled: true, .. }) = keep_style_entry(&s) else { panic!("{:?}", keep_style_entry(&s)) };
+        assert_eq!(label, strings::text(Key::MenuKeepSubStyle));
+        s.sub_style.on = true;
+        assert!(matches!(keep_style_entry(&s), Some(Entry::Item { checked: true, enabled: true, .. })));
+        // No encoder: greyed, unchecked, with its own reason.
+        s.sub_style.no_encoder = true;
+        let Some(Entry::Item { label, checked: false, enabled: false, .. }) = keep_style_entry(&s) else { panic!("{:?}", keep_style_entry(&s)) };
+        assert_eq!(label, strings::text(Key::MenuKeepSubStyleNoEncoder));
     }
 
     #[test]

@@ -418,10 +418,11 @@ mod tests {
         store.set_preferences_for_key("key", FilePrefs { audio_delay: Some(0.125), ..prefs });
         store.set_preferences_for_key("key", prefs);
         assert!(ResumeStore::load(dir.path()).is_empty());
-        let temporary_path = dir.path().join("resume.json.tmp");
-        std::fs::create_dir(&temporary_path).unwrap();
+        // The temporary file has a name of its own now; a directory in the place of the file fails the rename.
+        let blocked_path = dir.path().join(RESUME_FILE);
+        std::fs::create_dir(&blocked_path).unwrap();
         assert!(store.flush().is_err());
-        std::fs::remove_dir(&temporary_path).unwrap();
+        std::fs::remove_dir(&blocked_path).unwrap();
         store.flush().unwrap();
         assert_eq!(ResumeStore::load(dir.path()).preferences_for_key("key"), prefs);
         assert!(!store.dirty);

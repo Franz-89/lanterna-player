@@ -21,3 +21,26 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 ## Release 0.5.0
 
 - [ ] Aggiornamento automatico dalla 0.4.0 alla 0.5.0 sulla Lanterna installata: entro un giorno la si apre e la si chiude, poi da Impostazioni o dal pannello Informazioni si controlla che la versione sia 0.5.0.
+
+## Release 0.6.0
+
+- [ ] Aggiornamento automatico dalla 0.5.0 alla 0.6.0 (come per la 0.5.0).
+- [ ] Un video girato col telefono in verticale si apre in una finestra verticale; un DVD o una registrazione TV interlacciata non mostra le righe "a pettine" nelle scene in movimento.
+
+## Sottotitoli generati e tradotti (3.R)
+
+- [ ] Genera sottotitoli su due o tre film veri (uno in italiano, uno in inglese, uno con molta musica o rumore): che le frasi siano sensate, a tempo, e che nei tratti di sola musica non compaiano frasi inventate.
+- [ ] Traduci in italiano i sottotitoli inglesi di un film: che la traduzione locale sia accettabile come "traduzione approssimativa".
+- [ ] Se hai una chiave di un servizio online (OpenAI, Gemini o Claude): Impostazioni ▸ Servizio di traduzione online, inserisci la chiave, Testa, poi traduci un film e confronta con la traduzione locale.
+- [ ] Inizia una trasmissione al televisore mentre i sottotitoli si stanno generando: la generazione deve fermarsi.
+- [ ] Trasmetti al televisore un MKV con sottotitoli ASS stilizzati (anime o cartelli colorati), accendi Sottotitoli ▸ "Mantieni lo stile dei sottotitoli": lo stile deve comparire sul televisore.
+
+## Release 0.7.0
+
+- [ ] Aggiornamento automatico dalla 0.6.0 alla 0.7.0 (come per le versioni precedenti).
+
+## Rimasti aperti nel piano e che dipendono da te
+
+- [ ] Barra delle applicazioni (fase 3, Windows): guardare le icone dei pulsanti nell'anteprima e l'avanzamento sul pulsante di Lanterna. Su questo PC la barra è nascosta; lo script pronto è `windows/tools/check-taskbar.ps1`.
+- [ ] Certificato di firma del codice: acquistarlo, poi si firmano installer e programma per la prima versione pubblica.
+- [ ] Fase 4 (macOS) e binding UniFFI per Swift: servono il Mac per compilare e provare.
