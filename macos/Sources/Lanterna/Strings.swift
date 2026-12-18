@@ -43,9 +43,14 @@ enum Strings {
     static var projectionOn180: String { text(.projectionOn180) }
     static var projectionOff: String { text(.projectionOff) }
     static var resetView: String { text(.resetView) }
+    static var levelHorizon: String { text(.levelHorizon) }
     static var osd360On: String { text(.osd360On) }
     static var osd360Off: String { text(.osd360Off) }
     static var osd360Unsupported: String { text(.osd360Unsupported) }
+    static var insta360Slow: String { text(.osdInsta360Slow) }
+    static var insta360Preview: String { text(.osdInsta360Preview) }
+    static var insta360MissingLens: String { text(.osdInsta360MissingLens) }
+    static func insta360MissingTwin(file: String) -> String { format(.osdInsta360MissingTwin, ["file": file]) }
     static func fieldOfView(_ degrees: Int) -> String { format(.fieldOfView, ["degrees": "\(degrees)"]) }
     /// What the compass reports to VoiceOver as its value.
     static func compassValue(heading: Int, fov: Int) -> String {

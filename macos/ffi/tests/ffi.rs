@@ -65,6 +65,7 @@ impl PlayerListener for Recorder {
         self.cv.notify_all();
     }
     fn on_playback_restarted(&self) {}
+    fn on_slow_playback(&self) {}
     fn on_projection_changed(&self, projection: Projection) {
         self.ev.lock().unwrap().projections.push(projection);
         self.cv.notify_all();
@@ -259,8 +260,9 @@ fn initial_view_comes_from_the_projection() {
         coverage_h: 360.0,
         coverage_v: 180.0,
         source: ProjectionSource::None,
+        lenses: None,
     };
-    assert_eq!(initial_view(flat), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+    assert_eq!(initial_view(flat.clone()), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
     let turned = Projection { kind: ProjectionKind::Equirectangular, yaw: 270.0, pitch: 10.0, ..flat };
     let v = initial_view(turned);
     assert_eq!((v.yaw, v.pitch, v.fov), (-90.0, 10.0, 90.0), "yaw wrapped to -180..180");
@@ -292,7 +294,7 @@ fn view_and_projection_api_on_a_360_file() {
     rec.wait("file loaded", |e| !e.loaded.is_empty());
     {
         let e = rec.ev.lock().unwrap();
-        let p = e.loaded[0].projection;
+        let p = e.loaded[0].projection.clone();
         assert_eq!(p.kind, ProjectionKind::Equirectangular);
         assert_eq!(p.source, ProjectionSource::Metadata);
         assert_eq!(p.stereo, StereoLayout::Mono);

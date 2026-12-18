@@ -21,7 +21,11 @@ final class SeekPreview {
         loader = ThumbnailLoader(queue: DispatchQueue(label: "lanterna.thumbnails", qos: .userInitiated)) { secs in
             try source.image(at: secs)
         }
-        loader.onImage = { [weak tooltip] image in tooltip?.setImage(image) }
+        loader.onImage = { [weak self, weak tooltip] image in
+            // Thumbnails of a 360 camera file are a piece of the picture in their own shape.
+            if image.height > 0 { self?.aspect = CGFloat(image.width) / CGFloat(image.height) }
+            tooltip?.setImage(image)
+        }
         loader.onUnsupported = { [weak self] in self?.dropThumbnails() }
     }
 

@@ -2,7 +2,7 @@ import Foundation
 import LanternaCore
 
 /// The pure maths of the 360 degree interaction: drag to angles, release velocity, inertia decay, the
-/// animated return to the initial view and the numbers the compass shows. Same formulas and constants
+/// animated return to the initial view and the numbers the orientation sphere speaks. Same formulas and constants
 /// as `windows/src/look360.rs`. Nothing here touches AppKit, so all of it is unit tested.
 enum Look360 {
     /// The inertia's speed falls to 1/e of its value every 0.35 s.
@@ -123,58 +123,52 @@ enum Look360 {
     static func zoomFactor(forScrollPoints points: Double) -> Double { pow(zoomStep, points / 24) }
 }
 
-/// The compass drawing as numbers (`windows/src/ui/compass.rs`): the dial turns opposite to the heading
-/// so that the direction being looked at is always at the top; the wedge is the field of view.
-enum CompassGeometry {
-    static let size: CGFloat = 56
+/// A world vector as the viewer sees it: `x` to the right, `y` up and `z` along the line of sight
+/// (positive is ahead, in the half of the sphere being looked at).
+struct SeenVector: Equatable {
+    var x: Double, y: Double, z: Double
+}
+
+/// The orientation sphere as numbers (`windows/src/ui/orient_sphere.rs`): a round glass widget showing the three
+/// world axes as the viewer sees them. The world is turned by the current view, so the centre of the disc is
+/// where the video looks.
+enum OrientGeometry {
+    static let size: CGFloat = 64
     static let margin: CGFloat = 16
-    /// Cardinal letters at their bearings: north is the straight-ahead direction of the file.
-    static let cardinals: [(bearing: Double, letter: String)] = [(0, "N"), (90, "E"), (180, "S"), (270, "O")]
+    static let axisX: [Double] = [1, 0, 0]
+    static let axisY: [Double] = [0, 1, 0]
+    static let axisZ: [Double] = [0, 0, 1]
 
-    /// The point at `bearing` degrees clockwise from the top, `radius` from the centre, in a view whose
-    /// y axis points down.
-    static func point(center: CGPoint, bearing: Double, radius: CGFloat) -> CGPoint {
-        let a = bearing * .pi / 180
-        return CGPoint(x: center.x + CGFloat(sin(a)) * radius, y: center.y - CGFloat(cos(a)) * radius)
+    /// Orthographic view of the world vector `v` from a camera turned by `view`: the inverse of the
+    /// rotations the shader applies to a ray (roll about the line of sight, then pitch, then yaw).
+    static func project(yaw: Double, pitch: Double, roll: Double, _ v: [Double]) -> SeenVector {
+        var x = v[0], y = v[1], z = v[2]
+        let (sy, cy) = (sin(yaw * .pi / 180), cos(yaw * .pi / 180))
+        (x, z) = (cy * x - sy * z, sy * x + cy * z)
+        let (sp, cp) = (sin(pitch * .pi / 180), cos(pitch * .pi / 180))
+        (y, z) = (cp * y - sp * z, sp * y + cp * z)
+        let (sr, cr) = (sin(roll * .pi / 180), cos(roll * .pi / 180))
+        (x, y) = (cr * x - sr * y, sr * x + cr * y)
+        return SeenVector(x: x, y: y, z: z)
     }
 
-    /// Half the angle of the wedge: half the field of view, kept visible.
-    static func wedgeHalfAngle(fov: Double) -> Double { min(max(fov / 2, 10), 75) }
-
-    /// Outline of the field-of-view wedge: the centre, then points along the arc from left to right.
-    static func wedge(diameter d: CGFloat, fov: Double) -> [CGPoint] {
-        let mid = d / 2, center = CGPoint(x: mid, y: mid)
-        let half = wedgeHalfAngle(fov: fov)
-        let steps = max(Int((half * 2 / 5).rounded(.up)), 2)
-        var points = [center]
-        for i in 0...steps {
-            points.append(point(center: center, bearing: -half + 2 * half * Double(i) / Double(steps), radius: mid * 0.84))
-        }
-        return points
-    }
-
-    /// Bearings (on screen, from the top) of the ticks between the letters, for a heading of `yaw`.
-    static func tickBearings(yaw: Double) -> [Double] {
-        (0..<12).filter { $0 % 3 != 0 }.map { Double($0) * 30 - yaw }
-    }
-
-    /// Where each letter sits for a heading of `yaw`.
-    static func letterPositions(diameter d: CGFloat, yaw: Double) -> [(letter: String, point: CGPoint, isNorth: Bool)] {
-        let mid = d / 2, center = CGPoint(x: mid, y: mid)
-        return cardinals.map {
-            ($0.letter, point(center: center, bearing: $0.bearing - yaw, radius: mid * 0.66), $0.bearing == 0)
-        }
-    }
-
-    /// Whether `point` (view coordinates) is on the round compass of diameter `d`.
-    static func contains(_ point: CGPoint, diameter d: CGFloat) -> Bool {
-        hypot(point.x - d / 2, point.y - d / 2) <= d / 2
-    }
-
-    /// Top-left of the compass in a window `width` wide.
+    /// Top-left of the widget in a window `width` wide.
     static func origin(containerWidth width: CGFloat) -> CGPoint {
         CGPoint(x: width - margin - size, y: margin)
     }
+
+    /// Whether `point` (widget coordinates) is on the widget: its whole square, as on Windows.
+    static func contains(_ point: CGPoint, diameter d: CGFloat) -> Bool {
+        point.x >= 0 && point.x <= d && point.y >= 0 && point.y <= d
+    }
+}
+
+extension Projection {
+    /// Drawn as a sphere by the host: an equirectangular picture or a dual-fisheye one.
+    var isSphere: Bool { kind == .equirectangular || kind == .dualFisheye }
+
+    /// A dual-fisheye picture that the camera's motion data can level.
+    var canLevel: Bool { kind == .dualFisheye && lenses?.level != nil }
 }
 
 extension Notification.Name {

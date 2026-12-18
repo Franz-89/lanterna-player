@@ -19,6 +19,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onError: ((String) -> Void)?
     /// The 360 mode of the current file changed after loading (see `setProjection`).
     var onProjection: ((Projection) -> Void)?
+    /// An Insta360 file plays slowly and has no LRV preview to fall back to.
+    var onSlow: (() -> Void)?
 
     private(set) var player: Player?
     private(set) var settings: Settings?
@@ -40,7 +42,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
     func updateSettings(_ new: Settings) {
+        let levelChanged = settings?.levelHorizon != new.levelHorizon
         settings = new
+        if levelChanged {
+            NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
+        }
         run("update settings") { try $0.updateSettings(settings: new) }
         do {
             try saveSettings(settings: new, dir: defaultDirs().configDir)
@@ -148,6 +154,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onPlaybackRestarted() {}
+
+    func onSlowPlayback() {
+        DispatchQueue.main.async { [self] in onSlow?() }
+    }
 
     func onProjectionChanged(projection: Projection) {
         DispatchQueue.main.async { [self] in onProjection?(projection) }

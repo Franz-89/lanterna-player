@@ -100,54 +100,55 @@ final class Look360Tests: XCTestCase {
     }
 }
 
-final class CompassGeometryTests: XCTestCase {
-    func testPointsAreMeasuredClockwiseFromTheTop() {
-        let c = CGPoint(x: 28, y: 28)
-        let top = CompassGeometry.point(center: c, bearing: 0, radius: 10)
-        XCTAssertEqual(top.x, 28, accuracy: 1e-9)
-        XCTAssertEqual(top.y, 18, accuracy: 1e-9)
-        let right = CompassGeometry.point(center: c, bearing: 90, radius: 10)
-        XCTAssertEqual(right.x, 38, accuracy: 1e-9)
-        XCTAssertEqual(right.y, 28, accuracy: 1e-9)
+final class OrientGeometryTests: XCTestCase {
+    private func near(_ s: SeenVector, _ x: Double, _ y: Double, _ z: Double, line: UInt = #line) {
+        XCTAssertEqual(s.x, x, accuracy: 1e-9, line: line)
+        XCTAssertEqual(s.y, y, accuracy: 1e-9, line: line)
+        XCTAssertEqual(s.z, z, accuracy: 1e-9, line: line)
     }
 
-    func testTheWedgeIsAsWideAsTheFieldOfViewAndSymmetricAboutTheTop() {
-        let wedge = CompassGeometry.wedge(diameter: 56, fov: 90)
-        XCTAssertEqual(wedge[0], CGPoint(x: 28, y: 28))
-        let left = wedge[1], right = wedge[wedge.count - 1]
-        XCTAssertEqual(left.x - 28, -(right.x - 28), accuracy: 1e-9)
-        XCTAssertEqual(left.y, right.y, accuracy: 1e-9)
-        // an edge at 45 degrees from the top, at 0.84 of the radius
-        XCTAssertEqual(right.x - 28, 28 * 0.84 * sin(.pi / 4), accuracy: 1e-6)
-        XCTAssertEqual(CompassGeometry.wedgeHalfAngle(fov: 4), 10, "narrow fields stay visible")
-        XCTAssertEqual(CompassGeometry.wedgeHalfAngle(fov: 300), 75)
+    private func seen(_ yaw: Double, _ pitch: Double, _ roll: Double, _ v: [Double]) -> SeenVector {
+        OrientGeometry.project(yaw: yaw, pitch: pitch, roll: roll, v)
     }
 
-    func testTicksSkipTheLettersAndTurnWithTheHeading() {
-        let ticks = CompassGeometry.tickBearings(yaw: 0)
-        XCTAssertEqual(ticks.count, 8)
-        XCTAssertFalse(ticks.contains(0) || ticks.contains(90) || ticks.contains(180) || ticks.contains(270))
-        XCTAssertEqual(CompassGeometry.tickBearings(yaw: 15).first, 30 - 15)
+    func testTheFrontViewPutsFrontAtTheCentreAhead() {
+        near(seen(0, 0, 0, OrientGeometry.axisX), 1, 0, 0)
+        near(seen(0, 0, 0, OrientGeometry.axisY), 0, 1, 0)
+        near(seen(0, 0, 0, OrientGeometry.axisZ), 0, 0, 1)
     }
 
-    func testLettersTurnOppositeToTheHeadingAndNorthIsMarked() {
-        let ahead = CompassGeometry.letterPositions(diameter: 56, yaw: 0)
-        XCTAssertEqual(ahead.map(\.letter), ["N", "E", "S", "O"])
-        XCTAssertEqual(ahead.filter(\.isNorth).map(\.letter), ["N"])
-        XCTAssertEqual(ahead[0].point.x, 28, accuracy: 1e-9)
-        XCTAssertLessThan(ahead[0].point.y, 28, "north is at the top while looking at the front")
-        // looking right (yaw 90): east is at the top, north has moved to the left
-        let turned = CompassGeometry.letterPositions(diameter: 56, yaw: 90)
-        XCTAssertEqual(turned[1].point.x, 28, accuracy: 1e-9)
-        XCTAssertLessThan(turned[1].point.y, 28)
-        XCTAssertLessThan(turned[0].point.x, 28)
+    func testTurningRightSwingsTheFrontToTheLeft() {
+        near(seen(90, 0, 0, OrientGeometry.axisZ), -1, 0, 0)
+        near(seen(90, 0, 0, OrientGeometry.axisX), 0, 0, 1)
+        near(seen(180, 0, 0, OrientGeometry.axisZ), 0, 0, -1)
+        near(seen(-90, 0, 0, OrientGeometry.axisZ), 1, 0, 0)
+    }
+
+    func testLookingUpTiltsTheUpAxisTowardsTheCentre() {
+        near(seen(0, 90, 0, OrientGeometry.axisY), 0, 0, 1)
+        near(seen(0, 90, 0, OrientGeometry.axisZ), 0, -1, 0)
+        near(seen(0, -90, 0, OrientGeometry.axisY), 0, 0, -1)
+        let half = seen(0, 45, 0, OrientGeometry.axisY)
+        XCTAssertTrue(half.y > 0.7 && half.z > 0.7)
+    }
+
+    func testARollTurnsTheWorldTheOtherWay() {
+        near(seen(0, 0, 90, OrientGeometry.axisX), 0, 1, 0)
+    }
+
+    func testProjectionKeepsLengths() {
+        for axis in [OrientGeometry.axisX, OrientGeometry.axisY, OrientGeometry.axisZ] {
+            let s = seen(37, -23, 11, axis)
+            XCTAssertEqual(s.x * s.x + s.y * s.y + s.z * s.z, 1, accuracy: 1e-9)
+        }
     }
 
     func testPlacementAndHitShape() {
-        XCTAssertEqual(CompassGeometry.origin(containerWidth: 1000), CGPoint(x: 928, y: 16))
-        XCTAssertTrue(CompassGeometry.contains(CGPoint(x: 28, y: 28), diameter: 56))
-        XCTAssertTrue(CompassGeometry.contains(CGPoint(x: 28, y: 1), diameter: 56))
-        XCTAssertFalse(CompassGeometry.contains(CGPoint(x: 2, y: 2), diameter: 56), "the corner is outside the circle")
+        XCTAssertEqual(OrientGeometry.origin(containerWidth: 1000), CGPoint(x: 920, y: 16))
+        XCTAssertTrue(OrientGeometry.contains(CGPoint(x: 32, y: 32), diameter: 64))
+        XCTAssertTrue(OrientGeometry.contains(CGPoint(x: 0, y: 0), diameter: 64), "the square, like Windows")
+        XCTAssertFalse(OrientGeometry.contains(CGPoint(x: -1, y: 5), diameter: 64))
+        XCTAssertFalse(OrientGeometry.contains(CGPoint(x: 32, y: 65), diameter: 64))
     }
 }
 

@@ -41,6 +41,11 @@ enum Theme {
     static let glass = rgba(0.047, 0.055, 0.079, 0.68)
     /// The glass of the surfaces that float over the video alone (message, tooltip).
     static let floatingGlass = rgba(0.047, 0.055, 0.079, 0.78)
+    /// Warning icon: an amber triangle with a dark mark. At least 3:1 against the glass even over a white video.
+    static let noticeWarning = rgba(1.0, 0.78, 0.16, 1.0)
+    /// Error icon: a red disc with a white mark.
+    static let noticeError = rgba(1.0, 0.32, 0.30, 1.0)
+    static let noticeErrorMark = rgba(1, 1, 1, 1)
     /// The warm lantern light of the empty state and accents.
     static let warm = rgba(1.0, 0.76, 0.39, 1.0)
     static let honey = rgba(0.98, 0.59, 0.19, 1.0)
@@ -131,6 +136,9 @@ enum Theme {
     static let osdTop: CGFloat = 20
     static let osdPillH: CGFloat = 44
     static let osdPadX: CGFloat = 20
+    /// The severity icon of a notice (about 1.2 times the cap height of the message font) and the gap before the text.
+    static let osdIcon: CGFloat = 14
+    static let osdIconGap: CGFloat = 10
     static let glyphSurface: CGFloat = 128
     static let glyphDiameter: CGFloat = 80
     static let glyphIconSize: CGFloat = 30
@@ -211,8 +219,10 @@ enum Theme {
     static let hoverAnim: TimeInterval = 0.120
     static let osdFadeIn: TimeInterval = 0.150
     static let osdHold: TimeInterval = 1.000
-    /// Error messages stay long enough to be read.
-    static let osdHoldError: TimeInterval = 4.000
+    /// Plain notices that still have to be read (casting ended, accept on the TV).
+    static let osdHoldLong: TimeInterval = 4.000
+    /// Warnings and errors: whole sentences that have to be read (slow Mac, a failed open).
+    static let osdHoldNotice: TimeInterval = 8.000
     static let osdFadeOut: TimeInterval = 0.250
     static let glyphAnim: TimeInterval = 0.260
     static let thumbDebounce: TimeInterval = 0.080

@@ -1,0 +1,87 @@
+import Foundation
+import LanternaCore
+import Testing
+@testable import Lanterna
+
+@Suite struct Insta360Tests {
+    private func info(path: String = "/cam/VID_1_00_001.insv", twin: Bool = false, lens: Bool = false, preview: Bool = false) -> MediaInfo {
+        MediaInfo(
+            path: path, duration: 3, title: nil, kind: .video, artist: nil, album: nil, videoWidth: 1920, videoHeight: 960,
+            tracks: [], chapters: [], resumePosition: nil, projection: Look360Defaults.flat,
+            insta360MissingTwin: twin, insta360MissingLens: lens, insta360Preview: preview)
+    }
+
+    @Test func noNoticeForAnOrdinaryFile() {
+        #expect(Insta360Notice.text(for: info()) == nil)
+    }
+
+    @Test func thePreviewNoticeComesFirst() {
+        #expect(Insta360Notice.text(for: info(twin: true, lens: true, preview: true)) == Strings.insta360Preview)
+    }
+
+    @Test func anUnusableLensIsReportedWithoutATwin() {
+        #expect(Insta360Notice.text(for: info(lens: true)) == Strings.insta360MissingLens)
+    }
+
+    @Test func aMissingTwinIsNamedOnlyWhenItIsNotOnDisk() {
+        let missing = Insta360Notice.text(for: info(twin: true), twinExists: { _ in false })
+        #expect(missing == Strings.insta360MissingTwin(file: "VID_1_10_001.insv"))
+        #expect(Insta360Notice.text(for: info(twin: true), twinExists: { _ in true }) == nil)
+    }
+
+    @Test func severityDecidesIconRoomAndHold() {
+        #expect(NoticeSeverity.info.iconExtent == 0 && !NoticeSeverity.info.hasIcon)
+        for s in [NoticeSeverity.warning, .error] {
+            #expect(s.iconExtent == Theme.osdIcon + Theme.osdIconGap)
+            #expect(s.hold == Theme.osdHoldNotice)
+            #expect(s.pillWidth(text: 100) == NoticeSeverity.info.pillWidth(text: 100) + s.iconExtent)
+        }
+        #expect(NoticeSeverity.info.hold == Theme.osdHold)
+        #expect(NoticeSeverity.error.pillWidth(text: 5000) == Theme.osdW)
+        #expect(NoticeSeverity.warning.pillWidth(text: 5000, maxWidth: 300) == 300)
+        let w = NoticeSeverity.warning.pillWidth(text: 100)
+        #expect(NoticeSeverity.warning.textWidth(pill: w) == NoticeSeverity.info.textWidth(pill: w - NoticeSeverity.warning.iconExtent))
+    }
+
+    @Test func theLevelHorizonItemFollowsTheSettingAndNeedsALevellableVideo() {
+        func item(_ edit: (inout MenuState) -> Void) -> (checked: Bool, enabled: Bool)? {
+            var s = MenuState()
+            s.hasMedia = true
+            edit(&s)
+            for case .item(let action, _, let checked, let enabled, _) in MenuModel.projection(s) where action == .toggleLevelHorizon {
+                return (checked, enabled)
+            }
+            return nil
+        }
+        #expect(item { $0.levelHorizon = true }?.enabled == false)
+        #expect(item { $0.levelHorizon = true; $0.is360 = true }?.enabled == false)
+        let on = item { $0.levelHorizon = true; $0.is360 = true; $0.canLevel = true }
+        #expect(on?.checked == true && on?.enabled == true)
+        #expect(item { $0.levelHorizon = false; $0.is360 = true; $0.canLevel = true }?.checked == false)
+    }
+
+    @Test func dualFisheyeIsASphereAndLevellableOnlyWithMotionData() {
+        var p = Look360Defaults.flat
+        #expect(!p.isSphere && !p.canLevel)
+        p.kind = .dualFisheye
+        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100)
+        p.lenses = DualFisheye(first: lens, second: lens, level: nil)
+        #expect(p.isSphere && !p.canLevel)
+        p.lenses = DualFisheye(first: lens, second: lens, level: [1, 0, 0, 0, 1, 0, 0, 0, 1])
+        #expect(p.canLevel)
+    }
+
+    @Test func theLevelRotationIsTheIdentityWhenOffOrMissing() {
+        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100)
+        let tilt: [Double] = [0, -1, 0, 1, 0, 0, 0, 0, 1]
+        var p = SpherePass.Parameters(
+            view: ViewState(yaw: 0, pitch: 0, roll: 0, fov: 90), stereo: .mono, coverageH: 360, coverageV: 180,
+            lenses: DualFisheye(first: lens, second: lens, level: tilt), level: true)
+        #expect(SpherePass.levelRotation(p) == tilt)
+        p.level = false
+        #expect(SpherePass.levelRotation(p) == [1, 0, 0, 0, 1, 0, 0, 0, 1])
+        p.level = true
+        p.lenses = DualFisheye(first: lens, second: lens, level: nil)
+        #expect(SpherePass.levelRotation(p) == [1, 0, 0, 0, 1, 0, 0, 0, 1])
+    }
+}

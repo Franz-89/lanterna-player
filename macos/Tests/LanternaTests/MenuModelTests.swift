@@ -133,8 +133,10 @@ import Testing
         #expect(reset(playing { $0.is360 = true }) == true)
         #expect(reset(MenuState()) == false)
         // The four modes need a file; the manual choice is the checked one.
-        #expect(checked(MenuModel.projection(playing { $0.projection = .flat })) == ["Disattivato"])
-        #expect(checked(MenuModel.projection(playing())) == ["Automatico"])
+        // ("Level horizon" is checked by default; it is not one of the modes.)
+        func modes(_ s: MenuState) -> [MenuEntry] { MenuModel.projection(s).filter { $0.title != Strings.levelHorizon } }
+        #expect(checked(modes(playing { $0.projection = .flat })) == ["Disattivato"])
+        #expect(checked(modes(playing())) == ["Automatico"])
     }
 
     @Test func recentsMenuEndsWithClearAndDisablesItWhenEmpty() {

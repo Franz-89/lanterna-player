@@ -62,7 +62,7 @@ final class InterfaceLanguageRowTests: XCTestCase {
         Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: language, windowSize: .original, window: nil)
+            autoUpdate: nil, uiLanguage: language, windowSize: .original, window: nil, levelHorizon: true)
     }
 
     func testTheRowIsFirstAndOffersAutomaticThenEveryLanguageInItsOwnName() {
