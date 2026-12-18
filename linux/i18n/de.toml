@@ -4,6 +4,6 @@ pip_keep_on_top_hint = "Alt+Leertaste → Immer im Vordergrund"
 seek_value = "{position} von {duration}"
 
 # Audio output device (English until translated)
-output_device_default = "System default"
-output_device_missing = "Audio device unavailable. Using the system default."
+output_device_default = "Systemstandard"
+output_device_missing = "Audiogerät nicht verfügbar. Systemstandard wird verwendet."
 cast_no_ffmpeg = "Installiere FFmpeg, um diese Datei auf den Fernseher zu übertragen"

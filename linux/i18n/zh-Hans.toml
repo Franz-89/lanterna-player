@@ -4,6 +4,6 @@ pip_keep_on_top_hint = "Alt+空格 → 总在最前"
 seek_value = "{position}，共 {duration}"
 
 # Audio output device (English until translated)
-output_device_default = "System default"
-output_device_missing = "Audio device unavailable. Using the system default."
+output_device_default = "系统默认"
+output_device_missing = "音频设备不可用。正在使用系统默认设备。"
 cast_no_ffmpeg = "安装 FFmpeg 以将此文件投放到电视"

@@ -4,6 +4,6 @@ pip_keep_on_top_hint = "Alt+Espace → Toujours au premier plan"
 seek_value = "{position} sur {duration}"
 
 # Audio output device (English until translated)
-output_device_default = "System default"
-output_device_missing = "Audio device unavailable. Using the system default."
+output_device_default = "Périphérique par défaut du système"
+output_device_missing = "Périphérique audio indisponible. Utilisation du périphérique par défaut du système."
 cast_no_ffmpeg = "Installez FFmpeg pour diffuser ce fichier sur le téléviseur"

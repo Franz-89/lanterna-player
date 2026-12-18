@@ -4,6 +4,6 @@ pip_keep_on_top_hint = "Alt+Пробел → Поверх всех окон"
 seek_value = "{position} из {duration}"
 
 # Audio output device (English until translated)
-output_device_default = "System default"
-output_device_missing = "Audio device unavailable. Using the system default."
+output_device_default = "По умолчанию в системе"
+output_device_missing = "Аудиоустройство недоступно. Используется устройство по умолчанию."
 cast_no_ffmpeg = "Установите FFmpeg, чтобы транслировать этот файл на телевизор"
