@@ -1,9 +1,9 @@
 //! A dark, app-styled replacement for the system message box: a small modal window owned by the
 //! caller's window, drawn with the toolkit and run with its own message loop on the calling thread.
 //!
-//! Like the installer window, it keeps real child windows for the two buttons and the message, so
-//! that focus, hit testing and screen readers (which read their window text and button role) work
-//! natively, while the composition layer paints the visible result above them.
+//! Like the installer window, it keeps real child windows for the controls and the message, so
+//! that focus, hit testing and screen readers work natively, while the composition layer paints
+//! the visible result above them.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,10 +23,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
-    VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -64,11 +65,16 @@ const BUTTON_GAP: f32 = 8.0;
 const BUTTON_MIN_W: f32 = 96.0;
 const BUTTON_PAD_X: f32 = 22.0;
 const TEXT_SIZE: f32 = theme::FONT_BODY + 1.0;
+const CHECK_SIZE: f32 = 18.0;
+const CHECK_PAD: f32 = 4.0;
+const CHECK_GAP: f32 = 9.0;
 /// Background of the installer window, so that the two dialogs of the family match.
 const BACKGROUND: Color = Color::rgba(0.032, 0.036, 0.049, 1.0);
 
 /// Index of the primary button (OK or Yes); the secondary one (Cancel or No) is 1.
 const PRIMARY: usize = 0;
+/// Index following the buttons in the cyclic focus order.
+const CHECK: usize = 2;
 
 /// Where everything goes, in dip.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,38 +82,43 @@ struct Layout {
     /// Client size.
     size: (f32, f32),
     text: Rect,
+    check: Option<Rect>,
     buttons: [Rect; 2],
 }
 
-/// Lays out a message of `text_h` dip and two buttons whose labels are `label_w` dip wide: the
-/// buttons sit on the bottom right, the primary one first, and the window grows only when the
-/// labels need more room than the text column gives.
-fn layout(text_h: f32, label_w: [f32; 2]) -> Layout {
+/// Lays out the message, optional check box and two buttons at the bottom right.
+fn layout(text_h: f32, label_w: [f32; 2], check_w: Option<f32>) -> Layout {
     let widths = label_w.map(|w| (w + 2.0 * BUTTON_PAD_X).max(BUTTON_MIN_W));
-    let w = (TEXT_W + 2.0 * PAD_X).max(widths[0] + widths[1] + BUTTON_GAP + 2.0 * PAD_X);
     let text = Rect::new(PAD_X, PAD_TOP, TEXT_W, text_h.max(1.0));
-    let y = text.bottom() + TEXT_GAP;
+    let check = check_w.map(|w| Rect::new(PAD_X, text.bottom() + TEXT_GAP / 2.0, w + CHECK_SIZE + CHECK_GAP + 2.0 * CHECK_PAD, BUTTON_H));
+    let w = TEXT_W.max(widths[0] + widths[1] + BUTTON_GAP).max(check.map_or(0.0, |r| r.w)) + 2.0 * PAD_X;
+    let y = text.bottom() + TEXT_GAP + check.map_or(0.0, |r| r.h);
     let second = Rect::new(w - PAD_X - widths[1], y, widths[1], BUTTON_H);
     let first = Rect::new(second.x - BUTTON_GAP - widths[0], y, widths[0], BUTTON_H);
-    Layout { size: (w, y + BUTTON_H + PAD_BOTTOM), text, buttons: [first, second] }
+    Layout { size: (w, y + BUTTON_H + PAD_BOTTOM), text, check, buttons: [first, second] }
 }
 
 /// What a key does in the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyAction {
-    /// Moves the keyboard focus to a button.
+    /// Moves the keyboard focus to a control.
     Focus(usize),
     /// Presses a button.
     Press(usize),
+    /// Toggles the check box.
+    Toggle,
     /// Closes the dialog without an answer.
     Dismiss,
 }
 
-/// Maps a virtual key to its action given the focused button; `None` leaves the key alone. With
-/// two buttons, Tab, Shift+Tab and both arrows all go to the other one.
-fn key_action(key: u16, focus: usize) -> Option<KeyAction> {
+/// Maps keys to actions starting from the focused control.
+fn key_action(key: u16, focus: usize, has_check: bool, shift: bool) -> Option<KeyAction> {
+    let stops = if has_check { 3 } else { 2 };
     match key {
-        k if k == VK_TAB.0 || k == VK_LEFT.0 || k == VK_RIGHT.0 => Some(KeyAction::Focus(1 - focus.min(1))),
+        k if k == VK_LEFT.0 || (k == VK_TAB.0 && shift) => Some(KeyAction::Focus((focus + stops - 1) % stops)),
+        k if k == VK_RIGHT.0 || k == VK_TAB.0 => Some(KeyAction::Focus((focus + 1) % stops)),
+        k if k == VK_SPACE.0 && focus == CHECK => Some(KeyAction::Toggle),
+        k if k == VK_RETURN.0 && focus == CHECK => Some(KeyAction::Press(PRIMARY)),
         k if k == VK_RETURN.0 || k == VK_SPACE.0 => Some(KeyAction::Press(focus)),
         k if k == VK_ESCAPE.0 => Some(KeyAction::Dismiss),
         _ => None,
@@ -120,12 +131,13 @@ fn is_affirmative(chosen: Option<usize>) -> bool {
 }
 
 /// The labels of the buttons, primary first.
-fn label_keys(buttons: Buttons) -> [Key; 2] {
+pub(crate) fn label_keys(buttons: Buttons) -> [Key; 2] {
     match buttons {
         Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
         Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
-        Buttons::Continue => [Key::TranslationContinue, Key::SetupCancel],
+        Buttons::Translate => [Key::TranslateAskYes, Key::TranslateAskNo],
+        Buttons::DeleteKeep => [Key::TranslationDeleteModel, Key::TranslationKeepModel],
     }
 }
 
@@ -149,6 +161,14 @@ struct Look {
     hot: bool,
     pressed: bool,
     focused: bool,
+}
+
+impl Look {
+    fn read(control: HWND, hover: HWND, focus: HWND, keyboard_focus: bool) -> Self {
+        // SAFETY: plain query of a live child window.
+        let state = unsafe { SendMessageW(control, BM_GETSTATE, None, None) }.0 as u32;
+        Self { hot: hover == control, pressed: state & BUTTON_PUSHED != 0, focused: keyboard_focus && focus == control }
+    }
 }
 
 fn draw(
@@ -184,6 +204,40 @@ fn draw(
     Ok(())
 }
 
+fn draw_check(c: &Canvas, r: Rect, label: &str, ticked: bool, look: Look) {
+    let mark = Rect::new(r.x + CHECK_PAD, r.y + (r.h - CHECK_SIZE) / 2.0, CHECK_SIZE, CHECK_SIZE);
+    let radius = 4.0;
+    c.fill_rrect(mark, radius, if ticked { theme::WARM } else { theme::BUTTON_BG });
+    c.stroke_rrect(mark, radius, c.hairline(), theme::BUTTON_BORDER);
+    if look.pressed {
+        c.fill_rrect(mark, radius, theme::PRESSED_BG);
+    } else if look.hot {
+        c.fill_rrect(mark, radius, theme::HOVER_BG);
+    }
+    if ticked {
+        let (x, y) = (mark.x, mark.y);
+        c.line((x + 4.5, y + 9.0), (x + 7.5, y + 12.0), 1.8, theme::INK);
+        c.line((x + 7.5, y + 12.0), (x + 13.5, y + 6.0), 1.8, theme::INK);
+    }
+    let x = mark.right() + CHECK_GAP;
+    c.text(label, Rect::new(x, r.y, r.right() - x, r.h), &c.fonts.body, theme::TEXT);
+    if look.focused {
+        c.focus(r, radius);
+    }
+}
+
+struct CheckBox {
+    hwnd: HWND,
+    label: String,
+}
+
+impl CheckBox {
+    fn ticked(&self) -> bool {
+        // SAFETY: plain query of a live child window.
+        (unsafe { SendMessageW(self.hwnd, BM_GETCHECK, None, None) }).0 == BST_CHECKED.0 as isize
+    }
+}
+
 struct Dialog {
     hwnd: HWND,
     owner: HWND,
@@ -196,11 +250,14 @@ struct Dialog {
     layout: Layout,
     message: HWND,
     buttons: [HWND; 2],
-    /// The button that has the focus, or had it last.
+    check: Option<CheckBox>,
+    /// The control that has the focus, or had it last.
     focus: usize,
-    /// The focus ring shows only after the keyboard was used.
+    /// Whether to paint the keyboard focus ring.
     keyboard_focus: bool,
     chosen: Option<usize>,
+    /// The state of the check box at close, saved before the native control is destroyed.
+    ticked: bool,
     was_foreground: bool,
     /// The owner was enabled before the dialog disabled it: only then is it enabled again.
     owner_was_enabled: bool,
@@ -247,6 +304,9 @@ impl Dialog {
             }
         };
         at(self.message, self.layout.text)?;
+        if let (Some(check), Some(r)) = (&self.check, self.layout.check) {
+            at(check.hwnd, r)?;
+        }
         for (hwnd, r) in self.buttons.into_iter().zip(self.layout.buttons) {
             at(hwnd, r)?;
         }
@@ -265,34 +325,37 @@ impl Dialog {
             let _ = GetCursorPos(&mut point);
             (GetFocus(), WindowFromPoint(point))
         };
-        if let Some(i) = self.buttons.iter().position(|b| *b == focus) {
+        if let Some(i) = self.control_index(focus) {
             self.focus = i;
         }
-        let looks = std::array::from_fn(|i| {
-            let button = self.buttons[i];
-            // SAFETY: plain query of a live child window.
-            let state = unsafe { SendMessageW(button, BM_GETSTATE, None, None) }.0 as u32;
-            Look { hot: hover == button, pressed: state & BUTTON_PUSHED != 0, focused: self.keyboard_focus && focus == button }
-        });
+        let look = |hwnd| Look::read(hwnd, hover, focus, self.keyboard_focus);
+        let looks = self.buttons.map(look);
+        let check = self.check.as_ref().map(|check| (&check.label, check.ticked(), look(check.hwnd)));
         let size = (w as f32 / scale, h as f32 / scale);
-        self.panel
-            .paint(&self.gfx, size, scale, true, |c| draw(c, &self.layout, &self.text, &self.format, &self.labels, looks))?;
+        self.panel.paint(&self.gfx, size, scale, true, |c| {
+            draw(c, &self.layout, &self.text, &self.format, &self.labels, looks)?;
+            if let (Some(r), Some((label, ticked, look))) = (self.layout.check, check) {
+                draw_check(c, r, label, ticked, look);
+            }
+            Ok(())
+        })?;
         self.gfx.commit()
     }
 
-    /// Gives the keyboard focus to a button (Windows would give it to the frame, which does nothing).
-    fn focus_button(&mut self, index: usize) {
-        self.focus = index;
-        // SAFETY: plain call on a live child window.
-        let _ = unsafe { SetFocus(Some(self.buttons[index])) };
+    fn control_index(&self, hwnd: HWND) -> Option<usize> {
+        self.buttons.iter().position(|b| *b == hwnd)
+            .or_else(|| self.check.as_ref().is_some_and(|check| check.hwnd == hwnd).then_some(CHECK))
     }
-}
 
-/// The index of the focused button, the first one when none has the focus.
-fn focused_button() -> usize {
-    // SAFETY: plain query.
-    let focus = unsafe { GetFocus() };
-    with_dialog(|d| d.buttons.iter().position(|b| *b == focus).unwrap_or(d.focus)).unwrap_or(PRIMARY)
+    /// Gives the keyboard focus to a child control instead of the frame.
+    fn focus_control(&mut self, index: usize) {
+        let hwnd = if index == CHECK { self.check.as_ref().map(|check| check.hwnd) } else { self.buttons.get(index).copied() };
+        if let Some(hwnd) = hwnd {
+            self.focus = index;
+            // SAFETY: plain call on a live child window.
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+        }
+    }
 }
 
 /// Ends the dialog: the owner is enabled again first, so that it takes the activation back.
@@ -300,6 +363,7 @@ fn close_with(hwnd: HWND, chosen: Option<usize>) {
     // SAFETY: plain queries and calls on the dialog's own windows.
     let Some((owner, enable)) = with_dialog(|d| {
         d.chosen = chosen;
+        d.ticked = d.check.as_ref().is_some_and(CheckBox::ticked);
         d.was_foreground = unsafe { GetForegroundWindow() } == hwnd;
         (d.owner, d.owner_was_enabled)
     }) else {
@@ -378,7 +442,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             let value = unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
             if (wp.0 & 0xffff) as u32 != WA_INACTIVE {
                 dispatch(|d| {
-                    d.focus_button(d.focus);
+                    d.focus_control(d.focus);
                     d.paint()
                 });
             }
@@ -386,7 +450,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         // The frame itself got the focus (a click on it, or Windows restoring it): pass it on.
         WM_SETFOCUS => dispatch(|d| {
-            d.focus_button(d.focus);
+            d.focus_control(d.focus);
             d.paint()
         }),
         WM_CLOSE => close_with(hwnd, None),
@@ -402,8 +466,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_COMMAND if lp.0 != 0 && (wp.0 >> 16) as u32 == BN_CLICKED => {
             let target = HWND(lp.0 as *mut _);
-            if let Some(Some(i)) = with_dialog(|d| d.buttons.iter().position(|b| *b == target)) {
-                close_with(hwnd, Some(i));
+            match with_dialog(|d| d.control_index(target)).flatten() {
+                Some(CHECK) => dispatch(Dialog::paint),
+                Some(i) => close_with(hwnd, Some(i)),
+                None => {}
             }
         }
         WM_TIMER if wp.0 == TIMER => {
@@ -511,8 +577,17 @@ fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WI
     }
 }
 
+fn button(parent: HWND, instance: HINSTANCE, label: &str, kind: i32) -> windows::core::Result<HWND> {
+    let hwnd = child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32))?;
+    // SAFETY: the subclass procedure lives as long as the process.
+    if !unsafe { SetWindowSubclass(hwnd, Some(button_proc), 1, parent.0 as usize) }.as_bool() {
+        return Err(Error::from_thread());
+    }
+    Ok(hwnd)
+}
+
 /// Everything the dialog needs once its window exists.
-#[allow(clippy::too_many_arguments, reason = "one-shot construction from the pieces `show` has computed")]
+#[allow(clippy::too_many_arguments, reason = "one-shot construction from the pieces `show_dialog` has computed")]
 fn build(
     hwnd: HWND,
     owner: HWND,
@@ -521,19 +596,20 @@ fn build(
     format: IDWriteTextFormat,
     labels: [String; 2],
     layout: Layout,
+    check: Option<&str>,
 ) -> windows::core::Result<Dialog> {
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
     // The message is a native text window, for screen readers; its pixels are hidden by the drawing.
     let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY))?;
+    let check = check
+        .map(|label| button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox { hwnd, label: label.to_string() }))
+        .transpose()?;
+    let focus = if check.is_some() { CHECK } else { PRIMARY };
     let mut buttons = [HWND::default(); 2];
-    for (i, button) in buttons.iter_mut().enumerate() {
+    for (i, control) in buttons.iter_mut().enumerate() {
         let kind = if i == PRIMARY { BS_DEFPUSHBUTTON } else { BS_PUSHBUTTON };
-        *button = child(hwnd, instance, w!("BUTTON"), &labels[i], WS_TABSTOP | WINDOW_STYLE(kind as u32))?;
-        // SAFETY: the subclass procedure lives as long as the process.
-        if !unsafe { SetWindowSubclass(*button, Some(button_proc), 1, hwnd.0 as usize) }.as_bool() {
-            return Err(Error::from_thread());
-        }
+        *control = button(hwnd, instance, &labels[i], kind)?;
     }
     Ok(Dialog {
         hwnd,
@@ -547,19 +623,23 @@ fn build(
         layout,
         message,
         buttons,
-        focus: PRIMARY,
-        keyboard_focus: false,
+        keyboard_focus: check.is_some(),
+        check,
+        focus,
         chosen: None,
+        ticked: false,
         was_foreground: false,
         owner_was_enabled: true,
         withdrawn: None,
     })
 }
 
-fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<AtomicBool>>) -> windows::core::Result<bool> {
+fn show_dialog(
+    owner: HWND, text: &str, buttons: Buttons, check: Option<&str>, withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<(bool, bool)> {
     // SAFETY: plain query.
     if !unsafe { IsWindow(Some(owner)) }.as_bool() || withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst)) {
-        return Ok(false);
+        return Ok((false, false));
     }
     // SAFETY: loads this module's handle.
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
@@ -571,8 +651,9 @@ fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<
     let format = fonts.wrapped(TEXT_SIZE, Align::Left, strings::language())?;
     let text_h = fonts.wrapped_height(text, &format, TEXT_W)?;
     let label_w = [0, 1].map(|i| fonts.measure(&labels[i], &fonts.button));
+    let check_w = check.map(|label| fonts.measure(label, &fonts.body));
     drop(fonts);
-    let layout = layout(text_h, label_w);
+    let layout = layout(text_h, label_w, check_w);
 
     // SAFETY: window and monitor queries with valid out parameters.
     let (monitor, dpi, ex_style, anchor) = unsafe {
@@ -601,7 +682,7 @@ fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<
         CreateWindowExW(ex_style, CLASS, PCWSTR(title.as_ptr()), STYLE, x, y, w, h, Some(owner), None, Some(instance), None)?
     };
     style_frame(hwnd);
-    let built = build(hwnd, owner, instance, text, format, labels, layout);
+    let built = build(hwnd, owner, instance, text, format, labels, layout, check);
     let mut dialog = match built {
         Ok(dialog) => dialog,
         Err(e) => {
@@ -641,7 +722,7 @@ fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<
         let _ = SetActiveWindow(hwnd);
     }
     dispatch(|d| {
-        d.focus_button(PRIMARY);
+        d.focus_control(d.focus);
         d.paint()
     });
     run_loop();
@@ -656,12 +737,12 @@ fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<
             destroy_unrun(hwnd);
         }
     }
-    let Some(state) = state else { return Ok(false) };
+    let Some(state) = state else { return Ok((false, false)) };
     // SAFETY: plain calls; the owner gets the foreground back only when the dialog had it.
     if state.was_foreground && unsafe { IsWindow(Some(owner)) }.as_bool() {
         let _ = unsafe { SetForegroundWindow(owner) };
     }
-    Ok(is_affirmative(state.chosen))
+    Ok((is_affirmative(state.chosen), state.ticked))
 }
 
 /// Destroys the window outside the message loop. Its WM_DESTROY posts a quit message that no loop
@@ -701,23 +782,34 @@ fn run_loop() {
 
 fn handle_key(msg: &MSG) -> bool {
     let repeated = msg.lParam.0 & (1 << 30) != 0;
-    let Some(action) = key_action(msg.wParam.0 as u16, focused_button()) else {
-        return false;
-    };
-    let Some(hwnd) = with_dialog(|d| d.hwnd) else {
+    // SAFETY: plain keyboard and focus queries for this thread.
+    let (shift, focus) = unsafe { (GetKeyState(i32::from(VK_SHIFT.0)) < 0, GetFocus()) };
+    let Some((hwnd, Some(action))) = with_dialog(|d| {
+        let index = d.control_index(focus).unwrap_or(d.focus);
+        (d.hwnd, key_action(msg.wParam.0 as u16, index, d.check.is_some(), shift))
+    }) else {
         return false;
     };
     match action {
         KeyAction::Focus(i) => {
             dispatch(|d| {
                 d.keyboard_focus = true;
-                d.focus_button(i);
+                d.focus_control(i);
                 d.paint()
             });
         }
         // A held key must not answer for a dialog that appeared under it.
         KeyAction::Press(i) if !repeated => close_with(hwnd, Some(i)),
         KeyAction::Dismiss if !repeated => close_with(hwnd, None),
+        KeyAction::Toggle if !repeated => dispatch(|d| {
+            if let Some(check) = &d.check {
+                let state = if check.ticked() { BST_UNCHECKED } else { BST_CHECKED };
+                // SAFETY: sets the state of the dialog's live check box.
+                unsafe { SendMessageW(check.hwnd, BM_SETCHECK, Some(WPARAM(state.0 as usize)), None) };
+                d.keyboard_focus = true;
+            }
+            d.paint()
+        }),
         _ => {}
     }
     true
@@ -733,10 +825,25 @@ pub fn show(owner: HWND, text: &str, buttons: Buttons) -> windows::core::Result<
 /// Like [`show`], for a question that belongs to a run: it is not shown when `withdrawn` is already set,
 /// and it closes (as if dismissed) within a quarter of a second after it is set.
 pub fn show_unless(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<AtomicBool>>) -> windows::core::Result<bool> {
+    show_modal(owner, text, buttons, None, withdrawn).map(|(answer, _)| answer)
+}
+
+/// Like [`show`], with an initially unticked check box. Returns whether the primary button was
+/// chosen and whether the box was ticked when the dialog closed.
+/// Like [`show_unless`], `withdrawn` closes it (as if dismissed) when it is set.
+pub fn show_with_check(
+    owner: HWND, text: &str, buttons: Buttons, check: &str, withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<(bool, bool)> {
+    show_modal(owner, text, buttons, Some(check), withdrawn)
+}
+
+fn show_modal(
+    owner: HWND, text: &str, buttons: Buttons, check: Option<&str>, withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<(bool, bool)> {
     // SAFETY: COM is initialised for this thread, and released after every object created here.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let result = show_dialog(owner, text, buttons, withdrawn);
+        let result = show_dialog(owner, text, buttons, check, withdrawn);
         if com {
             CoUninitialize();
         }
@@ -789,6 +896,10 @@ pub fn debug_show() {
                 let title = wide(&format!("Dialog check: {name} = {answer:?}"));
                 let _ = SetWindowTextW(owner, PCWSTR(title.as_ptr()));
             }
+            let source = strings::language_name("en").unwrap_or("English");
+            let target = strings::language_name("it").unwrap_or("Italian");
+            let text = strings::text_with(Key::TranslateAskText, &[("source", source), ("target", target)]);
+            crate::dialogs::ask_with_check(owner, &text, Buttons::Translate, strings::text(Key::TranslateAskNever), None);
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
         });
         let mut msg = MSG::default();
@@ -814,7 +925,7 @@ mod tests {
 
     #[test]
     fn the_buttons_sit_on_the_bottom_right() {
-        let l = layout(60.0, [20.0, 40.0]);
+        let l = layout(60.0, [20.0, 40.0], None);
         let [first, second] = l.buttons;
         assert_eq!(l.size.0, TEXT_W + 2.0 * PAD_X, "narrow labels keep the text column width");
         assert_eq!(second.right(), l.size.0 - PAD_X);
@@ -826,16 +937,29 @@ mod tests {
     }
 
     #[test]
+    fn a_check_box_fits_between_the_message_and_the_buttons() {
+        let plain = layout(60.0, [20.0, 40.0], None);
+        let checked = layout(60.0, [20.0, 40.0], Some(120.0));
+        let check = checked.check.unwrap();
+        assert_eq!(plain.check, None);
+        assert_eq!(plain.text, checked.text);
+        assert_eq!(plain.size.0, checked.size.0);
+        assert!(check.y > checked.text.bottom());
+        assert!(check.bottom() <= checked.buttons[0].y);
+        assert_eq!(checked.size.1 - plain.size.1, check.h);
+    }
+
+    #[test]
     fn a_taller_message_makes_a_taller_window() {
-        let short = layout(20.0, [30.0, 30.0]);
-        let tall = layout(120.0, [30.0, 30.0]);
+        let short = layout(20.0, [30.0, 30.0], None);
+        let tall = layout(120.0, [30.0, 30.0], None);
         assert_eq!(tall.size.1 - short.size.1, 100.0);
         assert_eq!(tall.size.0, short.size.0);
     }
 
     #[test]
     fn long_labels_widen_the_window_without_overlap() {
-        let l = layout(40.0, [220.0, 220.0]);
+        let l = layout(40.0, [220.0, 220.0], None);
         let [first, second] = l.buttons;
         assert!(l.size.0 > TEXT_W + 2.0 * PAD_X);
         assert!(first.x >= PAD_X && first.right() < second.x);
@@ -844,14 +968,27 @@ mod tests {
 
     #[test]
     fn keys_move_the_focus_press_and_dismiss() {
-        assert_eq!(key_action(VK_TAB.0, 0), Some(KeyAction::Focus(1)));
-        assert_eq!(key_action(VK_TAB.0, 1), Some(KeyAction::Focus(0)));
-        assert_eq!(key_action(VK_LEFT.0, 1), Some(KeyAction::Focus(0)));
-        assert_eq!(key_action(VK_RIGHT.0, 0), Some(KeyAction::Focus(1)));
-        assert_eq!(key_action(VK_RETURN.0, 1), Some(KeyAction::Press(1)));
-        assert_eq!(key_action(VK_SPACE.0, 0), Some(KeyAction::Press(0)));
-        assert_eq!(key_action(VK_ESCAPE.0, 0), Some(KeyAction::Dismiss));
-        assert_eq!(key_action(u16::from(b'A'), 0), None);
+        let action = |key, focus| key_action(key, focus, false, false);
+        assert_eq!(action(VK_TAB.0, 0), Some(KeyAction::Focus(1)));
+        assert_eq!(action(VK_TAB.0, 1), Some(KeyAction::Focus(0)));
+        assert_eq!(action(VK_LEFT.0, 1), Some(KeyAction::Focus(0)));
+        assert_eq!(action(VK_RIGHT.0, 0), Some(KeyAction::Focus(1)));
+        assert_eq!(action(VK_RETURN.0, 1), Some(KeyAction::Press(1)));
+        assert_eq!(action(VK_SPACE.0, 0), Some(KeyAction::Press(0)));
+        assert_eq!(action(VK_ESCAPE.0, 0), Some(KeyAction::Dismiss));
+        assert_eq!(action(u16::from(b'A'), 0), None);
+    }
+
+    #[test]
+    fn the_check_box_is_in_the_tab_order_and_space_toggles_it() {
+        let action = |key, focus| key_action(key, focus, true, false);
+        assert_eq!(action(VK_TAB.0, CHECK), Some(KeyAction::Focus(PRIMARY)));
+        assert_eq!(action(VK_TAB.0, PRIMARY), Some(KeyAction::Focus(1)));
+        assert_eq!(action(VK_TAB.0, 1), Some(KeyAction::Focus(CHECK)));
+        assert_eq!(key_action(VK_TAB.0, PRIMARY, true, true), Some(KeyAction::Focus(CHECK)));
+        assert_eq!(action(VK_SPACE.0, CHECK), Some(KeyAction::Toggle));
+        assert_eq!(action(VK_RETURN.0, CHECK), Some(KeyAction::Press(PRIMARY)));
+        assert_eq!(action(VK_ESCAPE.0, CHECK), Some(KeyAction::Dismiss));
     }
 
     #[test]
@@ -866,6 +1003,25 @@ mod tests {
         assert!(matches!(label_keys(Buttons::OkCancel), [Key::DialogOk, Key::SetupCancel]));
         assert!(matches!(label_keys(Buttons::YesNo), [Key::SettingYes, Key::SettingNo]));
         assert!(matches!(label_keys(Buttons::Download), [Key::SpeechDownloadButton, Key::SetupCancel]));
+        assert!(matches!(label_keys(Buttons::Translate), [Key::TranslateAskYes, Key::TranslateAskNo]));
+        assert!(matches!(label_keys(Buttons::DeleteKeep), [Key::TranslationDeleteModel, Key::TranslationKeepModel]));
+    }
+
+    #[test]
+    fn a_two_button_dialog_has_the_delete_button_as_default() {
+        let keys = label_keys(Buttons::DeleteKeep);
+        assert_eq!(keys[PRIMARY], Key::TranslationDeleteModel);
+        assert_eq!(keys[1], Key::TranslationKeepModel);
+        assert!(is_affirmative(Some(PRIMARY)), "pressing the primary (delete) button answers yes");
+        assert!(!is_affirmative(Some(1)), "pressing keep answers no");
+        assert!(!is_affirmative(None), "dismissing the dialog keeps the model");
+        assert_eq!(key_action(VK_RETURN.0, PRIMARY, false, false), Some(KeyAction::Press(PRIMARY)));
+
+        let l = layout(72.0, [130.0, 70.0], None);
+        let [delete_btn, keep_btn] = l.buttons;
+        assert!(delete_btn.x >= PAD_X);
+        assert!(delete_btn.right() + BUTTON_GAP <= keep_btn.x + 0.01);
+        assert_eq!(keep_btn.right(), l.size.0 - PAD_X);
     }
 
     #[test]

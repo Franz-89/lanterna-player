@@ -377,7 +377,7 @@ pub fn missing_translation_components(
 ) -> Vec<&'static Component> {
     engine
         .into_iter()
-        .chain([&catalog::GEMMA_TRANSLATION])
+        .chain([&catalog::HY_MT3_LIGHT])
         .filter(|c| !c.installed(root))
         .collect()
 }
@@ -821,7 +821,7 @@ mod tests {
                 .iter()
                 .map(|c| c.id)
                 .collect::<Vec<_>>(),
-            ["llama-server", "gemma-3-4b-it-qat-q4_0"]
+            ["llama-server", "hy-mt3-1.8b-q4_k_m"]
         );
     }
 }

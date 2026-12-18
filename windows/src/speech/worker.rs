@@ -14,9 +14,11 @@ use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use windows::Win32::Foundation::HWND;
 
 use super::coord::{Claim, Feed};
+use super::gpu::{self, GpuInfo};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::models::{self, Placement};
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
-use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, gpu, install};
+use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, install};
 use crate::dialogs::{self, Buttons};
 use crate::engine::{CoreEvent, Events};
 use crate::strings::{self, Key};
@@ -106,9 +108,17 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
 
 fn run(cfg: &Config) -> Outcome {
     send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Preparing });
-    let gpu = gpu::detect();
-    let model = logic::pick_model(cfg.choice, gpu, cfg.turbo_rtf);
-    log::info!("speech: model {model:?} (choice {:?}, card {gpu:?}, turbo {:?}x)", cfg.choice, cfg.turbo_rtf);
+    let gpu = models::apply(&models::DebugOverrides::from_env(), &gpu::hardware()).gpu;
+    let effective = models::effective_speech_choice(cfg.choice, gpu.kind, gpu.vram);
+    let model = logic::pick_model(effective, gpu.kind, cfg.turbo_rtf);
+    log::info!(
+        "speech: model {model:?} (choice {:?}, effective {:?}, card {:?} {} MiB, turbo {:?}x)",
+        cfg.choice,
+        effective,
+        gpu.kind,
+        gpu.vram / (1024 * 1024),
+        cfg.turbo_rtf
+    );
     if !cfg.ffmpeg.is_file() {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
@@ -132,7 +142,7 @@ fn run(cfg: &Config) -> Outcome {
                 send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Downloading(part) });
             }
             send(cfg, SpeechEvent::Progress { session: cfg.session, percent });
-        });
+        }, |_| {});
         if let Err(outcome) = downloaded {
             return outcome;
         }
@@ -140,18 +150,20 @@ fn run(cfg: &Config) -> Outcome {
     if stopped(cfg) {
         return Outcome::Cancelled;
     }
-    generate(cfg, model, gpu)
+    generate(cfg, model, &gpu)
 }
 
 /// Starts whisper-server and waits until the model is loaded.
-fn start_server(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Result<u16, Outcome> {
+fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16, Outcome> {
     let exe = catalog::WHISPER_RUNTIME.main_file(&cfg.dirs.models);
     let model_file = model.component().main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| Outcome::Failed(Fail::Engine))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
-    let args = logic::server_args(&model_file, port, threads, gpu == Gpu::None);
+    let placement = if gpu.kind == Gpu::None { Placement::Cpu } else { Placement::Gpu };
+    let args = logic::server_args(&model_file, port, threads, placement == Placement::Cpu);
+    let envs = logic::server_env(gpu, placement);
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
-    let server = Server::start(&exe, &args, log).map_err(|e| {
+    let server = Server::start(&exe, &args, &envs, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
         Outcome::Failed(Fail::Engine)
     })?;
@@ -180,7 +192,7 @@ fn nap(cfg: &Config, total: Duration) {
     }
 }
 
-fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
+fn generate(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Outcome {
     let tag = logic::spoken_tag(cfg.language.as_deref());
     let key = match cache_key_for_file(&cfg.media, i64::from(cfg.audio_index), &tag) {
         Ok(key) => key,
@@ -269,9 +281,10 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
                 continue;
             }
         };
-        let language = cfg.language.as_deref().or(cache.language());
+        // Whisper detects the language until the user chose one or enough chunks agreed on it.
+        let language = cfg.language.as_deref().or(cache.locked_language()).map(str::to_string);
         let began = Instant::now();
-        let transcript = match transcribe(server_port, &wav, language, Duration::from_secs(300)) {
+        let transcript = match transcribe(server_port, &wav, language.as_deref(), Duration::from_secs(300)) {
             Ok(t) => t,
             Err(_) if stopped(cfg) => return Outcome::Cancelled,
             Err(e) => {
@@ -292,14 +305,28 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
         if chunks == 2 && model == WhisperModel::Turbo && let Some(rtf) = logic::realtime_factor(end - start, took) {
             send(cfg, SpeechEvent::Measured { session: cfg.session, rtf });
         }
-        log::debug!("speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines", transcript.segments.len());
-        // A language is kept only when whisper was sure and there was speech to judge it by: a first
-        // chunk of music or silence must not fix the language of the whole film.
+        log::debug!(
+            "speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines, language {} (p {})",
+            transcript.segments.len(),
+            transcript.language.as_deref().unwrap_or("-"),
+            transcript.language_probability.map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
+        );
+        // A language counts only when whisper was sure and there was speech to judge it by, and it is fixed
+        // only when several chunks agree: one chunk of a name and noise must not decide the whole film.
         let detected = transcript.confident_language().map(str::to_string);
         let cues = planner::clip_to_chunk(transcript.segments, start, end);
         let had_lines = !cues.is_empty();
-        let spoken = cfg.language.as_deref().or(detected.as_deref());
-        cache.set_info(spoken, model_name);
+        cache.set_model(model_name);
+        match (cfg.language.as_deref(), language) {
+            (Some(chosen), _) => cache.lock_language(chosen),
+            (None, None) => {
+                let redo = cache.note_heard((start, end), detected.as_deref(), had_lines);
+                if let Some(settled) = cache.locked_language() {
+                    log::info!("speech: language settled as {settled}; {} chunk(s) heard otherwise are done again", redo.len());
+                }
+            }
+            (None, Some(_)) => {}
+        }
         match claim.write(&cfg.stop, || cache.add_chunk((start, end), cues)) {
             None => return Outcome::Cancelled,
             Some(Err(e)) => {
@@ -382,7 +409,8 @@ mod tests {
         let key = cache_key_for_file(&media, 0, "auto").unwrap();
         std::fs::create_dir_all(&dirs.subtitles).unwrap();
         let mut cache = SubtitleCache::open(&dirs.subtitles, &key, &media);
-        cache.set_info(Some("it"), "m");
+        cache.lock_language("it");
+        cache.set_model("m");
         cache.add_chunk((0.0, 30.0), vec![lanterna_core::speech::Cue::new(1.0, 2.0, "Ciao")]).unwrap();
         check_cache(&events, &dirs, &media, "film.mkv", 0, None);
         let found = events.drain();

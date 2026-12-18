@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{
     self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
-    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST,
     WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::engine::WM_CORE;
@@ -252,6 +252,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_TIMER => {
                 match wp.0 {
                     TIMER_ANIM => call(app::App::on_anim_timer),
+                    TIMER_WORKING => call(app::App::on_working_timer),
                     TIMER_IDLE => call(app::App::on_idle_timer),
                     TIMER_CLICK => call(app::App::on_click_timer),
                     TIMER_OSD => call(app::App::on_osd_timer),

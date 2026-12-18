@@ -16,10 +16,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use lanterna_core as lc;
 use lanterna_core::speech::catalog;
 use lanterna_core::speech::source::{TrackSource, track_source};
-use lanterna_core::speech::{TranslationEngine, lang, service};
+use lanterna_core::speech::lang;
 
 use crate::speech::coord::Feed;
 use crate::speech::form::{self, Form};
+use crate::speech::legacy::{self, OnlineSettings, TranslationEngine};
+use crate::speech::service;
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::{self, Handle};
@@ -420,18 +422,18 @@ fn lc_tracks(media: &SpeechMedia) -> Vec<lc::Track> {
     media.tracks.iter().map(lc_track).collect()
 }
 
-fn initial_form(s: &lc::Settings) -> Form {
-    let id = s.translation_service.clone().unwrap_or_else(|| service::SERVICES[0].id.to_string());
+fn initial_form(s: &OnlineSettings) -> Form {
+    let id = s.service.clone().unwrap_or_else(|| service::SERVICES[0].id.to_string());
     let preset = Form::preset(&id);
     Form {
-        address: s.translation_address.clone().unwrap_or(preset.address),
-        model: s.translation_model.clone().unwrap_or(preset.model),
+        address: s.address.clone().unwrap_or(preset.address),
+        model: s.model.clone().unwrap_or(preset.model),
         ..Form::preset(&id)
     }
 }
 
-fn configured_form(s: &lc::Settings) -> Option<Form> {
-    let id = s.translation_service.clone()?;
+fn configured_form(s: &OnlineSettings) -> Option<Form> {
+    let id = s.service.clone()?;
     service::find(&id)?;
     let form = initial_form(s);
     form.is_complete().then_some(form)
@@ -651,9 +653,9 @@ impl SpeechController {
 
     /// The saved service for the dialog, with its key read from the Keychain (blocks: call off the main thread).
     pub fn online_form(&self) -> OnlineForm {
-        let settings = self.shared.settings();
+        let settings = legacy::online();
         let mut initial = initial_form(&settings);
-        if settings.translation_service.is_some() {
+        if settings.service.is_some() {
             initial.key = keyring::load(&initial.service, &initial.address).unwrap_or_default();
         }
         OnlineForm { service: initial.service, address: initial.address, model: initial.model, key: initial.key }
@@ -667,7 +669,7 @@ impl SpeechController {
 
     /// The summary of the saved service for the settings row ("Not set up" or the service's name).
     pub fn online_summary(&self) -> String {
-        form::service_summary(&self.shared.settings())
+        form::service_summary(&legacy::online())
     }
 
     /// Whether a form can be tested and saved, and whether its key would travel in clear text.
@@ -698,10 +700,10 @@ impl SpeechController {
         if !f.is_usable() {
             return Err(String::from("the form is not complete").into());
         }
-        let settings = self.shared.settings();
-        let old = settings.translation_service.clone().map(|id| {
+        let settings = legacy::online();
+        let old = settings.service.clone().map(|id| {
             let preset = service::find(&id).map(|p| p.address.to_string()).unwrap_or_default();
-            (id, settings.translation_address.clone().unwrap_or(preset))
+            (id, settings.address.clone().unwrap_or(preset))
         });
         let old = old.filter(|(id, address)| Form { service: id.clone(), address: address.clone(), ..Form::default() }.pair() != f.pair());
         let key = f.key.trim();
@@ -712,13 +714,14 @@ impl SpeechController {
         {
             log::warn!("translate: {e}");
         }
-        let mut settings = self.shared.settings();
-        settings.translation_service = Some(f.service.clone());
-        settings.translation_address = Some(f.address.trim().to_string());
-        settings.translation_model = Some(f.model.trim().to_string());
-        // A service was just set up: it is the one to use.
-        settings.translation_engine = TranslationEngine::Online;
-        self.shared.update_settings(settings);
+        legacy::update_online(|online| {
+            online.service = Some(f.service.clone());
+            online.address = Some(f.address.trim().to_string());
+            online.model = Some(f.model.trim().to_string());
+            // A service was just set up: it is the one to use.
+            online.engine = TranslationEngine::Online;
+        });
+        self.shared.update_settings(self.shared.settings());
         lock(&self.shared.inner).setting_up = false;
         self.shared.host.settings_changed();
         Ok(())
@@ -1178,8 +1181,8 @@ impl Shared {
         if self.deleting_notice() {
             return;
         }
-        let settings = self.settings();
-        let engine = settings.translation_engine;
+        let settings = legacy::online();
+        let engine = settings.engine;
         let online = configured_form(&settings);
         if engine == TranslationEngine::Online && online.is_none() {
             self.setup_online();
@@ -1191,7 +1194,7 @@ impl Shared {
         // The notice that the text goes online is asked once for each service and address.
         let ask_about = online
             .as_ref()
-            .filter(|f| !service::is_local_address(&f.address) && !settings.translation_notice.contains(&form::notice_id(f)))
+            .filter(|f| !service::is_local_address(&f.address) && !settings.notice.contains(&form::notice_id(f)))
             .map(|f| form::service_name(&f.service));
         let handle = Handle::new();
         let st = self.player.state();
@@ -1533,10 +1536,9 @@ impl Shared {
             }
             TranslateEvent::Track { session, srt } if self.t_run_is(session) => self.translate_show_track(srt, true),
             TranslateEvent::NoticeAccepted { session, notice } if self.t_run_is(session) => {
-                let mut settings = self.settings();
-                if !settings.translation_notice.contains(&notice) {
-                    settings.translation_notice.push(notice);
-                    self.update_settings(settings);
+                if !legacy::online().notice.contains(&notice) {
+                    legacy::update_online(|online| online.notice.push(notice));
+                    self.update_settings(self.settings());
                 }
             }
             TranslateEvent::Finished { session, outcome } if self.t_run_is(session) => {

@@ -177,6 +177,14 @@ pub(super) fn swap_track(player: &Player, remove: &[String], add: &str, title: &
 }
 
 impl App {
+    pub(super) fn speech_adding_track(&self) -> bool {
+        self.speech.track.as_ref().is_some_and(|t| t.adding)
+    }
+
+    pub(super) fn speech_may_be_asking(&self) -> bool {
+        self.speech.deleting || self.speech.run.as_ref().is_some_and(|r| r.phase == Phase::Preparing)
+    }
+
     /// The id mpv gave the generated track, once it is added.
     pub(super) fn speech_track_id(&self) -> Option<i64> {
         self.speech.track.as_ref().and_then(|t| t.id)
@@ -427,6 +435,7 @@ impl App {
                 self.speech_show_track(srt, language, stream, true);
                 // A translation that had caught up with this text goes on.
                 self.translate_generation_grew();
+                self.auto_check();
             }
             SpeechEvent::Measured { session, rtf } if self.speech_run_is(session) => {
                 log::info!("speech: the turbo model runs at {rtf:.1}x real time");
@@ -446,6 +455,7 @@ impl App {
                 if current && self.speech.run.is_none() {
                     let select = self.st.subtitle_track.is_none() && self.settings.subtitle_mode != SubtitleMode::Off;
                     self.speech_show_track(srt, language, Some(audio_index), select);
+                    self.auto_check();
                 }
             }
             // A late answer for a file that is not the loaded one any more.
@@ -469,8 +479,10 @@ impl App {
                     let (language, stream) = (self.speech.language.clone(), self.speech.stream);
                     self.speech_show_track(srt, language, stream, false);
                 }
+                self.auto_check();
             }
             SpeechEvent::ModelsDeleted(result) => {
+                self.auto_refresh_engine();
                 self.speech.deleting = false;
                 match result {
                     Some(true) => self.osd(Key::OsdSpeechDeleted),

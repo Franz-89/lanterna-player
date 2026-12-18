@@ -15,14 +15,14 @@ use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellabl
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, TranslationEngine, cache_key,
-    cache_key_for_file,
+    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
 };
 
 use super::coord::{Claim, Feed};
 use super::engine::{self, Resolution};
 use super::form::{self, Form};
 use super::keyring;
+use super::legacy::TranslationEngine;
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::procs::{Server, ServerSlot, free_port};
 use super::transport::UreqTransport;
@@ -31,9 +31,6 @@ use super::{
     ask_with, gpu, install,
 };
 use crate::strings::{self, Key};
-
-/// The terms of use of the translation model, shown before it is downloaded.
-pub const GEMMA_TERMS_URL: &str = "https://ai.google.dev/gemma/terms";
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -164,7 +161,7 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
             let name = if c.kind == catalog::ComponentKind::TranslationEngine {
                 Key::TranslationComponentEngine
             } else {
-                Key::TranslationComponentModel
+                Key::TranslationComponentModelLight
             };
             strings::text_with(
                 Key::SpeechDownloadItem,
@@ -182,7 +179,6 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
             ("items", &items.join("\n")),
             ("total", &total),
             ("folder", &folder.to_string_lossy()),
-            ("terms", GEMMA_TERMS_URL),
         ],
     )
 }
@@ -258,7 +254,7 @@ fn run(cfg: &Config) -> TOutcome {
                     cfg,
                     text,
                     AskKind::Download,
-                    Some(GEMMA_TERMS_URL.to_string()),
+                    None,
                 );
                 if stopped(cfg) {
                     return TOutcome::Cancelled;
@@ -362,7 +358,7 @@ fn read_source(cfg: &Config, fixed: Option<&Vec<Cue>>) -> Text {
 
 fn start_llama(cfg: &Config, exe: &Path) -> Result<u16, TOutcome> {
     phase(cfg, TPhase::Starting);
-    let model = catalog::GEMMA_TRANSLATION.main_file(&cfg.dirs.models);
+    let model = catalog::HY_MT3_LIGHT.main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
     let server = Server::start(exe, &logic::llama_args(&model, port), log).map_err(|e| {
@@ -741,18 +737,18 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmation_names_the_parts_the_size_the_folder_and_the_terms_link() {
+    fn the_confirmation_names_the_parts_the_size_and_the_folder() {
         strings::set_language(Lang::En);
         let text = confirm_text(
-            &[&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION],
+            &[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT],
             Path::new("/models"),
         );
         assert!(
-            text.contains("31 MB") && text.contains("2526 MB") && text.contains("2557 MB"),
+            text.contains("31 MB") && text.contains("1348 MB") && text.contains("1379 MB"),
             "{text}"
         );
         assert!(
-            text.contains("/models") && text.contains(GEMMA_TERMS_URL) && text.contains("Gemma"),
+            text.contains("/models") && text.contains("Hy-MT3"),
             "{text}"
         );
     }
@@ -1181,10 +1177,12 @@ mod tests {
         });
         // Only meaningful where there is no engine to download (an Intel Mac) and no llama-server is
         // installed; the test machine may have one.
-        if catalog::llama_runtime().is_none() && !matches!(
-            engine::resolve_llama_here(&cfg.dirs.models),
-            Resolution::Found(_)
-        ) {
+        if catalog::llama_runtime().is_none()
+            && !matches!(
+                engine::resolve_llama_here(&cfg.dirs.models),
+                Resolution::Found(_)
+            )
+        {
             assert_eq!(run(&cfg), TOutcome::Declined);
             let asked: Vec<_> = events
                 .take()

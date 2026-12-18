@@ -247,7 +247,7 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
         cast_quality: lc::cast::Quality::P720,
         level_horizon: true,
         speech_language: Some("it".into()),
-        translation_notice: vec!["openai".into()],
+        translate_never_ask: true,
         ..lc::Settings::default()
     };
     stored.save(dir.path()).unwrap();
@@ -264,7 +264,7 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     assert_eq!(after.cast_quality, lc::cast::Quality::P720);
     assert!(after.level_horizon);
     assert_eq!(after.speech_language.as_deref(), Some("it"));
-    assert_eq!(after.translation_notice, vec!["openai".to_string()]);
+    assert!(after.translate_never_ask);
     assert_eq!(after.volume, 77);
     assert_eq!(after.subtitle_scale, lc::SubtitleSize::Large);
     assert!(after.subtitle_background && !after.remember_recent && after.clearer_dialogue);

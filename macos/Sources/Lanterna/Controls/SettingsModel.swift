@@ -130,7 +130,7 @@ enum SettingsRows {
         (.auto, .speechModelAuto), (.accurate, .speechModelAccurate), (.fast, .speechModelFast),
     ]
     static let translationEngines: [(mode: TranslationMode, key: Key)] = [
-        (.local, .translationEngineLocal), (.online, .translationEngineOnline),
+        (.local, .macTranslationEngineLocal), (.online, .macTranslationEngineOnline),
     ]
 
     /// The interface language row: "Automatica", then every language in its own name. The selected option is the
@@ -221,13 +221,13 @@ enum SettingsRows {
                 id: .speechModel, label: Strings.text(.settingSpeechModel), hint: Strings.text(.settingSpeechModelHint),
                 control: .segmented(options: speechModels.map { Strings.text($0.key) }, selected: speechModels.firstIndex { $0.model == s.speechModel } ?? 0)),
             SettingsRow(
-                id: .translationEngine, label: Strings.text(.settingTranslationEngine), hint: Strings.text(.settingTranslationEngineHint),
+                id: .translationEngine, label: Strings.text(.macSettingTranslationEngine), hint: Strings.text(.macSettingTranslationEngineHint),
                 control: .segmented(
                     options: translationEngines.map { Strings.text($0.key) },
                     selected: translationEngines.firstIndex { $0.mode == s.translationEngine } ?? 0)),
             SettingsRow(
-                id: .translationService, label: Strings.text(.settingTranslationService), hint: nil,
-                control: .action(value: serviceSummary, button: Strings.text(.translationServiceSetup))),
+                id: .translationService, label: Strings.text(.macSettingTranslationService), hint: nil,
+                control: .action(value: serviceSummary, button: Strings.text(.macTranslationServiceSetup))),
             SettingsRow(
                 id: .speechSpace, label: Strings.text(.settingSpeechSpace), hint: nil,
                 control: .action(

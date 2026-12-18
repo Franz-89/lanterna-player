@@ -54,6 +54,7 @@ mod about_ui;
 mod settings_ui;
 mod shortcuts_ui;
 mod speech_ui;
+mod auto_translate_ui;
 mod translate_ui;
 mod uia_bridge;
 
@@ -93,9 +94,11 @@ pub const TIMER_CAST_SEARCH: usize = 10;
 pub const TIMER_CAST_TICK: usize = 11;
 /// A quiet moment after the last audio or subtitle track change: the TV is loaded again then.
 pub const TIMER_CAST_RECAST: usize = 12;
+pub const TIMER_WORKING: usize = 13;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
+const WORKING_INTERVAL_MS: u32 = 33;
 
 pub struct Options {
     pub starts_with_media: bool,
@@ -173,6 +176,7 @@ pub struct App {
     scale: f32,
     anim: Animator,
     anim_timer: bool,
+    working_timer: bool,
     win: WindowState,
     audio_resize_start: Option<u32>,
     center_first_video: bool,
@@ -184,6 +188,7 @@ pub struct App {
     cast: crate::cast::CastState,
     /// Generated subtitles: the run in progress and the track it feeds.
     speech: speech_ui::SpeechUi,
+    auto: auto_translate_ui::AutoUi,
     translate: translate_ui::TranslateUi,
 
     // context menu, overlays and window modes
@@ -375,6 +380,7 @@ impl App {
             scale: dpi as f32 / 96.0,
             anim: Animator::default(),
             anim_timer: false,
+            working_timer: false,
             win,
             audio_resize_start: None,
             center_first_video,
@@ -383,6 +389,7 @@ impl App {
             language_updates: language::LanguageUpdates::default(),
             cast: crate::cast::CastState::new(),
             speech: speech_ui::SpeechUi::new(speech_dirs),
+            auto: auto_translate_ui::AutoUi::default(),
             translate: translate_ui::TranslateUi::new(),
             pending_menu: None,
             menu_open: false,
@@ -529,7 +536,7 @@ impl App {
         unsafe {
             for id in [
                 TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE,
-                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST,
+                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST, TIMER_WORKING,
             ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -566,10 +573,11 @@ impl App {
         let already = self.shutting_down;
         if !already {
             self.shutting_down = true;
+            self.auto.question_withdrawn(false);
             self.save_settings();
             // SAFETY: plain window calls on our own window.
             unsafe {
-                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE] {
+                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE, TIMER_WORKING] {
                     let _ = KillTimer(Some(self.hwnd), id);
                 }
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -868,6 +876,35 @@ impl App {
         }
     }
 
+    fn sync_working(&mut self) {
+        let text = (self.has_media && !self.loading && !self.win.audio && !self.win.is_pip() && self.auto_working())
+            .then(|| strings::text(Key::TranslateWorking));
+        if let Some(ui) = self.ui.as_mut() {
+            self.needs_commit |= ui.set_working(text);
+        }
+        // SAFETY: timer calls and the minimized-state query use our own window.
+        unsafe {
+            let visible = !self.shutting_down && self.ui.as_ref().is_some_and(Ui::working_visible)
+                && !IsIconic(self.hwnd).as_bool();
+            if visible && !self.working_timer {
+                self.working_timer = SetTimer(Some(self.hwnd), TIMER_WORKING, WORKING_INTERVAL_MS, None) != 0;
+            } else if !visible && self.working_timer {
+                let _ = KillTimer(Some(self.hwnd), TIMER_WORKING);
+                self.working_timer = false;
+            }
+        }
+    }
+
+    pub fn on_working_timer(&mut self) {
+        if self.working_timer {
+            if let Some(ui) = self.ui.as_mut() {
+                ui.tick_working();
+            }
+            self.needs_commit = true;
+            self.flush();
+        }
+    }
+
     fn empty_visible(&self) -> bool {
         !self.has_media && !self.loading && !self.shutting_down
     }
@@ -897,6 +934,7 @@ impl App {
         if self.rebuild_pending {
             self.rebuild_ui();
         }
+        self.sync_working();
         let Some(ui) = self.ui.as_ref() else { return };
         let mut result = Ok(());
         let bar_visible = self.controls_visible || ui.controls_t() > 0.0;
@@ -1175,6 +1213,7 @@ impl App {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
                         info.tracks = tracks;
+                        self.auto_check();
                     }
                 }
                 CoreEvent::Projection(p) => self.on_projection(*p),
@@ -1258,6 +1297,12 @@ impl App {
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
+                CoreEvent::CredentialsCleaned => {
+                    if !self.settings.credentials_cleaned {
+                        self.settings.credentials_cleaned = true;
+                        self.commit_settings(false);
+                    }
+                }
             }
         }
         self.flush();
@@ -1295,6 +1340,7 @@ impl App {
         }
         self.speech_state();
         self.translate_state();
+        self.auto_check();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -1351,6 +1397,8 @@ impl App {
         let cover_path = audio.then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
+        self.auto_loaded();
+        self.auto_check();
         self.set_audio_mode(audio, audio_width);
         self.sync_orient();
         if self.aspect != Aspect::Auto {
@@ -1516,6 +1564,8 @@ impl App {
             self.clear_cover();
         }
         self.loading = true;
+        self.translate_loading();
+        self.auto_show_subtitles();
         crate::speech::file_changed();
         self.clear_ab_loop();
         self.dirty_empty = true;
@@ -2268,6 +2318,7 @@ impl App {
         };
         let track = next.map(|i| subs[i].clone());
         let target = track.as_ref().map(|t| t.id);
+        self.auto_user_chose_subtitle();
         self.st.subtitle_track = target;
         self.engine.run("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();
