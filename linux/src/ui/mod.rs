@@ -669,8 +669,8 @@ impl Inner {
             paused: st.paused,
             volume: st.volume,
             muted: st.muted,
-            has_previous: s.folder.is_some_and(|(i, _)| i > 0),
-            has_next: s.folder.is_some_and(|(i, n)| i + 1 < n),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
             subtitles_on: st.subtitle_track.is_some(),
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
@@ -825,7 +825,16 @@ impl Inner {
             }
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
-            Update::Ended(_) => {
+            Update::Ended(reason) => {
+                // Repeating the folder: the last file is followed by the first.
+                if *reason == lanterna_core::EndReason::Eof
+                    && self.controller.repeat() == lanterna_core::Repeat::Folder
+                    && self.s.borrow().wanted
+                    && self.can_step_file(true)
+                {
+                    self.controller.next_in_folder_playing();
+                    return;
+                }
                 self.show_cursor();
                 self.show_controls();
             }
@@ -875,7 +884,11 @@ impl Inner {
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
             Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
-            Update::Repeat(mode) => self.repeat_notice(*mode),
+            Update::Repeat(mode) => {
+                // Repeating the folder makes the previous and next buttons usable at its ends.
+                self.sync_bar();
+                self.repeat_notice(*mode)
+            }
             Update::AudioDeviceMissing => self.osd(
                 || strings::output_device_missing().to_owned(),
                 theme::OSD_HOLD_ERROR,

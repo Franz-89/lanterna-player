@@ -58,10 +58,16 @@ enum Raw {
     Screenshot(bool),
     SubtitlesLoaded(bool),
     Projection(Projection),
-    /// A delay was changed: the new value in milliseconds.
+    /// A delay of the file `path` was changed: the new value in milliseconds.
     Delay {
+        path: String,
         audio: bool,
         ms: i64,
+    },
+    /// The delays and tracks the core remembers for `path`, read after it loaded.
+    FilePrefs {
+        path: String,
+        prefs: FilePrefs,
     },
     /// The remembered audio device was looked up in a non-empty device list.
     AudioDevice {
@@ -333,6 +339,9 @@ pub struct Controller {
     subscribers: RefCell<Vec<Subscriber>>,
     save_timer: RefCell<Option<glib::SourceId>>,
     repeat: Cell<Repeat>,
+    /// The open file's remembered preferences, kept here so the menu never has to ask the core
+    /// (whose lock a command on the worker thread can hold) from the main thread.
+    file_prefs: RefCell<(String, FilePrefs)>,
     /// The remembered output device is missing and playback runs on the default one.
     device_fallback: Cell<bool>,
     recent: RefCell<RecentState>,
@@ -427,6 +436,7 @@ impl Controller {
             subscribers: RefCell::new(Vec::new()),
             save_timer: RefCell::new(None),
             repeat: Cell::new(Repeat::Off),
+            file_prefs: RefCell::new((String::new(), FilePrefs::default())),
             device_fallback: Cell::new(false),
             recent: RefCell::new(RecentState::default()),
         });
@@ -502,7 +512,7 @@ impl Controller {
         if let Some(source) = self.save_timer.borrow_mut().take() {
             source.remove();
         }
-        self.stop_recent();
+        let recent_thread = self.stop_recent();
         // Locals first: no RefCell borrow is held while mpv shuts down. The worker is told to stop,
         // then the player shuts down (which makes a command still waiting on mpv return), and only
         // then is the worker joined, so a blocked command cannot freeze the exit.
@@ -516,6 +526,9 @@ impl Controller {
         }
         if let Some(mut worker) = worker {
             worker.join();
+        }
+        if let Some(thread) = recent_thread {
+            let _ = thread.join();
         }
     }
 
@@ -532,6 +545,9 @@ impl Controller {
                     self.recent_loaded(&info);
                     *self.tracks.borrow_mut() = info.tracks.clone();
                     *self.media.borrow_mut() = Some(info.clone());
+                    *self.file_prefs.borrow_mut() = (info.path.clone(), FilePrefs::default());
+                    self.read_file_preferences(info.path.clone());
+                    self.check_audio_device();
                     self.notify(&Update::Loaded(info));
                 }
                 Raw::Tracks(tracks) => {
@@ -539,13 +555,43 @@ impl Controller {
                     self.notify(&Update::Tracks);
                 }
                 Raw::Ended(_) if self.closing.get() => {}
-                Raw::Ended(reason) => self.notify(&Update::Ended(reason)),
+                Raw::Ended(reason) => {
+                    if reason == EndReason::Eof {
+                        self.finish_recent();
+                    }
+                    self.notify(&Update::Ended(reason))
+                }
                 Raw::Error(_) if self.closing.get() => {}
-                Raw::Error(message) => self.notify(&Update::Error(message)),
+                Raw::Error(message) => {
+                    self.finish_recent();
+                    self.check_audio_device();
+                    self.notify(&Update::Error(message))
+                }
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(p)),
-                Raw::Delay { audio, ms } => self.notify(&Update::Delay { audio, ms }),
+                Raw::Delay { path, audio, ms } => {
+                    {
+                        let mut cached = self.file_prefs.borrow_mut();
+                        if cached.0 == path {
+                            let delay = if audio {
+                                &mut cached.1.audio_delay
+                            } else {
+                                &mut cached.1.sub_delay
+                            };
+                            *delay = (ms != 0).then_some(ms as f64 / 1000.0);
+                        }
+                    }
+                    if self.media.borrow().as_ref().is_some_and(|m| m.path == path) {
+                        self.notify(&Update::Delay { audio, ms })
+                    }
+                }
+                Raw::FilePrefs { path, prefs } => {
+                    let mut cached = self.file_prefs.borrow_mut();
+                    if cached.0 == path {
+                        cached.1 = prefs;
+                    }
+                }
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
                 Raw::Recent {
                     generation,
@@ -823,6 +869,17 @@ impl Controller {
         self.run("next file", None, |p| p.next_in_folder().map(|_| ()));
     }
 
+    /// Next file of the folder, playing at once (mpv pauses at the end of a file, also when the
+    /// shell moves on): what repeating the folder does at the end of the last file.
+    pub fn next_in_folder_playing(&self) {
+        self.run("next file", None, |p| {
+            if p.next_in_folder()? {
+                p.set_paused(false)?;
+            }
+            Ok(())
+        });
+    }
+
     pub fn previous_in_folder(&self) {
         self.run("previous file", None, |p| {
             p.previous_in_folder().map(|_| ())
@@ -866,16 +923,34 @@ impl Controller {
 
     /// The open file's remembered delays and tracks.
     pub fn file_preferences(&self) -> FilePrefs {
-        self.player()
-            .map(|p| p.file_preferences())
-            .unwrap_or_default()
+        self.file_prefs.borrow().1
+    }
+
+    /// Reads the preferences the core holds for `path` on the worker thread.
+    fn read_file_preferences(&self, path: String) {
+        let bridge = self.bridge.clone();
+        self.run("read file preferences", None, move |p| {
+            bridge.push(Raw::FilePrefs {
+                path,
+                prefs: p.file_preferences(),
+            });
+            Ok(())
+        });
     }
 
     /// Moves the subtitle or audio delay of the open file by `step_ms` (`None` resets it) and
     /// remembers it; the new value comes back as [`Update::Delay`].
     pub fn change_delay(&self, audio: bool, step_ms: Option<i64>) {
+        // The file the key was pressed for: if another one is loading by the time the command runs,
+        // the delay is not applied to it.
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
         let bridge = self.bridge.clone();
         self.run("change delay", None, move |p| {
+            if p.state().path.as_deref() != Some(path.as_str()) {
+                return Ok(());
+            }
             let prefs = p.file_preferences();
             let old = if audio {
                 prefs.audio_delay
@@ -892,7 +967,7 @@ impl Controller {
             } else {
                 p.set_subtitle_delay(seconds)?;
             }
-            bridge.push(Raw::Delay { audio, ms });
+            bridge.push(Raw::Delay { path, audio, ms });
             Ok(())
         });
     }
@@ -925,7 +1000,7 @@ impl Controller {
     }
 
     /// Checks, off the main thread and only when a device is remembered, that it is still there.
-    fn check_audio_device(&self) {
+    pub fn check_audio_device(&self) {
         let Some(name) = self
             .settings
             .borrow()
@@ -1080,7 +1155,9 @@ impl Controller {
     }
 
     /// The window closes: the open file's progress is saved and the list's thread finishes.
-    fn stop_recent(&self) {
+    /// Returns the thread's handle: the caller joins it once the player is down, so the last save
+    /// overlaps with the rest of the shutdown instead of delaying it.
+    fn stop_recent(&self) -> Option<std::thread::JoinHandle<()>> {
         let state = self.state.borrow().clone();
         self.track_recent(&state);
         let last = self.recent.borrow_mut().tracker.finish();
@@ -1088,8 +1165,17 @@ impl Controller {
             self.touch_recent(progress);
         }
         let worker = self.recent.borrow_mut().worker.take();
-        if let Some(worker) = worker {
-            worker.stop();
+        worker.and_then(recent::Worker::stop)
+    }
+
+    /// The file ended or failed: its progress is saved for good (a finished file leaves "Continue
+    /// watching") and it is not tracked any more.
+    fn finish_recent(&self) {
+        let state = self.state.borrow().clone();
+        self.track_recent(&state);
+        let last = self.recent.borrow_mut().tracker.finish();
+        if let Some(progress) = last {
+            self.touch_recent(progress);
         }
     }
 

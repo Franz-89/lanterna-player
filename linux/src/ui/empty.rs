@@ -19,7 +19,7 @@ use super::layer;
 use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Cache, Font, Painter};
-use crate::recent::{self, recent_name};
+use crate::recent::{self, progress, recent_name};
 use crate::strings;
 use crate::theme::{self, Color};
 
@@ -542,6 +542,24 @@ impl Empty {
         self.queue_draw();
     }
 
+    /// Up and Down: from the button to the first row, and from row to row; the ends do not wrap.
+    fn step_focus(&self, down: bool) {
+        let imp = self.imp();
+        let last = imp.shown_rows().len();
+        let now = imp.focus_item.get();
+        let next = if down {
+            (now + 1).min(last)
+        } else {
+            now.saturating_sub(1)
+        };
+        if next != now || !self.has_focus() {
+            imp.focus_item.set(next);
+            self.grab_focus();
+            self.sync_accessible_name();
+            self.queue_draw();
+        }
+    }
+
     /// The accessible name follows the part with the focus: "Open file" or the name of the row.
     fn sync_accessible_name(&self) {
         let imp = self.imp();
@@ -550,7 +568,7 @@ impl Empty {
             n => imp
                 .shown_rows()
                 .get(n - 1)
-                .map_or_else(|| strings::open_file().to_owned(), |e| recent_name(&e.path)),
+                .map_or_else(|| strings::open_file().to_owned(), row_name),
         };
         self.update_property(&[gtk::accessible::Property::Label(&name)]);
     }
@@ -635,6 +653,12 @@ impl Empty {
                 let plain = !state.intersects(
                     gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK,
                 );
+                if plain && matches!(key, Key::Up | Key::Down | Key::KP_Up | Key::KP_Down) {
+                    if let Some(this) = weak.upgrade() {
+                        this.step_focus(matches!(key, Key::Down | Key::KP_Down));
+                    }
+                    return glib::Propagation::Stop;
+                }
                 if plain && matches!(key, Key::Return | Key::KP_Enter | Key::space) {
                     if let Some(this) = weak.upgrade() {
                         this.activate_focus();
@@ -658,6 +682,15 @@ fn fit(r: Rect, texture: &gdk::Texture) -> Rect {
     let k = (r.w / tw).min(r.h / th);
     let (w, h) = (tw * k, th * k);
     Rect::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h)
+}
+
+/// What a screen reader says for a row: the file's name and how far in it is ("film.mkv, 42 %").
+fn row_name(entry: &RecentEntry) -> String {
+    format!(
+        "{}, {} %",
+        recent_name(&entry.path),
+        (progress(entry) * 100.0).round() as u32
+    )
 }
 
 /// What choosing a row of Continue watching does.
@@ -792,5 +825,130 @@ mod tests {
         let narrow = recent_layout(300.0, 330.0, 2).expect("rows");
         assert_eq!(narrow.block.w, 280.0);
         assert!(narrow.button.right() <= narrow.block.right());
+    }
+
+    /// Draws the start screen with five rows of Continue watching, and the settings panel with its
+    /// group titles, into PNG files (1280x720), to look at them: needs a display, so it only runs
+    /// on request (`cargo test render_png -- --ignored`, in the GNOME session). The files go to
+    /// `LANTERNA_PANEL_PNG` (a folder, default `/tmp`).
+    #[test]
+    #[ignore = "needs a display; writes PNG files"]
+    fn render_png() {
+        use crate::ui::paint::{Cache, Painter};
+        use crate::ui::settings::{SettingsPanel, rows_for};
+        use gtk::prelude::*;
+        use std::cell::RefCell;
+
+        gtk::init().expect("a display");
+        strings::set_language(strings::Lang::En);
+        let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
+        let render = |node: gtk::gsk::RenderNode, name: &str| {
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+            renderer
+                .render_texture(&node, None)
+                .save_to_png(format!("{dir}/{name}-1280x720.png"))
+                .unwrap();
+            renderer.unrealize();
+        };
+
+        // The start screen, inside a real window so that it is laid out.
+        let window = gtk::Window::new();
+        window.set_default_size(1280, 720);
+        let empty = Empty::new();
+        window.set_child(Some(&empty));
+        let names = [
+            ("holiday-in-rome.mkv", 0.42),
+            ("lecture 03 - graphs.mp4", 0.08),
+            ("concert.webm", 0.77),
+            (
+                "a-very-long-name-that-has-to-be-cut-somewhere-because-it-does-not-fit.mkv",
+                0.5,
+            ),
+            ("trailer.mov", 0.95),
+        ];
+        empty.set_recent(
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, (name, at))| RecentEntry {
+                    path: PathBuf::from(format!("/media/{name}")),
+                    position: at * 3600.0,
+                    duration: 3600.0,
+                    opened_at: 100 - i as u64,
+                })
+                .collect(),
+        );
+        // Stand-in thumbnails: a gradient per row, 16:9.
+        let images = names
+            .iter()
+            .enumerate()
+            .map(|(i, (name, at))| {
+                let (w, h) = (160usize, 90usize);
+                let mut bytes = Vec::with_capacity(w * h * 4);
+                for y in 0..h {
+                    for x in 0..w {
+                        bytes.extend([
+                            (40 + x as u32 * 80 / w as u32 + i as u32 * 20) as u8,
+                            (60 + y as u32 * 90 / h as u32) as u8,
+                            (110 + i as u32 * 25) as u8,
+                            255,
+                        ]);
+                    }
+                }
+                let texture = gtk::gdk::MemoryTexture::new(
+                    w as i32,
+                    h as i32,
+                    gtk::gdk::MemoryFormat::R8g8b8a8,
+                    &glib::Bytes::from_owned(bytes),
+                    w * 4,
+                );
+                (
+                    PathBuf::from(format!("/media/{name}")),
+                    at * 3600.0,
+                    texture.upcast::<gdk::Texture>(),
+                )
+            })
+            .collect();
+        empty.set_recent_images(images);
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..200 {
+            while context.iteration(false) {}
+            if empty.width() == 1280 && empty.height() > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.08, 0.09, 0.11, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, 1280.0, 720.0),
+        );
+        gtk::WidgetPaintable::new(Some(&empty)).snapshot(
+            snap.upcast_ref::<gdk::Snapshot>(),
+            empty.width() as f64,
+            empty.height() as f64,
+        );
+        render(snap.to_node().expect("something was drawn"), "empty-recent");
+
+        // The settings panel over a stand-in for a video.
+        let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
+        let at = crate::ui::layout::panel_rect(1280.0, 720.0, 47.0, theme::SETTINGS_W);
+        let panel = SettingsPanel::new(rows_for(&lanterna_core::Settings::default()), at.h);
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, 1280.0, 720.0),
+        );
+        let cache = RefCell::new(Cache::new());
+        let p = Painter::new(&snap, &widget, &cache);
+        p.glass(at, theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
+        p.translate(at.x, at.y);
+        crate::ui::panel::draw_settings(&p, &panel);
+        render(
+            snap.to_node().expect("something was drawn"),
+            "settings-groups",
+        );
     }
 }

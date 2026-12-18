@@ -316,12 +316,14 @@ impl Inner {
         self.osd(move || strings::chapter(target, &title), theme::OSD_HOLD);
     }
 
+    /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
+    /// playlist wraps round.
+    pub(super) fn can_step_file(&self, forward: bool) -> bool {
+        can_step(self.s.borrow().folder, self.controller.repeat(), forward)
+    }
+
     fn step_file(self: &Rc<Self>, forward: bool) {
-        let at_edge = match self.s.borrow().folder {
-            Some((i, n)) => (forward && i + 1 >= n) || (!forward && i == 0),
-            None => true,
-        };
-        if at_edge {
+        if !self.can_step_file(forward) {
             self.osd(
                 move || {
                     if forward {
@@ -488,4 +490,27 @@ fn screenshots_dir() -> Option<PathBuf> {
             .then(|| glib::home_dir().join("Pictures"))
     })?;
     Some(pictures.join(strings::app_name()))
+}
+
+/// Whether a file can be stepped to from place `(index, count)` of the folder.
+fn can_step(folder: Option<(usize, usize)>, repeat: lanterna_core::Repeat, forward: bool) -> bool {
+    folder.is_some_and(|(i, n)| {
+        repeat == lanterna_core::Repeat::Folder || if forward { i + 1 < n } else { i > 0 }
+    })
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::can_step;
+    use lanterna_core::Repeat;
+
+    #[test]
+    fn stepping_stops_at_the_ends_unless_the_folder_repeats() {
+        assert!(!can_step(Some((2, 3)), Repeat::Off, true));
+        assert!(!can_step(Some((0, 3)), Repeat::File, false));
+        assert!(can_step(Some((1, 3)), Repeat::Off, true));
+        assert!(can_step(Some((2, 3)), Repeat::Folder, true));
+        assert!(can_step(Some((0, 3)), Repeat::Folder, false));
+        assert!(!can_step(None, Repeat::Folder, true));
+    }
 }

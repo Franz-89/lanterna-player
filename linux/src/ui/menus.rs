@@ -447,6 +447,10 @@ impl Inner {
     /// [`Inner::refresh_menu`] after reading the output devices the player lists: done only when a
     /// menu is about to open, as asking the player can wait for it.
     fn refresh_menu_now(self: &Rc<Self>) {
+        // The list of recent files and the presence of the remembered device are looked at again
+        // each time a menu opens; the answers come back through the controller.
+        self.controller.refresh_recent();
+        self.controller.check_audio_device();
         let devices = self.controller.audio_devices();
         self.s.borrow_mut().audio_devices = devices;
         self.refresh_menu();

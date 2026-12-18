@@ -280,12 +280,11 @@ impl Worker {
         let _ = self.tx.send(request);
     }
 
-    /// Stops the thread after it has handled what was sent before, and waits for it.
-    pub fn stop(mut self) {
+    /// Asks the thread to stop after it has handled what was sent before, and hands back its handle
+    /// so the caller joins it later, when other shutdown work has overlapped with the last save.
+    pub fn stop(mut self) -> Option<JoinHandle<()>> {
         let _ = self.tx.send(Request::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.thread.take()
     }
 }
 
