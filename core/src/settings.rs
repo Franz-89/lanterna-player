@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
 use crate::error::{CoreError, Result};
-use crate::speech::{ModelChoice, TranslationEngine};
+use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
 use crate::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
@@ -125,23 +125,23 @@ pub struct Settings {
     /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_turbo_rtf: Option<f64>,
-    /// Where subtitles are translated.
+    /// Translate subtitles automatically when the selected track needs it.
+    pub translate_auto: bool,
+    /// The user chose not to be asked about automatic subtitle translation again.
+    pub translate_never_ask: bool,
+    /// Which local translation model to use (`auto`, `light`, `accurate`).
     #[serde(default)]
-    pub translation_engine: TranslationEngine,
-    /// Id of the online service (`openai`, `gemini`, `anthropic`, `ollama`, `lmstudio`, `other`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_service: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_address: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_model: Option<String>,
-    /// Online services whose "only the text is sent" notice the user accepted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub translation_notice: Vec<String>,
+    pub translation_choice: TranslationChoice,
+    /// Legacy online translation keys in Windows Credential Manager have been removed.
+    #[serde(default)]
+    pub credentials_cleaned: bool,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cast_known_tvs: Vec<KnownTv>,
+    /// Last processor calibration result for local translation; `None` until measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_cpu_check: Option<CpuCheck>,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,12 +182,12 @@ impl Settings {
             speech_model: ModelChoice::default(),
             speech_language: None,
             speech_turbo_rtf: None,
-            translation_engine: TranslationEngine::default(),
-            translation_service: None,
-            translation_address: None,
-            translation_model: None,
-            translation_notice: Vec::new(),
+            translate_auto: false,
+            translate_never_ask: false,
+            translation_choice: TranslationChoice::default(),
+            credentials_cleaned: false,
             cast_known_tvs: Vec::new(),
+            translation_cpu_check: None,
             window: None,
         }
     }
@@ -517,26 +517,17 @@ mod tests {
     }
 
     #[test]
-    fn translation_settings_default_and_round_trip() {
+    fn automatic_translation_settings_default_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!((s.translation_engine, s.translation_service.as_deref(), s.translation_notice.len()), (TranslationEngine::Local, None, 0));
-        let s = Settings {
-            translation_engine: TranslationEngine::Online,
-            translation_service: Some("openai".into()),
-            translation_address: Some("https://api.openai.com/v1".into()),
-            translation_model: Some("gpt-6-luna".into()),
-            translation_notice: vec!["openai".into()],
-            ..Settings::default()
-        };
+        let mut s = Settings::load(dir.path()).unwrap();
+        assert!(!s.translate_auto);
+        assert!(!s.translate_never_ask);
+
+        s.translate_auto = true;
+        s.translate_never_ask = true;
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("translation_engine = \"online\"") && !text.to_lowercase().contains("key"));
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("translation_service") && !text.contains("translation_notice"));
     }
 
     #[test]
@@ -559,5 +550,95 @@ mod tests {
         assert!(!text.contains("speech_language") && !text.contains("speech_turbo_rtf"));
         std::fs::write(dir.path().join(SETTINGS_FILE), "speech_model = \"nonsense\"\n").unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap().speech_model, ModelChoice::Auto, "an unknown value falls back");
+    }
+
+    #[test]
+    fn new_fields_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let loaded = Settings::load(dir.path()).unwrap();
+        assert_eq!(loaded.translation_choice, TranslationChoice::Auto);
+        assert_eq!(loaded.translation_cpu_check, None);
+        assert!(!loaded.credentials_cleaned);
+
+        let for_it = Settings::for_language(Some("it"));
+        assert_eq!(for_it.translation_choice, TranslationChoice::Auto);
+        assert_eq!(for_it.translation_cpu_check, None);
+        assert!(!for_it.credentials_cleaned);
+
+        Settings::default().save(dir.path()).unwrap();
+        let default_text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(default_text.contains("translation_choice = \"auto\""));
+        assert!(default_text.contains("credentials_cleaned = false"));
+        assert!(!default_text.contains("translation_cpu_check"));
+
+        let check = CpuCheck {
+            cpu: "AMD Ryzen 5 3600 6-Core Processor".into(),
+            model: "hy-mt3-1.8b-q4_k_m".into(),
+            secs: 11.3,
+            limit: 20.0,
+        };
+        let window = WindowGeometry { x: 10, y: 20, width: 1280, height: 720, maximized: false };
+        for (choice, name) in [
+            (TranslationChoice::Auto, "auto"),
+            (TranslationChoice::Light, "light"),
+            (TranslationChoice::Accurate, "accurate"),
+        ] {
+            let s = Settings {
+                translation_choice: choice,
+                translation_cpu_check: Some(check.clone()),
+                credentials_cleaned: true,
+                window: Some(window),
+                ..Settings::default()
+            };
+            s.save(dir.path()).unwrap();
+            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+            assert!(text.contains(&format!("translation_choice = \"{name}\"")));
+            assert!(text.contains("credentials_cleaned = true"));
+            assert!(text.contains("[translation_cpu_check]"));
+            assert!(text.contains("[window]"));
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+    }
+
+    #[test]
+    fn an_old_file_with_the_removed_fields_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_toml = "\
+volume = 65
+audio_languages = [\"it\", \"en\"]
+subtitle_languages = [\"it\", \"en\"]
+speech_model = \"fast\"
+translation_engine = \"online\"
+translation_service = \"cloud\"
+translation_address = \"https://example.com/v1\"
+translation_model = \"legacy-model\"
+translation_notice = [\"cloud\", \"other\"]
+translate_auto = true
+translate_never_ask = true
+
+[window]
+x = 120
+y = 80
+width = 1600
+height = 900
+maximized = true
+";
+        std::fs::write(dir.path().join(SETTINGS_FILE), old_toml).unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert!(!dir.path().join("settings.toml.bad").exists());
+        assert_eq!(s.volume, 65);
+        assert_eq!(s.audio_languages, ["it", "en"]);
+        assert_eq!(s.subtitle_languages, ["it", "en"]);
+        assert_eq!(s.speech_model, ModelChoice::Fast);
+        assert!(s.translate_auto);
+        assert!(s.translate_never_ask);
+        assert_eq!(
+            s.window,
+            Some(WindowGeometry { x: 120, y: 80, width: 1600, height: 900, maximized: true })
+        );
+        assert_eq!(s.translation_choice, TranslationChoice::Auto);
+        assert_eq!(s.translation_cpu_check, None);
+        assert!(!s.credentials_cleaned);
     }
 }

@@ -12,7 +12,6 @@ use windows::core::PCWSTR;
 
 use super::App;
 use crate::strings::{self, Key, Lang};
-use crate::ui::settings_panel;
 use crate::util::{interface_language, wide};
 
 #[derive(Default)]
@@ -81,7 +80,7 @@ impl App {
         log::info!("interface language changed to {}", lang.code());
 
         let names = crate::uia::clients_are_listening().then(|| self.uia_names());
-        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+        let rows = self.settings_rows();
         self.with_ui(move |ui| ui.refresh_language(rows));
         self.dirty_settings = true;
         self.dirty_empty = true;

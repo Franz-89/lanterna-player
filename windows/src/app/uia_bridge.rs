@@ -12,7 +12,7 @@ use crate::theme;
 use crate::uia::{self, ElemId, Info, Range, Role};
 use crate::ui::about_panel;
 use crate::ui::playlist_panel;
-use crate::ui::settings_panel::{Control, Part, Stop};
+use crate::ui::settings_panel::{Control, Outcome, Part, RowId, SettingsPanel, Stop};
 use crate::ui::shortcuts_panel;
 use crate::ui::widgets::{Kind, Widget, WidgetId};
 use crate::util::Rect;
@@ -80,14 +80,11 @@ impl App {
             ElemId::PlaylistList if self.playlist_open => self.playlist_ref().map_or_else(Vec::new, |p| {
                 (0..p.names().len()).map(ElemId::PlaylistItem).collect()
             }),
-            ElemId::SettingsPane => {
-                let rows = self.ui.as_ref().and_then(|u| u.settings.as_ref()).map_or(0, |s| s.model.rows.len());
-                std::iter::once(ElemId::SettingsClose).chain((0..rows).map(ElemId::Row)).collect()
-            }
-            ElemId::Row(i) => match self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| &s.model.rows[i].control) {
-                Some(Control::Segmented { options, .. }) => (0..options.len()).map(|j| ElemId::Segment(i, j)).collect(),
-                _ => Vec::new(),
-            },
+            ElemId::SettingsPane | ElemId::SettingRow(_) => self
+                .ui
+                .as_ref()
+                .and_then(|u| u.settings.as_ref())
+                .map_or_else(Vec::new, |s| settings_elem_children(&s.model, id)),
             _ => Vec::new(),
         }
     }
@@ -119,8 +116,12 @@ impl App {
     pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
         match id {
             ElemId::Root => None,
-            ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
-            ElemId::Segment(i, _) => Some(ElemId::Row(i)),
+            ElemId::SettingsClose => Some(ElemId::SettingsPane),
+            ElemId::SettingRow(_) | ElemId::SettingSegment(_, _) => self
+                .ui
+                .as_ref()
+                .and_then(|u| u.settings.as_ref())
+                .and_then(|s| settings_elem_parent(&s.model, id)),
             ElemId::AboutClose
             | ElemId::AboutVersion
             | ElemId::AboutLicences
@@ -235,77 +236,19 @@ impl App {
     }
 
     fn settings_info(&mut self, id: ElemId) -> Option<Info> {
-        let (panel_rect, part_rect) = {
+        let (mut info, rect_px) = {
             let ui = self.ui.as_ref()?;
-            let part = match id {
-                ElemId::SettingsClose => Some(Part::Close),
-                ElemId::Row(i) => Some(match ui.settings.as_ref()?.model.rows.get(i)?.control {
-                    Control::Switch { .. } => Part::Toggle(i),
-                    _ => Part::Next(i),
-                }),
-                ElemId::Segment(i, j) => Some(Part::Segment(i, j)),
-                _ => None,
-            };
-            (ui.settings_rect_px(), part.and_then(|p| ui.settings_part_rect_px(p)))
-        };
-        let model = &self.ui.as_ref()?.settings.as_ref()?.model;
-        let focus = model.focus;
-        let rows = model.rows.clone();
-        let row_control = match id {
-            ElemId::Row(i) if i < rows.len() => Some(model.control_rect(i)),
-            _ => None,
-        };
-        let focus_row = |i: usize| focus == Stop::Row(i);
-        let mut info = match id {
-            ElemId::SettingsPane => {
-                let mut i = Info::new(strings::settings_title(), Role::Pane, "SettingsPanel");
-                i.rect = self.screen_rect(panel_rect);
-                return Some(i);
-            }
-            ElemId::SettingsClose => {
-                let mut i = Info::new(strings::settings_close(), Role::Button, "SettingsClose");
-                i.invoke = true;
-                i.focused = focus == Stop::Close;
-                i
-            }
-            ElemId::Row(i) => {
-                let row = rows.get(i)?;
-                let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
-                match &row.control {
-                    Control::Switch { on } => {
-                        info.role = Role::CheckBox;
-                        info.toggle = Some(*on);
-                        info.help = row.hint.map(str::to_string);
-                    }
-                    Control::Stepper { .. } | Control::Action { .. } => {
-                        info.role = Role::Button;
-                        info.invoke = true;
-                        info.value = Some(row.selected_label());
-                        info.help = row.hint.map(str::to_string).or_else(|| info.value.clone());
-                    }
-                    Control::Segmented { .. } => {}
-                }
-                info.focused = focus_row(i);
-                info
-            }
-            ElemId::Segment(i, j) => {
-                let row = rows.get(i)?;
-                let Control::Segmented { options, selected } = &row.control else { return None };
-                let mut info = Info::new(options.get(j)?.clone(), Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
-                info.selected = Some(*selected == j);
-                info.focused = focus_row(i) && *selected == j;
-                info
-            }
-            _ => return None,
-        };
-        info.focusable = true;
-        info.rect = self.screen_rect(part_rect.unwrap_or(panel_rect));
-        if let (Some(r), Some(ui)) = (row_control, self.ui.as_ref()) {
-            // The row element covers its whole control, not just the part that reacts first.
+            let panel = &ui.settings.as_ref()?.model;
+            let (info, local_rect) = settings_elem_info(panel, id)?;
             let origin = ui.settings_rect_px();
             let k = self.scale;
-            info.rect = self.screen_rect(Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k));
-        }
+            let rect_px = match local_rect {
+                Some(r) => Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k),
+                None => origin,
+            };
+            (info, rect_px)
+        };
+        info.rect = self.screen_rect(rect_px);
         Some(info)
     }
 
@@ -505,8 +448,19 @@ impl App {
         {
             return Some(match hit {
                 Some(Part::Close) => ElemId::SettingsClose,
-                Some(Part::Segment(i, j)) => ElemId::Segment(i, j),
-                Some(Part::Previous(i) | Part::Next(i) | Part::Toggle(i)) => ElemId::Row(i),
+                Some(Part::Segment(i, j)) => self
+                    .ui
+                    .as_ref()
+                    .and_then(|u| u.settings.as_ref())
+                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|r| u8::try_from(j).ok().map(|j| ElemId::SettingSegment(r.id, j)))
+                    .unwrap_or(ElemId::SettingsPane),
+                Some(Part::Previous(i) | Part::Next(i) | Part::Toggle(i)) => self
+                    .ui
+                    .as_ref()
+                    .and_then(|u| u.settings.as_ref())
+                    .and_then(|s| s.model.rows.get(i))
+                    .map_or(ElemId::SettingsPane, |r| ElemId::SettingRow(r.id)),
                 None => ElemId::SettingsPane,
             });
         }
@@ -541,9 +495,9 @@ impl App {
             });
         }
         if self.settings_open {
-            return self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| match s.model.focus {
-                Stop::Close => ElemId::SettingsClose,
-                Stop::Row(i) => ElemId::Row(i),
+            return self.ui.as_ref().and_then(|u| u.settings.as_ref()).and_then(|s| match s.model.focus {
+                Stop::Close => Some(ElemId::SettingsClose),
+                Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
             });
         }
         self.focus.map(ElemId::Bar)
@@ -573,7 +527,14 @@ impl App {
                 usable
             }
             ElemId::SettingsClose => self.settings_click(Part::Close),
-            ElemId::Row(i) => self.settings_click(Part::Next(i)),
+            ElemId::SettingRow(row_id) => {
+                let Some(i) = self.settings_row_index(row_id) else { return false };
+                let invokable = self
+                    .settings_model()
+                    .and_then(|m| m.rows.get(i))
+                    .is_some_and(|r| matches!(r.control, Control::Stepper { .. } | Control::Action { .. }));
+                invokable && self.settings_click(Part::Next(i))
+            }
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
             ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
@@ -587,14 +548,26 @@ impl App {
     }
 
     pub fn uia_toggle(&mut self, id: ElemId) -> bool {
-        let done = matches!(id, ElemId::Row(i) if self.settings_click(Part::Toggle(i)));
+        let done = match id {
+            ElemId::SettingRow(row_id) => {
+                let Some(i) = self.settings_row_index(row_id) else { return false };
+                let toggleable = self
+                    .settings_model()
+                    .and_then(|m| m.rows.get(i))
+                    .is_some_and(|r| matches!(r.control, Control::Switch { .. }));
+                toggleable && self.settings_click(Part::Toggle(i))
+            }
+            _ => false,
+        };
         self.flush();
         done
     }
 
     pub fn uia_select(&mut self, id: ElemId) -> bool {
         let done = match id {
-            ElemId::Segment(i, j) => self.settings_click(Part::Segment(i, j)),
+            ElemId::SettingSegment(row_id, j) => self
+                .settings_row_index(row_id)
+                .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
             ElemId::PlaylistItem(index) => self.playlist_activate(playlist_panel::Part::File(index)),
             _ => false,
         };
@@ -643,12 +616,220 @@ impl App {
         done
     }
 
+    fn settings_row_index(&self, id: RowId) -> Option<usize> {
+        self.ui
+            .as_ref()?
+            .settings
+            .as_ref()?
+            .model
+            .rows
+            .iter()
+            .position(|r| r.id == id)
+    }
+
     fn settings_click(&mut self, part: Part) -> bool {
         if !self.settings_open {
             return false;
         }
         let Some(outcome) = self.settings_model().map(|m| m.click(part)) else { return false };
+        if outcome == Outcome::None {
+            return false;
+        }
         self.settings_outcome(outcome);
         true
+    }
+}
+
+fn settings_elem_children(panel: &SettingsPanel, id: ElemId) -> Vec<ElemId> {
+    match id {
+        ElemId::SettingsPane => std::iter::once(ElemId::SettingsClose)
+            .chain(panel.rows.iter().map(|r| ElemId::SettingRow(r.id)))
+            .collect(),
+        ElemId::SettingRow(row_id) => {
+            let Some(row) = panel.rows.iter().find(|r| r.id == row_id) else {
+                return Vec::new();
+            };
+            match &row.control {
+                Control::Segmented { options, .. } => (0..options.len())
+                    .filter_map(|j| u8::try_from(j).ok().map(|j| ElemId::SettingSegment(row_id, j)))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn settings_elem_parent(panel: &SettingsPanel, id: ElemId) -> Option<ElemId> {
+    match id {
+        ElemId::SettingRow(row_id) => panel.rows.iter().any(|r| r.id == row_id).then_some(ElemId::SettingsPane),
+        ElemId::SettingSegment(row_id, j) => panel
+            .rows
+            .iter()
+            .find(|r| r.id == row_id)
+            .is_some_and(|r| matches!(&r.control, Control::Segmented { options, .. } if usize::from(j) < options.len()))
+            .then_some(ElemId::SettingRow(row_id)),
+        _ => None,
+    }
+}
+
+fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(Info, Option<Rect>)> {
+    match id {
+        ElemId::SettingsPane => Some((Info::new(strings::settings_title(), Role::Pane, "SettingsPanel"), None)),
+        ElemId::SettingsClose => {
+            let mut info = Info::new(strings::settings_close(), Role::Button, "SettingsClose");
+            info.invoke = true;
+            info.focusable = true;
+            info.focused = panel.focus == Stop::Close;
+            Some((info, Some(SettingsPanel::close_rect())))
+        }
+        ElemId::SettingRow(row_id) => {
+            let i = panel.rows.iter().position(|r| r.id == row_id)?;
+            let row = &panel.rows[i];
+            let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
+            let focused = panel.focus == Stop::Row(i);
+            match &row.control {
+                Control::Switch { on } => {
+                    info.role = Role::CheckBox;
+                    info.toggle = Some(*on);
+                    info.help = row.hint_text().map(str::to_string);
+                    info.focusable = true;
+                    info.focused = focused;
+                }
+                Control::Stepper { .. } | Control::Action { .. } => {
+                    info.role = Role::Button;
+                    info.invoke = true;
+                    info.value = Some(row.selected_label());
+                    info.help = row.hint_text().map(str::to_string).or_else(|| info.value.clone());
+                    info.enabled = !matches!(row.control, Control::Action { enabled: false, .. });
+                    info.focusable = true;
+                    info.focused = focused;
+                }
+                Control::Segmented { .. } => {
+                    info.role = Role::Group;
+                    info.help = row.hint_text().map(str::to_string);
+                    info.focusable = true;
+                    info.focused = focused;
+                }
+                Control::Info { value } => {
+                    info.role = Role::Text;
+                    info.value = Some(value.clone());
+                    info.help = row.hint_text().map(str::to_string);
+                    info.focusable = false;
+                    info.focused = false;
+                }
+            }
+            Some((info, Some(panel.control_rect(i))))
+        }
+        ElemId::SettingSegment(row_id, j) => {
+            let i = panel.rows.iter().position(|r| r.id == row_id)?;
+            let row = &panel.rows[i];
+            let Control::Segmented { options, selected, .. } = &row.control else { return None };
+            let idx = usize::from(j);
+            let label = options.get(idx)?.clone();
+            let disabled = row.is_disabled(idx);
+            let mut info = Info::new(label, Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
+            info.enabled = !disabled;
+            info.focusable = !disabled;
+            info.selected = Some(!disabled && *selected == idx);
+            info.focused = !disabled && panel.focus == Stop::Row(i) && *selected == idx;
+            info.help = row.hint_text().map(str::to_string);
+            Some((info, panel.segment_rect(i, idx)))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use lanterna_core::Settings;
+
+    use super::*;
+    use crate::speech::gpu::{CpuInfo, GIB, GpuInfo, Hardware};
+    use crate::speech::logic::Gpu;
+    use crate::ui::settings_panel::{ModelsView, UpdateCheckStatus, rows_with};
+
+    fn make_hw(gpu: Gpu, vram: u64) -> Arc<Hardware> {
+        Arc::new(Hardware {
+            gpu: GpuInfo { kind: gpu, name: if gpu == Gpu::None { String::new() } else { "Card".into() }, vram, index: 0 },
+            cpu: CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB },
+        })
+    }
+
+    #[test]
+    fn uia_providers_survive_a_row_rebuild() {
+        let s = Settings::default();
+        let gpu_view = ModelsView::from_hardware(Some(make_hw(Gpu::Discrete, 12 * GIB)), 8 * GIB, None);
+        let cpu_view = ModelsView::from_hardware(Some(make_hw(Gpu::None, 0)), 8 * GIB, None);
+
+        let mut panel = SettingsPanel::new(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &gpu_view), 700.0);
+        let translate_auto = ElemId::SettingRow(RowId::TranslateAuto);
+        let tr_light = ElemId::SettingSegment(RowId::TranslationModel, 1);
+        let proc_check = ElemId::SettingRow(RowId::ProcessorCheck);
+
+        let before_code = translate_auto.code();
+        let (before_info, _) = settings_elem_info(&panel, translate_auto).expect("TranslateAuto present");
+        assert_eq!(before_info.automation_id, format!("Setting{}", RowId::TranslateAuto as usize));
+        assert!(settings_elem_info(&panel, proc_check).is_none(), "ProcessorCheck absent on 12 GiB GPU");
+        assert_eq!(settings_elem_parent(&panel, proc_check), None);
+
+        // Rebuild with ProcessorCheck inserted directly before TranslateAuto.
+        panel.set_rows(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &cpu_view));
+        assert_eq!(translate_auto.code(), before_code);
+        let (after_info, _) = settings_elem_info(&panel, translate_auto).expect("TranslateAuto still resolves to itself");
+        assert_eq!(after_info.name, before_info.name);
+        assert_eq!(after_info.automation_id, before_info.automation_id);
+        assert_eq!(settings_elem_parent(&panel, tr_light), Some(ElemId::SettingRow(RowId::TranslationModel)));
+        let (proc_info, _) = settings_elem_info(&panel, proc_check).expect("ProcessorCheck now available");
+        assert_eq!(proc_info.automation_id, format!("Setting{}", RowId::ProcessorCheck as usize));
+        assert!(settings_elem_children(&panel, ElemId::SettingsPane).contains(&proc_check));
+
+        // Rebuild back without ProcessorCheck: its provider becomes unavailable, never aliasing TranslateAuto.
+        panel.set_rows(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &gpu_view));
+        assert!(settings_elem_info(&panel, proc_check).is_none(), "vanished row must be unavailable");
+        assert_eq!(settings_elem_parent(&panel, proc_check), None);
+        assert!(settings_elem_children(&panel, proc_check).is_empty());
+        assert_eq!(
+            settings_elem_info(&panel, translate_auto).unwrap().0.automation_id,
+            before_info.automation_id
+        );
+    }
+
+    #[test]
+    fn a_disabled_segment_is_reported_not_enabled_nor_focusable() {
+        let s = Settings::default();
+        // 6 GiB discrete GPU: TranslationModel Accurate (choice 2) is disabled; Auto (0) and Light (1) enabled.
+        let view_6gb = ModelsView::from_hardware(Some(make_hw(Gpu::Discrete, 6 * GIB)), 8 * GIB, None);
+        let panel_6gb = SettingsPanel::new(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &view_6gb), 700.0);
+
+        let (disabled_seg, disabled_rect) =
+            settings_elem_info(&panel_6gb, ElemId::SettingSegment(RowId::TranslationModel, 2)).unwrap();
+        assert!(!disabled_seg.enabled);
+        assert!(!disabled_seg.focusable);
+        assert_eq!(disabled_seg.selected, Some(false));
+        assert!(!disabled_seg.focused);
+        assert!(disabled_rect.is_some());
+
+        let (enabled_seg, _) =
+            settings_elem_info(&panel_6gb, ElemId::SettingSegment(RowId::TranslationModel, 0)).unwrap();
+        assert!(enabled_seg.enabled);
+        assert!(enabled_seg.focusable);
+        assert_eq!(enabled_seg.selected, Some(true));
+
+        // Info row (GraphicsCard) is never focusable.
+        let (gpu_info, _) = settings_elem_info(&panel_6gb, ElemId::SettingRow(RowId::GraphicsCard)).unwrap();
+        assert_eq!(gpu_info.role, Role::Text);
+        assert!(!gpu_info.focusable);
+        assert!(!gpu_info.focused);
+
+        // No GPU: SpeechModel Accurate (choice 1) is disabled and not focusable.
+        let view_no_gpu = ModelsView::from_hardware(Some(make_hw(Gpu::None, 0)), 8 * GIB, None);
+        let panel_no_gpu = SettingsPanel::new(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &view_no_gpu), 700.0);
+        let (speech_acc, _) = settings_elem_info(&panel_no_gpu, ElemId::SettingSegment(RowId::SpeechModel, 1)).unwrap();
+        assert!(!speech_acc.enabled);
+        assert!(!speech_acc.focusable);
+        assert_eq!(speech_acc.selected, Some(false));
     }
 }

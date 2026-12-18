@@ -1,53 +1,168 @@
 {
  "start": "2026-12-16T16:21:37.371Z",
- "round": 1,
+ "round": 2,
  "idle": 0,
- "errors": 0,
- "status": "pass",
+ "errors": 2,
+ "status": "done",
  "history": [
   {
-   "at": "2026-12-16T16:42:44.254Z",
-   "mode": "manual",
-   "status": "error",
-   "fails": 0,
-   "round": 0,
-   "reused": false,
+   "at": "2026-12-18T00:19:57.194Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
    "stopHookActive": false
   },
   {
-   "at": "2026-12-16T19:53:18.625Z",
-   "mode": "manual",
-   "status": "fail",
-   "fails": 1,
-   "round": 1,
-   "reused": false,
+   "at": "2026-12-18T00:28:21.272Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
    "stopHookActive": false
   },
   {
-   "at": "2026-12-16T19:54:13.614Z",
-   "mode": "manual",
-   "status": "error",
-   "fails": 0,
-   "round": 1,
-   "reused": false,
+   "at": "2026-12-18T00:38:11.787Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
    "stopHookActive": false
   },
   {
-   "at": "2026-12-16T19:57:31.045Z",
-   "mode": "manual",
-   "status": "error",
-   "fails": 0,
-   "round": 1,
-   "reused": true,
+   "at": "2026-12-18T00:52:28.051Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
    "stopHookActive": false
   },
   {
-   "at": "2026-12-16T22:14:36.246Z",
-   "mode": "manual",
-   "status": "pass",
-   "fails": 0,
-   "round": 1,
-   "reused": false,
+   "at": "2026-12-18T00:55:46.300Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T01:20:35.754Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T01:23:56.434Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T01:35:26.362Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T02:14:12.744Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T02:16:19.044Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T02:20:51.030Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T03:11:03.917Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T03:18:12.685Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T03:22:50.404Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T03:25:12.278Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T03:31:44.864Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T06:06:31.147Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T15:05:03.863Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T15:28:47.479Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T16:11:15.377Z",
+   "mode": "hook",
+   "host": "claude",
+   "decision": "allow",
+   "reason": "no build is active here",
    "stopHookActive": false
   }
  ],
@@ -64,177 +179,160 @@
   "by": "gate.mjs --start"
  },
  "manual": true,
- "fp": "a11b379126695977",
+ "fp": "64e2d22bc5034126",
  "page": "index.html",
  "found": {
   "fails": [
    {
-    "check": "button-styles",
-    "where": "(one screen)",
-    "msg": "3 button styles on one screen: pill, fill #ffc263, outline #805326 (\"Download for Windows\"); soft, fill #241f21, outline #ffc673 (\"Video\", in a mock); soft, fill #241f21 (\"video.mkv\", in a mock); the odd one out: \"video.mkv\"",
-    "fix": "one primary and one secondary button: one shape, one height per size, one label size",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
+    "check": "kit-edited",
+    "where": "assets/moments/iris-opens/moment.js",
+    "msg": "assets/moments/iris-opens/moment.js is not this version's kit copy (edited, or copied from an older version)",
+    "fix": "copy it back from <skill>/assets/moments/iris-opens/moment.js (from this skill version, also when it came from an older one) and make the change in the page's own CSS or markup",
+    "hard": true,
+    "widths": [],
     "ids": [
-     "button-styles"
+     "kit-edited"
     ],
     "wheres": [
-     "(one screen)"
+     "assets/moments/iris-opens/moment.js"
     ]
    },
    {
-    "check": "button-styles",
-    "where": "(the page)",
-    "msg": "3 button styles on the page: pill, fill #ffc263, outline #805326 x4 (\"Download for Windows\"); pill, fill #1a1c22, outline #83838a x2 (\"Try keyboard shortcuts\"); soft, fill gradient x10 (\"Space Play or pause\")",
-    "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+    "check": "screen-short",
+    "where": "#speed section.bg-mist.mo-wh \"Startup speed vs VLC Lanterna re\"",
+    "msg": "843px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
     "widths": [
+     1440,
      390
     ],
-    "from": "consistency",
+    "from": "layout",
     "ids": [
-     "button-styles"
+     "screen-short",
+     "screen-height"
     ],
     "wheres": [
-     "(the page)"
+     "#speed section.bg-mist.mo-wh \"Startup speed vs VLC Lanterna re\""
+    ]
+   },
+   {
+    "check": "screen-height",
+    "where": "#features section.section.g2 \"Playback features Subtitle setti\"",
+    "msg": "1283px, 1.43 screens; a section is exactly one or two (--h)",
+    "fix": "make the section exactly one or two screens (--h: 1 or 2)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-height"
+    ],
+    "wheres": [
+     "#features section.section.g2 \"Playback features Subtitle setti\""
+    ]
+   },
+   {
+    "check": "screen-short",
+    "where": "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \"",
+    "msg": "693px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \""
+    ]
+   },
+   {
+    "check": "neighbour",
+    "where": "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \"",
+    "msg": "framed, 53px of #download section.section.ground-surface \"Download Lanterna Free for Windo\" shows",
+    "fix": "keep the next section's heading and picture out of this screen",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "neighbour"
+    ],
+    "wheres": [
+     "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \""
+    ]
+   },
+   {
+    "check": "screen-short",
+    "where": "#download section.section.ground-surface \"Download Lanterna Free for Windo\"",
+    "msg": "778px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "#download section.section.ground-surface \"Download Lanterna Free for Windo\""
+    ]
+   },
+   {
+    "check": "neighbour",
+    "where": "#download section.section.ground-surface \"Download Lanterna Free for Windo\"",
+    "msg": "framed, 2px of #faq section.section \"Questions about Lanterna Files, \" shows",
+    "fix": "keep the next section's heading and picture out of this screen",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "neighbour"
+    ],
+    "wheres": [
+     "#download section.section.ground-surface \"Download Lanterna Free for Windo\""
+    ]
+   },
+   {
+    "check": "screen-short",
+    "where": "#faq section.section \"Questions about Lanterna Files, \"",
+    "msg": "679px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "#faq section.section \"Questions about Lanterna Files, \""
+    ]
+   },
+   {
+    "check": "neighbour",
+    "where": "#faq section.section \"Questions about Lanterna Files, \"",
+    "msg": "framed, 221px of the footer shows",
+    "fix": "keep the next section's heading and picture out of this screen",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "neighbour"
+    ],
+    "wheres": [
+     "#faq section.section \"Questions about Lanterna Files, \""
     ]
    }
   ],
   "warns": [
-   {
-    "check": "assets",
-    "where": "(the page)",
-    "msg": "the data file https://api.github.com/repos/Franz-89/lanterna-player/releases/latest did not load (404)",
-    "fix": "fix the path, or remove the reference",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "scroll-reveal",
-    "where": "section#speed > div.wrap > p.mo-wh__text \"Lanterna reached the first frame faster \"",
-    "msg": "starts \"color\" (0.2 s) the moment it is scrolled into view (an IntersectionObserver) on span.mo-w:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
-    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "copy-headings",
-    "where": "div.group > div.grid > article.card.card--row:nth-of-type(1) > h3 \"Subtitle settings\"",
-    "msg": "the card title \"Subtitle settings\" names no product, part, place or section (2 card titles like it) (and 1 more like it: \"Playlist shortcuts\")",
-    "fix": "name the thing in every heading: the product, a part, the place or a section noun",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "section-gaps",
-    "where": "section#top / section#playback",
-    "msg": "uneven space at the edge of a band: 116px outside its edge, 64px inside it (the space on either side of a change of ground reads as one gap only when the two match)",
-    "fix": "use one gap between sections (all within 25% of each other)",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "nav-labels",
-    "where": "header.nav.nav--centre > div.wrap.nav__bar > a.skip-link \"Skip to content\"",
-    "msg": "\"Skip to content\" opens a section headed \"Free video player for Windows\"",
-    "fix": "name each nav link after the heading of the section it opens",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "nav-labels",
-    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-3:nth-of-type(2) > a:nth-of-type(1) \"Automatic tracksPreferred audio and forc\"",
-    "msg": "\"Automatic tracksPreferred audio and forc\" opens a section headed \"Playback features\"",
-    "fix": "name each nav link after the heading of the section it opens",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "label-centre",
-    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"Download for Windows\"",
-    "msg": "its label sits 18px off-centre (23px of room at the left, 41px at the right)",
-    "fix": "centre the label in its button, or fill the empty side with an icon",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "orphan",
-    "where": "div.wrap > div.race-box > ul.speed-grid > li.speed-card:nth-of-type(1) \"1080p H.264 30% faster than VLC Lanterna\"",
-    "msg": "its last line holds only \"VLC\" (inside a held section or scroll scene, whose motion --quick does not check) (and 1 more like it: \"4K HDR10 HEVC 32% faster\")",
-    "fix": "rebalance the text (text-wrap: pretty, or a shorter line) so the last line holds more than one short word",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "nav-current",
-    "where": "header.nav.nav--centre",
-    "msg": "the nav stays on screen with 5 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)",
-    "fix": "mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "split-align",
-    "where": "section#download > div.wrap > div.grid.grid--top \"Download for Windows\"",
-    "msg": "the picture beside \"Download for Windows\" sits centred on a text column 420px taller: its top and bottom line up with nothing",
-    "fix": "set the picture's top on the heading's top (align-items: start), or let it run the column's full height",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "action-repeat",
-    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"download for windows\"",
-    "msg": "\"download for windows\" shows 2 times on the first screen at 1440px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it",
-    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "nav",
-    "where": "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle",
-    "msg": "the nav is lopsided: its last item ends 13px inside the content's edge (366px), while its first starts on the other edge",
-    "fix": "start the nav's first item and end its last on the content's two edges",
-    "widths": [
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "stranded-action",
-    "where": "div.wrap > div.kbd-deck.ui > div.kbd-grid > button.kbd-key:nth-of-type(5) \"I Picture-in-Picture\"",
-    "msg": "stands 300px down from the nearest text of its block (\"Try a key or tap a shortcut. F\") (inside a held section or scroll scene, whose motion --quick does not check) (and 5 more like it: \"N / P Tour chapters\", \". / , Step one frame\", \"Ctrl+O Open file\", \"Ctrl+S Screenshot\", ...)",
-    "fix": "put the button under or beside the text it belongs to",
-    "widths": [
-     390
-    ],
-    "from": "consistency"
-   },
    {
     "check": "copy-footer-signoff",
     "msg": "a sign-off line in the footer",
@@ -245,54 +343,171 @@
     "exact": false
    }
   ],
-  "crashed": [],
+  "crashed": [
+   "consistency.mjs gave no report (exit 1: Error: Chrome exited early (0))"
+  ],
   "seconds": {
-   "consistency": 129,
-   "layout": 4
+   "consistency": 0,
+   "layout": 12
   }
  },
- "open": [],
- "waived": [
+ "open": [
   {
-   "check": "button-styles",
-   "where": "(one screen)",
-   "msg": "3 button styles on one screen: pill, fill #ffc263, outline #805326 (\"Download for Windows\"); soft, fill #241f21, outline #ffc673 (\"Video\", in a mock); soft, fill #241f21 (\"video.mkv\", in a mock); the odd one out: \"video.mkv\"",
-   "fix": "one primary and one secondary button: one shape, one height per size, one label size",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
+   "check": "kit-edited",
+   "where": "assets/moments/iris-opens/moment.js",
+   "msg": "assets/moments/iris-opens/moment.js is not this version's kit copy (edited, or copied from an older version)",
+   "fix": "copy it back from <skill>/assets/moments/iris-opens/moment.js (from this skill version, also when it came from an older one) and make the change in the page's own CSS or markup",
+   "widths": [],
    "ids": [
-    "button-styles"
+    "kit-edited"
    ],
    "wheres": [
-    "(one screen)"
-   ],
-   "reason": "The extra style is the controls inside the recreated Lanterna app window (file chips, view toggles) and the keycap demos. They are product UI shown as a demo, not page actions; every page action uses the same primary and secondary pills."
+    "assets/moments/iris-opens/moment.js"
+   ]
   },
   {
-   "check": "button-styles",
-   "where": "(the page)",
-   "msg": "3 button styles on the page: pill, fill #ffc263, outline #805326 x4 (\"Download for Windows\"); pill, fill #1a1c22, outline #83838a x2 (\"Try keyboard shortcuts\"); soft, fill gradient x10 (\"Space Play or pause\")",
-   "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+   "check": "screen-short",
+   "where": "#speed section.bg-mist.mo-wh \"Startup speed vs VLC Lanterna re\"",
+   "msg": "843px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
    "widths": [
+    1440,
     390
    ],
-   "from": "consistency",
+   "from": "layout",
    "ids": [
-    "button-styles"
+    "screen-short",
+    "screen-height"
    ],
    "wheres": [
-    "(the page)"
+    "#speed section.bg-mist.mo-wh \"Startup speed vs VLC Lanterna re\""
+   ]
+  },
+  {
+   "check": "screen-height",
+   "where": "#features section.section.g2 \"Playback features Subtitle setti\"",
+   "msg": "1283px, 1.43 screens; a section is exactly one or two (--h)",
+   "fix": "make the section exactly one or two screens (--h: 1 or 2)",
+   "widths": [
+    1440
    ],
-   "reason": "At 390px the checker counts the ten physical keycap demos (Space, M, Ctrl+O and others) as a third CTA style. They control the tour or show shortcut previews. All page actions use the same primary and secondary pills."
+   "from": "layout",
+   "ids": [
+    "screen-height"
+   ],
+   "wheres": [
+    "#features section.section.g2 \"Playback features Subtitle setti\""
+   ]
+  },
+  {
+   "check": "screen-short",
+   "where": "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \"",
+   "msg": "693px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \""
+   ]
+  },
+  {
+   "check": "neighbour",
+   "where": "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \"",
+   "msg": "framed, 53px of #download section.section.ground-surface \"Download Lanterna Free for Windo\" shows",
+   "fix": "keep the next section's heading and picture out of this screen",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "neighbour"
+   ],
+   "wheres": [
+    "#controls section.section.ground-surface \"Player keyboard shortcuts Try a \""
+   ]
+  },
+  {
+   "check": "screen-short",
+   "where": "#download section.section.ground-surface \"Download Lanterna Free for Windo\"",
+   "msg": "778px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "#download section.section.ground-surface \"Download Lanterna Free for Windo\""
+   ]
+  },
+  {
+   "check": "neighbour",
+   "where": "#download section.section.ground-surface \"Download Lanterna Free for Windo\"",
+   "msg": "framed, 2px of #faq section.section \"Questions about Lanterna Files, \" shows",
+   "fix": "keep the next section's heading and picture out of this screen",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "neighbour"
+   ],
+   "wheres": [
+    "#download section.section.ground-surface \"Download Lanterna Free for Windo\""
+   ]
+  },
+  {
+   "check": "screen-short",
+   "where": "#faq section.section \"Questions about Lanterna Files, \"",
+   "msg": "679px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "#faq section.section \"Questions about Lanterna Files, \""
+   ]
+  },
+  {
+   "check": "neighbour",
+   "where": "#faq section.section \"Questions about Lanterna Files, \"",
+   "msg": "framed, 221px of the footer shows",
+   "fix": "keep the next section's heading and picture out of this screen",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "neighbour"
+   ],
+   "wheres": [
+    "#faq section.section \"Questions about Lanterna Files, \""
+   ]
   }
  ],
- "warnCount": 14,
+ "waived": [],
+ "warnCount": 1,
  "note": "consistency.mjs gave no report (exit 1: Error: Chrome exited early (0))",
- "at": "2026-12-16T22:14:36.247Z",
- "roundKey": "bb9bbf50b6b98220:da39a3ee",
+ "at": "2026-12-17T09:50:09.021Z",
+ "roundKey": "64e2d22bc5034126:75a754cf",
  "roundFree": false,
- "idleFree": false,
- "blockKey": null
+ "idleFree": true,
+ "blockKey": "64e2d22bc5034126:75a754cf",
+ "session": "b366d486-b2b3-4e49-a3f5-2ac92e1a1ed7",
+ "doneReason": "The user wants the lower sections and footer at content height (less space inside them) and the iris moment slower and later; keep these changes as they are"
 }
