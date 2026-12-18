@@ -8,7 +8,7 @@ output_device_default = "Predefinito di sistema"
 output_device_missing = "Uscita audio non disponibile. Uso quella predefinita di sistema."
 cast_no_ffmpeg = "Installa FFmpeg per trasmettere questo file alla TV"
 
-# Subtitle translation on Linux (English until translated)
-translation_confirm_download_link = "To translate subtitles on this computer, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe model is provided by Google under the Gemma Terms of Use: {terms}\nThe subtitles never leave this computer."
-translation_local_unavailable = "Translating on this computer is not available in this version. Choose \"Online service\" in Settings, under Subtitles, or set up a local service such as Ollama."
-translation_key_label_keyring = "API key (kept in the system keyring)"
+# Subtitle translation on Linux
+translation_confirm_download_link = "Per tradurre i sottotitoli su questo PC, Lanterna scarica:\n{items}\nTotale {total} MB, salvato in\n{folder}\nIl modello è fornito da Google in base ai Gemma Terms of Use: {terms}\nI sottotitoli non lasciano mai questo PC."
+translation_local_unavailable = "La traduzione su questo PC non è disponibile in questa versione. Scegli \"Servizio online\" in Impostazioni, sotto Sottotitoli, oppure configura un servizio locale come Ollama."
+translation_key_label_keyring = "Chiave API (salvata nel portachiavi di sistema)"

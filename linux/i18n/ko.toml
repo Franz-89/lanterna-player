@@ -8,7 +8,7 @@ output_device_default = "시스템 기본값"
 output_device_missing = "오디오 장치를 사용할 수 없습니다. 시스템 기본값을 사용합니다."
 cast_no_ffmpeg = "이 파일을 TV로 전송하려면 FFmpeg를 설치하세요"
 
-# Subtitle translation on Linux (English until translated)
-translation_confirm_download_link = "To translate subtitles on this computer, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe model is provided by Google under the Gemma Terms of Use: {terms}\nThe subtitles never leave this computer."
-translation_local_unavailable = "Translating on this computer is not available in this version. Choose \"Online service\" in Settings, under Subtitles, or set up a local service such as Ollama."
-translation_key_label_keyring = "API key (kept in the system keyring)"
+# Subtitle translation on Linux
+translation_confirm_download_link = "이 PC에서 자막을 번역하기 위해 Lanterna가 다음 항목을 다운로드합니다:\n{items}\n총 {total} MB, 저장 위치:\n{folder}\n이 모델은 Gemma Terms of Use에 따라 Google에서 제공합니다: {terms}\n자막은 이 PC 외부로 전송되지 않습니다."
+translation_local_unavailable = "이 버전에서는 이 PC에서 번역할 수 없습니다. 설정의 자막 항목에서 \"온라인 서비스\"를 선택하거나 Ollama 같은 로컬 서비스를 설정하세요."
+translation_key_label_keyring = "API 키 (시스템 키링에 저장)"
