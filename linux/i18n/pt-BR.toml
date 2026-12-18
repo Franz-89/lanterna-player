@@ -9,7 +9,5 @@ output_device_missing = "Dispositivo de áudio indisponível. Usando o padrão d
 cast_no_ffmpeg = "Instale o FFmpeg para transmitir este arquivo para a TV"
 
 # Subtitle translation on Linux
-translation_confirm_download_link = "Para traduzir legendas neste PC, o Lanterna baixa:\n{items}\nTotal de {total} MB, salvo em\n{folder}\nO modelo é fornecido pelo Google sob os Gemma Terms of Use: {terms}\nAs legendas nunca saem deste PC."
-translation_local_unavailable = "A tradução neste PC não está disponível nesta versão. Escolha \"Serviço online\" em Configurações, em Legendas, ou configure um serviço local como o Ollama."
-translation_key_label_keyring = "Chave de API (salva no chaveiro do sistema)"
-translation_key_not_saved = "Não foi possível salvar a chave no chaveiro do sistema. As configurações do serviço não foram alteradas."
+translation_local_unavailable = "A tradução neste computador não está disponível nesta versão."
+translation_no_gpu = "A tradução neste computador precisa de uma placa de vídeo: sem ela, algumas linhas levam minutos."

@@ -15,8 +15,6 @@ use crate::strings::{self, Key};
 pub enum Buttons {
     /// "OK" and "Cancel": the first is the main action.
     OkCancel,
-    /// "Continue" and "Cancel".
-    Continue,
     /// "Download" and "Cancel".
     Download,
     /// "Yes" and "No".
@@ -30,7 +28,6 @@ impl Buttons {
             Buttons::OkCancel => (Key::DialogOk, Key::SetupCancel),
             Buttons::YesNo => (Key::SettingYes, Key::SettingNo),
             Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
-            Buttons::Continue => (Key::TranslationContinue, Key::SetupCancel),
         };
         (strings::text(accept), strings::text(refuse))
     }
@@ -124,12 +121,7 @@ mod tests {
     fn both_answers_have_a_text_in_every_language() {
         for lang in strings::Lang::ALL {
             strings::set_language(*lang);
-            for buttons in [
-                Buttons::OkCancel,
-                Buttons::Continue,
-                Buttons::YesNo,
-                Buttons::Download,
-            ] {
+            for buttons in [Buttons::OkCancel, Buttons::YesNo, Buttons::Download] {
                 let (accept, refuse) = buttons.labels();
                 assert!(!accept.is_empty() && !refuse.is_empty(), "{lang:?}");
                 assert_ne!(accept, refuse, "{lang:?}");

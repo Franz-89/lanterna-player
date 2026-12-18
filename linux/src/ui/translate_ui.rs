@@ -1,6 +1,5 @@
 //! Translating subtitles on the window side: the menu entry, the run (its thread lives in
-//! `speech/translate.rs`), the translated track in the player and the dialog of the online
-//! service. Like the generation, everything here is quick; the work runs on its own threads and
+//! `speech/translate.rs`) and the translated track in the player. Like the generation, everything here is quick; the work runs on its own threads and
 //! only sends events.
 
 use std::path::PathBuf;
@@ -8,22 +7,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gtk::{gio, glib};
+use lanterna_core::speech::lang;
 use lanterna_core::speech::source::{TrackSource, track_source};
-use lanterna_core::speech::{TranslationEngine, lang, service};
 use lanterna_core::{MediaInfo, Player, Track, TrackKind};
 
+use super::Inner;
 use super::confirm::{self, Buttons};
 use super::speech_ui::swap_track;
-use super::translation_dialog;
-use super::{Inner, alive};
 use crate::menu::{TranslateMenu, TranslateRun};
-use crate::speech::form::{self, Form};
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::translate::{self, Config, Source};
 use crate::speech::worker::Handle;
 use crate::speech::{
-    self, AskKind, Question, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent, keyring,
+    self, AskKind, Question, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
 };
 use crate::strings::{self, Key};
 use crate::theme;
@@ -69,7 +65,6 @@ pub(super) struct TranslateUi {
     /// The target of the translated track, for its title.
     target: Option<String>,
     /// The service dialog is open.
-    setting_up: bool,
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<Config>,
     follow: Option<Follow>,
@@ -83,7 +78,6 @@ impl TranslateUi {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             track: None,
             target: None,
-            setting_up: false,
             pending: None,
             follow: None,
         }
@@ -101,18 +95,33 @@ pub(super) fn track_title(target: &str) -> String {
     strings::text_with(Key::TranslationTrackTitle, &[("language", &name)])
 }
 
+/// The reason a request to the translation server failed, in the user's language.
+fn failure_text(fail: logic::TranslateFail) -> String {
+    use logic::TranslateFail as F;
+    let key = match fail {
+        F::Network => Key::TranslationReasonNetwork,
+        F::Timeout => Key::TranslationReasonTimeout,
+        F::Server(code) => {
+            return strings::text_with(
+                Key::TranslationReasonServer,
+                &[("code", &code.to_string())],
+            );
+        }
+        F::Other => Key::TranslationReasonOther,
+    };
+    strings::text(key).to_string()
+}
+
 /// The message for a failed translation.
 fn failure_message(fail: TFail) -> String {
     let reason = |key: Key| strings::text(key).to_string();
     match fail {
-        TFail::Service(f) => strings::text_with(
-            Key::TranslationFailed,
-            &[("reason", &form::failure_text(f))],
-        ),
+        TFail::Service(f) => {
+            strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))])
+        }
         TFail::Download(_) => reason(Key::SpeechErrorNetwork),
         TFail::Engine => reason(Key::TranslationErrorEngine),
         TFail::Source => reason(Key::TranslationErrorSource),
-        TFail::Setup => reason(Key::TranslationErrorSetup),
         TFail::MissingFfmpeg => reason(Key::SpeechErrorFfmpeg),
         TFail::Unknown => reason(Key::TranslationErrorUnknown),
     }
@@ -121,7 +130,6 @@ fn failure_message(fail: TFail) -> String {
 fn buttons_for(kind: AskKind) -> Buttons {
     match kind {
         AskKind::Download => Buttons::Download,
-        AskKind::Continue => Buttons::Continue,
         AskKind::Ok => Buttons::OkCancel,
     }
 }
@@ -273,13 +281,6 @@ impl Inner {
         if self.speech_deleting_notice() {
             return;
         }
-        let settings = self.controller.settings();
-        let engine = settings.translation_engine;
-        let online = translation_dialog::configured_form(&settings);
-        if engine == TranslationEngine::Online && online.is_none() {
-            self.translation_setup();
-            return;
-        }
         let Some(info) = self.controller.media() else {
             return;
         };
@@ -287,14 +288,6 @@ impl Inner {
         let Some(target_name) = lang::english_name(&target) else {
             return;
         };
-        // The notice that the text goes online is asked once for each service and address.
-        let ask_about = online
-            .as_ref()
-            .filter(|f| {
-                !service::is_local_address(&f.address)
-                    && !settings.translation_notice.contains(&form::notice_id(f))
-            })
-            .map(|f| form::service_name(&f.service));
         let handle = Handle::new();
         let (session, config) = {
             let mut translate = self.translate.borrow_mut();
@@ -311,10 +304,8 @@ impl Inner {
                 duration: info.duration,
                 ffmpeg,
                 dirs: speech.dirs.clone(),
-                engine,
-                online,
-                key_from_keyring: true,
-                ask_about,
+                #[cfg(test)]
+                test_server: None,
                 source: Source::Generated { key: String::new() },
                 source_tag: String::new(),
                 target: target.clone(),
@@ -618,15 +609,6 @@ impl Inner {
             TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
                 self.translate_show_track(srt, true)
             }
-            TranslateEvent::NoticeAccepted { session, notice }
-                if self.translate_run_is(session) =>
-            {
-                let mut settings = self.controller.settings();
-                if !settings.translation_notice.contains(&notice) {
-                    settings.translation_notice.push(notice);
-                    self.controller.update_settings(settings);
-                }
-            }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
                 let run = self.translate.borrow_mut().run.take();
                 let generated =
@@ -672,128 +654,10 @@ impl Inner {
         }
     }
 
-    /// Opens the dialog of the online service. The key is read from the keyring first, off the window thread.
-    pub(super) fn translation_setup(self: &Rc<Self>) {
-        if std::mem::replace(&mut self.translate.borrow_mut().setting_up, true) {
-            return;
-        }
-        let settings = self.controller.settings();
-        let initial = translation_dialog::initial_form(&settings);
-        // Only a service that was saved has a key.
-        let saved = settings.translation_service.is_some();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let initial = gio::spawn_blocking(move || {
-                let mut initial = initial;
-                if saved {
-                    initial.key =
-                        keyring::load(&initial.service, &initial.address).unwrap_or_default();
-                }
-                initial
-            })
-            .await;
-            alive(&weak, |i| match initial {
-                Ok(initial) => {
-                    let weak = Rc::downgrade(i);
-                    translation_dialog::show(&i.window, initial, move |saved| {
-                        alive(&weak, |i| i.translation_setup_done(saved))
-                    });
-                }
-                Err(_) => i.translate.borrow_mut().setting_up = false,
-            });
-        });
-    }
-
-    fn translation_setup_done(self: &Rc<Self>, form: Option<Form>) {
-        // A saved form keeps the setup busy until the keyring answered: opening it again before
-        // would show the old settings, and two saves could finish out of order.
-        match form {
-            Some(form) if form.is_usable() => self.translation_save(form),
-            _ => self.translate.borrow_mut().setting_up = false,
-        }
-    }
-
-    /// The dialog was saved: the key goes into the keyring, then the service into the settings.
-    /// Only when the new key is stored (or cleared) do the settings change and the old key go; if the
-    /// keyring refuses, the old service and key stay as they were.
-    fn translation_save(self: &Rc<Self>, form: Form) {
-        let settings = self.controller.settings();
-        // The key belongs to this service and address; the one of the pair that was set up before goes.
-        let old = settings.translation_service.clone().map(|id| {
-            let preset = service::find(&id)
-                .map(|p| p.address.to_string())
-                .unwrap_or_default();
-            (id, settings.translation_address.clone().unwrap_or(preset))
-        });
-        let old = old.filter(|(id, address)| {
-            Form {
-                service: id.clone(),
-                address: address.clone(),
-                ..Form::default()
-            }
-            .pair()
-                != form.pair()
-        });
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let saved = form.clone();
-            let stored = gio::spawn_blocking(move || {
-                let key = saved.key.trim();
-                replace_key(
-                    || {
-                        if key.is_empty() {
-                            keyring::delete(&saved.service, &saved.address)
-                        } else {
-                            keyring::save(&saved.service, &saved.address, key)
-                        }
-                    },
-                    || {
-                        if let Some((old_service, old_address)) = old
-                            && let Err(e) = keyring::delete(&old_service, &old_address)
-                        {
-                            log::warn!("translate: {e}");
-                        }
-                    },
-                )
-            })
-            .await
-            .unwrap_or_else(|_| Err("the keyring task failed".to_string()));
-            alive(&weak, |i| {
-                i.translate.borrow_mut().setting_up = false;
-                match stored {
-                    Ok(()) => {
-                        let mut settings = i.controller.settings();
-                        settings.translation_service = Some(form.service.clone());
-                        settings.translation_address = Some(form.address.trim().to_string());
-                        settings.translation_model = Some(form.model.trim().to_string());
-                        // A service was just set up: it is the one to use.
-                        settings.translation_engine = TranslationEngine::Online;
-                        i.controller.update_settings(settings);
-                    }
-                    Err(e) => {
-                        log::warn!("translate: {e}");
-                        i.osd_error(|| strings::text(Key::TranslationKeyNotSaved).to_string());
-                    }
-                }
-                i.refresh_settings_rows();
-            });
-        });
-    }
-
     /// The window is closing: nothing may keep running.
     pub(super) fn translate_shutdown(self: &Rc<Self>) {
         self.translate_cancel(false);
     }
-}
-
-/// Stores the new key, and only when that worked drops the old service's key.
-fn replace_key(
-    store: impl FnOnce() -> Result<(), String>,
-    drop_old: impl FnOnce(),
-) -> Result<(), String> {
-    store()?;
-    drop_old();
-    Ok(())
 }
 
 /// The stream and cache tag of the subtitle track `id` of the loaded file.
@@ -818,15 +682,6 @@ mod tests {
     use crate::strings::Lang;
 
     #[test]
-    fn the_old_key_goes_only_after_the_new_one_is_stored() {
-        let mut dropped = false;
-        assert!(replace_key(|| Err("locked".into()), || dropped = true).is_err());
-        assert!(!dropped, "a failed save keeps the old key");
-        assert!(replace_key(|| Ok(()), || dropped = true).is_ok());
-        assert!(dropped);
-    }
-
-    #[test]
     fn the_track_title_names_the_target_language() {
         strings::set_language(Lang::En);
         assert_eq!(track_title("it"), "Italian (translated)");
@@ -836,8 +691,8 @@ mod tests {
     #[test]
     fn the_failure_messages_name_the_reason() {
         strings::set_language(Lang::En);
-        let key = failure_message(TFail::Service(logic::TranslateFail::KeyRefused));
-        assert!(key.contains("401"), "{key}");
+        let server = failure_message(TFail::Service(logic::TranslateFail::Server(401)));
+        assert!(server.contains("401"), "{server}");
         assert_ne!(
             failure_message(TFail::Engine),
             failure_message(TFail::Source)
@@ -847,7 +702,6 @@ mod tests {
             for fail in [
                 TFail::Engine,
                 TFail::Source,
-                TFail::Setup,
                 TFail::MissingFfmpeg,
                 TFail::Unknown,
                 TFail::Download(speech::Fail::Network),
@@ -860,7 +714,6 @@ mod tests {
     #[test]
     fn each_kind_of_question_has_its_own_buttons() {
         assert_eq!(buttons_for(AskKind::Download), Buttons::Download);
-        assert_eq!(buttons_for(AskKind::Continue), Buttons::Continue);
         assert_eq!(buttons_for(AskKind::Ok), Buttons::OkCancel);
     }
 }
