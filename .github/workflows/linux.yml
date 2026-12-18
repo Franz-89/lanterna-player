@@ -95,4 +95,4 @@ jobs:
           cache: true
           cache-key: flatpak-builder-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
           restore-cache: true
-          upload-artifact: false
+          upload-artifact: true
