@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
 use crate::insta360_open;
-use crate::insta360_speed::{self, Sample, Verdict};
+use crate::insta360_speed::{Sample, Verdict, Window};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::{FolderPlaylist, Repeat};
 use crate::projection::{self, Projection, ProjectionOverride};
@@ -225,7 +225,7 @@ struct FileCtx {
     /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
     /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
     hwdec_resync: bool,
-    /// Watches the first seconds of a merged Insta360 file for a PC that cannot play it in real time.
+    /// Watches a merged Insta360 file while it plays, for a PC that cannot play it in real time.
     watch: Option<SpeedWatch>,
     /// The `_00_` (or single) file of the merged Insta360 file that is loaded.
     merged_main: Option<PathBuf>,
@@ -233,10 +233,12 @@ struct FileCtx {
     preview: Option<PreviewSwitch>,
 }
 
-/// Samples of the playback clock since playback last (re)started.
+/// Readings of the playback clock of a merged Insta360 file.
 struct SpeedWatch {
     generation: u64,
-    samples: Vec<Sample>,
+    /// The file showed its first frame: readings before it measure loading, not playback.
+    started: bool,
+    window: Window,
     last_read: Option<Instant>,
 }
 
@@ -252,18 +254,8 @@ struct PreviewSwitch {
 }
 
 impl SpeedWatch {
-    /// Starts the window again: after a seek, pause or start.
-    fn reset(&mut self) {
-        self.samples.clear();
-    }
-
-    /// Adds a reading; earlier ones that cannot be compared with it (other speed, or a gap that
-    /// means playback stalled or was suspended) are dropped.
-    fn push(&mut self, s: Sample) {
-        if self.samples.last().is_some_and(|l| !insta360_speed::continues(l, &s)) {
-            self.reset();
-        }
-        self.samples.push(s);
+    fn new(generation: u64) -> Self {
+        SpeedWatch { generation, started: false, window: Window::default(), last_read: None }
     }
 }
 
@@ -1115,7 +1107,7 @@ impl Shared {
         }
         f.generation += 1;
         f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
-        f.watch = f.merged_main.is_some().then(|| SpeedWatch { generation: f.generation, samples: Vec::new(), last_read: None });
+        f.watch = f.merged_main.is_some().then(|| SpeedWatch::new(f.generation));
         f.preview = None;
         f.loaded = false;
         f.key = None;
@@ -1468,43 +1460,48 @@ impl Shared {
         f.chosen = Some(choice);
     }
 
-    /// Samples the playback clock of a merged Insta360 file while it plays, and acts once on the verdict.
+    /// Samples the playback clock of a merged Insta360 file while it plays, and acts once when the
+    /// PC falls behind. The X5 can play in real time for several seconds before it falls behind, so
+    /// the watch runs as long as the file plays.
     fn watch_speed(&self) {
         let generation = {
             let f = lock(&self.file);
             match &f.watch {
-                Some(w) if f.loaded && !f.eof_notified && w.last_read.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL) => w.generation,
+                Some(w) if f.loaded && w.started && !f.eof_notified && w.last_read.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL) => {
+                    w.generation
+                }
                 _ => return,
             }
         };
-        let (paused, speed) = {
+        let (paused, buffering, speed) = {
             let st = lock(&self.state);
-            (st.paused, st.speed)
+            (st.paused, st.buffering, st.speed)
         };
-        let read = |name: &str| self.mpv.get_property_f64(name).ok();
-        let sample = (!paused).then(|| {
-            Some(Sample {
-                wall: monotonic_seconds(),
-                playback: read("playback-time")?,
-                avsync: read("avsync").unwrap_or(0.0),
-                speed,
+        // While a seek runs mpv reports its target as the playback time; waiting for the network or
+        // a disk is not this PC's decoding speed.
+        let playing = !paused && !buffering && self.mpv.get_property_bool("seeking").is_ok_and(|s| !s);
+        let sample = playing
+            .then(|| {
+                let playback = self.mpv.get_property_f64("playback-time").ok()?;
+                // Taken after the read, which waits while mpv is busy with a frame.
+                let wall = monotonic_seconds();
+                let avsync = self.mpv.get_property_f64("avsync").unwrap_or(0.0);
+                Some(Sample { wall, playback, avsync, speed })
             })
-        });
+            .flatten();
         let verdict = {
             let mut f = lock(&self.file);
             let Some(w) = f.watch.as_mut().filter(|w| w.generation == generation) else { return };
             w.last_read = Some(Instant::now());
-            match sample.flatten() {
-                // Paused (or no clock yet): the window starts again when playback does.
-                None => {
-                    w.reset();
-                    return;
-                }
-                Some(s) => w.push(s),
-            }
-            let verdict = insta360_speed::judge(&w.samples);
-            if verdict != Verdict::Wait {
-                // Checked once per opened file.
+            let Some(s) = sample else {
+                // Not playing (or no clock): the window starts again when playback does.
+                w.window.clear();
+                return;
+            };
+            let verdict = w.window.push(s);
+            if verdict == Verdict::TooSlow {
+                log::info!("this PC plays the Insta360 file at less than real time");
+                // Acted on once per opened file.
                 f.watch = None;
             }
             verdict
@@ -1517,7 +1514,14 @@ impl Shared {
     /// The PC cannot play the loaded Insta360 file in real time: switch to its LRV preview when one
     /// sits next to it (same position, same view direction), else keep playing and tell the listener.
     fn on_too_slow(&self) {
-        let Some(main) = lock(&self.file).merged_main.clone() else { return };
+        let Some(main) = ({
+            let mut f = lock(&self.file);
+            // Acted on once per opened file, whoever decided.
+            f.watch = None;
+            f.merged_main.clone()
+        }) else {
+            return;
+        };
         if !self.switch_to_preview(&main) {
             self.call_listener("on_slow_playback", |l| l.on_slow_playback());
         }
@@ -1686,9 +1690,15 @@ impl Shared {
                 // Tell the listener first: it marks the first frame, and the property read below
                 // is a round trip to mpv's busy playloop.
                 self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
-                // The speed window starts again after every seek and start.
-                if let Some(w) = lock(&self.file).watch.as_mut() {
-                    w.reset();
+                // The speed window starts again after every seek and start. A restart before the file
+                // loaded belongs to the previous file.
+                {
+                    let mut f = lock(&self.file);
+                    let loaded = f.loaded;
+                    if let Some(w) = f.watch.as_mut() {
+                        w.started |= loaded;
+                        w.window.clear();
+                    }
                 }
                 self.refresh_dialogue_filter();
                 // Every restart is a completed seek (or the start of playback): refresh the position
@@ -1716,7 +1726,7 @@ impl Shared {
                 if matches!(name.as_str(), "pause" | "speed")
                     && let Some(w) = lock(&self.file).watch.as_mut()
                 {
-                    w.reset();
+                    w.window.clear();
                 }
                 if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
                     self.refresh_dialogue_filter();
@@ -2076,21 +2086,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_speed_window_starts_again_after_a_pause_a_stall_or_a_speed_change() {
-        let at = |wall: f64, speed: f64| Sample { wall, playback: wall, avsync: 0.0, speed };
-        let mut w = SpeedWatch { generation: 0, samples: Vec::new(), last_read: None };
-        for t in [0.0, 0.25, 0.5] {
-            w.push(at(t, 1.0));
-        }
-        assert_eq!(w.samples.len(), 3);
-        w.reset();
-        assert!(w.samples.is_empty(), "a seek, restart or pause clears the window");
-        w.push(at(1.0, 1.0));
-        w.push(at(1.25, 1.0));
-        w.push(at(5.0, 1.0));
-        assert_eq!(w.samples.len(), 1, "a gap of seconds between readings means a stall: start again");
-        w.push(at(5.25, 2.0));
-        assert_eq!(w.samples.len(), 1, "another playback speed starts again");
+    fn the_speed_watch_waits_for_the_first_frame() {
+        let w = SpeedWatch::new(3);
+        assert!(!w.started, "readings before the first frame measure loading, not playback");
+        assert_eq!(w.generation, 3);
     }
 
     #[test]
