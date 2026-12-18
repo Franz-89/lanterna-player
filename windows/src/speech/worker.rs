@@ -142,7 +142,7 @@ fn run(cfg: &Config) -> Outcome {
                 send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Downloading(part) });
             }
             send(cfg, SpeechEvent::Progress { session: cfg.session, percent });
-        });
+        }, |_| {});
         if let Err(outcome) = downloaded {
             return outcome;
         }

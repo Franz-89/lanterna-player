@@ -92,6 +92,8 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
             Some((n, text)) if n == out.len() + 1 => out.push(text.to_string()),
             Some((n, _)) => return bad(format!("expected line {}, got {n}", out.len() + 1)),
             None if out.is_empty() => plain.push(line),
+            // Prose after an empty entry must not make it a translation.
+            None if out.last().is_some_and(String::is_empty) => return bad("an empty line".into()),
             None => {
                 let last = out.last_mut().expect("not empty");
                 last.push_str(" / ");
@@ -124,13 +126,29 @@ pub fn chat_body(model: &str, prompt: &str, max_tokens: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// `choices[0].message.content` of a chat completion answer.
-pub fn parse_chat_content(body: &[u8]) -> Result<String, SpeechError> {
+/// The text of a chat completion answer and whether the server cut it short.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatReply {
+    pub content: String,
+    /// `finish_reason` is `length`: the token cap ended the answer, so its last line may be partial.
+    pub truncated: bool,
+}
+
+/// `choices[0].message.content` and `choices[0].finish_reason` of a chat completion answer.
+pub fn parse_chat_reply(body: &[u8]) -> Result<ChatReply, SpeechError> {
     let json: Value = serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
-    json.pointer("/choices/0/message/content")
+    let content = json
+        .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| SpeechError::Parse("no message in the answer".into()))
+        .ok_or_else(|| SpeechError::Parse("no message in the answer".into()))?;
+    let truncated = json.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length");
+    Ok(ChatReply { content, truncated })
+}
+
+/// `choices[0].message.content` of a chat completion answer.
+pub fn parse_chat_content(body: &[u8]) -> Result<String, SpeechError> {
+    parse_chat_reply(body).map(|r| r.content)
 }
 
 fn max_tokens_for(lines: &[String]) -> u32 {
@@ -155,16 +173,24 @@ impl ChatClient {
 
     /// One user message in, the answer text out.
     pub fn complete(&self, prompt: &str, max_tokens: u32) -> Result<String, SpeechError> {
+        self.complete_reply(prompt, max_tokens).map(|r| r.content)
+    }
+
+    /// Like [`Self::complete`], saying whether the answer was cut short.
+    pub fn complete_reply(&self, prompt: &str, max_tokens: u32) -> Result<ChatReply, SpeechError> {
         let body = chat_body(&self.model, prompt, max_tokens);
         let response = self.transport.post_json(&chat_url(&self.base_url), &[], &body, self.timeout)?.error_for_status()?;
-        parse_chat_content(&response.body)
+        parse_chat_reply(&response.body)
     }
 
     /// Translates a batch (up to [`BATCH_LINES`]) with the given context lines. `BadBatch` means
     /// the answer did not match; see [`parse_batch`].
     pub fn translate_batch(&self, context: &[String], lines: &[String], target_name: &str) -> Result<Vec<String>, SpeechError> {
-        let answer = self.complete(&build_prompt(context, lines, target_name), max_tokens_for(lines))?;
-        parse_batch(&answer, lines.len())
+        let reply = self.complete_reply(&build_prompt(context, lines, target_name), max_tokens_for(lines))?;
+        if reply.truncated {
+            return Err(SpeechError::BadBatch("the answer was cut short".into()));
+        }
+        parse_batch(&reply.content, lines.len())
     }
 
     /// Translates the cues keeping their timings, in batches of [`BATCH_LINES`] with the two
@@ -276,6 +302,39 @@ mod tests {
     fn broken_answers_are_bad_batches() {
         for (answer, n) in [("1. a\n2. b", 3), ("1. a\n2. b\n3. c", 2), ("1. a\n3. c", 2), ("2. a\n1. b", 2), ("1. a\n2.", 2), ("", 1), ("nothing numbered", 2)] {
             assert!(matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn prose_after_an_empty_entry_does_not_fill_it() {
+        for (answer, n) in [("1. a\n2.\nsome prose\n3. c", 3), ("1.\nprose", 1), ("1. a\n2.\n", 2)] {
+            assert!(matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))), "{answer:?}");
+        }
+        // A wrapped line after a filled entry still joins it.
+        assert_eq!(parse_batch("1. a\nb", 1).unwrap(), ["a\nb"]);
+    }
+
+    #[test]
+    fn a_truncated_answer_is_a_bad_batch_even_with_the_right_count() {
+        struct Fixed(Vec<u8>);
+        impl HttpTransport for Fixed {
+            fn post_json(&self, _: &str, _: &[(String, String)], _: &[u8], _: Duration) -> Result<HttpResponse, SpeechError> {
+                Ok(HttpResponse { status: 200, headers: vec![], body: self.0.clone() })
+            }
+        }
+        let full = (1..=10).map(|i| format!("{i}. riga {i}")).collect::<Vec<_>>().join("\n");
+        let lines: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
+        let reply = |finish: &str| json!({"choices": [{"message": {"content": full}, "finish_reason": finish}]}).to_string().into_bytes();
+        assert!(parse_chat_reply(&reply("length")).unwrap().truncated);
+        assert!(!parse_chat_reply(&reply("stop")).unwrap().truncated);
+        assert!(!parse_chat_reply(br#"{"choices":[{"message":{"content":"x"}}]}"#).unwrap().truncated);
+        for (finish, ok) in [("length", false), ("stop", true)] {
+            let client = ChatClient::new(Arc::new(Fixed(reply(finish))), "http://x", "m");
+            let got = client.translate_batch(&[], &lines, "Italian");
+            assert_eq!(got.is_ok(), ok, "{finish}: {got:?}");
+            if !ok {
+                assert!(matches!(got, Err(SpeechError::BadBatch(_))));
+            }
         }
     }
 

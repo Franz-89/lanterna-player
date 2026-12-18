@@ -55,12 +55,14 @@ pub fn verify_component(root: &Path, component: &Component) -> bool {
 
 /// Downloads every component in turn into `root`, verifies it and unpacks zips. `report(part,
 /// percent)` gets the percent of the whole download, with the file being fetched. Anything not
-/// pinned is refused before the first byte is fetched.
+/// pinned is refused before the first byte is fetched. `published(component)` runs as soon as a
+/// component is complete on disk (a zip: unpacked), whatever happens to the rest of the download.
 pub fn download_all(
     components: &[&Component],
     root: &Path,
     stop: &AtomicBool,
     mut report: impl FnMut(Part, u8),
+    mut published: impl FnMut(&Component),
 ) -> Result<(), Outcome> {
     if components.iter().any(|c| !c.is_pinned()) {
         return Err(Outcome::Failed(Fail::Unavailable));
@@ -103,6 +105,7 @@ pub fn download_all(
                 Outcome::Failed(Fail::Extract)
             })?;
         }
+        published(c);
     }
     Ok(())
 }
@@ -221,7 +224,7 @@ mod tests {
         let unpinned = Component { size: 0, ..lanterna_core::speech::catalog::WHISPER_SMALL };
         let dir = tempfile::tempdir().unwrap();
         let stop = AtomicBool::new(false);
-        let result = download_all(&[&unpinned], dir.path(), &stop, |_, _| panic!("nothing is fetched"));
+        let result = download_all(&[&unpinned], dir.path(), &stop, |_, _| panic!("nothing is fetched"), |_| panic!("nothing is published"));
         assert_eq!(result, Err(Outcome::Failed(Fail::Unavailable)));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
@@ -231,8 +234,55 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stop = AtomicBool::new(true);
         let small = lanterna_core::speech::catalog::WHISPER_SMALL;
-        assert_eq!(download_all(&[&small], dir.path(), &stop, |_, _| {}), Err(Outcome::Cancelled));
+        assert_eq!(download_all(&[&small], dir.path(), &stop, |_, _| {}, |_| {}), Err(Outcome::Cancelled));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// Serves `body` once on a local port and returns the URL, leaked because components hold `&'static str`.
+    fn serve_once(body: &'static [u8]) -> (&'static str, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: &'static str = Box::leak(format!("http://127.0.0.1:{}/m.bin", listener.local_addr().unwrap().port()).into_boxed_str());
+        let handle = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let _ = stream.read(&mut [0u8; 2048]);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        (url, handle)
+    }
+
+    fn hello_component(url: &'static str, file_name: &'static str) -> Component {
+        Component {
+            url,
+            file_name,
+            size: 11,
+            sha256: "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+            zip: false,
+            marker: None,
+            ..lanterna_core::speech::catalog::HY_MT3_LIGHT
+        }
+    }
+
+    /// The window must hear about each published component even when the run is cancelled right after.
+    #[test]
+    fn each_component_is_announced_as_soon_as_it_is_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = serve_once(b"hello world");
+        let first = hello_component(url, "first.bin");
+        let second = hello_component("http://127.0.0.1:1/x", "second.bin");
+        let stop = AtomicBool::new(false);
+        let mut published = Vec::new();
+        // The cancellation arrives right after the first component: the second is never fetched.
+        let result = download_all(&[&first, &second], dir.path(), &stop, |_, _| {}, |c| {
+            published.push(c.file_name);
+            stop.store(true, Ordering::SeqCst);
+        });
+        server.join().unwrap();
+        assert_eq!(result, Err(Outcome::Cancelled));
+        assert_eq!(published, ["first.bin"]);
+        assert!(first.main_file(dir.path()).is_file());
     }
 
     #[test]

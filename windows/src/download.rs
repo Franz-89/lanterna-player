@@ -442,6 +442,10 @@ pub fn fetch_verified(
         if on_disk != size || sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))? != expected {
             return Err(FetchError::Corrupt);
         }
+        // Hashing a large file takes a while: a cancellation that came meanwhile must not publish it.
+        if !progress(on_disk) {
+            return Err(FetchError::Cancelled);
+        }
         let _ = std::fs::remove_file(dest);
         std::fs::rename(&part, dest).map_err(|e| FetchError::Disk(e.to_string()))
     })();
@@ -540,6 +544,25 @@ mod tests {
         server.join().unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "no part file, no destination");
         assert_eq!(fetch_verified("http://127.0.0.1:1/x", "test", &dest, 11, "zz", &mut |_| true), Err(FetchError::Corrupt));
+    }
+
+    #[test]
+    fn fetch_verified_does_not_publish_a_file_cancelled_while_it_was_hashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("hello.bin");
+        let (url, server) = serve(b"hello world".to_vec());
+        // The last chunk is accepted; the question asked once the hash matched is answered "stop".
+        let mut at_full_size = 0;
+        let result = fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |done| {
+            if done == 11 {
+                at_full_size += 1;
+            }
+            at_full_size < 2
+        });
+        server.join().unwrap();
+        assert_eq!(result, Err(FetchError::Cancelled));
+        assert_eq!(at_full_size, 2);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "neither the file nor a part is left");
     }
 
     #[test]

@@ -69,7 +69,7 @@ impl App {
         settings_panel::ModelsView::from_hardware(
             self.auto.hardware.clone(),
             crate::speech::gpu::available_ram(),
-            self.settings.translation_cpu_check.as_ref(),
+            self.translation_cpu_check(),
         )
     }
 

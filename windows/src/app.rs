@@ -1549,6 +1549,7 @@ impl App {
             self.clear_cover();
         }
         self.loading = true;
+        self.translate_loading();
         self.auto_show_subtitles();
         crate::speech::file_changed();
         self.clear_ab_loop();

@@ -145,6 +145,12 @@ pub fn unavailable_reason_text(why: Why) -> String {
     strings::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
 }
 
+/// How a run ends when no plan fits: a lasting reason is a refusal that undoes an opt-in, a passing one
+/// (little free memory right now) is only not-ready.
+fn unavailable_outcome(why: Why) -> TOutcome {
+    if why.is_temporary() { TOutcome::NotReady } else { TOutcome::Declined }
+}
+
 fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
     let secs_str = format!("{secs:.1}");
     let limit_str = format!("{}", limit.round() as u64);
@@ -186,21 +192,33 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
     text
 }
 
+/// Held while a model file is verified and the legacy one is removed on its account, and while a model
+/// is deleted: runs of different sessions never see one of them half done.
+static MODEL_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Removes legacy translation files only after `model_component` has been verified by SHA-256
-/// (either just downloaded via `fetch_verified` or verified on disk here). Never trusts size alone.
-fn cleanup_legacy_if_verified(root: &Path, model_component: &Component, just_downloaded: bool) -> u64 {
+/// (either just downloaded via `fetch_verified`, and still there, or verified on disk here) and the run
+/// was not cancelled meanwhile. Never trusts size alone.
+fn cleanup_legacy_if_verified(root: &Path, model_component: &Component, just_downloaded: bool, stop: &AtomicBool) -> u64 {
     if logic::legacy_translation_files(root).is_empty() {
         return 0;
     }
-    let verified = just_downloaded || install::verify_component(root, model_component);
-    logic::cleanup_legacy(root, verified)
+    let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let verified = if just_downloaded { model_component.main_file(root).is_file() } else { install::verify_component(root, model_component) };
+    // Hashing takes long: a cancellation that came meanwhile leaves the old model where it is.
+    logic::cleanup_legacy(root, verified && !stop.load(Ordering::SeqCst))
 }
 
 /// Stops the running `llama-server` and waits for it to exit before removing `model_path`,
-/// leaving the engine binary untouched. Returns true when the file is gone.
-fn delete_model_after_stopping_server(slot: &ServerSlot, backend: &mut Backend, model_path: &Path) -> bool {
+/// leaving the engine binary untouched. Returns true when the file is gone. A run that is
+/// cancelled meanwhile (its cancellation may have emptied the slot already) deletes nothing.
+fn delete_model_after_stopping_server(slot: &ServerSlot, stop: &AtomicBool, backend: &mut Backend, model_path: &Path) -> bool {
     slot.stop_and_wait();
     backend.port = None;
+    let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if stop.load(Ordering::SeqCst) {
+        return false;
+    }
     match std::fs::remove_file(model_path) {
         Ok(()) => {
             log::info!("translate: deleted slow model {}", model_path.display());
@@ -266,19 +284,19 @@ fn run(cfg: &Config) -> TOutcome {
     let saved_check = (!cfg.force_calibration).then_some(cfg.cpu_check.as_ref()).flatten();
     let cap = models::capacity(&cfg.hardware, gpu::available_ram(), saved_check);
     let Some(plan) = models::choose(cfg.choice, &cap) else {
-        if cfg.silent {
-            return TOutcome::Declined;
-        }
         let why = models::availability(TranslationModel::Light, &cap).err().unwrap_or(Why::TooSlow);
-        dialogs::ask_unless_stopped(owner, &unavailable_reason_text(why), Buttons::OkCancel, &cfg.stop);
-        return TOutcome::Declined;
+        if !cfg.silent {
+            dialogs::ask_unless_stopped(owner, &unavailable_reason_text(why), Buttons::OkCancel, &cfg.stop);
+        }
+        return unavailable_outcome(why);
     };
     let model_comp = plan.model.component();
     let missing = logic::missing_translation_components(&cfg.dirs.models, plan.model);
     let mut downloaded_model = false;
     if !missing.is_empty() {
+        // The window found everything installed a moment ago: this is not a refusal of the user.
         if cfg.silent {
-            return TOutcome::Declined;
+            return TOutcome::NotReady;
         }
         if missing.iter().any(|c| !c.is_pinned()) {
             return TOutcome::Failed(TFail::Download(Fail::Unavailable));
@@ -291,9 +309,15 @@ fn run(cfg: &Config) -> TOutcome {
             return TOutcome::Declined;
         }
         phase(cfg, TPhase::Downloading);
-        let downloaded = install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
-            send(cfg, TranslateEvent::Progress { session: cfg.session, percent });
-        });
+        // Each component tells the window as soon as it is on disk, so that a cancellation right after
+        // cannot leave the cached readiness saying it is missing.
+        let downloaded = install::download_all(
+            &missing,
+            &cfg.dirs.models,
+            &cfg.stop,
+            |_, percent| send(cfg, TranslateEvent::Progress { session: cfg.session, percent }),
+            |_| send(cfg, TranslateEvent::ModelsChanged),
+        );
         if let Err(outcome) = downloaded {
             return match outcome {
                 Outcome::Cancelled => TOutcome::Cancelled,
@@ -303,7 +327,10 @@ fn run(cfg: &Config) -> TOutcome {
         }
         downloaded_model = missing.iter().any(|c| c.id == model_comp.id);
     }
-    if cleanup_legacy_if_verified(&cfg.dirs.models, model_comp, downloaded_model) > 0 {
+    if stopped(cfg) {
+        return TOutcome::Cancelled;
+    }
+    if cleanup_legacy_if_verified(&cfg.dirs.models, model_comp, downloaded_model, &cfg.stop) > 0 {
         send(cfg, TranslateEvent::ModelsChanged);
     }
     let overrides = models::DebugOverrides::from_env();
@@ -375,8 +402,9 @@ fn calibrate_cpu(
         return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(&e))));
     }
     let outcome = models::classify(elapsed, limit);
-    let check = models::to_save(outcome, &cfg.hardware.cpu.name, plan.model.id(), limit, overridden);
-    send(cfg, TranslateEvent::Calibrated { session: cfg.session, check });
+    // An overridden check still gives a verdict, but the window keeps it for this session only.
+    let check = models::to_save(outcome, &cfg.hardware.cpu.name, plan.model.id(), limit, false);
+    send(cfg, TranslateEvent::Calibrated { session: cfg.session, check, persist: !overridden });
     match outcome {
         CalibrationOutcome::Passed(secs) => {
             log::info!("translate: CPU calibration passed ({secs:.1} s <= {limit:.1} s)");
@@ -389,7 +417,7 @@ fn calibrate_cpu(
                 let size_bytes = std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(plan.model.component().size);
                 if ask_delete(secs, limit, size_bytes)
                     && !stopped(cfg)
-                    && delete_model_after_stopping_server(&cfg.slot, backend, &model_path)
+                    && delete_model_after_stopping_server(&cfg.slot, &cfg.stop, backend, &model_path)
                 {
                     send(cfg, TranslateEvent::ModelsChanged);
                 }
@@ -863,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_run_declines_without_prompting_when_models_are_missing() {
+    fn a_silent_run_that_finds_a_component_missing_is_not_ready_and_does_not_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
         let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
@@ -873,7 +901,93 @@ mod tests {
         let cap = models::capacity(&cfg.hardware, gpu::available_ram(), None);
         let plan = models::choose(cfg.choice, &cap).expect("discrete GPU must yield a viable plan");
         assert!(!logic::missing_translation_components(&cfg.dirs.models, plan.model).is_empty());
-        assert_eq!(run(&cfg), TOutcome::Declined);
+        assert_eq!(run(&cfg), TOutcome::NotReady, "the opt-in is not refused by a component that vanished");
+    }
+
+    #[test]
+    fn only_a_lasting_reason_makes_a_run_a_refusal() {
+        use models::CpuReason;
+        assert_eq!(unavailable_outcome(Why::Cpu(CpuReason::LowFreeRam)), TOutcome::NotReady);
+        for why in [Why::Cpu(CpuReason::NoAvx2), Why::Cpu(CpuReason::FewProcessors), Why::Cpu(CpuReason::LittleRam), Why::TooSlow, Why::NeedsGpu { gib_needed: 7.5 }] {
+            assert_eq!(unavailable_outcome(why), TOutcome::Declined, "{why:?}");
+        }
+    }
+
+    /// A model is never deleted by a run that was cancelled, even when its cancellation came after the last check.
+    #[test]
+    fn a_cancelled_run_deletes_no_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.gguf");
+        std::fs::write(&model, b"m").unwrap();
+        let mut backend = Backend::default();
+        assert!(!delete_model_after_stopping_server(&ServerSlot::default(), &AtomicBool::new(true), &mut backend, &model));
+        assert!(model.is_file());
+        assert!(delete_model_after_stopping_server(&ServerSlot::default(), &AtomicBool::new(false), &mut backend, &model));
+        assert!(!model.exists());
+    }
+
+    /// A calibration run against a fake server that answers with `body`: its outcome and whether a verdict was sent.
+    fn calibrate_against(body: String, overridden: bool) -> (TOutcome, Vec<(Option<CpuCheck>, bool)>) {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 30.0);
+        cfg.hardware = cpu_hardware();
+        cfg.setup_only = true;
+        let plan = Plan { model: TranslationModel::Light, placement: Placement::Cpu };
+        let (port, served) = chat_server(1, move |_| format!("RAW {body}"));
+        let mut backend = Backend { port: None, fixed_port: true };
+        let outcome = finish_with_calibration(
+            &cfg,
+            plan,
+            CpuState::Untested,
+            &mut backend,
+            models::CALIBRATION_MAX_SECS,
+            overridden,
+            |_, _| Ok(port),
+            |_, _, _| panic!("a verdict that was not reached must not ask to delete"),
+        );
+        served.join().unwrap();
+        let verdicts = events
+            .drain()
+            .into_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Translate(TranslateEvent::Calibrated { check, persist, .. }) => Some((check, persist)),
+                _ => None,
+            })
+            .collect();
+        (outcome, verdicts)
+    }
+
+    fn reply_body(content: &str, finish: &str) -> String {
+        serde_json::json!({"choices": [{"message": {"content": content}, "finish_reason": finish}]}).to_string()
+    }
+
+    #[test]
+    fn a_verdict_needs_ten_nonempty_numbered_lines_from_a_complete_answer() {
+        let ten = (1..=10).map(|i| format!("{i}. Riga {i}")).collect::<Vec<_>>().join("\n");
+        // Ten numbered lines, but the server stopped at its token limit: no verdict.
+        let (outcome, verdicts) = calibrate_against(reply_body(&ten, "length"), false);
+        assert!(matches!(outcome, TOutcome::Failed(_)), "{outcome:?}");
+        assert!(verdicts.is_empty());
+        // An empty entry that prose would fill in: no verdict.
+        let filled = ten.replace("5. Riga 5", "5.\nsome prose");
+        let (outcome, verdicts) = calibrate_against(reply_body(&filled, "stop"), false);
+        assert!(matches!(outcome, TOutcome::Failed(_)), "{outcome:?}");
+        assert!(verdicts.is_empty());
+        // Nine lines: no verdict.
+        let nine = (1..=9).map(|i| format!("{i}. Riga {i}")).collect::<Vec<_>>().join("\n");
+        assert!(calibrate_against(reply_body(&nine, "stop"), false).1.is_empty());
+        // A complete answer gives a verdict that is saved.
+        let (outcome, verdicts) = calibrate_against(reply_body(&ten, "stop"), false);
+        assert_eq!(outcome, TOutcome::Complete);
+        assert!(matches!(verdicts.as_slice(), [(Some(_), true)]), "{verdicts:?}");
+    }
+
+    #[test]
+    fn an_overridden_calibration_gives_a_verdict_that_is_not_saved() {
+        let ten = (1..=10).map(|i| format!("{i}. Riga {i}")).collect::<Vec<_>>().join("\n");
+        let (_, verdicts) = calibrate_against(reply_body(&ten, "stop"), true);
+        assert!(matches!(verdicts.as_slice(), [(Some(_), false)]), "{verdicts:?}");
     }
 
     #[test]
@@ -1205,7 +1319,7 @@ mod tests {
         assert_eq!(served.join().unwrap(), 2);
 
         let calibrated = events.drain().into_iter().find_map(|e| match e {
-            CoreEvent::Translate(TranslateEvent::Calibrated { session: 1, check }) => check,
+            CoreEvent::Translate(TranslateEvent::Calibrated { session: 1, check, persist: true }) => check,
             _ => None,
         });
         let check = calibrated.expect("passing calibration must emit a check to save");
@@ -1265,7 +1379,8 @@ mod tests {
             "while the server child is alive, deleting the locked model file must fail"
         );
 
-        assert!(delete_model_after_stopping_server(&slot, &mut backend, &model_path));
+        let stop = AtomicBool::new(false);
+        assert!(delete_model_after_stopping_server(&slot, &stop, &mut backend, &model_path));
         assert!(slot.exited() && !slot.is_running());
         assert_eq!(backend.port, None);
         assert!(!model_path.exists(), "model file must be deleted once the server stopped");
@@ -1294,7 +1409,8 @@ mod tests {
         // 1. New model has the right byte size but wrong SHA-256 -> Gemma stays.
         std::fs::write(&new_model_path, b"hello there").unwrap();
         assert!(fake_model.installed(dir.path()), "size-only installed() passes");
-        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), 0);
+        let go = AtomicBool::new(false);
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false, &go), 0);
         assert!(legacy.is_file(), "size alone must never delete the legacy model");
 
         // 2. Cancelled download -> Gemma stays.
@@ -1304,12 +1420,24 @@ mod tests {
         // 3. Locked legacy file does not fail or panic, and returns 0.
         std::fs::write(&new_model_path, good_payload).unwrap();
         let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&legacy).unwrap();
-        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), 0);
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false, &go), 0);
         assert!(legacy.is_file());
         drop(lock);
 
+        // A cancellation that came while the new model was being verified keeps the old one.
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false, &cancelled), 0);
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, true, &cancelled), 0);
+        assert!(legacy.is_file(), "a cancelled run must not delete the legacy model");
+
+        // A model that is not there any more is not "just downloaded" either.
+        std::fs::remove_file(&new_model_path).unwrap();
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, true, &go), 0);
+        assert!(legacy.is_file());
+        std::fs::write(&new_model_path, good_payload).unwrap();
+
         // 4. Verified new model + unlocked legacy file -> Gemma is deleted and its size returned.
-        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), legacy_bytes.len() as u64);
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false, &go), legacy_bytes.len() as u64);
         assert!(!legacy.exists());
         assert!(logic::legacy_translation_files(dir.path()).is_empty());
     }

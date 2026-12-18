@@ -3,7 +3,7 @@
 use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
 use super::logic::is_local_file;
-use super::models::{CpuState, Placement, Plan};
+use super::models::{CpuState, Placement, Plan, Why};
 use super::{TFail, TOutcome, TPhase};
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -163,10 +163,42 @@ pub fn takes_over(file: FileState, waiting: bool, automatic: bool, stopped: bool
 pub enum Answer {
     Enable,
     No { decline_file: bool, never_ask: bool },
+    /// The question was about another file or subtitle than the current one: only a ticked "never
+    /// ask again" survives; the choice itself is not applied to what is open now.
+    Stale { never_ask: bool },
 }
 
-pub fn answer(yes: bool, never: bool, same_path: bool) -> Answer {
-    if yes { Answer::Enable } else { Answer::No { decline_file: same_path, never_ask: never } }
+/// `current`: the question was asked for the file load and the subtitle that are selected now.
+pub fn answer(yes: bool, never: bool, current: bool) -> Answer {
+    if !current {
+        Answer::Stale { never_ask: !yes && never }
+    } else if yes {
+        Answer::Enable
+    } else {
+        Answer::No { decline_file: true, never_ask: never }
+    }
+}
+
+/// What to do when an opt-in finds no plan that fits this PC.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnavailableAction {
+    /// The graphics card is not known for sure yet: probe again before deciding anything.
+    Reprobe,
+    /// Nothing lasting is known (little free memory now, or the card still unknown): tell the user,
+    /// but leave the option as it is.
+    Keep,
+    /// The PC cannot do it: turn the option off.
+    Disable,
+}
+
+pub fn unavailable_action(hardware_definitive: bool, reprobed: bool, why: Why) -> UnavailableAction {
+    if !hardware_definitive && !reprobed {
+        UnavailableAction::Reprobe
+    } else if !hardware_definitive || why.is_temporary() {
+        UnavailableAction::Keep
+    } else {
+        UnavailableAction::Disable
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,7 +215,8 @@ pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_
     match outcome {
         TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
         TOutcome::Cancelled if stopped => EnableResult::Disable,
-        TOutcome::Cancelled => EnableResult::Pending,
+        // Not ready is no refusal: the opt-in goes on and the window looks again.
+        TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
         _ => EnableResult::Done,
     }
 }
@@ -339,10 +372,38 @@ mod tests {
     }
 
     #[test]
-    fn global_answers_survive_file_changes() {
-        assert_eq!(answer(true, true, false), Answer::Enable);
-        assert_eq!(answer(false, true, false), Answer::No { decline_file: false, never_ask: true });
+    fn an_answer_applies_only_to_the_question_that_is_still_open() {
+        assert_eq!(answer(true, true, true), Answer::Enable);
+        assert_eq!(answer(false, true, true), Answer::No { decline_file: true, never_ask: true });
         assert_eq!(answer(false, false, true), Answer::No { decline_file: true, never_ask: false });
+        // A late answer enables nothing and declines nothing; only the ticked box is kept.
+        assert_eq!(answer(true, true, false), Answer::Stale { never_ask: false });
+        assert_eq!(answer(false, true, false), Answer::Stale { never_ask: true });
+        assert_eq!(answer(false, false, false), Answer::Stale { never_ask: false });
+    }
+
+    #[test]
+    fn only_a_lasting_reason_turns_the_option_off() {
+        use super::super::models::CpuReason;
+        let low_ram = Why::Cpu(CpuReason::LowFreeRam);
+        for why in [Why::Cpu(CpuReason::NoAvx2), Why::Cpu(CpuReason::FewProcessors), Why::Cpu(CpuReason::LittleRam), Why::TooSlow, Why::NeedsGpu { gib_needed: 7.5 }] {
+            assert_eq!(unavailable_action(true, false, why), UnavailableAction::Disable, "{why:?}");
+            assert!(!why.is_temporary());
+        }
+        assert!(low_ram.is_temporary());
+        assert_eq!(unavailable_action(true, false, low_ram), UnavailableAction::Keep);
+        // A card that may still turn up: look again once, then keep the option rather than decide on a guess.
+        assert_eq!(unavailable_action(false, false, Why::TooSlow), UnavailableAction::Reprobe);
+        assert_eq!(unavailable_action(false, true, Why::TooSlow), UnavailableAction::Keep);
+        assert_eq!(unavailable_action(true, true, Why::TooSlow), UnavailableAction::Disable);
+    }
+
+    #[test]
+    fn a_missing_component_or_a_low_memory_start_is_not_a_refusal() {
+        use EnableResult::*;
+        assert_eq!(enable_result(true, TOutcome::NotReady, false, false), Pending);
+        assert_eq!(enable_result(false, TOutcome::NotReady, false, false), Done);
+        assert_eq!(enable_result(true, TOutcome::NotReady, true, false), Pending);
     }
 
     #[test]

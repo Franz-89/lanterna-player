@@ -138,6 +138,20 @@ pub enum Why {
     TooSlow,
 }
 
+impl Why {
+    /// True when the reason may be gone in a moment (little free memory right now) and so is no
+    /// ground for undoing anything the user chose.
+    pub fn is_temporary(self) -> bool {
+        matches!(self, Why::Cpu(reason) if reason.is_temporary())
+    }
+}
+
+/// The verdict of the processor check to use now: with any debug override active a saved verdict
+/// (from real timing) is not consulted, and the one of this session only is.
+pub fn effective_cpu_check<'a>(overrides: &DebugOverrides, saved: Option<&'a CpuCheck>, session: Option<&'a CpuCheck>) -> Option<&'a CpuCheck> {
+    if overrides.is_active() { session } else { saved }
+}
+
 /// Whether `model` can run on `cap` and where, or the real reason it cannot.
 ///
 /// Integrated GPUs are treated as "no graphics card" for translation: their memory is shared and
@@ -815,6 +829,21 @@ mod tests {
         assert!(DebugOverrides { no_gpu: true, ..Default::default() }.is_active());
         assert!(DebugOverrides { vram_gib: Some(6.0), ..Default::default() }.is_active());
         assert!(DebugOverrides { calibration_max_secs: Some(5.0), ..Default::default() }.is_active());
+    }
+
+    #[test]
+    fn a_saved_verdict_does_not_stand_in_the_way_of_a_debug_timing_override() {
+        let model = TranslationModel::Light.id();
+        let saved = CpuCheck { cpu: "Ryzen".into(), model: model.into(), secs: 11.0, limit: CALIBRATION_MAX_SECS };
+        let session = CpuCheck { secs: 30.0, limit: 5.0, ..saved.clone() };
+        let timing = DebugOverrides { calibration_max_secs: Some(5.0), ..Default::default() };
+        // No override: the saved verdict counts and the session one is not looked at.
+        assert_eq!(effective_cpu_check(&DebugOverrides::default(), Some(&saved), Some(&session)), Some(&saved));
+        // An override: the saved verdict is out of play, so the check runs (untested) and its result stays here.
+        assert_eq!(effective_cpu_check(&timing, Some(&saved), None), None);
+        assert_eq!(cpu_state(Ok(()), effective_cpu_check(&timing, Some(&saved), None), "Ryzen", model), CpuState::Untested);
+        assert_eq!(effective_cpu_check(&timing, Some(&saved), Some(&session)), Some(&session));
+        assert_eq!(cpu_state(Ok(()), effective_cpu_check(&timing, Some(&saved), Some(&session)), "Ryzen", model), CpuState::TooSlow);
     }
 
     #[test]

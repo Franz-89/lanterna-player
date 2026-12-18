@@ -131,7 +131,7 @@ fn is_affirmative(chosen: Option<usize>) -> bool {
 }
 
 /// The labels of the buttons, primary first.
-fn label_keys(buttons: Buttons) -> [Key; 2] {
+pub(crate) fn label_keys(buttons: Buttons) -> [Key; 2] {
     match buttons {
         Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],

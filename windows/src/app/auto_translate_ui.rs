@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use lanterna_core::speech::catalog::CpuCheck;
 use lanterna_core::speech::TranslationModel;
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::HWND;
@@ -26,6 +27,8 @@ use crate::strings::{self, Key};
 #[derive(Default)]
 struct ReadinessState {
     generation: u64,
+    /// The model of the effective plan this state is about; none while no plan fits.
+    plan: Option<TranslationModel>,
     probing: Option<TranslationModel>,
     known: Option<(TranslationModel, bool)>,
 }
@@ -37,18 +40,28 @@ impl ReadinessState {
         self.known = None;
     }
 
+    /// Every change of the effective plan (another model, or none at all) drops what was known and
+    /// what is in flight.
+    fn sync(&mut self, plan: Option<TranslationModel>) {
+        if self.plan != plan {
+            self.plan = plan;
+            self.invalidate();
+        }
+    }
+
     fn begin(&mut self, model: TranslationModel) -> Option<u64> {
         if self.known.is_some_and(|(m, _)| m == model) || self.probing == Some(model) {
             return None;
         }
         self.generation += 1;
+        self.plan = Some(model);
         self.probing = Some(model);
         self.known = None;
         Some(self.generation)
     }
 
     fn accept(&mut self, request: u64, model: TranslationModel, missing: bool) -> bool {
-        if request == self.generation && self.probing == Some(model) {
+        if request == self.generation && self.probing == Some(model) && self.plan == Some(model) {
             self.probing = None;
             self.known = Some((model, missing));
             true
@@ -82,6 +95,22 @@ pub(super) struct AutoUi {
     lookup: CacheLookup<(Option<SubtitleSource>, String)>,
     // Preserve the original source while mpv switches to a partial translation.
     resume: Option<SubtitleSource>,
+    /// Counts file loads: a question, a queued request or a source lookup belongs to one of them.
+    pub(super) file_gen: u64,
+    /// The file load and subtitle the open question was asked about.
+    question: Option<(u64, Option<SubtitleSource>)>,
+    /// Counts the starts and ends of an opt-in, so that a run can tell whether its opt-in is still the current one.
+    opt_in: u64,
+    /// The opt-in the running automatic run was started under, if it was started under one.
+    run_opt_in: Option<u64>,
+    /// The graphics card is known for sure (false: only a provisional CPU fallback so far).
+    hardware_definitive: bool,
+    /// The provisional hardware was probed again for this opt-in.
+    reprobed: bool,
+    /// How often this opt-in met a start that found the PC not ready; it looks again once, not forever.
+    not_ready: u8,
+    /// The processor check of this session when a debug override keeps the saved one out of play.
+    pub(super) session_check: Option<CpuCheck>,
 }
 
 impl AutoUi {
@@ -91,8 +120,62 @@ impl AutoUi {
         if self.session != Some(session) {
             return true;
         }
-        self.enabling = false;
+        if self.run_opt_in == Some(self.opt_in) {
+            self.enabling = false;
+        }
         !loading && auto::select_produced(self.file, self.waiting, self.reached_translation)
+    }
+
+    /// The user opted in (the settings switch or the question).
+    fn opt_in_begins(&mut self) {
+        self.opt_in += 1;
+        self.enabling = true;
+        self.reprobed = false;
+        self.not_ready = 0;
+    }
+
+    /// A start of the opt-in found the PC not ready: true when it already did once before.
+    fn not_ready_again(&mut self) -> bool {
+        self.not_ready = self.not_ready.saturating_add(1);
+        self.not_ready > 1
+    }
+
+    /// The opt-in is over, whatever the reason; a run of an earlier one no longer owns it.
+    fn opt_in_ends(&mut self) {
+        self.opt_in += 1;
+        self.enabling = false;
+        self.resume = None;
+    }
+
+    /// An automatic run starts: it belongs to the opt-in in progress, if there is one.
+    fn run_begins(&mut self, session: u64, setup_only: bool) {
+        self.session = Some(session);
+        self.setup_only = setup_only;
+        self.run_opt_in = self.enabling.then_some(self.opt_in);
+    }
+
+    /// The automatic run ended. True when the opt-in it was started under is still the one in progress,
+    /// the only case in which its outcome may decide about it.
+    fn run_ends(&mut self) -> bool {
+        let owned = self.run_opt_in.take() == Some(self.opt_in) && self.enabling;
+        self.session = None;
+        owned
+    }
+
+    fn question_asked(&mut self, source: Option<SubtitleSource>) {
+        self.asking = true;
+        self.question = Some((self.file_gen, source));
+    }
+
+    /// The answer closes the question; true when it was asked about this file load and this subtitle.
+    fn question_answered(&mut self, source: Option<SubtitleSource>) -> bool {
+        self.asking = false;
+        self.question.take() == Some((self.file_gen, source))
+    }
+
+    /// A new file starts loading: what was asked, queued or being resolved for the old one is stale.
+    pub(super) fn file_load_begins(&mut self) {
+        self.file_gen += 1;
     }
 }
 
@@ -118,6 +201,7 @@ impl Drop for PendingLookup {
 
 impl App {
     pub(super) fn auto_loaded(&mut self) {
+        self.auto.file_load_begins();
         self.auto_show_subtitles();
         self.auto.took_over = Arc::default();
         self.auto.file = FileState {
@@ -152,15 +236,23 @@ impl App {
         self.auto.detecting = true;
         let events = Arc::clone(&self.events);
         std::thread::spawn(move || {
-            let raw = gpu::hardware();
+            // A retryable Vulkan enumeration is tried again here, off the window thread, before the
+            // window is told that the card is not known.
+            let (raw, definitive) = gpu::probe_until_definitive(6, std::time::Duration::from_millis(1500), gpu::hardware_status);
             let hw = models::apply(&models::DebugOverrides::from_env(), &raw);
-            events.push(CoreEvent::Translate(TranslateEvent::Hardware(Arc::new(hw))));
+            events.push(CoreEvent::Translate(TranslateEvent::Hardware { hardware: Arc::new(hw), definitive }));
         });
+    }
+
+    /// The processor check in force: with a debug override active the saved one is not consulted and
+    /// the one of this session (never saved) is.
+    pub(super) fn translation_cpu_check(&self) -> Option<&CpuCheck> {
+        models::effective_cpu_check(&models::DebugOverrides::from_env(), self.settings.translation_cpu_check.as_ref(), self.auto.session_check.as_ref())
     }
 
     fn translation_capacity(&self) -> Option<models::Capacity> {
         let hw = self.auto.hardware.as_ref()?;
-        Some(models::capacity(hw, gpu::available_ram(), self.settings.translation_cpu_check.as_ref()))
+        Some(models::capacity(hw, gpu::available_ram(), self.translation_cpu_check()))
     }
 
     fn translation_plan(&self) -> Option<models::Plan> {
@@ -168,9 +260,16 @@ impl App {
         models::choose(self.settings.translation_choice, &cap)
     }
 
+    /// The plan in force now; a change of it (to another model or to none) drops the cached readiness.
+    fn auto_plan(&mut self) -> Option<models::Plan> {
+        let plan = self.translation_plan();
+        self.auto.readiness.sync(plan.map(|p| p.model));
+        plan
+    }
+
     fn auto_probe(&mut self) {
         self.hardware_probe();
-        let Some(plan) = self.translation_plan() else {
+        let Some(plan) = self.auto_plan() else {
             return;
         };
         let Some(request) = self.auto.readiness.begin(plan.model) else {
@@ -183,12 +282,15 @@ impl App {
         });
     }
 
-    pub(super) fn auto_hardware(&mut self, hw: Arc<Hardware>) {
+    pub(super) fn auto_hardware(&mut self, hw: Arc<Hardware>, definitive: bool) {
         self.auto.hardware = Some(hw);
+        self.auto.hardware_definitive = definitive;
         self.auto.detecting = false;
     }
 
     pub(super) fn auto_readiness(&mut self, request: u64, model: TranslationModel, missing: bool) {
+        // The reply is accepted only for the plan in force now.
+        self.auto_plan();
         if self.auto.readiness.accept(request, model, missing) {
             self.auto_check();
         }
@@ -280,6 +382,7 @@ impl App {
         let hardware_known = self.auto.hardware.is_some();
         let cap = self.translation_capacity();
         let plan = cap.and_then(|c| models::choose(self.settings.translation_choice, &c));
+        self.auto.readiness.sync(plan.map(|p| p.model));
         if enabling {
             match auto::enable_action(hardware_known, plan) {
                 EnableAction::Wait => return,
@@ -287,7 +390,16 @@ impl App {
                     let why = cap
                         .and_then(|c| models::availability(TranslationModel::Light, &c).err())
                         .unwrap_or(models::Why::TooSlow);
-                    self.auto_disable();
+                    match auto::unavailable_action(self.auto.hardware_definitive, self.auto.reprobed, why) {
+                        auto::UnavailableAction::Reprobe => {
+                            self.auto.reprobed = true;
+                            self.auto.hardware = None;
+                            self.hardware_probe();
+                            return;
+                        }
+                        auto::UnavailableAction::Keep => self.auto_option_turned_off(),
+                        auto::UnavailableAction::Disable => self.auto_disable(),
+                    }
                     let (owner, text) = (self.hwnd.0 as isize, translate::unavailable_reason_text(why));
                     std::thread::spawn(move || {
                         dialogs::ask(HWND(owner as *mut _), &text, Buttons::OkCancel);
@@ -412,7 +524,8 @@ impl App {
         let never_label = strings::text(Key::TranslateAskNever);
         let (path, events, owner) = (info.path.clone(), Arc::clone(&self.events), self.hwnd.0 as isize);
         self.auto.file.asked = true;
-        self.auto.asking = true;
+        let source = self.subtitle_source();
+        self.auto.question_asked(source);
         std::thread::spawn(move || {
             let (yes, never) = dialogs::ask_with_check(HWND(owner as *mut _), &text, Buttons::Translate, never_label);
             events.push(CoreEvent::Translate(TranslateEvent::AutoAnswer { path, yes, never }));
@@ -420,13 +533,24 @@ impl App {
     }
 
     pub(super) fn auto_answer(&mut self, path: String, yes: bool, never: bool) {
-        self.auto.asking = false;
+        let source = self.subtitle_source();
+        let current = self.auto.question_answered(source);
         if self.shutting_down {
             return;
         }
-        let same_path = self.info.as_ref().is_some_and(|i| i.path == path);
-        match auto::answer(yes, never, same_path) {
+        match auto::answer(yes, never, current) {
             auto::Answer::Enable => self.auto_enable_from_settings(),
+            auto::Answer::Stale { never_ask } => {
+                if never_ask {
+                    self.settings.translate_never_ask = true;
+                    self.commit_settings(false);
+                }
+                // What was asked is not what is open now: the question may come again for it.
+                if !self.settings.translate_auto {
+                    self.auto.file.asked = false;
+                }
+                self.auto_check();
+            }
             auto::Answer::No { decline_file, never_ask } => {
                 if decline_file {
                     self.auto.file.declined = true;
@@ -444,18 +568,23 @@ impl App {
     pub(super) fn auto_enable_from_settings(&mut self) {
         self.settings.translate_auto = true;
         self.commit_settings(true);
-        self.auto.enabling = true;
+        self.auto.opt_in_begins();
         self.auto.file.asked = true;
         self.auto_check();
     }
 
     pub(super) fn auto_option_turned_off(&mut self) {
-        self.auto.enabling = false;
-        self.auto.resume = None;
+        self.auto.opt_in_ends();
     }
 
+    /// An explicit failure of the opt-in in progress: the option goes off and the settings say so,
+    /// except under a debug override, which never changes the saved settings.
     fn auto_disable(&mut self) {
         self.auto_option_turned_off();
+        if models::DebugOverrides::from_env().is_active() {
+            log::info!("translate: debug override active, leaving the saved automatic translation option as it is");
+            return;
+        }
         self.settings.translate_auto = false;
         self.commit_settings(true);
     }
@@ -479,8 +608,7 @@ impl App {
             self.auto.enabling = false;
             return;
         };
-        self.auto.session = Some(session);
-        self.auto.setup_only = setup_only;
+        self.auto.run_begins(session, setup_only);
         self.auto.covered.clear();
         if !setup_only {
             self.auto.file.started = true;
@@ -534,18 +662,22 @@ impl App {
         if !self.auto_session(session) {
             return false;
         }
-        self.auto.session = None;
+        let owns_opt_in = self.auto.run_ends();
         self.auto.reached_translation = false;
         // A short translation can finish before the player acknowledges its first swap.
         if !matches!(outcome, TOutcome::Complete | TOutcome::UpTo) || !self.translation_present() {
             self.auto_show_subtitles();
         }
-        match auto::enable_result(self.auto.enabling, outcome, stopped, self.shutting_down) {
+        // Only the opt-in this run was started under can be decided by its outcome: one that was turned
+        // off and on again meanwhile is a new one.
+        match auto::enable_result(owns_opt_in, outcome, stopped, self.shutting_down) {
             auto::EnableResult::Disable => self.auto_disable(),
+            auto::EnableResult::Pending if outcome == TOutcome::NotReady && self.auto.not_ready_again() => self.auto.enabling = false,
             auto::EnableResult::Pending => {}
-            auto::EnableResult::Done => self.auto.enabling = false,
+            auto::EnableResult::Done if owns_opt_in => self.auto.enabling = false,
+            auto::EnableResult::Done => {}
         }
-        if outcome == TOutcome::Complete && !self.auto_ready() {
+        if (outcome == TOutcome::Complete && !self.auto_ready()) || outcome == TOutcome::NotReady {
             self.auto_downloaded();
         } else if outcome == TOutcome::TooSlow {
             self.auto_refresh_engine();
@@ -570,7 +702,9 @@ mod tests {
 
     #[test]
     fn only_the_auto_worker_confirms_setup_with_text() {
-        let mut ui = AutoUi { session: Some(7), enabling: true, ..AutoUi::default() };
+        let mut ui = AutoUi::default();
+        ui.opt_in_begins();
+        ui.run_begins(7, false);
         assert!(ui.track_produced(6, false));
         assert!(ui.enabling);
         assert!(ui.track_produced(7, false));
@@ -584,6 +718,97 @@ mod tests {
         let job = move || pending.dispatched();
         drop(job);
         assert!(matches!(events.drain().as_slice(), [CoreEvent::Translate(TranslateEvent::LookupAbandoned { request: 42 })]));
+    }
+
+    #[test]
+    fn a_run_of_an_older_opt_in_cannot_decide_about_a_newer_one() {
+        let mut ui = AutoUi::default();
+        ui.opt_in_begins();
+        ui.run_begins(1, false);
+        // The user turns the option off and on again while the run goes on.
+        ui.opt_in_ends();
+        ui.opt_in_begins();
+        assert!(ui.enabling);
+        assert!(!ui.run_ends(), "its outcome must not roll back the newer opt-in");
+        assert!(ui.enabling, "the newer opt-in is untouched");
+        assert_eq!(ui.session, None);
+
+        // A run started under the opt-in in progress owns it.
+        ui.run_begins(2, false);
+        assert!(ui.run_ends());
+        // A run started before any opt-in never owns a later one.
+        ui.opt_in_ends();
+        ui.run_begins(3, false);
+        ui.opt_in_begins();
+        assert!(!ui.run_ends());
+        assert!(ui.enabling);
+    }
+
+    #[test]
+    fn a_late_track_of_an_older_run_does_not_end_a_newer_opt_in() {
+        let mut ui = AutoUi::default();
+        ui.opt_in_begins();
+        ui.run_begins(1, false);
+        ui.opt_in_ends();
+        ui.opt_in_begins();
+        ui.track_produced(1, false);
+        assert!(ui.enabling, "the Track event of the old run leaves the newer opt-in alone");
+        ui.run_begins(2, false);
+        ui.track_produced(2, false);
+        assert!(!ui.enabling, "the run of this opt-in confirms it");
+    }
+
+    #[test]
+    fn an_opt_in_looks_again_after_a_start_that_was_not_ready_but_only_once() {
+        let mut ui = AutoUi::default();
+        ui.opt_in_begins();
+        assert!(!ui.not_ready_again());
+        assert!(ui.not_ready_again());
+        ui.opt_in_begins();
+        assert!(!ui.not_ready_again(), "a new opt-in starts afresh");
+    }
+
+    #[test]
+    fn an_answer_counts_only_for_the_file_load_and_subtitle_it_was_asked_about() {
+        let track = |id| Some(SubtitleSource::Track(id));
+        let mut ui = AutoUi::default();
+        ui.question_asked(track(2));
+        assert!(ui.asking);
+        assert!(ui.question_answered(track(2)));
+        assert!(!ui.asking);
+
+        // The same path opened again is another load.
+        ui.question_asked(track(2));
+        ui.file_load_begins();
+        assert!(!ui.question_answered(track(2)));
+
+        // Another subtitle of the same load is another question.
+        ui.question_asked(track(2));
+        assert!(!ui.question_answered(track(3)));
+
+        // An answer with no question open is never current.
+        assert!(!ui.question_answered(track(3)));
+    }
+
+    #[test]
+    fn readiness_is_dropped_when_the_plan_changes_or_disappears() {
+        let mut r = ReadinessState::default();
+        let req = r.begin(TranslationModel::Light).expect("probe starts");
+        // The plan disappears while the probe is in flight: its reply must not be accepted afterwards.
+        r.sync(None);
+        assert!(!r.accept(req, TranslationModel::Light, false));
+        assert_eq!(r.missing_for(TranslationModel::Light), None);
+
+        // The same plan coming back is a new plan: what was known before is not trusted.
+        let req = r.begin(TranslationModel::Light).expect("a new probe starts");
+        assert!(r.accept(req, TranslationModel::Light, false));
+        assert_eq!(r.missing_for(TranslationModel::Light), Some(false));
+        r.sync(Some(TranslationModel::Light));
+        assert_eq!(r.missing_for(TranslationModel::Light), Some(false), "same plan, same knowledge");
+        r.sync(None);
+        assert_eq!(r.missing_for(TranslationModel::Light), None);
+        r.sync(Some(TranslationModel::Light));
+        assert_eq!(r.missing_for(TranslationModel::Light), None);
     }
 
     #[test]

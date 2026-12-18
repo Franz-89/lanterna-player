@@ -132,8 +132,16 @@ impl Server {
 
     /// Terminates the process (and everything in its job) and waits for the child to exit so any
     /// open handles (such as a memory-mapped model file) are released before returning.
-    pub fn stop_and_wait(mut self) {
-        // SAFETY: terminating the job this value owns; `Drop` closes the handle afterwards.
+    pub fn stop_and_wait(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Server {
+    /// Dropping always waits for the exit, so that a slot that has been emptied (by a cancellation
+    /// on another thread) never still has a child holding the model file.
+    fn drop(&mut self) {
+        // SAFETY: terminating the job this value owns; the job's own `Drop` closes the handle afterwards.
         unsafe {
             let _ = TerminateJobObject(self._job.0, 1);
         }
@@ -152,13 +160,17 @@ impl ServerSlot {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
     }
 
+    /// Kills the server and returns once its process has exited. The slot stays locked until then,
+    /// so another thread that finds it empty knows the child is gone.
     pub fn kill(&self) {
-        drop(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        drop(slot.take());
     }
 
     /// Stops the running server and waits until its process has exited.
     pub fn stop_and_wait(&self) {
-        if let Some(server) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(server) = slot.take() {
             server.stop_and_wait();
         }
     }
@@ -292,6 +304,24 @@ mod tests {
         }
         assert!(slot.exited());
         slot.kill();
+    }
+
+    /// A cancellation that empties the slot must not return before the child has let go of its files.
+    #[test]
+    fn killing_the_slot_returns_only_when_the_child_released_its_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.gguf");
+        std::fs::write(&model, b"model").unwrap();
+        let held = std::fs::OpenOptions::new().write(true).share_mode(0).open(&model).unwrap();
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(Into::into).to_vec();
+        let slot = ServerSlot::default();
+        slot.set(Server::start(&system.join("System32").join("PING.EXE"), &args, &[], Some(held)).unwrap());
+        assert!(std::fs::remove_file(&model).is_err(), "the child holds the file");
+        slot.kill();
+        assert!(std::fs::remove_file(&model).is_ok(), "the slot is empty and the child is gone");
     }
 
     #[test]

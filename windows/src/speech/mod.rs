@@ -87,6 +87,9 @@ pub enum TOutcome {
     Cancelled,
     /// The user said no to a question, or the PC cannot translate locally.
     Declined,
+    /// What the window found ready a moment ago was not (little free memory right now, a component gone
+    /// between its check and the start): nothing is wrong with the opt-in and nothing is saved.
+    NotReady,
     /// Processor calibration was too slow for real-time local translation.
     TooSlow,
     Failed(TFail),
@@ -97,10 +100,12 @@ pub enum TOutcome {
 pub enum TranslateEvent {
     Phase { session: u64, phase: TPhase },
     Progress { session: u64, percent: u8 },
-    /// Hardware facts (GPU and CPU), probed once on a worker thread.
-    Hardware(Arc<gpu::Hardware>),
-    /// Processor calibration completed for `session`; `check` is `None` when not persisted.
-    Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck> },
+    /// Hardware facts (GPU and CPU), probed on a worker thread. `definitive` is false while the graphics
+    /// card enumeration only failed in a way that is worth retrying.
+    Hardware { hardware: Arc<gpu::Hardware>, definitive: bool },
+    /// Processor calibration completed for `session`; `check` is `None` when it was aborted. A debug-overridden
+    /// verdict (`persist` false) is kept for the session only.
+    Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck>, persist: bool },
     /// Translation model files changed on disk (legacy cleanup or slow model deletion).
     ModelsChanged,
     /// The ranges the translation cache entry covers now.

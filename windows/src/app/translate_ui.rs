@@ -40,6 +40,8 @@ pub(super) struct PendingRequest {
     pub silent: bool,
     pub announce: bool,
     pub force_calibration: bool,
+    /// The file load it was made under: a later load makes it stale even while `info` still names the old file.
+    pub file: u64,
 }
 
 pub(super) fn resolve_source(p: &Player, id: i64) -> Result<(TrackSource, String), String> {
@@ -126,6 +128,7 @@ impl TranslateUi {
     pub(super) fn take_pending_for_hardware(
         &mut self,
         current_path: Option<&str>,
+        file: u64,
         casting: bool,
         shutting_down: bool,
     ) -> Option<PendingRequest> {
@@ -133,7 +136,7 @@ impl TranslateUi {
         if shutting_down || casting || self.run.is_some() {
             return None;
         }
-        if req.source != SubtitleSource::Setup && current_path != Some(req.path.as_str()) {
+        if req.source != SubtitleSource::Setup && (current_path != Some(req.path.as_str()) || req.file != file) {
             return None;
         }
         Some(req)
@@ -145,13 +148,15 @@ impl TranslateUi {
     }
 }
 
-/// Persists a calibration verdict only when it belongs to the currently active translation session.
-/// Returns true when `saved` was updated.
+/// Takes a calibration verdict only when it belongs to the currently active translation session: a
+/// persistent one goes to `saved` (true: settings changed), an overridden one to `session_only`.
 fn accept_calibration(
     active_session: Option<u64>,
     event_session: u64,
     check: Option<CpuCheck>,
+    persist: bool,
     saved: &mut Option<CpuCheck>,
+    session_only: &mut Option<CpuCheck>,
 ) -> bool {
     if active_session != Some(event_session) {
         return false;
@@ -159,8 +164,13 @@ fn accept_calibration(
     let Some(check) = check else {
         return false;
     };
-    *saved = Some(check);
-    true
+    if persist {
+        *saved = Some(check);
+        true
+    } else {
+        *session_only = Some(check);
+        false
+    }
 }
 
 /// The track title: `Italian (translated)`.
@@ -346,6 +356,7 @@ impl App {
                 silent,
                 announce,
                 force_calibration,
+                file: self.auto.file_gen,
             });
             return;
         };
@@ -363,7 +374,7 @@ impl App {
             setup_only,
             choice: self.settings.translation_choice,
             hardware,
-            cpu_check: self.settings.translation_cpu_check.clone(),
+            cpu_check: self.translation_cpu_check().cloned(),
             force_calibration,
             events: Arc::clone(&self.events),
             media: PathBuf::from(&path),
@@ -438,6 +449,18 @@ impl App {
         }
     }
 
+    /// A file starts loading while the player and `info` still name the old one: what was asked, queued or
+    /// being resolved for that one is stale from now on, whichever order the replies arrive in.
+    pub(super) fn translate_loading(&mut self) {
+        self.auto.file_load_begins();
+        let setup = self.translate.pending.take().filter(|p| p.source == SubtitleSource::Setup);
+        // A subtitle that is being resolved is looked up in the player, which is about to hold another file.
+        if self.translate.pending_source.is_some() {
+            self.translate_cancel(false);
+        }
+        self.translate.pending = setup;
+    }
+
     /// A file was loaded: a translation belongs to the file it started on.
     pub(super) fn translate_loaded(&mut self, info: &MediaInfo) {
         if self.translate.pending.as_ref().is_some_and(|p| p.source != SubtitleSource::Setup && p.path != info.path) {
@@ -504,11 +527,11 @@ impl App {
         self.translate.run.as_ref().is_some_and(|r| r.session == session)
     }
 
-    fn on_hardware(&mut self, hw: Arc<Hardware>) {
-        self.auto_hardware(hw);
+    fn on_hardware(&mut self, hw: Arc<Hardware>, definitive: bool) {
+        self.auto_hardware(hw, definitive);
         self.refresh_settings_rows();
         let current_path = self.info.as_ref().map(|i| i.path.as_str());
-        if let Some(req) = self.translate.take_pending_for_hardware(current_path, self.cast_active(), self.shutting_down) {
+        if let Some(req) = self.translate.take_pending_for_hardware(current_path, self.auto.file_gen, self.cast_active(), self.shutting_down) {
             self.translate_begin(req.target, req.source, req.silent, req.announce, req.force_calibration);
         }
         self.auto_check();
@@ -574,7 +597,7 @@ impl App {
                         let message = failure_message(fail);
                         self.osd_for(super::osd::Osd::Message(message), theme::OSD_HOLD_ERROR);
                     }
-                    TOutcome::Cancelled | TOutcome::Declined | TOutcome::TooSlow => {}
+                    TOutcome::Cancelled | TOutcome::Declined | TOutcome::NotReady | TOutcome::TooSlow => {}
                 }
             }
             // A late answer for a file that is not the loaded one any more.
@@ -599,17 +622,18 @@ impl App {
                 }
                 self.auto_check();
             }
-            TranslateEvent::Hardware(hw) => self.on_hardware(hw),
+            TranslateEvent::Hardware { hardware, definitive } => self.on_hardware(hardware, definitive),
             TranslateEvent::Readiness { request, model, missing } => self.auto_readiness(request, model, missing),
-            TranslateEvent::Calibrated { session, check } => {
-                if accept_calibration(self.translate_session(), session, check, &mut self.settings.translation_cpu_check) {
+            TranslateEvent::Calibrated { session, check, persist } => {
+                let session_only = &mut self.auto.session_check;
+                if accept_calibration(self.translate.run.as_ref().map(|r| r.session), session, check, persist, &mut self.settings.translation_cpu_check, session_only) {
                     self.commit_settings(true);
                 } else {
                     self.refresh_settings_rows();
                 }
             }
             TranslateEvent::ModelsChanged => {
-                self.auto_refresh_engine();
+                self.auto_downloaded();
                 self.refresh_settings_rows();
             }
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
@@ -661,13 +685,14 @@ mod tests {
             silent: false,
             announce: true,
             force_calibration: false,
+            file: 3,
         };
         ui.queue_for_hardware(req.clone());
         assert_eq!(ui.pending.as_ref(), Some(&req));
 
         // Once hardware arrives while the same file is loaded, the queued request is returned and
         // re-evaluated against the real hardware.
-        let taken = ui.take_pending_for_hardware(Some("C:/films/a.mkv"), false, false);
+        let taken = ui.take_pending_for_hardware(Some("C:/films/a.mkv"), 3, false, false);
         assert_eq!(taken, Some(req.clone()));
         assert!(ui.pending.is_none());
 
@@ -682,8 +707,12 @@ mod tests {
         );
 
         // If another file was loaded before hardware arrived, the stale request is dropped.
-        ui.queue_for_hardware(req);
-        assert_eq!(ui.take_pending_for_hardware(Some("C:/films/b.mkv"), false, false), None);
+        ui.queue_for_hardware(req.clone());
+        assert_eq!(ui.take_pending_for_hardware(Some("C:/films/b.mkv"), 3, false, false), None);
+
+        // A newer file load makes it stale even while `info` still names the file it was made for.
+        ui.queue_for_hardware(req.clone());
+        assert_eq!(ui.take_pending_for_hardware(Some("C:/films/a.mkv"), 4, false, false), None);
 
         // A setup/calibration request needs no loaded file and still runs when hardware arrives.
         let setup = PendingRequest {
@@ -693,9 +722,10 @@ mod tests {
             silent: false,
             announce: false,
             force_calibration: true,
+            file: 1,
         };
         ui.queue_for_hardware(setup.clone());
-        assert_eq!(ui.take_pending_for_hardware(None, false, false), Some(setup));
+        assert_eq!(ui.take_pending_for_hardware(None, 9, false, false), Some(setup));
     }
 
     #[test]
@@ -708,25 +738,30 @@ mod tests {
         };
         let fresh = CpuCheck { secs: 11.2, ..old.clone() };
         let mut saved: Option<CpuCheck> = None;
+        let mut session_only: Option<CpuCheck> = None;
 
         // No active session -> ignored.
-        assert!(!accept_calibration(None, 1, Some(old.clone()), &mut saved));
-        assert_eq!(saved, None);
+        assert!(!accept_calibration(None, 1, Some(old.clone()), true, &mut saved, &mut session_only));
+        assert_eq!((&saved, &session_only), (&None, &None));
 
         // Active session is 2, event is from old session 1 -> ignored.
-        assert!(!accept_calibration(Some(2), 1, Some(old.clone()), &mut saved));
-        assert_eq!(saved, None);
+        assert!(!accept_calibration(Some(2), 1, Some(old.clone()), true, &mut saved, &mut session_only));
+        assert_eq!((&saved, &session_only), (&None, &None));
 
-        // Active session with `None` (debug override or aborted) -> does not overwrite.
-        assert!(!accept_calibration(Some(2), 2, None, &mut saved));
-        assert_eq!(saved, None);
+        // Active session with `None` (aborted) -> does not overwrite.
+        assert!(!accept_calibration(Some(2), 2, None, true, &mut saved, &mut session_only));
+        assert_eq!((&saved, &session_only), (&None, &None));
+
+        // A debug-overridden verdict stays in the session and never reaches the saved settings.
+        assert!(!accept_calibration(Some(2), 2, Some(old.clone()), false, &mut saved, &mut session_only));
+        assert_eq!((&saved, &session_only), (&None, &Some(old.clone())));
 
         // Active session with `Some(fresh)` -> saved.
-        assert!(accept_calibration(Some(2), 2, Some(fresh.clone()), &mut saved));
+        assert!(accept_calibration(Some(2), 2, Some(fresh.clone()), true, &mut saved, &mut session_only));
         assert_eq!(saved, Some(fresh.clone()));
 
         // A late event from session 1 does not clobber the saved verdict either.
-        assert!(!accept_calibration(Some(2), 1, Some(old), &mut saved));
+        assert!(!accept_calibration(Some(2), 1, Some(old), true, &mut saved, &mut session_only));
         assert_eq!(saved, Some(fresh));
     }
 }

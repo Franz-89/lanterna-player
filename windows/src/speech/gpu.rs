@@ -224,7 +224,18 @@ impl HardwareCache {
         Self { gpu: Mutex::new(None), cpu: OnceLock::new() }
     }
 
+    #[cfg(test)]
     fn get_or_probe<G, C>(&self, probe_gpu: G, probe_cpu: C) -> Hardware
+    where
+        G: FnOnce() -> VulkanProbe,
+        C: FnOnce() -> CpuInfo,
+    {
+        self.get_or_probe_status(probe_gpu, probe_cpu).0
+    }
+
+    /// The hardware and whether it is definitive: `false` when the card enumeration only failed in a
+    /// retryable way, so the card (or its absence) is not known yet.
+    fn get_or_probe_status<G, C>(&self, probe_gpu: G, probe_cpu: C) -> (Hardware, bool)
     where
         G: FnOnce() -> VulkanProbe,
         C: FnOnce() -> CpuInfo,
@@ -232,17 +243,17 @@ impl HardwareCache {
         let cpu = self.cpu.get_or_init(probe_cpu).clone();
         let mut slot = self.gpu.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(gpu) = slot.as_ref() {
-            return Hardware { gpu: gpu.clone(), cpu };
+            return (Hardware { gpu: gpu.clone(), cpu }, true);
         }
         match probe_gpu() {
             VulkanProbe::Ready(gpu) => {
                 let hw = Hardware { gpu: gpu.clone(), cpu };
                 *slot = Some(gpu);
-                hw
+                (hw, true)
             }
             VulkanProbe::Retryable => {
                 log::warn!("speech: vulkan device enumeration hit retry limit; using CPU fallback for now");
-                Hardware { gpu: GpuInfo::none(), cpu }
+                (Hardware { gpu: GpuInfo::none(), cpu }, false)
             }
         }
     }
@@ -252,9 +263,15 @@ impl HardwareCache {
 /// driver, so call it from a worker thread; a retryable enumeration failure falls back to the CPU
 /// without caching `Gpu::None` for the rest of the session.
 pub fn hardware() -> Hardware {
+    hardware_status().0
+}
+
+/// Like [`hardware`], also saying whether the answer is definitive: `false` when the card enumeration
+/// only failed in a retryable way, so the card is not known and the CPU fallback is provisional.
+pub fn hardware_status() -> (Hardware, bool) {
     static HARDWARE: HardwareCache = HardwareCache::new();
     let mut probed = false;
-    let hw = HARDWARE.get_or_probe(
+    let (hw, definitive) = HARDWARE.get_or_probe_status(
         || {
             probed = true;
             probe_vulkan("vulkan-1.dll")
@@ -274,7 +291,22 @@ pub fn hardware() -> Hardware {
             hw.cpu.ram_total / (1 << 20),
         );
     }
-    hw
+    (hw, definitive)
+}
+
+/// Calls `probe` until its answer is definitive, at most `attempts` times with `pause` between them,
+/// and returns the last answer. A retryable enumeration failure is thus settled in the background
+/// before anyone decides that this PC has no graphics card.
+pub fn probe_until_definitive(attempts: usize, pause: std::time::Duration, mut probe: impl FnMut() -> (Hardware, bool)) -> (Hardware, bool) {
+    let mut answer = probe();
+    for _ in 1..attempts {
+        if answer.1 {
+            break;
+        }
+        std::thread::sleep(pause);
+        answer = probe();
+    }
+    answer
 }
 
 /// The best graphics card Vulkan lists, or [`Gpu::None`] when there is no Vulkan or only a software
@@ -989,5 +1021,41 @@ mod tests {
         );
         assert_eq!(third.gpu, card);
         assert_eq!(probe_calls, 2);
+    }
+
+    #[test]
+    fn a_retryable_probe_is_not_definitive_until_the_card_is_found() {
+        let cache = HardwareCache::new();
+        let cpu = || CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB };
+        let (hw, definitive) = cache.get_or_probe_status(|| VulkanProbe::Retryable, cpu);
+        assert!(!definitive);
+        assert_eq!(hw.gpu, GpuInfo::none());
+        let card = GpuInfo { kind: Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 };
+        let (hw, definitive) = cache.get_or_probe_status(|| VulkanProbe::Ready(card.clone()), cpu);
+        assert!(definitive && hw.gpu == card);
+        assert!(cache.get_or_probe_status(|| unreachable!("cached"), cpu).1);
+        // Finding no card at all is also definitive.
+        let empty = HardwareCache::new();
+        assert!(empty.get_or_probe_status(|| VulkanProbe::Ready(GpuInfo::none()), cpu).1);
+    }
+
+    #[test]
+    fn the_background_probe_retries_until_definitive_and_then_gives_the_last_answer() {
+        let hw = |gpu: GpuInfo| Hardware { gpu, cpu: CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB } };
+        let card = GpuInfo { kind: Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 };
+        let mut calls = 0;
+        let (found, definitive) = probe_until_definitive(5, std::time::Duration::ZERO, || {
+            calls += 1;
+            if calls < 3 { (hw(GpuInfo::none()), false) } else { (hw(card.clone()), true) }
+        });
+        assert!(definitive && found.gpu == card);
+        assert_eq!(calls, 3, "stops at the first definitive answer");
+        let mut calls = 0;
+        let (last, definitive) = probe_until_definitive(4, std::time::Duration::ZERO, || {
+            calls += 1;
+            (hw(GpuInfo::none()), false)
+        });
+        assert!(!definitive && last.gpu == GpuInfo::none());
+        assert_eq!(calls, 4, "gives up after the attempts and reports it as provisional");
     }
 }
