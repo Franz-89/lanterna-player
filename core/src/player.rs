@@ -1466,8 +1466,6 @@ impl Shared {
                 wall: monotonic_seconds(),
                 playback: read("playback-time")?,
                 avsync: read("avsync").unwrap_or(0.0),
-                drops: self.mpv.get_property_i64("frame-drop-count").unwrap_or(0),
-                fps: read("estimated-vf-fps").unwrap_or(0.0),
                 speed,
             })
         });
