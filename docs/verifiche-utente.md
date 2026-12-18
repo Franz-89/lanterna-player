@@ -34,3 +34,7 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 - [ ] Se hai una chiave di un servizio online (OpenAI, Gemini o Claude): Impostazioni ▸ Servizio di traduzione online, inserisci la chiave, Testa, poi traduci un film e confronta con la traduzione locale.
 - [ ] Inizia una trasmissione al televisore mentre i sottotitoli si stanno generando: la generazione deve fermarsi.
 - [ ] Trasmetti al televisore un MKV con sottotitoli ASS stilizzati (anime o cartelli colorati), accendi Sottotitoli ▸ "Mantieni lo stile dei sottotitoli": lo stile deve comparire sul televisore.
+
+## Release 0.7.0
+
+- [ ] Aggiornamento automatico dalla 0.6.0 alla 0.7.0 (come per le versioni precedenti).
