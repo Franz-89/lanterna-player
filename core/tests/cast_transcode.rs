@@ -1,5 +1,6 @@
 //! Integration tests of the live MPEG-TS source with the real `ffmpeg.exe` (skipped when it or the samples
-//! are missing). The conversion tests need a hardware encoder and are skipped without one.
+//! are missing). The conversion tests need an H.264 encoder (a hardware one, or on Linux libx264/libopenh264)
+//! and are skipped without one.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use lanterna_core::cast::{
     AudioAction, AudioCodec, AudioStream, CastMedia, CastMode, CastPlan, CastPrefs, Container, DeviceProfile, EncoderCaps, FfmpegSource, Hdr, OutAudio,
     SubAction, SubCodec, SubtitleStream, VideoAction, VideoCodec, VideoStream, decide, estimate_len,
 };
-use lanterna_core::cast::{LiveSource, Reason};
+use lanterna_core::cast::{HwEncoder, LiveSource, Reason};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -47,7 +48,7 @@ fn needs(sample_name: &str) -> Option<PathBuf> {
 fn caps_or_skip() -> Option<EncoderCaps> {
     let caps = EncoderCaps::probe(&ffmpeg());
     if !caps.h264 {
-        eprintln!("SKIPPED: no hardware H.264 encoder on this PC ({caps:?})");
+        eprintln!("SKIPPED: no H.264 encoder on this PC ({caps:?})");
         return None;
     }
     Some(caps)
@@ -358,7 +359,7 @@ fn encoder_probe_finds_this_pcs_encoders() {
     let caps = EncoderCaps::probe(&ffmpeg());
     println!("probe took {:?}: {caps:?}", t.elapsed());
     assert!(t.elapsed() < Duration::from_secs(12));
-    assert_eq!(caps.h264, caps.amf.h264 || caps.nvenc.h264 || caps.mf.h264);
+    assert_eq!(caps.h264, HwEncoder::PREFERRED.iter().any(|e| caps.support(*e).h264));
     // A program that is not there finds nothing and does not panic.
     assert_eq!(EncoderCaps::probe(Path::new("Z:/no/ffmpeg.exe")), EncoderCaps::default());
 }

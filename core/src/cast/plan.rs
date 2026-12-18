@@ -103,31 +103,53 @@ pub struct CastPrefs {
     pub sub_track: Option<i64>,
 }
 
-/// A hardware video encoder, in the order Lanterna prefers them.
+/// A video encoder of `ffmpeg`, in the order Lanterna prefers them. Despite the name, the last two are
+/// software encoders: the fallback on Linux when the GPU cannot encode (the Windows build has neither).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HwEncoder {
     /// AMD AMF (`h264_amf`, `hevc_amf`).
     Amf,
     /// NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`).
     Nvenc,
+    /// VA-API on Linux: Intel and AMD GPUs through Mesa or Intel's driver (`h264_vaapi`, `hevc_vaapi`).
+    Vaapi,
     /// The Windows Media Foundation encoder of the GPU (`h264_mf`, `hevc_mf`).
     MediaFoundation,
+    /// x264 on the CPU (`libx264`, H.264 only): in GPL builds of FFmpeg such as RPM Fusion's.
+    Libx264,
+    /// Cisco's OpenH264 on the CPU (`libopenh264`, H.264 only): in Fedora's own FFmpeg.
+    OpenH264,
 }
 
 impl HwEncoder {
-    /// Order of preference: AMF, then NVENC, then Media Foundation.
-    pub const PREFERRED: [HwEncoder; 3] = [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::MediaFoundation];
+    /// Order of preference: AMF, NVENC, VA-API, Media Foundation, then the software encoders.
+    pub const PREFERRED: [HwEncoder; 6] =
+        [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::Vaapi, HwEncoder::MediaFoundation, HwEncoder::Libx264, HwEncoder::OpenH264];
 
-    /// The FFmpeg encoder name for `codec`.
+    /// The FFmpeg encoder name for `codec`. The software encoders only make H.264 ([`HwEncoder::makes`]).
     pub fn ffmpeg_name(self, codec: OutVideo) -> &'static str {
         match (self, codec) {
             (HwEncoder::Amf, OutVideo::H264) => "h264_amf",
             (HwEncoder::Amf, OutVideo::Hevc) => "hevc_amf",
             (HwEncoder::Nvenc, OutVideo::H264) => "h264_nvenc",
             (HwEncoder::Nvenc, OutVideo::Hevc) => "hevc_nvenc",
+            (HwEncoder::Vaapi, OutVideo::H264) => "h264_vaapi",
+            (HwEncoder::Vaapi, OutVideo::Hevc) => "hevc_vaapi",
             (HwEncoder::MediaFoundation, OutVideo::H264) => "h264_mf",
             (HwEncoder::MediaFoundation, OutVideo::Hevc) => "hevc_mf",
+            (HwEncoder::Libx264, _) => "libx264",
+            (HwEncoder::OpenH264, _) => "libopenh264",
         }
+    }
+
+    /// Whether this encoder is tried for `codec`.
+    pub fn makes(self, codec: OutVideo) -> bool {
+        codec == OutVideo::H264 || !self.is_software()
+    }
+
+    /// Runs on the CPU: slow, so Auto quality stops at 720p with it.
+    pub fn is_software(self) -> bool {
+        matches!(self, HwEncoder::Libx264 | HwEncoder::OpenH264)
     }
 }
 
@@ -158,26 +180,59 @@ pub struct EncoderCaps {
     pub amf: HwSupport,
     pub nvenc: HwSupport,
     pub mf: HwSupport,
+    pub vaapi: HwSupport,
+    /// `libx264` (H.264 only).
+    pub x264: HwSupport,
+    /// `libopenh264` (H.264 only).
+    pub openh264: HwSupport,
 }
 
 impl EncoderCaps {
-    /// Caps from the per-encoder results; the union fields are worked out here.
+    /// Caps of the Windows encoders; the union fields are worked out here.
     pub const fn new(amf: HwSupport, nvenc: HwSupport, mf: HwSupport) -> EncoderCaps {
-        EncoderCaps {
-            h264: amf.h264 || nvenc.h264 || mf.h264,
-            hevc: amf.hevc || nvenc.hevc || mf.hevc,
-            hevc_10bit: amf.hevc_10bit || nvenc.hevc_10bit || mf.hevc_10bit,
-            amf,
-            nvenc,
-            mf,
+        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE)
+    }
+
+    /// Caps of the Linux encoders (VA-API and the two software ones).
+    pub const fn linux(vaapi: HwSupport, x264: HwSupport, openh264: HwSupport) -> EncoderCaps {
+        EncoderCaps::from_parts(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vaapi, x264, openh264)
+    }
+
+    /// The same caps with `encoder` set to `support`.
+    pub const fn with(self, encoder: HwEncoder, support: HwSupport) -> EncoderCaps {
+        let (mut amf, mut nvenc, mut mf, mut vaapi, mut x264, mut openh264) = (self.amf, self.nvenc, self.mf, self.vaapi, self.x264, self.openh264);
+        match encoder {
+            HwEncoder::Amf => amf = support,
+            HwEncoder::Nvenc => nvenc = support,
+            HwEncoder::Vaapi => vaapi = support,
+            HwEncoder::MediaFoundation => mf = support,
+            HwEncoder::Libx264 => x264 = support,
+            HwEncoder::OpenH264 => openh264 = support,
         }
+        EncoderCaps::from_parts(amf, nvenc, mf, vaapi, x264, openh264)
+    }
+
+    const fn from_parts(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vaapi: HwSupport, x264: HwSupport, openh264: HwSupport) -> EncoderCaps {
+        let all = [amf, nvenc, mf, vaapi, x264, openh264];
+        let (mut h264, mut hevc, mut hevc_10bit) = (false, false, false);
+        let mut i = 0;
+        while i < all.len() {
+            h264 |= all[i].h264;
+            hevc |= all[i].hevc;
+            hevc_10bit |= all[i].hevc_10bit;
+            i += 1;
+        }
+        EncoderCaps { h264, hevc, hevc_10bit, amf, nvenc, mf, vaapi, x264, openh264 }
     }
 
     pub fn support(&self, encoder: HwEncoder) -> HwSupport {
         match encoder {
             HwEncoder::Amf => self.amf,
             HwEncoder::Nvenc => self.nvenc,
+            HwEncoder::Vaapi => self.vaapi,
             HwEncoder::MediaFoundation => self.mf,
+            HwEncoder::Libx264 => self.x264,
+            HwEncoder::OpenH264 => self.openh264,
         }
     }
 
@@ -385,7 +440,10 @@ fn even(x: u32) -> u32 {
 }
 
 fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: &EncoderCaps, reasons: &mut Vec<Reason>) -> Result<VideoAction, CastError> {
+    // A software encoder cannot keep up with 1080p on most PCs: Auto stops at 720p with it.
+    let software = enc.best(OutVideo::H264, false).is_some_and(HwEncoder::is_software);
     let cap_height = match prefs.quality {
+        Quality::Auto if software => 720,
         Quality::Auto | Quality::P1080 => 1080,
         Quality::P720 => 720,
         Quality::P2160 => 2160,
@@ -567,6 +625,20 @@ mod tests {
         // 4K source goes to 1080p on Auto.
         let p = decide(&hevc_hdr(), &generic(), &CastPrefs::default(), &ALL).unwrap();
         assert!(matches!(p.video, VideoAction::Encode { width: 1920, height: 1080, .. }));
+    }
+
+    #[test]
+    fn auto_quality_stops_at_720p_with_a_software_encoder() {
+        let m = media(Container::Avi, video(VideoCodec::Other("msmpeg4v3".into()), 1920, 1080, 8, Hdr::Sdr), vec![audio(1, AudioCodec::Mp3, 2, true)], vec![]);
+        let x264 = EncoderCaps::linux(HwSupport::NONE, HwSupport::H264_ONLY, HwSupport::NONE);
+        let p = decide(&m, &lg(), &CastPrefs::default(), &x264).unwrap();
+        assert!(matches!(p.video, VideoAction::Encode { codec: OutVideo::H264, width: 1280, height: 720, .. }), "{:?}", p.video);
+        // Asked for explicitly, 1080p stays.
+        let prefs = CastPrefs { quality: Quality::P1080, ..Default::default() };
+        assert!(matches!(decide(&m, &lg(), &prefs, &x264).unwrap().video, VideoAction::Encode { height: 1080, .. }));
+        // VA-API is a GPU encoder: 1080p on Auto; HDR goes through HEVC Main10 when the TV takes it.
+        let vaapi = EncoderCaps::linux(HwSupport::FULL, HwSupport::H264_ONLY, HwSupport::NONE);
+        assert!(matches!(decide(&m, &lg(), &CastPrefs::default(), &vaapi).unwrap().video, VideoAction::Encode { height: 1080, .. }));
     }
 
     #[test]
