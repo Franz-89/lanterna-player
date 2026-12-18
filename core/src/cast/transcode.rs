@@ -93,8 +93,17 @@ pub(crate) fn parse_encoder_list(text: &str) -> HashSet<String> {
 /// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit (the software encoders make
 /// H.264 only).
 pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
+    probe_cases_on(Host::CURRENT, available)
+}
+
+/// [`probe_cases`] for `host`. Windows never uses the software encoders, even when its ffmpeg has them:
+/// without a GPU encoder a cast there reports [`CastError::NoEncoder`](super::CastError::NoEncoder) as before.
+pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<ProbeCase> {
     let mut cases = Vec::new();
     for encoder in HwEncoder::PREFERRED {
+        if host == Host::Windows && encoder.is_software() {
+            continue;
+        }
         for codec in [OutVideo::H264, OutVideo::Hevc] {
             if !encoder.makes(codec) || !available.contains(encoder.ffmpeg_name(codec)) {
                 continue;
@@ -1169,6 +1178,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_does_not_probe_the_software_encoders() {
+        let list = " V....D libx264              libx264 H.264 (codec h264)
+ V....D libopenh264          OpenH264 H.264 (codec h264)
+ V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
+";
+        let available = parse_encoder_list(list);
+        assert_eq!(probe_cases_on(Host::Windows, &available), vec![ProbeCase { encoder: HwEncoder::Amf, codec: OutVideo::H264, ten_bit: false }]);
+        let linux = probe_cases_on(Host::Linux, &available);
+        assert!(linux.iter().any(|c| c.encoder == HwEncoder::Libx264) && linux.iter().any(|c| c.encoder == HwEncoder::OpenH264));
+    }
+
+    #[test]
     fn probe_command_lines() {
         let a = probe_args(ProbeCase { encoder: HwEncoder::Amf, codec: OutVideo::H264, ten_bit: false });
         assert!(a.iter().any(|x| x == "color=c=black:s=256x144:r=25:d=0.2,format=nv12[v]"));
@@ -1295,7 +1316,7 @@ mod tests {
  V....D h264_vaapi           H.264/AVC (VAAPI) (codec h264)
  V....D hevc_vaapi           H.265/HEVC (VAAPI) (codec hevc)
 ";
-        let cases = probe_cases(&parse_encoder_list(list));
+        let cases = probe_cases_on(Host::Linux, &parse_encoder_list(list));
         // nvenc h264; vaapi h264, hevc and hevc 10-bit; x264 and openh264 h264 only.
         assert_eq!(cases.len(), 1 + 3 + 2, "{cases:?}");
         assert!(!cases.iter().any(|c| c.encoder.is_software() && c.codec == OutVideo::Hevc));

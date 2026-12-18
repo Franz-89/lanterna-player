@@ -440,8 +440,20 @@ fn even(x: u32) -> u32 {
 }
 
 fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: &EncoderCaps, reasons: &mut Vec<Reason>) -> Result<VideoAction, CastError> {
-    // A software encoder cannot keep up with 1080p on most PCs: Auto stops at 720p with it.
-    let software = enc.best(OutVideo::H264, false).is_some_and(HwEncoder::is_software);
+    let hdr = v.hdr != Hdr::Sdr;
+    // Dolby Vision falls back to its HDR10 base layer.
+    let hdr_out = if v.hdr == Hdr::DolbyVision { Hdr::Hdr10 } else { v.hdr };
+    let keep_hdr = hdr
+        && enc.hevc
+        && enc.hevc_10bit
+        && device.video_cap(&VideoCodec::Hevc).is_some_and(|c| c.max_bit_depth >= 10 && c.hdr.contains(&hdr_out));
+    if !keep_hdr && !enc.h264 {
+        return Err(CastError::NoEncoder);
+    }
+    // A software encoder cannot keep up with 1080p on most PCs: Auto stops at 720p with it. What counts is
+    // the encoder of the codec this plan uses.
+    let encoder = if keep_hdr { enc.best(OutVideo::Hevc, true) } else { enc.best(OutVideo::H264, false) };
+    let software = encoder.is_some_and(HwEncoder::is_software);
     let cap_height = match prefs.quality {
         Quality::Auto if software => 720,
         Quality::Auto | Quality::P1080 => 1080,
@@ -453,21 +465,13 @@ fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: 
     } else {
         (even((f64::from(v.width) * f64::from(cap_height) / f64::from(v.height)).round() as u32), cap_height)
     };
-    let hdr = v.hdr != Hdr::Sdr;
-    if hdr && enc.hevc && enc.hevc_10bit {
-        // Dolby Vision falls back to its HDR10 base layer.
-        let out = if v.hdr == Hdr::DolbyVision { Hdr::Hdr10 } else { v.hdr };
-        if device.video_cap(&VideoCodec::Hevc).is_some_and(|c| c.max_bit_depth >= 10 && c.hdr.contains(&out)) {
-            return Ok(VideoAction::Encode { codec: OutVideo::Hevc, width, height, bit_depth: 10, hdr_out: out, tonemap: false });
-        }
-    }
-    if !enc.h264 {
-        return Err(CastError::NoEncoder);
+    if keep_hdr {
+        return Ok(VideoAction::Encode { codec: OutVideo::Hevc, width, height, bit_depth: 10, hdr_out, tonemap: false });
     }
     if hdr {
         reasons.push(Reason::HdrToneMapped(v.hdr));
         // Only the AMD video processor converts HDR to SDR (see `transcode`).
-        reasons.push(if enc.best(OutVideo::H264, false) == Some(HwEncoder::Amf) {
+        reasons.push(if encoder == Some(HwEncoder::Amf) {
             Reason::HdrToneMapClipped(v.hdr)
         } else {
             Reason::HdrToneMapFlat(v.hdr)
@@ -639,6 +643,19 @@ mod tests {
         // VA-API is a GPU encoder: 1080p on Auto; HDR goes through HEVC Main10 when the TV takes it.
         let vaapi = EncoderCaps::linux(HwSupport::FULL, HwSupport::H264_ONLY, HwSupport::NONE);
         assert!(matches!(decide(&m, &lg(), &CastPrefs::default(), &vaapi).unwrap().video, VideoAction::Encode { height: 1080, .. }));
+    }
+
+    #[test]
+    fn the_720p_cap_follows_the_encoder_of_the_chosen_codec() {
+        // VA-API makes only HEVC (Main10 too), x264 makes H.264: HDR10 kept on HEVC is a GPU encode.
+        let caps = EncoderCaps::linux(HwSupport { h264: false, hevc: true, hevc_10bit: true }, HwSupport::H264_ONLY, HwSupport::NONE);
+        let mut dev = generic();
+        dev.video.push(VideoCap { codec: VideoCodec::Hevc, max_width: 1920, max_height: 1080, max_bit_depth: 10, hdr: [Hdr::Sdr, Hdr::Hdr10].into_iter().collect() });
+        let p = decide(&hevc_hdr(), &dev, &CastPrefs::default(), &caps).unwrap();
+        assert_eq!(p.video, VideoAction::Encode { codec: OutVideo::Hevc, width: 1920, height: 1080, bit_depth: 10, hdr_out: Hdr::Hdr10, tonemap: false });
+        // A TV without HEVC HDR gets tone-mapped H.264 from x264, so 720p.
+        let p = decide(&hevc_hdr(), &generic(), &CastPrefs::default(), &caps).unwrap();
+        assert!(matches!(p.video, VideoAction::Encode { codec: OutVideo::H264, height: 720, tonemap: true, .. }), "{:?}", p.video);
     }
 
     #[test]
