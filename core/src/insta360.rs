@@ -42,12 +42,18 @@ const SCAN_WINDOW: u64 = 3 * 1024 * 1024;
 /// Record id of the metadata protobuf.
 const RECORD_METADATA: u8 = 1;
 
-/// Per-lens calibration, in the encoded video's own pixel space (already scaled).
+/// Per-lens calibration: the lens circle (radius and centre, pixels) and three angles (degrees).
+///
+/// In the string the radius comes FIRST, then the centre: `radius_cx_cy_a1_a2_a3`. This was established
+/// on the real files: the centres of the more detailed lens model that the same trailers carry (the
+/// `2_<xi>_<fx>_<fy>_<cx>_<cy>_...` variant) equal the second and third numbers, and lens 1's second
+/// number is offset by the lens side (`eq_height`): the sensor space holds the two lens images side by
+/// side, lens 1 on the right. See [`crate::projection::DualFisheye::from_calibration`] for the angles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LensCalibration {
+    pub radius: f64,
     pub cx: f64,
     pub cy: f64,
-    pub radius: f64,
     pub angles: [f64; 3],
 }
 
@@ -100,15 +106,15 @@ pub struct InsvInfo {
 impl Calibration {
     /// The calibration of `lens` (0 or 1) for an encoded video whose lens image is `video_side` pixels
     /// square. In the sensor space each lens image is `eq_height` square and lens 1 sits `eq_height`
-    /// below lens 0, so lens 1's `cy` has `eq_height` subtracted before everything is scaled by
-    /// `video_side / eq_height`. Angles are not scaled. A `lens` above 1 is treated as 1.
+    /// to the right of lens 0, so lens 1's `cx` has `eq_height` subtracted before everything is scaled
+    /// by `video_side / eq_height`. Angles are not scaled. A `lens` above 1 is treated as 1.
     pub fn scaled(&self, lens: usize, video_side: u32) -> LensCalibration {
         let lens = lens.min(1);
         let l = self.lenses[lens];
         let h = f64::from(self.eq_height);
         let s = f64::from(video_side) / h;
-        let cy = if lens == 1 { l.cy - h } else { l.cy };
-        LensCalibration { cx: l.cx * s, cy: cy * s, radius: l.radius * s, angles: l.angles }
+        let cx = if lens == 1 { l.cx - h } else { l.cx };
+        LensCalibration { radius: l.radius * s, cx: cx * s, cy: l.cy * s, angles: l.angles }
     }
 }
 
@@ -121,7 +127,7 @@ pub fn is_insta360_name(path: &Path) -> bool {
 
 /// Parses a calibration string such as
 /// `2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_4550.000_1515.690_-0.543_-1.860_-0.179_6080_3040_3113`:
-/// the lens count (must be 2), six numbers per lens (cx, cy, radius, three angles), the equirectangular
+/// the lens count (must be 2), six numbers per lens (radius, cx, cy, three angles), the equirectangular
 /// width and height, and optionally one more integer (ignored).
 pub fn parse_calibration(s: &str) -> Option<Calibration> {
     let parts: Vec<&str> = s.trim().split('_').collect();
@@ -145,7 +151,7 @@ pub fn parse_calibration(s: &str) -> Option<Calibration> {
     if let Some(extra) = parts.get(15) {
         extra.parse::<i64>().ok()?;
     }
-    let lens = |n: &[f64]| LensCalibration { cx: n[0], cy: n[1], radius: n[2], angles: [n[3], n[4], n[5]] };
+    let lens = |n: &[f64]| LensCalibration { radius: n[0], cx: n[1], cy: n[2], angles: [n[3], n[4], n[5]] };
     Some(Calibration { lenses: [lens(&nums[0..6]), lens(&nums[6..12])], eq_width, eq_height })
 }
 
@@ -536,7 +542,7 @@ mod tests {
         assert_eq!(t.model.as_deref(), Some("Insta360 X3"));
         let c = t.calibration.expect("calibration");
         assert_eq!((c.eq_width, c.eq_height), (11904, 5952));
-        assert_eq!(c.lenses[1].cy, 8929.650);
+        assert_eq!(c.lenses[1].cx, 8929.650);
     }
 
     #[test]
@@ -591,8 +597,8 @@ mod tests {
     fn calibration_of_the_four_real_cameras_parses() {
         let c = parse_calibration(X2).expect("x2");
         assert_eq!((c.eq_width, c.eq_height), (6080, 3040));
-        assert_eq!(c.lenses[0], LensCalibration { cx: 1482.470, cy: 1513.140, radius: 1518.280, angles: [0.492, -1.413, -178.142] });
-        assert_eq!(c.lenses[1].cy, 4550.0);
+        assert_eq!(c.lenses[0], LensCalibration { radius: 1482.470, cx: 1513.140, cy: 1518.280, angles: [0.492, -1.413, -178.142] });
+        assert_eq!(c.lenses[1].cx, 4550.0);
         let c = parse_calibration(X5).expect("x5");
         assert_eq!((c.eq_width, c.eq_height), (10752, 5376));
         let c = parse_calibration(ONE_RS).expect("one rs");
@@ -621,12 +627,12 @@ mod tests {
         let c = parse_calibration(X5).unwrap();
         let s = c.scaled(1, 3840);
         let k = 3840.0 / 5376.0;
-        assert!((s.cy - (8078.34 - 5376.0) * k).abs() < 1e-9);
-        assert!((s.cx - 2651.758 * k).abs() < 1e-9);
-        assert!((s.radius - 2692.770 * k).abs() < 1e-9);
+        assert!((s.cx - (8078.34 - 5376.0) * k).abs() < 1e-9);
+        assert!((s.radius - 2651.758 * k).abs() < 1e-9);
+        assert!((s.cy - 2692.770 * k).abs() < 1e-9);
         assert_eq!(s.angles, c.lenses[1].angles);
         let s0 = c.scaled(0, 3840);
-        assert!((s0.cy - 2688.390 * k).abs() < 1e-9);
+        assert!((s0.cx - 2688.390 * k).abs() < 1e-9);
         // Out-of-range lens index does not panic.
         assert_eq!(c.scaled(7, 3840), s);
     }
