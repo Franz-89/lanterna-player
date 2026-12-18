@@ -103,29 +103,17 @@ impl Feed {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub fn version(&self) -> u64 {
         lock(&self.state).version
     }
 
     /// Text of the entry `key` may still grow: a generation is alive and works on it (or has not said yet).
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub fn active_for(&self, key: &str) -> bool {
         let s = lock(&self.state);
         s.running && s.key.as_deref().is_none_or(|k| k == key)
     }
 
     /// Waits until the version differs from `seen`, at most `timeout`. Returns the current version.
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub fn wait_change(&self, seen: u64, timeout: Duration) -> u64 {
         let guard = lock(&self.state);
         let (guard, _) = self

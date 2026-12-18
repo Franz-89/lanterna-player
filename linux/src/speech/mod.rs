@@ -14,10 +14,16 @@ pub mod download;
 #[cfg(test)]
 mod e2e;
 pub mod engine;
+pub mod form;
 pub mod gpu;
 pub mod install;
+pub mod keyring;
 pub mod logic;
 pub mod procs;
+pub mod translate;
+#[cfg(test)]
+mod translate_e2e;
+pub mod transport;
 pub mod worker;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -57,10 +63,6 @@ pub enum Phase {
 }
 
 /// Where a translation is.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TPhase {
     /// Reading the subtitles, asking, checking what is installed.
@@ -101,11 +103,28 @@ pub enum Outcome {
     Failed(Fail),
 }
 
+/// The answers a question offers (the window words them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskKind {
+    /// "Download" and "Cancel".
+    Download,
+    /// "Continue" and "Cancel".
+    Continue,
+    /// "OK" and "Cancel".
+    Ok,
+}
+
 /// A yes/no question a worker thread asks the window. The window shows it and calls
 /// [`Question::answer`]; a question that is dropped unanswered counts as "no".
 #[derive(Clone)]
 pub struct Question {
     pub text: String,
+    /// The answers the window offers.
+    pub kind: AskKind,
+    /// An address inside `text` that the window makes clickable.
+    pub link: Option<String>,
+    /// Asked by a translation (its session numbers are its own), not by the generation.
+    pub translation: bool,
     reply: Arc<Mutex<Option<Sender<bool>>>>,
 }
 
@@ -178,6 +197,79 @@ pub enum SpeechEvent {
     },
     /// The delete dialog closed: `None` the user said no, else whether the models are gone.
     ModelsDeleted(Option<bool>),
+    /// A translation reports.
+    Translate(TranslateEvent),
+}
+
+/// Why a translation failed, in the words the user gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TFail {
+    /// The download of the local model failed.
+    Download(Fail),
+    /// The local translation engine did not start.
+    Engine,
+    /// The service answered with an error, or did not answer.
+    Service(logic::TranslateFail),
+    /// The subtitles cannot be read.
+    Source,
+    /// No online service is set up.
+    Setup,
+    /// `ffmpeg` is missing: an embedded subtitle cannot be read.
+    MissingFfmpeg,
+    Unknown,
+}
+
+/// How a translation ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TOutcome {
+    Complete,
+    /// Everything generated so far is translated and the generation is not running any more: the
+    /// translation ends here and is started again when more text comes.
+    UpTo,
+    Cancelled,
+    /// The user said no to a question, or this computer cannot translate locally.
+    Declined,
+    Failed(TFail),
+}
+
+/// What the translation thread tells the window. `session` identifies a run; events of an old
+/// one are ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TranslateEvent {
+    Phase {
+        session: u64,
+        phase: TPhase,
+    },
+    Progress {
+        session: u64,
+        percent: u8,
+    },
+    /// The translated SRT has (new) lines: add it as a track, or replace it.
+    Track {
+        session: u64,
+        srt: PathBuf,
+    },
+    /// The user accepted that the text goes to this online service.
+    NoticeAccepted {
+        session: u64,
+        notice: String,
+    },
+    Finished {
+        session: u64,
+        outcome: TOutcome,
+    },
+    /// The track swap for the translated SRT of the file at `path` ran, while file load number
+    /// `file` was current; `id` is the track it got.
+    TrackAdded {
+        path: String,
+        file: u64,
+        id: Option<i64>,
+    },
+    /// The player says which stream the subtitle to translate is.
+    Source {
+        session: u64,
+        source: Result<(lanterna_core::speech::source::TrackSource, String), String>,
+    },
 }
 
 /// The queue between the worker threads and the window: events keep their order, and the window
@@ -230,9 +322,32 @@ impl Events {
 /// Asks the window `text` and waits for the answer, giving up (with "no") as soon as `stop` is set
 /// or the window drops the question.
 pub fn ask_unless_stopped(events: &Events, session: u64, text: String, stop: &AtomicBool) -> bool {
+    ask_with(
+        events,
+        session,
+        text,
+        (AskKind::Download, None),
+        false,
+        stop,
+    )
+}
+
+/// [`ask_unless_stopped`] with the kind of answers and an address inside the text to make
+/// clickable (`how`), for a question of a translation or of the generation.
+pub fn ask_with(
+    events: &Events,
+    session: u64,
+    text: String,
+    how: (AskKind, Option<String>),
+    translation: bool,
+    stop: &AtomicBool,
+) -> bool {
     let (tx, rx) = channel();
     let question = Question {
         text,
+        kind: how.0,
+        link: how.1,
+        translation,
         reply: Arc::new(Mutex::new(Some(tx))),
     };
     events.push(SpeechEvent::Ask { session, question });

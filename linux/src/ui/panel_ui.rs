@@ -470,6 +470,12 @@ impl Inner {
             settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
                 self.speech_delete_models()
             }
+            // A button too: it opens the dialog of the online translation service.
+            settings::Outcome::Changed(change)
+                if change.row == settings::RowId::TranslationService =>
+            {
+                self.translation_setup()
+            }
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
                 let language_before = current.ui_language.clone();

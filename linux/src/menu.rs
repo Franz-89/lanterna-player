@@ -179,6 +179,9 @@ pub enum Action {
     SpeechToggle,
     /// The language of the speech to recognize; `None` detects it.
     SpokenLanguage(Option<String>),
+    /// Translates the selected subtitles into the target language, or stops the translation (or
+    /// its download) that runs.
+    TranslateToggle,
 }
 
 /// An audio output device mpv lists.
@@ -242,6 +245,36 @@ pub enum SpeechRun {
     Generating(u8),
 }
 
+/// Where the translation of the subtitles is, for the Subtitles submenu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslateMenu {
+    pub run: TranslateRun,
+    /// The target language in the user's language, for the label.
+    pub language: String,
+    /// What the selected subtitle allows.
+    pub avail: crate::speech::logic::TranslateAvail,
+}
+
+impl Default for TranslateMenu {
+    fn default() -> Self {
+        TranslateMenu {
+            run: TranslateRun::Idle,
+            language: String::new(),
+            avail: crate::speech::logic::TranslateAvail::NoSubtitle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslateRun {
+    #[default]
+    Idle,
+    /// The translation model is downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Translating; the percent of the file covered.
+    Translating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -285,6 +318,7 @@ pub struct MenuState {
     pub cast: CastMenu,
     pub sub_style: SubStyleMenu,
     pub speech: SpeechMenu,
+    pub translate: TranslateMenu,
     /// Subtitles can be generated for the open file (a local file with sound of its own).
     pub can_generate: bool,
 }
@@ -359,6 +393,44 @@ fn speech_items(s: &MenuState) -> [Entry; 2] {
             items: languages,
         },
     ]
+}
+
+/// The entry that translates the selected subtitles into the target language, or stops that. When
+/// the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate_item(s: &MenuState) -> Entry {
+    use crate::speech::logic::TranslateAvail;
+    let t = &s.translate;
+    let language = [("language", t.language.as_str())];
+    let (label, enabled) = match t.run {
+        TranslateRun::Downloading(percent) => (
+            strings::text_with(
+                Key::MenuSpeechCancelDownload,
+                &[("percent", &percent.to_string())],
+            ),
+            true,
+        ),
+        TranslateRun::Translating(percent) => (
+            strings::text_with(Key::MenuTranslateStop, &[("percent", &percent.to_string())]),
+            true,
+        ),
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready => (
+                strings::text_with(Key::MenuTranslate, &language),
+                !s.audio_file,
+            ),
+            TranslateAvail::SameLanguage => {
+                (strings::text_with(Key::MenuTranslateSame, &language), false)
+            }
+            TranslateAvail::Pictures => (
+                strings::text_with(Key::MenuTranslatePictures, &language),
+                false,
+            ),
+            TranslateAvail::NoSubtitle => {
+                (strings::text_with(Key::MenuTranslate, &language), false)
+            }
+        },
+    };
+    plain(Action::TranslateToggle, label, enabled, None)
 }
 
 /// The 360 choice of a menu key.
@@ -677,6 +749,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         });
     }
     subtitles.extend(speech_items(s));
+    subtitles.push(translate_item(s));
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -984,6 +1057,76 @@ mod tests {
     }
 
     #[test]
+    fn translating_subtitles_follows_what_the_selected_subtitle_allows() {
+        use crate::speech::logic::TranslateAvail;
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.translate.language = "Italian".into();
+        let entry = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| {
+                    matches!(
+                        e,
+                        Entry::Item {
+                            action: Action::TranslateToggle,
+                            ..
+                        }
+                    )
+                })
+                .cloned()
+                .unwrap()
+        };
+        let facts = |e: Entry| match e {
+            Entry::Item { label, enabled, .. } => (label, enabled),
+            other => panic!("{other:?}"),
+        };
+        // Shown, never hidden, but greyed when it cannot work, and it says why.
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian".to_string(), false),
+            "no subtitle chosen"
+        );
+        s.translate.avail = TranslateAvail::Ready;
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian".to_string(), true)
+        );
+        s.audio_file = true;
+        assert!(
+            !facts(entry(&s)).1,
+            "an audio file has no subtitles to translate"
+        );
+        s.audio_file = false;
+        s.translate.avail = TranslateAvail::SameLanguage;
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian (same language)".to_string(), false)
+        );
+        s.translate.avail = TranslateAvail::Pictures;
+        assert_eq!(
+            facts(entry(&s)),
+            (
+                "Translate into Italian (subtitles are pictures)".to_string(),
+                false
+            )
+        );
+        // While something runs the same entry stops it, whatever the subtitle says.
+        s.translate.avail = TranslateAvail::NoSubtitle;
+        s.translate.run = TranslateRun::Downloading(42);
+        assert_eq!(
+            facts(entry(&s)),
+            ("Cancel download (42%)".to_string(), true)
+        );
+        s.translate.run = TranslateRun::Translating(7);
+        assert_eq!(
+            facts(entry(&s)),
+            ("Stop translating (7%)".to_string(), true)
+        );
+    }
+
+    #[test]
     fn the_spoken_language_is_automatic_or_one_of_the_ten() {
         strings::set_language(strings::Lang::En);
         let mut s = state();
@@ -1157,7 +1300,7 @@ mod tests {
                 ..
             }
         ));
-        let tail = &sub[sub.len() - 3..];
+        let tail = &sub[sub.len() - 4..];
         assert!(matches!(
             &tail[0],
             Entry::Item {
@@ -1174,6 +1317,14 @@ mod tests {
             }
         ));
         assert!(matches!(&tail[2], Entry::Submenu { .. }));
+        // The translation of the subtitles follows the generation.
+        assert!(matches!(
+            &tail[3],
+            Entry::Item {
+                action: Action::TranslateToggle,
+                ..
+            }
+        ));
     }
 
     #[test]

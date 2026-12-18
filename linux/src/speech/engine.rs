@@ -18,7 +18,11 @@ use lanterna_core::speech::catalog::{self, Component};
 /// The environment variable that names the `whisper-server` to use.
 pub const ENV_SERVER: &str = "LANTERNA_WHISPER_SERVER";
 
-const PROGRAM: &str = "whisper-server";
+/// The environment variable that names the `llama-server` to use (translation).
+pub const ENV_LLAMA: &str = "LANTERNA_LLAMA_SERVER";
+
+const WHISPER: &str = "whisper-server";
+const LLAMA: &str = "llama-server";
 
 /// A `whisper-server` that can be started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +44,10 @@ pub enum Resolution {
 
 /// Where to look; every input is given so that a test controls all of them.
 pub struct Sources<'a> {
+    /// The program searched for beside the executable and on `PATH`.
+    pub program: &'static str,
+    /// The name of the environment variable `env_server` comes from, for the log.
+    pub env_name: &'static str,
     pub env_server: Option<&'a OsStr>,
     pub exe_dir: Option<&'a Path>,
     pub path_var: Option<&'a OsStr>,
@@ -60,13 +68,14 @@ pub fn resolve(src: &Sources) -> Resolution {
             return Resolution::Found(Engine { exe, gpu: true });
         }
         log::warn!(
-            "speech: {ENV_SERVER} names {}, which cannot be run",
+            "speech: {} names {}, which cannot be run",
+            src.env_name,
             exe.display()
         );
     }
     if let Some(beside) = src
         .exe_dir
-        .map(|d| d.join(PROGRAM))
+        .map(|d| d.join(src.program))
         .filter(|p| is_executable(p))
     {
         return Resolution::Found(Engine {
@@ -82,7 +91,7 @@ pub fn resolve(src: &Sources) -> Resolution {
     }
     let on_path = src.path_var.and_then(|v| {
         std::env::split_paths(v)
-            .map(|d| d.join(PROGRAM))
+            .map(|d| d.join(src.program))
             .find(|p| is_executable(p))
     });
     if let Some(exe) = on_path {
@@ -101,14 +110,31 @@ pub fn in_flatpak() -> bool {
 
 /// [`resolve`] for this process and the models folder `models`.
 pub fn resolve_here(models: &Path) -> Resolution {
+    resolve_program_here(models, WHISPER, ENV_SERVER, catalog::whisper_runtime())
+}
+
+/// The same search for `llama-server`, the engine of the local translation. The Flatpak ships none
+/// and never downloads one, so there the translation runs on a service the user sets up.
+pub fn resolve_llama_here(models: &Path) -> Resolution {
+    resolve_program_here(models, LLAMA, ENV_LLAMA, catalog::llama_runtime())
+}
+
+fn resolve_program_here(
+    models: &Path,
+    program: &'static str,
+    env_name: &'static str,
+    component: Option<&'static Component>,
+) -> Resolution {
     let exe = std::env::current_exe().ok();
     resolve(&Sources {
-        env_server: std::env::var_os(ENV_SERVER).as_deref(),
+        program,
+        env_name,
+        env_server: std::env::var_os(env_name).as_deref(),
         exe_dir: exe.as_deref().and_then(Path::parent),
         path_var: std::env::var_os("PATH").as_deref(),
         models,
         flatpak: in_flatpak(),
-        component: catalog::whisper_runtime(),
+        component,
     })
 }
 
@@ -129,6 +155,8 @@ mod tests {
 
     fn sources<'a>(models: &'a Path, path_var: &'a OsString) -> Sources<'a> {
         Sources {
+            program: WHISPER,
+            env_name: ENV_SERVER,
             env_server: None,
             exe_dir: None,
             path_var: Some(path_var.as_os_str()),
@@ -151,11 +179,11 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         let env_exe = program(&env_dir, "custom-server");
-        let beside_exe = program(&beside, PROGRAM);
+        let beside_exe = program(&beside, WHISPER);
         std::fs::create_dir_all(COMPONENT.install_dir(&models)).unwrap();
         let installed = COMPONENT.main_file(&models);
         std::fs::write(&installed, b"x").unwrap();
-        let path_exe = program(&path_dir, PROGRAM);
+        let path_exe = program(&path_dir, WHISPER);
         let path_var = std::env::join_paths([&path_dir]).unwrap();
 
         let mut src = sources(&models, &path_var);
@@ -231,7 +259,43 @@ mod tests {
     #[test]
     fn the_engine_component_is_an_archive_whose_marker_is_the_program() {
         if let Some(component) = catalog::whisper_runtime() {
-            assert!(component.zip && component.marker == Some(PROGRAM));
+            assert!(component.zip && component.marker == Some(WHISPER));
         }
+    }
+
+    #[test]
+    fn the_translation_engine_is_searched_by_its_own_name_and_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path_dir, models) = (dir.path().join("path"), dir.path().join("models"));
+        std::fs::create_dir_all(&path_dir).unwrap();
+        // A whisper-server on the PATH is not a llama-server.
+        program(&path_dir, WHISPER);
+        let path_var = std::env::join_paths([&path_dir]).unwrap();
+        const LLAMA_COMPONENT: Component = catalog::LLAMA_SERVER_LINUX_AARCH64;
+        let mut src = Sources {
+            program: LLAMA,
+            env_name: ENV_LLAMA,
+            env_server: None,
+            exe_dir: None,
+            path_var: Some(path_var.as_os_str()),
+            models: &models,
+            flatpak: false,
+            component: Some(&LLAMA_COMPONENT),
+        };
+        assert_eq!(resolve(&src), Resolution::Download(&LLAMA_COMPONENT));
+        let llama = program(&path_dir, LLAMA);
+        assert_eq!(
+            resolve(&src),
+            Resolution::Found(Engine {
+                exe: llama,
+                gpu: true
+            })
+        );
+        // The Flatpak has none beside the program and never downloads one.
+        let empty = OsString::new();
+        src.path_var = Some(empty.as_os_str());
+        src.flatpak = true;
+        assert_eq!(resolve(&src), Resolution::Unavailable);
+        assert_eq!(ENV_LLAMA, "LANTERNA_LLAMA_SERVER");
     }
 }

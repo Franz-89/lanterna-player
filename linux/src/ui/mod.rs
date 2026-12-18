@@ -33,6 +33,8 @@ mod settings;
 mod shortcuts;
 mod speech_ui;
 mod thumb;
+mod translate_ui;
+mod translation_dialog;
 mod video_ui;
 
 use std::cell::RefCell;
@@ -223,6 +225,8 @@ struct Inner {
     cast_events: std::sync::Arc<crate::cast::Events>,
     /// The generated subtitles: the run, the track and what the worker threads report.
     speech: RefCell<speech_ui::SpeechUi>,
+    /// The translation of subtitles: the run and the translated track.
+    translate: RefCell<translate_ui::TranslateUi>,
 }
 
 pub struct Controls {
@@ -257,6 +261,7 @@ pub fn stop_cast(session_ending: bool) {
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.speech_shutdown();
+        inner.translate_shutdown();
     }
 }
 
@@ -280,6 +285,7 @@ impl Controls {
             cast: RefCell::new(crate::cast::CastState::new()),
             cast_events: crate::cast::Events::new(),
             speech: RefCell::new(speech_ui::SpeechUi::new(crate::speech::Dirs::resolve())),
+            translate: RefCell::new(translate_ui::TranslateUi::new()),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -903,6 +909,7 @@ impl Inner {
             Update::Loaded(info) => {
                 self.on_loaded(info);
                 self.speech_loaded(info);
+                self.translate_loaded(info);
                 self.menus_file_changed();
             }
             Update::Projection(p) => self.on_projection(*p),
@@ -1130,6 +1137,7 @@ impl Inner {
             self.show_controls();
         }
         self.speech_state();
+        self.translate_state();
         self.sync_bar();
     }
 

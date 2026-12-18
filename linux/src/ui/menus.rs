@@ -84,6 +84,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::CastStop => ("player.cast-stop", None),
         Action::CastSearch => ("player.cast-search", None),
         Action::SpeechToggle => ("player.speech-toggle", None),
+        Action::TranslateToggle => ("player.translate-toggle", None),
         Action::SpokenLanguage(code) => (
             "player.spoken-language",
             Some(code.clone().unwrap_or_default().to_variant()),
@@ -402,6 +403,7 @@ impl Inner {
         plain("cast-stop", true, |i| i.stop_cast());
         plain("cast-search", true, |i| i.search_again());
         plain("speech-toggle", true, |i| i.speech_toggle());
+        plain("translate-toggle", true, |i| i.translate_toggle());
         let cast_to = gio::SimpleAction::new("cast-to", Some(glib::VariantTy::INT64));
         cast_to.connect_activate({
             let weak = weak.clone();
@@ -640,6 +642,7 @@ impl Inner {
             cast: self.cast_menu_state(),
             sub_style,
             speech,
+            translate: self.translate_menu_state(),
             can_generate,
         };
         let entries = menu::build(&state);

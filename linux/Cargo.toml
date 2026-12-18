@@ -17,6 +17,8 @@ lanterna-core = { path = "../core" }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 libc = "0.2"
+# The system keyring (GNOME Keyring or the Secret portal in the Flatpak) holds the API keys of online translation services.
+libsecret = "0.9"
 log = { version = "0.4.35", features = ["std"] }
 toml = "1.2.3"
 sha2 = "0.10"

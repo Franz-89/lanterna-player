@@ -141,10 +141,6 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
 
 /// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
 /// message both name the reason.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateFail {
     /// 401: the key was refused.
@@ -163,10 +159,6 @@ pub enum TranslateFail {
     Other,
 }
 
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
     use lanterna_core::speech::SpeechError as E;
     match e {
@@ -185,10 +177,6 @@ pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFai
 }
 
 /// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn is_final(fail: TranslateFail) -> bool {
     !matches!(
         fail,
@@ -198,10 +186,6 @@ pub fn is_final(fail: TranslateFail) -> bool {
 
 /// The language the translation goes into: the first preferred subtitle language when it is one the
 /// prompt can name, else the interface language.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn translation_target(preferred: &[String], interface: &str) -> String {
     preferred
         .iter()
@@ -211,10 +195,6 @@ pub fn translation_target(preferred: &[String], interface: &str) -> String {
 }
 
 /// Whether the selected subtitle can be translated into the target.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateAvail {
     Ready,
@@ -227,10 +207,6 @@ pub enum TranslateAvail {
 }
 
 /// mpv names image codecs `hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle`, `xsub`.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn is_image_codec(codec: Option<&str>) -> bool {
     codec.is_some_and(|c| {
         let c = c.to_ascii_lowercase();
@@ -242,10 +218,6 @@ pub fn is_image_codec(codec: Option<&str>) -> bool {
     })
 }
 
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn translate_avail(
     selected: Option<&Track>,
     spoken: Option<&str>,
@@ -267,10 +239,6 @@ pub fn translate_avail(
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
     use lanterna_core::speech::SpeechError as E;
     match e {
@@ -292,10 +260,6 @@ pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
 
 /// The stretches of the chunk `(start, end)` that count as done when the lines in `failed` could not be
 /// translated: the chunk without those lines (clamped to the chunk). Empty when nothing is left.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn done_ranges(chunk: (f64, f64), failed: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut failed: Vec<(f64, f64)> = failed
         .iter()
@@ -319,10 +283,6 @@ pub fn done_ranges(chunk: (f64, f64), failed: &[(f64, f64)]) -> Vec<(f64, f64)> 
 
 /// Seconds not covered by `covered` inside `[0, duration]`, as ranges: what a translation cannot do
 /// yet because the text it translates has not been generated.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn gaps(covered: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     let mut at = 0.0;
@@ -354,10 +314,6 @@ pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::
 
 /// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: every layer on
 /// the graphics card, a context for a batch of ten lines, no web page.
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "-m".into(),
@@ -373,10 +329,6 @@ pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
 
 /// The components a local translation needs that are not installed, the engine first (`engine` as
 /// for [`missing_components`]).
-#[allow(
-    dead_code,
-    reason = "used by the translation of subtitles, which plugs in here"
-)]
 pub fn missing_translation_components(
     root: &Path,
     engine: Option<&'static Component>,

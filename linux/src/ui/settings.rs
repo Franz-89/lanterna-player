@@ -5,7 +5,7 @@
 
 use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
-use lanterna_core::speech::ModelChoice;
+use lanterna_core::speech::{ModelChoice, TranslationEngine};
 use lanterna_core::{Settings, SubtitleMode};
 
 use super::layout::Rect;
@@ -29,6 +29,10 @@ pub enum RowId {
     SubtitleBackground,
     /// The model that recognizes the speech of generated subtitles.
     SpeechModel,
+    /// Where subtitles are translated: on this computer or by an online service.
+    TranslationEngine,
+    /// The online service, with the button that opens its dialog.
+    TranslationService,
     /// The space the speech models use, with the button that deletes them.
     SpeechSpace,
     RememberRecent,
@@ -181,6 +185,17 @@ pub const SPEECH_MODELS: [(ModelChoice, strings::Key); 3] = [
     (ModelChoice::Auto, strings::Key::SpeechModelAuto),
     (ModelChoice::Accurate, strings::Key::SpeechModelAccurate),
     (ModelChoice::Fast, strings::Key::SpeechModelFast),
+];
+/// The choices of where subtitles are translated, in display order.
+pub const TRANSLATION_ENGINES: [(TranslationEngine, strings::Key); 2] = [
+    (
+        TranslationEngine::Local,
+        strings::Key::TranslationEngineLocal,
+    ),
+    (
+        TranslationEngine::Online,
+        strings::Key::TranslationEngineOnline,
+    ),
 ];
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
@@ -428,6 +443,30 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
             ),
         },
         Row {
+            id: RowId::TranslationEngine,
+            label: strings::text(strings::Key::SettingTranslationEngine),
+            hint: Some(strings::text(strings::Key::SettingTranslationEngineHint)),
+            control: segmented(
+                TRANSLATION_ENGINES
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                TRANSLATION_ENGINES
+                    .iter()
+                    .position(|(engine, _)| *engine == s.translation_engine)
+                    .unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::TranslationService,
+            label: strings::text(strings::Key::SettingTranslationService),
+            hint: None,
+            control: Control::Action {
+                value: crate::speech::form::service_summary(s),
+                button: strings::text(strings::Key::TranslationServiceSetup),
+            },
+        },
+        Row {
             id: RowId::SpeechSpace,
             label: strings::text(strings::Key::SettingSpeechSpace),
             hint: None,
@@ -504,8 +543,14 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .map(|(choice, _)| *choice)
                 .unwrap_or_default()
         }
-        // A button, not a setting: the window asks and deletes.
-        RowId::SpeechSpace => {}
+        RowId::TranslationEngine => {
+            s.translation_engine = TRANSLATION_ENGINES
+                .get(c.index)
+                .map(|(engine, _)| *engine)
+                .unwrap_or_default()
+        }
+        // Buttons, not settings: the window asks and deletes, or opens the dialog of the service.
+        RowId::SpeechSpace | RowId::TranslationService => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::CastQuality => {
@@ -950,6 +995,61 @@ mod tests {
             let rows = rows_for(&s, 0);
             assert_eq!(rows[at(&rows, RowId::SpeechModel)].selected(), index);
         }
+    }
+
+    #[test]
+    fn the_translation_rows_follow_the_speech_model_in_windows_order() {
+        strings::set_language(strings::Lang::En);
+        let mut s = Settings::default();
+        let rows = rows_for(&s, 0);
+        let (model, engine, service) = (
+            at(&rows, RowId::SpeechModel),
+            at(&rows, RowId::TranslationEngine),
+            at(&rows, RowId::TranslationService),
+        );
+        assert_eq!(
+            (engine, service),
+            (model + 1, model + 2),
+            "after the speech model, before the space the models use"
+        );
+        assert_eq!(rows[at(&rows, RowId::SpeechSpace)].id, RowId::SpeechSpace);
+        assert!(at(&rows, RowId::SpeechSpace) > service);
+        // The engine is a choice of two, and the choice is saved.
+        assert_eq!(
+            (rows[engine].option_count(), rows[engine].selected()),
+            (2, 0)
+        );
+        assert_eq!(rows[engine].selected_label(), "On this PC");
+        assert!(apply_change(
+            &mut s,
+            Change {
+                row: RowId::TranslationEngine,
+                index: 1
+            }
+        ));
+        assert_eq!(s.translation_engine, TranslationEngine::Online);
+        let rows = rows_for(&s, 0);
+        assert_eq!(rows[at(&rows, RowId::TranslationEngine)].selected(), 1);
+        // The service row is a button that says what is set up; pressing it changes no setting.
+        let Control::Action { value, button } = &rows[service].control else {
+            panic!("an action row")
+        };
+        assert_eq!((value.as_str(), *button), ("Not set up", "Set up…"));
+        s.translation_service = Some("ollama".into());
+        let rows = rows_for(&s, 0);
+        assert_eq!(
+            rows[service].selected_label(),
+            "Ollama (on this PC) · gemma3:4b"
+        );
+        let mut other = s.clone();
+        assert!(!apply_change(
+            &mut other,
+            Change {
+                row: RowId::TranslationService,
+                index: 1
+            }
+        ));
+        assert_eq!(other, s);
     }
 
     #[test]

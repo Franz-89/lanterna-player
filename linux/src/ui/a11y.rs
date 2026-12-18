@@ -1418,6 +1418,38 @@ mod tests {
     }
 
     #[test]
+    fn the_translation_rows_are_a_choice_and_a_button_with_their_values() {
+        crate::strings::set_language(crate::strings::Lang::En);
+        let all = crate::ui::settings::rows_for(&lanterna_core::Settings::default(), 0);
+        let wanted = |id: RowId| all.iter().find(|r| r.id == id).cloned().unwrap();
+        let mut m = Model::default();
+        let mut p = SettingsPanel::new(
+            vec![
+                wanted(RowId::TranslationEngine),
+                wanted(RowId::TranslationService),
+            ],
+            600.0,
+        );
+        p.focus = Stop::Row(1);
+        m.panel = Some(Panel::Settings(p));
+        m.panel_open = true;
+        let specs = describe(&m, 1280.0, 720.0);
+        // The engine: a group of two radio buttons, the chosen one checked.
+        assert_eq!(find(&specs, Key::Segment(0, 0)).name, "On this PC");
+        assert_eq!(find(&specs, Key::Segment(0, 1)).name, "Online service");
+        assert_eq!(find(&specs, Key::Segment(0, 0)).checked, Some(true));
+        assert_eq!(find(&specs, Key::Segment(0, 1)).checked, Some(false));
+        // The service: a button named like the row, with what is set up as its description.
+        let service = find(&specs, Key::Row(1));
+        assert_eq!(
+            (service.role, service.name.as_str()),
+            (Role::Button, "Online translation service")
+        );
+        assert_eq!(service.description.as_deref(), Some("Not set up"));
+        assert!(service.focusable && service.focused);
+    }
+
+    #[test]
     fn about_panel_lists_buttons_version_and_components() {
         let mut m = Model::default();
         let components = vec![Component {

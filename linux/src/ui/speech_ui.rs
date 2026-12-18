@@ -238,28 +238,16 @@ impl Inner {
     }
 
     /// The id mpv gave the generated track, once it is added.
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub(super) fn speech_track_id(&self) -> Option<i64> {
         self.speech.borrow().track.as_ref().and_then(|t| t.id)
     }
 
     /// The language whisper detected for the generated track.
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub(super) fn speech_language(&self) -> Option<String> {
         self.speech.borrow().language.clone()
     }
 
     /// The cache entry of the generated track: its file name without the extension.
-    #[allow(
-        dead_code,
-        reason = "used by the translation of subtitles, which plugs in here"
-    )]
     pub(super) fn speech_track_key(&self) -> Option<String> {
         self.speech
             .borrow()
@@ -647,6 +635,8 @@ impl Inner {
                 language,
             } if self.speech_run_is(session) => {
                 self.speech_show_track(srt, language, true);
+                // A translation that had caught up with this text goes on.
+                self.translate_generation_grew();
             }
             SpeechEvent::Measured { session, rtf } if self.speech_run_is(session) => {
                 log::info!("speech: the turbo model runs at {rtf:.1}x real time");
@@ -669,6 +659,10 @@ impl Inner {
                 }
                 self.speech_menu_changed();
             }
+            SpeechEvent::Ask { session, question } if question.translation => {
+                self.translate_ask(session, question)
+            }
+            SpeechEvent::Translate(event) => self.on_translate_event(event),
             SpeechEvent::Ask { session, question } => {
                 if self.speech_run_is(session) {
                     let text = question.text.clone();
@@ -742,7 +736,7 @@ impl Inner {
         }
     }
 
-    fn refresh_menu_if_closed(self: &Rc<Self>) {
+    pub(super) fn refresh_menu_if_closed(self: &Rc<Self>) {
         if !self.s.borrow().popover_open {
             self.refresh_menu();
         }
@@ -756,15 +750,16 @@ impl Inner {
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
     pub(super) fn speech_delete_models(self: &Rc<Self>) {
         let phase = self.speech.borrow().run.as_ref().map(|r| r.phase);
-        if logic::models_busy(phase, None) {
+        if logic::models_busy(phase, self.translate.borrow().phase()) {
             self.osd(
                 || strings::text(Key::SpeechDeleteBusy).to_string(),
                 theme::OSD_HOLD,
             );
             return;
         }
-        // A run that only waits (for the playback) goes away with its server.
+        // A run that only waits (for the playback, for the text) goes away with its server.
         self.speech_cancel(false);
+        self.translate_cancel(false);
         if std::mem::replace(&mut self.speech.borrow_mut().deleting, true) {
             return;
         }
