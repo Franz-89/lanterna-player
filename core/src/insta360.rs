@@ -425,8 +425,10 @@ const RECORD_INDEX: u8 = 0;
 const INDEX_ENTRY: usize = 10;
 /// Largest record index read (one entry per record type).
 const MAX_INDEX: u64 = 256 * INDEX_ENTRY as u64;
-/// Most motion samples read: at most 16384 * 56 bytes, under 1 MiB.
+/// Most motion samples averaged: at most 16384 * 56 bytes, under 1 MiB.
 const MAX_IMU_SAMPLES: u64 = 16_384;
+/// Samples read on each side of the estimated first-frame index.
+const IMU_SEARCH_MARGIN: u64 = 1024;
 /// Seconds of samples averaged, from the first video frame.
 const LEVEL_WINDOW_SECS: f64 = 10.0;
 /// Seconds of samples per block: block means smooth out vibration before the 1 g test.
@@ -454,8 +456,9 @@ struct ImuFormat {
 /// `acc_range / 32768` g) or six f64 LE values (56 bytes, already in g). The timestamps share the
 /// clock of `first_frame_timestamp` (microseconds on the X3, X5 and ONE RS, milliseconds on the
 /// ONE X2). The camera's record index (X4, X5) is used to find the record when the descriptors stop.
-/// At most about 1 MiB is read (the metadata, a binary search of timestamps and
-/// [`MAX_IMU_SAMPLES`] samples).
+/// At most about 1 MiB is read (the metadata and [`MAX_IMU_SAMPLES`] samples plus a margin of
+/// [`IMU_SEARCH_MARGIN`] on each side of the estimated first frame), in a handful of reads.
+/// `None` also when the first frame lies after the last sample (the clocks do not match).
 pub fn read_up(path: &Path) -> Option<[f64; 3]> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -487,34 +490,54 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
         let b = read_at(r, pos + i * item, 8, len)?;
         Some(u64::from_le_bytes(b.try_into().ok()?))
     };
-    // The samples usually start before the video: begin at the first frame when it is known.
-    let mut start = 0;
-    if let Some(first) = format.first_frame
-        && time_at(r, 0)? < first
-        && first <= time_at(r, count - 1)?
-    {
-        let (mut lo, mut hi) = (0, count - 1);
-        for _ in 0..64 {
-            if lo >= hi {
-                break;
-            }
-            let mid = lo + (hi - lo) / 2;
-            if time_at(r, mid)? < first {
-                lo = mid + 1;
+    let scale = format.acc_range.map(|range| range / 32768.0);
+    let read_samples = |r: &mut R, from: u64, n: u64| -> Option<Vec<(u64, [f64; 3])>> {
+        Some(parse_imu_samples(&read_at(r, pos + from * item, n * item, len)?, format.raw, scale))
+    };
+    let (t_first, t_last) = (time_at(r, 0)?, time_at(r, count - 1)?);
+    let samples = match format.first_frame {
+        // The video starts after the samples end: a clock or unit mismatch, no trustworthy level.
+        Some(first) if first > t_last => return None,
+        // The samples usually start before the video: begin at the first frame. They come at a
+        // steady rate, so one read around the estimated index normally covers it; a binary search
+        // (a few dozen 8-byte reads) is the fallback when the estimate misses.
+        Some(first) if first > t_first => {
+            let guess = ((first - t_first) as f64 / (t_last - t_first) as f64 * (count - 1) as f64) as u64;
+            let lo = guess.saturating_sub(IMU_SEARCH_MARGIN).min(count - 1);
+            let window = read_samples(r, lo, (count - lo).min(MAX_IMU_SAMPLES + 2 * IMU_SEARCH_MARGIN))?;
+            let at = window.partition_point(|(t, _)| *t < first);
+            if (at > 0 || lo == 0) && at < window.len() {
+                window.into_iter().skip(at).take(MAX_IMU_SAMPLES as usize).collect()
             } else {
-                hi = mid;
+                let (mut lo, mut hi) = (0, count - 1);
+                for _ in 0..64 {
+                    if lo >= hi {
+                        break;
+                    }
+                    let mid = lo + (hi - lo) / 2;
+                    if time_at(r, mid)? < first {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                read_samples(r, lo, (count - lo).min(MAX_IMU_SAMPLES))?
             }
         }
-        start = lo;
-    }
-    let n = (count - start).min(MAX_IMU_SAMPLES);
-    let data = read_at(r, pos + start * item, n * item, len)?;
-    let scale = format.acc_range.map(|range| range / 32768.0);
-    let samples: Vec<(u64, [f64; 3])> = data
-        .chunks_exact(item as usize)
+        _ => read_samples(r, 0, count.min(MAX_IMU_SAMPLES))?,
+    };
+    // Doubles are in g; 16-bit values are in g when the range is known, else in raw units.
+    up_from_samples(&samples, !format.raw || scale.is_some())
+}
+
+/// Accelerometer samples `(timestamp, reading)` out of whole motion record entries (see
+/// [`read_up`]); readings that are not finite are skipped.
+fn parse_imu_samples(data: &[u8], raw: bool, scale: Option<f64>) -> Vec<(u64, [f64; 3])> {
+    let item = if raw { 20 } else { 56 };
+    data.chunks_exact(item)
         .filter_map(|s| {
             let t = u64::from_le_bytes(s[0..8].try_into().ok()?);
-            let a = if format.raw {
+            let a = if raw {
                 let v = |i: usize| f64::from(u16::from_le_bytes([s[i], s[i + 1]])) - 32768.0;
                 let k = scale.unwrap_or(1.0);
                 [v(8) * k, v(10) * k, v(12) * k]
@@ -524,9 +547,7 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
             };
             a.iter().all(|x| x.is_finite()).then_some((t, a))
         })
-        .collect();
-    // Doubles are in g; 16-bit values are in g when the range is known, else in raw units.
-    up_from_samples(&samples, !format.raw || scale.is_some())
+        .collect()
 }
 
 /// The up direction out of accelerometer samples `(timestamp, reading)` in time order. Samples
@@ -1231,6 +1252,20 @@ mod tests {
         // which disagree too much to give a level.
         let recs = [record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))), record(3, 0, &raw_samples(&s))];
         assert!(up_of(&with_trailer(&[0u8; 100], &recs, 3)).is_none());
+        // A first frame after the last sample means the clocks do not match: no level, rather than
+        // one from the pre-roll.
+        let recs = [record(1, 1, &imu_metadata("Insta360 X3", Some(20_000_000), true, Some(32))), record(3, 0, &raw_samples(&s))];
+        assert!(up_of(&with_trailer(&[0u8; 100], &recs, 3)).is_none());
+    }
+
+    #[test]
+    fn the_first_frame_is_found_even_when_the_sample_rate_is_uneven() {
+        // A long pause in the samples puts the first frame far from where a steady rate would.
+        let tilted = [-0.8, 0.0, 0.6];
+        let mut s = steady(0, 1000, 5000, [0.0, 1.0, 0.0]);
+        s.extend(steady(1_000_000_000, 1000, 12_000, tilted));
+        let recs = [record(1, 1, &imu_metadata("Insta360 X5", Some(1_000_000_000), true, Some(32))), record(3, 0, &raw_samples(&s))];
+        assert_close(up_of(&with_trailer(&[], &recs, 3)).expect("up"), tilted);
     }
 
     #[test]

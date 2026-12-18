@@ -125,20 +125,19 @@ struct ImuAxes {
     axes: [[f64; 3]; 3],
 }
 
-/// The 16-bit sensors of the X3, X4, X5 and ONE RS 1-inch: up is -x, lens 1 looks along +y.
+/// The 16-bit sensors of the X5 and ONE RS 1-inch: up is -x, lens 1 looks along +y.
 const IMU_XYZ_RAW: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 /// The ONE X2: up is +x, lens 1 looks along -y.
 const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
 
 /// Found by rendering tilted real footage (X5 on a motorbike, ONE RS 1-inch picked up off its tripod,
 /// ONE X2 on a selfie stick) with every signed permutation of the axes and keeping the one with a
-/// level horizon. The X3 is the X5's family and its footage (on a tripod) stays level; the X4 is the
-/// same family but no footage was at hand. The ONE RS 360 lens module is left out: its frames may be
-/// turned otherwise than the 1-inch's.
-const IMU_AXES: [ImuAxes; 5] = [
+/// level horizon. Cameras without such footage get no level, even when they are likely the same
+/// family: the X3 (its only clip, motion data included, never leaves the tripod, so the signs of
+/// its axes cannot be told apart) and the X4 (no footage). A wrong sign would double the tilt. The
+/// ONE RS 360 lens module is left out too: its frames may be turned otherwise than the 1-inch's.
+const IMU_AXES: [ImuAxes; 3] = [
     ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2 },
-    ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_XYZ_RAW },
-    ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW },
     ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW },
     ImuAxes { model: "insta360oners", eq_size: Some((6528, 3264)), axes: IMU_XYZ_RAW },
 ];
@@ -420,6 +419,24 @@ pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> 
     }
 }
 
+/// Longest wait for the motion data. The player waits a few seconds for the whole detection and
+/// drops the projection when it is late: the level is optional and must never cost the 360 view.
+const LEVEL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// [`insta360::read_up`] on a helper thread, `None` when it takes longer than `limit` (the thread
+/// finishes on its own) or fails.
+fn read_up_within(path: &Path, limit: std::time::Duration) -> Option<[f64; 3]> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = path.to_path_buf();
+    std::thread::Builder::new()
+        .name("lanterna-level".into())
+        .spawn(move || {
+            let _ = tx.send(insta360::read_up(&path));
+        })
+        .ok()?;
+    rx.recv_timeout(limit).ok().flatten()
+}
+
 /// An Insta360 file (any layout) is a dual fisheye; its geometry comes from the calibration in the
 /// trailer, else the nominal 200-degree lenses. `None` when the file is not an Insta360 file at all.
 ///
@@ -435,7 +452,7 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
         Some(insta360::TrailerInfo { model, calibration: Some(c), .. }) => {
             let lenses = DualFisheye::from_calibration(model.as_deref(), &c);
             let eq_size = (c.eq_width, c.eq_height);
-            match DualFisheye::can_level(model.as_deref(), eq_size).then(|| insta360::read_up(trailer_file)).flatten() {
+            match DualFisheye::can_level(model.as_deref(), eq_size).then(|| read_up_within(trailer_file, LEVEL_TIMEOUT)).flatten() {
                 Some(up) => lenses.with_level(model.as_deref(), eq_size, up),
                 None => lenses,
             }
@@ -1421,19 +1438,20 @@ mod tests {
         let up = |model: &str, eq: (u32, u32), imu: [f64; 3]| {
             lenses.with_level(Some(model), eq, imu).level.map(|r| apply(&r, [0.0, 1.0, 0.0]))
         };
-        // X3 / X4 / X5 / ONE RS 1-inch: up is -x, x of the view is +z, forward is +y.
-        for model in ["Insta360 X3", "Insta360 X4", "Insta360 X5"] {
-            assert_vec(up(model, (0, 0), [-1.0, 0.0, 0.0]).expect(model), [0.0, 1.0, 0.0]);
-            assert_vec(up(model, (0, 0), [-0.6, 0.0, 0.8]).expect(model), [0.8, 0.6, 0.0]);
-            assert_vec(up(model, (0, 0), [-0.6, 0.8, 0.0]).expect(model), [0.0, 0.6, 0.8]);
-        }
+        // X5 / ONE RS 1-inch: up is -x, x of the view is +z, forward is +y.
+        assert_vec(up("Insta360 X5", (0, 0), [-1.0, 0.0, 0.0]).expect("X5"), [0.0, 1.0, 0.0]);
+        assert_vec(up("Insta360 X5", (0, 0), [-0.6, 0.0, 0.8]).expect("X5"), [0.8, 0.6, 0.0]);
+        assert_vec(up("Insta360 X5", (0, 0), [-0.6, 0.8, 0.0]).expect("X5"), [0.0, 0.6, 0.8]);
         assert_vec(up("Insta360 OneRS", (6528, 3264), [-0.6, 0.0, 0.8]).expect("ONE RS"), [0.8, 0.6, 0.0]);
         // ONE X2: up is +x, x of the view is +z, forward is -y.
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [1.0, 0.0, 0.0]).expect("X2"), [0.0, 1.0, 0.0]);
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [0.6, -0.8, 0.0]).expect("X2"), [0.0, 0.6, 0.8]);
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [0.6, 0.0, 0.8]).expect("X2"), [0.8, 0.6, 0.0]);
-        // Unknown cameras, the ONE RS 360 lens module and names that only contain a known one: no level.
-        assert_eq!(up("Insta360 ONE X", (6080, 3040), [1.0, 0.0, 0.0]), None);
+        // Cameras whose axes were not checked on tilted footage (X3, X4), unknown cameras, the ONE RS
+        // 360 lens module and names that only contain a known one: no level.
+        for model in ["Insta360 X3", "Insta360 X4", "Insta360 ONE X"] {
+            assert_eq!(up(model, (11904, 5952), [-0.6, 0.0, 0.8]), None, "{model}");
+        }
         assert_eq!(up("Insta360 OneRS", (6080, 3040), [-1.0, 0.0, 0.0]), None);
         assert_eq!(up("Insta360 X30", (0, 0), [-1.0, 0.0, 0.0]), None);
         assert_eq!(lenses.with_level(None, (6080, 3040), [1.0, 0.0, 0.0]).level, None);
@@ -1454,22 +1472,36 @@ mod tests {
     #[test]
     fn real_insta360_recordings_are_levelled_by_their_motion_data() {
         let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
-        // (file, camera up in the view frame) - the X5 rode a motorbike about 21 degrees off level.
-        for (file, up) in [
-            ("insta360-x5/VID_20250416_143628_00_005.insv", [0.316, 0.933, 0.173]),
-            ("zenodo/VID_20231218_150323_10_022.insv", [0.039, 0.999, 0.018]),
-            ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", [0.031, 0.999, 0.016]),
-        ] {
+        let level_of = |file: &str| -> Option<Option<Rotation>> {
             let p = dir.join(file);
             if !p.is_file() {
                 println!("SKIPPED: {} not found", p.display());
-                continue;
+                return None;
             }
-            let found = detect(&p).expect("projection");
-            assert!(found.can_level(), "{file}");
-            let r = found.lenses.and_then(|l| l.level).expect("level");
-            let got = apply(&r, [0.0, 1.0, 0.0]);
+            Some(detect(&p).expect("projection").lenses.expect("lenses").level)
+        };
+        // (file, camera up in the view frame) - the X5 rode a motorbike about 21 degrees off level.
+        for (file, up) in [
+            ("insta360-x5/VID_20250416_143628_00_005.insv", [0.316, 0.933, 0.173]),
+            ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", [0.031, 0.999, 0.016]),
+            ("insta360-oners-1inch/VID_20220625_140410_10_008.insv", [0.031, 0.999, 0.016]),
+        ] {
+            let Some(level) = level_of(file) else { continue };
+            let got = apply(&level.expect(file), [0.0, 1.0, 0.0]);
             assert!(got.iter().zip(up).all(|(g, w)| (g - w).abs() < 0.01), "{file}: {got:?}");
+        }
+        // The preview of a recording is levelled exactly like the recording, so the horizon does not
+        // move when one replaces the other.
+        if let (Some(original), Some(preview)) = (
+            level_of("insta360-oners-1inch/VID_20220625_140410_00_008.insv"),
+            level_of("insta360-oners-1inch/LRV_20220625_140410_11_008.insv"),
+        ) {
+            assert!(preview.is_some());
+            assert_eq!(preview, original);
+        }
+        // The X3's axes are not known: its clip plays as it was shot.
+        if let Some(level) = level_of("zenodo/VID_20231218_150323_10_022.insv") {
+            assert_eq!(level, None);
         }
     }
 
