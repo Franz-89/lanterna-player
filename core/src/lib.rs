@@ -7,6 +7,7 @@
 pub mod cast;
 pub mod error;
 pub mod formats;
+pub mod insta360;
 pub mod mpv;
 pub mod player;
 pub mod playlist;

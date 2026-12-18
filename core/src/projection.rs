@@ -135,7 +135,7 @@ impl ProjectionOverride {
 const MAX_SMALL_BOX: u64 = 64 * 1024;
 const MAX_TRACKS: u64 = 1024 * 1024;
 /// Header reads allowed per file: a damaged file cannot make detection loop.
-const MAX_STEPS: usize = 4096;
+pub(crate) const MAX_STEPS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Container {
@@ -180,7 +180,7 @@ pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> 
 }
 
 /// Reads exactly `n` bytes at `pos`, `None` when they are not all inside the file.
-fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
     if pos.checked_add(n)? > len {
         return None;
     }
@@ -190,7 +190,7 @@ fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<
     Some(buf)
 }
 
-fn be32(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
@@ -221,25 +221,25 @@ fn finish(kind: ProjectionKind, stereo: StereoLayout, pose: (f64, f64, f64), cov
 // MP4 / MOV
 
 #[derive(Debug, Clone, Copy)]
-struct BoxHdr {
-    pos: u64,
+pub(crate) struct BoxHdr {
+    pub(crate) pos: u64,
     /// Whole box, header included.
-    size: u64,
-    kind: [u8; 4],
-    hdr: u64,
+    pub(crate) size: u64,
+    pub(crate) kind: [u8; 4],
+    pub(crate) hdr: u64,
 }
 
 impl BoxHdr {
-    fn end(&self) -> u64 {
+    pub(crate) fn end(&self) -> u64 {
         self.pos + self.size
     }
-    fn content(&self) -> u64 {
+    pub(crate) fn content(&self) -> u64 {
         self.pos + self.hdr
     }
 }
 
 /// Reads the header of the box at `pos` inside a parent ending at `end`.
-fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
+pub(crate) fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
     if pos.checked_add(8)? > end {
         return None;
     }
@@ -261,7 +261,7 @@ fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option
 }
 
 /// Direct children of `parent` (a box whose content is a plain list of boxes), at most `max` of them.
-fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
+pub(crate) fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
     let mut out = Vec::new();
     let mut pos = content;
     while out.len() < max && *steps < MAX_STEPS {
