@@ -48,6 +48,8 @@ enum MenuAction: Equatable {
     /// The 360 mode of the current file; `nil` follows the file's metadata.
     case projection(ProjectionOverride?)
     case resetView
+    /// Level the horizon of Insta360 videos with the camera's motion data.
+    case toggleLevelHorizon
     case screenshot
     case toggleTopmost
     case togglePip
@@ -89,6 +91,10 @@ struct MenuState {
     /// The manual 360 choice for the current file (`nil`: automatic).
     var projection: ProjectionOverride?
     var is360 = false
+    /// The setting that levels the horizon of Insta360 videos.
+    var levelHorizon = true
+    /// The current video carries the motion data that levels it.
+    var canLevel = false
     var topmost = false
     var pip = false
     var settingsEnabled = false
@@ -209,6 +215,7 @@ enum MenuModel {
         ]
         var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: s.hasMedia && !s.isAudioFile) }
         entries.append(.separator)
+        entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: s.hasMedia && !s.isAudioFile && s.is360 && s.canLevel))
         entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey.of(.resetView)))
         return entries
     }

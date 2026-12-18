@@ -8,7 +8,7 @@
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
-//!   `ViewState`.
+//!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
 //! - Error: `LanternaError` (thrown by every fallible call).
 //! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
@@ -17,7 +17,7 @@
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
-//!   `isMediaFile(path:)`.
+//!   `isMediaFile(path:)`, `insta360TwinOf(path:)`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -217,7 +217,7 @@ impl From<ProjectionSource> for lc::ProjectionSource {
 }
 
 /// Projection of the current video. Angles are degrees.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Projection {
     pub kind: ProjectionKind,
     pub stereo: StereoLayout,
@@ -227,6 +227,60 @@ pub struct Projection {
     pub coverage_h: f64,
     pub coverage_v: f64,
     pub source: ProjectionSource,
+    /// Lens geometry of a `DualFisheye` picture (an Insta360 or DJI two-lens file), `None` for every other kind.
+    pub lenses: Option<DualFisheye>,
+}
+
+/// One fisheye lens of a dual-fisheye frame (see `core/src/projection.rs`): positions are normalised
+/// over the whole side-by-side frame, angles are degrees.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct FisheyeLens {
+    pub u: f64,
+    pub v: f64,
+    pub radius: f64,
+    pub yaw: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    pub half_fov: f64,
+}
+
+/// Geometry of a dual-fisheye frame: `first` is the left half (looks forward), `second` the right half.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DualFisheye {
+    pub first: FisheyeLens,
+    pub second: FisheyeLens,
+    /// The turn from the levelled world to the camera, row-major (9 numbers), when the file has usable
+    /// motion data; `None` otherwise.
+    pub level: Option<Vec<f64>>,
+}
+
+impl From<lc::FisheyeLens> for FisheyeLens {
+    fn from(l: lc::FisheyeLens) -> Self {
+        FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov }
+    }
+}
+
+impl From<FisheyeLens> for lc::FisheyeLens {
+    fn from(l: FisheyeLens) -> Self {
+        lc::FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov }
+    }
+}
+
+impl From<lc::DualFisheye> for DualFisheye {
+    fn from(d: lc::DualFisheye) -> Self {
+        DualFisheye {
+            first: d.lenses[0].into(),
+            second: d.lenses[1].into(),
+            level: d.level.map(|m| m.iter().flatten().copied().collect()),
+        }
+    }
+}
+
+impl From<DualFisheye> for lc::DualFisheye {
+    fn from(d: DualFisheye) -> Self {
+        let level = d.level.filter(|m| m.len() == 9).map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]]);
+        lc::DualFisheye { lenses: [d.first.into(), d.second.into()], level }
+    }
 }
 
 impl From<lc::Projection> for Projection {
@@ -240,6 +294,7 @@ impl From<lc::Projection> for Projection {
             coverage_h: p.coverage_h,
             coverage_v: p.coverage_v,
             source: p.source.into(),
+            lenses: p.lenses.map(Into::into),
         }
     }
 }
@@ -255,8 +310,7 @@ impl From<Projection> for lc::Projection {
             coverage_h: p.coverage_h,
             coverage_v: p.coverage_v,
             source: p.source.into(),
-            // The lens geometry is not mirrored yet (the Mac app does not play dual-fisheye files).
-            lenses: None,
+            lenses: p.lenses.map(Into::into),
         }
     }
 }
@@ -330,6 +384,12 @@ pub struct MediaInfo {
     pub resume_position: Option<f64>,
     /// How the picture maps onto the world (`Flat` for an ordinary video).
     pub projection: Projection,
+    /// An Insta360 pair whose other lens file is missing or cannot be used: half of the 360 view is black.
+    pub insta360_missing_twin: bool,
+    /// A two-track Insta360 file whose second track cannot be used: half of the 360 view is black.
+    pub insta360_missing_lens: bool,
+    /// The file plays as its low-resolution LRV preview because the original is too slow on this Mac.
+    pub insta360_preview: bool,
 }
 
 impl From<lc::MediaInfo> for MediaInfo {
@@ -347,6 +407,9 @@ impl From<lc::MediaInfo> for MediaInfo {
             chapters: m.chapters.into_iter().map(Into::into).collect(),
             resume_position: m.resume_position,
             projection: m.projection.into(),
+            insta360_missing_twin: m.insta360_missing_twin,
+            insta360_missing_lens: m.insta360_missing_lens,
+            insta360_preview: m.insta360_preview,
         }
     }
 }
@@ -575,6 +638,8 @@ pub struct Settings {
     pub ui_language: Option<String>,
     pub window_size: WindowSize,
     pub window: Option<WindowGeometry>,
+    /// Level the horizon of Insta360 360 videos with the camera's motion data.
+    pub level_horizon: bool,
 }
 
 impl From<lc::Settings> for Settings {
@@ -597,6 +662,7 @@ impl From<lc::Settings> for Settings {
             ui_language: s.ui_language,
             window_size: s.window_size.into(),
             window: s.window.map(Into::into),
+            level_horizon: s.level_horizon,
         }
     }
 }
@@ -623,6 +689,7 @@ impl Settings {
             ui_language: self.ui_language,
             window_size: self.window_size.into(),
             window: self.window.map(Into::into),
+            level_horizon: self.level_horizon,
             ..base
         }
     }
@@ -713,6 +780,8 @@ pub trait PlayerListener: Send + Sync {
     fn on_playback_restarted(&self);
     /// The 360 mode of the current file changed after loading (a manual choice, see `Player::set_projection`).
     fn on_projection_changed(&self, projection: Projection);
+    /// An Insta360 file plays slowly on this Mac and has no LRV preview to fall back to.
+    fn on_slow_playback(&self);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -744,6 +813,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_projection_changed(&self, projection: lc::Projection) {
         self.0.on_projection_changed(projection.into());
+    }
+    fn on_slow_playback(&self) {
+        self.0.on_slow_playback();
     }
 }
 
@@ -1111,6 +1183,12 @@ pub fn default_dirs() -> Dirs {
 #[uniffi::export]
 pub fn initial_view(projection: Projection) -> ViewState {
     lc::ViewState::initial(&projection.into()).into()
+}
+
+/// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
+#[uniffi::export]
+pub fn insta360_twin_of(path: String) -> Option<String> {
+    lc::insta360::twin_of(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Two-letter language code of the operating system.

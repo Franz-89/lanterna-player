@@ -13,8 +13,8 @@ final class ControlsView: NSView {
     let osd = OSDView()
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
-    /// The 360 compass (hidden for flat video), top right.
-    let compass = CompassView()
+    /// The 360 orientation sphere (hidden for flat video), top right. Named `compass` for what it replaced.
+    let compass = OrientSphereView()
 
     /// Whether the bars are shown (the target of the fade, not its current opacity).
     private(set) var isShown = false
@@ -70,7 +70,7 @@ final class ControlsView: NSView {
             audio.place(client: CGSize(width: w, height: h - audioInset), inset: audioInset, compact: isAudioCompact)
         }
         bottomBar.frame = barFrame()
-        compass.frame.origin = CompassGeometry.origin(containerWidth: contentWidth)
+        compass.frame.origin = OrientGeometry.origin(containerWidth: contentWidth)
         placeOSD()
         glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
@@ -134,8 +134,8 @@ final class ControlsView: NSView {
     }
 
     /// Shows a message in the OSD capsule, placed clear of the title.
-    func showOSD(_ text: String, hold: TimeInterval) {
-        osd.show(text, hold: hold, maxWidth: contentWidth - 16)
+    func showOSD(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil) {
+        osd.show(text, severity: severity, hold: hold, maxWidth: contentWidth - 16)
         placeOSD()
     }
 
