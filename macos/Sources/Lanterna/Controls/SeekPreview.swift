@@ -40,8 +40,14 @@ final class SeekPreview {
         duration = info?.duration ?? 0
         // An audio file shows the time only, even with a cover (no frames to preview).
         hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
-        if let info, hasVideo { aspect = CGFloat(info.videoWidth) / CGFloat(info.videoHeight) }
+        if let info, hasVideo { aspectChanged(info) }
         sourceBox.path = path
+    }
+
+    /// The picture is shown turned: the thumbnails take its new shape.
+    func aspectChanged(_ info: MediaInfo) {
+        let size = info.displaySize
+        if size.height > 0 { aspect = size.width / size.height }
     }
 
     /// The pointer is at `fraction` of the seek bar; `anchorX` and `barTop` are in the tooltip's

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Copies libmpv and every non-system dylib it needs into Lanterna.app/Contents/Frameworks.
 
-Usage: bundle-libmpv.py <Lanterna.app> [--source /opt/homebrew/lib/libmpv.2.dylib]
+Usage: bundle-libmpv.py <Lanterna.app> [--source /opt/homebrew/lib/libmpv.2.dylib] [--ffmpeg <ffmpeg>]
 
 A release build passes the universal libmpv that tools/build-deps.sh builds (arm64 + x86_64, LGPL); the Homebrew
-copy (arm64 only, GPL) is the default for local debug bundles only.
+copy (arm64 only, GPL) is the default for local debug bundles only. `--ffmpeg` adds the command-line `ffmpeg` that
+the same script builds (it converts files for a TV): it is copied to Contents/Frameworks/ffmpeg, shares the dylibs
+and gets @loader_path as its rpath.
 
 - Walks `otool -L` recursively, for every architecture in the file; /usr/lib and /System are system libraries and
   stay as they are. @rpath references are resolved next to the library that makes them, then in the source's folder
@@ -98,8 +100,15 @@ def main():
         i = args.index("--source")
         source = args[i + 1]
         del args[i:i + 2]
+    ffmpeg = None
+    if "--ffmpeg" in args:
+        i = args.index("--ffmpeg")
+        ffmpeg = os.path.abspath(args[i + 1])
+        del args[i:i + 2]
+        if not os.path.isfile(ffmpeg):
+            die(f"{ffmpeg} not found")
     if len(args) != 1:
-        die("usage: bundle-libmpv.py <Lanterna.app> [--source libmpv.dylib]")
+        die("usage: bundle-libmpv.py <Lanterna.app> [--source libmpv.dylib] [--ffmpeg ffmpeg]")
     app = os.path.abspath(args[0])
     exe = os.path.join(app, "Contents", "MacOS", "Lanterna")
     frameworks = os.path.join(app, "Contents", "Frameworks")
@@ -119,6 +128,9 @@ def main():
     aliases = {}   # alias basename -> real path
     deps_map = {}  # real path -> [(dep string as written, real path)]
     queue = [root]
+    ffmpeg_real = os.path.realpath(ffmpeg) if ffmpeg else None
+    if ffmpeg_real:
+        queue.append(ffmpeg_real)
     while queue:
         p = queue.pop()
         if p in libs:
@@ -131,7 +143,7 @@ def main():
         missing = [a for a in exe_archs if a not in archs_of(p)]
         if missing:
             die(f"{p} lacks {', '.join(missing)}, which the app is built for")
-        me = own_id(p)
+        me = None if p == ffmpeg_real else own_id(p)
         entries = []
         for dep in deps_of(p):
             if me and dep == me:
@@ -169,7 +181,7 @@ def main():
     # Phase 3: rewrite install names and dependency paths.
     for p, name in libs.items():
         dst = os.path.join(frameworks, name)
-        cmd = ["install_name_tool", "-id", f"@rpath/{name}"]
+        cmd = ["install_name_tool"] if p == ffmpeg_real else ["install_name_tool", "-id", f"@rpath/{name}"]
         for dep, real in deps_map[p]:
             new = f"@rpath/{os.path.basename(dep)}"
             if dep != new:
@@ -177,6 +189,8 @@ def main():
         # Homebrew rpaths would point outside the app.
         for rp in rpaths_of(dst):
             cmd += ["-delete_rpath", rp]
+        if p == ffmpeg_real:
+            cmd += ["-add_rpath", "@loader_path"]
         cmd.append(dst)
         run(*cmd)
     if "@executable_path/../Frameworks" not in rpaths_of(exe):
@@ -191,7 +205,7 @@ def main():
             if dep.startswith("@rpath/") and os.path.exists(os.path.join(frameworks, dep[7:])):
                 continue
             die(f"{name} still references {dep}")
-        if rpaths_of(dst):
+        if rpaths_of(dst) != (["@loader_path"] if name == "ffmpeg" else []):
             die(f"{name} still has rpaths {rpaths_of(dst)}")
 
     # Phase 5: sign (dylibs first, then the app).

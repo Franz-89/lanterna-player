@@ -111,6 +111,20 @@ final class PlayerWindow: NSWindow {
         setFrame(frame, display: true)
     }
 
+    /// The picture was turned a quarter: the window takes the new shape as when a file opens. With the custom size
+    /// setting (which leaves the window alone for a new file) the window keeps its size as far as it can: its content
+    /// box is refitted to the new shape around the same centre.
+    func fitRotated(toVideo size: NSSize, mode: WindowSize) {
+        fit(toVideo: size, mode: mode, isAudio: false)
+        guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), !isAudio,
+            let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        let box = contentRect(forFrameRect: frame).size
+        let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+        let outer = frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
+        let target = WindowSizing.frame(around: NSPoint(x: frame.midX, y: frame.midY), outer: outer, in: area)
+        if target != frame { setFrame(target, display: true) }
+    }
+
     /// Whether the window already has a position of its own: restored from the last launch, or sized for a video.
     private var placed: Bool { restoredFrame != nil || sizedForVideo }
 

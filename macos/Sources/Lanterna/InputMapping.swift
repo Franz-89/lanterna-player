@@ -23,6 +23,10 @@ enum KeyAction: Equatable {
     case audioDelay(step: Int)
     /// D : clearer dialogue on or off.
     case toggleClearerDialogue
+    /// B : sets the A point, then the B point of the A-B repeat, then clears it.
+    case repeatAb
+    /// Z : fills the window with the picture, cropping the black bars.
+    case toggleFillScreen
     case nextFile
     case previousFile
     /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
@@ -93,6 +97,8 @@ enum KeyMap {
         case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
         case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
         case "d": return .toggleClearerDialogue
+        case "b": return .repeatAb
+        case "z": return .toggleFillScreen
         case "r": return .resetView
         default: return nil
         }

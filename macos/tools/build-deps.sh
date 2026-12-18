@@ -230,15 +230,22 @@ LIBASS_OPTS=(-Dfontconfig=disabled -Ddirectwrite=disabled -Dcoretext=enabled -Dl
   -Drequire-system-font-provider=true -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled
   -Dcheckasm=disabled)
 DAV1D_OPTS=(-Denable_asm=true -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false)
-# A player only decodes: every LGPL decoder, demuxer and parser stays (the formats in VideoFiles.extensions and
-# their audio), encoders only for screenshots and thumbnails (JPEG, PNG). No network, no devices, no muxers.
-# VideoToolbox gives hardware decoding, AudioToolbox the system audio codecs. --disable-autodetect keeps the
-# result the same on every Mac whatever is installed. No iconv: mpv converts subtitle charsets itself (and FFmpeg's
-# configure, with autodetection off, enables it without linking libiconv).
-FFMPEG_OPTS=(--disable-autodetect --disable-programs --disable-doc --disable-avdevice --disable-network
-  --disable-encoders --enable-encoder=mjpeg,png --disable-muxers --disable-devices --disable-debug
+# Decoding: every LGPL decoder, demuxer, parser and filter stays (the formats in VideoFiles.extensions and their
+# audio). Encoders and muxers only for what Lanterna needs: MJPEG and PNG (screenshots, thumbnails) and, for casting
+# to a TV, AAC/AC-3 audio, text subtitles (WebVTT, SRT) and VideoToolbox hardware video (no x264, which is GPL),
+# muxed to MPEG-TS, MP4, HLS, WebVTT, SRT and ADTS, plus 16 kHz PCM in WAV (the speech recognizer's chunks). The
+# `ffmpeg` command-line program is built from the same configure (--enable-ffmpeg) and linked to the same dylibs, so
+# the app converts files for the TV with it (Contents/Frameworks/ffmpeg); it is the only program. libass gives it
+# the subtitles filter (burnt-in subtitles). No network (only the file, pipe, subfile and data protocols: Lanterna
+# serves files itself), no devices. VideoToolbox gives hardware decoding and encoding, AudioToolbox the system audio
+# codecs. --disable-autodetect keeps the result the same on every Mac whatever is installed. No iconv: mpv converts
+# subtitle charsets itself (and FFmpeg's configure, with autodetection off, enables it without linking libiconv).
+FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --disable-network
+  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_videotoolbox,hevc_videotoolbox,pcm_s16le
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav --disable-devices --disable-debug
+  --disable-protocols --enable-protocol=file,pipe,subfile,data
   --enable-pthreads --enable-zlib --enable-bzlib --disable-iconv --enable-videotoolbox --enable-audiotoolbox
-  --enable-libdav1d --enable-shared --disable-static)
+  --enable-libdav1d --enable-libass --enable-shared --disable-static)
 LIBPLACEBO_OPTS=(-Dopengl=enabled -Dvulkan=disabled -Dd3d11=disabled -Dglslang=disabled -Dshaderc=disabled
   -Dlcms=disabled -Dlibdovi=disabled -Dunwind=disabled -Dxxhash=disabled -Ddemos=false -Dtests=false)
 # libmpv only, as the app uses it: render API on OpenGL (gl-cocoa) with VideoToolbox interop, CoreAudio output,
@@ -370,6 +377,25 @@ merge() {
       fi
     done
   done
+  # The ffmpeg program: universal, its dylibs by @rpath (the folder next to bin/ holds them).
+  mkdir -p "$out/bin"
+  args=()
+  for arch in "${ARCHS[@]}"; do args+=("$cache/prefix-$arch/bin/ffmpeg"); done
+  lipo -create "${args[@]}" -output "$out/bin/ffmpeg"
+  strip -x "$out/bin/ffmpeg"
+  args=()
+  for arch in "${ARCHS[@]}"; do
+    while read -r dep; do
+      case "$dep" in "$cache"/prefix-*) args+=(-change "$dep" "@rpath/$(basename "$dep")") ;; esac
+    done < <(otool -arch "$arch" -L "$out/bin/ffmpeg" | tail -n +2 | awk '{print $1}')
+  done
+  install_name_tool "${args[@]}" -add_rpath @loader_path/../lib "$out/bin/ffmpeg" 2>&1 | { grep -v "invalidate the code signature" || true; } >&2
+  codesign --force --sign - "$out/bin/ffmpeg" 2>/dev/null
+  for arch in "${ARCHS[@]}"; do
+    if otool -arch "$arch" -L "$out/bin/ffmpeg" | tail -n +2 | grep -q "$cache"; then
+      echo "build-deps: ffmpeg ($arch) still references the build prefix" >&2; exit 1
+    fi
+  done
   # Licence texts of everything in the folder, for the app's Resources.
   mkdir -p "$out/licenses"
   local w="$work/${ARCHS[0]}"
@@ -385,7 +411,8 @@ merge() {
   cp "$w/fribidi/COPYING" "$out/licenses/fribidi-COPYING"
   cp "$w/dav1d/COPYING" "$out/licenses/dav1d-COPYING"
   cat > "$out/licenses/README.txt" <<EOF
-Lanterna bundles libmpv and the libraries below as separate dynamic libraries (Contents/Frameworks), built from
+Lanterna bundles libmpv and the libraries below as separate dynamic libraries (Contents/Frameworks), plus the
+ffmpeg command-line tool of the same FFmpeg build (it converts files for a TV), built from
 unmodified source releases by macos/tools/build-deps.sh. libmpv, FFmpeg, libplacebo and FriBidi are under the
 GNU Lesser General Public License 2.1 or later; you may replace them with your own builds.
 
@@ -406,7 +433,7 @@ start=$(date +%s)
 build_tools
 any_rebuilt=no
 for arch in "${ARCHS[@]}"; do build_arch "$arch"; done
-if [ "$any_rebuilt" = yes ] || [ ! -f "$out/lib/libmpv.2.dylib" ]; then
+if [ "$any_rebuilt" = yes ] || [ ! -f "$out/lib/libmpv.2.dylib" ] || [ ! -f "$out/bin/ffmpeg" ]; then
   log "merge into universal dylibs"
   merge
 fi

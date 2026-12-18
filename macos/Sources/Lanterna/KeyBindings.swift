@@ -80,7 +80,7 @@ struct KeyChord: Equatable, Sendable {
 
 /// The heading a binding is listed under in the shortcuts panel.
 enum KeyTopic: CaseIterable, Sendable {
-    case playback, seeking, volume, subtitles, window, view360, general
+    case playback, seeking, volume, subtitles, window, video, view360, general
 
     /// Display order of the panel is the declaration order.
     var title: String {
@@ -90,6 +90,7 @@ enum KeyTopic: CaseIterable, Sendable {
         case .volume: Strings.text(.shortcutsVolume)
         case .subtitles: Strings.text(.menuSubtitles)
         case .window: Strings.text(.shortcutsWindow)
+        case .video: Strings.text(.menuVideo)
         case .view360: Strings.text(.menu360)
         case .general: Strings.text(.shortcutsGeneral)
         }
@@ -130,6 +131,9 @@ enum KeyBindings {
         row(.char("r", .command), .menu(.cycleRepeat), .playback, .shortcutRepeat),
         row(.plain(.pageUp), .menu(.previousChapter), .playback, .shortcutPreviousChapter),
         row(.plain(.pageDown), .menu(.nextChapter), .playback, .shortcutNextChapter),
+        row(.char("b"), .menu(.repeatAb), .playback, .shortcutRepeatAb),
+        row(.char("b"), .keyMap(.repeatAb), .playback, .shortcutRepeatAb),
+        row(.char("p", .command), .menu(.playlist), .playback, .shortcutPlaylist),
         row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),
         row(.char("n"), .keyMap(.nextFile), .playback, .accNext),
         // Seeking
@@ -162,6 +166,9 @@ enum KeyBindings {
         row(.plain(.escape), .keyMap(.leaveFullscreen), .window, .accWindowed),
         row(.char("i"), .menu(.pictureInPicture), .window, .pictureInPicture),
         row(.char("i"), .keyMap(.togglePip), .window, .pictureInPicture),
+        // Video
+        row(.char("z"), .menu(.fillScreen), .video, .shortcutFillScreen),
+        row(.char("z"), .keyMap(.toggleFillScreen), .video, .shortcutFillScreen),
         // 360 video
         row(KeyChord(modifiers: .option, key: .left), .keyMap(.look(yaw: -1, pitch: 0)), .view360, .shortcutLook),
         row(KeyChord(modifiers: .option, key: .right), .keyMap(.look(yaw: 1, pitch: 0)), .view360, .shortcutLook),
