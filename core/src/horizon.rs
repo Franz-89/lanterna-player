@@ -35,8 +35,8 @@ pub const GRID_STEP: f64 = 0.01;
 /// Time constant of the pull toward the accelerometer, seconds. Checked on the X3 ride clip: the
 /// track moves by at most about 2.5 degrees for any value from 1 to 4 s (5 degrees at 0.5 s, 4 at
 /// 8 s) and the picture is level at every moment looked at; 2 s keeps a lean through a bend on
-/// the gyroscope while a gyroscope bias of 1 degree per second leaves under a degree after the two
-/// passes.
+/// the gyroscope while a gyroscope bias of 1 degree per second leaves at most `bias * TAU / 2`, a
+/// degree, and only near the ends (see the bias test).
 pub const TAU: f64 = 2.0;
 /// A pause between two samples longer than this restarts the filter from the accelerometer.
 pub const MAX_GAP: f64 = 0.1;
@@ -363,6 +363,17 @@ mod tests {
         assert!(angle(track.at(0.0), track.at(10.0)) > 150.0);
     }
 
+    /// A constant gyroscope bias `b` drags each pass by `b * tau` once it has settled, with opposite
+    /// signs forward and backward, so the two cancel in the middle. Within a few `tau` of an end
+    /// only the pass that started there is still fresh: forward error `b tau (1 - e^(-t/tau))`,
+    /// backward `-b tau (1 - e^(-(T-t)/tau))`, average `b tau / 2 (e^(-(T-t)/tau) - e^(-t/tau))`,
+    /// which reaches `b tau / 2` at the ends: 1 degree for 1 degree per second at tau = 2 s. That is
+    /// the bound checked here, with the middle checked to cancel. Weighting the passes by how
+    /// settled the other is would remove this end error (0.001 degrees), but trusts the single
+    /// accelerometer reading each pass starts from: a 0.2 g push during the first 0.3 s then shows
+    /// 11 degrees at the start instead of 6. Recordings start and end in the hand, and the still X3
+    /// sample's gyroscope is off by only 0.18 degrees per second (0.18 degrees at the ends), so the
+    /// plain average stays.
     #[test]
     fn a_still_tilted_camera_with_a_gyroscope_bias_stays_within_a_degree() {
         let up = [15f64.to_radians().sin(), 15f64.to_radians().cos(), 0.0];
@@ -370,12 +381,20 @@ mod tests {
         // The bias turns about the forward axis, the one that moves up the most.
         let s = synth(-0.5, 10.0, 1000.0, |_| up, |_| [0.0; 3], |_| [0.0, 0.0, bias]);
         let track = fuse(&s).expect("track");
+        let end_bound = |t: f64| {
+            let (a, c) = ((-(t + 0.5) / TAU).exp(), (-(9.5 - t) / TAU).exp());
+            // 1 degree per second of bias.
+            TAU / 2.0 * (c - a).abs()
+        };
         let mut t = -0.5;
         while t <= 9.5 {
             let err = angle(track.at(t), up);
             assert!(err < 1.0, "t={t}: {err} degrees");
+            // The shape the bias predicts, to a few hundredths of a degree.
+            assert!((err - end_bound(t)).abs() < 0.05, "t={t}: {err} against {}", end_bound(t));
             t += 0.05;
         }
+        assert!(angle(track.at(4.5), up) < 0.01, "the passes cancel in the middle");
     }
 
     #[test]
