@@ -1022,6 +1022,7 @@
 - [ ] Passo 32: unione di Windows 0.7.0 e funzioni video 3.Q su Linux (riempi lo schermo e rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale e pannello playlist)
 - [x] Passo 33: sottotitoli generati e tradotti in locale 3.R su Linux (motore whisper.cpp per Linux, generazione avanti rispetto alla riproduzione, traccia in più, avanzamento, annullamento, traduzione, impostazioni)
 - [x] Passo 34: allineamento a Windows dopo la 0.7.0: file Insta360 (.insv) con le due lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi, miniature, playlist
+- [x] Passo 34b: seguiti Insta360 di Windows (icone negli avvisi, lente inutilizzabile, livellamento dell'orizzonte, sfera di orientamento)
 - [ ] Passo 35: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
 
 ### 6.E In attesa dell'utente
