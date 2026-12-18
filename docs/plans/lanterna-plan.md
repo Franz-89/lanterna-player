@@ -1145,6 +1145,11 @@
 - [x] Passo 34d: calibrazione delle lenti DJI Osmo 360 di Windows anche su Linux
 - [x] Passo 34e: livellamento continuo dell'orizzonte di Windows anche su Linux
 - [x] Passo 35: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
+- [x] Passo 36: unione di initial-development (traduzione automatica, Hy-MT3, correzioni del core)
+- [ ] Passo 37: traduzione automatica dei sottotitoli (3.U) su Linux
+- [ ] Passo 38: traduzione solo locale con Hy-MT3, scelta del modello dall'hardware, rimozione dei servizi online (3.V) su Linux
+- [ ] Passo 39: release automatica Linux (Flatpak x86_64 e aarch64 allegati alla release creata dal merge su main)
+- [ ] Passo 40: verifica finale e PR verso initial-development
 
 ### 6.E In attesa dell'utente
 
