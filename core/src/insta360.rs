@@ -174,6 +174,26 @@ pub fn primary_of(path: &Path) -> PathBuf {
     }
 }
 
+/// The full-quality recording an LRV preview belongs to: `LRV_<date>_<time>_11_NNN.insv` (or `.lrv`)
+/// maps to `VID_<date>_<time>_00_NNN.insv` in the same folder. The returned path is not checked against
+/// the disk. `None` for any other name.
+pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    if !(ext.eq_ignore_ascii_case("insv") || ext.eq_ignore_ascii_case("lrv")) {
+        return None;
+    }
+    let (head, digits) = stem.rsplit_once('_')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (head, lens) = head.rsplit_once('_')?;
+    if lens != "11" || !head.get(..4)?.eq_ignore_ascii_case("LRV_") || head.len() == 4 {
+        return None;
+    }
+    Some(path.with_file_name(format!("VID_{}_00_{digits}.insv", &head[4..])))
+}
+
 /// `(is_primary, partner file name)` for a pair file name.
 fn pair_parts(path: &Path) -> Option<(bool, String)> {
     let name = path.file_name()?.to_str()?;
@@ -676,6 +696,21 @@ mod tests {
         assert_eq!(twin_of(Path::new("_00_015.insv")), None);
         assert_eq!(twin_of(Path::new("VID_x_00_.insv")), None);
         assert_eq!(twin_of(Path::new("")), None);
+    }
+
+    #[test]
+    fn an_lrv_preview_maps_to_its_full_quality_recording() {
+        let original = PathBuf::from(r"C:\clips\VID_20220625_140410_00_008.insv");
+        assert_eq!(lrv_original_of(Path::new(r"C:\clips\LRV_20220625_140410_11_008.insv")), Some(original.clone()));
+        assert_eq!(lrv_original_of(Path::new(r"C:\clips\LRV_20220625_140410_11_008.lrv")), Some(original));
+        assert_eq!(lrv_original_of(Path::new("lrv_1_2_11_3.LRV")), Some(PathBuf::from("VID_1_2_00_3.insv")));
+        assert_eq!(lrv_original_of(Path::new("VID_20220625_140410_00_008.insv")), None);
+        assert_eq!(lrv_original_of(Path::new("LRV_20220625_140410_10_008.insv")), None);
+        assert_eq!(lrv_original_of(Path::new("LRV__11_008.insv")), None);
+        assert_eq!(lrv_original_of(Path::new("LRV_11_008.insv")), None);
+        assert_eq!(lrv_original_of(Path::new("LRV_x_11_.insv")), None);
+        assert_eq!(lrv_original_of(Path::new("LRV_x_11_8.mp4")), None);
+        assert_eq!(lrv_original_of(Path::new("")), None);
     }
 
     #[test]
