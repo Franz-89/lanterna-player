@@ -635,7 +635,7 @@
 - [x] Avvisi con icona: triangolo giallo per gli avvisi, cerchio rosso per gli errori (file che non si apre, ecc.); avvisi ed errori restano 8 s. Prova sul X5: nessuna opzione di cache o lettura anticipata aiuta, il limite è la copia dei fotogrammi dalla scheda video (una traccia: 0,46× con copia, 1,0× senza)
 - [x] Livellare l'orizzonte con un raddrizzamento fisso dall'accelerometro (primi 10 s), voce "Raddrizza orizzonte" nel menu 360, attiva di default: verificato su X5, ONE X2 e ONE RS 1 pollice (anteprima LRV compresa)
 - [ ] Raddrizzamento per X3 e X4: servono video inclinati per verificare il verso degli assi del sensore
-- [ ] Al posto della bussola, nei video a 360° una piccola sfera con i tre assi che mostra dove si guarda
+- [x] Al posto della bussola, nei video a 360° una piccola sfera con i tre assi (rosso destra, verde su, blu avanti con la N) che mostra dove si guarda
 - [ ] Release e sito aggiornati
 
 ### 3.T Altri formati delle videocamere
