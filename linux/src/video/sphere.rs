@@ -733,6 +733,7 @@ void main() {
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use gtk::prelude::*;
@@ -760,6 +761,67 @@ pub(crate) mod tests {
             self.0.address(&name) as u64
         }
         fn on_frame_ready(&self) {}
+    }
+
+    /// A host that counts the redraws it is asked for.
+    struct Counting(Arc<GlLoader>, Arc<AtomicUsize>);
+
+    impl RenderHost for Counting {
+        fn get_proc_address(&self, name: String) -> u64 {
+            self.0.address(&name) as u64
+        }
+        fn on_frame_ready(&self) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Plays `file` (a dual fisheye without a fixed level), pauses it and hands the player a
+    /// continuous level tilted by 20 degrees, as the camera's motion data would: the level the pass
+    /// draws with is the track's, and the paused picture is drawn again.
+    fn follow_continuous_level(loader: &Arc<GlLoader>, file: &Path) {
+        let data = tempfile::tempdir().unwrap();
+        let mut config = PlayerConfig::new(crate::startup::libmpv_path(), data.path().into());
+        config.render_api = true;
+        let player = Player::new(config, Arc::new(Quiet)).expect("libmpv");
+        let redraws = Arc::new(AtomicUsize::new(0));
+        player
+            .attach_gl_renderer(Arc::new(Counting(loader.clone(), redraws.clone())))
+            .unwrap();
+        player.open(file).unwrap();
+        let began = Instant::now();
+        while player.projection().kind != ProjectionKind::DualFisheye {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{}: not a dual fisheye",
+                file.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        player.set_paused(true).unwrap();
+        assert_eq!(
+            player.sphere_view().2,
+            None,
+            "the sample has no fixed level"
+        );
+        let before = redraws.load(Ordering::SeqCst);
+        let (s, c) = 20f64.to_radians().sin_cos();
+        let up = [s, c, 0.0];
+        let track = lanterna_core::horizon::UpTrack::new(0.0, 1.0, vec![up; 5]).expect("track");
+        player.simulate_level_track(track);
+        assert!(
+            redraws.load(Ordering::SeqCst) > before,
+            "the paused picture is not drawn again"
+        );
+        let want = lanterna_core::projection::level_rotation(up).expect("level");
+        let got = player.sphere_view().2.expect("the track's level");
+        let close = got
+            .iter()
+            .flatten()
+            .zip(want.iter().flatten())
+            .all(|(a, b)| (a - b).abs() < 1e-9);
+        assert!(close, "{got:?} {want:?}");
+        player.detach_renderer();
+        player.shutdown();
     }
 
     type GenObjects = unsafe extern "system" fn(i32, *mut u32);
@@ -841,9 +903,12 @@ pub(crate) mod tests {
                 continue;
             }
             projection.lenses = lenses.or(projection.lenses);
-            if frames == 0 {
-                let fov = player.view().fov;
-                player.set_view(yaw, 0.0, fov).unwrap();
+            // Looked at again, and ten more draws, whenever the view is elsewhere: the player can
+            // restart the view after the first draw (seen once with the two-track sample).
+            let view = player.view();
+            if ((view.yaw - yaw + 540.0).rem_euclid(360.0) - 180.0).abs() > 1e-6 {
+                player.set_view(yaw, 0.0, view.fov).unwrap();
+                frames = 0;
             }
             // Every sample plays as one 1920 x 960 picture (the pair merged, the missing half
             // padded with black).
@@ -912,7 +977,8 @@ pub(crate) mod tests {
     /// Draws the synthetic Insta360 samples (`tools/make-samples.sh`) as 360 views into PNG files
     /// in `dir`: the pair of files, the file with two video tracks, the LRV preview and the pair
     /// whose second file is missing, each looking forward, backward and at the seam; then the
-    /// DJI Osmo 360 style file with a real camera's lens calibration, forward and backward.
+    /// DJI Osmo 360 style file with a real camera's lens calibration, forward and backward. Also
+    /// checks that a continuous level reaches the pass and redraws a paused picture.
     /// Skipped without the samples.
     pub fn render_png(dir: &str) {
         let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples/insta360");
@@ -996,6 +1062,7 @@ pub(crate) mod tests {
             "{}: the levelling turns the view the wrong way",
             out.display()
         );
+        follow_continuous_level(&loader, &pair);
         // A DJI Osmo 360 file drawn with its own lens calibration: the real camera's (a theta
         // polynomial per lens, the front lens on the second track), scaled to the sample's
         // 960 x 960 tracks. The sample's first track looks at N (red), so the calibration puts it
