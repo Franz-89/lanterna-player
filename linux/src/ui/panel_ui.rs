@@ -254,6 +254,8 @@ impl Inner {
         self.animate(Target::Panel, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.layer.queue_draw();
+        // The question waited for the panel to close.
+        self.auto_check();
     }
 
     // ------------------------------------------------------------------ pointer
@@ -470,6 +472,16 @@ impl Inner {
             settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
                 self.speech_delete_models()
             }
+            // The option of the automatic translation: turning it on opts in (the engine is set up
+            // and what is shown may be translated), turning it off ends the opt-in.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::TranslateAuto => {
+                if change.index == 1 {
+                    self.auto_enable_from_settings();
+                } else {
+                    self.auto_option_turned_off();
+                    self.set_translate_auto(false);
+                }
+            }
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
                 let language_before = current.ui_language.clone();
@@ -485,6 +497,9 @@ impl Inner {
                         }
                     });
                     self.controller.update_settings(current);
+                    if change.row == settings::RowId::SubtitleMode {
+                        self.auto_recheck_source();
+                    }
                     if change.row == settings::RowId::ClearerDialogue {
                         self.clearer_dialogue_notice();
                     }

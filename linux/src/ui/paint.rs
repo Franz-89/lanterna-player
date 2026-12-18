@@ -380,6 +380,23 @@ impl<'a> Painter<'a> {
         self.snap.translate(&graphene::Point::new(x, y));
     }
 
+    /// The arc of the "working" indicator around the origin: a bit more than a quarter turn of a
+    /// circle of `radius`, 2 px thick with round ends (the shape Windows draws).
+    pub fn spinner_arc(&self, radius: f32, c: Color) {
+        const START: f32 = 4.4;
+        const SWEEP: f32 = 1.75;
+        let at = |angle: f32| (radius * angle.cos(), radius * angle.sin());
+        let (x0, y0) = at(START);
+        let (x1, y1) = at(START + SWEEP);
+        let builder = gsk::PathBuilder::new();
+        builder.move_to(x0, y0);
+        builder.svg_arc_to(radius, radius, 0.0, false, true, x1, y1);
+        let stroke = gsk::Stroke::new(2.0);
+        stroke.set_line_cap(gsk::LineCap::Round);
+        self.snap
+            .append_stroke(&builder.to_path(), &stroke, &rgba(c));
+    }
+
     fn layout(&self, text: &str, font: Font) -> pango::Layout {
         make_layout(self.widget, text, font)
     }

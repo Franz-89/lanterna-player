@@ -8,7 +8,7 @@ use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
 use super::logic::{self, Gpu, is_local_file};
 use super::translate::LocalPlan;
-use super::{Fail, TFail, TOutcome, TPhase};
+use super::{TFail, TOutcome, TPhase};
 
 /// A trimmed subtitle language tag, if it names a known language.
 pub fn known_language(tag: Option<&str>) -> Option<&str> {
@@ -346,6 +346,7 @@ pub fn select_cached(option_on: bool, file: FileState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Fail;
     use super::*;
 
     fn need() -> Need {
@@ -374,14 +375,27 @@ mod tests {
     #[test]
     fn only_refusal_undoes_an_opt_in() {
         use EnableResult::*;
-        for outcome in [TOutcome::Declined, TOutcome::Failed(TFail::Download(Fail::Disk))] {
+        for outcome in [
+            TOutcome::Declined,
+            TOutcome::Failed(TFail::Download(Fail::Disk)),
+        ] {
             assert_eq!(enable_result(true, outcome, false, false), Disable);
             assert_eq!(enable_result(false, outcome, false, false), Done);
         }
-        assert_eq!(enable_result(true, TOutcome::Cancelled, true, false), Disable);
-        assert_eq!(enable_result(true, TOutcome::Cancelled, false, false), Pending);
+        assert_eq!(
+            enable_result(true, TOutcome::Cancelled, true, false),
+            Disable
+        );
+        assert_eq!(
+            enable_result(true, TOutcome::Cancelled, false, false),
+            Pending
+        );
         assert_eq!(enable_result(true, TOutcome::Cancelled, false, true), Done);
-        for outcome in [TOutcome::Complete, TOutcome::UpTo, TOutcome::Failed(TFail::Engine)] {
+        for outcome in [
+            TOutcome::Complete,
+            TOutcome::UpTo,
+            TOutcome::Failed(TFail::Engine),
+        ] {
             assert_eq!(enable_result(true, outcome, false, false), Done);
         }
     }
@@ -697,10 +711,7 @@ mod tests {
                 ..inputs()
             };
             for blocked in [
-                Inputs {
-                    needed: false,
-                    ..i
-                },
+                Inputs { needed: false, ..i },
                 Inputs {
                     file: FileState {
                         took_over: true,
@@ -708,10 +719,7 @@ mod tests {
                     },
                     ..i
                 },
-                Inputs {
-                    running: true,
-                    ..i
-                },
+                Inputs { running: true, ..i },
             ] {
                 assert_eq!(decide(&blocked), AutoAction::Nothing);
             }

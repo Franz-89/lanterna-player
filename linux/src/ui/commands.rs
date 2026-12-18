@@ -367,6 +367,7 @@ impl Inner {
             return;
         }
         let current = self.controller.state().subtitle_track;
+        self.auto_user_chose_subtitle();
         let position = current.and_then(|id| subs.iter().position(|t| t.id == id));
         let next = match position {
             None => Some(0),

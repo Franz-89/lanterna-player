@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -117,9 +118,111 @@ pub struct Model {
     pub subtitle: String,
     /// An audio file is open: its cover and texts are drawn, and the compact window has its own bar.
     pub audio: Option<AudioView>,
+    /// The "translating subtitles" indicator, while an automatic translation is awaited.
+    pub working: Option<Working>,
+}
+
+/// The indicator of the automatic translation: its text and where it is in its fade and turn.
+pub struct Working {
+    text: String,
+    shown_at: Instant,
+    frame_at: Instant,
+    fade_in_at: Instant,
+    fade_out_at: Option<Instant>,
+}
+
+impl Working {
+    pub fn opacity(&self) -> f32 {
+        let progress = |start: Instant| {
+            (self.frame_at.saturating_duration_since(start).as_secs_f32()
+                / theme::WORKING_FADE.as_secs_f32())
+            .min(1.0)
+        };
+        self.fade_out_at
+            .map_or(1.0, |at| 1.0 - progress(at))
+            .min(progress(self.fade_in_at))
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        self.fade_out_at
+            .is_some_and(|at| now >= at + theme::WORKING_FADE)
+    }
 }
 
 impl Model {
+    /// Sets the translation indicator, allowing a brief hold and fade when cleared. True when
+    /// something changed that needs a redraw.
+    pub fn set_working(&mut self, text: Option<&str>) -> bool {
+        let now = Instant::now();
+        if self.working.as_ref().is_some_and(|w| w.expired(now)) {
+            self.working = None;
+            if text.is_none() {
+                return true;
+            }
+        }
+        match (&mut self.working, text) {
+            (None, None) => false,
+            (None, Some(text)) => {
+                self.working = Some(Working {
+                    text: text.into(),
+                    shown_at: now,
+                    frame_at: now,
+                    fade_in_at: now,
+                    fade_out_at: None,
+                });
+                true
+            }
+            (Some(w), Some(text)) => {
+                let changed = w.text != text || w.fade_out_at.is_some();
+                if w.fade_out_at.is_some_and(|at| w.frame_at >= at) {
+                    w.fade_in_at = w.frame_at - theme::WORKING_FADE.mul_f32(w.opacity());
+                }
+                w.fade_out_at = None;
+                if w.text != text {
+                    text.clone_into(&mut w.text);
+                }
+                changed
+            }
+            (Some(w), None) => {
+                if w.fade_out_at.is_some() {
+                    return false;
+                }
+                w.fade_out_at = Some(now.max(w.fade_in_at + theme::WORKING_MIN_SHOW));
+                true
+            }
+        }
+    }
+
+    /// The next frame of the indicator.
+    pub fn tick_working(&mut self) {
+        if let Some(w) = &mut self.working {
+            w.frame_at = Instant::now();
+        }
+    }
+
+    /// The indicator is on and there is room for it.
+    pub fn working_visible(&self, w: f32, h: f32) -> bool {
+        self.working.is_some() && self.working_area(w, h).is_some()
+    }
+
+    /// The strip the indicator sits in: above the subtitles, at the bottom centre, below the
+    /// message line, and not in the compact windows, the audio window or the empty state.
+    fn working_area(&self, w: f32, h: f32) -> Option<Rect> {
+        if self.empty || self.audio.is_some() || self.pip || !self.wanted {
+            return None;
+        }
+        let width = w - 2.0 * theme::SUBTITLE_BAR_GAP;
+        let inset = if self.controls_t > 0.0 {
+            layout::bar_height(false) + layout::bar_margin(false) + theme::SUBTITLE_BAR_GAP
+        } else {
+            theme::SUBTITLE_BAR_GAP
+        };
+        let y = h - inset - theme::WORKING_SUBTITLE_CLEARANCE - theme::WORKING_H;
+        let top = osd_top(self, w, h) + theme::OSD_PILL_H + theme::SUBTITLE_BAR_GAP;
+        (width >= theme::WORKING_MIN_W && y >= top)
+            .then(|| Rect::new(theme::SUBTITLE_BAR_GAP, y, width, theme::WORKING_H))
+    }
+
     /// The compact audio window is on screen.
     pub fn audio_compact(&self) -> bool {
         self.audio.as_ref().is_some_and(|a| a.compact)
@@ -206,6 +309,7 @@ impl Default for Model {
             orient_hot: false,
             subtitle: String::new(),
             audio: None,
+            working: None,
         }
     }
 }
@@ -439,6 +543,9 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     }
     if !m.status.is_empty() {
         draw_status(p, m, cw, h);
+    }
+    if let (Some(work), Some(area)) = (&m.working, m.working_area(cw, h)) {
+        draw_working(p, work, area);
     }
     if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
         draw_osd(p, m, cw, h);
@@ -754,6 +861,47 @@ fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     );
 }
 
+/// The pill of the automatic translation: a turning arc and the text, centred in `area`.
+fn draw_working(p: &Painter, work: &Working, area: Rect) {
+    let (pad, d) = (theme::WORKING_PAD_X, theme::WORKING_SPINNER);
+    let text_w = p.measure(&work.text, Font::OSD);
+    let text_x = pad + d + theme::WORKING_SPINNER_GAP;
+    let width = (text_x + text_w.ceil() + pad + 4.0).min(area.w);
+    let body = Rect::new(
+        area.x + (area.w - width) / 2.0,
+        area.y,
+        width,
+        theme::WORKING_H,
+    );
+    p.snap.push_opacity(f64::from(work.opacity()));
+    p.glass(body, body.h / 2.0, theme::FLOATING_GLASS);
+    p.text(
+        &work.text,
+        Rect::new(
+            body.x + text_x,
+            body.y,
+            (width - text_x - pad).max(0.0),
+            body.h,
+        ),
+        Align::Center,
+        Font::OSD,
+        theme::TEXT,
+    );
+    let angle = work
+        .frame_at
+        .duration_since(work.shown_at)
+        .as_secs_f64()
+        .fract() as f32
+        * 360.0;
+    let (cx, cy) = (body.x + pad + d / 2.0, body.y + body.h / 2.0);
+    p.snap.save();
+    p.translate(cx, cy);
+    p.snap.rotate(angle);
+    p.spinner_arc(d / 2.0 - 2.0, theme::TEXT);
+    p.snap.restore();
+    p.snap.pop();
+}
+
 fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.osd_text, Font::OSD);
     let severity = m.osd_severity;
@@ -854,6 +1002,16 @@ pub(super) mod tests {
         };
         frame("ab-point", &model(AbLoop::Point(120.0)));
         frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
+        // The indicator of the automatic translation, with and without the controls.
+        for (name, t) in [("controls", 1.0), ("no-controls", 0.0)] {
+            let mut m = model(AbLoop::Off);
+            m.controls_t = t;
+            m.set_working(Some(crate::strings::text(Key::TranslateWorking)));
+            // The fade-in is over a moment later.
+            std::thread::sleep(theme::WORKING_FADE + std::time::Duration::from_millis(30));
+            m.tick_working();
+            frame(&format!("working-{name}"), &m);
+        }
         // The longest notices, the Insta360 ones, in the languages where they are longest.
         for lang in [Lang::En, Lang::De, Lang::Ru] {
             crate::strings::set_language(lang);
@@ -965,5 +1123,48 @@ pub(super) mod tests {
         m.panel_t = 1.0;
         m.sync_geometry(w, h);
         frame("playlist", &m);
+    }
+
+    #[test]
+    fn the_working_indicator_fades_in_and_is_held_before_it_fades_out() {
+        let mut m = Model::default();
+        assert!(!m.set_working(None));
+        assert!(m.set_working(Some("Translating")));
+        assert!(
+            !m.set_working(Some("Translating")),
+            "same text, nothing to redraw"
+        );
+        // Cleared at once, it still stays for the minimum time.
+        assert!(m.set_working(None));
+        assert!(m.working.is_some());
+        let w = m.working.as_ref().unwrap();
+        assert!(w.fade_out_at.unwrap() >= w.fade_in_at + theme::WORKING_MIN_SHOW);
+        // Wanted again before it is gone: it stays.
+        assert!(m.set_working(Some("Translating")));
+        assert!(m.working.as_ref().unwrap().fade_out_at.is_none());
+    }
+
+    #[test]
+    fn the_working_indicator_sits_above_the_subtitles_and_only_in_a_full_window() {
+        let mut m = Model {
+            wanted: true,
+            empty: false,
+            ..Model::default()
+        };
+        let (w, h) = (1280.0, 720.0);
+        let area = m.working_area(w, h).expect("room in a normal window");
+        assert_eq!(area.h, theme::WORKING_H);
+        assert!(area.bottom() < h - theme::WORKING_SUBTITLE_CLEARANCE);
+        // Raising the controls moves it up above the bar.
+        m.controls_t = 1.0;
+        assert!(m.working_area(w, h).unwrap().y < area.y);
+        // Not in the small window, nor in a window too low or too narrow.
+        assert!(m.working_area(w, 200.0).is_none());
+        assert!(m.working_area(150.0, h).is_none());
+        m.pip = true;
+        assert!(m.working_area(w, h).is_none());
+        m.pip = false;
+        m.wanted = false;
+        assert!(m.working_area(w, h).is_none());
     }
 }

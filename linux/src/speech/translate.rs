@@ -235,8 +235,13 @@ fn run(cfg: &Config) -> TOutcome {
     // A complete saved translation is served before the engine or the model are looked at: only new
     // translation work needs them.
     if !cfg.setup_only
-        && let Some((srt, true)) =
-            check_cache(&cfg.dirs, &cfg.media, &cfg.target, &cfg.source_tag, cfg.duration)
+        && let Some((srt, true)) = check_cache(
+            &cfg.dirs,
+            &cfg.media,
+            &cfg.target,
+            &cfg.source_tag,
+            cfg.duration,
+        )
     {
         send(
             cfg,

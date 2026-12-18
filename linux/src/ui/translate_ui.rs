@@ -15,6 +15,7 @@ use super::Inner;
 use super::confirm::{self, Buttons};
 use super::speech_ui::swap_track;
 use crate::menu::{TranslateMenu, TranslateRun};
+use crate::speech::auto::FollowAction;
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::translate::{self, Config, Source};
 use crate::speech::worker::Handle;
@@ -78,7 +79,7 @@ pub(super) struct TranslateUi {
     position: Arc<AtomicU64>,
     track: Option<TrackState>,
     /// The target of the translated track, for its title.
-    target: Option<String>,
+    pub(super) target: Option<String>,
     /// The service dialog is open.
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<Config>,
@@ -323,12 +324,22 @@ impl Inner {
         }
     }
 
-    fn translate_launch(self: &Rc<Self>, target: String, source: Option<(Source, String)>) {
+    /// Starts a translation. `announce` shows the starting message; the automatic translation has
+    /// its own indicator instead.
+    pub(super) fn translate_launch(
+        self: &Rc<Self>,
+        target: String,
+        source: SubtitleSource,
+        announce: bool,
+    ) {
         if self.speech_deleting_notice() {
             return;
         }
-        let Some(info) = self.controller.media() else {
-            return;
+        let setup_only = source == SubtitleSource::Setup;
+        let (path, duration) = match self.controller.media() {
+            Some(info) => (info.path, info.duration),
+            None if setup_only => (String::new(), 0.0),
+            None => return,
         };
         let ffmpeg = crate::cast::find_ffmpeg().unwrap_or_default();
         let Some(target_name) = lang::english_name(&target) else {
@@ -346,8 +357,8 @@ impl Inner {
             let config = Config {
                 session,
                 events: Arc::clone(&speech.events),
-                media: PathBuf::from(&info.path),
-                duration: info.duration,
+                media: PathBuf::from(&path),
+                duration,
                 ffmpeg,
                 dirs: speech.dirs.clone(),
                 #[cfg(test)]
@@ -360,49 +371,52 @@ impl Inner {
                 stop: Arc::clone(&handle.stop),
                 slot: Arc::clone(&handle.slot),
                 feed: Arc::clone(&speech.feed),
+                setup_only,
             };
             (session, config)
         };
         {
             let mut translate = self.translate.borrow_mut();
-            translate.target = Some(target);
-            translate.follow = None;
+            if !setup_only {
+                translate.target = Some(target);
+                translate.follow = None;
+            }
             translate.run = Some(Run {
                 session,
-                path: info.path,
+                path,
                 phase: TPhase::Preparing,
                 percent: 0,
                 handle,
-                generated: source.as_ref().and_then(|(s, _)| match s {
-                    Source::Generated { key } => Some(key.clone()),
-                    Source::Track(_) => None,
-                }),
+                generated: match &source {
+                    SubtitleSource::Generated(key) => Some(key.clone()),
+                    _ => None,
+                },
+                setup_only,
             });
         }
-        self.osd(
-            || strings::text(Key::OsdTranslateStarting).to_string(),
-            theme::OSD_HOLD,
-        );
+        if announce && !setup_only {
+            self.osd(
+                || strings::text(Key::OsdTranslateStarting).to_string(),
+                theme::OSD_HOLD,
+            );
+        }
         self.refresh_menu_if_closed();
         match source {
-            Some((source, tag)) => self.translate_spawn(Config {
-                source,
-                source_tag: tag,
+            SubtitleSource::Generated(key) => self.translate_spawn(Config {
+                source: Source::Generated { key: key.clone() },
+                source_tag: key,
                 ..config
             }),
-            None => self.translate_resolve_source(config),
+            SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
+            SubtitleSource::Setup => self.translate_spawn(config),
         }
     }
 
     /// An external or embedded track: ask the player which stream it is, then start. The question
     /// runs on the player's command queue, behind any file load already queued, and the answer is
     /// only used if the same file is still loaded.
-    fn translate_resolve_source(self: &Rc<Self>, config: Config) {
+    fn translate_resolve_source(self: &Rc<Self>, config: Config, id: i64) {
         let session = config.session;
-        let Some(id) = self.controller.state().subtitle_track else {
-            self.translate.borrow_mut().run = None;
-            return;
-        };
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
         // The config waits on the window thread for the answer of the player's queue.
@@ -428,7 +442,10 @@ impl Inner {
     fn translate_spawn(self: &Rc<Self>, config: Config) {
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
-            self.translate.borrow_mut().run = None;
+            let session = self.translate.borrow_mut().run.take().map(|r| r.session);
+            if let Some(session) = session {
+                self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
+            }
             self.osd_error(|| strings::text(Key::TranslationErrorUnknown).to_string());
             self.refresh_menu_if_closed();
         }
@@ -446,6 +463,10 @@ impl Inner {
             return;
         };
         run.handle.cancel();
+        if notice && self.controller.media().is_some_and(|i| i.path == run.path) {
+            self.auto_user_choice(true);
+        }
+        self.auto_finished(run.session, TOutcome::Cancelled, notice);
         if notice {
             let key = if run.phase == TPhase::Downloading {
                 Key::OsdSpeechDownloadCancelled
@@ -491,7 +512,7 @@ impl Inner {
         if translate
             .follow
             .as_ref()
-            .is_some_and(|f| f.path != info.path)
+            .is_some_and(|f| f.automatic || f.path != info.path)
         {
             translate.follow = None;
         }
@@ -517,7 +538,7 @@ impl Inner {
         }
         let path = info.path;
         let mut remove: Vec<String> = Vec::new();
-        let (title, events, select) = {
+        let (title, events, select, takeover) = {
             let mut translate = self.translate.borrow_mut();
             // Only the first time the track goes into the player is it selected for the viewer; when it
             // grows later, the choice made meanwhile (another track, or none) stays.
@@ -552,7 +573,19 @@ impl Inner {
                 });
             }
             let title = track_title(translate.target.as_deref().unwrap_or(""));
-            (title, Arc::clone(&self.speech.borrow().events), select)
+            // A choice made by hand meanwhile wins over the selection of an automatic run.
+            let takeover = (select
+                && translate
+                    .run
+                    .as_ref()
+                    .is_none_or(|r| self.auto_session(r.session)))
+            .then(|| self.auto_took_over());
+            (
+                title,
+                Arc::clone(&self.speech.borrow().events),
+                select,
+                takeover,
+            )
         };
         let file_session = speech::file_session();
         // On the player's command queue, after any file load queued before it, so a swap never
@@ -564,6 +597,7 @@ impl Inner {
                 }
                 let file = srt.to_string_lossy().into_owned();
                 remove.push(file.clone());
+                let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
                 let added = swap_track(player, &remove, &file, &title, select);
                 let id = added.as_ref().ok().copied().flatten();
                 if let Err(e) = &added {
@@ -619,6 +653,7 @@ impl Inner {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         self.translate.borrow_mut().run = None;
+                        self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
                         self.osd_error(|| strings::text(Key::TranslationErrorSource).to_string());
                         self.refresh_menu_if_closed();
                     }
@@ -626,12 +661,18 @@ impl Inner {
                 }
             }
             TranslateEvent::Phase { session, phase } if self.translate_run_is(session) => {
+                let mut downloaded = false;
                 if let Some(run) = self.translate.borrow_mut().run.as_mut() {
                     if phase == TPhase::Preparing || phase == TPhase::Downloading {
                         run.percent = 0;
                     }
+                    downloaded = run.phase == TPhase::Downloading && phase != TPhase::Downloading;
                     run.phase = phase;
                 }
+                if downloaded {
+                    self.auto_refresh_engine();
+                }
+                self.auto_phase(session, phase);
                 self.refresh_menu_if_closed();
             }
             TranslateEvent::Progress { session, percent } if self.translate_run_is(session) => {
@@ -653,13 +694,23 @@ impl Inner {
                 self.refresh_menu_if_closed();
             }
             TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
-                self.translate_show_track(srt, true)
+                let select = self.auto_track_produced(session);
+                self.translate_show_track(srt, select)
             }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
+                let automatic = self.auto_session(session);
                 let run = self.translate.borrow_mut().run.take();
-                let generated =
-                    run.and_then(|r| r.generated.map(|key| Follow { path: r.path, key }));
+                let run_setup = run.as_ref().is_some_and(|r| r.setup_only);
+                let setup_only = self.auto_finished(session, outcome, false) || run_setup;
+                let generated = run.and_then(|r| {
+                    r.generated.map(|key| Follow {
+                        path: r.path,
+                        key,
+                        automatic,
+                    })
+                });
                 match outcome {
+                    TOutcome::Complete if setup_only => self.auto_check(),
                     TOutcome::Complete => self.osd(
                         || strings::text(Key::OsdTranslateDone).to_string(),
                         theme::OSD_HOLD,
@@ -690,11 +741,29 @@ impl Inner {
                         None => None,
                     }
                 };
+                self.auto_track_added(id);
                 if let Some(srt) = again {
                     self.translate_show_track(srt, false);
                 }
+                self.auto_check();
                 self.refresh_menu_if_closed();
             }
+            TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
+            TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),
+            TranslateEvent::Cached {
+                request,
+                path,
+                target,
+                srt,
+                complete,
+            } => self.auto_cached(request, path, target, srt, complete),
+            TranslateEvent::Local { request, local } => self.auto_local(request, local),
+            TranslateEvent::AutoAnswer {
+                path,
+                yes,
+                never,
+                withdrawn,
+            } => self.auto_answer(path, yes, never, withdrawn),
             // Events of a run that is over.
             _ => {}
         }
@@ -702,12 +771,16 @@ impl Inner {
 
     /// The window is closing: nothing may keep running.
     pub(super) fn translate_shutdown(self: &Rc<Self>) {
+        self.auto_shutdown();
         self.translate_cancel(false);
     }
 }
 
 /// The stream and cache tag of the subtitle track `id` of the loaded file.
-pub(super) fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
+pub(super) fn resolve_track_source(
+    player: &Player,
+    id: i64,
+) -> Result<(TrackSource, String), String> {
     let media = player.cast_media().map_err(|e| e.to_string())?;
     let stream = media
         .subtitles
