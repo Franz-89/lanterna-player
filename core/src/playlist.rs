@@ -53,7 +53,24 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
 /// An Insta360 file that folder playlists leave out because another entry stands for it: the `_10_`
 /// file of a pair (its `_00_` file exists) or an LRV preview (its `VID_..._00_` recording exists).
 fn is_hidden_insta360(path: &Path) -> bool {
-    primary_of(path) != path || lrv_original_of(path).is_some_and(|original| original.is_file())
+    primary_of(path) != path || lrv_original_of(path).is_some_and(|original| exists_ignoring_case(&original))
+}
+
+/// `path` is a file, or a file of the same folder has its name in other letter case: the recording
+/// an LRV points to is named `….insv`, which on a case-sensitive file system misses a `….INSV` one.
+fn exists_ignoring_case(path: &Path) -> bool {
+    if path.is_file() {
+        return true;
+    }
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // Same cap as the LRV lookup: a folder of recordings has a few hundred files.
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .take(100_000)
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(name)) && e.path().is_file())
+    })
 }
 
 /// How playback repeats. `File` is exposed for the caller to handle through mpv's `loop-file`.
@@ -321,6 +338,14 @@ mod tests {
         let list = FolderPlaylist::for_file(&dir.path().join("VID_20250101_100000_10_001.insv"));
         assert_eq!(list.current(), Some(v0.as_path()));
         assert_eq!(list.items().len(), 2);
+    }
+
+    #[test]
+    fn an_lrv_preview_is_hidden_next_to_a_recording_in_upper_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let v0 = touch(dir.path(), "VID_20250101_100000_00_001.INSV");
+        touch(dir.path(), "LRV_20250101_100000_11_001.insv");
+        assert_eq!(FolderPlaylist::for_file(&v0).items(), std::slice::from_ref(&v0));
     }
 
     #[test]
