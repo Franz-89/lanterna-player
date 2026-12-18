@@ -76,7 +76,9 @@
                 <string>io.github.franz-89.lanterna.evo</string>
                 <string>org.videolan.gxf</string>
                 <string>io.github.franz-89.lanterna.ivf</string>
+                <string>io.github.franz-89.lanterna.insv</string>
                 <string>io.github.franz-89.lanterna.lrv</string>
+                <string>io.github.franz-89.lanterna.osv</string>
                 <string>io.github.franz-89.lanterna.m1v</string>
                 <string>io.github.franz-89.lanterna.mj2</string>
                 <string>org.videolan.nsv</string>
@@ -395,6 +397,23 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.insv</string>
+            <key>UTTypeDescription</key>
+            <string>Insta360 video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>insv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.lrv</string>
             <key>UTTypeDescription</key>
             <string>Low-resolution video</string>
@@ -407,6 +426,23 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>lrv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.osv</string>
+            <key>UTTypeDescription</key>
+            <string>DJI Osmo 360 video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>osv</string>
                 </array>
             </dict>
         </dict>

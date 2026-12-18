@@ -6,6 +6,8 @@
 
 use std::ffi::c_void;
 
+use lanterna_kit::uia::{null, options, unavailable};
+
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
@@ -16,13 +18,14 @@ use windows::Win32::UI::Accessibility::{
     IRawElementProviderSimple, IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
     IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
     NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
-    ProviderOptions, ProviderOptions_ServerSideProvider, ProviderOptions_UseComThreading, ToggleState, ToggleState_Off,
+    ProviderOptions, ToggleState, ToggleState_Off,
     ToggleState_On, UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
     UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
     UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId,
     UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
     UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_ListControlTypeId, UIA_ListItemControlTypeId, StructureChangeType_ChildrenInvalidated, UiaRaiseStructureChangedEvent,
     UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, UiaReturnRawElementProvider,
     UiaRootObjectId,
 };
@@ -38,8 +41,8 @@ pub enum ElemId {
     Root,
     /// A control of the bar (or the empty state's "open file" button).
     Bar(WidgetId),
-    /// The 360 compass (a "reset view" button).
-    Compass,
+    /// The 360 orient (a "reset view" button).
+    Orient,
     AudioTitle,
     AudioDetails,
     SettingsPane,
@@ -55,6 +58,14 @@ pub enum ElemId {
     AboutNotices,
     /// Line `.0` of the About panel's list of components.
     AboutItem(usize),
+    ShortcutsPane,
+    ShortcutsClose,
+    /// Line `.0` of the shortcuts panel: a topic title or a shortcut, in reading order.
+    ShortcutsItem(usize),
+    PlaylistPane,
+    PlaylistClose,
+    PlaylistList,
+    PlaylistItem(usize),
 }
 
 impl ElemId {
@@ -62,8 +73,24 @@ impl ElemId {
     fn code(self) -> i32 {
         match self {
             ElemId::Root => 0,
-            ElemId::Bar(w) => 100 + w as i32,
-            ElemId::Compass => 150,
+            ElemId::Bar(w) => match w {
+                WidgetId::Previous => 100,
+                WidgetId::PlayPause => 101,
+                WidgetId::Next => 102,
+                WidgetId::Elapsed => 103,
+                WidgetId::Seek => 104,
+                WidgetId::Total => 105,
+                WidgetId::Mute => 106,
+                WidgetId::Volume => 107,
+                WidgetId::Subtitles => 108,
+                WidgetId::Cast => 109,
+                WidgetId::Fullscreen => 110,
+                WidgetId::OpenFile => 111,
+                WidgetId::Restore => 112,
+                WidgetId::Close => 113,
+                WidgetId::Recent(i) => 8000 + i32::from(i),
+            },
+            ElemId::Orient => 150,
             ElemId::AudioTitle => 151,
             ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,
@@ -76,6 +103,13 @@ impl ElemId {
             ElemId::AboutLicences => 213,
             ElemId::AboutNotices => 214,
             ElemId::AboutItem(i) => 5000 + i as i32,
+            ElemId::ShortcutsPane => 220,
+            ElemId::ShortcutsClose => 221,
+            ElemId::ShortcutsItem(i) => 7000 + i as i32,
+            ElemId::PlaylistPane => 230,
+            ElemId::PlaylistClose => 231,
+            ElemId::PlaylistList => 232,
+            ElemId::PlaylistItem(i) => i32::MIN + i as i32,
         }
     }
 }
@@ -89,6 +123,8 @@ pub enum Role {
     RadioButton,
     Group,
     Pane,
+    List,
+    ListItem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -169,11 +205,6 @@ pub fn navigate(
     }
 }
 
-/// `UIA_E_ELEMENTNOTAVAILABLE`.
-fn unavailable() -> Error {
-    Error::from_hresult(windows::core::HRESULT(0x8004_0201u32 as i32))
-}
-
 /// Runs `f` on the application state, failing the UI Automation call when it is busy or gone.
 fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
     with_app(f).map_err(|e| match e {
@@ -183,11 +214,6 @@ fn query<R>(f: impl FnOnce(&mut App) -> R) -> Result<R> {
 
 fn info_of(id: ElemId) -> Result<Info> {
     query(|a| a.uia_info(id))?.ok_or_else(unavailable)
-}
-
-/// A null return value (UI Automation expects S_OK and a null pointer).
-fn null<T>() -> Result<T> {
-    Err(Error::empty())
 }
 
 fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
@@ -206,10 +232,6 @@ fn runtime_id(id: ElemId) -> Result<*mut SAFEARRAY> {
         SafeArrayUnaccessData(sa)?;
         Ok(sa)
     }
-}
-
-fn options() -> ProviderOptions {
-    ProviderOptions(ProviderOptions_ServerSideProvider.0 | ProviderOptions_UseComThreading.0)
 }
 
 fn element(hwnd: isize, id: ElemId) -> IRawElementProviderSimple {
@@ -359,6 +381,8 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
                     Role::RadioButton => UIA_RadioButtonControlTypeId,
                     Role::Group => UIA_GroupControlTypeId,
                     Role::Pane => UIA_PaneControlTypeId,
+                    Role::List => UIA_ListControlTypeId,
+                    Role::ListItem => UIA_ListItemControlTypeId,
                 }
                 .0,
             )
@@ -410,6 +434,9 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
+        if matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_)) && !query(|a| a.uia_focus_playlist(self.id))? {
+            return Err(unavailable());
+        }
         Ok(())
     }
 
@@ -485,7 +512,12 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        null()
+        if matches!(self.id, ElemId::PlaylistItem(_)) {
+            info_of(self.id)?;
+            Ok(element(self.hwnd, ElemId::PlaylistList))
+        } else {
+            null()
+        }
     }
 }
 
@@ -519,6 +551,18 @@ pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 pub fn clients_are_listening() -> bool {
     // SAFETY: plain query.
     unsafe { UiaClientsAreListening() }.as_bool()
+}
+
+pub fn raise_playlist_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        let provider = element(hwnd.0 as isize, ElemId::PlaylistList);
+        // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+        if let Err(e) = unsafe {
+            UiaRaiseStructureChangedEvent(&provider, StructureChangeType_ChildrenInvalidated, std::ptr::null_mut(), 0)
+        } {
+            log::debug!("cannot raise the playlist change event: {e}");
+        }
+    }
 }
 
 /// Tells listening clients that the name of `id` changed, so cached names are dropped.
@@ -596,6 +640,10 @@ mod tests {
             ElemId::AboutNotices,
             ElemId::AboutItem(0),
             ElemId::AboutItem(40),
+            ElemId::ShortcutsPane,
+            ElemId::ShortcutsClose,
+            ElemId::ShortcutsItem(0),
+            ElemId::ShortcutsItem(60),
         ];
         let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
         codes.sort_unstable();

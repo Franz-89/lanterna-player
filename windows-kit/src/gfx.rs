@@ -140,11 +140,15 @@ fn make_format(
 
 impl Fonts {
     pub fn new() -> Result<Fonts> {
+        Self::for_language(crate::strings::language())
+    }
+
+    pub fn for_language(lang: crate::strings::Lang) -> Result<Fonts> {
         // SAFETY: creating the shared DirectWrite factory has no preconditions.
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let ui = pick_family(&dwrite, theme::UI_FONTS);
         let icons = pick_family(&dwrite, theme::ICON_FONTS);
-        let locale = wide(crate::strings::language().code());
+        let locale = wide(lang.code());
         let format = |family: &str, weight, size, align, ellipsis| {
             make_format(&dwrite, family, PCWSTR(locale.as_ptr()), weight, size, align, ellipsis)
         };
@@ -197,6 +201,31 @@ impl Fonts {
             let Ok(layout) = self.dwrite.CreateTextLayout(&t, format, 4096.0, 64.0) else { return 0.0 };
             let mut m = Default::default();
             if layout.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+        }
+    }
+
+    /// A wrapped, top-aligned format for text whose measured height drives layout.
+    pub fn wrapped(&self, size: f32, align: Align, lang: crate::strings::Lang) -> Result<IDWriteTextFormat> {
+        let family = pick_family(&self.dwrite, theme::UI_FONTS);
+        let locale = wide(lang.code());
+        let format = make_format(&self.dwrite, &family, PCWSTR(locale.as_ptr()),
+            DWRITE_FONT_WEIGHT_NORMAL, size, align, false)?;
+        // A long path can contain a segment with no natural breaking points.
+        unsafe {
+            use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK};
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        }
+        Ok(format)
+    }
+
+    pub fn wrapped_height(&self, text: &str, format: &IDWriteTextFormat, width: f32) -> Result<f32> {
+        // DirectWrite measures the same text and format that Canvas will draw.
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&utf16(text), format, width, f32::MAX)?;
+            let mut metrics = Default::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(metrics.height.ceil() + 1.0)
         }
     }
 }
@@ -323,6 +352,38 @@ impl Canvas<'_> {
     pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
         // SAFETY: as above.
         unsafe { self.dc.DrawLine(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, self.solid(c), width, None) };
+    }
+
+    /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
+    /// The shapes differ so that the severity does not depend on colour alone.
+    pub fn notice_icon(&self, severity: crate::notice::Severity, r: Rect) -> Result<()> {
+        use crate::notice::Severity;
+        let (cx, d) = (r.x + r.w / 2.0, r.w.min(r.h));
+        let cy = r.y + r.h / 2.0;
+        let (fill, mark) = match severity {
+            Severity::Info => return Ok(()),
+            Severity::Warning => (theme::NOTICE_WARNING, theme::NOTICE_WARNING_MARK),
+            Severity::Error => (theme::NOTICE_ERROR, theme::NOTICE_ERROR_MARK),
+        };
+        // The mark: a stem from `y0` and a dot below it, together `span` tall.
+        let exclaim = |y0: f32, span: f32, stem: f32| {
+            let w = (d * 0.15).max(1.4);
+            self.line((cx, y0), (cx, y0 + span * stem), w, mark);
+            self.fill_circle(cx, y0 + span * 0.88, w * 0.62, mark);
+        };
+        match severity {
+            Severity::Error => {
+                self.fill_circle(cx, cy, d / 2.0, fill);
+                exclaim(cy - d * 0.27, d * 0.54, 0.60);
+            }
+            _ => {
+                let (h, half) = (d * 0.92, d / 2.0);
+                let top = cy - h / 2.0;
+                self.fill_polygon(&[(cx, top), (cx + half, top + h), (cx - half, top + h)], fill)?;
+                exclaim(top + h * 0.34, h * 0.52, 0.60);
+            }
+        }
+        Ok(())
     }
 
     /// Filled polygon through `points` (at least three).

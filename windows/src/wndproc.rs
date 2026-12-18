@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -18,12 +18,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
     WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_GETOBJECT, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN,
-    WM_SYSCOMMAND, WM_TIMER,
+    WM_SYSCOMMAND, WM_TIMER, WM_QUERYENDSESSION, WM_ENDSESSION,
 };
 
 use crate::app::{
-    self, DEFER_SIZE, TIMER_ANIM, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD,
-    TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_THUMB, with_app,
+    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST,
+    WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::engine::WM_CORE;
 use crate::menu;
@@ -197,6 +198,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 call(app::App::on_thumb_ready);
                 LRESULT(0)
             }
+            WM_RECENT_THUMBS => {
+                call(app::App::on_recent_thumbs);
+                LRESULT(0)
+            }
             WM_EXTERNAL_REQUEST => {
                 call(app::App::on_external_requests);
                 LRESULT(0)
@@ -253,6 +258,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_THUMB => call(app::App::on_thumb_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
                     TIMER_UPDATE => call(app::App::on_update_timer),
+                    TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),
+                    TIMER_CAST_TICK => call(app::App::on_cast_tick),
+                    TIMER_CAST_RECAST => call(app::App::on_cast_recast_timer),
                     TIMER_MEASURE | TIMER_MEASURE_LIMIT => call(app::App::on_measure_timer),
                     _ => {}
                 }
@@ -297,7 +305,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_MOUSEWHEEL => {
                 let d = wheel_delta(wp);
-                call(|a| a.on_wheel(d));
+                // The wheel message carries SCREEN coordinates, unlike the other mouse messages.
+                let mut at = windows::Win32::Foundation::POINT { x: loword(lp.0), y: hiword(lp.0) };
+                let _ = ScreenToClient(hwnd, &mut at);
+                call(|a| a.on_wheel(d, (at.x, at.y)));
                 LRESULT(0)
             }
             WM_KEYDOWN => {
@@ -329,20 +340,33 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_DROPFILES => {
+                use std::os::windows::ffi::OsStringExt;
+
                 let drop = HDROP(wp.0 as *mut c_void);
-                let len = DragQueryFileW(drop, 0, None) as usize;
-                let mut buf = vec![0u16; len + 1];
-                let n = DragQueryFileW(drop, 0, Some(&mut buf)) as usize;
+                let count = DragQueryFileW(drop, u32::MAX, None);
+                let paths: Vec<_> = (0..count).filter_map(|index| {
+                    let len = DragQueryFileW(drop, index, None) as usize;
+                    let mut buf = vec![0u16; len + 1];
+                    let n = DragQueryFileW(drop, index, Some(&mut buf)) as usize;
+                    (n > 0).then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n.min(len)])))
+                }).collect();
                 DragFinish(drop);
-                if n > 0 {
-                    let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n.min(len)]));
-                    call(|a| a.open_path(path));
+                if !paths.is_empty() {
+                    call(|a| a.open_paths(paths));
                 }
                 LRESULT(0)
             }
             WM_CLOSE => {
                 if with_app(app::App::close_requested).is_err() {
                     let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            // Never block a shutdown; the state is saved when WM_ENDSESSION confirms it.
+            WM_QUERYENDSESSION => LRESULT(1),
+            WM_ENDSESSION => {
+                if wp.0 != 0 {
+                    let _ = with_app(|a| a.end_session(lp.0 as u32));
                 }
                 LRESULT(0)
             }

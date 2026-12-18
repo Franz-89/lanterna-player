@@ -6,30 +6,38 @@
 
 mod audio;
 pub mod bottom_bar;
-pub mod compass;
+pub mod orient_sphere;
 pub mod empty;
 mod scene;
 pub mod settings_panel;
 pub mod about_panel;
+pub mod shortcuts_panel;
+pub mod playlist_panel;
 pub mod thumb;
 
 pub use lanterna_kit::{anim, gfx, widgets};
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use lanterna_core::RecentEntry;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
-use self::compass::CompassView;
+use self::orient_sphere::OrientView;
 use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
+use self::shortcuts_panel::ShortcutsPanel;
+use self::playlist_panel::PlaylistPanel;
 use self::thumb::{CoverArt, Image};
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
+use lanterna_kit::notice::Severity;
 use crate::util::Rect;
 
 /// Content of the seek tooltip.
@@ -68,6 +76,9 @@ pub struct SettingsUi {
     pub model: SettingsPanel,
     /// The About panel takes the place of the settings in the same overlay while it is shown.
     pub about: Option<AboutPanel>,
+    /// So does the keyboard shortcuts panel, which is wider than the settings.
+    pub shortcuts: Option<ShortcutsPanel>,
+    pub playlist: Option<PlaylistPanel>,
     /// 0 hidden, 1 fully shown.
     t: f32,
 }
@@ -81,27 +92,33 @@ pub struct Ui {
     client_px: (i32, i32),
     pub bar: BottomBar,
     pub empty_widgets: Vec<Widget>,
+    recent_entries: Vec<RecentEntry>,
+    recent_images: HashMap<(PathBuf, u64), Image>,
+    recent_version: u64,
     controls_t: f32,
     empty_visible: bool,
     title: String,
     audio: Option<AudioView>,
     osd_text: String,
+    osd_severity: Severity,
     osd_alpha: f32,
+    /// Permanent line over the video while casting to a TV; empty otherwise.
+    status: String,
     playing: bool,
     glyph_progress: f32,
     thumb: Option<ThumbBitmap>,
     thumb_aspect: f32,
     tooltip_view: Option<TooltipView>,
     pub settings: Option<SettingsUi>,
-    /// The 360 compass while the video is a sphere (and not in Picture-in-Picture).
-    compass: Option<CompassView>,
-    compass_hot: bool,
+    /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
+    orient: Option<OrientView>,
+    orient_hot: bool,
     // App::flush holds a shared reference while it batches these invalidations.
     bar_dirty: Cell<bool>,
     empty_dirty: Cell<bool>,
     settings_dirty: Cell<bool>,
     tooltip_dirty: Cell<bool>,
-    compass_dirty: Cell<bool>,
+    orient_dirty: Cell<bool>,
 }
 
 impl Ui {
@@ -109,10 +126,11 @@ impl Ui {
         let mut ui = Ui {
             hwnd, scale, client_px, scene: RefCell::new(None),
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
+            recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
-            osd_text: String::new(), osd_alpha: 0.0, playing: false, glyph_progress: 1.0,
+            osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
-            compass: None, compass_hot: false, compass_dirty: Cell::new(true),
+            orient: None, orient_hot: false, orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
             settings_dirty: Cell::new(true), tooltip_dirty: Cell::new(true),
         };
@@ -151,6 +169,7 @@ impl Ui {
             self.scale = scale;
             self.client_px = client_px;
             self.layout();
+            empty::layout_recent(&mut self.empty_widgets, &self.recent_entries, (client_px.0 as f32 / scale, client_px.1 as f32 / scale));
             self.empty_dirty.set(true);
             if let Some(audio) = &self.audio {
                 audio.dirty.set(true);
@@ -166,7 +185,12 @@ impl Ui {
         if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
             return full;
         }
-        let reserve = (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t();
+        // The wide shortcuts panel covers the video instead of squeezing it.
+        let reserve = if self.shortcuts_ref().is_some() {
+            0.0
+        } else {
+            (self.overlay_width() + theme::SETTINGS_INSET) * self.scale * self.settings_t()
+        };
         (full - reserve).max(0.0)
     }
 
@@ -273,43 +297,41 @@ impl Ui {
         (!text.is_empty()).then_some((text, Rect::new((layout.bounds.x + r.x) * s, (layout.bounds.y + r.y) * s, r.w * s, r.h * s)))
     }
 
-    /// Shows the compass at this view, or hides it (`None`). True when the picture changed.
-    pub fn set_compass(&mut self, view: Option<CompassView>) -> bool {
-        if self.compass == view {
+    /// Shows the orient at this view, or hides it (`None`). True when the picture changed.
+    pub fn set_orient(&mut self, view: Option<OrientView>) -> bool {
+        if self.orient == view {
             return false;
         }
-        self.compass = view;
+        self.orient = view;
         if view.is_none() {
-            self.compass_hot = false;
+            self.orient_hot = false;
         }
-        self.compass_dirty.set(true);
+        self.orient_dirty.set(true);
         true
     }
 
-    pub fn compass_view(&self) -> Option<CompassView> {
-        self.compass
+    pub fn orient_view(&self) -> Option<OrientView> {
+        self.orient
     }
 
-    pub fn set_compass_hot(&mut self, hot: bool) -> bool {
-        let hot = hot && self.compass.is_some();
-        if self.compass_hot == hot {
+    pub fn set_orient_hot(&mut self, hot: bool) -> bool {
+        let hot = hot && self.orient.is_some();
+        if self.orient_hot == hot {
             return false;
         }
-        self.compass_hot = hot;
-        self.compass_dirty.set(true);
+        self.orient_hot = hot;
+        self.orient_dirty.set(true);
         true
     }
 
-    /// Where the compass sits, in client pixels: the top right of the video area.
-    pub fn compass_rect_px(&self) -> Rect {
-        let s = self.scale;
-        let d = theme::COMPASS_SIZE * s;
-        Rect::new((self.content_width_px() - d - theme::COMPASS_MARGIN * s).round(), (theme::COMPASS_MARGIN * s).round(), d, d)
+    /// Where the orientation sphere sits, in client pixels: the top right of the video area.
+    pub fn orient_rect_px(&self) -> Rect {
+        orient_sphere::rect_px(self.content_width_px(), self.scale)
     }
 
-    /// True when the pixel lies on the compass (which exists only while a 360 video is shown).
-    pub fn over_compass(&self, x_px: i32, y_px: i32) -> bool {
-        self.compass.is_some() && self.compass_rect_px().contains(x_px as f32, y_px as f32)
+    /// True when the pixel lies on the sphere (which exists only while a 360 video is shown).
+    pub fn over_orient(&self, x_px: i32, y_px: i32) -> bool {
+        self.orient.is_some() && orient_sphere::hit(self.orient_rect_px(), x_px, y_px)
     }
 
     pub fn set_controls(&mut self, t: f32) -> Result<()> {
@@ -341,6 +363,41 @@ impl Ui {
         Ok(())
     }
 
+    /// The Continue watching rows that fit in the window.
+    pub fn shown_recent(&self) -> &[RecentEntry] {
+        &self.recent_entries[..empty::visible_rows(self.client_dip(), self.recent_entries.len())]
+    }
+
+    pub fn empty_rect_px(&self) -> Rect {
+        let (w, h) = empty::size(self.client_dip(), self.shown_recent().len());
+        let (w, h) = (w * self.scale, h * self.scale);
+        Rect::new((self.client_px.0 as f32 - w) / 2.0, (self.client_px.1 as f32 - h) / 2.0, w, h)
+    }
+
+    /// Takes the rows to show and returns the thumbnails to produce: `(file, position)`.
+    pub fn set_recent(&mut self, entries: &[RecentEntry]) -> Vec<(PathBuf, f64)> {
+        if self.recent_entries == entries {
+            return Vec::new();
+        }
+        self.recent_entries = entries.to_vec();
+        self.recent_version = self.recent_version.wrapping_add(1);
+        let client = self.client_dip();
+        empty::layout_recent(&mut self.empty_widgets, entries, client);
+        self.empty_dirty.set(true);
+        self.recent_images.retain(|key, _| entries.iter().any(|e| empty::thumb_key(e) == *key));
+        entries.iter().filter(|e| !self.recent_images.contains_key(&empty::thumb_key(e)))
+            .map(|e| (e.path.clone(), empty::resume_position(e).unwrap_or(0.0))).collect()
+    }
+
+    pub fn set_recent_images(&mut self, images: Vec<(PathBuf, f64, Image)>) {
+        let wanted: Vec<_> = self.recent_entries.iter().map(empty::thumb_key).collect();
+        self.recent_images.extend(images.into_iter()
+            .map(|(path, position, image)| ((path, position.to_bits()), image))
+            .filter(|(key, _)| wanted.contains(key)));
+        self.recent_version = self.recent_version.wrapping_add(1);
+        self.empty_dirty.set(true);
+    }
+
     pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
         if let Some(Widget { kind: Kind::TextButton { label }, .. }) = self.widget_mut(WidgetId::OpenFile) {
             *label = crate::strings::open_file();
@@ -351,7 +408,7 @@ impl Ui {
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }
-        self.compass_dirty.set(true);
+        self.orient_dirty.set(true);
         self.tooltip_dirty.set(true);
         if let Some(scene) = self.scene.get_mut() {
             scene.refresh_text_formats()?;
@@ -367,9 +424,19 @@ impl Ui {
         Ok(())
     }
 
-    pub fn set_osd_text(&mut self, text: &str) -> Result<()> {
+    pub fn set_osd(&mut self, text: &str, severity: Severity) -> Result<()> {
         text.clone_into(&mut self.osd_text);
+        self.osd_severity = severity;
         Ok(())
+    }
+
+    /// Sets the permanent status line (empty hides it). True when it changed.
+    pub fn set_status(&mut self, text: &str) -> bool {
+        if self.status == text {
+            return false;
+        }
+        text.clone_into(&mut self.status);
+        true
     }
 
     pub fn set_osd_opacity(&mut self, v: f32) -> Result<()> {
@@ -401,6 +468,9 @@ impl Ui {
     pub fn set_thumb(&mut self, image: Option<&Image>) -> Result<()> {
         self.thumb = match image {
             Some(image) => {
+                // The box takes the picture's own shape: an Insta360 thumbnail is a 16:9 piece of a
+                // 2:1 video, and must not be stretched to the video's shape.
+                self.set_thumb_aspect(image.width, image.height);
                 let scene = match self.scene.get_mut() {
                     Some(scene) => scene,
                     slot => slot.insert(Scene::new(self.hwnd)?),
@@ -431,7 +501,17 @@ impl Ui {
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         let t = self.settings_t();
-        self.settings = Some(SettingsUi { model: SettingsPanel::new(rows, height), about: None, t });
+        let before = self.content_width_px();
+        self.settings = Some(SettingsUi {
+            model: SettingsPanel::new(rows, height),
+            about: None,
+            shortcuts: None,
+            playlist: None,
+            t,
+        });
+        if self.content_width_px() != before {
+            self.layout();
+        }
         self.draw_settings()
     }
 
@@ -465,12 +545,24 @@ impl Ui {
     }
 
     pub fn sync_settings_height(&mut self) {
+        let before = self.content_width_px();
         let h = self.settings_rect_px().h / self.scale;
+        let playlist_w = PlaylistPanel::width_for(self.client_dip().0);
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
             if let Some(a) = s.about.as_mut() {
                 a.set_height(h);
             }
+            if let Some(p) = s.playlist.as_mut() {
+                p.set_size(playlist_w, h);
+            }
+        }
+        let w = self.shortcuts_width();
+        if let Some(p) = self.settings.as_mut().and_then(|s| s.shortcuts.as_mut()) {
+            p.set_size(w, h);
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
     }
 
@@ -479,11 +571,125 @@ impl Ui {
         let height = self.settings_rect_px().h / self.scale;
         let panel = AboutPanel::new(components, has_licences, has_notices, height);
         let t = self.settings_t();
+        let before = self.content_width_px();
         match self.settings.as_mut() {
-            Some(s) => s.about = Some(panel),
-            None => self.settings = Some(SettingsUi { model: SettingsPanel::new(Vec::new(), height), about: Some(panel), t }),
+            Some(s) => {
+                s.about = Some(panel);
+                s.shortcuts = None;
+                s.playlist = None;
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: Some(panel),
+                    shortcuts: None,
+                    playlist: None,
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
         self.draw_settings()
+    }
+
+    /// Width of the shortcuts panel for the current window, in dip.
+    fn shortcuts_width(&self) -> f32 {
+        ShortcutsPanel::width_for(self.client_dip().0)
+    }
+
+    pub fn shortcuts_ref(&self) -> Option<&ShortcutsPanel> {
+        self.settings.as_ref()?.shortcuts.as_ref()
+    }
+
+    /// Shows the shortcuts panel in the overlay (replacing the settings or the About panel if shown). It is
+    /// built here, on first use, so that the startup path never pays for it.
+    pub fn open_shortcuts(&mut self) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        // The widths come from DirectWrite, once, so the long texts of other languages fit.
+        let fonts = gfx::Fonts::new()?;
+        let measure = |t: &str, face| match face {
+            shortcuts_panel::Face::Cap => fonts.measure(t, &fonts.button),
+            shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
+        };
+        let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure);
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        match self.settings.as_mut() {
+            Some(s) => {
+                s.about = None;
+                s.shortcuts = Some(panel);
+                s.playlist = None;
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: None,
+                    shortcuts: Some(panel),
+                    playlist: None,
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+
+    pub fn shortcuts_mut(&mut self) -> Option<&mut ShortcutsPanel> {
+        self.settings.as_mut().and_then(|s| s.shortcuts.as_mut())
+    }
+
+    /// What lies under a client-pixel point while the shortcuts panel is shown: `None` outside the panel.
+    pub fn shortcuts_hit(&self, x_px: i32, y_px: i32) -> Option<Option<shortcuts_panel::Part>> {
+        let p = self.shortcuts_ref()?;
+        let r = self.settings_rect_px();
+        if !r.contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        Some(p.hit(
+            (x_px as f32 - r.x) / self.scale,
+            (y_px as f32 - r.y) / self.scale,
+        ))
+    }
+
+    /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
+    pub fn overlay_width(&self) -> f32 {
+        self.settings.as_ref().map_or(theme::SETTINGS_W, |s| {
+            s.shortcuts.as_ref().map(|p| p.width).or_else(|| s.playlist.as_ref().map(|p| p.width)).unwrap_or(theme::SETTINGS_W)
+        })
+    }
+
+    pub fn open_playlist(&mut self, paths: Vec<std::path::PathBuf>, current: usize) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        let width = PlaylistPanel::width_for(self.client_dip().0);
+        let panel = PlaylistPanel::new(width, height, paths, current);
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        self.settings = Some(SettingsUi {
+            model: SettingsPanel::new(Vec::new(), height), about: None, shortcuts: None, playlist: Some(panel), t,
+        });
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+
+    pub fn playlist_ref(&self) -> Option<&PlaylistPanel> {
+        self.settings.as_ref()?.playlist.as_ref()
+    }
+
+    pub fn playlist_mut(&mut self) -> Option<&mut PlaylistPanel> {
+        self.settings.as_mut()?.playlist.as_mut()
+    }
+
+    pub fn playlist_hit(&self, x_px: i32, y_px: i32) -> Option<Option<playlist_panel::Part>> {
+        let panel = self.playlist_ref()?;
+        let r = self.settings_rect_px();
+        let (x, y) = (x_px as f32, y_px as f32);
+        r.contains(x, y).then(|| panel.hit((x - r.x) / self.scale, (y - r.y) / self.scale))
     }
 
     pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
@@ -509,7 +715,7 @@ impl Ui {
 
     /// Where the overlay sits when fully shown, in client pixels.
     pub fn settings_rect_px(&self) -> Rect {
-        let w = theme::SETTINGS_W * self.scale;
+        let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
         Rect::new((self.client_px.0 as f32 - w - inset).round(), inset, w, (self.client_px.1 as f32 - 2.0 * inset).max(0.0))
     }
@@ -537,7 +743,7 @@ impl Ui {
 
     /// Widgets of the bar or of the empty state, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id == WidgetId::OpenFile { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
+        if id.is_empty_state() { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
     }
 
     pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
@@ -555,9 +761,8 @@ impl Ui {
             }
         }
         if empty_active {
-            let ox = (self.client_px.0 as f32 - theme::EMPTY_W * s) / 2.0;
-            let oy = (self.client_px.1 as f32 - theme::EMPTY_H * s) / 2.0;
-            return widgets::hit_test(&self.empty_widgets, (x - ox) / s, (y - oy) / s, theme::SLIDER_HIT_H);
+            let r = self.empty_rect_px();
+            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s, theme::SLIDER_HIT_H);
         }
         None
     }
@@ -598,7 +803,8 @@ mod tests {
         let model = &ui.settings.as_ref().unwrap().model;
         assert_eq!(model.scroll, scroll);
         assert_eq!(model.focus, settings_panel::Stop::Row(2));
-        assert_eq!(model.rows[1].selected_label(), "Französisch");
+        let audio = model.rows.iter().find(|row| row.id == settings_panel::RowId::AudioLanguage).unwrap();
+        assert_eq!(audio.selected_label(), "Französisch");
         assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
         assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
     }
@@ -615,6 +821,24 @@ mod tests {
     }
 
     #[test]
+    fn playlist_fits_and_hits_rows_at_two_hundred_percent_scale() {
+        let mut ui = Ui::new(HWND::default(), 2.0, (1366, 768)).unwrap();
+        let paths = (0..20).map(|i| std::path::PathBuf::from(format!("clip {i}.mp4"))).collect();
+        ui.open_playlist(paths, 14).unwrap();
+        ui.set_settings_t(1.0).unwrap();
+        let rect = ui.settings_rect_px();
+        assert!(rect.x >= 0.0 && rect.right() <= 1366.0 && rect.bottom() <= 768.0);
+        assert_eq!(ui.playlist_hit(25, 30), None);
+        let row = ui.playlist_ref().unwrap().visible_row_rect(14).unwrap();
+        let (x, y) = ui.about_local_to_px(row).center();
+        assert_eq!(ui.playlist_hit(x as i32, y as i32), Some(Some(playlist_panel::Part::File(14))));
+        ui.set_geometry(2.0, (640, 480)).unwrap();
+        ui.sync_settings_height();
+        let narrow = ui.settings_rect_px();
+        assert!(narrow.x >= 0.0 && narrow.right() <= 640.0);
+    }
+
+    #[test]
     fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
         for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
             let client = ((480.0 * s) as i32, (270.0 * s) as i32);
@@ -626,14 +850,16 @@ mod tests {
             assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
 
             ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
-            for part in [Part::Close, Part::Previous(0), Part::Next(0)] {
+            for part in [Part::Close, Part::Toggle(0), Part::Toggle(1)] {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             }
             let model = &mut ui.settings.as_mut().unwrap().model;
-            model.scroll_by(1000.0);
-            let volume_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::VolumeStep).unwrap();
-            let part = Part::Segment(volume_row, 2);
+            let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+            for _ in 0..last_segmented_row {
+                model.key(settings_panel::PanelKey::Down);
+            }
+            let part = Part::Segment(last_segmented_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             assert_eq!(ui.settings_hit(client.0 - 1, 25), None);

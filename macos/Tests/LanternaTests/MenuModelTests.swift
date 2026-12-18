@@ -26,7 +26,7 @@ import Testing
     @Test func contextMenuKeepsTheWindowsOrder() {
         let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
         #expect(titles == [
-            "Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
+            "Audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
             "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…", "Informazioni su Lanterna",
         ])
     }
@@ -48,7 +48,7 @@ import Testing
 
     @Test func withoutAFileTheTrackSubmenusAreOff() {
         let menu = MenuModel.contextMenu(MenuState())
-        for title in ["Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°"] {
+        for title in ["Audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°"] {
             #expect(submenu(menu, title)?.enabled == false, "\(title)")
         }
         #expect(MenuModel.audio(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])
@@ -59,7 +59,7 @@ import Testing
 
     @Test func aFileWithoutAudioTracksDisablesJustTheAudioSubmenu() {
         let menu = MenuModel.contextMenu(playing { $0.audio = [] })
-        #expect(submenu(menu, "Traccia audio")?.enabled == false)
+        #expect(submenu(menu, "Audio")?.enabled == false)
         #expect(submenu(menu, "Sottotitoli")?.enabled == true)
     }
 

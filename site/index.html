@@ -50,6 +50,8 @@
 <link rel="stylesheet" href="assets/ui/toggles/fragment.css">
 <link rel="stylesheet" href="assets/ui/notify/fragment.css">
 <link rel="stylesheet" href="assets/ui/files/fragment.css">
+<link rel="stylesheet" href="assets/ui/integrations/fragment.css">
+<link rel="stylesheet" href="assets/ui/slider/fragment.css">
 <link rel="stylesheet" href="assets/diagrams/diagram.css">
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>
@@ -305,6 +307,52 @@
     </div>
   </section>
 
+  <!-- SUBTITLES FROM SPEECH (0.7.0): copy beside a still of the player and the real Subtitles menu items -->
+  <section class="section" id="subtitles" aria-labelledby="subtitles-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4 sub-copy">
+          <h2 id="subtitles-h">Subtitles made from the audio, on your PC</h2>
+          <p class="t-lead muted">No subtitle file? On Windows, choose Subtitles, then Generate subtitles. Lanterna listens to the audio and writes the lines on your PC. The audio never leaves it.</p>
+          <ul class="rows sub-rows" aria-label="How generated subtitles work">
+            <li><span class="rows__name">First lines</span><span class="rows__value">Within seconds, and it keeps ahead while you watch</span></li>
+            <li><span class="rows__name">Languages</span><span class="rows__value">Understands 99 spoken languages</span></li>
+            <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, automatic and approximate</span></li>
+            <li><span class="rows__name">Downloads</span><span class="rows__value">Only when you ask: about 200 to 600 MB, more for translation on your graphics card</span></li>
+          </ul>
+          <a class="link" href="#faq">Is my video sent anywhere?</a>
+        </div>
+        <div class="span-6 start-7 sub-demo ui" data-visual role="img" aria-label="A Lanterna video with a translated subtitle line at the bottom, and the Subtitles menu open on Translate into Italian">
+          <div class="sub-demo__video">
+            <img src="media/subtitles-still.jpg" alt="" width="1280" height="720" loading="lazy">
+            <div class="sub-demo__line">Un lettore video che non ti intralcia.</div>
+          </div>
+          <div class="sub-demo__menus" aria-hidden="true">
+            <div class="lt-menu">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Off</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Load subtitles…</div>
+              <div class="lt-menu__item">Size<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item">Dark background</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Generate subtitles…</div>
+              <div class="lt-menu__item is-open">Spoken language<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item is-on">Translate into Italian</div>
+            </div>
+            <div class="lt-menu lt-menu--sub">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Automatic</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">English</div>
+              <div class="lt-menu__item">Spanish</div>
+              <div class="lt-menu__item">French</div>
+              <div class="lt-menu__item">German</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- SCREEN 3: WORD-HIGHLIGHT STATEMENT + VLC FIRST-FRAME SPEED COMPARISON (Beat 2, bg-mist) -->
   <section class="bg-mist" id="speed" data-moment="word-highlight" data-moment-opts='{"from":0.75,"to":0.28}' aria-labelledby="speed-h">
     <div class="wrap">
@@ -435,7 +483,7 @@
             <div class="stage">
               <div class="at-center">
                 <div class="ui ui-files" data-ui="files" data-reading="Scanning {n} of {total}">
-                  <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>52 video extensions recognised</span></div>
+                  <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>53 video extensions recognised</span></div>
                   <ul class="ui-files__grid">
                     <li class="ui-file is-done">
                       <span class="ui-file__icon"><img data-icon="video" src="assets/icons/video.svg" alt="" width="24" height="24" loading="lazy"></span>
@@ -520,6 +568,57 @@
           </div>
         </article>
       </div>
+
+      <div class="grid">
+        <article class="card card--row m-nolift span-6">
+          <h3>Cast to your TV</h3>
+          <p>Pick a TV and the window becomes its remote.</p>
+          <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="52" data-fx-params='{"speed":0,"tone":1,"folds":0.6,"sheen":0.5,"calm":0.55,"calmY":0.85}'>
+            <div class="stage">
+              <div class="at-center">
+                <div class="ui ui-panel ui-apps">
+                  <div class="ui-head">
+                    <div class="ui-title">TVs on your network</div>
+                    <span class="ui-spacer"></span>
+                    <div class="ui-meta">1 found</div>
+                  </div>
+                  <ul class="ui-apps__list">
+                    <li class="ui-app is-on">
+                      <span class="ui-logo ui-logo--sm"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" style="color:#1b1b1f;fill:none;stroke:currentColor;stroke-width:1.5;width:16px;height:16px"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg></span>
+                      <span class="ui-app__text"><span class="ui-app__name">Living room TV · LG</span><span class="ui-app__sub">Casting now</span></span>
+                      <span class="ui-app__state"><span class="ui-chip">Playing</span></span>
+                    </li>
+                  </ul>
+                  <div class="ui-slider__row" style="padding:4px 14px 14px">
+                    <div class="ui-slider__top"><span>TV volume</span><output>35</output></div>
+                    <div class="ui-slider__track" style="--v:0.35"><i class="ui-slider__fill"></i><i class="ui-slider__thumb"></i></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card card--row m-nolift span-6">
+          <h3>TV quality</h3>
+          <p>Auto, 1080p, 720p or 4K when converting.</p>
+          <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="63" data-fx-params='{"speed":0,"tone":1,"folds":0.6,"sheen":0.5,"calm":0.55,"calmY":0.85}'>
+            <div class="stage">
+              <div class="at-center">
+                <div class="ui ui-panel ui-slider">
+                  <div class="ui-slider__head">
+                    <span class="ui-slider__ico" aria-hidden="true"><svg viewBox="0 0 16 16" style="fill:none;stroke:currentColor;stroke-width:1.5"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg></span>
+                    <span class="ui-slider__name"><span class="ui-title">TV conversion</span><span class="ui-meta">Only when the TV needs it</span></span>
+                  </div>
+                  <div class="ui-slider__seg" style="grid-template-columns:repeat(4,1fr)" role="group" aria-label="Quality">
+                    <span class="is-on">Auto</span><span>1080p</span><span>720p</span><span>4K</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
     </div>
   </section>
 
@@ -528,7 +627,7 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="controls-h">Player keyboard shortcuts</h2>
-        <p>Try a key or tap a shortcut. File commands and settings show a preview.</p>
+        <p>Try a key or tap a shortcut. File commands and settings show a preview. In Lanterna on Windows, F1 lists them all.</p>
       </div>
 
       <div class="kbd-deck ui" data-visual>
@@ -616,6 +715,12 @@
           <h3>Windows</h3>
           <ul class="rows" aria-label="Windows system requirements and install details">
             <li><span class="rows__name">Operating system</span><span class="rows__value">Windows 10 (1809+) and 11, 64-bit</span></li>
+            <li><span class="rows__name">Languages</span><span class="rows__value">10, picked from Windows, changeable in Settings</span></li>
+            <li><span class="rows__name">TV casting</span><span class="rows__value">DLNA smart TVs on your home network</span></li>
+            <li><span class="rows__name">Remembers each file</span><span class="rows__value">Position, audio and subtitle tracks, and their delays</span></li>
+            <li><span class="rows__name">Continue watching</span><span class="rows__value">Recent files with thumbnails on the start screen</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Generated on your PC in 99 languages, with translation into yours</span></li>
+            <li><span class="rows__name">Subtitles</span><span class="rows__value">Four sizes and an optional dark background</span></li>
             <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with, Default apps and Start menu</span></li>
             <li><span class="rows__name">Updates</span><span class="rows__value">Automatic, installed when you close Lanterna</span></li>
             <li><span class="rows__name">Install path</span><span class="rows__value">%LOCALAPPDATA%\<wbr>Programs\<wbr>Lanterna</span></li>
@@ -623,8 +728,8 @@
           </ul>
           <div class="dl-file-row">
             <img class="dl-icon" loading="lazy" src="lanterna.ico" width="72" height="72" alt="">
-            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.2.0-x64.exe</span>
-            <p class="dl-meta" data-dl-meta="windows">Version 0.2.0 · 18.7 MB</p>
+            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.7.1-x64.exe</span>
+            <p class="dl-meta" data-dl-meta="windows">Version 0.7.1 · 19.1 MB</p>
           </div>
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-os="windows">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -668,7 +773,7 @@
         <div class="span-6 start-7 faq">
           <div class="faq__item">
             <h3><img loading="lazy" src="assets/icons/video.svg" alt="" width="26" height="26">Which files go in a playlist?</h3>
-            <p>Lanterna recognises 52 video extensions, including MKV, MP4, MOV, AVI and WebM, and 48 audio ones, including MP3, FLAC, AAC, Opus and WAV. A playlist holds the files of the same kind in that folder.</p>
+            <p>Lanterna recognises 53 video extensions, including MKV, MP4, MOV, AVI and WebM, and 48 audio ones, including MP3, FLAC, AAC, Opus and WAV. A playlist holds the files of the same kind in that folder.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna play music?</h3>
@@ -679,12 +784,20 @@
             <p>Put them beside the video or in a subfolder. Lanterna loads them automatically.</p>
           </div>
           <div class="faq__item">
+            <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
+            <p>No. On Windows, the speech is recognised on your PC and the audio never leaves it. The engine and models download only when you ask, after Lanterna shows their size. Translation can run on a dedicated graphics card, also on your PC. If you set up an online translation service with your own key, only the subtitle text is sent to it. Translations are automatic and approximate.</p>
+          </div>
+          <div class="faq__item">
             <h3>Does Lanterna update itself?</h3>
-            <p>On Windows, yes. Once a day it checks for a new version in the background and installs it when you close Lanterna, with no pop-ups. You can turn this off in Settings.</p>
+            <p>On Windows, yes. Once a day it checks for a new version in the background and installs it when you close Lanterna, with no pop-ups. You can turn this off in Settings. The installer also updates Lanterna while it is running and keeps your 0.2.0 settings.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Can I watch on my TV?</h3>
+            <p>Yes, on Windows. Lanterna casts to smart TVs on your home network over DLNA, which most support. Pick your TV and the window becomes its remote; stop, and the video resumes on the PC where the TV left off. Google Cast and AirPlay are not supported yet.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna remember my settings?</h3>
-            <p>Lanterna saves your volume, window size and position.</p>
+            <p>Yes. Lanterna saves your volume, window size and position. On Windows it also remembers each file: where you stopped, the audio and subtitle tracks you picked, and any subtitle or audio delay. The start screen shows Continue watching with your recent files; you can turn it off or clear it in Settings.</p>
           </div>
           <div class="faq__item">
             <h3>Can I use Lanterna on a Mac?</h3>
@@ -727,7 +840,7 @@
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 Lanterna</span>
-        <span>Lanterna™ and the Lanterna logo are trademarks of Franz-89.</span>
+        <span>Lanterna™ and the Lanterna logo are trademarks of Francesco Annunziato.</span>
         <a href="https://mpv.io/" rel="noopener">Built on libmpv</a>
       </div>
     </div>

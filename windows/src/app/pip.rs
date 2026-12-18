@@ -10,7 +10,10 @@ impl App {
             return r as f32;
         }
         match self.info.as_ref() {
-            Some(i) if i.video_width > 0 && i.video_height > 0 => i.video_width as f32 / i.video_height as f32,
+            Some(i) if i.video_width > 0 && i.video_height > 0 => {
+                let (w, h) = super::video_dimensions(i);
+                w as f32 / h as f32
+            }
             _ => 16.0 / 9.0,
         }
     }
@@ -50,7 +53,7 @@ impl App {
     fn pip_changed(&mut self, on: bool) {
         self.with_ui(|ui| ui.set_pip(on));
         self.set_hover(None);
-        self.sync_compass();
+        self.sync_orient();
         self.after_geometry_change();
         self.sync_bar();
         self.update_tooltip();
