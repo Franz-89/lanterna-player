@@ -311,6 +311,7 @@ mod tests {
             album: None,
             video_width: 1920,
             video_height: 1080,
+            video_rotation: 0,
             tracks: Vec::new(),
             chapters: Vec::new(),
             resume_position: resume,

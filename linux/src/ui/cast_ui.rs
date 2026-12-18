@@ -276,6 +276,9 @@ impl Inner {
                 quality: self.controller.settings().cast_quality,
                 audio_track: st.audio_track,
                 sub_track: st.subtitle_track,
+                // Printing ASS subtitles into the video is the Windows cast menu's choice; the
+                // Linux menu does not offer it, so a TV gets the plain subtitle conversion.
+                keep_sub_style: false,
             },
             events: Arc::clone(&self.cast_events),
             slot: Arc::clone(slot),
