@@ -466,3 +466,4 @@ translation_error_http_key = "キーは、暗号化されていない http:// �
 osd_insta360_slow = "このPCでは360°動画の再生が遅くなる場合があります"
 osd_insta360_preview = "このPCではオリジナルをリアルタイムで再生できないため、低解像度のプレビューを表示しています"
 osd_insta360_missing_twin = "360映像の半分が黒くなっています: {file} がないか、使用できません"
+osd_insta360_missing_lens = "Half of the 360 view is black: one lens of this video cannot be used"

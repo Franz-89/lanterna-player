@@ -466,3 +466,4 @@ translation_error_http_key = "A key is never sent over plain http:// to another 
 osd_insta360_slow = "This PC may play this 360 video slowly"
 osd_insta360_preview = "This PC can't play the original in real time: showing the low-resolution preview"
 osd_insta360_missing_twin = "Half of the 360 view is black: {file} is missing or cannot be used"
+osd_insta360_missing_lens = "Half of the 360 view is black: one lens of this video cannot be used"

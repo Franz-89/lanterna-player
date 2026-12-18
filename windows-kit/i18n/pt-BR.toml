@@ -466,3 +466,4 @@ translation_error_http_key = "Uma chave nunca é enviada em texto simples (http:
 osd_insta360_slow = "Este PC pode reproduzir o vídeo em 360° lentamente"
 osd_insta360_preview = "Este PC não consegue reproduzir o original em tempo real: exibindo a prévia em baixa resolução"
 osd_insta360_missing_twin = "Metade da visão 360 está preta: {file} está ausente ou não pode ser usado"
+osd_insta360_missing_lens = "Half of the 360 view is black: one lens of this video cannot be used"
