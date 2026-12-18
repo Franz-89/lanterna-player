@@ -129,6 +129,17 @@ impl Server {
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
+
+    /// Terminates the process (and everything in its job) and waits for the child to exit so any
+    /// open handles (such as a memory-mapped model file) are released before returning.
+    pub fn stop_and_wait(mut self) {
+        // SAFETY: terminating the job this value owns; `Drop` closes the handle afterwards.
+        unsafe {
+            let _ = TerminateJobObject(self._job.0, 1);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Where the running server of a session lives, so that another thread can kill it: killing it
@@ -143,6 +154,13 @@ impl ServerSlot {
 
     pub fn kill(&self) {
         drop(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
+
+    /// Stops the running server and waits until its process has exited.
+    pub fn stop_and_wait(&self) {
+        if let Some(server) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            server.stop_and_wait();
+        }
     }
 
     #[cfg(test)]

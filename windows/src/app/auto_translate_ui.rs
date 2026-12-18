@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use lanterna_core::speech::TranslationModel;
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::HWND;
 
@@ -14,9 +15,52 @@ use super::translate_ui::{SubtitleSource, resolve_source};
 use crate::dialogs::{self, Buttons};
 use crate::engine::{CoreEvent, Events};
 use crate::speech::auto::{self, AutoAction, CacheLookup, EnableAction, FileState, Inputs, Need};
-use crate::speech::logic::{self, Gpu};
+use crate::speech::gpu::Hardware;
+use crate::speech::logic;
+use crate::speech::models;
 use crate::speech::{TOutcome, TPhase, TranslateEvent, gpu, translate};
 use crate::strings::{self, Key};
+
+/// Tracks installation readiness (`llama-server` + model) for the active translation plan's model.
+/// Bound to both generation and model so late replies from an older plan or probe are ignored.
+#[derive(Default)]
+struct ReadinessState {
+    generation: u64,
+    probing: Option<TranslationModel>,
+    known: Option<(TranslationModel, bool)>,
+}
+
+impl ReadinessState {
+    fn invalidate(&mut self) {
+        self.generation += 1;
+        self.probing = None;
+        self.known = None;
+    }
+
+    fn begin(&mut self, model: TranslationModel) -> Option<u64> {
+        if self.known.is_some_and(|(m, _)| m == model) || self.probing == Some(model) {
+            return None;
+        }
+        self.generation += 1;
+        self.probing = Some(model);
+        self.known = None;
+        Some(self.generation)
+    }
+
+    fn accept(&mut self, request: u64, model: TranslationModel, missing: bool) -> bool {
+        if request == self.generation && self.probing == Some(model) {
+            self.probing = None;
+            self.known = Some((model, missing));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn missing_for(&self, model: TranslationModel) -> Option<bool> {
+        self.known.and_then(|(m, missing)| (m == model).then_some(missing))
+    }
+}
 
 #[derive(Default)]
 pub(super) struct AutoUi {
@@ -31,11 +75,9 @@ pub(super) struct AutoUi {
     session: Option<u64>,
     setup_only: bool,
     covered: Vec<(f64, f64)>,
-    gpu: Option<Gpu>,
+    pub(super) hardware: Option<Arc<Hardware>>,
     detecting: bool,
-    probe: u64,
-    probing: bool,
-    missing: Option<bool>,
+    readiness: ReadinessState,
     request: u64,
     lookup: CacheLookup<(Option<SubtitleSource>, String)>,
     // Preserve the original source while mpv switches to a partial translation.
@@ -94,9 +136,7 @@ impl App {
     }
 
     pub(super) fn auto_refresh_engine(&mut self) {
-        self.auto.probe += 1;
-        self.auto.probing = false;
-        self.auto.missing = None;
+        self.auto.readiness.invalidate();
     }
 
     pub(super) fn auto_downloaded(&mut self) {
@@ -104,39 +144,63 @@ impl App {
         self.auto_probe();
     }
 
-    fn auto_probe(&mut self) {
-        if self.auto.gpu.is_none() && !self.auto.detecting {
-            self.auto.detecting = true;
-            let events = Arc::clone(&self.events);
-            std::thread::spawn(move || events.push(CoreEvent::Translate(TranslateEvent::Gpu(gpu::detect()))));
-        }
-        if self.auto.probing || self.auto.missing.is_some() {
+    /// Starts a single background hardware probe (applying debug overrides in debug builds).
+    pub(super) fn hardware_probe(&mut self) {
+        if self.auto.hardware.is_some() || self.auto.detecting {
             return;
         }
-        self.auto.probing = true;
-        let (events, models, request) = (Arc::clone(&self.events), self.speech.dirs.models.clone(), self.auto.probe);
+        self.auto.detecting = true;
+        let events = Arc::clone(&self.events);
         std::thread::spawn(move || {
-            let missing = !logic::missing_translation_components(&models).is_empty();
-            events.push(CoreEvent::Translate(TranslateEvent::Readiness { request, missing }));
+            let raw = gpu::hardware();
+            let hw = models::apply(&models::DebugOverrides::from_env(), &raw);
+            events.push(CoreEvent::Translate(TranslateEvent::Hardware(Arc::new(hw))));
         });
     }
 
-    pub(super) fn auto_gpu(&mut self, gpu: Gpu) {
-        self.auto.gpu = Some(gpu);
-        self.auto.detecting = false;
-        self.auto_check();
+    fn translation_capacity(&self) -> Option<models::Capacity> {
+        let hw = self.auto.hardware.as_ref()?;
+        Some(models::capacity(hw, gpu::available_ram(), self.settings.translation_cpu_check.as_ref()))
     }
 
-    pub(super) fn auto_readiness(&mut self, request: u64, missing: bool) {
-        if request == self.auto.probe {
-            self.auto.probing = false;
-            self.auto.missing = Some(missing);
+    fn translation_plan(&self) -> Option<models::Plan> {
+        let cap = self.translation_capacity()?;
+        models::choose(self.settings.translation_choice, &cap)
+    }
+
+    fn auto_probe(&mut self) {
+        self.hardware_probe();
+        let Some(plan) = self.translation_plan() else {
+            return;
+        };
+        let Some(request) = self.auto.readiness.begin(plan.model) else {
+            return;
+        };
+        let (events, models_dir, model) = (Arc::clone(&self.events), self.speech.dirs.models.clone(), plan.model);
+        std::thread::spawn(move || {
+            let missing = !logic::missing_translation_components(&models_dir, model).is_empty();
+            events.push(CoreEvent::Translate(TranslateEvent::Readiness { request, model, missing }));
+        });
+    }
+
+    pub(super) fn auto_hardware(&mut self, hw: Arc<Hardware>) {
+        self.auto.hardware = Some(hw);
+        self.auto.detecting = false;
+    }
+
+    pub(super) fn auto_readiness(&mut self, request: u64, model: TranslationModel, missing: bool) {
+        if self.auto.readiness.accept(request, model, missing) {
             self.auto_check();
         }
     }
 
     fn auto_ready(&self) -> bool {
-        auto::engine_ready(self.auto.gpu, self.auto.missing.unwrap_or(true))
+        let Some(cap) = self.translation_capacity() else {
+            return false;
+        };
+        let plan = models::choose(self.settings.translation_choice, &cap);
+        let missing = plan.and_then(|p| self.auto.readiness.missing_for(p.model)).unwrap_or(true);
+        auto::engine_ready(plan, missing, cap.cpu)
     }
 
     fn subtitle_language(&self, track: &Track) -> Option<String> {
@@ -213,21 +277,28 @@ impl App {
             return;
         }
         self.auto_probe();
+        let hardware_known = self.auto.hardware.is_some();
+        let cap = self.translation_capacity();
+        let plan = cap.and_then(|c| models::choose(self.settings.translation_choice, &c));
         if enabling {
-            if self.auto.missing.is_none() {
-                return;
-            }
-            match auto::enable_action(self.auto.gpu) {
+            match auto::enable_action(hardware_known, plan) {
                 EnableAction::Wait => return,
                 EnableAction::Unavailable => {
+                    let why = cap
+                        .and_then(|c| models::availability(TranslationModel::Light, &c).err())
+                        .unwrap_or(models::Why::TooSlow);
                     self.auto_disable();
-                    let (owner, text) = (self.hwnd.0 as isize, strings::text(Key::TranslationNoGpu).to_string());
+                    let (owner, text) = (self.hwnd.0 as isize, translate::unavailable_reason_text(why));
                     std::thread::spawn(move || {
                         dialogs::ask(HWND(owner as *mut _), &text, Buttons::OkCancel);
                     });
                     return;
                 }
                 EnableAction::Start => {
+                    let Some(plan) = plan else { return };
+                    if self.auto.readiness.missing_for(plan.model).is_none() {
+                        return;
+                    }
                     if needed && !self.auto.file.took_over {
                         if let Some(source) = source {
                             self.auto_start(target, source);
@@ -241,8 +312,13 @@ impl App {
                 }
             }
         }
+        // Automatic offers and runs wait until hardware is probed; never treat unknown as unavailable.
+        if !hardware_known {
+            return;
+        }
         let inputs = Inputs {
             needed,
+            unavailable: plan.is_none(),
             option_on: self.settings.translate_auto,
             never_ask: self.settings.translate_never_ask,
             engine_ready: self.auto_ready(),
@@ -398,7 +474,7 @@ impl App {
         if self.loading || !allowed {
             return;
         }
-        self.translate_begin(target, source, !self.auto.enabling || self.auto_ready(), false);
+        self.translate_begin(target, source, !self.auto.enabling || self.auto_ready(), false, false);
         let Some(session) = self.translate_session() else {
             self.auto.enabling = false;
             return;
@@ -469,8 +545,10 @@ impl App {
             auto::EnableResult::Pending => {}
             auto::EnableResult::Done => self.auto.enabling = false,
         }
-        if self.auto.missing == Some(true) && outcome == TOutcome::Complete {
+        if outcome == TOutcome::Complete && !self.auto_ready() {
             self.auto_downloaded();
+        } else if outcome == TOutcome::TooSlow {
+            self.auto_refresh_engine();
         }
         std::mem::take(&mut self.auto.setup_only)
     }
@@ -506,5 +584,33 @@ mod tests {
         let job = move || pending.dispatched();
         drop(job);
         assert!(matches!(events.drain().as_slice(), [CoreEvent::Translate(TranslateEvent::LookupAbandoned { request: 42 })]));
+    }
+
+    #[test]
+    fn readiness_of_another_model_is_ignored() {
+        let mut r = ReadinessState::default();
+        let req1 = r.begin(TranslationModel::Light).expect("first probe starts");
+        assert_eq!(r.begin(TranslationModel::Light), None, "duplicate in-flight probe is suppressed");
+
+        // Reply for the wrong model with the same request number is ignored.
+        assert!(!r.accept(req1, TranslationModel::Accurate, false));
+        assert_eq!(r.missing_for(TranslationModel::Light), None);
+        assert_eq!(r.missing_for(TranslationModel::Accurate), None);
+
+        // Switching the effective plan to Accurate starts a new generation; late Light reply is ignored.
+        let req2 = r.begin(TranslationModel::Accurate).expect("plan change starts a fresh probe");
+        assert_ne!(req1, req2);
+        assert!(!r.accept(req1, TranslationModel::Light, false));
+        assert!(!r.accept(req2, TranslationModel::Light, false));
+
+        // Matching request and model is accepted and only answers for that model.
+        assert!(r.accept(req2, TranslationModel::Accurate, false));
+        assert_eq!(r.missing_for(TranslationModel::Accurate), Some(false));
+        assert_eq!(r.missing_for(TranslationModel::Light), None);
+
+        // Invalidation drops known readiness and rejects stale replies.
+        r.invalidate();
+        assert_eq!(r.missing_for(TranslationModel::Accurate), None);
+        assert!(!r.accept(req2, TranslationModel::Accurate, true));
     }
 }

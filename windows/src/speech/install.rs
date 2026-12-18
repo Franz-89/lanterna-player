@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
-use crate::download::{FetchError, fetch_verified, remove_stale_parts};
+use crate::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
 
 fn part_of(c: &Component) -> Part {
     if c.kind == ComponentKind::Engine { Part::Engine } else { Part::Model }
@@ -32,6 +32,25 @@ fn outcome_of(e: FetchError) -> Outcome {
 /// Where a zip is downloaded: next to its folder, never inside the folder it unpacks into.
 fn zip_path(c: &Component, root: &Path) -> std::path::PathBuf {
     root.join(c.file_name)
+}
+
+/// Verifies that an already-installed single-file component matches both its pinned byte size and
+/// its pinned SHA-256 digest. Never trusts size alone.
+pub fn verify_component(root: &Path, component: &Component) -> bool {
+    if !component.is_pinned() || component.zip {
+        return false;
+    }
+    let Some(expected) = decode_hex_32(component.sha256) else {
+        return false;
+    };
+    let path = component.main_file(root);
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != component.size {
+        return false;
+    }
+    sha256_file(&path).is_ok_and(|digest| digest == expected)
 }
 
 /// Downloads every component in turn into `root`, verifies it and unpacks zips. `report(part,

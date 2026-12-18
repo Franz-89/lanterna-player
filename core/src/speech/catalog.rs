@@ -43,7 +43,7 @@ pub const UNPINNED_SIZE: u64 = 0;
 /// Placeholder for the hash of an entry that is not pinned yet.
 pub const UNPINNED_SHA256: &str = "";
 
-// Hugging Face revisions: ggerganov/whisper.cpp 5359861c..., ggml-org/gemma-3-4b-it-qat-GGUF bbcac0d0...,
+// Hugging Face revisions: ggerganov/whisper.cpp 5359861c...,
 // tencent/Hy-MT3-1.8B-GGUF 02969629..., tencent/Hy-MT3-7B-GGUF 4447cb3f... (from the HF API, 2026-12-18).
 // llama.cpp is release b13435.
 
@@ -95,18 +95,6 @@ pub const LLAMA_SERVER: Component = Component {
     marker: Some("llama-server.exe"),
 };
 
-pub const GEMMA_TRANSLATION: Component = Component {
-    id: "gemma-3-4b-it-qat-q4_0",
-    kind: ComponentKind::TranslationModel,
-    file_name: "gemma-3-4b-it-qat-Q4_0.gguf",
-    url: "https://huggingface.co/ggml-org/gemma-3-4b-it-qat-GGUF/resolve/bbcac0d065076c47042838c0675c602411b0dd4c/gemma-3-4b-it-qat-Q4_0.gguf",
-    size: 2_526_080_992,
-    sha256: "ee91c3e7a4ab95d8c95672f9fcb58bf236b257e9f217966bcf53a5a6df4ab49a",
-    zip: false,
-    subdir: "translation",
-    marker: None,
-};
-
 pub const HY_MT3_LIGHT: Component = Component {
     id: "hy-mt3-1.8b-q4_k_m",
     kind: ComponentKind::TranslationModel,
@@ -131,13 +119,16 @@ pub const HY_MT3_ACCURATE: Component = Component {
     marker: None,
 };
 
+/// Legacy translation model files from earlier versions, under `models/translation/`, removed once
+/// a replacement model has been verified by SHA-256.
+pub const LEGACY_TRANSLATION_FILES: &[&str] = &["gemma-3-4b-it-qat-Q4_0.gguf"];
+
 /// Every component, engines first.
-pub const COMPONENTS: [Component; 7] = [
+pub const COMPONENTS: [Component; 6] = [
     WHISPER_RUNTIME,
     WHISPER_TURBO,
     WHISPER_SMALL,
     LLAMA_SERVER,
-    GEMMA_TRANSLATION,
     HY_MT3_LIGHT,
     HY_MT3_ACCURATE,
 ];
@@ -311,7 +302,7 @@ mod tests {
     #[test]
     fn hf_urls_use_the_pinned_revisions() {
         assert!(WHISPER_TURBO.url.contains("/resolve/5359861c") && WHISPER_SMALL.url.contains("/resolve/5359861c"));
-        assert!(GEMMA_TRANSLATION.url.contains("/resolve/bbcac0d0"));
+        assert!(HY_MT3_LIGHT.url.contains("/resolve/02969629") && HY_MT3_ACCURATE.url.contains("/resolve/4447cb3f"));
         assert!(WHISPER_TURBO.url.ends_with(WHISPER_TURBO.file_name));
     }
 
@@ -369,7 +360,8 @@ mod tests {
 
     #[test]
     fn hy_mt3_models_and_translation_choice() {
-        assert_eq!(COMPONENTS.len(), 7);
+        assert_eq!(COMPONENTS.len(), 6);
+        assert_eq!(LEGACY_TRANSLATION_FILES, ["gemma-3-4b-it-qat-Q4_0.gguf"]);
         assert_eq!(WhisperModel::Turbo.component().id, WHISPER_TURBO.id);
         assert_eq!(WhisperModel::Small.component().id, WHISPER_SMALL.id);
         assert_eq!(TranslationModel::Light.component(), &HY_MT3_LIGHT);

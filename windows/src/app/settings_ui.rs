@@ -143,17 +143,21 @@ impl App {
         self.commit_settings(true);
     }
 
+    pub(super) fn refresh_settings_rows(&mut self) {
+        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+            let rows = self.settings_rows();
+            if let Some(panel) = self.settings_model() {
+                panel.rows = rows;
+                self.dirty_settings = true;
+            }
+        }
+    }
+
     pub(super) fn commit_settings(&mut self, live: bool) {
         if live {
             let new = self.settings.clone();
             self.engine.run("update settings", move |p| p.update_settings(new));
-            if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
-                let rows = self.settings_rows();
-                if let Some(panel) = self.settings_model() {
-                    panel.rows = rows;
-                    self.dirty_settings = true;
-                }
-            }
+            self.refresh_settings_rows();
         }
         if !self.opts.measure && let Err(e) = self.settings.save(&self.config_dir) {
             log::warn!("cannot save settings: {e}");

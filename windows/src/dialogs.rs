@@ -39,6 +39,8 @@ pub enum Buttons {
     /// Translate the subtitles, or decline the offer.
     #[allow(dead_code, reason = "used by the automatic translation flow")]
     Translate,
+    /// Delete the downloaded translation model (default), or keep it on disk.
+    DeleteKeep,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -83,7 +85,7 @@ pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &std:
 fn system_ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     let (text, title) = (wide(text), wide(strings::app_name()));
     let style = MB_ICONINFORMATION | MB_SETFOREGROUND
-        | if matches!(buttons, Buttons::YesNo | Buttons::Translate) { MB_YESNO } else { MB_OKCANCEL };
+        | if matches!(buttons, Buttons::YesNo | Buttons::Translate | Buttons::DeleteKeep) { MB_YESNO } else { MB_OKCANCEL };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
     let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
     answer == IDOK || answer == IDYES

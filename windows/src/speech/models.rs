@@ -399,6 +399,20 @@ pub fn calibration_limit(overrides: &DebugOverrides) -> f64 {
         .unwrap_or(CALIBRATION_MAX_SECS)
 }
 
+/// Builds the hardware [`Capacity`] from a probed [`Hardware`] snapshot, live available RAM, and
+/// any saved calibration verdict for the light (CPU) model.
+pub fn capacity(hw: &Hardware, ram_available: u64, saved: Option<&CpuCheck>) -> Capacity {
+    let facts = CpuFacts {
+        logical: hw.cpu.logical,
+        avx2: hw.cpu.avx2,
+        ram_total: hw.cpu.ram_total,
+        ram_available,
+    };
+    let req = cpu_requirements(&facts);
+    let cpu = cpu_state(req, saved, &hw.cpu.name, TranslationModel::Light.id());
+    Capacity { gpu: hw.gpu.kind, vram: hw.gpu.vram, cpu }
+}
+
 /// Applies debug hardware overrides to a probed [`Hardware`] snapshot without mutating it.
 #[allow(dead_code)]
 pub fn apply(overrides: &DebugOverrides, hw: &Hardware) -> Hardware {

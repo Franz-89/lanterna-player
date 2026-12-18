@@ -3,9 +3,9 @@
 //! of whisper-server.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use lanterna_core::speech::catalog::{self, Component, ModelChoice, WhisperModel};
+use lanterna_core::speech::catalog::{self, Component, ModelChoice, TranslationModel, WhisperModel};
 use lanterna_core::{Track, TrackKind};
 
 use super::gpu::GpuInfo;
@@ -282,8 +282,50 @@ pub fn server_env(gpu: &GpuInfo, placement: Placement) -> Vec<(OsString, Option<
 }
 
 /// The components a local translation needs that are not installed, the engine first.
-pub fn missing_translation_components(root: &Path) -> Vec<&'static Component> {
-    [&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION].into_iter().filter(|c| !c.installed(root)).collect()
+pub fn missing_translation_components(root: &Path, model: TranslationModel) -> Vec<&'static Component> {
+    [&catalog::LLAMA_SERVER, model.component()].into_iter().filter(|c| !c.installed(root)).collect()
+}
+
+/// Existing legacy translation model files (such as Gemma 3 4B) under `root/translation/`.
+pub fn legacy_translation_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("translation");
+    catalog::LEGACY_TRANSLATION_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Total size in bytes of any legacy translation model files still on disk.
+pub fn legacy_translation_bytes(root: &Path) -> u64 {
+    legacy_translation_files(root)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Deletes legacy translation model files only after a replacement model has been verified by
+/// SHA-256. Returns the total bytes removed; a missing or locked file is logged and skipped, never
+/// an error.
+pub fn cleanup_legacy(root: &Path, verified: bool) -> u64 {
+    if !verified {
+        return 0;
+    }
+    let mut freed = 0u64;
+    for path in legacy_translation_files(root) {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!("translate: removed legacy model {} ({size} bytes)", path.display());
+                freed = freed.saturating_add(size);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                log::warn!("translate: could not remove legacy model {}: {e}", path.display());
+            }
+        }
+    }
+    freed
 }
 
 #[cfg(test)]
@@ -490,7 +532,14 @@ mod tests {
         let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200, Placement::Gpu, 6).iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(line.join(" "), "-m C:/m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(missing_translation_components(dir.path()).iter().map(|c| c.id).collect::<Vec<_>>(), ["llama-server", "gemma-3-4b-it-qat-q4_0"]);
+        assert_eq!(
+            missing_translation_components(dir.path(), TranslationModel::Light).iter().map(|c| c.id).collect::<Vec<_>>(),
+            ["llama-server", "hy-mt3-1.8b-q4_k_m"]
+        );
+        assert_eq!(
+            missing_translation_components(dir.path(), TranslationModel::Accurate).iter().map(|c| c.id).collect::<Vec<_>>(),
+            ["llama-server", "hy-mt3-7b-q4_k_m"]
+        );
     }
 
     #[test]

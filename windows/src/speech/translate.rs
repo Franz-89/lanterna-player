@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use lanterna_core::speech::catalog::{self, Component};
+use lanterna_core::speech::catalog::{self, Component, CpuCheck, TranslationChoice, TranslationModel};
 use lanterna_core::speech::planner::{self, PlanRequest, merge_ranges};
 use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use lanterna_core::speech::translate::CONTEXT_LINES;
@@ -18,16 +18,14 @@ use lanterna_core::speech::{ChatClient, Cue, HttpTransport, LocalHttp, SubtitleC
 use windows::Win32::Foundation::HWND;
 
 use super::coord::{Claim, Feed};
-use super::logic::{self, Gpu, IDLE_STOP_SECS};
-use super::models::Placement;
+use super::gpu::Hardware;
+use super::logic::{self, IDLE_STOP_SECS};
+use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
 use super::procs::{Server, ServerSlot, free_port};
 use super::{Dirs, Fail, Outcome, TFail, TOutcome, TPhase, TranslateEvent, gpu, install};
 use crate::dialogs::{self, Buttons};
 use crate::engine::{CoreEvent, Events};
 use crate::strings::{self, Key};
-
-/// The terms of use of the translation model, shown before it is downloaded.
-pub const GEMMA_TERMS_URL: &str = "https://ai.google.dev/gemma/terms";
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -46,6 +44,11 @@ pub struct Config {
     pub silent: bool,
     /// An opt-in from settings can prepare the engine with no subtitle selected.
     pub setup_only: bool,
+    pub choice: TranslationChoice,
+    pub hardware: Arc<Hardware>,
+    pub cpu_check: Option<CpuCheck>,
+    /// Re-run processor calibration even when a previous verdict was saved.
+    pub force_calibration: bool,
     pub events: Arc<Events>,
     pub media: PathBuf,
     pub duration: f64,
@@ -119,20 +122,96 @@ fn nap(cfg: &Config, total: Duration) {
     }
 }
 
-/// What the confirmation of the local model says: the parts, the total, the folder and the terms.
-pub fn confirm_text(components: &[&Component], folder: &std::path::Path) -> String {
+fn format_gib(gib: f32) -> String {
+    if (gib - gib.round()).abs() < 0.05 {
+        format!("{}", gib.round() as u32)
+    } else {
+        format!("{gib:.1}")
+    }
+}
+
+/// Human-readable message explaining why local translation cannot run on this PC.
+pub fn unavailable_reason_text(why: Why) -> String {
+    let reason = match why {
+        Why::Cpu(models::CpuReason::NoAvx2) => strings::text(Key::TranslationCpuNoAvx2).to_string(),
+        Why::Cpu(models::CpuReason::FewProcessors) => strings::text(Key::TranslationCpuFewProcessors).to_string(),
+        Why::Cpu(models::CpuReason::LittleRam) => strings::text(Key::TranslationCpuLittleRam).to_string(),
+        Why::Cpu(models::CpuReason::LowFreeRam) => strings::text(Key::TranslationCpuLowFreeRam).to_string(),
+        Why::TooSlow => strings::text(Key::TranslationTooSlowReason).to_string(),
+        Why::NeedsGpu { gib_needed } => {
+            strings::text_with(Key::TranslationNeedsGpu, &[("size", &format_gib(gib_needed))])
+        }
+    };
+    strings::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
+}
+
+fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
+    let secs_str = format!("{secs:.1}");
+    let limit_str = format!("{}", limit.round() as u64);
+    let size_str = logic::megabytes(model_bytes).to_string();
+    strings::text_with(
+        Key::TranslationCalibrationSlow,
+        &[("secs", &secs_str), ("limit", &limit_str), ("size", &size_str)],
+    )
+}
+
+/// What the confirmation of the local model says: the parts, the total, the folder, and a note
+/// about deleting a legacy model when one is on disk.
+pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
     let items: Vec<String> = components
         .iter()
         .map(|c| {
-            let name = if c.kind == catalog::ComponentKind::TranslationEngine { Key::TranslationComponentEngine } else { Key::TranslationComponentModel };
+            let name = match c.id {
+                id if id == catalog::LLAMA_SERVER.id => Key::TranslationComponentEngine,
+                id if id == catalog::HY_MT3_ACCURATE.id => Key::TranslationComponentModelAccurate,
+                _ => Key::TranslationComponentModelLight,
+            };
             strings::text_with(Key::SpeechDownloadItem, &[("name", strings::text(name)), ("size", &logic::megabytes(c.size).to_string())])
         })
         .collect();
     let total = logic::megabytes(logic::total_bytes(components)).to_string();
-    strings::text_with(
+    let mut text = strings::text_with(
         Key::TranslationConfirmDownload,
-        &[("items", &items.join("\n")), ("total", &total), ("folder", &folder.to_string_lossy()), ("terms", GEMMA_TERMS_URL)],
-    )
+        &[("items", &items.join("\n")), ("total", &total), ("folder", &folder.to_string_lossy())],
+    );
+    if !logic::legacy_translation_files(folder).is_empty() {
+        let legacy_bytes = logic::legacy_translation_bytes(folder);
+        let note = strings::text_with(
+            Key::TranslationConfirmDeleteOld,
+            &[("size", &logic::megabytes(legacy_bytes).to_string())],
+        );
+        text.push('\n');
+        text.push_str(&note);
+    }
+    text
+}
+
+/// Removes legacy translation files only after `model_component` has been verified by SHA-256
+/// (either just downloaded via `fetch_verified` or verified on disk here). Never trusts size alone.
+fn cleanup_legacy_if_verified(root: &Path, model_component: &Component, just_downloaded: bool) -> u64 {
+    if logic::legacy_translation_files(root).is_empty() {
+        return 0;
+    }
+    let verified = just_downloaded || install::verify_component(root, model_component);
+    logic::cleanup_legacy(root, verified)
+}
+
+/// Stops the running `llama-server` and waits for it to exit before removing `model_path`,
+/// leaving the engine binary untouched. Returns true when the file is gone.
+fn delete_model_after_stopping_server(slot: &ServerSlot, backend: &mut Backend, model_path: &Path) -> bool {
+    slot.stop_and_wait();
+    backend.port = None;
+    match std::fs::remove_file(model_path) {
+        Ok(()) => {
+            log::info!("translate: deleted slow model {}", model_path.display());
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            log::warn!("translate: could not delete {}: {e}", model_path.display());
+            false
+        }
+    }
 }
 
 /// Local `llama-server` on this PC, started when needed.
@@ -144,17 +223,59 @@ struct Backend {
     fixed_port: bool,
 }
 
+fn ensure_server(
+    cfg: &Config,
+    plan: Plan,
+    backend: &mut Backend,
+    start_server: &mut impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+) -> Result<(u16, bool), TOutcome> {
+    match backend.port {
+        #[cfg(test)]
+        Some(p) if backend.fixed_port => Ok((p, false)),
+        Some(p) if !cfg.slot.exited() => Ok((p, false)),
+        _ => {
+            let port = start_server(cfg, plan)?;
+            backend.port = Some(port);
+            Ok((port, true))
+        }
+    }
+}
+
 fn run(cfg: &Config) -> TOutcome {
     phase(cfg, TPhase::Preparing);
+    if stopped(cfg) {
+        return TOutcome::Cancelled;
+    }
+    // Serve a complete cached translation before checking hardware, models or calibration:
+    // only new translation work requires a viable plan and an installed model.
+    if !cfg.setup_only
+        && !cfg.force_calibration
+        && let Some((srt, true)) = check_cache(&cfg.dirs, &cfg.media, &cfg.target, &cfg.source_tag, cfg.duration)
+    {
+        if let Ok(key) = cache_key_for_file(&cfg.media, 0, &cache_tag(&cfg.target, &cfg.source_tag)) {
+            let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
+            send(cfg, TranslateEvent::Progress { session: cfg.session, percent: 100 });
+            send(cfg, TranslateEvent::Covered { session: cfg.session, ranges: cache.covered().to_vec() });
+        } else {
+            send(cfg, TranslateEvent::Progress { session: cfg.session, percent: 100 });
+        }
+        send(cfg, TranslateEvent::Track { session: cfg.session, srt });
+        return TOutcome::Complete;
+    }
     let owner = HWND(cfg.owner as *mut _);
-    if gpu::detect() != Gpu::Discrete {
+    let saved_check = (!cfg.force_calibration).then_some(cfg.cpu_check.as_ref()).flatten();
+    let cap = models::capacity(&cfg.hardware, gpu::available_ram(), saved_check);
+    let Some(plan) = models::choose(cfg.choice, &cap) else {
         if cfg.silent {
             return TOutcome::Declined;
         }
-        dialogs::ask_unless_stopped(owner, strings::text(Key::TranslationNoGpu), Buttons::OkCancel, &cfg.stop);
+        let why = models::availability(TranslationModel::Light, &cap).err().unwrap_or(Why::TooSlow);
+        dialogs::ask_unless_stopped(owner, &unavailable_reason_text(why), Buttons::OkCancel, &cfg.stop);
         return TOutcome::Declined;
-    }
-    let missing = logic::missing_translation_components(&cfg.dirs.models);
+    };
+    let model_comp = plan.model.component();
+    let missing = logic::missing_translation_components(&cfg.dirs.models, plan.model);
+    let mut downloaded_model = false;
     if !missing.is_empty() {
         if cfg.silent {
             return TOutcome::Declined;
@@ -180,15 +301,120 @@ fn run(cfg: &Config) -> TOutcome {
                 _ => TOutcome::Failed(TFail::Unknown),
             };
         }
+        downloaded_model = missing.iter().any(|c| c.id == model_comp.id);
     }
-    finish_setup(cfg, &mut Backend::default())
+    if cleanup_legacy_if_verified(&cfg.dirs.models, model_comp, downloaded_model) > 0 {
+        send(cfg, TranslateEvent::ModelsChanged);
+    }
+    let overrides = models::DebugOverrides::from_env();
+    let limit = models::calibration_limit(&overrides);
+    let overridden = overrides.is_active();
+    let mut backend = Backend::default();
+    finish_with_calibration(
+        cfg,
+        plan,
+        cap.cpu,
+        &mut backend,
+        limit,
+        overridden,
+        start_llama,
+        |secs, limit, size_bytes| {
+            let text = calibration_slow_text(secs, limit, size_bytes);
+            dialogs::ask_unless_stopped(owner, &text, Buttons::DeleteKeep, &cfg.stop)
+        },
+    )
 }
 
-fn finish_setup(cfg: &Config, backend: &mut Backend) -> TOutcome {
+/// Runs CPU calibration when the plan uses the processor and calibration is untested or forced,
+/// reusing the same `llama-server` for translation on success.
+#[allow(clippy::too_many_arguments, reason = "internal orchestration helper testable without spawning llama-server")]
+fn finish_with_calibration(
+    cfg: &Config,
+    plan: Plan,
+    cpu_state: CpuState,
+    backend: &mut Backend,
+    limit: f64,
+    overridden: bool,
+    mut start_server: impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    ask_delete: impl FnOnce(f64, f64, u64) -> bool,
+) -> TOutcome {
     if stopped(cfg) {
         return TOutcome::Cancelled;
     }
-    if cfg.setup_only { TOutcome::Complete } else { translate(cfg, backend) }
+    let needs_calibration = plan.placement == Placement::Cpu && (cfg.force_calibration || cpu_state == CpuState::Untested);
+    if needs_calibration
+        && let Err(outcome) = calibrate_cpu(cfg, plan, backend, limit, overridden, &mut start_server, ask_delete)
+    {
+        return outcome;
+    }
+    finish_setup_with(cfg, plan, backend, start_server)
+}
+
+fn calibrate_cpu(
+    cfg: &Config,
+    plan: Plan,
+    backend: &mut Backend,
+    limit: f64,
+    overridden: bool,
+    start_server: &mut impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    ask_delete: impl FnOnce(f64, f64, u64) -> bool,
+) -> Result<(), TOutcome> {
+    let (port, _) = ensure_server(cfg, plan, backend, start_server)?;
+    let lines: Vec<String> = models::CALIBRATION_LINES.iter().map(|s| (*s).to_string()).collect();
+    let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
+    let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), plan.model.id());
+    client.timeout = Duration::from_secs(180);
+    let began = Instant::now();
+    let result = client.translate_batch(&[], &lines, &cfg.target_name);
+    let elapsed = began.elapsed();
+    if stopped(cfg) {
+        return Err(TOutcome::Cancelled);
+    }
+    if let Err(e) = result {
+        log::warn!("translate: CPU calibration aborted: {}", logic::describe_failure(&e));
+        return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(&e))));
+    }
+    let outcome = models::classify(elapsed, limit);
+    let check = models::to_save(outcome, &cfg.hardware.cpu.name, plan.model.id(), limit, overridden);
+    send(cfg, TranslateEvent::Calibrated { session: cfg.session, check });
+    match outcome {
+        CalibrationOutcome::Passed(secs) => {
+            log::info!("translate: CPU calibration passed ({secs:.1} s <= {limit:.1} s)");
+            Ok(())
+        }
+        CalibrationOutcome::TooSlow(secs) => {
+            log::info!("translate: CPU calibration too slow ({secs:.1} s > {limit:.1} s)");
+            if !cfg.silent {
+                let model_path = plan.model.component().main_file(&cfg.dirs.models);
+                let size_bytes = std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(plan.model.component().size);
+                if ask_delete(secs, limit, size_bytes)
+                    && !stopped(cfg)
+                    && delete_model_after_stopping_server(&cfg.slot, backend, &model_path)
+                {
+                    send(cfg, TranslateEvent::ModelsChanged);
+                }
+            }
+            Err(TOutcome::TooSlow)
+        }
+        CalibrationOutcome::Aborted => Err(TOutcome::Cancelled),
+    }
+}
+
+fn finish_setup_with(
+    cfg: &Config,
+    plan: Plan,
+    backend: &mut Backend,
+    start_server: impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+) -> TOutcome {
+    if stopped(cfg) {
+        return TOutcome::Cancelled;
+    }
+    if cfg.setup_only { TOutcome::Complete } else { translate_with(cfg, plan, backend, start_server) }
+}
+
+#[cfg(test)]
+fn finish_setup(cfg: &Config, plan: Plan, backend: &mut Backend) -> TOutcome {
+    finish_setup_with(cfg, plan, backend, start_llama)
 }
 
 /// The lines to translate and the stretches of time they cover.
@@ -210,16 +436,14 @@ fn read_source(cfg: &Config, fixed: Option<&Vec<Cue>>) -> Text {
     }
 }
 
-fn start_llama(cfg: &Config) -> Result<u16, TOutcome> {
+fn start_llama(cfg: &Config, plan: Plan) -> Result<u16, TOutcome> {
     phase(cfg, TPhase::Starting);
     let exe = catalog::LLAMA_SERVER.main_file(&cfg.dirs.models);
-    let model = catalog::GEMMA_TRANSLATION.main_file(&cfg.dirs.models);
+    let model = plan.model.component().main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
-    let hw = gpu::hardware();
-    let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
-    let placement = Placement::Gpu;
-    let args = logic::llama_args(&model, port, placement, threads);
-    let envs = logic::server_env(&hw.gpu, placement);
+    let threads = logic::thread_count(cfg.hardware.cpu.logical as usize);
+    let args = logic::llama_args(&model, port, plan.placement, threads);
+    let envs = logic::server_env(&cfg.hardware.gpu, plan.placement);
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
     let server = Server::start(&exe, &args, &envs, log).map_err(|e| {
         log::warn!("translate: cannot start {}: {e}", exe.display());
@@ -246,7 +470,17 @@ fn start_llama(cfg: &Config) -> Result<u16, TOutcome> {
     }
 }
 
-fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
+#[cfg(test)]
+fn translate(cfg: &Config, plan: Plan, backend: &mut Backend) -> TOutcome {
+    translate_with(cfg, plan, backend, start_llama)
+}
+
+fn translate_with(
+    cfg: &Config,
+    plan: Plan,
+    backend: &mut Backend,
+    mut start_server: impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+) -> TOutcome {
     // The lines of a subtitle track are read once; ffmpeg is needed for tracks inside the video.
     let fixed = match &cfg.source {
         Source::Track(track) => {
@@ -384,21 +618,17 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
             let earlier: Vec<&Cue> = text.cues.iter().filter(|c| c.start < start - 0.01).collect();
             earlier[earlier.len().saturating_sub(CONTEXT_LINES)..].iter().map(|c| (*c).clone()).collect()
         };
-        let port = match backend.port {
-            #[cfg(test)]
-            Some(p) if backend.fixed_port => p,
-            Some(p) if !cfg.slot.exited() => p,
-            _ => match start_llama(cfg) {
-                Ok(p) => {
-                    backend.port = Some(p);
+        let port = match ensure_server(cfg, plan, backend, &mut start_server) {
+            Ok((p, started_new)) => {
+                if started_new {
                     phase(cfg, TPhase::Translating);
-                    p
                 }
-                Err(outcome) => return outcome,
-            },
+                p
+            }
+            Err(outcome) => return outcome,
         };
         let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
-        let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), "gemma");
+        let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), plan.model.id());
         client.timeout = Duration::from_secs(180);
         began_translating.get_or_insert_with(Instant::now);
         let took = Instant::now();
@@ -441,6 +671,7 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let done = logic::done_ranges((start, end), &failed);
         let cues: Vec<Cue> = translated.into_iter().map(|t| t.cue).collect();
         let saved = claim.write(&cfg.stop, || {
+            cache.set_info(Some(&cfg.target), plan.model.id());
             cache.remove_cues_in((start, end));
             cache.add_chunk_ranges(&done, cues)
         });
@@ -501,11 +732,65 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmation_names_the_parts_the_size_the_folder_and_the_terms_link() {
+    fn the_confirmation_names_the_old_model_only_when_it_exists() {
         strings::set_language(Lang::En);
-        let text = confirm_text(&[&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION], std::path::Path::new("D:/m"));
-        assert!(text.contains("31 MB") && text.contains("2526 MB") && text.contains("2557 MB"), "{text}");
-        assert!(text.contains("D:/m") && text.contains(GEMMA_TERMS_URL) && text.contains("Gemma"), "{text}");
+        let dir = tempfile::tempdir().unwrap();
+        let light = confirm_text(&[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT], dir.path());
+        assert!(light.contains("31 MB") && light.contains("1348 MB") && light.contains("1379 MB"), "{light}");
+        assert!(light.contains("Hy-MT3 1.8B") && light.contains(&dir.path().to_string_lossy().into_owned()), "{light}");
+        assert!(!light.contains("Gemma") && !light.contains("Google") && !light.contains("old translation model"), "{light}");
+
+        let accurate = confirm_text(&[&catalog::HY_MT3_ACCURATE], dir.path());
+        assert!(accurate.contains("Hy-MT3 7B") && accurate.contains("5146 MB"), "{accurate}");
+        assert!(!accurate.contains("old translation model"), "{accurate}");
+
+        // Place a legacy Gemma model in `translation/`: the confirmation now notes it will be deleted.
+        let tr_dir = dir.path().join("translation");
+        std::fs::create_dir_all(&tr_dir).unwrap();
+        let legacy = tr_dir.join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        std::fs::write(&legacy, vec![0u8; 2_500_000]).unwrap();
+        let with_old = confirm_text(&[&catalog::HY_MT3_LIGHT], dir.path());
+        assert!(with_old.contains("old translation model") && with_old.contains("3 MB"), "{with_old}");
+    }
+
+    fn gpu_hardware() -> Arc<Hardware> {
+        Arc::new(Hardware {
+            gpu: super::gpu::GpuInfo {
+                kind: logic::Gpu::Discrete,
+                name: "Test GPU".into(),
+                vram: 12 * super::gpu::GIB,
+                index: 0,
+            },
+            cpu: super::gpu::CpuInfo {
+                name: "Test CPU".into(),
+                logical: 8,
+                avx2: true,
+                ram_total: 16 * super::gpu::GIB,
+            },
+        })
+    }
+
+    fn unfit_hardware() -> Arc<Hardware> {
+        Arc::new(Hardware {
+            gpu: super::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
+            cpu: super::gpu::CpuInfo { name: "Old CPU".into(), logical: 2, avx2: false, ram_total: 2 * super::gpu::GIB },
+        })
+    }
+
+    fn cpu_hardware() -> Arc<Hardware> {
+        Arc::new(Hardware {
+            gpu: super::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
+            cpu: super::gpu::CpuInfo {
+                name: "AMD Ryzen 5 3600".into(),
+                logical: 12,
+                avx2: true,
+                ram_total: 16 * super::gpu::GIB,
+            },
+        })
+    }
+
+    fn default_plan() -> Plan {
+        Plan { model: TranslationModel::Light, placement: Placement::Gpu }
     }
 
     fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, duration: f64) -> Config {
@@ -516,6 +801,10 @@ mod tests {
             owner: 0,
             silent: false,
             setup_only: false,
+            choice: TranslationChoice::Auto,
+            hardware: gpu_hardware(),
+            cpu_check: None,
+            force_calibration: false,
             events: Arc::clone(events),
             media,
             duration,
@@ -589,7 +878,7 @@ mod tests {
         let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
         cfg.setup_only = true;
         cfg.media = PathBuf::new();
-        assert_eq!(finish_setup(&cfg, &mut Backend::default()), TOutcome::Complete);
+        assert_eq!(finish_setup(&cfg, default_plan(), &mut Backend::default()), TOutcome::Complete);
         assert!(!cfg.dirs.subtitles.exists());
     }
 
@@ -601,7 +890,7 @@ mod tests {
         let events = Events::new();
         let cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 60.0);
         let (port, served) = chat_server(2, |request| if request.contains("1. Hello") { "1. Ciao".into() } else { "1. Addio".into() });
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::Complete);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Complete);
         assert_eq!(served.join().unwrap(), 2);
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
         let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
@@ -615,7 +904,7 @@ mod tests {
             }
         }
         // A second run finds everything done and asks nothing.
-        assert_eq!(translate(&cfg, &mut local_backend(1)), TOutcome::Complete);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(1)), TOutcome::Complete);
         let reported = events.drain();
         let ranges = reported.iter().find_map(|event| match event {
             CoreEvent::Translate(TranslateEvent::Covered { session, ranges }) if *session == cfg.session => Some(ranges.as_slice()),
@@ -654,7 +943,7 @@ mod tests {
         let events = Events::new();
         let cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 60.0);
         let (port, served) = chat_server(1, |_| "RAW not-json".into());
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::Failed(TFail::Service(logic::TranslateFail::Other)));
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Failed(TFail::Service(logic::TranslateFail::Other)));
         assert_eq!(served.join().unwrap(), 1);
     }
 
@@ -674,7 +963,7 @@ mod tests {
         // The lines are 30 s chunks apart: one request each.
         let (port, served) = chat_server(2, |request| if request.contains("1. Hello") { "1. Ciao".into() } else { "1. Addio".into() });
         let began = Instant::now();
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::UpTo, "what exists is translated, then it ends");
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::UpTo, "what exists is translated, then it ends");
         assert!(began.elapsed() < Duration::from_secs(10));
         assert_eq!(served.join().unwrap(), 2);
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
@@ -702,7 +991,7 @@ mod tests {
             feed.grew();
             feed.ended(run_id);
         });
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::Complete);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Complete);
         more.join().unwrap();
         assert_eq!(served.join().unwrap(), 3);
     }
@@ -720,7 +1009,7 @@ mod tests {
             stop.store(true, Ordering::SeqCst);
             "1. Ciao".into()
         });
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::Cancelled);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Cancelled);
         served.join().unwrap();
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
         assert!(SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media).cues().is_empty());
@@ -735,7 +1024,7 @@ mod tests {
         let cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 30.0);
         // Every answer is nonsense: batch and single line both fail, in each of the two tries.
         let (port, served) = chat_server(4, |_| "5. wrong number".into());
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::UpTo);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::UpTo);
         assert_eq!(served.join().unwrap(), 4, "two tries of two requests, then it gives up for this run");
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
         let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
@@ -744,10 +1033,221 @@ mod tests {
         assert_eq!(cache.covered(), [(0.0, 1.0), (3.0, 30.0)]);
         // A later run gets it right and completes the entry, replacing the original text.
         let (port, served) = chat_server(1, |_| "1. Ciao".into());
-        assert_eq!(translate(&cfg, &mut local_backend(port)), TOutcome::Complete);
+        assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Complete);
         served.join().unwrap();
         let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
         assert_eq!(cache.cues().iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Ciao"]);
         assert!(cache.is_complete(30.0));
+    }
+
+    #[test]
+    fn a_complete_cache_hit_is_served_without_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(dir.path(), &events, Source::Generated { key: "gen0".into() }, 60.0);
+        cfg.hardware = unfit_hardware();
+        cfg.silent = true;
+        assert!(!cfg.dirs.models.exists(), "no model or engine is installed");
+
+        std::fs::create_dir_all(&cfg.dirs.subtitles).unwrap();
+        let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
+        let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
+        cache.add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "Ciao")]).unwrap();
+        // Partial cache still needs new work, which the unfit PC cannot do.
+        assert_eq!(run(&cfg), TOutcome::Declined);
+
+        // Once complete, the cached translation is served without any model or hardware check.
+        cache.mark_complete().unwrap();
+        events.drain();
+        assert_eq!(run(&cfg), TOutcome::Complete);
+        let reported = events.drain();
+        let expected_srt = cache.srt_path().to_path_buf();
+        assert!(reported.iter().any(|e| matches!(
+            e,
+            CoreEvent::Translate(TranslateEvent::Track { session: 1, srt }) if *srt == expected_srt
+        )));
+        assert!(reported.iter().any(|e| matches!(
+            e,
+            CoreEvent::Translate(TranslateEvent::Progress { session: 1, percent: 100 })
+        )));
+    }
+
+    #[test]
+    fn new_cues_record_the_model_id_in_the_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let srt = dir.path().join("a.srt");
+        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
+        let events = Events::new();
+        let cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 30.0);
+        let plan = Plan { model: TranslationModel::Accurate, placement: Placement::Gpu };
+        let saw_model = Arc::new(AtomicBool::new(false));
+        let saw_model_srv = Arc::clone(&saw_model);
+        let (port, served) = chat_server(1, move |request| {
+            if request.contains(TranslationModel::Accurate.id()) && !request.contains("\"gemma\"") {
+                saw_model_srv.store(true, Ordering::SeqCst);
+            }
+            "1. Ciao".into()
+        });
+        assert_eq!(translate(&cfg, plan, &mut local_backend(port)), TOutcome::Complete);
+        served.join().unwrap();
+        assert!(saw_model.load(Ordering::SeqCst), "request must carry the active model id, not gemma");
+
+        // Cache key does not include the model; the sidecar records the model id and target language.
+        let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
+        let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
+        assert_eq!(cache.model(), TranslationModel::Accurate.id());
+        assert_eq!(cache.language(), Some("it"));
+    }
+
+    #[test]
+    fn calibration_reuses_the_server_on_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let srt = dir.path().join("a.srt");
+        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
+        let events = Events::new();
+        let mut cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 30.0);
+        cfg.hardware = cpu_hardware();
+        let plan = Plan { model: TranslationModel::Light, placement: Placement::Cpu };
+
+        let cal_reply = (1..=10).map(|i| format!("{i}. Riga {i}")).collect::<Vec<_>>().join("\n");
+        let (port, served) = chat_server(2, move |request| {
+            if request.contains(models::CALIBRATION_LINES[0]) {
+                assert!(request.contains(models::CALIBRATION_LINES[9]), "all 10 calibration lines must be sent");
+                assert!(request.contains(TranslationModel::Light.id()));
+                cal_reply.clone()
+            } else {
+                assert!(request.contains("1. Hello"));
+                "1. Ciao".into()
+            }
+        });
+
+        let mut starts = 0usize;
+        let mut backend = Backend { port: None, fixed_port: true };
+        let outcome = finish_with_calibration(
+            &cfg,
+            plan,
+            CpuState::Untested,
+            &mut backend,
+            models::CALIBRATION_MAX_SECS,
+            false,
+            |_cfg, p| {
+                assert_eq!(p, plan);
+                starts += 1;
+                Ok(port)
+            },
+            |_, _, _| panic!("passing calibration must not ask to delete"),
+        );
+        assert_eq!(outcome, TOutcome::Complete);
+        assert_eq!(starts, 1, "calibration and translation share a single llama-server");
+        assert_eq!(served.join().unwrap(), 2);
+
+        let calibrated = events.drain().into_iter().find_map(|e| match e {
+            CoreEvent::Translate(TranslateEvent::Calibrated { session: 1, check }) => check,
+            _ => None,
+        });
+        let check = calibrated.expect("passing calibration must emit a check to save");
+        assert_eq!(check.cpu, "AMD Ryzen 5 3600");
+        assert_eq!(check.model, TranslationModel::Light.id());
+        assert_eq!(check.limit, models::CALIBRATION_MAX_SECS);
+        assert!(check.secs <= check.limit);
+
+        // An aborted calibration (invalid response) is not TooSlow, saves nothing, and does not ask to delete.
+        let (bad_port, bad_served) = chat_server(1, |_| "RAW not-json".into());
+        let mut bad_backend = Backend { port: None, fixed_port: true };
+        let bad_outcome = finish_with_calibration(
+            &cfg,
+            plan,
+            CpuState::Untested,
+            &mut bad_backend,
+            models::CALIBRATION_MAX_SECS,
+            false,
+            |_, _| Ok(bad_port),
+            |_, _, _| panic!("aborted calibration must not ask to delete"),
+        );
+        bad_served.join().unwrap();
+        assert_eq!(bad_outcome, TOutcome::Failed(TFail::Service(logic::TranslateFail::Other)));
+        assert!(
+            !events.drain().iter().any(|e| matches!(e, CoreEvent::Translate(TranslateEvent::Calibrated { .. }))),
+            "aborted calibration must not save a verdict"
+        );
+    }
+
+    #[test]
+    fn the_model_is_deleted_only_after_the_server_has_stopped() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine_dir = catalog::LLAMA_SERVER.install_dir(dir.path());
+        let model_dir = catalog::HY_MT3_LIGHT.install_dir(dir.path());
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        std::fs::create_dir_all(&model_dir).unwrap();
+        let engine_path = catalog::LLAMA_SERVER.main_file(dir.path());
+        let model_path = catalog::HY_MT3_LIGHT.main_file(dir.path());
+        std::fs::write(&engine_path, b"engine").unwrap();
+        std::fs::write(&model_path, b"model-bytes").unwrap();
+
+        // Hand an exclusively opened handle on the model file to a real child process in ServerSlot
+        // (and drop our own handle when `Server::start` returns) so only the running child keeps
+        // the model file undeletable, just like llama-server mapping the GGUF file.
+        let held = std::fs::OpenOptions::new().write(true).share_mode(0).open(&model_path).unwrap();
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let ping = system.join("System32").join("PING.EXE");
+        let args: Vec<std::ffi::OsString> = ["-n", "30", "127.0.0.1"].map(Into::into).to_vec();
+        let slot = ServerSlot::default();
+        slot.set(Server::start(&ping, &args, &[], Some(held)).unwrap());
+        let mut backend = Backend { port: Some(9999), fixed_port: false };
+
+        assert!(
+            std::fs::remove_file(&model_path).is_err(),
+            "while the server child is alive, deleting the locked model file must fail"
+        );
+
+        assert!(delete_model_after_stopping_server(&slot, &mut backend, &model_path));
+        assert!(slot.exited() && !slot.is_running());
+        assert_eq!(backend.port, None);
+        assert!(!model_path.exists(), "model file must be deleted once the server stopped");
+        assert!(engine_path.is_file(), "llama-server engine must not be deleted");
+    }
+
+    #[test]
+    fn legacy_model_is_deleted_only_after_the_new_one_is_verified() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tr_dir = dir.path().join("translation");
+        std::fs::create_dir_all(&tr_dir).unwrap();
+        let legacy = tr_dir.join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        let legacy_bytes = b"old gemma model data";
+        std::fs::write(&legacy, legacy_bytes).unwrap();
+
+        let good_payload = b"hello world";
+        let fake_model = Component {
+            size: good_payload.len() as u64,
+            sha256: "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+            ..catalog::HY_MT3_LIGHT
+        };
+        let new_model_path = fake_model.main_file(dir.path());
+
+        // 1. New model has the right byte size but wrong SHA-256 -> Gemma stays.
+        std::fs::write(&new_model_path, b"hello there").unwrap();
+        assert!(fake_model.installed(dir.path()), "size-only installed() passes");
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), 0);
+        assert!(legacy.is_file(), "size alone must never delete the legacy model");
+
+        // 2. Cancelled download -> Gemma stays.
+        assert_eq!(logic::cleanup_legacy(dir.path(), false), 0);
+        assert!(legacy.is_file());
+
+        // 3. Locked legacy file does not fail or panic, and returns 0.
+        std::fs::write(&new_model_path, good_payload).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&legacy).unwrap();
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), 0);
+        assert!(legacy.is_file());
+        drop(lock);
+
+        // 4. Verified new model + unlocked legacy file -> Gemma is deleted and its size returned.
+        assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false), legacy_bytes.len() as u64);
+        assert!(!legacy.exists());
+        assert!(logic::legacy_translation_files(dir.path()).is_empty());
     }
 }

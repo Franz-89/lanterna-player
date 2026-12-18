@@ -3,6 +3,7 @@
 //! no process or disk is in [`logic`].
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod auto;
@@ -86,6 +87,8 @@ pub enum TOutcome {
     Cancelled,
     /// The user said no to a question, or the PC cannot translate locally.
     Declined,
+    /// Processor calibration was too slow for real-time local translation.
+    TooSlow,
     Failed(TFail),
 }
 
@@ -94,15 +97,19 @@ pub enum TOutcome {
 pub enum TranslateEvent {
     Phase { session: u64, phase: TPhase },
     Progress { session: u64, percent: u8 },
-    /// The kind of GPU, detected once on a worker thread.
-    Gpu(logic::Gpu),
+    /// Hardware facts (GPU and CPU), probed once on a worker thread.
+    Hardware(Arc<gpu::Hardware>),
+    /// Processor calibration completed for `session`; `check` is `None` when not persisted.
+    Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck> },
+    /// Translation model files changed on disk (legacy cleanup or slow model deletion).
+    ModelsChanged,
     /// The ranges the translation cache entry covers now.
     Covered { session: u64, ranges: Vec<(f64, f64)> },
     LookupAbandoned { request: u64 },
     /// A miss also releases the question waiting on this lookup.
     Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
     /// Model installation check runs off the window thread.
-    Readiness { request: u64, missing: bool },
+    Readiness { request: u64, model: lanterna_core::speech::TranslationModel, missing: bool },
     /// The answer to the automatic translation question for this file.
     AutoAnswer { path: String, yes: bool, never: bool },
     /// The translated SRT has (new) lines: add it as a track, or replace it.

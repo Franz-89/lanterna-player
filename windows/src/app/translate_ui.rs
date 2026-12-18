@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use lanterna_core::speech::catalog::CpuCheck;
 use lanterna_core::speech::lang;
 use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::{MediaInfo, Player, TrackKind};
@@ -14,6 +15,7 @@ use super::App;
 use crate::engine::CoreEvent;
 use crate::menu::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
+use crate::speech::gpu::Hardware;
 use crate::speech::logic::{self, TranslateAvail, TranslateFail};
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::Handle;
@@ -22,11 +24,22 @@ use crate::strings::{self, Key};
 use crate::theme;
 
 /// The source survives selection of a partially translated track.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SubtitleSource {
     Track(i64),
     Generated(String),
     Setup,
+}
+
+/// A translation request that arrived before the background hardware probe finished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingRequest {
+    pub path: String,
+    pub target: String,
+    pub source: SubtitleSource,
+    pub silent: bool,
+    pub announce: bool,
+    pub force_calibration: bool,
 }
 
 pub(super) fn resolve_source(p: &Player, id: i64) -> Result<(TrackSource, String), String> {
@@ -81,20 +94,71 @@ pub(super) struct TranslateUi {
     track: Option<TrackState>,
     /// The target of the translated track, for its title.
     pub(super) target: Option<String>,
+    /// A manual (or calibration) request queued while hardware detection is still in flight.
+    pending: Option<PendingRequest>,
     /// The configuration that waits for the player to say which stream the subtitle is.
-    pending: Option<translate::Config>,
+    pending_source: Option<translate::Config>,
     follow: Option<Follow>,
 }
 
 impl TranslateUi {
     pub(super) fn new() -> TranslateUi {
-        TranslateUi { run: None, next_session: 1, position: Arc::new(AtomicU64::new(0f64.to_bits())), track: None, target: None, pending: None, follow: None }
+        TranslateUi {
+            run: None,
+            next_session: 1,
+            position: Arc::new(AtomicU64::new(0f64.to_bits())),
+            track: None,
+            target: None,
+            pending: None,
+            pending_source: None,
+            follow: None,
+        }
+    }
+
+    pub(super) fn queue_for_hardware(&mut self, req: PendingRequest) {
+        self.pending = Some(req);
+    }
+
+    /// Takes a queued request once hardware is known, discarding it if the loaded file changed
+    /// (unless it is a setup/calibration request that needs no file) or if a run is already active.
+    pub(super) fn take_pending_for_hardware(
+        &mut self,
+        current_path: Option<&str>,
+        casting: bool,
+        shutting_down: bool,
+    ) -> Option<PendingRequest> {
+        let req = self.pending.take()?;
+        if shutting_down || casting || self.run.is_some() {
+            return None;
+        }
+        if req.source != SubtitleSource::Setup && current_path != Some(req.path.as_str()) {
+            return None;
+        }
+        Some(req)
     }
 
     /// A translation is using the model (see [`logic::models_busy`]).
     pub(super) fn phase(&self) -> Option<TPhase> {
         self.run.as_ref().map(|r| r.phase)
     }
+}
+
+/// Persists a calibration verdict only when it belongs to the currently active translation session.
+/// Returns true when `saved` was updated.
+fn accept_calibration(
+    active_session: Option<u64>,
+    event_session: u64,
+    check: Option<CpuCheck>,
+    saved: &mut Option<CpuCheck>,
+) -> bool {
+    if active_session != Some(event_session) {
+        return false;
+    }
+    let Some(check) = check else {
+        return false;
+    };
+    *saved = Some(check);
+    true
 }
 
 /// The track title: `Italian (translated)`.
@@ -242,16 +306,36 @@ impl App {
     }
 
     fn translate_launch(&mut self, target: String, source: SubtitleSource) {
-        self.translate_begin(target, source, false, true);
+        self.hardware_probe();
+        self.translate_begin(target, source, false, true, false);
     }
 
     /// `announce` shows the starting message; the automatic translation has its own indicator instead.
-    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, silent: bool, announce: bool) {
+    pub(super) fn translate_begin(
+        &mut self,
+        target: String,
+        source: SubtitleSource,
+        silent: bool,
+        announce: bool,
+        force_calibration: bool,
+    ) {
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match &self.info {
             Some(info) => (info.path.clone(), info.duration),
             None if setup_only => (String::new(), 0.0),
             None => return,
+        };
+        let Some(hardware) = self.auto.hardware.clone() else {
+            self.hardware_probe();
+            self.translate.queue_for_hardware(PendingRequest {
+                path,
+                target,
+                source,
+                silent,
+                announce,
+                force_calibration,
+            });
+            return;
         };
         let Some(ffmpeg) = std::env::current_exe().ok().map(|exe| exe.with_file_name("ffmpeg.exe")) else { return };
         let Some(target_name) = lang::english_name(&target) else { return };
@@ -265,6 +349,10 @@ impl App {
             owner: self.hwnd.0 as isize,
             silent,
             setup_only,
+            choice: self.settings.translation_choice,
+            hardware,
+            cpu_check: self.settings.translation_cpu_check.clone(),
+            force_calibration,
             events: Arc::clone(&self.events),
             media: PathBuf::from(&path),
             duration,
@@ -302,7 +390,7 @@ impl App {
     fn translate_resolve_source(&mut self, config: translate::Config, id: i64) {
         let session = config.session;
         // The config waits on the window thread for the answer of the player thread.
-        self.translate.pending = Some(config);
+        self.translate.pending_source = Some(config);
         let events = Arc::clone(&self.events);
         self.engine.run("find the subtitle to translate", move |p: &Player| {
             let found = resolve_source(p, id);
@@ -324,6 +412,7 @@ impl App {
     /// Ends the translation. `notice` shows that it was stopped.
     pub(super) fn translate_cancel(&mut self, notice: bool) {
         self.translate.pending = None;
+        self.translate.pending_source = None;
         self.translate.follow = None;
         let Some(run) = self.translate.run.take() else { return };
         run.handle.cancel();
@@ -339,6 +428,9 @@ impl App {
 
     /// A file was loaded: a translation belongs to the file it started on.
     pub(super) fn translate_loaded(&mut self, info: &MediaInfo) {
+        if self.translate.pending.as_ref().is_some_and(|p| p.source != SubtitleSource::Setup && p.path != info.path) {
+            self.translate.pending = None;
+        }
         if self.translate.run.as_ref().is_some_and(|r| r.path != info.path || self.auto_session(r.session)) {
             self.translate_cancel(false);
         }
@@ -400,10 +492,19 @@ impl App {
         self.translate.run.as_ref().is_some_and(|r| r.session == session)
     }
 
+    fn on_hardware(&mut self, hw: Arc<Hardware>) {
+        self.auto_hardware(hw);
+        let current_path = self.info.as_ref().map(|i| i.path.as_str());
+        if let Some(req) = self.translate.take_pending_for_hardware(current_path, self.cast_active(), self.shutting_down) {
+            self.translate_begin(req.target, req.source, req.silent, req.announce, req.force_calibration);
+        }
+        self.auto_check();
+    }
+
     pub(super) fn on_translate_event(&mut self, event: TranslateEvent) {
         match event {
             TranslateEvent::Source { session, source } if self.translate_run_is(session) => {
-                let pending = self.translate.pending.take().filter(|c| c.session == session);
+                let pending = self.translate.pending_source.take().filter(|c| c.session == session);
                 match (source, pending) {
                     (Ok((source, tag)), Some(config)) => self.translate_spawn(translate::Config { source: Source::Track(source), source_tag: tag, ..config }),
                     (Err(why), _) => {
@@ -424,6 +525,7 @@ impl App {
                     run.phase = phase;
                     if downloaded {
                         self.auto_downloaded();
+                        self.refresh_settings_rows();
                     }
                 }
                 self.auto_phase(session, phase);
@@ -454,7 +556,7 @@ impl App {
                         let message = failure_message(fail);
                         self.osd_for(super::osd::Osd::Message(message), theme::OSD_HOLD_ERROR);
                     }
-                    TOutcome::Cancelled | TOutcome::Declined => {}
+                    TOutcome::Cancelled | TOutcome::Declined | TOutcome::TooSlow => {}
                 }
             }
             // A late answer for a file that is not the loaded one any more.
@@ -479,8 +581,17 @@ impl App {
                 }
                 self.auto_check();
             }
-            TranslateEvent::Gpu(gpu) => self.auto_gpu(gpu),
-            TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
+            TranslateEvent::Hardware(hw) => self.on_hardware(hw),
+            TranslateEvent::Readiness { request, model, missing } => self.auto_readiness(request, model, missing),
+            TranslateEvent::Calibrated { session, check } => {
+                if accept_calibration(self.translate_session(), session, check, &mut self.settings.translation_cpu_check) {
+                    self.commit_settings(true);
+                }
+            }
+            TranslateEvent::ModelsChanged => {
+                self.auto_refresh_engine();
+                self.refresh_settings_rows();
+            }
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
             TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),
             TranslateEvent::Cached { request, path, target, srt, complete } => self.auto_cached(request, path, target, srt, complete),
@@ -514,5 +625,88 @@ mod tests {
         let server = failure_message(TFail::Service(logic::TranslateFail::Server(502)));
         assert!(server.contains("502"), "{server}");
         assert_ne!(failure_message(TFail::Engine), failure_message(TFail::Source));
+    }
+
+    #[test]
+    fn a_pending_manual_request_is_reevaluated_when_the_hardware_arrives() {
+        use crate::speech::gpu::{CpuInfo, GIB, GpuInfo};
+        use crate::speech::models::{self, Placement, Plan};
+        use lanterna_core::speech::{TranslationChoice, TranslationModel};
+
+        let mut ui = TranslateUi::new();
+        let req = PendingRequest {
+            path: "C:/films/a.mkv".into(),
+            target: "it".into(),
+            source: SubtitleSource::Track(3),
+            silent: false,
+            announce: true,
+            force_calibration: false,
+        };
+        ui.queue_for_hardware(req.clone());
+        assert_eq!(ui.pending.as_ref(), Some(&req));
+
+        // Once hardware arrives while the same file is loaded, the queued request is returned and
+        // re-evaluated against the real hardware.
+        let taken = ui.take_pending_for_hardware(Some("C:/films/a.mkv"), false, false);
+        assert_eq!(taken, Some(req.clone()));
+        assert!(ui.pending.is_none());
+
+        let hw = Hardware {
+            gpu: GpuInfo { kind: logic::Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 },
+            cpu: CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB },
+        };
+        let cap = models::capacity(&hw, 8 * GIB, None);
+        assert_eq!(
+            models::choose(TranslationChoice::Auto, &cap),
+            Some(Plan { model: TranslationModel::Accurate, placement: Placement::Gpu })
+        );
+
+        // If another file was loaded before hardware arrived, the stale request is dropped.
+        ui.queue_for_hardware(req);
+        assert_eq!(ui.take_pending_for_hardware(Some("C:/films/b.mkv"), false, false), None);
+
+        // A setup/calibration request needs no loaded file and still runs when hardware arrives.
+        let setup = PendingRequest {
+            path: String::new(),
+            target: "it".into(),
+            source: SubtitleSource::Setup,
+            silent: false,
+            announce: false,
+            force_calibration: true,
+        };
+        ui.queue_for_hardware(setup.clone());
+        assert_eq!(ui.take_pending_for_hardware(None, false, false), Some(setup));
+    }
+
+    #[test]
+    fn calibrated_from_an_old_session_is_ignored() {
+        let old = CpuCheck {
+            cpu: "Ryzen".into(),
+            model: "hy-mt3-1.8b-q4_k_m".into(),
+            secs: 25.0,
+            limit: 20.0,
+        };
+        let fresh = CpuCheck { secs: 11.2, ..old.clone() };
+        let mut saved: Option<CpuCheck> = None;
+
+        // No active session -> ignored.
+        assert!(!accept_calibration(None, 1, Some(old.clone()), &mut saved));
+        assert_eq!(saved, None);
+
+        // Active session is 2, event is from old session 1 -> ignored.
+        assert!(!accept_calibration(Some(2), 1, Some(old.clone()), &mut saved));
+        assert_eq!(saved, None);
+
+        // Active session with `None` (debug override or aborted) -> does not overwrite.
+        assert!(!accept_calibration(Some(2), 2, None, &mut saved));
+        assert_eq!(saved, None);
+
+        // Active session with `Some(fresh)` -> saved.
+        assert!(accept_calibration(Some(2), 2, Some(fresh.clone()), &mut saved));
+        assert_eq!(saved, Some(fresh.clone()));
+
+        // A late event from session 1 does not clobber the saved verdict either.
+        assert!(!accept_calibration(Some(2), 1, Some(old), &mut saved));
+        assert_eq!(saved, Some(fresh));
     }
 }

@@ -279,6 +279,7 @@ pub fn hardware() -> Hardware {
 
 /// The best graphics card Vulkan lists, or [`Gpu::None`] when there is no Vulkan or only a software
 /// device. Loads the driver, so call it from a worker thread; the answer is kept.
+#[allow(dead_code)]
 pub fn detect() -> Gpu {
     hardware().gpu.kind
 }

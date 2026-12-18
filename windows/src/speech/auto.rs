@@ -2,7 +2,8 @@
 
 use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
-use super::logic::{Gpu, is_local_file};
+use super::logic::is_local_file;
+use super::models::{CpuState, Placement, Plan};
 use super::{TFail, TOutcome, TPhase};
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -64,6 +65,8 @@ pub enum AutoAction {
 pub struct Inputs {
     /// Whether the selected subtitle needs translation.
     pub needed: bool,
+    /// Whether local translation is known to be unavailable on this PC.
+    pub unavailable: bool,
     /// Whether automatic translation is enabled.
     pub option_on: bool,
     /// Whether the user chose not to be asked again.
@@ -80,7 +83,7 @@ pub struct Inputs {
 
 /// Chooses whether to ask, start a run, or leave playback as it is.
 pub fn decide(i: &Inputs) -> AutoAction {
-    if !i.needed || i.file.took_over || i.running {
+    if !i.needed || i.unavailable || i.file.took_over || i.running {
         return AutoAction::Nothing;
     }
     if i.option_on {
@@ -94,9 +97,14 @@ pub fn position_covered(covered: &[(f64, f64)], position: f64) -> bool {
     covered.iter().any(|&(start, end)| position >= start - GAP_EPS && position <= end + GAP_EPS)
 }
 
-/// Whether the local translation engine can start without a download prompt.
-pub fn engine_ready(gpu: Option<Gpu>, missing_local: bool) -> bool {
-    gpu == Some(Gpu::Discrete) && !missing_local
+/// Whether the local translation engine can start without a download or calibration prompt:
+/// a viable plan exists, its model and engine are installed, and on the CPU path calibration passed.
+pub fn engine_ready(plan: Option<Plan>, missing: bool, cpu: CpuState) -> bool {
+    match plan {
+        Some(Plan { placement: Placement::Gpu, .. }) => !missing,
+        Some(Plan { placement: Placement::Cpu, .. }) => !missing && cpu == CpuState::Passed,
+        None => false,
+    }
 }
 
 /// A cached track suppresses the question even before mpv reports the new track list.
@@ -117,11 +125,13 @@ pub enum EnableAction {
     Start,
 }
 
-pub fn enable_action(gpu: Option<Gpu>) -> EnableAction {
-    match gpu {
-        None => EnableAction::Wait,
-        Some(Gpu::Discrete) => EnableAction::Start,
-        Some(_) => EnableAction::Unavailable,
+pub fn enable_action(hardware_known: bool, plan: Option<Plan>) -> EnableAction {
+    if !hardware_known {
+        EnableAction::Wait
+    } else if plan.is_some() {
+        EnableAction::Start
+    } else {
+        EnableAction::Unavailable
     }
 }
 
@@ -171,7 +181,7 @@ pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_
         return EnableResult::Done;
     }
     match outcome {
-        TOutcome::Declined | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
         TOutcome::Cancelled if stopped => EnableResult::Disable,
         TOutcome::Cancelled => EnableResult::Pending,
         _ => EnableResult::Done,
@@ -284,11 +294,23 @@ mod tests {
     }
 
     #[test]
-    fn explicit_opt_in_waits_for_the_gpu_and_reports_unavailable_without_a_discrete_card() {
-        assert_eq!(enable_action(None), EnableAction::Wait);
-        assert_eq!(enable_action(Some(Gpu::Integrated)), EnableAction::Unavailable);
-        assert_eq!(enable_action(Some(Gpu::None)), EnableAction::Unavailable);
-        assert_eq!(enable_action(Some(Gpu::Discrete)), EnableAction::Start);
+    fn enable_action_waits_for_hardware_and_stops_when_nothing_fits() {
+        use lanterna_core::speech::TranslationModel;
+        let gpu_plan = Some(Plan { model: TranslationModel::Accurate, placement: Placement::Gpu });
+        let cpu_plan = Some(Plan { model: TranslationModel::Light, placement: Placement::Cpu });
+        assert_eq!(enable_action(false, None), EnableAction::Wait);
+        assert_eq!(enable_action(false, gpu_plan), EnableAction::Wait);
+        assert_eq!(enable_action(true, None), EnableAction::Unavailable);
+        assert_eq!(enable_action(true, cpu_plan), EnableAction::Start);
+        assert_eq!(enable_action(true, gpu_plan), EnableAction::Start);
+    }
+
+    #[test]
+    fn enable_result_turns_the_option_off_when_too_slow() {
+        use EnableResult::*;
+        assert_eq!(enable_result(true, TOutcome::TooSlow, false, false), Disable);
+        assert_eq!(enable_result(false, TOutcome::TooSlow, false, false), Done);
+        assert_eq!(enable_result(true, TOutcome::TooSlow, false, true), Done);
     }
 
     #[test]
@@ -439,6 +461,7 @@ mod tests {
     fn inputs() -> Inputs {
         Inputs {
             needed: true,
+            unavailable: false,
             option_on: false,
             never_ask: false,
             engine_ready: false,
@@ -446,6 +469,14 @@ mod tests {
             running: false,
             file: FileState::default(),
         }
+    }
+
+    #[test]
+    fn decide_never_asks_when_unavailable() {
+        let i = Inputs { unavailable: true, ..inputs() };
+        assert_eq!(decide(&i), AutoAction::Nothing);
+        assert_eq!(decide(&Inputs { option_on: true, engine_ready: true, ..i }), AutoAction::Nothing);
+        assert_eq!(decide(&inputs()), AutoAction::Ask);
     }
 
     #[test]
@@ -498,11 +529,31 @@ mod tests {
     }
 
     #[test]
-    fn engine_ready_needs_a_discrete_gpu_and_installed_model() {
-        for gpu in [None, Some(Gpu::None), Some(Gpu::Integrated)] {
-            assert!(!engine_ready(gpu, false));
+    fn engine_ready_needs_plan_installed_model_and_passed_calibration() {
+        use super::super::models::CpuReason;
+        use lanterna_core::speech::TranslationModel;
+
+        let gpu_light = Plan { model: TranslationModel::Light, placement: Placement::Gpu };
+        let gpu_accurate = Plan { model: TranslationModel::Accurate, placement: Placement::Gpu };
+        let cpu_light = Plan { model: TranslationModel::Light, placement: Placement::Cpu };
+
+        // No viable plan is never ready.
+        assert!(!engine_ready(None, false, CpuState::Passed));
+        assert!(!engine_ready(None, true, CpuState::Passed));
+
+        // GPU plans need only the installed model (CPU calibration does not apply).
+        for plan in [gpu_light, gpu_accurate] {
+            assert!(!engine_ready(Some(plan), true, CpuState::Passed));
+            assert!(engine_ready(Some(plan), false, CpuState::Untested));
+            assert!(engine_ready(Some(plan), false, CpuState::TooSlow));
+            assert!(engine_ready(Some(plan), false, CpuState::Unfit(CpuReason::NoAvx2)));
         }
-        assert!(!engine_ready(Some(Gpu::Discrete), true));
-        assert!(engine_ready(Some(Gpu::Discrete), false));
+
+        // CPU plan requires both the installed model and a passed calibration.
+        assert!(!engine_ready(Some(cpu_light), true, CpuState::Passed));
+        assert!(!engine_ready(Some(cpu_light), false, CpuState::Untested));
+        assert!(!engine_ready(Some(cpu_light), false, CpuState::TooSlow));
+        assert!(!engine_ready(Some(cpu_light), false, CpuState::Unfit(CpuReason::LowFreeRam)));
+        assert!(engine_ready(Some(cpu_light), false, CpuState::Passed));
     }
 }

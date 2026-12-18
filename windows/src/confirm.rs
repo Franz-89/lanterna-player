@@ -137,6 +137,7 @@ fn label_keys(buttons: Buttons) -> [Key; 2] {
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
         Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
         Buttons::Translate => [Key::TranslateAskYes, Key::TranslateAskNo],
+        Buttons::DeleteKeep => [Key::TranslationDeleteModel, Key::TranslationKeepModel],
     }
 }
 
@@ -1000,6 +1001,24 @@ mod tests {
         assert!(matches!(label_keys(Buttons::YesNo), [Key::SettingYes, Key::SettingNo]));
         assert!(matches!(label_keys(Buttons::Download), [Key::SpeechDownloadButton, Key::SetupCancel]));
         assert!(matches!(label_keys(Buttons::Translate), [Key::TranslateAskYes, Key::TranslateAskNo]));
+        assert!(matches!(label_keys(Buttons::DeleteKeep), [Key::TranslationDeleteModel, Key::TranslationKeepModel]));
+    }
+
+    #[test]
+    fn a_two_button_dialog_has_the_delete_button_as_default() {
+        let keys = label_keys(Buttons::DeleteKeep);
+        assert_eq!(keys[PRIMARY], Key::TranslationDeleteModel);
+        assert_eq!(keys[1], Key::TranslationKeepModel);
+        assert!(is_affirmative(Some(PRIMARY)), "pressing the primary (delete) button answers yes");
+        assert!(!is_affirmative(Some(1)), "pressing keep answers no");
+        assert!(!is_affirmative(None), "dismissing the dialog keeps the model");
+        assert_eq!(key_action(VK_RETURN.0, PRIMARY, false, false), Some(KeyAction::Press(PRIMARY)));
+
+        let l = layout(72.0, [130.0, 70.0], None);
+        let [delete_btn, keep_btn] = l.buttons;
+        assert!(delete_btn.x >= PAD_X);
+        assert!(delete_btn.right() + BUTTON_GAP <= keep_btn.x + 0.01);
+        assert_eq!(keep_btn.right(), l.size.0 - PAD_X);
     }
 
     #[test]
