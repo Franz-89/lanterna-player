@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::glib;
 use lanterna_core::speech::catalog;
-use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode};
+use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode, TrackKind};
 
 use super::confirm::{self, Buttons};
 use super::{Inner, alive};
@@ -68,6 +68,16 @@ pub(super) struct SpeechUi {
     track: Option<GenTrack>,
     /// The language of the generated track, for its title.
     language: Option<String>,
+    /// The audio stream the generated track was made from.
+    stream: Option<u32>,
+    /// The language and stream of the entry on its way into the player: they become `language`
+    /// and `stream` once mpv has the track.
+    pending: Option<(Option<String>, Option<u32>)>,
+    /// The audio track (mpv id) last looked at, once the track list knows it.
+    audio_id: Option<i64>,
+    /// The audio stream of the file last played: a change to another one is the viewer switching
+    /// audio (an external audio file in between does not count).
+    audio: Option<u32>,
     /// The file whose cache is looked up as soon as its audio track is known.
     check_for: Option<String>,
     /// The delete dialog is open, or the deletion runs.
@@ -79,6 +89,25 @@ pub(super) struct SpeechUi {
 }
 
 impl SpeechUi {
+    /// The generated track is about to show the cache entry whose language is `language`, made
+    /// from the audio stream `stream`: the title of the track, and the language and stream it will
+    /// have once mpv has it ([`Self::confirm_entry`]). Each audio track (and each forced language)
+    /// has its own entry, so an entry not detected yet has no language: the one of the entry shown
+    /// before is not carried over.
+    fn shown_entry(&mut self, language: Option<String>, stream: Option<u32>) -> String {
+        let title = track_title(language.as_deref());
+        self.pending = Some((language, stream));
+        title
+    }
+
+    /// mpv has the track of the entry given last to [`Self::shown_entry`]: it is the one shown.
+    fn confirm_entry(&mut self) {
+        if let Some((language, stream)) = self.pending.take() {
+            self.language = language;
+            self.stream = stream;
+        }
+    }
+
     pub(super) fn new(dirs: Dirs) -> SpeechUi {
         SpeechUi {
             dirs,
@@ -88,6 +117,10 @@ impl SpeechUi {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             track: None,
             language: None,
+            stream: None,
+            pending: None,
+            audio_id: None,
+            audio: None,
             check_for: None,
             deleting: false,
             local: false,
@@ -254,13 +287,14 @@ impl Inner {
         self.speech.borrow().language.clone()
     }
 
-    /// The cache entry of the generated track: its file name without the extension.
+    /// The cache entry of the generated track: its file name without the extension. The entry mpv
+    /// shows, not one still on its way in.
     pub(super) fn speech_track_key(&self) -> Option<String> {
         self.speech
             .borrow()
             .track
             .as_ref()
-            .and_then(|t| t.srt.file_stem())
+            .and_then(|t| t.loaded.as_ref().unwrap_or(&t.srt).file_stem())
             .map(|s| s.to_string_lossy().into_owned())
     }
 
@@ -438,7 +472,12 @@ impl Inner {
             // earlier load of this one): the track is added again when the next chunk arrives or the cache is found.
             if speech.track.as_ref().is_some_and(|t| t.path != info.path) {
                 speech.language = None;
+                speech.stream = None;
             }
+            speech.pending = None;
+            // The first audio track of a load is not a switch.
+            speech.audio_id = None;
+            speech.audio = None;
             speech.track = None;
             speech.local = logic::is_local_file(&info.path);
             // Whether the folder of the cache exists is looked at by the thread that looks for the cache, not here.
@@ -480,26 +519,41 @@ impl Inner {
         self.translate_forget_swap();
     }
 
-    /// The playback state changed: the recognizer follows the position; a run ends when another
-    /// audio track is chosen; a pending cache lookup starts once the audio track is known.
+    /// The playback state changed: the recognizer follows the position; the generated subtitles
+    /// follow another audio track when it is chosen (see [`Self::speech_audio_switched`]); a pending
+    /// cache lookup starts once the audio track is known.
     pub(super) fn speech_state(self: &Rc<Self>) {
-        // Called for every change of the playback state: nothing to do for most of them.
+        let st = self.controller.state();
         {
             let speech = self.speech.borrow();
-            if speech.run.is_none() && speech.check_for.is_none() {
-                return;
+            if speech.run.is_some() {
+                speech
+                    .position
+                    .store(st.position.to_bits(), Ordering::SeqCst);
             }
         }
-        let st = self.controller.state();
-        let run_audio = self.speech.borrow().run.as_ref().map(|r| r.audio_index);
-        if let Some(run_audio) = run_audio {
-            self.speech
-                .borrow()
-                .position
-                .store(st.position.to_bits(), Ordering::SeqCst);
-            if logic::run_audio_changed(&self.controller.tracks(), st.audio_track, run_audio) {
-                self.speech_cancel(true);
+        // Called for every change of the playback state: the stream is looked up only when the
+        // audio track changes, and again while the track list does not know the track yet.
+        if let Some(aid) = st.audio_track
+            && self.speech.borrow().audio_id != Some(aid)
+        {
+            let tracks = self.controller.tracks();
+            if tracks
+                .iter()
+                .any(|t| t.id == aid && t.kind == TrackKind::Audio)
+            {
+                self.speech.borrow_mut().audio_id = Some(aid);
+                // An external audio file has no stream of the file: the last one stays the one left.
+                if let Some(now) = logic::audio_stream_index(&tracks, Some(aid)) {
+                    let left = self.speech.borrow_mut().audio.replace(now);
+                    if let Some(left) = left.filter(|l| *l != now) {
+                        self.speech_audio_switched(left, now);
+                    }
+                }
             }
+        }
+        if self.speech.borrow().check_for.is_none() {
+            return;
         }
         // The state of this load: it names the file, and its audio track is the one chosen for it.
         let current = st.path.is_some()
@@ -508,6 +562,12 @@ impl Inner {
                 .media()
                 .is_some_and(|i| st.path.as_deref() == Some(i.path.as_str()));
         if self.speech.borrow().check_for.is_some() && st.audio_track.is_some() && current {
+            // The lookup waits for a stream of the file: an external audio file, or a track list
+            // not known yet, keeps it pending.
+            let Some(index) = logic::audio_stream_index(&self.controller.tracks(), st.audio_track)
+            else {
+                return;
+            };
             let Some(path) = self.speech.borrow_mut().check_for.take() else {
                 return;
             };
@@ -517,15 +577,12 @@ impl Inner {
             if path != info.path {
                 return;
             }
-            let Some(index) = logic::audio_stream_index(&self.controller.tracks(), st.audio_track)
-            else {
-                return;
-            };
             let (events, dirs) = {
                 let speech = self.speech.borrow();
                 (Arc::clone(&speech.events), speech.dirs.clone())
             };
             let language = self.controller.settings().speech_language;
+            let file = speech::file_session();
             let spawned = std::thread::Builder::new()
                 .name("lanterna-speech-cache".into())
                 .spawn(move || {
@@ -534,6 +591,7 @@ impl Inner {
                         &dirs,
                         Path::new(&path),
                         &path,
+                        file,
                         index,
                         language.as_deref(),
                     );
@@ -544,14 +602,71 @@ impl Inner {
         }
     }
 
+    /// The viewer switched from the audio stream `left` to `now`. Generated subtitles that say what
+    /// the audio said move to the new audio: the run starts again on it, which shows what is saved
+    /// for that audio at once and goes on from there. Any other subtitles stay, and so does the run
+    /// that makes them: nothing is stopped.
+    fn speech_audio_switched(self: &Rc<Self>, left: u32, now: u32) {
+        let tracks = self.controller.tracks();
+        let left_language = tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio && !t.external)
+            .nth(left as usize)
+            .and_then(|t| t.lang.clone());
+        let shown = self.controller.state().subtitle_track;
+        let shown_is_generated = self.speech_track_id().is_some_and(|id| Some(id) == shown);
+        let follows = {
+            let speech = self.speech.borrow();
+            // A run that already moved to another stream (a quick second switch) feeds the
+            // generated track shown: the subtitles are those of its stream, whatever is on screen
+            // until its first text arrives.
+            let (stream, language) = logic::generated_source(
+                speech.run.as_ref().map(|r| r.audio_index),
+                speech.stream,
+                speech.language.as_deref(),
+            );
+            logic::follows_audio(
+                shown_is_generated,
+                stream,
+                language.as_deref(),
+                left,
+                left_language.as_deref(),
+            )
+        };
+        if !follows {
+            return;
+        }
+        let running_on_now = self
+            .speech
+            .borrow()
+            .run
+            .as_ref()
+            .is_some_and(|r| r.audio_index == now);
+        if running_on_now || !self.can_generate_subtitles() {
+            return;
+        }
+        log::info!("speech: the generated subtitles follow the audio from stream {left} to {now}");
+        self.speech_cancel(false);
+        // What is saved for the new audio shows at once, also while the run gets its engine and
+        // model ready (or when it is declined).
+        let path = self.controller.media().map(|i| i.path);
+        self.speech.borrow_mut().check_for = path;
+        self.speech_start();
+        self.speech_state();
+    }
+
     /// Adds the generated subtitles to the file as a track, or replaces the track after it grew. mpv's own
     /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again
     /// (see [`swap_track`]); it stays selected only if it was, and subtitles that were turned off stay off.
     /// The job does nothing when another file has been loaded by the time it runs.
-    fn speech_show_track(self: &Rc<Self>, srt: PathBuf, language: Option<String>, select: bool) {
-        if language.is_some() {
-            self.speech.borrow_mut().language = language.clone();
-        }
+    fn speech_show_track(
+        self: &Rc<Self>,
+        srt: PathBuf,
+        language: Option<String>,
+        stream: Option<u32>,
+        select: bool,
+    ) {
+        let title = self.speech.borrow_mut().shown_entry(language, stream);
         let Some(info) = self.controller.media() else {
             return;
         };
@@ -594,7 +709,6 @@ impl Inner {
                     reload: false,
                 });
             }
-            let title = track_title(language.as_deref().or(speech.language.as_deref()));
             (title, (Arc::clone(&speech.events), select))
         };
         let (events, select) = events;
@@ -661,7 +775,8 @@ impl Inner {
                 srt,
                 language,
             } if self.speech_run_is(session) => {
-                self.speech_show_track(srt, language, true);
+                let stream = self.speech.borrow().run.as_ref().map(|r| r.audio_index);
+                self.speech_show_track(srt, language, stream, true);
                 // A translation that had caught up with this text goes on.
                 self.translate_generation_grew();
             }
@@ -699,22 +814,37 @@ impl Inner {
                     question.answer(false);
                 }
             }
+            // A late answer for an earlier load (of another file, or of this one before a reload).
+            SpeechEvent::Cached { file, .. } if file != speech::file_session() => {}
             SpeechEvent::Cached {
                 path,
                 srt,
                 language,
                 audio_index,
                 spoken,
+                ..
             } => {
                 let current = self.controller.media().is_some_and(|i| i.path == path);
                 if current && !self.cache_lookup_is_current(&path, audio_index, &spoken) {
                     // The audio track or the spoken language changed while the lookup ran: look again.
                     self.speech.borrow_mut().check_for = Some(path);
                     self.speech_state();
-                } else if current && self.speech.borrow().run.is_none() {
-                    let select = self.controller.state().subtitle_track.is_none()
-                        && self.controller.settings().subtitle_mode != SubtitleMode::Off;
-                    self.speech_show_track(srt, language, select);
+                } else if let Some(srt) = srt.filter(|_| current) {
+                    // Shown when nothing generates, or when the run that moved to this audio has
+                    // not shown its text yet.
+                    let show = {
+                        let speech = self.speech.borrow();
+                        logic::shows_cached(
+                            speech.run.as_ref().map(|r| r.audio_index),
+                            speech.stream,
+                            audio_index,
+                        )
+                    };
+                    if show {
+                        let select = self.controller.state().subtitle_track.is_none()
+                            && self.controller.settings().subtitle_mode != SubtitleMode::Off;
+                        self.speech_show_track(srt, language, Some(audio_index), select);
+                    }
                 }
             }
             // A late answer for a file that is not the loaded one any more.
@@ -730,21 +860,32 @@ impl Inner {
                             if id.is_some() {
                                 track.loaded = added;
                             }
-                            std::mem::take(&mut track.reload) && id.is_some()
+                            let again = std::mem::take(&mut track.reload) && id.is_some();
+                            if id.is_some() && !again {
+                                speech.confirm_entry();
+                            } else if id.is_none() {
+                                // The swap failed: the entry shown is still the one before.
+                                speech.pending = None;
+                            }
+                            again
                         }
                         None => false,
                     }
                 };
-                // The file grew while the track was being replaced.
+                // The file grew while the track was being replaced: the newest entry goes in.
                 let again = again.then(|| {
                     let speech = self.speech.borrow();
+                    let (language, stream) = speech
+                        .pending
+                        .clone()
+                        .unwrap_or_else(|| (speech.language.clone(), speech.stream));
                     speech
                         .track
                         .as_ref()
-                        .map(|t| (t.srt.clone(), speech.language.clone()))
+                        .map(|t| (t.srt.clone(), language, stream))
                 });
-                if let Some(Some((srt, language))) = again {
-                    self.speech_show_track(srt, language, false);
+                if let Some(Some((srt, language, stream))) = again {
+                    self.speech_show_track(srt, language, stream, false);
                 }
                 self.refresh_menu_if_closed();
             }
@@ -855,6 +996,43 @@ mod tests {
         assert_eq!(track_title(Some("")), "Generated");
         strings::set_language(Lang::It);
         assert_eq!(track_title(Some("en")), "Generati (Inglese)");
+    }
+
+    #[test]
+    fn the_language_follows_the_entry_shown_not_the_one_before() {
+        strings::set_language(Lang::En);
+        let dir = std::env::temp_dir();
+        let mut ui = SpeechUi::new(Dirs {
+            models: dir.clone(),
+            subtitles: dir.clone(),
+            data: dir,
+        });
+        // The cache of the Italian audio track is shown when the file opens.
+        assert_eq!(
+            ui.shown_entry(Some("it".into()), Some(0)),
+            "Generated (Italian)"
+        );
+        ui.confirm_entry();
+        assert_eq!(ui.language.as_deref(), Some("it"));
+        // The audio track is changed to English and generated: its new entry has no language yet.
+        assert_eq!(ui.shown_entry(None, Some(1)), "Generated");
+        assert_eq!(
+            (ui.language.as_deref(), ui.stream),
+            (Some("it"), Some(0)),
+            "the entry shown stays until mpv has the new track"
+        );
+        ui.confirm_entry();
+        assert_eq!(
+            ui.language, None,
+            "the Italian of the other entry would hide the translation into Italian"
+        );
+        assert_eq!(ui.stream, Some(1));
+        assert_eq!(
+            ui.shown_entry(Some("en".into()), Some(1)),
+            "Generated (English)"
+        );
+        ui.confirm_entry();
+        assert_eq!(ui.language.as_deref(), Some("en"));
     }
 
     #[test]

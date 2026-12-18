@@ -177,13 +177,16 @@ pub enum SpeechEvent {
         session: u64,
         outcome: Outcome,
     },
-    /// A file that was opened has generated subtitles from before.
+    /// The answer of a lookup for generated subtitles from before: `srt` is `None` when there are
+    /// none (the answer still comes, so a lookup overtaken by an audio change is made again).
     Cached {
         path: String,
-        srt: PathBuf,
+        srt: Option<PathBuf>,
         language: Option<String>,
-        /// What the lookup was made for: the audio stream and the spoken language the user had
-        /// fixed. The answer is used only if they are still the current ones.
+        /// What the lookup was made for: the file load (see [`file_session`]), the audio stream and
+        /// the spoken language the user had fixed. The answer is used only if they are still the
+        /// current ones.
+        file: u64,
         audio_index: u32,
         spoken: Option<String>,
     },
