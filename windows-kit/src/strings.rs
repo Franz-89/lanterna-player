@@ -110,6 +110,16 @@ pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
     format_text(key, values)
 }
 
+/// Formats a signed delay with the current language's millisecond unit.
+pub fn delay_ms(ms: i64) -> String {
+    let signed = match ms.cmp(&0) {
+        std::cmp::Ordering::Less => format!("\u{2212}{}", ms.unsigned_abs()),
+        std::cmp::Ordering::Equal => "0".into(),
+        std::cmp::Ordering::Greater => format!("+{ms}"),
+    };
+    text_with(Key::DelayMs, &[("value", &signed)])
+}
+
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
     let mut rest = text(key);
     let mut output = String::with_capacity(rest.len());
@@ -160,6 +170,8 @@ text_functions! {
     menu_speed => MenuSpeed,
     menu_aspect => MenuAspect,
     menu_360 => Menu360,
+    menu_playback => MenuPlayback,
+    menu_video => MenuVideo,
     projection_auto => ProjectionAuto,
     projection_on => ProjectionOn,
     projection_on_180 => ProjectionOn180,
@@ -223,6 +235,9 @@ text_functions! {
     acc_subtitles => AccSubtitles,
     acc_fullscreen => AccFullscreen,
     acc_windowed => AccWindowed,
+    shortcuts_title => ShortcutsTitle,
+    shortcuts_close => ShortcutsClose,
+    shortcuts_spoken_or => ShortcutsSpokenOr,
 }
 
 /// The title and application name, or just the application name without a title.
@@ -351,6 +366,11 @@ pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> Strin
     } else {
         format_text(Key::AboutComponentSpoken, &[("name", name), ("detail", &parts.join(text(Key::AboutSpokenSeparator)))])
     }
+}
+
+/// Spoken name of a shortcut line: the keys, then what they do.
+pub fn shortcut_spoken(keys: &str, description: &str) -> String {
+    format_text(Key::ShortcutsSpoken, &[("keys", keys), ("description", description)])
 }
 
 pub fn subtitle_track(label: &str) -> String {
@@ -605,6 +625,7 @@ mod tests {
                 about_version_label("0.2.0"),
                 about_component_detail("1.0", "MIT"),
                 about_component_spoken("name", "1.0", "MIT"),
+                shortcut_spoken("Ctrl+O", "Open file"),
                 subtitle_track("Track"),
                 aspect_ratio("16:9"),
                 audio_track("Track"),

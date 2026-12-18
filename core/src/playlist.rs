@@ -1,9 +1,10 @@
-//! Folder playlist: the media files of the same kind next to the current one, in natural order.
+//! Playlists from a folder's media files or an explicit selection.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::formats::{MediaKind, kind_of_path};
+use crate::formats::{MediaKind, is_media_file, kind_of_path};
 pub use crate::formats::{is_video_file, VIDEO_EXTENSIONS};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
@@ -48,14 +49,59 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
     s
 }
 
-/// Sorted siblings of a file with the position of the current one.
+/// How playback repeats. `File` is exposed for the caller to handle through mpv's `loop-file`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    File,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shuffle {
+    rng: u64,
+    /// Original position of each entry, including repeated paths in explicit selections.
+    natural_indices: Vec<usize>,
+}
+
+impl Shuffle {
+    fn random_index(&mut self, len: usize) -> usize {
+        // SplitMix64 accepts any seed, including zero.
+        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut x = self.rng;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((x ^ (x >> 31)) % len as u64) as usize
+    }
+
+    fn swap(&mut self, items: &mut [PathBuf], a: usize, b: usize) {
+        items.swap(a, b);
+        self.natural_indices.swap(a, b);
+    }
+
+    fn shuffle_from(&mut self, items: &mut [PathBuf], start: usize) {
+        for i in (start + 1..items.len()).rev() {
+            let j = start + self.random_index(i - start + 1);
+            self.swap(items, i, j);
+        }
+    }
+}
+
+/// The current playlist and playback order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderPlaylist {
     items: Vec<PathBuf>,
     index: usize,
+    repeat: Repeat,
+    shuffle: Option<Shuffle>,
 }
 
 impl FolderPlaylist {
+    fn new(items: Vec<PathBuf>, index: usize) -> Self {
+        Self { items, index, repeat: Repeat::Off, shuffle: None }
+    }
+
     /// Builds the playlist for `path`. Unknown extensions use video siblings.
     /// An unreadable folder yields a one-item playlist.
     pub fn for_file(path: &Path) -> FolderPlaylist {
@@ -80,7 +126,90 @@ impl FolderPlaylist {
             .iter()
             .position(|p| name_of(p).eq_ignore_ascii_case(&target))
             .unwrap_or(0);
-        FolderPlaylist { items, index }
+        Self::new(items, index)
+    }
+
+    /// Builds a playlist in input order, keeping only supported audio and video extensions.
+    /// The first supported item becomes current.
+    pub fn from_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
+        let items = paths
+            .into_iter()
+            .filter_map(|path| {
+                let path = path.as_ref();
+                is_media_file(path).then(|| path.to_path_buf())
+            })
+            .collect();
+        Self::new(items, 0)
+    }
+
+    /// Builds a playlist from an already ordered selection (supported extensions only). `current`
+    /// stays current when it is in the list; otherwise the first item is.
+    pub fn from_selection(paths: impl IntoIterator<Item = impl AsRef<Path>>, current: Option<&Path>) -> Self {
+        let mut playlist = Self::from_files(paths);
+        if let Some(current) = current
+            && let Some(index) = playlist.items.iter().position(|p| p == current)
+        {
+            playlist.index = index;
+        }
+        playlist
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        self.repeat
+    }
+
+    pub fn set_repeat(&mut self, repeat: Repeat) {
+        self.repeat = repeat;
+    }
+
+    pub fn is_shuffled(&self) -> bool {
+        self.shuffle.is_some()
+    }
+
+    /// Shuffles with the current item first, or restores the original order at the current item.
+    pub fn set_shuffle(&mut self, enabled: bool) {
+        if enabled {
+            let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
+            self.enable_shuffle(seed);
+        } else if let Some(mut shuffle) = self.shuffle.take() {
+            self.index = shuffle.natural_indices.get(self.index).copied().unwrap_or(0);
+            for i in 0..self.items.len() {
+                while shuffle.natural_indices[i] != i {
+                    let target = shuffle.natural_indices[i];
+                    shuffle.swap(&mut self.items, i, target);
+                }
+            }
+        }
+    }
+
+    fn enable_shuffle(&mut self, seed: u64) {
+        if self.is_shuffled() {
+            return;
+        }
+        let mut shuffle = Shuffle { rng: seed, natural_indices: (0..self.items.len()).collect() };
+        if !self.items.is_empty() {
+            shuffle.swap(&mut self.items, 0, self.index);
+            shuffle.shuffle_from(&mut self.items, 1);
+            self.index = 0;
+        }
+        self.shuffle = Some(shuffle);
+    }
+
+    fn wrap_to(&mut self, index: usize) -> Option<&Path> {
+        if self.repeat != Repeat::Folder || self.items.is_empty() {
+            return None;
+        }
+        if let Some(shuffle) = &mut self.shuffle {
+            let outgoing = shuffle.natural_indices[self.index];
+            shuffle.shuffle_from(&mut self.items, 0);
+            let len = self.items.len();
+            if len > 1 && shuffle.natural_indices[index] == outgoing {
+                let other = (index + 1 + shuffle.random_index(len - 1)) % len;
+                shuffle.swap(&mut self.items, index, other);
+            }
+        }
+        self.index = index;
+        self.current()
     }
 
     pub fn items(&self) -> &[PathBuf] {
@@ -95,24 +224,24 @@ impl FolderPlaylist {
         self.items.get(self.index).map(PathBuf::as_path)
     }
 
-    /// Moves to the next file; `None` (and no move) at the end.
+    /// Moves to the next file, wrapping at the end in [`Repeat::Folder`] mode.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&Path> {
         if self.index + 1 < self.items.len() {
             self.index += 1;
             self.current()
         } else {
-            None
+            self.wrap_to(0)
         }
     }
 
-    /// Moves to the previous file; `None` (and no move) at the start.
+    /// Moves to the previous file, wrapping at the start in [`Repeat::Folder`] mode.
     pub fn previous(&mut self) -> Option<&Path> {
         if self.index > 0 {
             self.index -= 1;
             self.current()
         } else {
-            None
+            self.wrap_to(self.items.len().saturating_sub(1))
         }
     }
 }
@@ -167,6 +296,90 @@ mod tests {
         assert_eq!(FolderPlaylist::for_file(&mp3).items(), &[mp3, flac]);
         assert_eq!(FolderPlaylist::for_file(&mkv).items(), std::slice::from_ref(&mkv));
         assert_eq!(FolderPlaylist::for_file(&txt).items(), &[mkv, txt]);
+    }
+
+    #[test]
+    fn explicit_selection_keeps_input_order_and_filters_extensions() {
+        let mut pl = FolderPlaylist::from_files(["notes.txt", "ep10.MKV", "song.flac", "ep2.mp4"]);
+        let paths = ["ep10.MKV", "song.flac", "ep2.mp4"].map(PathBuf::from);
+        assert_eq!(pl.items(), &paths);
+        assert_eq!(pl.current(), Some(paths[0].as_path()));
+        assert_eq!(pl.next(), Some(paths[1].as_path()));
+    }
+
+    #[test]
+    fn only_folder_repeat_wraps_in_both_directions() {
+        let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv"]);
+        pl.set_repeat(Repeat::File);
+        assert_eq!(pl.repeat(), Repeat::File);
+        assert_eq!(pl.previous(), None);
+        assert_eq!(pl.next(), Some(Path::new("b.mkv")));
+        assert_eq!(pl.next(), None);
+
+        pl.set_repeat(Repeat::Folder);
+        assert_eq!(pl.next(), Some(Path::new("a.mkv")));
+        assert_eq!(pl.previous(), Some(Path::new("b.mkv")));
+        let mut empty = FolderPlaylist::from_files(["junk.txt"]);
+        empty.set_repeat(Repeat::Folder);
+        empty.enable_shuffle(0);
+        assert_eq!(empty.next(), None);
+        assert_eq!(empty.previous(), None);
+        let mut single = FolderPlaylist::from_files(["a.mkv"]);
+        single.set_repeat(Repeat::Folder);
+        single.enable_shuffle(0);
+        assert_eq!(single.next(), Some(Path::new("a.mkv")));
+        assert_eq!(single.previous(), Some(Path::new("a.mkv")));
+    }
+
+    #[test]
+    fn shuffle_keeps_current_first_and_restores_order_at_current_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["ep1.mkv", "ep2.mkv", "ep3.mkv", "ep10.mkv", "ep12.mkv"].map(|name| touch(dir.path(), name));
+        let mut pl = FolderPlaylist::for_file(&paths[2]);
+        let mut again = pl.clone();
+        pl.enable_shuffle(0);
+        again.enable_shuffle(0);
+        assert_eq!(pl.items(), again.items());
+        assert_eq!(pl.index(), 0);
+        assert_eq!(pl.current(), Some(paths[2].as_path()));
+        let mut lap = pl.items().to_vec();
+        lap.sort();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(lap, sorted);
+
+        pl.set_shuffle(true);
+        assert_eq!(pl.items(), again.items(), "enabling shuffle twice is a no-op");
+        let current = pl.next().unwrap().to_path_buf();
+        pl.set_shuffle(false);
+        assert_eq!(pl.current(), Some(current.as_path()));
+        assert_eq!(pl.items(), &paths);
+        assert_eq!(pl.index(), paths.iter().position(|p| *p == current).unwrap());
+    }
+
+    #[test]
+    fn shuffled_folder_repeat_draws_a_permutation_at_each_boundary() {
+        let paths = ["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"].map(PathBuf::from);
+        let mut pl = FolderPlaylist::from_files(&paths);
+        pl.set_repeat(Repeat::Folder);
+        pl.enable_shuffle(42);
+        let first = pl.items().to_vec();
+        for _ in 1..paths.len() {
+            pl.next().unwrap();
+        }
+        let last = pl.current().unwrap().to_path_buf();
+        assert_ne!(pl.next(), Some(last.as_path()));
+        assert_eq!(pl.index(), 0);
+        assert_ne!(pl.items(), first);
+        let second = pl.items().to_vec();
+        let mut sorted = second.clone();
+        sorted.sort();
+        assert_eq!(sorted, paths);
+        assert_ne!(pl.previous(), Some(second[0].as_path()));
+        assert_eq!(pl.index(), paths.len() - 1);
+        let mut sorted = pl.items().to_vec();
+        sorted.sort();
+        assert_eq!(sorted, paths);
     }
 
     #[test]

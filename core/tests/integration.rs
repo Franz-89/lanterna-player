@@ -10,6 +10,7 @@ use lanterna_core::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, ProjectionKind,
     ProjectionOverride, ProjectionSource, RenderHost, ResumeRules, ResumeStore, SeekPrecision, Settings, StereoLayout, SubtitleMode,
+    SubtitleSize,
     ThumbnailGenerator, Track, TrackKind, ViewState,
 };
 
@@ -312,6 +313,145 @@ fn track_choice_is_applied_on_file_loaded() {
 }
 
 #[test]
+fn file_preferences_restore_with_position_memory_off() {
+    run(60, |dll| {
+        let media = "multi-audio-subs.mkv";
+        if !sample_or_skip(media) {
+            return;
+        }
+        let f = start(&dll, |c| {
+            c.settings.remember_position = false;
+            c.settings.subtitle_mode = SubtitleMode::Always;
+        });
+        let info = open_and_wait(&f, media);
+        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        f.player.select_audio(ita).unwrap();
+        f.player.select_subtitle(None).unwrap();
+        f.player.set_subtitle_delay(-0.25).unwrap();
+        f.player.set_audio_delay(0.125).unwrap();
+        assert!(f.player.set_rotation(45).is_err());
+        f.player.set_rotation(90).unwrap();
+        let prefs = f.player.file_preferences();
+        assert_eq!(prefs.sub_delay, Some(-0.25));
+        assert_eq!(prefs.audio_delay, Some(0.125));
+        assert_eq!(prefs.rotation, Some(90));
+        assert!(ResumeStore::load(f.data.path()).is_empty());
+        f.player.shutdown();
+        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media)), prefs);
+
+        let mut cfg = PlayerConfig::new(dll, f.data.path().to_path_buf());
+        cfg.settings.audio_languages = vec!["en".into()];
+        cfg.settings.remember_position = false;
+        cfg.settings.subtitle_mode = SubtitleMode::Always;
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        let delay = |name| p.mpv_property(name).unwrap().parse::<f64>().unwrap();
+        p.open(&sample(media)).unwrap();
+        wait_for(20, "file loaded", || rec.loaded.lock().unwrap().len() == 1);
+        assert_eq!(rec.loaded.lock().unwrap()[0].resume_position, None);
+        assert_eq!(p.state().audio_track, Some(ita));
+        assert_eq!(p.state().subtitle_track, None);
+        assert_eq!(delay("sub-delay"), -0.25);
+        assert_eq!(delay("audio-delay"), 0.125);
+        assert_eq!(p.mpv_property("video-rotate").unwrap(), "90");
+        p.set_rotation(0).unwrap();
+        assert_eq!(p.file_preferences().rotation, None);
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "different file loaded", || rec.loaded.lock().unwrap().len() == 2);
+        assert_eq!(delay("sub-delay"), 0.0);
+        assert_eq!(delay("audio-delay"), 0.0);
+        assert_eq!(p.mpv_property("video-rotate").unwrap(), "0");
+        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media)).rotation, None);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn playback_settings_apply_at_startup_and_update_live() {
+    run(30, |dll| {
+        let f = start(&dll, |c| {
+            c.settings.subtitle_scale = SubtitleSize::Large;
+            c.settings.subtitle_background = true;
+            c.settings.audio_device = Some("null/test-device".into());
+            c.settings.clearer_dialogue = true;
+            c.mpv_options.push(("af".into(), "@other:volume=0.5".into()));
+        });
+        let property = |name| f.player.mpv_property(name).unwrap();
+        assert_eq!(property("sub-scale").parse::<f64>().unwrap(), 1.25);
+        assert_eq!(property("sub-border-style"), "background-box");
+        assert_eq!(property("sub-ass-override"), "scale");
+        assert_eq!(property("audio-device"), "null/test-device");
+        assert!(property("af").contains("@other"));
+        assert!(property("af").contains("@lanterna-dialogue"));
+
+        f.player.update_settings(Settings::default()).unwrap();
+        assert_eq!(property("sub-scale").parse::<f64>().unwrap(), 1.0);
+        assert_eq!(property("sub-border-style"), "outline-and-shadow");
+        assert_eq!(property("sub-ass-override"), "scale");
+        assert_eq!(property("audio-device"), "auto");
+        assert!(property("af").contains("@other"));
+        assert!(!property("af").contains("@lanterna-dialogue"));
+
+        f.player.update_settings(Settings { clearer_dialogue: true, ..Settings::default() }).unwrap();
+        assert!(property("af").contains("@other"));
+        assert!(property("af").contains("@lanterna-dialogue"));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn clearer_dialogue_follows_the_audio_track_channel_count() {
+    fn write_silent_wave(path: &Path, channels: u16) {
+        let rate = 48_000_u32;
+        let frame_bytes = channels * 2;
+        let data_bytes = rate * u32::from(frame_bytes) * 5;
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((36 + data_bytes).to_le_bytes());
+        wave.extend(b"WAVEfmt ");
+        wave.extend(16_u32.to_le_bytes()); // PCM format chunk size.
+        wave.extend(1_u16.to_le_bytes()); // PCM format tag.
+        wave.extend(channels.to_le_bytes());
+        wave.extend(rate.to_le_bytes());
+        wave.extend((rate * u32::from(frame_bytes)).to_le_bytes());
+        wave.extend(frame_bytes.to_le_bytes());
+        wave.extend(16_u16.to_le_bytes());
+        wave.extend(b"data");
+        wave.extend(data_bytes.to_le_bytes());
+        wave.resize(44 + data_bytes as usize, 0);
+        std::fs::write(path, wave).unwrap();
+    }
+
+    run(120, |dll| {
+        let f = start(&dll, |c| {
+            c.settings.clearer_dialogue = true;
+            c.mpv_options.push(("audio-channels".into(), "stereo".into()));
+            c.mpv_options.push(("ad-lavc-downmix".into(), "no".into()));
+            c.mpv_options.push(("pause".into(), "yes".into()));
+        });
+        let surround = f.data.path().join("surround.wav");
+        let stereo = f.data.path().join("stereo.wav");
+        write_silent_wave(&surround, 6);
+        write_silent_wave(&stereo, 2);
+        f.player.open(&surround).unwrap();
+        let has_downmix = || f.player.mpv_property("af").unwrap().contains("pan=stereo");
+        wait_for(30, "surround audio downmix", has_downmix);
+        let surround_id = f.player.state().audio_track.unwrap();
+        f.player.mpv_command(&["audio-add", stereo.to_str().unwrap(), "select"]).unwrap();
+        // The player is paused, so mpv only decodes (and reports the channel count of) a newly selected
+        // audio track once it has been asked to seek: without the nudge the filter has nothing to
+        // react to and the wait below depends on how fast mpv happens to get there.
+        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        wait_for(30, "stereo audio compressor", || {
+            f.player.state().audio_track.is_some_and(|id| id != surround_id) && !has_downmix()
+        });
+        f.player.select_audio(surround_id).unwrap();
+        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        wait_for(30, "surround downmix restored", has_downmix);
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn subtitle_bottom_inset_sets_and_restores_the_position() {
     run(30, |dll| {
         let f = start(&dll, |_| {});
@@ -592,6 +732,30 @@ fn folder_navigation_walks_natural_order() {
         assert!(!f.player.next_in_folder().unwrap());
         assert!(f.player.previous_in_folder().unwrap());
         wait_for(20, "back to ep2", || f.rec.loaded.lock().unwrap().len() == 3);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn explicit_playlist_replaces_folder_order_and_can_repeat() {
+    run(90, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::copy(sample("multi-audio-subs.mkv"), path).unwrap();
+        }
+        let f = start(&dll, |_| {});
+        f.player.set_repeat(lanterna_core::Repeat::Folder).unwrap();
+        f.player.open_files([&paths[2], &paths[0]]).unwrap();
+        wait_for(20, "ep10 loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(f.rec.loaded.lock().unwrap()[0].path.ends_with("ep10.mkv"));
+        assert_eq!(f.player.folder_position(), Some((0, 2)));
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "ep1 loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].path.ends_with("ep1.mkv"));
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "ep10 loaded again", || f.rec.loaded.lock().unwrap().len() == 3);
+        assert!(f.rec.loaded.lock().unwrap()[2].path.ends_with("ep10.mkv"));
         f.player.shutdown();
     });
 }

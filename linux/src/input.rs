@@ -1,5 +1,10 @@
 //! Keyboard mapping and wheel steps: keys to application commands (the table of the specification,
 //! with Ctrl where it says Ctrl on Windows). Pure: no GTK types, so the whole table is unit tested.
+//!
+//! Every binding is one row of [`BINDINGS`]. `map_key` looks the keys up in it, and the keyboard
+//! shortcuts panel (F1) is generated from the same rows, so the two cannot drift apart.
+
+use crate::strings::{self, Key as Text};
 
 /// A key, independent of the toolkit. Letters are lower case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,8 +20,12 @@ pub enum Key {
     PageUp,
     PageDown,
     Tab,
+    F1,
+    F10,
     F11,
     Print,
+    /// The context-menu key of the keyboard.
+    Menu,
     /// A character key (letters in lower case, `[`, `]`, `,`).
     Char(char),
 }
@@ -52,6 +61,10 @@ pub enum Command {
     Quit,
     /// Ctrl+, : the settings panel.
     OpenSettings,
+    /// Menu key, Shift+F10: the context menu at the keyboard-friendly spot.
+    ShowMenu,
+    /// F1, Ctrl+?: the keyboard shortcuts panel (toggles).
+    ShowShortcuts,
     /// Tab / Shift+Tab: move the keyboard focus ring.
     MoveFocus {
         backwards: bool,
@@ -76,58 +89,517 @@ pub struct Mods {
     pub alt: bool,
 }
 
+/// The heading a binding is listed under in the shortcuts panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Playback,
+    Seeking,
+    Volume,
+    Subtitles,
+    Window,
+    View360,
+    General,
+    Focus,
+}
+
+impl Topic {
+    /// Display order of the panel.
+    pub const ALL: [Topic; 8] = [
+        Topic::Playback,
+        Topic::Seeking,
+        Topic::Volume,
+        Topic::Subtitles,
+        Topic::Window,
+        Topic::View360,
+        Topic::General,
+        Topic::Focus,
+    ];
+
+    pub fn title(self) -> &'static str {
+        strings::text(match self {
+            Topic::Playback => Text::MenuPlayback,
+            Topic::Seeking => Text::ShortcutsSeeking,
+            Topic::Volume => Text::ShortcutsVolume,
+            Topic::Subtitles => Text::MenuSubtitles,
+            Topic::Window => Text::ShortcutsWindow,
+            Topic::View360 => Text::Menu360,
+            Topic::General => Text::ShortcutsGeneral,
+            Topic::Focus => Text::ShortcutsFocus,
+        })
+    }
+}
+
+/// Which modifier a binding needs. `Plain` ignores Shift (Shift+K is still K); `Shift` is tried
+/// first while Shift is held, so Shift+Left (frame step) wins over plain Left (seek). `Ctrl` and
+/// `Alt` ignore Shift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modifier {
+    Plain,
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+/// A condition on the keyboard focus ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    Always,
+    /// Only while a control has the keyboard focus.
+    Focused,
+    /// Only while no control has the keyboard focus.
+    Unfocused,
+}
+
+impl When {
+    fn holds(self, focus_active: bool) -> bool {
+        match self {
+            When::Always => true,
+            When::Focused => focus_active,
+            When::Unfocused => !focus_active,
+        }
+    }
+
+    #[cfg(test)]
+    fn overlaps(self, other: When) -> bool {
+        self == When::Always || other == When::Always || self == other
+    }
+}
+
+/// One row of the keyboard table.
+#[derive(Debug, Clone, Copy)]
+pub struct Binding {
+    pub key: Key,
+    pub modifier: Modifier,
+    pub when: When,
+    pub command: Command,
+    pub topic: Topic,
+    /// What the shortcut does, in the user's language. Bindings of one topic with the same text
+    /// share a line of the panel.
+    pub text: Text,
+}
+
+const fn row(key: Key, modifier: Modifier, command: Command, topic: Topic, text: Text) -> Binding {
+    Binding {
+        key,
+        modifier,
+        when: When::Always,
+        command,
+        topic,
+        text,
+    }
+}
+
+const fn row_when(key: Key, when: When, command: Command, topic: Topic, text: Text) -> Binding {
+    Binding {
+        key,
+        modifier: Modifier::Plain,
+        when,
+        command,
+        topic,
+        text,
+    }
+}
+
+use Command as C;
+use Key::Char as Ch;
+use Modifier::{Alt, Ctrl, Plain, Shift};
+use Topic as T;
+
+/// The keyboard table: the single source of `map_key` and of the shortcuts panel.
+pub static BINDINGS: &[Binding] = &[
+    // Playback
+    row_when(
+        Key::Space,
+        When::Unfocused,
+        C::TogglePause,
+        T::Playback,
+        Text::ShortcutPlayPause,
+    ),
+    row(
+        Ch('k'),
+        Plain,
+        C::TogglePause,
+        T::Playback,
+        Text::ShortcutPlayPause,
+    ),
+    row(
+        Ch('['),
+        Plain,
+        C::SpeedStep(-1),
+        T::Playback,
+        Text::ShortcutSpeedDown,
+    ),
+    row(
+        Ch(']'),
+        Plain,
+        C::SpeedStep(1),
+        T::Playback,
+        Text::ShortcutSpeedUp,
+    ),
+    row(
+        Key::Backspace,
+        Plain,
+        C::SpeedReset,
+        T::Playback,
+        Text::ShortcutSpeedReset,
+    ),
+    row(
+        Key::PageUp,
+        Plain,
+        C::PreviousChapter,
+        T::Playback,
+        Text::ShortcutPreviousChapter,
+    ),
+    row(
+        Key::PageDown,
+        Plain,
+        C::NextChapter,
+        T::Playback,
+        Text::ShortcutNextChapter,
+    ),
+    row(
+        Ch('p'),
+        Plain,
+        C::PreviousFile,
+        T::Playback,
+        Text::AccPrevious,
+    ),
+    row(Ch('n'), Plain, C::NextFile, T::Playback, Text::AccNext),
+    // Seeking
+    row(
+        Key::Left,
+        Plain,
+        C::SeekStep(-1),
+        T::Seeking,
+        Text::ShortcutSeekBack,
+    ),
+    row(
+        Key::Right,
+        Plain,
+        C::SeekStep(1),
+        T::Seeking,
+        Text::ShortcutSeekForward,
+    ),
+    row(
+        Ch('j'),
+        Plain,
+        C::SeekSecs(-10.0),
+        T::Seeking,
+        Text::ShortcutBack10,
+    ),
+    row(
+        Ch('l'),
+        Plain,
+        C::SeekSecs(10.0),
+        T::Seeking,
+        Text::ShortcutForward10,
+    ),
+    row(
+        Key::Left,
+        Shift,
+        C::FrameOrMinute(-1),
+        T::Seeking,
+        Text::ShortcutFrameBack,
+    ),
+    row(
+        Key::Right,
+        Shift,
+        C::FrameOrMinute(1),
+        T::Seeking,
+        Text::ShortcutFrameForward,
+    ),
+    // Volume and audio
+    row(
+        Key::Up,
+        Plain,
+        C::VolumeStep(1),
+        T::Volume,
+        Text::ShortcutVolumeUp,
+    ),
+    row(
+        Key::Down,
+        Plain,
+        C::VolumeStep(-1),
+        T::Volume,
+        Text::ShortcutVolumeDown,
+    ),
+    row(Ch('m'), Plain, C::ToggleMute, T::Volume, Text::ShortcutMute),
+    row(
+        Ch('a'),
+        Plain,
+        C::CycleAudio,
+        T::Volume,
+        Text::ShortcutCycleAudio,
+    ),
+    // Subtitles
+    row(
+        Ch('s'),
+        Plain,
+        C::CycleSubtitles,
+        T::Subtitles,
+        Text::ShortcutCycleSubtitles,
+    ),
+    // Window
+    row_when(
+        Key::Enter,
+        When::Unfocused,
+        C::ToggleFullscreen,
+        T::Window,
+        Text::AccFullscreen,
+    ),
+    row(
+        Key::Enter,
+        Alt,
+        C::ToggleFullscreen,
+        T::Window,
+        Text::AccFullscreen,
+    ),
+    row(
+        Key::F11,
+        Plain,
+        C::ToggleFullscreen,
+        T::Window,
+        Text::AccFullscreen,
+    ),
+    row(
+        Ch('f'),
+        Plain,
+        C::ToggleFullscreen,
+        T::Window,
+        Text::AccFullscreen,
+    ),
+    row(
+        Key::Escape,
+        Plain,
+        C::LeaveFullscreen,
+        T::Window,
+        Text::AccWindowed,
+    ),
+    row(
+        Ch('i'),
+        Plain,
+        C::TogglePip,
+        T::Window,
+        Text::PictureInPicture,
+    ),
+    // 360 video
+    row(
+        Key::Left,
+        Ctrl,
+        C::LookStep { yaw: -1, pitch: 0 },
+        T::View360,
+        Text::ShortcutLook,
+    ),
+    row(
+        Key::Right,
+        Ctrl,
+        C::LookStep { yaw: 1, pitch: 0 },
+        T::View360,
+        Text::ShortcutLook,
+    ),
+    row(
+        Key::Up,
+        Ctrl,
+        C::LookStep { yaw: 0, pitch: 1 },
+        T::View360,
+        Text::ShortcutLook,
+    ),
+    row(
+        Key::Down,
+        Ctrl,
+        C::LookStep { yaw: 0, pitch: -1 },
+        T::View360,
+        Text::ShortcutLook,
+    ),
+    // `=` is the unshifted Plus key of most layouts; the keypad keys give `+` and `-`.
+    row(
+        Ch('+'),
+        Ctrl,
+        C::ZoomView(1),
+        T::View360,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        Ch('='),
+        Ctrl,
+        C::ZoomView(1),
+        T::View360,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        Ch('-'),
+        Ctrl,
+        C::ZoomView(-1),
+        T::View360,
+        Text::ShortcutZoomOut,
+    ),
+    row(
+        Ch('_'),
+        Ctrl,
+        C::ZoomView(-1),
+        T::View360,
+        Text::ShortcutZoomOut,
+    ),
+    row(Ch('r'), Plain, C::ResetView, T::View360, Text::ResetView),
+    // General
+    row(Ch('o'), Ctrl, C::OpenFile, T::General, Text::OpenFile),
+    row(
+        Ch('s'),
+        Ctrl,
+        C::Screenshot,
+        T::General,
+        Text::MenuScreenshot,
+    ),
+    row(
+        Key::Print,
+        Plain,
+        C::Screenshot,
+        T::General,
+        Text::MenuScreenshot,
+    ),
+    row(
+        Ch(','),
+        Ctrl,
+        C::OpenSettings,
+        T::General,
+        Text::SettingsTitle,
+    ),
+    row(
+        Key::F1,
+        Plain,
+        C::ShowShortcuts,
+        T::General,
+        Text::ShortcutsTitle,
+    ),
+    // GNOME's own key for the shortcuts window is Ctrl+? (Ctrl+Shift+/ on a US keyboard).
+    row(
+        Ch('?'),
+        Ctrl,
+        C::ShowShortcuts,
+        T::General,
+        Text::ShortcutsTitle,
+    ),
+    row(
+        Ch('/'),
+        Ctrl,
+        C::ShowShortcuts,
+        T::General,
+        Text::ShortcutsTitle,
+    ),
+    row(
+        Key::Menu,
+        Plain,
+        C::ShowMenu,
+        T::General,
+        Text::ShortcutContextMenu,
+    ),
+    row(
+        Key::F10,
+        Shift,
+        C::ShowMenu,
+        T::General,
+        Text::ShortcutContextMenu,
+    ),
+    // Ctrl+Q and Ctrl+W are how GNOME applications quit.
+    row(Ch('q'), Plain, C::Quit, T::General, Text::ShortcutQuit),
+    row(Ch('q'), Ctrl, C::Quit, T::General, Text::ShortcutQuit),
+    row(Ch('w'), Ctrl, C::Quit, T::General, Text::ShortcutQuit),
+    // Keyboard focus
+    row(
+        Key::Tab,
+        Plain,
+        C::MoveFocus { backwards: false },
+        T::Focus,
+        Text::ShortcutMoveFocus,
+    ),
+    row(
+        Key::Tab,
+        Shift,
+        C::MoveFocus { backwards: true },
+        T::Focus,
+        Text::ShortcutMoveFocus,
+    ),
+    row_when(
+        Key::Space,
+        When::Focused,
+        C::ActivateFocused,
+        T::Focus,
+        Text::ShortcutActivate,
+    ),
+    row_when(
+        Key::Enter,
+        When::Focused,
+        C::ActivateFocused,
+        T::Focus,
+        Text::ShortcutActivate,
+    ),
+];
+
 /// Maps a key press to a command. `focus_active` is true while a control has the keyboard focus.
 pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
-    if m.alt {
-        return (key == Key::Enter).then_some(Command::ToggleFullscreen);
+    // Alt and Ctrl bindings ignore Shift; with Shift alone the Shift rows come before the plain ones.
+    let passes: &[Modifier] = if m.alt {
+        &[Alt]
+    } else if m.ctrl {
+        &[Ctrl]
+    } else if m.shift {
+        &[Shift, Plain]
+    } else {
+        &[Plain]
+    };
+    passes.iter().find_map(|pass| {
+        BINDINGS
+            .iter()
+            .find(|b| b.modifier == *pass && b.key == key && b.when.holds(focus_active))
+            .map(|b| b.command)
+    })
+}
+
+/// The key caps of a binding, modifier first: `["Ctrl", "O"]`. With `spoken` the arrows are words,
+/// for assistive technology; otherwise they are symbols. Keys that sit on the same physical key
+/// (`+` and `=`, `-` and `_`, `?` and `/`) show the same cap.
+pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
+    let mut caps = Vec::with_capacity(2);
+    match b.modifier {
+        Modifier::Plain => {}
+        Modifier::Shift => caps.push(strings::text(Text::KeyShift).to_string()),
+        Modifier::Ctrl => caps.push(strings::text(Text::KeyCtrl).to_string()),
+        Modifier::Alt => caps.push(strings::text(Text::KeyAlt).to_string()),
     }
-    if m.ctrl {
-        return match key {
-            Key::Char('o') => Some(Command::OpenFile),
-            Key::Char('s') => Some(Command::Screenshot),
-            // Ctrl+Q and Ctrl+W are how GNOME applications quit.
-            Key::Char('w') | Key::Char('q') => Some(Command::Quit),
-            Key::Char(',') => Some(Command::OpenSettings),
-            Key::Left => Some(Command::LookStep { yaw: -1, pitch: 0 }),
-            Key::Right => Some(Command::LookStep { yaw: 1, pitch: 0 }),
-            Key::Up => Some(Command::LookStep { yaw: 0, pitch: 1 }),
-            Key::Down => Some(Command::LookStep { yaw: 0, pitch: -1 }),
-            // `=` is the unshifted Plus key of most layouts; the keypad keys give `+` and `-`.
-            Key::Char('+') | Key::Char('=') => Some(Command::ZoomView(1)),
-            Key::Char('-') | Key::Char('_') => Some(Command::ZoomView(-1)),
-            _ => None,
-        };
-    }
-    let dir = |positive: Key| if key == positive { 1 } else { -1 };
+    caps.push(key_name(b.key, spoken));
+    caps
+}
+
+fn key_name(key: Key, spoken: bool) -> String {
+    let arrow = |symbol: &str, word: Text| {
+        if spoken {
+            strings::text(word).to_string()
+        } else {
+            symbol.to_string()
+        }
+    };
+    let text = |key: Text| strings::text(key).to_string();
     match key {
-        Key::Space | Key::Enter if focus_active => Some(Command::ActivateFocused),
-        Key::Space => Some(Command::TogglePause),
-        Key::Enter | Key::F11 => Some(Command::ToggleFullscreen),
-        Key::Escape => Some(Command::LeaveFullscreen),
-        Key::Left | Key::Right if m.shift => Some(Command::FrameOrMinute(dir(Key::Right))),
-        Key::Left | Key::Right => Some(Command::SeekStep(dir(Key::Right))),
-        Key::Up | Key::Down => Some(Command::VolumeStep(dir(Key::Up))),
-        Key::Backspace => Some(Command::SpeedReset),
-        Key::PageUp => Some(Command::PreviousChapter),
-        Key::PageDown => Some(Command::NextChapter),
-        Key::Print => Some(Command::Screenshot),
-        Key::Tab => Some(Command::MoveFocus { backwards: m.shift }),
-        // `[` and `]` are matched as characters: they sit on different keys on different layouts.
-        Key::Char('[') => Some(Command::SpeedStep(-1)),
-        Key::Char(']') => Some(Command::SpeedStep(1)),
-        Key::Char('k') => Some(Command::TogglePause),
-        Key::Char('f') => Some(Command::ToggleFullscreen),
-        Key::Char('i') => Some(Command::TogglePip),
-        Key::Char('j') => Some(Command::SeekSecs(-10.0)),
-        Key::Char('l') => Some(Command::SeekSecs(10.0)),
-        Key::Char('m') => Some(Command::ToggleMute),
-        Key::Char('n') => Some(Command::NextFile),
-        Key::Char('p') => Some(Command::PreviousFile),
-        Key::Char('s') => Some(Command::CycleSubtitles),
-        Key::Char('a') => Some(Command::CycleAudio),
-        Key::Char('q') => Some(Command::Quit),
-        Key::Char('r') => Some(Command::ResetView),
-        _ => None,
+        Key::Left => arrow("\u{2190}", Text::KeyLeft),
+        Key::Right => arrow("\u{2192}", Text::KeyRight),
+        Key::Up => arrow("\u{2191}", Text::KeyUp),
+        Key::Down => arrow("\u{2193}", Text::KeyDown),
+        Key::Space => text(Text::KeySpace),
+        Key::Enter => text(Text::KeyEnter),
+        Key::Escape => text(Text::KeyEsc),
+        Key::Backspace => text(Text::KeyBackspace),
+        Key::Tab => text(Text::KeyTab),
+        Key::PageUp => text(Text::KeyPageUp),
+        Key::PageDown => text(Text::KeyPageDown),
+        Key::Print => text(Text::KeyPrintScreen),
+        Key::Menu => text(Text::KeyMenu),
+        Key::F1 => "F1".to_string(),
+        Key::F10 => "F10".to_string(),
+        Key::F11 => "F11".to_string(),
+        Key::Char('=') => "+".to_string(),
+        Key::Char('_') => "-".to_string(),
+        Key::Char('/') => "?".to_string(),
+        Key::Char(c) => c.to_uppercase().collect(),
     }
 }
 
@@ -165,6 +637,8 @@ pub fn works_without_media(cmd: Command) -> bool {
             | Command::LeaveFullscreen
             | Command::OpenFile
             | Command::Quit
+            | Command::ShowMenu
+            | Command::ShowShortcuts
             | Command::VolumeStep(_)
             | Command::ToggleMute
             | Command::OpenSettings
@@ -483,5 +957,86 @@ mod tests {
         w.push(30.0 / per);
         w.reset();
         assert_eq!(w.push(30.0 / per), 0);
+    }
+
+    fn mods_of(m: Modifier) -> Mods {
+        Mods {
+            ctrl: m == Modifier::Ctrl,
+            shift: m == Modifier::Shift,
+            alt: m == Modifier::Alt,
+        }
+    }
+
+    #[test]
+    fn every_table_row_maps_back_to_its_command() {
+        for b in BINDINGS {
+            assert_eq!(
+                map_key(b.key, mods_of(b.modifier), b.when == When::Focused),
+                Some(b.command),
+                "{b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_two_rows_conflict() {
+        for (i, a) in BINDINGS.iter().enumerate() {
+            for b in &BINDINGS[i + 1..] {
+                let same_keys = a.key == b.key && a.modifier == b.modifier;
+                assert!(
+                    !(same_keys && a.when.overlaps(b.when)),
+                    "{a:?} conflicts with {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn f1_and_ctrl_question_mark_show_the_shortcuts_and_the_menu_keys_the_menu() {
+        for focused in [false, true] {
+            assert_eq!(
+                map_key(Key::F1, NONE, focused),
+                Some(Command::ShowShortcuts)
+            );
+            assert_eq!(map_key(c('?'), CTRL, focused), Some(Command::ShowShortcuts));
+            assert_eq!(map_key(c('/'), CTRL, focused), Some(Command::ShowShortcuts));
+        }
+        assert_eq!(map_key(Key::F1, CTRL, false), None);
+        assert_eq!(map_key(Key::Menu, NONE, false), Some(Command::ShowMenu));
+        assert_eq!(map_key(Key::F10, SHIFT, false), Some(Command::ShowMenu));
+        assert_eq!(map_key(Key::F10, NONE, false), None);
+        assert!(works_without_media(Command::ShowShortcuts));
+        assert!(works_without_media(Command::ShowMenu));
+    }
+
+    #[test]
+    fn every_topic_has_rows_and_every_row_a_topic_in_the_order_list() {
+        for t in Topic::ALL {
+            assert!(BINDINGS.iter().any(|b| b.topic == t), "{t:?} is empty");
+        }
+        assert!(BINDINGS.iter().all(|b| Topic::ALL.contains(&b.topic)));
+    }
+
+    #[test]
+    fn caps_name_the_modifier_first() {
+        strings::set_language(strings::Lang::En);
+        let find = |cmd: Command| BINDINGS.iter().find(|b| b.command == cmd).unwrap();
+        assert_eq!(caps(find(Command::OpenFile), false), ["Ctrl", "O"]);
+        assert_eq!(
+            caps(find(Command::FrameOrMinute(-1)), false),
+            ["Shift", "\u{2190}"]
+        );
+        assert_eq!(
+            caps(find(Command::FrameOrMinute(-1)), true),
+            ["Shift", "Left arrow"]
+        );
+        assert_eq!(caps(find(Command::ShowShortcuts), false), ["F1"]);
+        assert_eq!(caps(find(Command::SpeedStep(1)), false), ["]"]);
+        let zoom: Vec<Vec<String>> = BINDINGS
+            .iter()
+            .filter(|b| b.command == Command::ZoomView(1))
+            .map(|b| caps(b, false))
+            .collect();
+        assert_eq!(zoom[0], zoom[1], "+ and = show the same cap");
     }
 }

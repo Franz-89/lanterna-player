@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
 
 use super::{Inner, alive};
+use crate::input::Command;
 use crate::menu::{self, Action, Aspect, Entry, MenuState, TrackItem};
 use crate::{strings, theme};
 
@@ -47,6 +48,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
         Action::TogglePip => ("player.pip", None),
+        Action::Screenshot => ("player.screenshot", None),
         Action::CastTo(id) => ("player.cast-to", Some((*id as i64).to_variant())),
         Action::CastStop => ("player.cast-stop", None),
         Action::CastSearch => ("player.cast-search", None),
@@ -227,6 +229,7 @@ impl Inner {
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());
+        plain("screenshot", true, |i| i.execute(Command::Screenshot));
         plain("cast-stop", true, |i| i.stop_cast());
         plain("cast-search", true, |i| i.search_again());
         let cast_to = gio::SimpleAction::new("cast-to", Some(glib::VariantTy::INT64));

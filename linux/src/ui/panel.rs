@@ -9,6 +9,7 @@ use super::layout::Rect;
 use super::model::Icon;
 use super::paint::{Align, Font, Painter};
 use super::settings::{Control, Part, Row, SettingsPanel, Stop};
+use super::shortcuts::ShortcutsPanel;
 use crate::strings;
 use crate::theme::{self, Color};
 
@@ -16,13 +17,25 @@ use crate::theme::{self, Color};
 pub enum Panel {
     Settings(SettingsPanel),
     About(AboutPanel),
+    Shortcuts(ShortcutsPanel),
 }
 
 impl Panel {
-    pub fn set_height(&mut self, height: f32) {
+    /// Brings the panel in line with a window `client_w` wide and a panel `height` tall.
+    pub fn set_size(&mut self, client_w: f32, height: f32) {
         match self {
             Panel::Settings(p) => p.set_height(height),
             Panel::About(p) => p.set_height(height),
+            Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
+        }
+    }
+
+    /// Width of the panel in a window `client_w` wide: the settings and about panels are fixed,
+    /// the shortcuts panel is as wide as the window allows.
+    pub fn width_for(&self, client_w: f32) -> f32 {
+        match self {
+            Panel::Shortcuts(_) => ShortcutsPanel::width_for(client_w),
+            _ => theme::SETTINGS_W,
         }
     }
 
@@ -30,6 +43,7 @@ impl Panel {
         match self {
             Panel::Settings(p) => p.height,
             Panel::About(p) => p.height,
+            Panel::Shortcuts(p) => p.height,
         }
     }
 
@@ -37,6 +51,7 @@ impl Panel {
         match self {
             Panel::Settings(s) => draw_settings(p, s),
             Panel::About(a) => draw_about(p, a),
+            Panel::Shortcuts(s) => s.draw(p),
         }
     }
 }

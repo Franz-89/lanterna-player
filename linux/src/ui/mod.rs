@@ -12,6 +12,7 @@ mod audio;
 mod cast_ui;
 mod commands;
 mod compass;
+mod confirm;
 mod empty;
 mod layer;
 mod layout;
@@ -26,6 +27,7 @@ mod pip;
 mod raster;
 mod scrub;
 mod settings;
+mod shortcuts;
 mod thumb;
 
 use std::cell::RefCell;

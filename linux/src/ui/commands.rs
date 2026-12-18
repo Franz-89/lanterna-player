@@ -27,7 +27,10 @@ pub(super) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
         gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Key::PageUp,
         gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Key::PageDown,
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
+        gdk::Key::F1 | gdk::Key::KP_F1 => Key::F1,
+        gdk::Key::F10 => Key::F10,
         gdk::Key::F11 => Key::F11,
+        gdk::Key::Menu => Key::Menu,
         gdk::Key::Print => Key::Print,
         other => {
             let c = other.to_unicode().filter(|c| !c.is_control())?;
@@ -67,14 +70,6 @@ impl Inner {
         // An open panel takes its keys first; the others keep their meaning.
         if self.panel_open() && self.panel_key(key, keycode, state) {
             self.activity();
-            return glib::Propagation::Stop;
-        }
-        // The keyboard way to the context menu.
-        if key == gdk::Key::Menu
-            || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK))
-        {
-            self.activity();
-            self.popup_context_menu_from_keyboard();
             return glib::Propagation::Stop;
         }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
@@ -246,6 +241,8 @@ impl Inner {
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),
+            Command::ShowMenu => self.popup_context_menu_from_keyboard(),
+            Command::ShowShortcuts => self.toggle_shortcuts(),
             Command::LookStep { yaw, pitch } => {
                 if self.is_360() {
                     self.look_step(yaw, pitch);

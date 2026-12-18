@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, ProjectionOverride, SeekPrecision, Settings, TrackKind, ViewState};
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, ProjectionOverride, Repeat, SeekPrecision, Settings, TrackKind, ViewState};
 use lanterna_core::formats::MediaKind;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
@@ -46,9 +46,12 @@ mod audio;
 mod cast_ui;
 mod look_ui;
 mod menu_ui;
+mod preferences;
+mod recent_ui;
 mod pip;
 mod about_ui;
 mod settings_ui;
+mod shortcuts_ui;
 mod uia_bridge;
 
 use self::osd::Osd;
@@ -61,6 +64,7 @@ pub const WM_THUMB: u32 = WM_APP + 3;
 pub const WM_EXTERNAL_REQUEST: u32 = WM_APP + 4;
 /// The context menu was requested; it is shown from the message loop, outside any state borrow.
 pub const WM_MENU_REQUEST: u32 = WM_APP + 6;
+pub const WM_RECENT_THUMBS: u32 = WM_APP + 8;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;
@@ -82,7 +86,7 @@ pub const TIMER_CAST_RECAST: usize = 12;
 const ANIM_INTERVAL_MS: u32 = 16;
 
 pub struct Options {
-    pub file: Option<PathBuf>,
+    pub starts_with_media: bool,
     pub measure: bool,
     pub dpi_override: Option<u32>,
 }
@@ -165,16 +169,22 @@ pub struct App {
     // context menu, overlays and window modes
     pending_menu: Option<menu::Anchor>,
     menu_open: bool,
+    repeat: Repeat,
+    devices: preferences::Devices,
+    recent: recent_ui::History,
     aspect: Aspect,
     topmost: bool,
     /// A side panel is open (the settings, or the About panel when `about_open`).
     settings_open: bool,
     about_open: bool,
+    /// The keyboard shortcuts panel takes the overlay slot (F1).
+    shortcuts_open: bool,
     dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
 
     // playback model
     st: PlaybackState,
+    file_prefs: lanterna_core::FilePrefs,
     info: Option<MediaInfo>,
     has_media: bool,
     loading: bool,
@@ -225,6 +235,8 @@ pub struct App {
     epoch: Instant,
 
     shutting_down: bool,
+    closing_engine: bool,
+    closing_recent: bool,
     /// Set by input handling; the window procedure starts the (modal) window drag after the handler returns.
     pub pending_window_drag: Option<(i32, i32)>,
 }
@@ -312,7 +324,7 @@ fn sanitize_file_name(s: &str) -> String {
 impl App {
     pub fn new(init: AppInit) -> App {
         let AppInit { hwnd, container, opts, settings, config_dir, data_dir, libmpv, engine, events, win } = init;
-        let loading = opts.file.is_some();
+        let loading = opts.starts_with_media;
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
         App {
@@ -346,12 +358,17 @@ impl App {
             cast: crate::cast::CastState::new(),
             pending_menu: None,
             menu_open: false,
+            repeat: Repeat::Off,
+            devices: preferences::Devices::default(),
+            recent: recent_ui::History::default(),
             aspect: Aspect::Auto,
             topmost: false,
             settings_open: false,
             about_open: false,
+            shortcuts_open: false,
             dirty_settings: false,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
+            file_prefs: lanterna_core::FilePrefs::default(),
             info: None,
             has_media: false,
             loading,
@@ -390,6 +407,8 @@ impl App {
             compass_pressed: false,
             epoch: Instant::now(),
             shutting_down: false,
+            closing_engine: false,
+            closing_recent: false,
             pending_window_drag: None,
         }
     }
@@ -446,6 +465,9 @@ impl App {
                 ui.set_audio_cover(self.cover.clone());
             }
         }
+        if self.empty_visible() {
+            self.sync_recent_view();
+        }
         self.redraw_all();
     }
 
@@ -484,8 +506,12 @@ impl App {
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
-        if self.engine_ready || self.has_media {
+        self.closing_recent = self.stop_recent();
+        self.closing_engine = self.engine_ready || self.has_media;
+        if self.closing_engine {
             self.engine.shutdown();
+        }
+        if self.closing_engine || self.closing_recent {
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(5));
@@ -516,17 +542,24 @@ impl App {
             }
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
-            if self.engine_ready || self.has_media {
+            self.closing_recent = self.stop_recent();
+            self.closing_engine = self.engine_ready || self.has_media;
+            if self.closing_engine {
                 // The worker saves the resume position first, then stops mpv.
                 self.engine.shutdown();
             }
         }
         // Wait (bounded) for the worker, so the position is on disk before we return.
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let mut done = !(self.engine_ready || self.has_media);
-        while !done && std::time::Instant::now() < deadline {
-            done = self.events.drain().into_iter().any(|e| matches!(e, CoreEvent::ShutdownDone));
-            if !done {
+        while (self.closing_engine || self.closing_recent) && std::time::Instant::now() < deadline {
+            for event in self.events.drain() {
+                match event {
+                    CoreEvent::ShutdownDone => self.closing_engine = false,
+                    CoreEvent::RecentStopped => self.closing_recent = false,
+                    _ => {}
+                }
+            }
+            if self.closing_engine || self.closing_recent {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
@@ -769,8 +802,8 @@ impl App {
             paused: tv.map_or(self.st.paused, |a| a.machine.phase() == crate::cast::Phase::Paused),
             volume: tv.map_or(self.st.volume, |a| a.volume),
             muted: tv.map_or(self.st.muted, |a| a.muted_from.is_some()),
-            has_previous: self.folder.is_some_and(|(i, _)| i > 0),
-            has_next: self.folder.is_some_and(|(i, n)| i + 1 < n),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
             subtitles_on: self.st.subtitle_track.is_some(),
             cast_available: self.cast_available(),
             casting: tv.is_some(),
@@ -909,7 +942,7 @@ impl App {
                     if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
                         w.hover_t = v;
                     }
-                    if id == WidgetId::OpenFile {
+                    if id.is_empty_state() {
                         self.dirty_empty = true;
                     } else {
                         self.dirty_bar = true;
@@ -1085,6 +1118,9 @@ impl App {
 
     pub fn on_core_events(&mut self) {
         for ev in self.events.drain() {
+            if self.shutting_down && !matches!(ev, CoreEvent::ShutdownDone | CoreEvent::RecentStopped) {
+                continue;
+            }
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
                 CoreEvent::Loaded(info, audio_width) => self.on_loaded(info, audio_width),
@@ -1104,6 +1140,8 @@ impl App {
                             SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
                         }
                     } else {
+                        self.touch_first_recent();
+                        self.check_remembered_device();
                         self.schedule_integrations(150);
                         // SAFETY: plain timer call.
                         unsafe {
@@ -1114,7 +1152,8 @@ impl App {
                 }
                 CoreEvent::Ready => {
                     self.engine_ready = true;
-                    if self.opts.file.is_none() && !self.opts.measure {
+                    if !self.opts.starts_with_media && !self.opts.measure {
+                        self.refresh_recent();
                         self.schedule_integrations(400);
                         self.trigger_update_tasks(false);
                     }
@@ -1126,8 +1165,33 @@ impl App {
                     self.after_media_change();
                 }
                 CoreEvent::Notice(key) => self.osd(key),
+                CoreEvent::FilePreferences { path, prefs } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.file_prefs = prefs;
+                    }
+                }
+                CoreEvent::DelayChanged { path, audio, ms } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        let delay = if audio { &mut self.file_prefs.audio_delay } else { &mut self.file_prefs.sub_delay };
+                        *delay = (ms != 0).then_some(ms as f64 / 1000.0);
+                        self.osd(Osd::Delay { audio, ms });
+                    }
+                }
+                CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
+                CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
-                CoreEvent::ShutdownDone => self.destroy_window(),
+                CoreEvent::ShutdownDone => {
+                    self.closing_engine = false;
+                    if !self.closing_recent {
+                        self.destroy_window();
+                    }
+                }
+                CoreEvent::RecentStopped => {
+                    self.closing_recent = false;
+                    if self.shutting_down && !self.closing_engine {
+                        self.destroy_window();
+                    }
+                }
                 CoreEvent::Cast(event) => self.on_cast_event(event),
             }
         }
@@ -1135,6 +1199,7 @@ impl App {
     }
 
     fn on_state(&mut self, mut s: PlaybackState) {
+        self.track_recent_progress(&s);
         // While the volume slider is dragged it shows the pointer, not the player.
         if self.drag == Drag::Volume {
             s.volume = self.st.volume;
@@ -1169,6 +1234,9 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        self.file_prefs = lanterna_core::FilePrefs::default();
+        self.read_file_preferences(info.path.clone());
+        self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
         self.has_media = true;
         self.loading = false;
@@ -1213,6 +1281,7 @@ impl App {
             self.sync_audio_labels();
             self.request_cover(path);
             if !self.opts.measure {
+                self.check_remembered_device();
                 self.schedule_integrations(150);
             }
         } else if self.win.is_pip() {
@@ -1240,16 +1309,24 @@ impl App {
 
     fn on_ended(&mut self, reason: EndReason) {
         if reason == EndReason::Eof {
+            if self.repeat == Repeat::Folder && self.has_media && !self.loading && !self.cast_active()
+                && self.can_step_file(true)
+            {
+                self.step_file(true, true);
+                return;
+            }
             self.show_cursor();
             self.show_controls();
         }
     }
 
     fn on_error(&mut self, msg: &str) {
+        self.record_recent_progress();
         log::warn!("playback error: {msg}");
         self.has_media = false;
         self.loading = false;
         self.info = None;
+        self.file_prefs = lanterna_core::FilePrefs::default();
         if self.win.audio {
             self.clear_cover();
             self.set_audio_mode(false, None);
@@ -1272,6 +1349,7 @@ impl App {
         self.set_window_title();
         self.osd_for(Key::ErrorOpen, theme::OSD_HOLD_ERROR);
         self.after_media_change();
+        self.check_remembered_device();
         if !self.opts.measure {
             self.trigger_update_tasks(false);
             if !self.update_checked {
@@ -1286,6 +1364,10 @@ impl App {
     /// Re-evaluates everything that depends on whether a file is loaded.
     fn after_media_change(&mut self) {
         let empty = self.empty_visible();
+        if empty {
+            self.refresh_recent();
+            self.sync_recent_view();
+        }
         if !self.controls_wanted() {
             self.hide_controls();
             self.show_cursor();
@@ -1316,6 +1398,23 @@ impl App {
     // ------------------------------------------------------------------ opening files
 
     pub fn open_path(&mut self, path: PathBuf) {
+        self.open_paths(vec![path]);
+    }
+
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>) {
+        self.open_paths_from(paths, false);
+    }
+
+    /// Like [`App::open_paths`] for a selection handed over by another process, which joins the
+    /// previous one when they arrive in a burst.
+    pub fn open_external_paths(&mut self, paths: Vec<PathBuf>) {
+        self.open_paths_from(paths, true);
+    }
+
+    fn open_paths_from(&mut self, paths: Vec<PathBuf>, external: bool) {
+        self.cancel_recent_resume();
+        self.stop_recent_thumbs();
+        self.focus_clear();
         self.cast_leave_for_new_file();
         if self.win.audio {
             self.clear_cover();
@@ -1323,7 +1422,11 @@ impl App {
         self.loading = true;
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));
-        self.engine.open(path);
+        if external {
+            self.engine.open_external(paths);
+        } else {
+            self.engine.open(paths);
+        }
         self.show_controls();
         self.flush();
     }
@@ -1600,7 +1703,9 @@ impl App {
         self.flush();
     }
 
-    pub fn on_wheel(&mut self, delta: i32) {
+    /// `at` is where the wheel turned, in client pixels (not necessarily where the pointer last moved).
+    pub fn on_wheel(&mut self, delta: i32, at: (i32, i32)) {
+        self.mouse = at;
         self.activity();
         if self.settings_open && self.settings_wheel(delta) {
             self.flush();
@@ -1631,6 +1736,7 @@ impl App {
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
+            WidgetId::Recent(index) => self.open_recent(usize::from(index)),
             WidgetId::Total => {
                 self.show_remaining = !self.show_remaining;
                 self.sync_bar();
@@ -1663,6 +1769,7 @@ impl App {
             return;
         }
         let precision = if release { SeekPrecision::Exact } else { SeekPrecision::Keyframes };
+        self.recent_user_seeked();
         self.engine.run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
         if release {
             self.scrub = None;
@@ -1812,6 +1919,8 @@ impl App {
                     | Command::FrameOrMinute(_)
                     | Command::LookStep { .. }
                     | Command::ZoomView(_)
+                    | Command::SubtitleDelay(_)
+                    | Command::AudioDelay(_)
             )
         {
             return;
@@ -1834,14 +1943,19 @@ impl App {
         {
             w.focused = false;
             self.dirty_bar = true;
+            self.dirty_empty = true;
         }
     }
 
     fn move_focus(&mut self, backwards: bool) {
-        if !self.controls_visible || !self.has_media {
+        let Some(ui) = &self.ui else { return };
+        let order = if self.empty_visible() {
+            ui.empty_widgets.iter().filter(|w| w.is_interactive()).map(|w| w.id).collect()
+        } else if self.controls_visible && self.has_media {
+            ui.bar.focus_order()
+        } else {
             return;
-        }
-        let Some(order) = self.ui.as_ref().map(|u| u.bar.focus_order()) else { return };
+        };
         if order.is_empty() {
             return;
         }
@@ -1858,6 +1972,7 @@ impl App {
             w.focused = true;
         }
         self.dirty_bar = true;
+        self.dirty_empty = true;
         self.notify_focus_changed();
     }
 
@@ -1873,7 +1988,11 @@ impl App {
                 | Command::VolumeStep(_)
                 | Command::ToggleMute
                 | Command::OpenSettings
+                | Command::ShowShortcuts
                 | Command::ShowMenu
+                | Command::ToggleClearerDialogue
+                | Command::MoveFocus { .. }
+                | Command::ActivateFocused
         );
         if !works_without_media && !self.has_media {
             return;
@@ -1904,6 +2023,7 @@ impl App {
             }
             Command::ShowMenu => self.request_menu_at_keyboard_spot(),
             Command::OpenSettings => self.toggle_settings(),
+            Command::ShowShortcuts => self.toggle_shortcuts(),
             Command::TogglePip => self.toggle_pip(),
             Command::SeekSecs(s) => self.seek_relative(s),
             Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
@@ -1937,10 +2057,14 @@ impl App {
             Command::SpeedReset => self.set_speed(1.0),
             Command::NextChapter => self.step_chapter(1),
             Command::PreviousChapter => self.step_chapter(-1),
-            Command::NextFile => self.step_file(true),
-            Command::PreviousFile => self.step_file(false),
+            Command::NextFile => self.step_file(true, false),
+            Command::PreviousFile => self.step_file(false, false),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
+            Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
+            Command::AudioDelay(step) => self.change_delay(true, Some(step)),
+            Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
+            Command::CycleRepeat => self.cycle_repeat(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
@@ -1965,6 +2089,7 @@ impl App {
     }
 
     fn seek_relative(&mut self, secs: f64) {
+        self.recent_user_seeked();
         self.engine.run("seek", move |p| p.seek_relative(secs));
         self.osd(Osd::SeekOffset(secs));
     }
@@ -2002,12 +2127,12 @@ impl App {
         self.osd(Osd::Chapter(target, title));
     }
 
-    fn step_file(&mut self, forward: bool) {
-        let at_edge = match self.folder {
-            Some((i, n)) => (forward && i + 1 >= n) || (!forward && i == 0),
-            None => true,
-        };
-        if at_edge {
+    fn can_step_file(&self, forward: bool) -> bool {
+        self.folder.is_some_and(|(i, n)| self.repeat == Repeat::Folder || if forward { i + 1 < n } else { i > 0 })
+    }
+
+    fn step_file(&mut self, forward: bool, play: bool) {
+        if !self.can_step_file(forward) {
             self.osd(if forward { Key::LastFile } else { Key::FirstFile });
             return;
         }
@@ -2016,7 +2141,12 @@ impl App {
             self.clear_cover();
         }
         self.engine.run("change file", move |p| {
-            if forward { p.next_in_folder() } else { p.previous_in_folder() }.map(|_| ())
+            let changed = if forward { p.next_in_folder() } else { p.previous_in_folder() }?;
+            if changed && play {
+                // mpv pauses at EOF in keep-open mode, including when the shell advances.
+                p.set_paused(false)?;
+            }
+            Ok(())
         });
     }
 

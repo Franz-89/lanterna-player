@@ -440,9 +440,10 @@
   - Audio: tracce · Ritardo (valore) · Azzera ritardo · Dispositivo ▸ · Dialoghi più chiari
   - Sottotitoli: tracce · Carica sottotitoli… · Ritardo (valore) · Azzera ritardo · Dimensione ▸ · Sfondo scuro · Genera sottotitoli… (3.R)
   - Riproduzione: Velocità ▸ · Ripetizione ▸ (Spenta, File, Cartella) · Ripeti da A a B · Casuale · Playlist
-  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸
+  - Video: Proporzioni ▸ · Riempi lo schermo · Ruota ▸ · 360° ▸ · Istantanea
   - Sempre in primo piano · Picture-in-Picture
-  - Apri file… · Apri recenti ▸ · Impostazioni · Istantanea · Informazioni
+  - Apri file… · Apri recenti ▸ · Impostazioni · Informazioni
+  - Istantanea è passata nel sottomenu Video (decisione del 2026-12-17): con Trasmetti alla TV il primo livello sarebbe arrivato a 12 voci; così sono 10 oggi e 11 con Apri recenti.
 - Tasti nuovi (liberi oggi; da confermare nella prova d'uso):
   - G / H: ritardo dei sottotitoli −/+ 100 ms (come VLC)
   - Maiusc+G / Maiusc+H: ritardo dell'audio −/+ 50 ms (J e K di VLC sono già pausa e salto)
@@ -454,10 +455,15 @@
   - F1: riquadro con l'elenco dei tasti, diviso per argomento, chiuso con Esc o F1
 - Prova d'uso a fine 3.P e 3.Q: per ogni funzione nuova, partendo dal video in riproduzione, si arriva alla voce in al massimo due livelli di menu; menu e pannelli stanno nello schermo a 1366×768 e al 200% di scala; catture prima e dopo.
 
-- [ ] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
-- [ ] Pannello impostazioni diviso in gruppi con titolo, se le voci nuove lo fanno uscire da una schermata
-- [ ] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
-- [ ] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+- [x] Menu contestuale riordinato come sopra (Riproduzione e Video come sottomenu, Velocità, Proporzioni e 360° spostati dentro), con test di `menu::build`; testi in tutte le lingue
+- [x] Riquadro dei tasti (F1) generato dalla stessa tabella di `input.rs`, con tastiera e accessibilità; testi in tutte le lingue
+- [x] Verifica: test e clippy; catture del menu e del pannello prima e dopo, a 1366×768 e al 200%
+- [x] Finestre di conferma (firewall e rete pubblica nella trasmissione) scure come l'app al posto del riquadro di sistema chiaro
+
+- Menu: primo livello Traccia audio, Sottotitoli, Riproduzione ▸ (Velocità), Video ▸ (Proporzioni, 360°, Salva schermata), Sempre in primo piano, Picture-in-Picture, Trasmetti alla TV, Apri file, Impostazioni, Informazioni: 10 voci. Controllato a schermo con i sottomenu aperti.
+- F1: tabella unica `BINDINGS` in `input.rs` (48 righe) da cui nascono sia i tasti sia il riquadro; `map_key` si comporta come prima (test invariati). Riquadro con descrizione a sinistra e tasti a destra, misurati con DirectWrite; colonne bilanciate, scorrimento con rotella e tasti quando non entra. Controllato in italiano e tedesco a 1920×1080, 1366×768 e 700×420 (al 150% equivale a circa 470×280 DIP, più piccolo di 1366×768 al 200%).
+- Il pannello impostazioni non cambia nella 3.O: le voci nuove arrivano con la 3.P, che controlla se serve dividerlo in gruppi.
+- Finestra di conferma: finestra propria con il tema dell'app (cornice scura, pulsante principale ambrato), tastiera (Tab, frecce, Invio, Esc), pulsanti veri per l'Assistente vocale, DPI per monitor; prova con `lanterna.exe --debug-ask [--debug-lang xx]` solo nelle build di debug.
 
 ### 3.P Funzioni di uso comune
 
@@ -471,16 +477,26 @@
 - Dialoghi più chiari: un filtro audio di FFmpeg (`af`) che comprime la dinamica e, quando l'uscita è stereo e la traccia multicanale, alza il canale centrale nel downmix. Filtro esatto da scegliere con prove d'ascolto sui campioni e un film vero; scelta ricordata nelle impostazioni. Carico sul processore misurato.
 - Più file insieme: oggi il trascinamento apre solo il primo file (`wndproc.rs`, `DragQueryFileW` con indice 0) e la seconda istanza passa un file solo. Più file trascinati o selezionati in Esplora risorse diventano la playlist, nell'ordine ricevuto, al posto di quella della cartella.
 
-- [ ] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
-- [ ] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
-- [ ] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
-- [ ] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
-- [ ] Windows: dialoghi più chiari, con il filtro scelto dopo le prove d'ascolto
-- [ ] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
-- [ ] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
-- [ ] Testi nuovi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; cuffie Bluetooth e uscita HDMI; prova d'uso della 3.O; avvio invariato
+- [x] Nucleo: ritardi e tracce in `ResumeEntry` con compatibilità dei file vecchi; elenco dei recenti; ripetizione della cartella in `playlist.rs`; playlist da un elenco di file; impostazioni nuove (dimensione e sfondo dei sottotitoli, recenti, dialoghi più chiari, dispositivo audio); tutto con test
+- [x] Windows: ritardo dei sottotitoli e dell'audio (tasti, menu, messaggi), salvati e ripresi per file
+- [x] Windows: dimensione e sfondo dei sottotitoli nel menu e nelle impostazioni, anche con la barra visibile
+- [x] Windows: ripetizione (file e cartella) e dispositivo di uscita audio
+- [x] Windows: dialoghi più chiari, con un filtro provvisorio; la prova d'ascolto è in `docs/verifiche-utente.md`
+- [x] Windows: file recenti nella schermata vuota e nel menu, con l'impostazione per spegnerli
+- [x] Windows: più file trascinati o passati da Esplora risorse diventano la playlist
+- [x] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
+- [x] Testi nuovi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; prova d'uso della 3.O; avvio invariato (cuffie Bluetooth e uscita HDMI in `docs/verifiche-utente.md`)
 - [ ] Release e sito aggiornati
+
+- Menu (11 voci al primo livello): Traccia audio ▸ (tracce, Ritardo: valore, Azzera ritardo, Dispositivo di uscita ▸, Dialoghi più chiari), Sottotitoli ▸ (tracce, Carica, Ritardo: valore, Azzera, Dimensione ▸, Sfondo scuro), Riproduzione ▸ (Velocità ▸, Ripetizione ▸), Video ▸, Apri recenti ▸ (fino a 10 file e Cancella elenco).
+- Tasti: G/H ritardo dei sottotitoli ±100 ms, Maiusc+G/Maiusc+H ritardo dell'audio ±50 ms, D dialoghi più chiari, Ctrl+R ripetizione; messaggio sullo schermo a ogni cambio; elencati nel riquadro F1.
+- Filtri dei dialoghi più chiari (provvisori): compressore e limitatore; con traccia multicanale e uscita stereo anche un downmix che alza il canale centrale (`pan=stereo|FL=FC+0.30*FL+0.30*BL+0.30*SL|…`).
+- Dispositivo di uscita letto dall'mpv del lettore quando si apre il menu; se il dispositivo ricordato manca si usa quello di Windows con un avviso, senza dimenticare la scelta.
+- Schermata vuota: titolo, Apri file, poi "Continua a guardare" con fino a 5 file non finiti (miniatura e avanzamento), quante righe stanno nella finestra. I recenti si salvano ogni 30 s durante la riproduzione.
+- Più file da Esplora risorse: Windows avvia un processo per file; le richieste che arrivano entro 1,5 s l'una dall'altra si uniscono in una sola playlist in ordine di nome (provato con 4 processi avviati insieme). `MultiSelectModel=Player` scartato: con un comando semplice Windows non passa tutti i file.
+- Avvio misurato con `--measure` (release, mediana di 7 prove): 1080p 199-203 ms contro 189-211 prima, HEVC 2160p 234-236 contro 226-227: nel rumore.
+
 
 ### 3.Q Video, ripetizione A-B e playlist
 
@@ -492,7 +508,7 @@
 - Casuale: ordine casuale della playlist senza ripetizioni, il file in corso resta il primo; spento si torna all'ordine naturale dal file in corso. Si combina con la ripetizione della cartella (nuovo ordine a ogni giro).
 - Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
 
-- [ ] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test
+- [x] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test (fatto con il nucleo della 3.P)
 - [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
 - [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
 - [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
@@ -513,7 +529,25 @@
   - Con modelli installati tramite app sul PC: le app desktop di ChatGPT e Claude non offrono un'interfaccia per altri programmi; Ollama e LM Studio sì (server locale compatibile con l'API di OpenAI), quindi un solo collegamento coprirebbe entrambi i casi.
 - Prima di costruire, una prova che decide modello, velocità e fattibilità; senza un risultato buono la sezione si ferma lì.
 
-- [ ] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su un film in italiano e uno in inglese; velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+- [x] Prova preliminare: whisper.cpp con Vulkan sulla RX 6700 XT e sul solo processore, modelli di più dimensioni, su parlato italiano e inglese (letture LibriVox di Pinocchio, circa 10 minuti ciascuna: audio pulito, nei film la qualità sarà più bassa); velocità rispetto al tempo reale, qualità e memoria misurate; modelli di traduzione confrontati per qualità, peso e licenza. Decisioni annotate qui
+
+- Esito del riconoscimento (2026-12-18), velocità in volte il tempo reale, errore sulle parole in italiano:
+  - GPU (Vulkan): large-v3-turbo q5_0 12-16× e 6,9% (574 MB, circa 1 GB di VRAM); small q5_1 17× e 13%; medium q5_0 10× e 8%.
+  - Solo processore (Ryzen 5 3600, 6 thread): small q5_1 3× e 12-13% (190 MB); base 8-11× ma 19-23%; turbo 1× (troppo lento).
+  - Lingua riconosciuta bene da tutti i modelli con `-l auto` (il predefinito di whisper-cli è `-l en`, da non usare). `--translate` verso l'inglese: buono con medium, il turbo non traduce.
+  - Il turbo in inglese a tratti scrive in maiuscolo e salta l'inizio: da provare `-mc 0` e il VAD.
+- Decisioni sul riconoscimento:
+  - whisper.cpp come processo esterno (`whisper-cli`), scaricato alla prima richiesta con verifica SHA-256; nessun peso nell'installer e nessun conflitto con il ggml di altri componenti.
+  - whisper.cpp non pubblica binari Windows con Vulkan: si compila nella CI del progetto (CMake e Vulkan SDK sul runner Windows) e si pubblica come allegato di una release di servizio (prerelease, mai "Latest", così l'aggiornamento automatico e il sito non la vedono). Ripiego: la build CPU ufficiale.
+  - Modello: large-v3-turbo q5_0 con la GPU, small q5_1 senza; una micro-prova di 30 s sceglie il più piccolo se il primo resta sotto 2× il tempo reale.
+- Esito della traduzione (30 righe di libro e 30 di dialoghi da film per direzione):
+  - Qwen2.5-1.5B, Qwen3-1.7B e Qwen3-4B (Apache 2.0): scarsi da inglese a italiano (2 righe su 3 con errori per il 4B).
+  - Gemma 3 4B QAT q4_0 (termini d'uso Gemma, 2,5 GB, circa 3,4 GB di VRAM, 5-12 s per 30 righe sulla GPU): il migliore, modi di dire resi bene, ma circa 1 riga su 4-6 con un errore e qualche parola inventata; buono anche verso tedesco e giapponese.
+  - Opus-MT con CTranslate2 (86 MB per coppia, solo processore, 2-5 s per 30 righe): discreto ma letterale sui modi di dire, a volte salta mezze frasi; una coppia di lingue per modello, quasi sempre da o verso l'inglese.
+  - MADLAD-400: il GGUF ufficiale non si carica nel llama.cpp attuale. NLLB escluso (non commerciale).
+- Decisioni sulla traduzione:
+  - Locale: Gemma 3 4B via `llama-server` (Vulkan), scaricato solo su richiesta con i termini d'uso mostrati prima del download, a gruppi di 10 righe con 2 righe di contesto. Presentata come traduzione automatica approssimativa. Senza GPU adatta la traduzione locale non si offre (sul processore un 4B impiega minuti per 30 righe).
+  - Esterna, facoltativa: un solo client compatibile con l'API di OpenAI copre Gemini, Claude e OpenAI (modelli veloci: fascia Flash, Haiku, mini) con la chiave dell'utente in Gestione credenziali, e Ollama o LM Studio in locale. Esce dal PC solo il testo dei sottotitoli, dopo un avviso esplicito.
 - [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
 - [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
 - [ ] Traduzione nella lingua dei sottotitoli preferita
@@ -726,14 +760,16 @@
 - Confronto fatto il 2026-12-17 su `initial-development` alla 0.4.0 (80 commit dopo l'ultimo allineamento). Su Windows sono complete: 3.E audio e altri formati, 3.F aggiornamenti automatici, 3.H dimensione della finestra, 3.I lingue, 3.J installer, 3.L trasmissione alla TV (DLNA), più il salvataggio della posizione alla fine della sessione. 3.N–3.R sono solo progetto anche su Windows: si portano quando Windows li avrà fatti.
 - Solo Windows, niente da portare: installer in Rust (3.J), aggiornamenti automatici (3.F: su Linux li fa Flatpak/Flathub, quindi niente interruttore nelle impostazioni), registro e tipi di file di Esplora risorse, SMTC (su Linux c'è MPRIS), regola del firewall di Windows.
 - Le tabelle dei testi restano una sola: Linux legge `windows-kit/i18n/*.toml` (stesse chiavi e stessi testi di Windows) e aggiunge le chiavi solo Linux da `linux/i18n/*.toml`. La crate `lanterna-kit` non si usa su Linux perché dipende da Direct2D e dal registro.
+- 3.N, 3.Q (parte Windows) e 3.R non sono ancora fatti su Windows: si portano quando lo saranno.
 - [x] Passo 24: unione di `initial-development` in `linux-development`; nucleo e app Linux compilano, test del nucleo passano nella VM.
 - [ ] Passo 25: lingue dell'interfaccia (dieci lingue, impostazione Lingua con Automatico, cambio immediato, lingua di sistema da `LANGUAGE`/`LC_ALL`/`LC_MESSAGES`/`LANG`; voci del file `.desktop` e dei metadati AppStream tradotte).
 - [ ] Passo 26: audio e nuovi formati (finestra compatta con copertina, schermo intero audio, PiP/360°/anteprime/rapporto d'aspetto/screenshot disattivati, filtri della finestra Apri, `MimeType` audio e video nuovi nel `.desktop`, MPRIS con artista, album e copertina, ripresa audio solo da 20 minuti).
 - [ ] Passo 27: dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata) con la riga nelle impostazioni.
 - [ ] Passo 28: posizione di ripresa salvata quando la sessione finisce (spegnimento, uscita dalla sessione, `SIGTERM`/`SIGHUP`/`SIGINT`).
 - [ ] Passo 29: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli in SRT; `ffmpeg` del sistema o del Flatpak, codifica VA-API o software; permessi di rete del Flatpak).
-- [ ] Passo 30: secondo allineamento: unione dei nuovi lavori di `initial-development` (3.O interfaccia con sottomenu e tasti nuovi, 3.P funzioni di uso comune) e loro parte Linux, per quanto fatto su Windows.
-- [ ] Passo 31: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
+- [ ] Passo 30: unione di Windows 0.5.0 e interfaccia 3.O su Linux (menu contestuale riordinato con i sottomenu come Windows, riquadro dei tasti F1 generato dalla tabella dei tasti, finestre di conferma scure).
+- [ ] Passo 31: funzioni di uso comune 3.P su Linux (ritardo di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, dispositivo di uscita audio, dialoghi più chiari, file recenti nella schermata vuota e nel menu con l'impostazione, più file trascinati come playlist, impostazioni divise in gruppi).
+- [ ] Passo 32: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
 
 ### 6.E In attesa dell'utente
 
