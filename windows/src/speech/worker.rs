@@ -14,9 +14,11 @@ use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use windows::Win32::Foundation::HWND;
 
 use super::coord::{Claim, Feed};
+use super::gpu::{self, GpuInfo};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::models::Placement;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
-use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, gpu, install};
+use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, install};
 use crate::dialogs::{self, Buttons};
 use crate::engine::{CoreEvent, Events};
 use crate::strings::{self, Key};
@@ -106,9 +108,9 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
 
 fn run(cfg: &Config) -> Outcome {
     send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Preparing });
-    let gpu = gpu::detect();
-    let model = logic::pick_model(cfg.choice, gpu, cfg.turbo_rtf);
-    log::info!("speech: model {model:?} (choice {:?}, card {gpu:?}, turbo {:?}x)", cfg.choice, cfg.turbo_rtf);
+    let gpu = gpu::hardware().gpu;
+    let model = logic::pick_model(cfg.choice, gpu.kind, cfg.turbo_rtf);
+    log::info!("speech: model {model:?} (choice {:?}, card {:?}, turbo {:?}x)", cfg.choice, gpu.kind, cfg.turbo_rtf);
     if !cfg.ffmpeg.is_file() {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
@@ -140,18 +142,20 @@ fn run(cfg: &Config) -> Outcome {
     if stopped(cfg) {
         return Outcome::Cancelled;
     }
-    generate(cfg, model, gpu)
+    generate(cfg, model, &gpu)
 }
 
 /// Starts whisper-server and waits until the model is loaded.
-fn start_server(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Result<u16, Outcome> {
+fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16, Outcome> {
     let exe = catalog::WHISPER_RUNTIME.main_file(&cfg.dirs.models);
     let model_file = model.component().main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| Outcome::Failed(Fail::Engine))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
-    let args = logic::server_args(&model_file, port, threads, gpu == Gpu::None);
+    let placement = if gpu.kind == Gpu::None { Placement::Cpu } else { Placement::Gpu };
+    let args = logic::server_args(&model_file, port, threads, placement == Placement::Cpu);
+    let envs = logic::server_env(gpu, placement);
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
-    let server = Server::start(&exe, &args, log).map_err(|e| {
+    let server = Server::start(&exe, &args, &envs, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
         Outcome::Failed(Fail::Engine)
     })?;
@@ -180,7 +184,7 @@ fn nap(cfg: &Config, total: Duration) {
     }
 }
 
-fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
+fn generate(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Outcome {
     let tag = logic::spoken_tag(cfg.language.as_deref());
     let key = match cache_key_for_file(&cfg.media, i64::from(cfg.audio_index), &tag) {
         Ok(key) => key,

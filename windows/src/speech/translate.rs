@@ -19,6 +19,7 @@ use windows::Win32::Foundation::HWND;
 
 use super::coord::{Claim, Feed};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::models::Placement;
 use super::procs::{Server, ServerSlot, free_port};
 use super::{Dirs, Fail, Outcome, TFail, TOutcome, TPhase, TranslateEvent, gpu, install};
 use crate::dialogs::{self, Buttons};
@@ -236,8 +237,13 @@ fn start_llama(cfg: &Config) -> Result<u16, TOutcome> {
     let exe = catalog::LLAMA_SERVER.main_file(&cfg.dirs.models);
     let model = catalog::GEMMA_TRANSLATION.main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
+    let hw = gpu::hardware();
+    let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
+    let placement = Placement::Gpu;
+    let args = logic::llama_args(&model, port, placement, threads);
+    let envs = logic::server_env(&hw.gpu, placement);
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
-    let server = Server::start(&exe, &logic::llama_args(&model, port), log).map_err(|e| {
+    let server = Server::start(&exe, &args, &envs, log).map_err(|e| {
         log::warn!("translate: cannot start {}: {e}", exe.display());
         TOutcome::Failed(TFail::Engine)
     })?;

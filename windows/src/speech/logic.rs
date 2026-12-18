@@ -8,6 +8,9 @@ use std::path::Path;
 use lanterna_core::speech::catalog::{self, Component, ModelChoice, WhisperModel};
 use lanterna_core::{Track, TrackKind};
 
+use super::gpu::GpuInfo;
+use super::models::Placement;
+
 /// What the PC offers for the recognition, from the Vulkan devices it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gpu {
@@ -258,12 +261,44 @@ pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::
         || matches!(translating, Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating))
 }
 
-/// Arguments of `llama-server.exe` for the translation model on `127.0.0.1:<port>`: every layer on
-/// the graphics card, a context for a batch of ten lines, no web page.
-pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec!["-m".into(), model.as_os_str().to_owned(), "--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string().into()];
-    args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from));
+/// Arguments of `llama-server.exe` for the translation model on `127.0.0.1:<port>`: on the GPU,
+/// every layer offloaded; on the processor, no GPU offloading (`-ngl 0 --device none`) and the
+/// given thread count; always a context for a batch of ten lines and no web page.
+pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "-m".into(),
+        model.as_os_str().to_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string().into(),
+    ];
+    match placement {
+        Placement::Gpu => args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from)),
+        Placement::Cpu => args.extend([
+            OsString::from("-ngl"),
+            OsString::from("0"),
+            OsString::from("--device"),
+            OsString::from("none"),
+            OsString::from("-t"),
+            OsString::from(threads.to_string()),
+            OsString::from("-c"),
+            OsString::from("4096"),
+            OsString::from("--no-webui"),
+        ]),
+    }
     args
+}
+
+/// Environment overrides for `whisper-server` and `llama-server`: pins `GGML_VK_VISIBLE_DEVICES`
+/// to the Vulkan device chosen by hardware detection on the GPU path, and removes it on the
+/// processor path so the child cannot inherit a parent setting.
+pub fn server_env(gpu: &GpuInfo, placement: Placement) -> Vec<(OsString, Option<OsString>)> {
+    let value = match placement {
+        Placement::Gpu if gpu.kind != Gpu::None => Some(OsString::from(gpu.index.to_string())),
+        _ => None,
+    };
+    vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), value)]
 }
 
 /// The components a local translation needs that are not installed, the engine first.
@@ -471,9 +506,100 @@ mod tests {
 
     #[test]
     fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
-        let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200, Placement::Gpu, 6).iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(line.join(" "), "-m C:/m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(missing_translation_components(dir.path()).iter().map(|c| c.id).collect::<Vec<_>>(), ["llama-server", "gemma-3-4b-it-qat-q4_0"]);
+    }
+
+    #[test]
+    fn llama_args_for_the_gpu_keep_ngl_99() {
+        let args = llama_args(Path::new("C:/m/hy-mt3.gguf"), 8200, Placement::Gpu, 6);
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(line.join(" "), "-m C:/m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
+        assert!(!line.iter().any(|a| a == "--device" || a == "-t"));
+    }
+
+    #[test]
+    fn llama_args_for_the_processor_have_ngl_0_device_none_and_threads() {
+        let args = llama_args(Path::new("C:/m/hy-mt3.gguf"), 8201, Placement::Cpu, thread_count(12));
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            line.join(" "),
+            "-m C:/m/hy-mt3.gguf --host 127.0.0.1 --port 8201 -ngl 0 --device none -t 6 -c 4096 --no-webui"
+        );
+    }
+
+    #[test]
+    fn server_env_pins_the_chosen_index() {
+        let discrete = GpuInfo { kind: Gpu::Discrete, name: "AMD Radeon RX 6700 XT".into(), vram: 12 * super::super::gpu::GIB, index: 2 };
+        assert_eq!(
+            server_env(&discrete, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("2")))]
+        );
+        let integrated = GpuInfo { kind: Gpu::Integrated, name: "Intel Iris Xe".into(), vram: 4 * super::super::gpu::GIB, index: 0 };
+        assert_eq!(
+            server_env(&integrated, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("0")))]
+        );
+    }
+
+    #[test]
+    fn server_env_removes_the_variable_on_the_processor_path() {
+        let discrete = GpuInfo { kind: Gpu::Discrete, name: "RTX".into(), vram: 8 * super::super::gpu::GIB, index: 1 };
+        assert_eq!(
+            server_env(&discrete, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        let none = GpuInfo { kind: Gpu::None, name: String::new(), vram: 0, index: 0 };
+        assert_eq!(
+            server_env(&none, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        assert_eq!(
+            server_env(&none, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+    }
+
+    #[test]
+    fn whisper_args_are_unchanged_for_the_gpu() {
+        let args = server_args(Path::new("C:/m/ggml-turbo.bin"), 8123, 6, false);
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(line.join(" "), "-m C:/m/ggml-turbo.bin --host 127.0.0.1 --port 8123 -t 6");
+        assert!(!line.iter().any(|a| a == "-ng"));
+    }
+
+    #[test]
+    fn hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu() {
+        // Integrated GPU at Vulkan index 0, discrete GPU chosen at index 1.
+        let gpu = GpuInfo { kind: Gpu::Discrete, name: "NVIDIA RTX 4060".into(), vram: 8 * super::super::gpu::GIB, index: 1 };
+
+        // GPU path pins the discrete card's Vulkan index.
+        assert_eq!(
+            server_env(&gpu, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("1")))]
+        );
+        let gpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Gpu, 6)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(gpu_llama.windows(2).any(|w| w == ["-ngl", "99"]));
+        assert!(!gpu_llama.iter().any(|a| a == "--device"));
+
+        // CPU path clears the env override and explicitly disables GPU offloading so the iGPU is never picked up.
+        assert_eq!(
+            server_env(&gpu, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        let cpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Cpu, 6)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(cpu_llama.windows(2).any(|w| w == ["-ngl", "0"]));
+        assert!(cpu_llama.windows(2).any(|w| w == ["--device", "none"]));
+        assert!(cpu_llama.windows(2).any(|w| w == ["-t", "6"]));
+        let cpu_whisper = server_args(Path::new("w.bin"), 8123, 6, true);
+        assert!(cpu_whisper.iter().any(|a| a == "-ng"));
     }
 }

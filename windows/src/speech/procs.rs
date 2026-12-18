@@ -94,13 +94,25 @@ pub fn free_port() -> io::Result<u16> {
 }
 
 impl Server {
-    /// Starts `exe` with `args` hidden, inside a kill-on-close job. Its output goes to `log` (or
-    /// nowhere): an unread pipe would stall it.
-    pub fn start(exe: &Path, args: &[OsString], log: Option<File>) -> io::Result<Server> {
+    /// Starts `exe` with `args` and `envs` hidden, inside a kill-on-close job. Each entry in `envs`
+    /// sets the variable when `Some` and removes it from the child's environment when `None`. Its
+    /// output goes to `log` (or nowhere): an unread pipe would stall it.
+    pub fn start(
+        exe: &Path,
+        args: &[OsString],
+        envs: &[(OsString, Option<OsString>)],
+        log: Option<File>,
+    ) -> io::Result<Server> {
         let job = Job::new_kill_on_close()?;
         let mut cmd = Command::new(exe);
         // Suspended until it is in the job, so that it never runs outside it.
         cmd.args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
+        for (key, value) in envs {
+            match value {
+                Some(val) => cmd.env(key, val),
+                None => cmd.env_remove(key),
+            };
+        }
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
@@ -248,19 +260,73 @@ mod tests {
         let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(Into::into).to_vec();
         let slot = ServerSlot::default();
         assert!(slot.exited(), "an empty slot counts as gone");
-        slot.set(Server::start(&ping, &args, None).unwrap());
+        slot.set(Server::start(&ping, &args, &[], None).unwrap());
         assert!(slot.is_running() && !slot.exited());
         slot.kill();
         assert!(!slot.is_running());
 
         // A process that ends by itself is seen as exited.
         let quick: Vec<OsString> = ["-n", "1", "127.0.0.1"].map(Into::into).to_vec();
-        slot.set(Server::start(&ping, &quick, None).unwrap());
+        slot.set(Server::start(&ping, &quick, &[], None).unwrap());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !slot.exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(slot.exited());
         slot.kill();
+    }
+
+    #[test]
+    fn a_started_server_sees_the_given_environment_and_not_the_parents() {
+        struct EnvGuard {
+            key: &'static str,
+            prev: Option<OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: restoring a test-only env override after the child processes have exited.
+                unsafe {
+                    match &self.prev {
+                        Some(v) => std::env::set_var(self.key, v),
+                        None => std::env::remove_var(self.key),
+                    }
+                }
+            }
+        }
+
+        let key = "GGML_VK_VISIBLE_DEVICES";
+        let _guard = EnvGuard { key, prev: std::env::var_os(key) };
+        // SAFETY: isolated to this test; no other test reads `GGML_VK_VISIBLE_DEVICES`.
+        unsafe { std::env::set_var(key, "9") };
+
+        let dir = tempfile::tempdir().unwrap();
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let cmd = system.join("System32").join("cmd.exe");
+        let args: Vec<OsString> = ["/C", "set"].map(Into::into).to_vec();
+
+        let run_and_find = |name: &str, envs: &[(OsString, Option<OsString>)]| -> Option<String> {
+            let log_path = dir.path().join(name);
+            let log = File::create(&log_path).unwrap();
+            let mut server = Server::start(&cmd, &args, envs, Some(log)).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !server.exited() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(server.exited(), "cmd.exe did not finish in time");
+            drop(server);
+            let output = std::fs::read_to_string(&log_path).unwrap();
+            output.lines().find_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                k.eq_ignore_ascii_case(key).then(|| v.trim_end().to_string())
+            })
+        };
+
+        // Explicit value overrides the parent's "9".
+        let pinned = run_and_find("pinned.log", &[(OsString::from(key), Some(OsString::from("1")))]);
+        assert_eq!(pinned.as_deref(), Some("1"));
+
+        // `None` removes the variable so the parent's "9" is not inherited.
+        let removed = run_and_find("removed.log", &[(OsString::from(key), None)]);
+        assert_eq!(removed, None);
     }
 }
