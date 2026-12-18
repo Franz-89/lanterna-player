@@ -646,7 +646,7 @@
 ### 3.T Altri formati delle videocamere
 
 - Richiesta del 2026-12-18: valutare i formati "strani" più diffusi oltre a Insta360 (GoPro, RED e simili). Le voci sotto sono in ordine di quante persone li incontrano; quali fare e in che ordine si decide con l'utente prima di iniziare.
-- Già coperti: molte estensioni sono già riconosciute (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), e gpu-next di mpv gestisce già HDR, HLG e lo strato base Dolby Vision. Mancano `.360` (GoPro MAX), `.osv` (DJI Osmo 360), `.lrf` (anteprime DJI) e `.mod` (videocamere JVC).
+- Già coperti: molte estensioni sono già riconosciute (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), e gpu-next di mpv gestisce già HDR, HLG e lo strato base Dolby Vision. Mancano `.360` (GoPro MAX), `.lrf` (anteprime DJI) e `.mod` (videocamere JVC); `.osv` (DJI Osmo 360) è fatto.
 - Esclusi per un lettore gratuito per tutti: RED `.r3d`, ARRIRAW `.ari`, Canon `.crm`, Sony X-OCN. Servono SDK proprietari con licenze di ridistribuzione non chiare, e chi li usa lavora con programmi professionali. Blackmagic `.braw` solo se l'SDK gratuito si può ridistribuire. ProRes RAW è letto da FFmpeg 8: verificare la versione inclusa.
 - Le voci segnate "da verificare" vengono da ricerche rapide sul web, non da prove.
 
@@ -656,7 +656,10 @@
 - [ ] Video in log (DJI D-Log e D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): voce per correggere i colori verso Rec.709 con una LUT; licenze delle LUT dei produttori da verificare
 - [ ] AVCHD: aprire la cartella `BDMV` e unire le clip spezzate; aggiungere `.mod`
 - [ ] Foto in movimento: Live Photo iPhone (`.mov` accanto a `.heic`) e foto Samsung e Google con video incorporato (`.jpg` con MP4 in coda): riprodurre la parte video
-- [ ] DJI Osmo 360 `.osv` e anteprime `.lrf`: prima la riproduzione delle tracce, poi la cucitura con lo shader di 3.S (da verificare con un file vero)
+- [x] DJI Osmo 360 `.osv` a 360°: le due tracce (HEVC 10 bit 3840², una per obiettivo, nessun blocco Insta360) si uniscono come un `.insv` a due tracce e si guardano con lo shader doppio fisheye di 3.S, con obiettivi nominali (200°), senza raddrizzamento dell'orizzonte; `osv` tra le estensioni video, installer e `docs/core-spec.md`; campione sintetico `samples/insta360/CAM_20990101000000_0001_D.OSV` e test. Verificato nell'app sul file vero: panoramica unita, vista iniziale sull'obiettivo della traccia 0 (verso chi guida, nel campione)
+  - Su questo PC l'Osmo 360 non regge: mpv tiene l'orologio e l'audio al passo scartando fotogrammi (circa 11 al secondo), quindi avanzamento e ritardo A/V non bastavano a vederlo. Il controllo della velocità di 3.S conta ora anche i fotogrammi scartati (`frame-drop-count`, troppo lento se ne cadono in più di metà degli intervalli degli ultimi 3 s): l'avviso arriva dopo circa 6 s; X5 e ONE X2 senza avvisi
+- [ ] DJI Osmo 360: cucitura con la calibrazione vera (nel box `camd` o nelle tracce `djmd`, da decodificare), raddrizzamento dell'orizzonte dai dati di movimento DJI, quale obiettivo è il "davanti"
+- [ ] Anteprime DJI `.lrf` (estensione, disposizione e passaggio all'anteprima quando l'`.osv` non regge): serve un file vero
 - [ ] Video spaziali iPhone (MV-HEVC): almeno la vista base; vista stereo se FFmpeg la decodifica (da verificare)
 - [ ] Blackmagic `.braw`, solo se l'SDK si può ridistribuire gratuitamente
 - [ ] Avviso chiaro per i RAW non supportati (`.r3d`, `.ari`, `.crm`) al posto di un errore generico

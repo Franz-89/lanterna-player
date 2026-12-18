@@ -119,6 +119,7 @@ INSV_CALIB='2_456.000_480.000_480.000_0.000_0.000_90.000_456.000_1440.000_480.00
 #   VID_20990101_000001_00_002.insv  lens A track then lens B track, audio, trailer (single file, two tracks)
 #   LRV_20990101_000000_11_001.insv  lens A (left half) and lens B (right half) in one 1920x960 frame, trailer
 #   VID_20990101_000002_00_003.insv  copy of the first file; its _10_ twin is deliberately missing
+#   CAM_20990101000000_0001_D.OSV    DJI Osmo 360 style: the two-track file with NO Insta360 trailer
 mkdir -p insta360
 # Outside the lens circle the picture is black (limited-range luma 16, neutral chroma), as on a real camera.
 outside='gt(hypot(X-W/2+0.5,Y-H/2+0.5),W/2)'
@@ -147,6 +148,7 @@ cp insta360/lens-b.mp4 insta360/VID_20990101_000000_10_001.insv
 inject insta360/two-tracks.mp4 insta360/VID_20990101_000001_00_002.insv
 inject insta360/lrv.mp4 insta360/LRV_20990101_000000_11_001.insv
 cp insta360/VID_20990101_000000_00_001.insv insta360/VID_20990101_000002_00_003.insv
+cp insta360/two-tracks.mp4 insta360/CAM_20990101000000_0001_D.OSV
 rm -f insta360/lens-a.mp4 insta360/lens-b.mp4 insta360/two-tracks.mp4 insta360/lrv.mp4
 
 ls -la "$out"

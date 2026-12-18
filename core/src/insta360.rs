@@ -131,11 +131,16 @@ impl Calibration {
     }
 }
 
-/// Whether the extension is `insv` or `lrv` (case-insensitive).
+/// Whether the extension is `insv`, `lrv` or `osv` (case-insensitive). `osv` is the DJI Osmo 360
+/// dual-fisheye file: it has no Insta360 trailer but is played the same way as a two-track `.insv`.
 pub fn is_insta360_name(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("insv") || e.eq_ignore_ascii_case("lrv"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("insv") || e.eq_ignore_ascii_case("lrv") || e.eq_ignore_ascii_case("osv"))
+}
+
+fn is_osv_name(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osv"))
 }
 
 /// Parses a calibration string such as
@@ -805,6 +810,16 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let tracks = read_tracks(&mut f, len)?;
+    if is_osv_name(path) {
+        // DJI Osmo 360: one MP4 with a fisheye video track per lens and no Insta360 trailer.
+        let same_size = tracks.video.len() >= 2 && tracks.video.iter().all(|t| *t == tracks.video[0]);
+        return same_size.then_some(InsvInfo {
+            layout: Layout::TwoTracks,
+            trailer: None,
+            video_tracks: tracks.video,
+            has_audio: tracks.audio,
+        });
+    }
     // A `_00_` name with two video tracks is a one-file camera (X4/X5 name their files the same way).
     let pair = pair_parts(path).filter(|_| tracks.video.len() < 2);
 
@@ -1194,6 +1209,42 @@ mod tests {
         assert!(inspect(&mp4_file).is_none());
         assert!(inspect(&dir.join("absent.insv")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn name_check_accepts_osv_in_any_case_and_osv_is_never_a_pair_or_preview() {
+        assert!(is_insta360_name(Path::new("CAM_20250715191201_0003_D.OSV")));
+        assert!(is_insta360_name(Path::new("a.osv")));
+        for n in ["CAM_1_00_001.osv", "CAM_1_10_001.OSV", "LRV_1_11_001.osv"] {
+            assert_eq!(twin_of(Path::new(n)), None);
+            assert_eq!(lrv_original_of(Path::new(n)), None);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("CAM_1_10_001.osv");
+        std::fs::write(&p, b"x").unwrap();
+        std::fs::write(dir.path().join("CAM_1_00_001.osv"), b"x").unwrap();
+        assert_eq!(primary_of(&p), p);
+        assert!(!is_second_lens_file(&p));
+        assert_eq!(lrv_of(&p), None);
+    }
+
+    #[test]
+    fn osv_with_two_equal_tracks_is_two_tracks_without_a_trailer() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, data: Vec<u8>| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, data).unwrap();
+            p
+        };
+        let two = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 3840, 3840), trak(b"soun", b"mp4a", 0, 0)]);
+        let i = inspect(&write("CAM_20250715191201_0003_D.OSV", two)).expect("osv");
+        assert_eq!(i.layout, Layout::TwoTracks);
+        assert!(i.trailer.is_none() && i.has_audio);
+        assert_eq!(i.video_tracks, vec![VideoTrack { width: 3840, height: 3840 }; 2]);
+        // One track, or lenses of different sizes: not a dual fisheye.
+        assert!(inspect(&write("one.osv", mp4(&[trak(b"vide", b"hvc1", 3840, 3840)]))).is_none());
+        let odd = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 1920, 1920)]);
+        assert!(inspect(&write("odd.osv", odd)).is_none());
     }
 
     // --- motion data -------------------------------------------------------------------------
