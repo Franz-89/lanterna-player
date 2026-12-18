@@ -62,6 +62,8 @@ struct Run {
     handle: Handle,
     /// The cache entry of the generated text this run follows, if it follows one.
     generated: Option<String>,
+    /// True when the run only prepares the model or calibrates the processor (no subtitle track).
+    setup_only: bool,
 }
 
 /// The translated subtitle track of the loaded file.
@@ -310,6 +312,16 @@ impl App {
         self.translate_begin(target, source, false, true, false);
     }
 
+    /// Re-runs processor calibration from the settings panel without requiring a loaded film or
+    /// enabling automatic translation. Replaces the saved result only once calibration finishes.
+    pub(super) fn translation_rerun_calibration(&mut self) {
+        if self.shutting_down || self.translate.run.is_some() {
+            return;
+        }
+        let target = self.translation_target();
+        self.translate_begin(target, SubtitleSource::Setup, false, false, true);
+    }
+
     /// `announce` shows the starting message; the automatic translation has its own indicator instead.
     pub(super) fn translate_begin(
         &mut self,
@@ -378,7 +390,7 @@ impl App {
             SubtitleSource::Generated(key) => Some(key.clone()),
             _ => None,
         };
-        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated });
+        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated, setup_only });
         match source {
             SubtitleSource::Generated(key) => self.translate_spawn(translate::Config { source: Source::Generated { key: key.clone() }, source_tag: key, ..config }),
             SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
@@ -494,6 +506,7 @@ impl App {
 
     fn on_hardware(&mut self, hw: Arc<Hardware>) {
         self.auto_hardware(hw);
+        self.refresh_settings_rows();
         let current_path = self.info.as_ref().map(|i| i.path.as_str());
         if let Some(req) = self.translate.take_pending_for_hardware(current_path, self.cast_active(), self.shutting_down) {
             self.translate_begin(req.target, req.source, req.silent, req.announce, req.force_calibration);
@@ -545,8 +558,13 @@ impl App {
             }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
                 let automatic = self.auto_session(session);
-                let setup_only = self.auto_finished(session, outcome, false);
-                let generated = self.translate.run.take().and_then(|r| r.generated.map(|key| Follow { path: r.path, key, automatic }));
+                let run = self.translate.run.take();
+                let run_setup = run.as_ref().is_some_and(|r| r.setup_only);
+                let setup_only = self.auto_finished(session, outcome, false) || run_setup;
+                let generated = run.and_then(|r| r.generated.map(|key| Follow { path: r.path, key, automatic }));
+                if run_setup {
+                    self.refresh_settings_rows();
+                }
                 match outcome {
                     TOutcome::Complete if setup_only => self.auto_check(),
                     TOutcome::Complete => self.osd(Key::OsdTranslateDone),
@@ -586,6 +604,8 @@ impl App {
             TranslateEvent::Calibrated { session, check } => {
                 if accept_calibration(self.translate_session(), session, check, &mut self.settings.translation_cpu_check) {
                     self.commit_settings(true);
+                } else {
+                    self.refresh_settings_rows();
                 }
             }
             TranslateEvent::ModelsChanged => {

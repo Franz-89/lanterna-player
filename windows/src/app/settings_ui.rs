@@ -39,6 +39,7 @@ impl App {
         self.release_playlist_capture();
         self.playlist_open = false;
         self.focus_clear();
+        self.hardware_probe();
         let rows = self.settings_rows();
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
@@ -64,9 +65,23 @@ impl App {
         self.flush();
     }
 
+    pub(super) fn models_view(&self) -> settings_panel::ModelsView {
+        settings_panel::ModelsView::from_hardware(
+            self.auto.hardware.clone(),
+            crate::speech::gpu::available_ram(),
+            self.settings.translation_cpu_check.as_ref(),
+        )
+    }
+
     /// The rows of the panel for the current settings and the space the speech models use.
-    fn settings_rows(&self) -> Vec<settings_panel::Row> {
-        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space(), &self.update_check)
+    pub(super) fn settings_rows(&self) -> Vec<settings_panel::Row> {
+        settings_panel::rows_with(
+            &self.settings,
+            self.auto_update_enabled(),
+            self.speech_space(),
+            &self.update_check,
+            &self.models_view(),
+        )
     }
 
     pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -80,10 +95,14 @@ impl App {
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
+            Outcome::Changed(change) if change.row == RowId::ProcessorCheck => self.translation_rerun_calibration(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::SubtitleMode {
                         self.auto_recheck_source();
+                    }
+                    if change.row == RowId::TranslationModel {
+                        self.auto_refresh_engine();
                     }
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
@@ -147,7 +166,7 @@ impl App {
         if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
             let rows = self.settings_rows();
             if let Some(panel) = self.settings_model() {
-                panel.rows = rows;
+                panel.set_rows(rows);
                 self.dirty_settings = true;
             }
         }

@@ -867,7 +867,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
         let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
+        // Inject a discrete GPU so run() passes hardware selection and reaches the missing-model branch.
+        cfg.hardware = gpu_hardware();
         cfg.silent = true;
+        let cap = models::capacity(&cfg.hardware, gpu::available_ram(), None);
+        let plan = models::choose(cfg.choice, &cap).expect("discrete GPU must yield a viable plan");
+        assert!(!logic::missing_translation_components(&cfg.dirs.models, plan.model).is_empty());
         assert_eq!(run(&cfg), TOutcome::Declined);
     }
 
@@ -945,6 +950,64 @@ mod tests {
         let (port, served) = chat_server(1, |_| "RAW not-json".into());
         assert_eq!(translate(&cfg, default_plan(), &mut local_backend(port)), TOutcome::Failed(TFail::Service(logic::TranslateFail::Other)));
         assert_eq!(served.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_404_from_the_local_server_stops_after_a_single_attempt() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::AtomicUsize;
+
+        let dir = tempfile::tempdir().unwrap();
+        let srt = dir.path().join("a.srt");
+        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
+        let events = Events::new();
+        let cfg = config(dir.path(), &events, Source::Track(TrackSource::Srt(srt)), 60.0);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let (attempts_srv, done_srv) = (Arc::clone(&attempts), Arc::clone(&done));
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if done_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { break };
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).into_owned();
+                    if let Some(at) = text.find("\r\n\r\n") {
+                        let length = text[..at]
+                            .to_lowercase()
+                            .split("content-length: ")
+                            .nth(1)
+                            .and_then(|l| l.split("\r\n").next())
+                            .and_then(|l| l.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got.len() >= at + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                attempts_srv.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found");
+            }
+        });
+
+        let outcome = translate(&cfg, default_plan(), &mut local_backend(port));
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        handle.join().unwrap();
+
+        assert_eq!(outcome, TOutcome::Failed(TFail::Service(logic::TranslateFail::Server(404))));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1, "HTTP 404 must stop at once without retrying");
     }
 
     /// A generated entry with the lines of `0..60` s of a 100 s file; the generation is not running.

@@ -426,7 +426,7 @@ impl Ui {
             *label = crate::strings::open_file();
         }
         if let Some(settings) = &mut self.settings {
-            settings.model.rows = rows;
+            settings.model.set_rows(rows);
         }
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
@@ -814,6 +814,7 @@ impl Ui {
     }
 
     /// Panel-local rectangle of a part, converted to client pixels.
+    #[cfg(test)]
     pub fn settings_part_rect_px(&self, part: Part) -> Option<Rect> {
         let s = self.settings.as_ref()?;
         let origin = self.settings_rect_px();

@@ -135,7 +135,12 @@ pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFai
 
 /// A failure that retrying cannot fix. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    !matches!(fail, TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_))
+    match fail {
+        TranslateFail::Network | TranslateFail::Timeout => false,
+        TranslateFail::Server(401 | 403 | 404) => true,
+        TranslateFail::Server(_) => false,
+        TranslateFail::Other => true,
+    }
 }
 
 /// The language the translation goes into: the first preferred subtitle language when it is one the
@@ -484,7 +489,11 @@ mod tests {
         assert_eq!(translate_failure(&E::Io("x".into())), TranslateFail::Network);
         assert_eq!(translate_failure(&E::Parse("x".into())), TranslateFail::Other);
         assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Other);
-        assert!(is_final(TranslateFail::Other) && !is_final(TranslateFail::Network) && !is_final(TranslateFail::Timeout) && !is_final(TranslateFail::Server(500)));
+        assert!(is_final(TranslateFail::Other));
+        assert!(is_final(TranslateFail::Server(401)));
+        assert!(is_final(TranslateFail::Server(403)));
+        assert!(is_final(TranslateFail::Server(404)));
+        assert!(!is_final(TranslateFail::Network) && !is_final(TranslateFail::Timeout) && !is_final(TranslateFail::Server(500)));
     }
 
     #[test]

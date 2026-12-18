@@ -298,6 +298,20 @@ mod tests {
     }
 
     #[test]
+    fn local_transport_does_not_follow_redirects() {
+        let raw = b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:9/other\r\nContent-Length: 0\r\n\r\n".to_vec();
+        let (port, server) = serve_once(raw);
+        let resp = LocalHttp
+            .post_json(&format!("http://127.0.0.1:{port}/v1/chat/completions"), &[], b"{}", Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(resp.status, 307);
+        assert_eq!(resp.header("location"), Some("http://127.0.0.1:9/other"));
+        assert!(matches!(resp.error_for_status(), Err(SpeechError::Status { code: 307, .. })));
+        let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
+        assert!(req.starts_with("POST /v1/chat/completions HTTP/1.1"));
+    }
+
+    #[test]
     fn chat_client_over_a_real_local_socket() {
         let reply = json!({"choices": [{"message": {"content": "1. Ciao\n2. Addio"}}]}).to_string();
         let (port, server) = serve_once(ok_json(&reply));

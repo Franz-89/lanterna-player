@@ -16,7 +16,7 @@ use windows::Win32::Foundation::HWND;
 use super::coord::{Claim, Feed};
 use super::gpu::{self, GpuInfo};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
-use super::models::Placement;
+use super::models::{self, Placement};
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, install};
 use crate::dialogs::{self, Buttons};
@@ -108,9 +108,17 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
 
 fn run(cfg: &Config) -> Outcome {
     send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Preparing });
-    let gpu = gpu::hardware().gpu;
-    let model = logic::pick_model(cfg.choice, gpu.kind, cfg.turbo_rtf);
-    log::info!("speech: model {model:?} (choice {:?}, card {:?}, turbo {:?}x)", cfg.choice, gpu.kind, cfg.turbo_rtf);
+    let gpu = models::apply(&models::DebugOverrides::from_env(), &gpu::hardware()).gpu;
+    let effective = models::effective_speech_choice(cfg.choice, gpu.kind, gpu.vram);
+    let model = logic::pick_model(effective, gpu.kind, cfg.turbo_rtf);
+    log::info!(
+        "speech: model {model:?} (choice {:?}, effective {:?}, card {:?} {} MiB, turbo {:?}x)",
+        cfg.choice,
+        effective,
+        gpu.kind,
+        gpu.vram / (1024 * 1024),
+        cfg.turbo_rtf
+    );
     if !cfg.ffmpeg.is_file() {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
