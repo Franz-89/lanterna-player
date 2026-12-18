@@ -8,6 +8,7 @@ use lanterna_core::settings::WindowSize;
 use lanterna_core::{Settings, SubtitleMode};
 
 use super::layout::Rect;
+use crate::menu::SUBTITLE_SIZES;
 use crate::strings;
 use crate::theme;
 
@@ -23,7 +24,33 @@ pub enum RowId {
     WindowSize,
     SeekStep,
     VolumeStep,
+    SubtitleSize,
+    SubtitleBackground,
+    RememberRecent,
+    ClearerDialogue,
     CastQuality,
+}
+
+impl RowId {
+    /// The title of the group this row opens, if it is the first of one.
+    pub fn heading(self) -> Option<strings::Key> {
+        match self {
+            Self::RememberPosition => Some(strings::Key::MenuPlayback),
+            Self::AudioLanguage => Some(strings::Key::MenuAudio),
+            Self::SubtitleLanguage => Some(strings::Key::MenuSubtitles),
+            Self::UiLanguage => Some(strings::Key::ShortcutsWindow),
+            _ => None,
+        }
+    }
+
+    /// Space the group title takes above the row.
+    pub fn heading_height(self) -> f32 {
+        if self.heading().is_some() {
+            theme::SETTINGS_HEADING_H
+        } else {
+            0.0
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,15 +260,59 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
     let segmented =
         |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
     vec![
+        // Playback
         Row {
-            id: RowId::UiLanguage,
-            label: strings::setting_ui_language(),
-            hint: None,
-            control: Control::Stepper {
-                options: ui,
-                selected: ui_i,
+            id: RowId::RememberPosition,
+            label: strings::setting_remember(),
+            hint: Some(strings::setting_remember_hint()),
+            control: Control::Switch {
+                on: s.remember_position,
             },
         },
+        Row {
+            id: RowId::RememberRecent,
+            label: strings::remember_recent(),
+            hint: Some(strings::remember_recent_hint()),
+            control: Control::Switch {
+                on: s.remember_recent,
+            },
+        },
+        Row {
+            id: RowId::HardwareDecoding,
+            label: strings::setting_hwdec(),
+            hint: Some(strings::setting_hwdec_hint()),
+            control: Control::Switch {
+                on: s.hardware_decoding,
+            },
+        },
+        Row {
+            id: RowId::SeekStep,
+            label: strings::setting_seek_step(),
+            hint: None,
+            control: segmented(
+                SEEK_STEPS.iter().map(|v| strings::seek_step(*v)).collect(),
+                SEEK_STEPS
+                    .iter()
+                    .position(|v| *v == s.seek_step_secs)
+                    .unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::CastQuality,
+            label: strings::text(strings::Key::SettingCastQuality),
+            hint: Some(strings::text(strings::Key::SettingCastQualityHint)),
+            control: segmented(
+                CAST_QUALITIES
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                CAST_QUALITIES
+                    .iter()
+                    .position(|(q, _)| *q == s.cast_quality)
+                    .unwrap_or(0),
+            ),
+        },
+        // Audio
         Row {
             id: RowId::AudioLanguage,
             label: strings::setting_audio_language(),
@@ -251,6 +322,30 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
                 selected: audio_i,
             },
         },
+        Row {
+            id: RowId::ClearerDialogue,
+            label: strings::clearer_dialogue(),
+            hint: None,
+            control: Control::Switch {
+                on: s.clearer_dialogue,
+            },
+        },
+        Row {
+            id: RowId::VolumeStep,
+            label: strings::setting_volume_step(),
+            hint: None,
+            control: segmented(
+                VOLUME_STEPS
+                    .iter()
+                    .map(|v| strings::volume_step(*v))
+                    .collect(),
+                VOLUME_STEPS
+                    .iter()
+                    .position(|v| *v == s.volume_step)
+                    .unwrap_or(1),
+            ),
+        },
+        // Subtitles
         Row {
             id: RowId::SubtitleLanguage,
             label: strings::setting_subtitle_language(),
@@ -277,19 +372,36 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
             ),
         },
         Row {
-            id: RowId::RememberPosition,
-            label: strings::setting_remember(),
-            hint: Some(strings::setting_remember_hint()),
-            control: Control::Switch {
-                on: s.remember_position,
+            id: RowId::SubtitleSize,
+            label: strings::subtitle_size(),
+            hint: None,
+            control: Control::Stepper {
+                options: SUBTITLE_SIZES
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                selected: SUBTITLE_SIZES
+                    .iter()
+                    .position(|(size, _)| *size == s.subtitle_scale)
+                    .unwrap_or(1),
             },
         },
         Row {
-            id: RowId::HardwareDecoding,
-            label: strings::setting_hwdec(),
-            hint: Some(strings::setting_hwdec_hint()),
+            id: RowId::SubtitleBackground,
+            label: strings::subtitle_background(),
+            hint: None,
             control: Control::Switch {
-                on: s.hardware_decoding,
+                on: s.subtitle_background,
+            },
+        },
+        // Window
+        Row {
+            id: RowId::UiLanguage,
+            label: strings::setting_ui_language(),
+            hint: None,
+            control: Control::Stepper {
+                options: ui,
+                selected: ui_i,
             },
         },
         Row {
@@ -306,48 +418,6 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
                     .position(|size| *size == s.window_size)
                     .unwrap_or(1),
             },
-        },
-        Row {
-            id: RowId::SeekStep,
-            label: strings::setting_seek_step(),
-            hint: None,
-            control: segmented(
-                SEEK_STEPS.iter().map(|v| strings::seek_step(*v)).collect(),
-                SEEK_STEPS
-                    .iter()
-                    .position(|v| *v == s.seek_step_secs)
-                    .unwrap_or(0),
-            ),
-        },
-        Row {
-            id: RowId::VolumeStep,
-            label: strings::setting_volume_step(),
-            hint: None,
-            control: segmented(
-                VOLUME_STEPS
-                    .iter()
-                    .map(|v| strings::volume_step(*v))
-                    .collect(),
-                VOLUME_STEPS
-                    .iter()
-                    .position(|v| *v == s.volume_step)
-                    .unwrap_or(1),
-            ),
-        },
-        Row {
-            id: RowId::CastQuality,
-            label: strings::text(strings::Key::SettingCastQuality),
-            hint: Some(strings::text(strings::Key::SettingCastQualityHint)),
-            control: segmented(
-                CAST_QUALITIES
-                    .iter()
-                    .map(|(_, key)| strings::text(*key).to_string())
-                    .collect(),
-                CAST_QUALITIES
-                    .iter()
-                    .position(|(q, _)| *q == s.cast_quality)
-                    .unwrap_or(0),
-            ),
         },
     ]
 }
@@ -373,6 +443,15 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::WindowSize => s.window_size = WINDOW_SIZES.get(c.index).copied().unwrap_or_default(),
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
+        RowId::SubtitleSize => {
+            s.subtitle_scale = SUBTITLE_SIZES
+                .get(c.index)
+                .map(|(size, _)| *size)
+                .unwrap_or_default()
+        }
+        RowId::SubtitleBackground => s.subtitle_background = c.index == 1,
+        RowId::RememberRecent => s.remember_recent = c.index == 1,
+        RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::CastQuality => {
             s.cast_quality = CAST_QUALITIES
                 .get(c.index)
@@ -432,8 +511,14 @@ impl SettingsPanel {
         self.rows = rows_for(s);
     }
 
+    /// Top of row `i` in the content, below the title of its group when it opens one.
     pub(super) fn row_top(&self, i: usize) -> f32 {
-        theme::SETTINGS_HEADER_H + self.rows[..i].iter().map(Row::height).sum::<f32>()
+        theme::SETTINGS_HEADER_H
+            + self.rows[..i]
+                .iter()
+                .map(|r| r.height() + r.id.heading_height())
+                .sum::<f32>()
+            + self.rows.get(i).map_or(0.0, |r| r.id.heading_height())
     }
 
     /// Total height of the rows and the footnote, in dip.
@@ -652,6 +737,11 @@ impl SettingsPanel {
 mod tests {
     use super::*;
 
+    /// Position of a row in the list.
+    fn at(rows: &[Row], id: RowId) -> usize {
+        rows.iter().position(|r| r.id == id).expect("row")
+    }
+
     fn panel() -> SettingsPanel {
         let s = Settings {
             audio_languages: vec!["it".into()],
@@ -675,33 +765,84 @@ mod tests {
             ..Settings::default()
         };
         let rows = rows_for(&s);
-        assert_eq!(rows[0].id, RowId::UiLanguage);
+        let row = |id| &rows[at(&rows, id)];
         assert_eq!(
-            rows[0].selected_label(),
+            row(RowId::UiLanguage).selected_label(),
             strings::setting_ui_language_auto()
         );
-        assert_eq!(rows[1].selected_label(), "Francese");
-        assert_eq!(rows[2].selected_label(), strings::no_language());
-        assert_eq!(rows[3].selected(), 1);
-        assert_eq!(rows[4].selected(), 0);
-        assert_eq!(rows[5].selected(), 1);
-        assert_eq!(rows[6].id, RowId::WindowSize);
-        assert_eq!(rows[6].label, strings::setting_window_size());
-        assert_eq!(rows[6].hint, Some(strings::setting_window_size_hint()));
-        assert_eq!(rows[6].selected_label(), strings::window_size_double());
-        assert_eq!(rows[7].selected_label(), "10 s");
-        assert_eq!(rows[8].selected_label(), "2 %");
-        assert_eq!(rows[9].id, RowId::CastQuality);
+        assert_eq!(row(RowId::AudioLanguage).selected_label(), "Francese");
         assert_eq!(
-            rows[9].selected_label(),
+            row(RowId::SubtitleLanguage).selected_label(),
+            strings::no_language()
+        );
+        assert_eq!(row(RowId::SubtitleMode).selected(), 1);
+        assert_eq!(row(RowId::RememberPosition).selected(), 0);
+        assert_eq!(row(RowId::HardwareDecoding).selected(), 1);
+        let window = row(RowId::WindowSize);
+        assert_eq!(window.label, strings::setting_window_size());
+        assert_eq!(window.hint, Some(strings::setting_window_size_hint()));
+        assert_eq!(window.selected_label(), strings::window_size_double());
+        assert_eq!(row(RowId::SeekStep).selected_label(), "10 s");
+        assert_eq!(row(RowId::VolumeStep).selected_label(), "2 %");
+        assert_eq!(
+            row(RowId::CastQuality).selected_label(),
             strings::text(strings::Key::CastQualityAuto)
         );
     }
 
     #[test]
+    fn rows_come_in_titled_groups_and_the_new_options_round_trip() {
+        let mut s = Settings::default();
+        for (row, index) in [
+            (RowId::SubtitleSize, 3),
+            (RowId::SubtitleBackground, 1),
+            (RowId::RememberRecent, 0),
+            (RowId::ClearerDialogue, 1),
+        ] {
+            assert!(apply_change(&mut s, Change { row, index }));
+            let rows = rows_for(&s);
+            assert_eq!(rows[at(&rows, row)].selected(), index);
+        }
+        assert_eq!(s.subtitle_scale, lanterna_core::SubtitleSize::ExtraLarge);
+        assert!(s.subtitle_background && s.clearer_dialogue && !s.remember_recent);
+        let rows = rows_for(&s);
+        assert_eq!(
+            rows.iter()
+                .filter_map(|row| row.id.heading())
+                .collect::<Vec<_>>(),
+            [
+                strings::Key::MenuPlayback,
+                strings::Key::MenuAudio,
+                strings::Key::MenuSubtitles,
+                strings::Key::ShortcutsWindow
+            ]
+        );
+        // Each group starts with its own row.
+        for (heading, first) in [
+            (strings::Key::MenuAudio, RowId::AudioLanguage),
+            (strings::Key::MenuSubtitles, RowId::SubtitleLanguage),
+        ] {
+            assert_eq!(first.heading(), Some(heading));
+        }
+        // A title takes room above its row, and only above that one.
+        let p = SettingsPanel::new(rows, 700.0);
+        let gap = |i: usize| p.row_top(i) - p.row_top(i - 1) - p.rows[i - 1].height();
+        assert_eq!(
+            gap(at(&p.rows, RowId::AudioLanguage)),
+            theme::SETTINGS_HEADING_H
+        );
+        assert_eq!(gap(at(&p.rows, RowId::ClearerDialogue)), 0.0);
+    }
+
+    #[test]
     fn the_cast_quality_row_saves_the_choice() {
         let mut s = Settings::default();
-        assert_eq!(rows_for(&s)[9].option_count(), 4);
+        let at_cast = |s: &Settings| {
+            let rows = rows_for(s);
+            let i = at(&rows, RowId::CastQuality);
+            (rows[i].option_count(), rows[i].selected())
+        };
+        assert_eq!(at_cast(&s).0, 4);
         for (index, quality) in [
             (1, Quality::P1080),
             (2, Quality::P720),
@@ -711,15 +852,16 @@ mod tests {
             let row = RowId::CastQuality;
             assert!(apply_change(&mut s, Change { row, index }));
             assert_eq!(s.cast_quality, quality);
-            assert_eq!(rows_for(&s)[9].selected(), index);
+            assert_eq!(at_cast(&s).1, index);
         }
     }
 
     #[test]
     fn window_size_defaults_to_original_and_every_choice_is_written() {
         let rows = rows_for(&Settings::default());
-        assert_eq!(rows[6].option_count(), 4);
-        assert_eq!(rows[6].selected_label(), strings::window_size_original());
+        let window = &rows[at(&rows, RowId::WindowSize)];
+        assert_eq!(window.option_count(), 4);
+        assert_eq!(window.selected_label(), strings::window_size_original());
         for (index, size) in WINDOW_SIZES.into_iter().enumerate() {
             let mut s = Settings::default();
             let changed = apply_change(
@@ -868,9 +1010,12 @@ mod tests {
             "Shift+Tab wraps through the close button"
         );
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(9), "and then to the last row");
-        p.key(PanelKey::Up);
-        assert_eq!(p.focus, Stop::Row(8));
+        assert_eq!(
+            p.focus,
+            Stop::Row(p.rows.len() - 1),
+            "and then to the last row"
+        );
+        p.focus = Stop::Row(at(&p.rows, RowId::VolumeStep));
         assert_eq!(
             p.key(PanelKey::Left),
             Outcome::Changed(Change {
@@ -883,7 +1028,7 @@ mod tests {
             Outcome::None,
             "segmented rows do not wrap"
         );
-        p.focus = Stop::Row(4);
+        p.focus = Stop::Row(at(&p.rows, RowId::RememberPosition));
         assert_eq!(
             p.key(PanelKey::Activate),
             Outcome::Changed(Change {
@@ -910,15 +1055,16 @@ mod tests {
             ..Settings::default()
         };
         let mut p = SettingsPanel::new(rows_for(&s), 700.0);
-        assert_eq!(p.rows[1].selected_label(), "Olandese");
+        let audio = at(&p.rows, RowId::AudioLanguage);
+        assert_eq!(p.rows[audio].selected_label(), "Olandese");
         let mut shown = Vec::new();
         for _ in 0..3 {
-            let Outcome::Changed(c) = p.click(Part::Next(1)) else {
+            let Outcome::Changed(c) = p.click(Part::Next(audio)) else {
                 panic!("a change")
             };
             assert!(apply_change(&mut s, c));
             p.refresh(&s);
-            shown.push((p.rows[1].selected_label(), s.audio_languages[0].clone()));
+            shown.push((p.rows[audio].selected_label(), s.audio_languages[0].clone()));
         }
         assert_eq!(shown[0], ("Italiano".to_string(), "it".to_string()));
         assert_eq!(
@@ -933,9 +1079,11 @@ mod tests {
     fn steppers_wrap_and_mouse_hides_the_focus_ring() {
         let mut p = panel();
         p.focus_visible = true;
-        let last = p.rows[1].option_count() - 1;
+        let audio = at(&p.rows, RowId::AudioLanguage);
+        let mode = at(&p.rows, RowId::SubtitleMode);
+        let last = p.rows[audio].option_count() - 1;
         assert_eq!(
-            p.click(Part::Previous(1)),
+            p.click(Part::Previous(audio)),
             Outcome::Changed(Change {
                 row: RowId::AudioLanguage,
                 index: last
@@ -943,20 +1091,20 @@ mod tests {
         );
         assert!(!p.focus_visible);
         assert_eq!(
-            p.click(Part::Next(1)),
+            p.click(Part::Next(audio)),
             Outcome::Changed(Change {
                 row: RowId::AudioLanguage,
                 index: 0
             })
         );
         assert_eq!(
-            p.click(Part::Segment(3, 2)),
+            p.click(Part::Segment(mode, 2)),
             Outcome::Changed(Change {
                 row: RowId::SubtitleMode,
                 index: 2
             })
         );
-        assert_eq!(p.click(Part::Segment(3, 2)), Outcome::None);
+        assert_eq!(p.click(Part::Segment(mode, 2)), Outcome::None);
         assert_eq!(p.click(Part::Close), Outcome::Close);
     }
 

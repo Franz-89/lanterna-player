@@ -56,6 +56,14 @@ pub enum Command {
     PreviousFile,
     CycleSubtitles,
     CycleAudio,
+    /// G and H: the subtitle delay by this many milliseconds.
+    SubtitleDelay(i64),
+    /// Shift+G and Shift+H: the audio delay by this many milliseconds.
+    AudioDelay(i64),
+    /// D: clearer dialogue on or off.
+    ToggleClearerDialogue,
+    /// Ctrl+R: off, repeat the file, repeat the folder.
+    CycleRepeat,
     OpenFile,
     Screenshot,
     Quit,
@@ -237,6 +245,13 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutSpeedUp,
     ),
     row(
+        Ch('r'),
+        Ctrl,
+        C::CycleRepeat,
+        T::Playback,
+        Text::ShortcutRepeat,
+    ),
+    row(
         Key::Backspace,
         Plain,
         C::SpeedReset,
@@ -331,6 +346,27 @@ pub static BINDINGS: &[Binding] = &[
         T::Volume,
         Text::ShortcutCycleAudio,
     ),
+    row(
+        Ch('g'),
+        Shift,
+        C::AudioDelay(-50),
+        T::Volume,
+        Text::ShortcutAudioDelay,
+    ),
+    row(
+        Ch('h'),
+        Shift,
+        C::AudioDelay(50),
+        T::Volume,
+        Text::ShortcutAudioDelay,
+    ),
+    row(
+        Ch('d'),
+        Plain,
+        C::ToggleClearerDialogue,
+        T::Volume,
+        Text::ClearerDialogue,
+    ),
     // Subtitles
     row(
         Ch('s'),
@@ -338,6 +374,20 @@ pub static BINDINGS: &[Binding] = &[
         C::CycleSubtitles,
         T::Subtitles,
         Text::ShortcutCycleSubtitles,
+    ),
+    row(
+        Ch('g'),
+        Plain,
+        C::SubtitleDelay(-100),
+        T::Subtitles,
+        Text::ShortcutSubDelay,
+    ),
+    row(
+        Ch('h'),
+        Plain,
+        C::SubtitleDelay(100),
+        T::Subtitles,
+        Text::ShortcutSubDelay,
     ),
     // Window
     row_when(
@@ -626,6 +676,8 @@ pub fn repeats(cmd: Command) -> bool {
             | Command::FrameOrMinute(_)
             | Command::LookStep { .. }
             | Command::ZoomView(_)
+            | Command::SubtitleDelay(_)
+            | Command::AudioDelay(_)
     )
 }
 
@@ -642,6 +694,7 @@ pub fn works_without_media(cmd: Command) -> bool {
             | Command::VolumeStep(_)
             | Command::ToggleMute
             | Command::OpenSettings
+            | Command::ToggleClearerDialogue
     )
 }
 
@@ -835,7 +888,7 @@ mod tests {
         assert_eq!(map_key(c('f'), CTRL, false), None);
         assert_eq!(map_key(c('k'), CTRL, false), None);
         assert_eq!(map_key(Key::PageUp, CTRL, false), None);
-        assert_eq!(map_key(c('r'), CTRL, false), None);
+        assert_eq!(map_key(c('r'), ALT, false), None);
         assert_eq!(map_key(c('f'), ALT, false), None);
         assert_eq!(map_key(Key::Space, ALT, false), None);
     }
@@ -884,6 +937,8 @@ mod tests {
             Command::FrameOrMinute(1),
             Command::LookStep { yaw: 1, pitch: 0 },
             Command::ZoomView(1),
+            Command::SubtitleDelay(100),
+            Command::AudioDelay(-50),
         ] {
             assert!(repeats(cmd), "{cmd:?}");
         }
@@ -900,10 +955,35 @@ mod tests {
             Command::Quit,
             Command::OpenFile,
             Command::ResetView,
+            Command::CycleRepeat,
+            Command::ToggleClearerDialogue,
             Command::MoveFocus { backwards: false },
         ] {
             assert!(!repeats(cmd), "{cmd:?}");
         }
+    }
+
+    #[test]
+    fn delay_repeat_and_dialogue_keys_follow_the_windows_table() {
+        for (letter, sub, audio) in [('g', -100, -50), ('h', 100, 50)] {
+            assert_eq!(
+                map_key(c(letter), NONE, false),
+                Some(Command::SubtitleDelay(sub))
+            );
+            assert_eq!(
+                map_key(c(letter), SHIFT, false),
+                Some(Command::AudioDelay(audio))
+            );
+        }
+        assert_eq!(
+            map_key(c('d'), NONE, false),
+            Some(Command::ToggleClearerDialogue)
+        );
+        assert_eq!(map_key(c('r'), CTRL, false), Some(Command::CycleRepeat));
+        assert_eq!(map_key(c('r'), NONE, false), Some(Command::ResetView));
+        assert!(works_without_media(Command::ToggleClearerDialogue));
+        assert!(!works_without_media(Command::CycleRepeat));
+        assert!(!works_without_media(Command::SubtitleDelay(100)));
     }
 
     #[test]

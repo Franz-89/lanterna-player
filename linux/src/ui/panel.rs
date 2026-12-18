@@ -137,6 +137,21 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
     frame(p, f, || {
         for (i, row) in s.rows.iter().enumerate() {
             let top = s.row_top(i) - s.scroll;
+            if let Some(heading) = row.id.heading() {
+                let h = row.id.heading_height();
+                p.text(
+                    strings::text(heading),
+                    Rect::new(
+                        theme::SETTINGS_PAD,
+                        top - h,
+                        SettingsPanel::inner_w(),
+                        h - 4.0,
+                    ),
+                    Align::Left,
+                    Font::BODY,
+                    theme::WARM,
+                );
+            }
             if top < s.height && top + row.height() > theme::SETTINGS_HEADER_H {
                 draw_row(p, s, i, row);
             }

@@ -81,6 +81,8 @@ pub struct Model {
     pub header_visible: bool,
     /// The empty state is on screen (no file), so the OSD sits above the lantern.
     pub empty: bool,
+    /// How many files Continue watching has (the rows that fit in the window are shown).
+    pub recent_count: usize,
     pub osd_text: String,
     pub osd_alpha: f32,
     /// The permanent line while casting ("Casting to <TV> \u{b7} state"); empty otherwise.
@@ -180,6 +182,7 @@ impl Default for Model {
             wanted: false,
             header_visible: true,
             empty: true,
+            recent_count: 0,
             osd_text: String::new(),
             osd_alpha: 0.0,
             status: String::new(),
@@ -682,9 +685,10 @@ fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
 }
 
 /// Where the message pill starts: below the header bar while that is on screen.
-fn osd_top(m: &Model, h: f32) -> f32 {
+fn osd_top(m: &Model, w: f32, h: f32) -> f32 {
     if m.empty {
-        super::empty::osd_top(h, m.header_visible)
+        let rows = super::empty::visible_rows((w, h), m.recent_count);
+        super::empty::osd_top(h, m.header_visible, rows)
     } else if m.header_visible {
         lerp(theme::OSD_TOP, OSD_TOP_UNDER_HEADER, m.controls_t)
     } else {
@@ -698,7 +702,7 @@ fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.status, Font::OSD);
     let width = layout::osd_width(text_w, w);
     let hgt = theme::OSD_PILL_H;
-    let below_message = osd_top(m, h) + hgt + 8.0;
+    let below_message = osd_top(m, w, h) + hgt + 8.0;
     let top = if m.pip || m.audio.is_some() {
         below_message
     } else {
@@ -724,7 +728,7 @@ fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.osd_text, Font::OSD);
     let width = layout::osd_width(text_w, w);
     let hgt = theme::OSD_PILL_H;
-    let top = osd_top(m, h);
+    let top = osd_top(m, w, h);
     let a = m.osd_alpha;
     let body = Rect::new(
         (w - width) / 2.0,

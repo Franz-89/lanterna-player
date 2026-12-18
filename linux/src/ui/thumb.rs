@@ -174,6 +174,13 @@ pub enum ThumbResult {
         path: PathBuf,
         image: Option<ThumbImage>,
     },
+    /// The picture of a row of Continue watching: the frame of `position` (seconds), or the cover
+    /// of an audio file.
+    Recent {
+        path: PathBuf,
+        position: f64,
+        image: ThumbImage,
+    },
 }
 
 type Handler = Rc<dyn Fn(ThumbResult)>;
@@ -210,7 +217,15 @@ struct Slot {
     /// Cover requests have a slot of their own: leaving the seek bar cancels previews, never a
     /// cover that is still being fetched.
     cover: Latest<ThumbRequest>,
+    /// The rows of Continue watching, as `(file, position)`: produced one after the other.
+    recent: Latest<Vec<(PathBuf, f64)>>,
     stop: bool,
+}
+
+/// What the worker takes next.
+enum Job {
+    Preview(u64, ThumbRequest),
+    Recent(u64, Vec<(PathBuf, f64)>),
 }
 
 fn lock(m: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
@@ -268,6 +283,17 @@ impl ThumbWorker {
     pub fn cancel_cover(&self) {
         lock(&self.shared.slot).cover.cancel();
     }
+
+    /// Asks for the pictures of the rows of Continue watching, replacing an earlier list.
+    pub fn request_recent(&self, files: Vec<(PathBuf, f64)>) {
+        lock(&self.shared.slot).recent.put(files);
+        self.shared.cv.notify_one();
+    }
+
+    /// Forgets the rows not produced yet and the one in flight.
+    pub fn cancel_recent(&self) {
+        lock(&self.shared.slot).recent.cancel();
+    }
 }
 
 impl Drop for ThumbWorker {
@@ -279,6 +305,7 @@ impl Drop for ThumbWorker {
             slot.stop = true;
             slot.latest.cancel();
             slot.cover.cancel();
+            slot.recent.cancel();
         }
         self.shared.cv.notify_all();
         let generator = self
@@ -299,7 +326,7 @@ impl Drop for ThumbWorker {
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
     let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
-        let (generation, request) = {
+        let job = {
             let mut s = lock(&shared.slot);
             loop {
                 if s.stop {
@@ -310,10 +337,13 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     return;
                 }
                 if let Some((generation, request)) = s.cover.take() {
-                    break (generation, request);
+                    break Job::Preview(generation, request);
                 }
-                if let Some(job) = s.latest.take() {
-                    break job;
+                if let Some((generation, request)) = s.latest.take() {
+                    break Job::Preview(generation, request);
+                }
+                if let Some((generation, files)) = s.recent.take() {
+                    break Job::Recent(generation, files);
                 }
                 s = shared.cv.wait(s).unwrap_or_else(|e| e.into_inner());
             }
@@ -332,6 +362,53 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         }
         let Some(g) = generator.as_ref() else {
             continue;
+        };
+        let (generation, request) = match job {
+            Job::Preview(generation, request) => (generation, request),
+            Job::Recent(generation, files) => {
+                for (path, position) in files {
+                    // One file at a time, so a cancelled list stops after the frame in progress.
+                    let live = {
+                        let slot = lock(&shared.slot);
+                        !slot.stop && slot.recent.is_current(generation)
+                    };
+                    if !live {
+                        break;
+                    }
+                    let audio = lanterna_core::formats::kind_of_path(&path)
+                        == Some(lanterna_core::MediaKind::Audio);
+                    let produced = if audio {
+                        g.cover_art(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|found| {
+                                found.map_or(Err("no cover".to_owned()), |p| decode_cover(&p))
+                            })
+                    } else {
+                        g.thumbnail_at(&path, position)
+                            .map_err(|e| e.to_string())
+                            .and_then(|p| decode(&p))
+                    };
+                    match produced {
+                        Ok((width, height, bgra)) => {
+                            if lock(&shared.slot).recent.is_current(generation) {
+                                deliver(ThumbResult::Recent {
+                                    path: path.clone(),
+                                    position,
+                                    image: ThumbImage {
+                                        path,
+                                        bucket: 0,
+                                        width,
+                                        height,
+                                        bgra,
+                                    },
+                                });
+                            }
+                        }
+                        Err(e) => eprintln!("lanterna: recent thumbnail failed: {e}"),
+                    }
+                }
+                continue;
+            }
         };
         if request.cover {
             let image = g

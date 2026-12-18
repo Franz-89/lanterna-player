@@ -182,6 +182,8 @@ pub const SETTINGS_HEADER_H: f32 = 76.0;
 pub const SETTINGS_ROW_H: f32 = 78.0;
 pub const SETTINGS_SWITCH_ROW_H: f32 = 64.0;
 pub const SETTINGS_CONTROL_H: f32 = 40.0;
+/// Space of the title of a group of settings (Playback, Audio, Subtitles, Window).
+pub const SETTINGS_HEADING_H: f32 = 30.0;
 pub const SETTINGS_SLIDE: f32 = 30.0;
 pub const SETTINGS_FADE: Duration = Duration::from_millis(260);
 pub const SELECTED_BG: Color = Color::white(0.22);

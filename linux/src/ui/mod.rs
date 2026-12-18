@@ -20,6 +20,7 @@ mod look;
 mod menus;
 mod model;
 mod open;
+mod options;
 mod paint;
 mod panel;
 mod panel_ui;
@@ -48,6 +49,7 @@ use self::scrub::Throttle;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
 use crate::input::{Command, SMOOTH_PIXELS_PER_STEP, WheelSteps};
+use crate::recent;
 use crate::{startup, strings, theme, util, window};
 
 thread_local! {
@@ -174,6 +176,10 @@ struct State {
     pinch_last: f64,
     /// Origin of the clock of the drag samples.
     epoch: Instant,
+    /// Output devices the player listed when a menu last opened, as `(name, description)`.
+    audio_devices: Vec<(String, String)>,
+    /// Makes the thumbnails of Continue watching; it lives only while the start screen shows.
+    recent_thumbs: Option<ThumbWorker>,
     /// Size in pixels of the open video.
     video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
@@ -301,6 +307,8 @@ impl Controls {
                 pinch_last: 1.0,
                 epoch: Instant::now(),
                 video_size: (0, 0),
+                audio_devices: Vec::new(),
+                recent_thumbs: None,
                 sub_hidden: false,
                 crop: None,
                 dialog_open: false,
@@ -561,21 +569,30 @@ impl Inner {
             let weak = weak.clone();
             move || alive(&weak, |i| i.open_dialog())
         });
+        self.empty.set_on_open_recent({
+            let weak = weak.clone();
+            move |entry| {
+                alive(&weak, |i| {
+                    let resume = recent::resume_position(&entry);
+                    i.controller.open_recent(entry.path.clone(), resume);
+                })
+            }
+        });
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         drop.set_types(&[gdk::FileList::static_type(), gio::File::static_type()]);
         drop.connect_drop({
             let weak = weak.clone();
             move |_, value, _, _| {
                 let (paths, count) = open::dropped_paths(value);
-                let picked = open::pick_dropped(&paths).map(std::path::Path::to_path_buf);
-                let accepted = picked.is_some();
-                alive(&weak, |i| match picked {
-                    Some(path) => i.controller.open(path),
-                    // Something was dropped but it cannot be opened: a remote file, or only folders.
-                    None if count > 0 => {
+                let picked = open::files_to_open(&paths);
+                let accepted = !picked.is_empty();
+                alive(&weak, |i| {
+                    if accepted {
+                        i.controller.open_paths(picked);
+                    } else if count > 0 {
+                        // Something was dropped but it cannot be opened: a remote file, or only folders.
                         i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR)
                     }
-                    None => {}
                 });
                 accepted
             }
@@ -606,11 +623,13 @@ impl Inner {
     }
 
     /// Shows or hides the empty state (the window shows the lantern while nothing is open).
-    fn set_empty(&self, shown: bool) {
+    fn set_empty(self: &Rc<Self>, shown: bool) {
         self.empty.set_shown(shown);
         self.layer.with(|m| m.empty = shown);
         if shown {
             self.window.set_title(Some(window::APP_TITLE));
+            self.controller.refresh_recent();
+            self.sync_recent_view();
         }
         // Before the first video frame the layer stays undrawn (it would delay that frame), unless
         // the empty state is what is waiting to be seen.
@@ -669,8 +688,8 @@ impl Inner {
             paused: tv.as_ref().map_or(st.paused, |t| t.paused),
             volume: tv.as_ref().map_or(st.volume, |t| t.volume),
             muted: tv.as_ref().map_or(st.muted, |t| t.muted),
-            has_previous: s.folder.is_some_and(|(i, _)| i > 0),
-            has_next: s.folder.is_some_and(|(i, n)| i + 1 < n),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
             subtitles_on: st.subtitle_track.is_some(),
             cast_available,
             casting,
@@ -840,7 +859,16 @@ impl Inner {
             }
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
-            Update::Ended(_) => {
+            Update::Ended(reason) => {
+                // Repeating the folder: the last file is followed by the first.
+                if *reason == lanterna_core::EndReason::Eof
+                    && self.controller.repeat() == lanterna_core::Repeat::Folder
+                    && self.s.borrow().wanted
+                    && self.can_step_file(true)
+                {
+                    self.controller.next_in_folder_playing();
+                    return;
+                }
                 self.show_cursor();
                 self.show_controls();
             }
@@ -852,6 +880,7 @@ impl Inner {
                 if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
                     self.controller.set_aspect_override(None);
                 }
+                self.stop_recent_thumbs();
                 self.set_empty(false)
             }
             Update::Failed(_) => {
@@ -890,13 +919,60 @@ impl Inner {
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
+            Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
+            Update::Repeat(mode) => {
+                // Repeating the folder makes the previous and next buttons usable at its ends.
+                self.sync_bar();
+                self.repeat_notice(*mode)
+            }
+            Update::AudioDeviceMissing => self.osd(
+                || strings::output_device_missing().to_owned(),
+                theme::OSD_HOLD_ERROR,
+            ),
+            Update::Resumed(position) => {
+                let position = *position;
+                self.osd(move || strings::resume(position), theme::OSD_HOLD);
+            }
+            Update::Recent => self.sync_recent_view(),
             Update::Ready | Update::Error(_) | Update::Settings => {}
+        }
+    }
+
+    /// Shows the files to continue on the start screen, and asks for their thumbnails while it is
+    /// on screen.
+    pub(super) fn sync_recent_view(self: &Rc<Self>) {
+        let entries = recent::continue_entries(&self.controller.recent_entries());
+        self.layer.with(|m| m.recent_count = entries.len());
+        self.empty.set_recent(entries);
+        if self.empty.is_shown() {
+            let missing = self.empty.missing_images();
+            if !missing.is_empty() {
+                let mut s = self.s.borrow_mut();
+                let worker = s.recent_thumbs.get_or_insert_with(|| {
+                    ThumbWorker::spawn(
+                        startup::libmpv_path(),
+                        lanterna_core::default_dirs().data_dir.join("thumbnails"),
+                    )
+                });
+                worker.request_recent(missing);
+            }
+        }
+        self.layer.queue_draw();
+    }
+
+    /// Nothing on the start screen needs the thumbnail maker once a file opens: it goes, with its
+    /// second mpv.
+    fn stop_recent_thumbs(&self) {
+        let worker = self.s.borrow_mut().recent_thumbs.take();
+        if let Some(worker) = worker {
+            worker.cancel_recent();
         }
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.cast_file_loaded(&info.path);
         self.video.new_file();
+        self.stop_recent_thumbs();
         // mpv would keep a forced ratio for the next file, however it was opened (the folder
         // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
         if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
@@ -1662,6 +1738,15 @@ impl Inner {
                 self.on_cover(path, image);
                 return;
             }
+            ThumbResult::Recent {
+                path,
+                position,
+                image,
+            } => {
+                self.empty
+                    .set_recent_images(vec![(path, position, image.texture())]);
+                return;
+            }
             ThumbResult::Failed { path, bucket } => {
                 let retry_view = {
                     let mut s = self.s.borrow_mut();
@@ -1917,4 +2002,21 @@ fn track_osd(
 ) -> impl Fn() -> String + 'static {
     let (title, lang, id) = (track.title.clone(), track.lang.clone(), track.id);
     move || make(&strings::track_label(title.as_deref(), lang.as_deref(), id))
+}
+
+#[cfg(test)]
+mod render_png_tests {
+    /// Draws the start screen, the settings panel and the shortcuts panel into PNG files, to look at
+    /// them: needs a display, so it only runs on request
+    /// (`cargo test -- --ignored render_png`, in the GNOME session). GTK can be initialised on one
+    /// thread only, so all the renders run in this one test. The files go to `LANTERNA_PANEL_PNG`
+    /// (a folder, default `/tmp`).
+    #[test]
+    #[ignore = "needs a display; writes PNG files"]
+    fn render_png() {
+        gtk::init().expect("a display");
+        let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
+        super::shortcuts::tests::render_png(&dir);
+        super::empty::tests::render_png(&dir);
+    }
 }

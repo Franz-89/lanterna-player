@@ -244,6 +244,19 @@ text_functions! {
     menu_speed => MenuSpeed,
     menu_subtitles => MenuSubtitles,
     menu_video => MenuVideo,
+    clear_recent => ClearRecent,
+    clearer_dialogue => ClearerDialogue,
+    continue_watching => ContinueWatching,
+    menu_open_recent => MenuOpenRecent,
+    menu_output_device => MenuOutputDevice,
+    menu_repeat => MenuRepeat,
+    output_device_default => OutputDeviceDefault,
+    output_device_missing => OutputDeviceMissing,
+    remember_recent => RememberRecent,
+    remember_recent_hint => RememberRecentHint,
+    reset_delay => ResetDelay,
+    subtitle_background => SubtitleBackground,
+    subtitle_size => SubtitleSize,
     mode_always => ModeAlways,
     mode_auto => ModeAuto,
     mode_never => ModeNever,
@@ -334,6 +347,32 @@ pub fn seek_value(position: &str, duration: &str) -> String {
         Key::SeekValue,
         &[("position", position), ("duration", duration)],
     )
+}
+
+/// Text of `key` with the `{name}` placeholders replaced by `values`.
+pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
+    format_text(key, values)
+}
+
+/// A signed delay with the language's millisecond unit: "+100 ms", "\u{2212}50 ms", "0 ms".
+pub fn delay_ms(ms: i64) -> String {
+    let signed = match ms.cmp(&0) {
+        std::cmp::Ordering::Less => format!("\u{2212}{}", ms.unsigned_abs()),
+        std::cmp::Ordering::Equal => "0".to_owned(),
+        std::cmp::Ordering::Greater => format!("+{ms}"),
+    };
+    format_text(Key::DelayMs, &[("value", &signed)])
+}
+
+/// A menu label followed by the keys that do the same, GTK style: the keys are only a hint in the
+/// label (the key handler of the window does the work).
+pub fn menu_keys(label: &str, keys: &str) -> String {
+    format!("{label}  ({keys})")
+}
+
+/// "Resumed from 12:34".
+pub fn resume(secs: f64) -> String {
+    format_text(Key::Resume, &[("time", &crate::util::fmt_time(secs))])
 }
 
 pub fn volume(percent: f64) -> String {

@@ -647,7 +647,7 @@ fn partition(heights: &[f32], columns: usize) -> Vec<std::ops::Range<usize>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A stand-in for DirectWrite: proportional to the number of characters.
@@ -971,19 +971,14 @@ mod tests {
         assert_eq!(panel.items().len(), lines);
     }
 
-    /// Draws the panel over a stand-in for a video into PNG files, to look at it: needs a display,
-    /// so it only runs on request (`cargo test render_png -- --ignored`, in the GNOME session).
-    /// The files go to `LANTERNA_PANEL_PNG` (a folder, default `/tmp`).
-    #[test]
-    #[ignore = "needs a display; writes PNG files"]
-    fn render_png() {
+    /// Draws the panel over a stand-in for a video into PNG files in `dir`, to look at it. Called by
+    /// `ui::render_png`, which has initialised GTK.
+    pub(crate) fn render_png(dir: &str) {
         use gtk::prelude::*;
         use std::cell::RefCell;
 
-        gtk::init().expect("a display");
         strings::set_language(strings::Lang::En);
         let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
-        let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
         for (w, h) in [(1280.0_f32, 720.0_f32), (800.0, 480.0)] {
             let at = super::super::layout::panel_rect(w, h, 47.0, ShortcutsPanel::width_for(w));
             let measure = |t: &str, f: Face| match f {
