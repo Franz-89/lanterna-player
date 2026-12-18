@@ -639,7 +639,7 @@
 - [x] Avvisi con icona: triangolo giallo per gli avvisi, cerchio rosso per gli errori (file che non si apre, ecc.); avvisi ed errori restano 8 s. Prova sul X5: nessuna opzione di cache o lettura anticipata aiuta, il limite è la copia dei fotogrammi dalla scheda video (una traccia: 0,46× con copia, 1,0× senza)
 - [x] Livellare l'orizzonte con un raddrizzamento fisso dall'accelerometro (primi 10 s), voce "Raddrizza orizzonte" nel menu 360, attiva di default: verificato su X5, ONE X2 e ONE RS 1 pollice (anteprima LRV compresa)
 - [x] Raddrizzamento per X3 e X4: assi del sensore verificati su video inclinati (X3: avanti e destra invertiti rispetto al X5; X4 come il X5), corretta anche la posizione delle lenti del X4 (calibrazione in spazio 8000×6000)
-- [ ] Raddrizzamento continuo per i video in movimento (moto, bici, a mano): orientamento fotogramma per fotogramma da giroscopio e accelerometro; quello fisso dei primi 10 s non basta e su questi video non si attiva
+- [x] Raddrizzamento continuo per i video in movimento (moto, bici, a mano): orientamento fotogramma per fotogramma da giroscopio e accelerometro; quello fisso dei primi 10 s non basta e su questi video non si attiva. Fatto per X3, X4 e ONE RS 1 pollice (giroscopio verificato sui video veri); X5 e ONE X2 restano col raddrizzamento fisso finché un video adatto non ne prova il giroscopio
 - [x] Al posto della bussola, nei video a 360° una piccola sfera con i tre assi (rosso destra, verde su, blu avanti con la N) che mostra dove si guarda
 - [ ] Release e sito aggiornati
 
