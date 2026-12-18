@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lanterna_core::speech::catalog;
-use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode};
+use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode, TrackKind};
 
 use super::{App, Osd};
 use crate::dialogs::{self, Buttons};
@@ -18,7 +18,6 @@ use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};
 use crate::strings::{self, Key};
-use crate::theme;
 use windows::Win32::Foundation::HWND;
 
 /// A run in progress.
@@ -58,6 +57,10 @@ pub(super) struct SpeechUi {
     track: Option<GenTrack>,
     /// The language of the generated track, for its title.
     language: Option<String>,
+    /// The audio stream the generated track was made from.
+    stream: Option<u32>,
+    /// The audio stream playing, as last seen: a change to another one is the viewer switching audio.
+    audio: Option<u32>,
     /// The file whose cache is looked up as soon as its audio track is known.
     check_for: Option<String>,
     /// The delete dialog is open.
@@ -69,6 +72,15 @@ pub(super) struct SpeechUi {
 }
 
 impl SpeechUi {
+    /// The generated track now shows the cache entry whose language is `language`: the language and
+    /// the title of the track. Each audio track (and each forced language) has its own entry, so an
+    /// entry not detected yet has no language: the one of the entry shown before is not carried over.
+    fn shown_entry(&mut self, language: Option<String>, stream: Option<u32>) -> String {
+        self.language = language;
+        self.stream = stream;
+        track_title(self.language.as_deref())
+    }
+
     pub(super) fn new(dirs: Dirs) -> SpeechUi {
         SpeechUi {
             dirs,
@@ -77,6 +89,8 @@ impl SpeechUi {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             track: None,
             language: None,
+            stream: None,
+            audio: None,
             check_for: None,
             deleting: false,
             local: false,
@@ -264,7 +278,7 @@ impl App {
         if let Err(e) = worker::spawn(config) {
             log::warn!("speech: cannot start the thread: {e}");
             self.speech.feed.ended(feed_run);
-            self.osd_for(Key::SpeechErrorUnknown, theme::OSD_HOLD_ERROR);
+            self.osd(Osd::error(Key::SpeechErrorUnknown));
             return;
         }
         self.speech.run = Some(Run { session, path, audio_index, phase: Phase::Preparing, percent: 0, handle });
@@ -291,7 +305,10 @@ impl App {
         // earlier load of this one): the track is added again when the next chunk arrives or the cache is found.
         if self.speech.track.as_ref().is_some_and(|t| t.path != info.path) {
             self.speech.language = None;
+            self.speech.stream = None;
         }
+        // The first audio track of a load is not a switch.
+        self.speech.audio = None;
         self.speech.track = None;
         self.speech.local = logic::is_local_file(&info.path);
         // Whether the folder of the cache exists is looked at by the thread that looks for the cache, not here.
@@ -303,14 +320,18 @@ impl App {
         self.speech.check_for = lookup.then(|| info.path.clone());
     }
 
-    /// The playback state changed: the recognizer follows the position; a run ends when another
-    /// audio track is chosen; a pending cache lookup starts once the audio track is known.
+    /// The playback state changed: the recognizer follows the position; the generated subtitles follow
+    /// another audio track when it is chosen (see [`Self::speech_audio_switched`]); a pending cache lookup
+    /// starts once the audio track is known.
     pub(super) fn speech_state(&mut self) {
-        if let Some(run) = self.speech.run.as_ref() {
+        if self.speech.run.is_some() {
             self.speech.position.store(self.st.position.to_bits(), Ordering::SeqCst);
-            let index = self.info.as_ref().and_then(|i| logic::audio_stream_index(&i.tracks, self.st.audio_track));
-            if self.st.audio_track.is_some() && index.is_some() && index != Some(run.audio_index) {
-                self.speech_cancel(true);
+        }
+        let audio = self.info.as_ref().and_then(|i| logic::audio_stream_index(&i.tracks, self.st.audio_track));
+        if audio.is_some() {
+            let left = std::mem::replace(&mut self.speech.audio, audio);
+            if let Some(left) = left.filter(|l| Some(*l) != audio) {
+                self.speech_audio_switched(left);
             }
         }
         if self.speech.check_for.is_some() && self.st.audio_track.is_some() {
@@ -329,14 +350,32 @@ impl App {
         }
     }
 
+    /// The viewer switched from the audio stream `left` to the one playing now. Generated subtitles that say
+    /// what the audio said move to the new audio: the run starts again on it, which shows what is saved for
+    /// that audio at once and goes on from there. Any other subtitles stay, and so does the run that makes
+    /// them: nothing is stopped.
+    fn speech_audio_switched(&mut self, left: u32) {
+        let Some(info) = self.info.as_ref() else { return };
+        let left_language = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !t.external).nth(left as usize).and_then(|t| t.lang.clone());
+        let shown_is_generated = self.speech_track_id().is_some() && self.speech_track_id() == self.st.subtitle_track;
+        if !logic::follows_audio(shown_is_generated, self.speech.stream, self.speech.language.as_deref(), left, left_language.as_deref()) {
+            return;
+        }
+        let Some(now) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else { return };
+        if self.speech.run.as_ref().is_some_and(|r| r.audio_index == now) || !self.can_generate_subtitles() {
+            return;
+        }
+        log::info!("speech: the generated subtitles follow the audio from stream {left} to {now}");
+        self.speech_cancel(false);
+        self.speech_start();
+    }
+
     /// Adds the generated subtitles to the file as a track, or replaces the track after it grew. mpv's own
     /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again
     /// (see [`swap_track`]); it stays selected only if it was, and subtitles that were turned off stay off.
     /// The job does nothing when another file has been loaded by the time the player gets to it.
-    fn speech_show_track(&mut self, srt: PathBuf, language: Option<String>, select: bool) {
-        if language.is_some() {
-            self.speech.language = language.clone();
-        }
+    fn speech_show_track(&mut self, srt: PathBuf, language: Option<String>, stream: Option<u32>, select: bool) {
+        let title = self.speech.shown_entry(language, stream);
         let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else { return };
         let mut remove: Vec<String> = Vec::new();
         // Only the first time the track goes into the player is it selected for the viewer; when it grows later,
@@ -354,7 +393,6 @@ impl App {
         } else {
             self.speech.track = Some(GenTrack { path: path.clone(), srt: srt.clone(), loaded: None, in_flight: Some(srt.clone()), id: None, adding: true, reload: false });
         }
-        let title = track_title(language.as_deref().or(self.speech.language.as_deref()));
         let (events, file_session) = (Arc::clone(&self.events), crate::speech::file_session());
         self.engine.run("add generated subtitles", move |p| {
             if crate::speech::file_session() != file_session {
@@ -393,7 +431,8 @@ impl App {
                 }
             }
             SpeechEvent::Track { session, srt, language } if self.speech_run_is(session) => {
-                self.speech_show_track(srt, language, true);
+                let stream = self.speech.run.as_ref().map(|r| r.audio_index);
+                self.speech_show_track(srt, language, stream, true);
                 // A translation that had caught up with this text goes on.
                 self.translate_generation_grew();
                 self.auto_check();
@@ -407,15 +446,15 @@ impl App {
                 self.speech.run = None;
                 match outcome {
                     Outcome::Complete => self.osd(Key::OsdSpeechDone),
-                    Outcome::Failed(fail) => self.osd_for(failure_key(fail), theme::OSD_HOLD_ERROR),
+                    Outcome::Failed(fail) => self.osd(Osd::error(failure_key(fail))),
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
             }
-            SpeechEvent::Cached { path, srt, language } => {
+            SpeechEvent::Cached { path, srt, language, audio_index } => {
                 let current = self.info.as_ref().is_some_and(|i| i.path == path);
                 if current && self.speech.run.is_none() {
                     let select = self.st.subtitle_track.is_none() && self.settings.subtitle_mode != SubtitleMode::Off;
-                    self.speech_show_track(srt, language, select);
+                    self.speech_show_track(srt, language, Some(audio_index), select);
                     self.auto_check();
                 }
             }
@@ -437,8 +476,8 @@ impl App {
                 // The file grew while the track was being replaced.
                 if let (true, Some(track)) = (again, self.speech.track.as_ref()) {
                     let srt = track.srt.clone();
-                    let language = self.speech.language.clone();
-                    self.speech_show_track(srt, language, false);
+                    let (language, stream) = (self.speech.language.clone(), self.speech.stream);
+                    self.speech_show_track(srt, language, stream, false);
                 }
                 self.auto_check();
             }
@@ -447,7 +486,7 @@ impl App {
                 self.speech.deleting = false;
                 match result {
                     Some(true) => self.osd(Key::OsdSpeechDeleted),
-                    Some(false) => self.osd_for(Key::OsdSpeechDeleteFailed, theme::OSD_HOLD_ERROR),
+                    Some(false) => self.osd(Osd::error(Key::OsdSpeechDeleteFailed)),
                     None => {}
                 }
                 self.commit_settings(true);
@@ -465,7 +504,7 @@ impl App {
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
     pub(super) fn speech_delete_models(&mut self) {
         if logic::models_busy(self.speech.run.as_ref().map(|r| r.phase), self.translate.phase()) {
-            self.osd(Key::SpeechDeleteBusy);
+            self.osd(Osd::warning(Key::SpeechDeleteBusy));
             return;
         }
         // A run that only waits (for the playback, for the text) goes away with its server.
@@ -515,6 +554,19 @@ mod tests {
         assert_eq!(track_title(Some("")), "Generated");
         strings::set_language(Lang::It);
         assert_eq!(track_title(Some("en")), "Generati (Inglese)");
+    }
+
+    #[test]
+    fn the_language_follows_the_entry_shown_not_the_one_before() {
+        strings::set_language(Lang::En);
+        let dir = std::env::temp_dir();
+        let mut ui = SpeechUi::new(Dirs { models: dir.clone(), subtitles: dir.clone(), data: dir });
+        // The cache of the Italian audio track is shown when the file opens.
+        assert_eq!(ui.shown_entry(Some("it".into()), Some(0)), "Generated (Italian)");
+        // The audio track is changed to English and generated: its new entry has no language yet.
+        assert_eq!(ui.shown_entry(None, Some(1)), "Generated");
+        assert_eq!(ui.language, None, "the Italian of the other entry would hide the translation into Italian");
+        assert_eq!(ui.shown_entry(Some("en".into()), Some(1)), "Generated (English)");
     }
 
     #[test]

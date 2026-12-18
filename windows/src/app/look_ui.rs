@@ -1,5 +1,5 @@
 //! Interaction with 360 degree videos: drag to look around (with inertia), zoom, keyboard
-//! rotation, the animated reset and the compass. Everything runs on the UI thread and talks to the
+//! rotation, the animated reset and the orient. Everything runs on the UI thread and talks to the
 //! player directly through its cheap, non-blocking view setters.
 
 use std::time::Instant;
@@ -12,7 +12,7 @@ use crate::look360::{self, Inertia, Sample};
 use crate::strings::Key;
 use crate::theme;
 use crate::ui::anim::Target;
-use crate::ui::compass::CompassView;
+use crate::ui::orient_sphere::OrientView;
 use crate::util::Rect;
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
@@ -24,14 +24,14 @@ impl App {
         self.has_media && !self.win.audio && self.projection.is_360()
     }
 
-    /// The compass exists for 360 video outside Picture-in-Picture.
-    fn compass_shown(&self) -> bool {
+    /// The orient exists for 360 video outside Picture-in-Picture.
+    fn orient_shown(&self) -> bool {
         self.is_360() && !self.win.is_pip()
     }
 
     /// A left-button drag on the video looks around instead of moving the window.
     pub(super) fn drag_looks_around(&self) -> bool {
-        self.compass_shown()
+        self.orient_shown()
     }
 
     fn player(&self) -> Option<std::sync::Arc<Player>> {
@@ -42,47 +42,47 @@ impl App {
         self.epoch.elapsed().as_secs_f64()
     }
 
-    // ------------------------------------------------------------------ compass
+    // ------------------------------------------------------------------ orient
 
-    /// Pushes the current view to the compass. It only costs a redraw when the compass is
+    /// Pushes the current view to the orient. It only costs a redraw when the orient is
     /// on screen and the view really changed.
-    pub(super) fn sync_compass(&mut self) {
-        let view = if self.compass_shown() {
-            self.player().map(|p| p.view()).map(|v| CompassView { yaw: v.yaw as f32, fov: v.fov as f32 })
+    pub(super) fn sync_orient(&mut self) {
+        let view = if self.orient_shown() {
+            self.player().map(|p| p.view()).map(|v| OrientView { yaw: v.yaw as f32, pitch: v.pitch as f32, roll: v.roll as f32, fov: v.fov as f32 })
         } else {
             None
         };
         let visible = self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() > 0.0);
-        if self.ui.as_mut().is_some_and(|ui| ui.set_compass(view)) && visible {
+        if self.ui.as_mut().is_some_and(|ui| ui.set_orient(view)) && visible {
             self.needs_commit = true;
         }
     }
 
-    /// Whether the controls are showing and the pixel is on the compass.
-    pub(super) fn compass_hit(&self, x: i32, y: i32) -> bool {
-        self.controls_visible && self.compass_shown() && self.ui.as_ref().is_some_and(|u| u.over_compass(x, y))
+    /// Whether the controls are showing and the pixel is on the orient.
+    pub(super) fn orient_hit(&self, x: i32, y: i32) -> bool {
+        self.controls_visible && self.orient_shown() && self.ui.as_ref().is_some_and(|u| u.over_orient(x, y))
     }
 
-    pub(super) fn set_compass_hot(&mut self, hot: bool) {
-        if self.ui.as_mut().is_some_and(|ui| ui.set_compass_hot(hot)) {
+    pub(super) fn set_orient_hot(&mut self, hot: bool) {
+        if self.ui.as_mut().is_some_and(|ui| ui.set_orient_hot(hot)) {
             self.needs_commit = true;
         }
     }
 
-    pub(super) fn compass_rect_px(&self) -> Option<Rect> {
-        self.ui.as_ref().map(|u| u.compass_rect_px())
+    pub(super) fn orient_rect_px(&self) -> Option<Rect> {
+        self.ui.as_ref().map(|u| u.orient_rect_px())
     }
 
-    /// Heading and field of view (degrees) for UI Automation, `None` without a compass.
-    pub(super) fn compass_state(&self) -> Option<(u32, u32)> {
-        let v = self.ui.as_ref()?.compass_view()?;
+    /// Heading and field of view (degrees) for UI Automation, `None` without a orient.
+    pub(super) fn orient_state(&self) -> Option<(u32, u32)> {
+        let v = self.ui.as_ref()?.orient_view()?;
         Some((look360::heading_degrees(f64::from(v.yaw)), look360::fov_degrees(f64::from(v.fov))))
     }
 
     // ------------------------------------------------------------------ view changes
 
     fn view_changed(&mut self) {
-        self.sync_compass();
+        self.sync_orient();
     }
 
     /// Stops everything that moves the view by itself.
@@ -183,7 +183,7 @@ impl App {
         }
         self.end_look(false);
         self.cancel_view_motion();
-        self.sync_compass();
+        self.sync_orient();
         if p.is_360() != was_360 {
             self.osd(if p.is_360() { Key::Osd360On } else { Key::Osd360Off });
         }

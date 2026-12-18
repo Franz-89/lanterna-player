@@ -1,7 +1,8 @@
 //! 360 degree rendering: the view state, its limits and the GPU shader that draws it.
 //!
 //! The picture is drawn by `shaders/equirect.glsl`, an mpv/libplacebo user shader (hook `MAIN`) that
-//! maps the equirectangular frame to a perspective view of the size of the output. It never touches
+//! maps the equirectangular frame (or, in its `eq_mode` 1, a dual-fisheye frame: two lens circles side
+//! by side, see [`crate::projection::DualFisheye`]) to a perspective view of the size of the output. It never touches
 //! the CPU and works with hardware decoding. Its parameters are `DYNAMIC`, so moving the view only
 //! rewrites mpv's `glsl-shader-opts` (no recompilation, no new frame needed from the caller).
 //!
@@ -13,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::projection::{Projection, StereoLayout};
+use crate::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, StereoLayout};
 use crate::util::write_atomic;
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
@@ -67,17 +68,38 @@ pub fn wrap_yaw(yaw: f64) -> f64 {
     if y > 180.0 { y - 360.0 } else { y }
 }
 
-/// Value of mpv's `glsl-shader-opts` for a view of `p`.
-pub(crate) fn shader_opts(v: &ViewState, p: &Projection) -> String {
+/// Value of mpv's `glsl-shader-opts` for a view of `p`. With `level` a dual-fisheye picture is
+/// levelled by the camera's motion data ([`crate::projection::DualFisheye::level`]) before the view
+/// turns; every other picture ignores it (the levelling parameters stay the identity).
+pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String {
     let stereo = match p.stereo {
         StereoLayout::Mono => 0,
         StereoLayout::TopBottom => 1,
         StereoLayout::LeftRight => 2,
     };
-    format!(
+    let mut opts = format!(
         "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={stereo},eq_cov_h={:.4},eq_cov_v={:.4}",
         v.yaw, v.pitch, v.roll, v.fov, p.coverage_h, p.coverage_v
-    )
+    );
+    // The dual-fisheye parameters are always set (the nominal lenses in mode 0), so switching between
+    // files never leaves stale values in mpv.
+    let dual = p.kind == ProjectionKind::DualFisheye;
+    let lenses = p.lenses.filter(|_| dual).unwrap_or_else(|| DualFisheye::nominal(200.0));
+    opts.push_str(&format!(",eq_mode={}", u8::from(dual)));
+    for (i, l) in lenses.lenses.iter().enumerate() {
+        let n = i + 1;
+        opts.push_str(&format!(
+            ",eq_l{n}_u={:.6},eq_l{n}_v={:.6},eq_l{n}_r={:.6},eq_l{n}_yaw={:.4},eq_l{n}_pitch={:.4},eq_l{n}_roll={:.4},eq_l{n}_hfov={:.4}",
+            l.u, l.v, l.radius, l.yaw, l.pitch, l.roll, l.half_fov
+        ));
+    }
+    let rotation = lenses.level.filter(|_| dual && level).unwrap_or(IDENTITY);
+    for (i, row) in rotation.iter().enumerate() {
+        for (j, x) in row.iter().enumerate() {
+            opts.push_str(&format!(",eq_lv_{i}{j}={:.6}", x.clamp(-1.0, 1.0)));
+        }
+    }
+    opts
 }
 
 /// The shader, built into the crate.
@@ -137,11 +159,85 @@ mod tests {
     #[test]
     fn shader_opts_lists_every_parameter_of_the_shader() {
         let p = ProjectionOverride::Equirectangular180 { stereo: StereoLayout::TopBottom }.to_projection();
-        let o = shader_opts(&ViewState { yaw: 12.5, ..ViewState::default() }, &p);
+        let o = shader_opts(&ViewState { yaw: 12.5, ..ViewState::default() }, &p, true);
         assert!(o.contains("eq_yaw=12.5000") && o.contains("eq_stereo=1") && o.contains("eq_cov_h=180.0000"));
         // every PARAM declared by the shader is set (names must stay in step)
         for line in SHADER_SOURCE.lines().filter_map(|l| l.strip_prefix("//!PARAM ")) {
             assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
         }
+        assert!(o.contains("eq_mode=0"));
     }
+
+    #[test]
+    fn shader_opts_of_a_dual_fisheye_lists_every_parameter_and_the_lenses() {
+        let mut lenses = DualFisheye::nominal(190.0);
+        lenses.lenses[1].roll = -12.5;
+        let p = crate::projection::Projection::dual_fisheye(lenses);
+        let o = shader_opts(&ViewState::initial(&p), &p, true);
+        assert!(o.contains("eq_mode=1") && o.contains("eq_yaw=0.0000"), "{o}");
+        assert!(o.contains("eq_l1_u=0.250000") && o.contains("eq_l2_u=0.750000") && o.contains("eq_l2_yaw=180.0000"), "{o}");
+        assert!(o.contains("eq_l1_hfov=95.0000") && o.contains("eq_l2_roll=-12.5000"), "{o}");
+        for line in SHADER_SOURCE.lines().filter_map(|l| l.strip_prefix("//!PARAM ")) {
+            assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
+        }
+        // Every value lies inside the range the shader declares (mpv rejects the whole option otherwise).
+        let decl: Vec<&str> = SHADER_SOURCE.lines().collect();
+        for (i, line) in decl.iter().enumerate() {
+            let Some(name) = line.strip_prefix("//!PARAM ") else { continue };
+            let bound = |key: &str| -> f64 {
+                decl[i..].iter().find_map(|l| l.strip_prefix(key)).expect("bound").trim().parse().expect("number")
+            };
+            let value: f64 = o
+                .split(',')
+                .find_map(|kv| kv.strip_prefix(&format!("{}=", name.trim())))
+                .expect("value")
+                .parse()
+                .expect("number");
+            assert!(value >= bound("//!MINIMUM ") && value <= bound("//!MAXIMUM "), "{name}={value}");
+        }
+    }
+
+    fn lv(o: &str) -> Vec<f64> {
+        (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| o.split(',').find_map(|kv| kv.strip_prefix(&format!("eq_lv_{i}{j}="))).expect("param").parse().expect("number"))
+            .collect()
+    }
+
+    const IDENTITY_ROWS: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+    #[test]
+    fn a_levelled_dual_fisheye_sends_its_rotation_only_while_levelling_is_on() {
+        let lenses = DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-0.93, 0.17, 0.32]);
+        let rot = lenses.level.expect("level");
+        let p = crate::projection::Projection::dual_fisheye(lenses);
+        let v = ViewState::initial(&p);
+        let on = lv(&shader_opts(&v, &p, true));
+        assert!(on.iter().zip(rot.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6), "{on:?}");
+        assert_ne!(on, IDENTITY_ROWS);
+        assert_eq!(lv(&shader_opts(&v, &p, false)), IDENTITY_ROWS);
+        // Without motion data the rotation stays the identity.
+        let plain = crate::projection::Projection::dual_fisheye(DualFisheye::nominal(190.0));
+        assert_eq!(lv(&shader_opts(&v, &plain, true)), IDENTITY_ROWS);
+    }
+
+    #[test]
+    fn equirectangular_videos_are_untouched_by_the_levelling() {
+        // The options are the same with levelling on or off, the rotation the identity...
+        let p = ProjectionOverride::Equirectangular { stereo: StereoLayout::Mono }.to_projection();
+        let v = ViewState { yaw: 30.0, pitch: -10.0, ..ViewState::default() };
+        assert_eq!(shader_opts(&v, &p, true), shader_opts(&v, &p, false));
+        assert_eq!(lv(&shader_opts(&v, &p, true)), IDENTITY_ROWS);
+        // ...even for a projection that carries a level, once it is not a dual fisheye.
+        let lenses = DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (1, 1), [-0.5, 0.5, 0.5]);
+        let mut q = crate::projection::Projection::dual_fisheye(lenses);
+        q.kind = crate::projection::ProjectionKind::Equirectangular;
+        assert_eq!(lv(&shader_opts(&v, &q, true)), IDENTITY_ROWS);
+        // ...and the equirectangular path of the shader never reads it.
+        let mode0 = SHADER_SOURCE.split("vec4 hook() {").nth(1).expect("hook");
+        assert!(!mode0.contains("level(") && !mode0.contains("eq_lv_"));
+        let level_calls: Vec<_> = SHADER_SOURCE.match_indices("level(").collect();
+        assert!(level_calls.len() >= 3, "definition and the dual-fisheye calls");
+    }
+
 }

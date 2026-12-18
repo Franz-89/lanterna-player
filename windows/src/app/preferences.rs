@@ -258,7 +258,7 @@ impl App {
         if !present && !self.devices.fallback {
             self.devices.fallback = true;
             self.engine.run("audio device fallback", |p| p.mpv_command(&["set", "audio-device", "auto"]));
-            self.osd(Key::AudioDeviceMissing);
+            self.osd(super::Osd::warning(Key::AudioDeviceMissing));
         } else if present && self.devices.fallback {
             self.devices.fallback = false;
             self.engine.run("audio device back", move |p| p.mpv_command(&["set", "audio-device", &name]));

@@ -22,6 +22,8 @@ use lanterna_core::playlist::natural_cmp;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use lanterna_kit::notice::Severity;
+
 use crate::strings::Key;
 use crate::timing;
 
@@ -31,7 +33,8 @@ pub const WM_CORE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     State(PlaybackState),
-    Loaded(MediaInfo, Option<u32>),
+    /// Boxed: `MediaInfo` is far larger than every other event.
+    Loaded(Box<MediaInfo>, Option<u32>),
     /// The loaded file's track list changed (an external subtitle was added, ...).
     TracksChanged(Vec<Track>),
     Ended(EndReason),
@@ -45,7 +48,7 @@ pub enum CoreEvent {
     /// The player could not be created.
     Failed(String),
     /// String key for the on-screen display, from a worker thread.
-    Notice(Key),
+    Notice(Key, Severity),
     FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
     DelayChanged { path: String, audio: bool, ms: i64 },
     Rotated { path: String, degrees: u32, effective: u32 },
@@ -147,7 +150,7 @@ impl PlayerListener for UiListener {
         } else {
             None
         };
-        self.events.push(CoreEvent::Loaded(info, audio_width));
+        self.events.push(CoreEvent::Loaded(Box::new(info), audio_width));
     }
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
         self.events.push(CoreEvent::TracksChanged(tracks));
@@ -160,6 +163,9 @@ impl PlayerListener for UiListener {
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.events.push(CoreEvent::Projection(projection));
+    }
+    fn on_slow_playback(&self) {
+        self.events.push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
@@ -397,10 +403,10 @@ impl Engine {
         self.enqueue(
             None,
             Box::new(move |p| match f(p) {
-                Ok(()) => events.push(CoreEvent::Notice(ok)),
+                Ok(()) => events.push(CoreEvent::Notice(ok, Severity::Info)),
                 Err(e) => {
                     log::warn!("{what}: {e}");
-                    events.push(CoreEvent::Notice(failed));
+                    events.push(CoreEvent::Notice(failed, Severity::Error));
                 }
             }),
         );

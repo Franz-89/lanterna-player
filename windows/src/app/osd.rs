@@ -1,6 +1,7 @@
 //! Transient playback messages retain their data so they can be rendered in any UI language.
 
 use lanterna_core::{Repeat, Track};
+use lanterna_kit::notice::Severity;
 
 use crate::menu::Aspect;
 use crate::strings::{self, Key};
@@ -31,9 +32,28 @@ pub(super) enum Osd {
     TranslateDownload(u8),
     /// A message already in words (a failure with its reason).
     Message(String),
+    /// Another message that is a problem rather than a change.
+    Flagged(Severity, Box<Osd>),
 }
 
 impl Osd {
+    /// Something works, but degraded or only in part.
+    pub(super) fn warning(message: impl Into<Osd>) -> Osd {
+        Osd::Flagged(Severity::Warning, Box::new(message.into()))
+    }
+
+    /// An action failed.
+    pub(super) fn error(message: impl Into<Osd>) -> Osd {
+        Osd::Flagged(Severity::Error, Box::new(message.into()))
+    }
+
+    pub(super) fn severity(&self) -> Severity {
+        match self {
+            Self::Flagged(severity, _) => *severity,
+            _ => Severity::Info,
+        }
+    }
+
     pub(super) fn text(&self) -> String {
         let track_label = |track: &Option<Track>| {
             track.as_ref().map_or_else(String::new, |t| {
@@ -65,6 +85,7 @@ impl Osd {
             Self::Rotation(degrees) => strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
             Self::TranslateDownload(percent) => strings::text_with(Key::OsdTranslateDownloading, &[("percent", &percent.to_string())]),
             Self::Message(text) => text.clone(),
+            Self::Flagged(_, inner) => inner.text(),
             Self::SpeechDownload(part, percent) => {
                 let key = if *part == Part::Engine { Key::OsdSpeechDownloadingEngine } else { Key::OsdSpeechDownloadingModel };
                 strings::text_with(key, &[("percent", &percent.to_string())])
@@ -92,6 +113,15 @@ mod tests {
         strings::set_language(Lang::De);
         assert_eq!(notice.text(), strings::text_in(Lang::De, Key::SubtitlesLoaded));
         assert_eq!(chapter.text(), "Kapitel 1: Intro");
+    }
+
+    #[test]
+    fn only_flagged_messages_have_a_severity() {
+        assert_eq!(Osd::Volume(50.0).severity(), Severity::Info);
+        assert_eq!(Osd::from(Key::Muted).severity(), Severity::Info);
+        assert_eq!(Osd::warning(Key::Osd360Unsupported).severity(), Severity::Warning);
+        assert_eq!(Osd::error(Osd::Message("x".into())).severity(), Severity::Error);
+        assert_eq!(Osd::error(Osd::Message("x".into())).text(), "x");
     }
 
     #[test]

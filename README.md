@@ -71,4 +71,6 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md), then open an
 
 ## License
 
+Copyright (C) 2026 Francesco Annunziato ([@Franz-89](https://github.com/Franz-89)), author and maintainer of Lanterna.
+
 Lanterna is free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE). libmpv and FFmpeg ship under their own LGPL licences. The Lanterna name and logo are trademarks, see [TRADEMARK.md](TRADEMARK.md).

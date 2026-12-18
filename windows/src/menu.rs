@@ -93,6 +93,8 @@ pub enum Action {
     /// The 360 mode of the current file: `None` follows the file's metadata.
     Projection(Option<ProjectionOverride>),
     ResetView,
+    /// Level the horizon of Insta360 videos with the camera's motion data.
+    ToggleLevelHorizon,
     ToggleTopmost,
     TogglePip,
     OpenFile,
@@ -204,6 +206,10 @@ pub struct MenuState {
     pub projection: Option<ProjectionOverride>,
     /// The video is being shown as a sphere.
     pub is_360: bool,
+    /// The setting that levels the horizon of Insta360 videos.
+    pub level_horizon: bool,
+    /// The current video carries the motion data that levels it.
+    pub can_level: bool,
     pub topmost: bool,
     pub pip: bool,
     pub cast: CastMenu,
@@ -432,6 +438,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
         .collect();
     spherical.push(Entry::Separator);
+    spherical.push(plain(Action::ToggleLevelHorizon, strings::text(Key::LevelHorizon), s.level_horizon, s.is_360 && s.can_level));
     spherical.push(plain(
         Action::ResetView,
         strings::menu_shortcut(strings::reset_view(), "R"),
@@ -1000,6 +1007,29 @@ mod tests {
         assert!(!reset_enabled(&s));
         s.is_360 = true;
         assert!(reset_enabled(&s));
+    }
+
+    #[test]
+    fn the_level_horizon_entry_follows_the_setting_and_needs_a_levelled_360_video() {
+        let level = |s: &MenuState| match &spherical(&build(s)) {
+            Entry::Submenu { items, .. } => items.iter().find_map(|i| match i {
+                Entry::Item { action: Action::ToggleLevelHorizon, checked, enabled, label, .. } => {
+                    assert_eq!(label, strings::text(Key::LevelHorizon));
+                    Some((*checked, *enabled))
+                }
+                _ => None,
+            }),
+            _ => None,
+        };
+        let mut s = state();
+        s.level_horizon = true;
+        assert_eq!(level(&s), Some((true, false)), "not a 360 video");
+        s.is_360 = true;
+        assert_eq!(level(&s), Some((true, false)), "no motion data");
+        s.can_level = true;
+        assert_eq!(level(&s), Some((true, true)));
+        s.level_horizon = false;
+        assert_eq!(level(&s), Some((false, true)));
     }
 
     #[test]

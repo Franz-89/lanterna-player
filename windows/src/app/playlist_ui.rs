@@ -97,7 +97,7 @@ impl App {
                         Ok(true) if at_eof => p.set_paused(false),
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            events.push(crate::engine::CoreEvent::Notice(Key::ErrorOpen));
+                            events.push(crate::engine::CoreEvent::Notice(Key::ErrorOpen, lanterna_kit::notice::Severity::Error));
                             Err(e)
                         }
                     }

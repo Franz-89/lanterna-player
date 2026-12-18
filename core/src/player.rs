@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
+use crate::insta360_open;
+use crate::insta360_speed::{Sample, Verdict, Window};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::{FolderPlaylist, Repeat};
 use crate::projection::{self, Projection, ProjectionOverride};
@@ -131,6 +133,17 @@ pub struct MediaInfo {
     /// How the video is drawn: [`Projection::flat`] for ordinary videos, the spherical metadata of
     /// the file for 360 ones (`kind` tells the shell whether the player renders it).
     pub projection: Projection,
+    /// An Insta360 pair whose other lens file (`_10_` next to the `_00_` one, or the reverse) is not
+    /// on disk or cannot be used: the 360 view shows one lens and black for the other, so a shell
+    /// can name the file.
+    pub insta360_missing_twin: bool,
+    /// A file with two video tracks whose second track cannot be used (a pair with a missing or
+    /// unusable twin file is `insta360_missing_twin`): the 360 view shows one lens and black for the
+    /// other.
+    pub insta360_missing_lens: bool,
+    /// The file is playing as its low-resolution LRV preview because this PC could not play the
+    /// original in real time. `path` (and everything keyed by it) stays the original's.
+    pub insta360_preview: bool,
     /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
     /// the time the callback runs on a UI thread) as the real load point.
     pub loaded_at: Instant,
@@ -172,6 +185,9 @@ pub trait PlayerListener: Send + Sync {
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     /// The projection in use changed after loading (`Player::set_projection`). Optional.
     fn on_projection_changed(&self, _projection: Projection) {}
+    /// An Insta360 file plays slowly on this PC and has no LRV preview to fall back to: it keeps
+    /// playing in full quality. Optional.
+    fn on_slow_playback(&self) {}
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -209,6 +225,161 @@ struct FileCtx {
     observed_tracks: Option<Vec<Track>>,
     /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
     detect: Option<Receiver<Option<Projection>>>,
+    /// What `load_file` decided for an Insta360 file (all false/None for any other file).
+    insta: InstaFile,
+    /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
+    /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
+    hwdec_resync: bool,
+    /// Watches a merged Insta360 file while it plays, for a PC that cannot play it in real time.
+    watch: Option<SpeedWatch>,
+    /// The `_00_` (or single) file of the merged Insta360 file that is loaded.
+    merged_main: Option<PathBuf>,
+    /// How the merged Insta360 file that is loaded was opened (also tells where its LRV preview is).
+    merged_plan: Option<insta360_open::OpenPlan>,
+    /// Set while the LRV preview stands in for the original.
+    preview: Option<PreviewSwitch>,
+    /// The LRV preview could not be loaded and the original was loaded again: the preview is not
+    /// tried a second time for this file.
+    preview_failed: bool,
+    /// The file starts at the position the previous one had (set with `start`), so the stored
+    /// resume position does not apply.
+    position_carried: bool,
+    /// The slow-playback notice waits for the file that was loaded again after a failed preview.
+    slow_notice_pending: bool,
+    /// What the failed preview held (view, projection choice, A-B loop, added subtitles), for the
+    /// original that is loaded again.
+    returned: Option<Returned>,
+}
+
+/// The state of a preview that failed to load, handed back to the original.
+struct Returned {
+    view: ViewState,
+    override_: Option<ProjectionOverride>,
+    carried: Option<Carried>,
+}
+
+/// Readings of the playback clock of a merged Insta360 file.
+struct SpeedWatch {
+    generation: u64,
+    /// The file showed its first frame: readings before it measure loading, not playback.
+    started: bool,
+    /// The file reached its end: nothing plays until a seek takes it back.
+    ended: bool,
+    window: Window,
+    last_read: Option<Instant>,
+}
+
+/// What survives the change from an Insta360 file to its LRV preview.
+struct PreviewSwitch {
+    /// The original file: its path is what the listener, the resume store and the playlist see.
+    identity: String,
+    /// Size of the original's picture, so the window does not resize.
+    size: Option<(u32, u32)>,
+    view: ViewState,
+    override_: Option<ProjectionOverride>,
+    missing_twin: bool,
+    missing_lens: bool,
+    /// mpv drops it with the original file; put back once the preview has loaded.
+    carried: Option<Carried>,
+    /// How the original was opened and where it was, to load it again if the preview fails.
+    original: insta360_open::OpenPlan,
+    position: f64,
+    /// What the casting table is told about the original (the preview's own properties describe
+    /// another file). `None` when it could not be read.
+    cast: Option<crate::cast::CastMedia>,
+}
+
+/// The A-B loop and the added subtitle files of the original, for its LRV preview.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Carried {
+    ab_loop: Option<(f64, f64)>,
+    subtitles: Vec<CarriedSubtitle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CarriedSubtitle {
+    path: String,
+    title: Option<String>,
+    selected: bool,
+}
+
+impl Carried {
+    /// Reads what mpv holds for the file that plays.
+    fn read(mpv: &Mpv) -> Self {
+        let a = mpv.get_property_f64("ab-loop-a").ok();
+        let b = mpv.get_property_f64("ab-loop-b").ok();
+        let list = mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        Carried { ab_loop: a.zip(b), subtitles: external_subtitles(&list) }
+    }
+
+    /// Applies it to the file that has just loaded.
+    fn apply(&self, mpv: &Mpv) {
+        if let Some((a, b)) = self.ab_loop {
+            for (name, value) in [("file-local-options/ab-loop-a", a), ("file-local-options/ab-loop-b", b)] {
+                if let Err(e) = mpv.set_property_f64(name, value) {
+                    log::warn!("cannot carry the A-B loop over to the preview: {e}");
+                }
+            }
+        }
+        for sub in &self.subtitles {
+            let flag = if sub.selected { "select" } else { "auto" };
+            let mut args = vec!["sub-add", sub.path.as_str(), flag];
+            args.extend(sub.title.as_deref());
+            if let Err(e) = mpv.command(&args) {
+                log::warn!("cannot carry the subtitles {} over to the preview: {e}", sub.path);
+            }
+        }
+    }
+}
+
+/// The subtitle files added to the file that plays (dropped, picked, generated or found next to it),
+/// in track order.
+fn external_subtitles(list: &MpvNode) -> Vec<CarriedSubtitle> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|t| t.get("type").and_then(MpvNode::as_str) == Some("sub"))
+        .filter(|t| t.get("external").and_then(MpvNode::as_bool) == Some(true))
+        .filter_map(|t| {
+            let path = t.get("external-filename").and_then(MpvNode::as_str).filter(|p| !p.is_empty())?;
+            Some(CarriedSubtitle {
+                path: path.to_string(),
+                title: t.get("title").and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+                selected: t.get("selected").and_then(MpvNode::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+impl SpeedWatch {
+    fn new(generation: u64) -> Self {
+        SpeedWatch { generation, started: false, ended: false, window: Window::default(), last_read: None }
+    }
+}
+
+/// How often the watch reads mpv.
+const WATCH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// The Insta360 part of the current file's state.
+#[derive(Debug, Default, Clone, Copy)]
+struct InstaFile {
+    /// Both lenses go through a filter graph: the audio track is fixed and the other file's tracks are hidden.
+    merged: bool,
+    missing_twin: bool,
+    missing_lens: bool,
+    /// Size of the merged picture.
+    size: Option<(u32, u32)>,
+}
+
+impl InstaFile {
+    /// The state after a load attempt: the new file's when it loaded, else the previous one's.
+    fn after_load(previous: InstaFile, new: InstaFile, loaded: bool) -> InstaFile {
+        if loaded { new } else { previous }
+    }
+
+    fn from_plan(plan: Option<&insta360_open::OpenPlan>) -> InstaFile {
+        plan.map_or_else(InstaFile::default, |p| InstaFile { merged: p.merged, missing_twin: p.missing_twin, missing_lens: p.missing_lens, size: p.merged_size })
+    }
 }
 
 /// State of the 360 degree mode (see [`crate::view360`]).
@@ -224,6 +395,8 @@ struct V360 {
     active: bool,
     /// mpv options replaced by the 360 mode, restored when it ends.
     saved: Vec<(&'static str, String)>,
+    /// Level dual-fisheye pictures with the camera's motion data ([`Settings::level_horizon`]).
+    level: bool,
 }
 
 struct Shared {
@@ -273,7 +446,7 @@ impl Player {
             opt("vo", "gpu-next"),
             opt("audio-display", "no"),
             opt("deinterlace", "auto"),
-            opt("hwdec", if config.settings.hardware_decoding { "auto-safe" } else { "no" }),
+            opt("hwdec", hwdec_value(config.settings.hardware_decoding)),
             opt("osc", "no"),
             opt("osd-level", "0"),
             opt("input-default-bindings", "no"),
@@ -342,6 +515,7 @@ impl Player {
             speed: 1.0,
             ..PlaybackState::default()
         };
+        let level = config.settings.level_horizon;
         let shared = Arc::new(Shared {
             mpv,
             listener,
@@ -362,6 +536,7 @@ impl Player {
                 view: ViewState::default(),
                 active: false,
                 saved: Vec::new(),
+                level,
             }),
             v360_apply: Mutex::new(()),
             shader_path,
@@ -522,18 +697,33 @@ impl Player {
     /// Plays the selected row without replacing its playlist. Stale rows are ignored.
     pub fn play_playlist_item(&self, index: usize, path: &Path) -> Result<bool> {
         let s = self.alive()?;
+        let stale = |f: &FileCtx| {
+            f.playlist.as_ref().is_none_or(|playlist| {
+                playlist.index() == index || playlist.items().get(index).is_none_or(|item| item != path)
+            })
+        };
+        if stale(&lock(&s.file)) {
+            return Ok(false);
+        }
+        if !path.is_file() {
+            return Err(CoreError::Io(format!("not a file: {}", path.display())));
+        }
+        // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
+        let plan = s.insta_plan(path);
         {
             let mut f = lock(&s.file);
-            let Some(playlist) = &f.playlist else { return Ok(false) };
-            if playlist.index() == index || playlist.items().get(index).is_none_or(|item| item != path) {
+            if stale(&f) {
                 return Ok(false);
             }
             if !path.is_file() {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
-            s.load_file(&mut f, path, None)?;
+            let played = plan.as_ref().map_or_else(|| path.to_path_buf(), |p| p.main.clone());
+            s.load_file(&mut f, path, None, plan)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
+                // The entry names the file that plays (the `_10_` file when its pair cannot be used).
+                playlist.set_current_path(&played);
             }
         }
         s.flush_resume();
@@ -575,8 +765,13 @@ impl Player {
         }
     }
 
+    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
+    /// of the first file whatever track is selected.
     pub fn select_audio(&self, id: i64) -> Result<()> {
         let s = self.alive()?;
+        if lock(&s.file).insta.merged {
+            return Ok(());
+        }
         s.change_file_preferences(
             |mpv| mpv.set_property_i64("aid", id),
             |prefs| prefs.audio_track = Some(id),
@@ -764,14 +959,25 @@ impl Player {
             }
         };
         if old.hardware_decoding != new.hardware_decoding {
-            let value = if new.hardware_decoding { "auto-safe" } else { "no" };
-            apply(s.mpv.set_property_string("hwdec", value));
+            let mut f = lock(&s.file);
+            if f.insta.merged {
+                // The merged file keeps its copy variant (or software decoding) until it ends.
+                f.hwdec_resync = true;
+            } else {
+                apply(s.mpv.set_property_string("hwdec", hwdec_value(new.hardware_decoding)));
+            }
         }
         if old.subtitle_scale != new.subtitle_scale {
             apply(s.mpv.set_property_f64("sub-scale", new.subtitle_scale.scale()));
         }
         if old.subtitle_background != new.subtitle_background {
             apply(s.sub_style.apply(&s.mpv, new.subtitle_background));
+        }
+        if old.level_horizon != new.level_horizon {
+            lock(&s.v360).level = new.level_horizon;
+            // The view thread pushes the new parameters (only while the 360 mode is on).
+            *lock(&s.view_dirty) = true;
+            s.view_cv.notify_one();
         }
         let f = lock(&s.file);
         if old.audio_device != new.audio_device {
@@ -796,15 +1002,7 @@ impl Player {
     /// What the loaded file looks like to the casting table, read from mpv's properties.
     /// Call after the file has loaded.
     pub fn cast_media(&self) -> Result<crate::cast::CastMedia> {
-        let mpv = &self.alive()?.mpv;
-        let format = mpv.get_property_string("file-format")?;
-        let duration = mpv.get_property_f64("duration").ok();
-        let tracks = mpv.get_property_node("track-list")?;
-        let params = mpv.get_property_node("video-params").unwrap_or(MpvNode::None);
-        let param = |k: &str| params.get(k).and_then(MpvNode::as_str).map(str::to_string);
-        // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
-        let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
-        Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+        self.alive()?.cast_media()
     }
 
     /// Audio output devices mpv currently lists, as `(name, description)`. Read from the player's own
@@ -836,7 +1034,7 @@ impl Player {
         let s = self.alive()?;
         let before = lock(&s.v360).projection;
         lock(&s.v360).override_ = choice;
-        let now = s.apply_projection(true);
+        let now = s.apply_projection(None);
         if now != before {
             *lock(&s.projection_notice) = Some(now);
             *lock(&s.wake) = true;
@@ -886,6 +1084,38 @@ impl Player {
         let initial = ViewState::initial(&lock(&s.v360).projection);
         s.update_view(|_| initial);
         Ok(())
+    }
+
+    /// Test hook: behaves as if the speed check had just found this PC too slow for the loaded
+    /// Insta360 file (LRV preview when there is one, else the slow-playback notice). Does nothing
+    /// for other files.
+    #[doc(hidden)]
+    pub fn simulate_slow_playback(&self) {
+        self.simulate_slow_playback_of(self.file_generation());
+    }
+
+    /// Test hook: the same for a verdict about the file loaded as `generation`, which may have been
+    /// replaced since (the verdict is then dropped).
+    #[doc(hidden)]
+    pub fn simulate_slow_playback_of(&self, generation: u64) {
+        if let Ok(s) = self.alive() {
+            s.on_too_slow(generation);
+        }
+    }
+
+    /// Test hook: counts the files loaded so far (a verdict names the file it is about by it).
+    #[doc(hidden)]
+    pub fn file_generation(&self) -> u64 {
+        self.alive().map_or(0, |s| lock(&s.file).generation)
+    }
+
+    /// Test hook: the speed check of a merged Insta360 file is sampling playback right now.
+    #[doc(hidden)]
+    pub fn speed_watch_running(&self) -> bool {
+        self.alive().is_ok_and(|s| {
+            let f = lock(&s.file);
+            f.loaded && f.watch.as_ref().is_some_and(|w| w.started && !w.ended)
+        })
     }
 
     /// Saves the position and stops the event thread. Safe to call more than once.
@@ -973,29 +1203,83 @@ fn source_rotation(mpv: &Mpv) -> u32 {
 }
 
 impl Shared {
+    /// What the loaded file looks like to the casting table. While the LRV preview plays it is what
+    /// was read from the original, whose path and identity the cast serves.
+    fn cast_media(&self) -> Result<crate::cast::CastMedia> {
+        match lock(&self.file).preview.as_ref().map(|p| p.cast.clone()) {
+            Some(Some(media)) => return Ok(media),
+            Some(None) => return Err(CoreError::Unsupported("the original of the preview was not described".into())),
+            None => {}
+        }
+        self.read_cast_media()
+    }
+
+    /// The casting description of the file mpv has loaded, from mpv's properties.
+    fn read_cast_media(&self) -> Result<crate::cast::CastMedia> {
+        let mpv = &self.mpv;
+        let format = mpv.get_property_string("file-format")?;
+        let duration = mpv.get_property_f64("duration").ok();
+        let tracks = mpv.get_property_node("track-list")?;
+        let params = mpv.get_property_node("video-params").unwrap_or(MpvNode::None);
+        let param = |k: &str| params.get(k).and_then(MpvNode::as_str).map(str::to_string);
+        // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
+        let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
+        Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+    }
+
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let result = self.load_file(&mut lock(&self.file), path, playlist);
+        let plan = self.insta_plan(path);
+        let result = self.load_file(&mut lock(&self.file), path, playlist, plan);
         self.flush_resume();
         result
     }
 
-    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let p = path_str(path)?;
+    /// How to open `path` if it is an Insta360 file. Reads the files, so it runs before `file` is locked.
+    fn insta_plan(&self, path: &Path) -> Option<insta360_open::OpenPlan> {
+        let hardware = lock(&self.settings).hardware_decoding;
+        insta360_open::plan(path, hardware)
+    }
+
+    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>, plan: Option<insta360_open::OpenPlan>) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
+        // Insta360 files load as one picture with both lenses; any other file loads with no options.
+        let target = plan.as_ref().map_or(path, |p| p.main.as_path());
+        let target_str = path_str(target)?;
         self.record_resume(f);
-        self.mpv.command(&["loadfile", p, "replace"])?;
+        let previous = f.insta;
+        let new = InstaFile::from_plan(plan.as_ref());
+        f.insta = new;
+        let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
+            Some(plan) => self.mpv.command(&["loadfile", target_str, "replace", "-1", &plan.options]),
+            None => self.mpv.command(&["loadfile", target_str, "replace"]),
+        };
+        if let Err(e) = loaded {
+            // The plan does not apply to a file that did not load; the one still playing keeps its state.
+            f.insta = InstaFile::after_load(previous, new, false);
+            return Err(e);
+        }
         f.generation += 1;
+        f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
+        f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
+        f.watch = f.merged_main.is_some().then(|| SpeedWatch::new(f.generation));
+        f.preview = None;
+        f.preview_failed = false;
+        f.position_carried = false;
+        f.slow_notice_pending = false;
+        f.returned = None;
         f.loaded = false;
         f.key = None;
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = spawn_detection(path);
+        f.detect = spawn_detection(target);
         f.seek_flag = false;
         f.eof_notified = false;
         if let Some(mut playlist) = playlist {
+            // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
+            playlist.set_current_path(target);
             playlist.set_repeat(f.repeat);
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
@@ -1010,21 +1294,21 @@ impl Shared {
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
     /// returns it. `reset_view` (always true when the projection changed) restarts the view from the
     /// metadata direction.
-    fn apply_projection(&self, reset_view: bool) -> Projection {
+    /// Applies the projection the file and the user's override call for, looking at `view` (the
+    /// projection's initial direction when `None`).
+    fn apply_projection(&self, view: Option<ViewState>) -> Projection {
         let _serial = lock(&self.v360_apply);
-        let (projection, view, was_active) = {
+        let (projection, view, was_active, level) = {
             let mut v = lock(&self.v360);
             let projection = match v.override_ {
                 Some(o) => o.to_projection(),
                 None => v.detected.unwrap_or_else(Projection::flat),
             };
-            if reset_view || projection != v.projection {
-                v.view = ViewState::initial(&projection);
-            }
+            v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
             v.projection = projection;
-            (projection, v.view, v.active)
+            (projection, v.view, v.active, v.level)
         };
-        let opts = shader_opts(&view, &projection);
+        let opts = shader_opts(&view, &projection, level);
         match (projection.is_360(), was_active) {
             (true, false) => self.activate_360(&opts),
             (true, true) => {
@@ -1117,7 +1401,7 @@ impl Shared {
             let _serial = lock(&self.v360_apply);
             let opts = {
                 let v = lock(&self.v360);
-                v.active.then(|| shader_opts(&v.view, &v.projection))
+                v.active.then(|| shader_opts(&v.view, &v.projection, v.level))
             };
             if let Some(opts) = opts
                 && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
@@ -1287,8 +1571,23 @@ impl Shared {
             return;
         }
         let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
-        let tracks = parse_tracks(&list);
-        let path = self.mpv.get_property_string("path").unwrap_or_default();
+        let insta = f.insta;
+        if f.hwdec_resync && !insta.merged {
+            f.hwdec_resync = false;
+            let value = hwdec_value(lock(&self.settings).hardware_decoding);
+            if let Err(e) = self.mpv.set_property_string("hwdec", value) {
+                log::warn!("cannot set hwdec={value}: {e}");
+            }
+        }
+        let tracks = visible_tracks(parse_tracks(&list), insta);
+        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size, p.view, p.override_));
+        let restored = preview.as_ref().map(|p| (p.2, p.3)).or_else(|| f.returned.as_ref().map(|r| (r.view, r.override_)));
+        let preview_missing_twin = f.preview.as_ref().is_some_and(|p| p.missing_twin);
+        let preview_missing_lens = f.preview.as_ref().is_some_and(|p| p.missing_lens);
+        let path = match &preview {
+            Some((identity, ..)) => identity.clone(),
+            None => self.mpv.get_property_string("path").unwrap_or_default(),
+        };
         let key = file_key(Path::new(&path)).ok();
         let prefs = self.file_preferences(key.as_deref());
         if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
@@ -1300,16 +1599,189 @@ impl Shared {
         if let Err(e) = self.update_dialogue_filter(false) {
             log::warn!("cannot prepare the dialogue audio filter: {e}");
         }
-        lock(&self.v360).detected = detected;
-        let projection = self.apply_projection(true);
+        {
+            let mut v = lock(&self.v360);
+            v.detected = detected;
+            if let Some((_, override_)) = restored {
+                v.override_ = override_;
+            }
+        }
+        // The preview looks the same way as the original from its first frame.
+        let projection = self.apply_projection(restored.map(|r| r.0));
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
+        info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
+        info.insta360_preview = preview.is_some();
+        if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
+            (info.video_width, info.video_height) = (w, h);
+        }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
         info.video_rotation = combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
-        info.resume_position = self.apply_resume(key.as_deref(), &info);
+        // The preview carries on from where the original was; the stored position is not applied.
+        info.resume_position = if preview.is_some() || f.position_carried { None } else { self.apply_resume(key.as_deref(), &info) };
         f.key = key;
         f.guard = info.resume_position.map(|s| (s, Instant::now()));
         f.pending = Some(info);
         f.chosen = Some(choice);
+    }
+
+    /// Samples the playback clock of a merged Insta360 file while it plays, and acts once when the
+    /// PC falls behind. The X5 can play in real time for several seconds before it falls behind, so
+    /// the watch runs as long as the file plays.
+    fn watch_speed(&self) {
+        let generation = {
+            let f = lock(&self.file);
+            match &f.watch {
+                Some(w) if f.loaded && w.started && !w.ended && w.last_read.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL) => {
+                    w.generation
+                }
+                _ => return,
+            }
+        };
+        let (paused, buffering, speed) = {
+            let st = lock(&self.state);
+            (st.paused, st.buffering, st.speed)
+        };
+        // While a seek runs mpv reports its target as the playback time; waiting for the network or
+        // a disk is not this PC's decoding speed.
+        let playing = !paused && !buffering && self.mpv.get_property_bool("seeking").is_ok_and(|s| !s);
+        let sample = playing
+            .then(|| {
+                let playback = self.mpv.get_property_f64("playback-time").ok()?;
+                // Taken after the read, which waits while mpv is busy with a frame.
+                let wall = monotonic_seconds();
+                let avsync = self.mpv.get_property_f64("avsync").unwrap_or(0.0);
+                Some(Sample { wall, playback, avsync, speed })
+            })
+            .flatten();
+        let verdict = {
+            let mut f = lock(&self.file);
+            let Some(w) = f.watch.as_mut().filter(|w| w.generation == generation) else { return };
+            w.last_read = Some(Instant::now());
+            let Some(s) = sample else {
+                // Not playing (or no clock): the window starts again when playback does.
+                w.window.clear();
+                return;
+            };
+            let verdict = w.window.push(s);
+            if verdict == Verdict::TooSlow {
+                log::info!("this PC plays the Insta360 file at less than real time");
+                // Acted on once per opened file.
+                f.watch = None;
+            }
+            verdict
+        };
+        if verdict == Verdict::TooSlow {
+            self.on_too_slow(generation);
+        }
+    }
+
+    /// The PC cannot play the Insta360 file of `generation` in real time: switch to its LRV preview
+    /// when one sits next to it (same position, same view direction), else keep playing and tell the
+    /// listener. The verdict can arrive after another file was loaded: it is dropped then.
+    fn on_too_slow(&self, generation: u64) {
+        let Some(plan) = ({
+            let mut f = lock(&self.file);
+            // A verdict about a file that is gone, or about one whose preview already failed (the
+            // notice was given then), does nothing.
+            if f.generation != generation || f.preview_failed {
+                return;
+            }
+            // Acted on once per opened file, whoever decided.
+            f.watch = None;
+            f.merged_plan.clone()
+        }) else {
+            return;
+        };
+        if !self.switch_to_preview(&plan, generation) {
+            self.notify_slow(generation);
+        }
+    }
+
+    /// Tells the listener that playback is slow, unless the file changed since the verdict.
+    fn notify_slow(&self, generation: u64) {
+        if lock(&self.file).generation == generation {
+            self.call_listener("on_slow_playback", |l| l.on_slow_playback());
+        }
+    }
+
+    /// True when the LRV preview of the file `plan` opened (`generation`) is now loading.
+    fn switch_to_preview(&self, plan: &insta360_open::OpenPlan, generation: u64) -> bool {
+        // The preview was found when the file was opened: no disk is read here.
+        let Some(lrv) = plan.preview.clone() else { return false };
+        // The preview is one picture with both circles: no graph, only the start position.
+        let mut preview_plan = insta360_open::OpenPlan {
+            main: lrv.clone(),
+            options: String::new(),
+            missing_twin: false,
+            missing_lens: false,
+            merged_size: None,
+            merged: false,
+            preview: None,
+        };
+        // Read before the file lock: no lock is held while mpv is asked.
+        let carried = Carried::read(&self.mpv);
+        let cast = self.read_cast_media().ok();
+        let mut f = lock(&self.file);
+        if f.generation != generation || f.preview.is_some() || f.preview_failed || !f.loaded {
+            return false;
+        }
+        // The path as mpv reports it for the loaded file, which is what the listener was told.
+        let (position, reported) = {
+            let st = lock(&self.state);
+            (st.position.max(0.0), st.path.clone())
+        };
+        let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
+        preview_plan.options = format!("start={position:.3}");
+        let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
+        let (view, override_) = {
+            let v = lock(&self.v360);
+            (v.view, v.override_)
+        };
+        let playlist = None;
+        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan)) {
+            log::warn!("cannot switch to the preview {}: {e}", lrv.display());
+            return false;
+        }
+        f.preview = Some(PreviewSwitch {
+            identity,
+            size,
+            view,
+            override_,
+            missing_twin,
+            missing_lens,
+            carried: Some(carried),
+            original: plan.clone(),
+            position,
+            cast,
+        });
+        true
+    }
+
+    /// The LRV preview failed to load (or to play): load the original again at the same position and
+    /// tell the listener that playback is slow, once the file has loaded. The preview is not tried a
+    /// second time for this file. False when no preview was playing or the original cannot be loaded.
+    /// `loaded`: the preview had loaded before it failed (its position is then the failure position).
+    fn recover_from_failed_preview(&self, loaded: bool) -> bool {
+        let mut f = lock(&self.file);
+        let Some(p) = f.preview.as_mut() else { return false };
+        let mut plan = p.original.clone();
+        let returned = Returned { view: p.view, override_: p.override_, carried: p.carried.take() };
+        let position = if loaded { lock(&self.state).position.max(0.0) } else { p.position };
+        let main = plan.main.clone();
+        plan.options = format!("{},start={position:.3}", plan.options);
+        log::warn!("the LRV preview cannot play: loading {} again at {position:.1} s", main.display());
+        if let Err(e) = self.load_file(&mut f, &main, None, Some(plan)) {
+            log::warn!("cannot load the original again: {e}");
+            return false;
+        }
+        // The slow verdict was acted on: no second one, no second preview.
+        f.watch = None;
+        f.preview_failed = true;
+        f.position_carried = true;
+        f.slow_notice_pending = true;
+        f.returned = Some(returned);
+        true
     }
 
     fn call_listener<F: FnOnce(&dyn PlayerListener)>(&self, what: &str, f: F) {
@@ -1388,6 +1860,7 @@ impl Shared {
                 self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
             self.expire_guard();
+            self.watch_speed();
             if last_save.elapsed() >= SAVE_INTERVAL {
                 last_save = Instant::now();
                 let paused = lock(&self.state).paused;
@@ -1442,6 +1915,16 @@ impl Shared {
                 // Tell the listener first: it marks the first frame, and the property read below
                 // is a round trip to mpv's busy playloop.
                 self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
+                // The speed window starts again after every seek and start. A restart before the file
+                // loaded belongs to the previous file.
+                {
+                    let mut f = lock(&self.file);
+                    let loaded = f.loaded;
+                    if let Some(w) = f.watch.as_mut() {
+                        w.started |= loaded;
+                        w.window.clear();
+                    }
+                }
                 self.refresh_dialogue_filter();
                 // Every restart is a completed seek (or the start of playback): refresh the position
                 // even when a seek flag was already consumed by an earlier restart, because mpv does
@@ -1465,6 +1948,11 @@ impl Shared {
                 } else if self.on_property(&name, &value) {
                     *dirty = true;
                 }
+                if matches!(name.as_str(), "pause" | "speed")
+                    && let Some(w) = lock(&self.file).watch.as_mut()
+                {
+                    w.window.clear();
+                }
                 if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
                     self.refresh_dialogue_filter();
                 }
@@ -1480,8 +1968,11 @@ impl Shared {
     }
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
+        // The LRV preview reports the original's path. Taken before the state lock (file, then state).
+        let identity = if name == "path" { lock(&self.file).preview.as_ref().map(|p| p.identity.clone()) } else { None };
         let mut notify_eof = false;
         let mut save_now = false;
+        let mut rearm_watch = false;
         {
             let mut st = lock(&self.state);
             match (name, value) {
@@ -1507,6 +1998,7 @@ impl Shared {
                 ("eof-reached", MpvNode::Flag(v)) => {
                     st.eof_reached = *v;
                     notify_eof = *v;
+                    rearm_watch = !*v;
                 }
                 ("paused-for-cache", MpvNode::Flag(v)) => st.buffering = *v,
                 ("demuxer-cache-time", MpvNode::Double(v)) => {
@@ -1515,9 +2007,16 @@ impl Shared {
                     }
                     st.buffered = *v;
                 }
-                ("path", MpvNode::String(v)) => st.path = Some(v.clone()),
+                ("path", MpvNode::String(v)) => st.path = Some(identity.unwrap_or_else(|| v.clone())),
                 ("path", MpvNode::None) => st.path = None,
                 _ => return false,
+            }
+        }
+        if rearm_watch {
+            // Playing again after the end (a seek back): the speed watch looks at it again.
+            if let Some(w) = lock(&self.file).watch.as_mut() {
+                w.ended = false;
+                w.window.clear();
             }
         }
         if save_now {
@@ -1537,6 +2036,9 @@ impl Shared {
                 return;
             }
             f.eof_notified = true;
+            if let Some(w) = f.watch.as_mut() {
+                w.ended = true;
+            }
             if let Some(key) = f.key.as_deref() {
                 lock(&self.resume).clear_position(key);
             }
@@ -1549,7 +2051,11 @@ impl Shared {
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
-                lock(&self.file).loaded = false;
+                let was_loaded = std::mem::replace(&mut lock(&self.file).loaded, false);
+                if self.recover_from_failed_preview(was_loaded) {
+                    *dirty = true;
+                    return;
+                }
                 let msg = error.unwrap_or_else(|| "unknown error".to_string());
                 self.call_listener("on_error", |l| l.on_error(format!("cannot play file: {msg}")));
                 self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
@@ -1600,15 +2106,32 @@ impl Shared {
                 st.audio_track = c.audio;
                 st.subtitle_track = c.subtitle;
             }
-            info
+            drop(st);
+            let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            (info, carried, f.generation)
         };
+        let (info, carried, generation) = info;
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        if let Some(carried) = carried {
+            // Only onto the file it was taken for; the lock keeps another load from slipping in.
+            let f = lock(&self.file);
+            if f.generation == generation {
+                carried.apply(&self.mpv);
+            }
+        }
+        let notice = {
+            let mut f = lock(&self.file);
+            f.generation == generation && std::mem::take(&mut f.slow_notice_pending)
+        };
+        if notice {
+            self.notify_slow(generation);
+        }
     }
 
     /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
     /// from what it knows.
     fn on_track_list(&self, value: &MpvNode) {
-        let tracks = parse_tracks(value);
+        let tracks = visible_tracks(parse_tracks(value), lock(&self.file).insta);
         let changed = {
             let mut f = lock(&self.file);
             f.observed_tracks = Some(tracks.clone());
@@ -1622,6 +2145,26 @@ impl Shared {
             self.call_listener("on_tracks_changed", |l| l.on_tracks_changed(tracks));
         }
     }
+}
+
+/// mpv's `hwdec` for the user's hardware decoding setting.
+fn hwdec_value(on: bool) -> &'static str {
+    if on { "auto-safe" } else { "no" }
+}
+
+/// With both lenses merged by a filter graph the audio comes from the first file; the audio of the
+/// other file (an external track) is not in the graph, so it is not offered.
+fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
+    if insta.merged {
+        tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
+    }
+    tracks
+}
+
+/// Seconds on a clock that only moves forward.
+fn monotonic_seconds() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
@@ -1689,6 +2232,9 @@ fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, 
         chapters,
         resume_position: None,
         projection,
+        insta360_missing_twin: false,
+        insta360_missing_lens: false,
+        insta360_preview: false,
         loaded_at: Instant::now(),
     }
 }
@@ -1794,8 +2340,58 @@ fn subtitle_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_speed_watch_waits_for_the_first_frame() {
+        let w = SpeedWatch::new(3);
+        assert!(!w.started, "readings before the first frame measure loading, not playback");
+        assert_eq!(w.generation, 3);
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_state_of_the_file_still_playing() {
+        let playing = InstaFile { merged: true, missing_twin: true, missing_lens: false, size: Some((10, 5)) };
+        let kept = InstaFile::after_load(playing, InstaFile::default(), false);
+        assert!(kept.merged && kept.missing_twin && kept.size == Some((10, 5)));
+        assert!(!InstaFile::after_load(playing, InstaFile::default(), true).merged);
+    }
+
+    #[test]
+    fn a_file_without_an_insta360_plan_has_no_merged_state() {
+        let none = InstaFile::from_plan(None);
+        assert!(!none.merged && !none.missing_twin && none.size.is_none());
+    }
+
     fn map(items: Vec<(&str, MpvNode)>) -> MpvNode {
         MpvNode::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    #[test]
+    fn the_preview_carries_the_added_subtitle_files_in_track_order() {
+        let sub = |id: i64, external: bool, file: &str, title: &str, selected: bool| {
+            map(vec![
+                ("type", MpvNode::String("sub".into())),
+                ("id", MpvNode::Int(id)),
+                ("external", MpvNode::Flag(external)),
+                ("external-filename", MpvNode::String(file.into())),
+                ("title", MpvNode::String(title.into())),
+                ("selected", MpvNode::Flag(selected)),
+            ])
+        };
+        let list = MpvNode::Array(vec![
+            map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(1))]),
+            sub(1, false, "", "embedded", false),
+            sub(2, true, "C:/a b/speech.srt", "Speech", false),
+            sub(3, true, "C:/x.ass", "", true),
+            sub(4, true, "", "no file", false),
+        ]);
+        assert_eq!(
+            external_subtitles(&list),
+            vec![
+                CarriedSubtitle { path: "C:/a b/speech.srt".into(), title: Some("Speech".into()), selected: false },
+                CarriedSubtitle { path: "C:/x.ass".into(), title: None, selected: true },
+            ]
+        );
+        assert!(external_subtitles(&MpvNode::None).is_empty());
     }
 
     #[test]

@@ -70,6 +70,16 @@ pub fn audio_stream_index(tracks: &[Track], aid: Option<i64>) -> Option<u32> {
     own.enumerate().find(|(_, t)| t.id == aid).map(|(i, _)| i as u32)
 }
 
+/// The viewer left the audio stream `left` for another: whether the generated subtitles move to the new
+/// audio. They do when they are the subtitles shown and say what that audio said: they were made from it,
+/// or they are in its language. Any other subtitles (a translation, English text under Italian audio)
+/// stay what they are, and the generation that feeds them goes on.
+pub fn follows_audio(shown_is_generated: bool, generated_stream: Option<u32>, generated_language: Option<&str>, left: u32, left_language: Option<&str>) -> bool {
+    let Some(stream) = generated_stream.filter(|_| shown_is_generated) else { return false };
+    let same_language = generated_language.zip(left_language).is_some_and(|(g, l)| lanterna_core::speech::lang::is_same_language(g, l));
+    stream == left || same_language
+}
+
 /// The file has an audio stream of its own to recognize.
 pub fn has_audio(tracks: &[Track]) -> bool {
     tracks.iter().any(|t| t.kind == TrackKind::Audio && !t.external)
@@ -452,6 +462,21 @@ mod tests {
         assert!(!is_local_file("\\\\server") && !is_local_file("\\\\?\\pipe\\x"));
         assert!(is_local_file("C:\\Films\\a.mkv") && is_local_file("d:/films/a.mkv"));
         assert!(is_local_file("\\\\nas\\share\\a.mkv"));
+    }
+
+    #[test]
+    fn generated_subtitles_of_the_audio_left_follow_the_new_audio() {
+        // Italian audio with its own generated subtitles shown: they move to the new audio.
+        assert!(follows_audio(true, Some(0), Some("it"), 0, Some("ita")));
+        assert!(follows_audio(true, Some(0), None, 0, None), "the same stream needs no language");
+        // Another stream in the same language (a commentary in Italian, say).
+        assert!(follows_audio(true, Some(2), Some("it"), 0, Some("ita")));
+        // Italian audio with English generated subtitles: switching to German keeps them English.
+        assert!(!follows_audio(true, Some(1), Some("en"), 0, Some("ita")));
+        assert!(!follows_audio(true, Some(1), None, 0, Some("ita")), "an unknown language does not follow");
+        // Other subtitles shown (a translation, a track of the file, none): the generation goes on.
+        assert!(!follows_audio(false, Some(0), Some("it"), 0, Some("ita")));
+        assert!(!follows_audio(true, None, None, 0, None));
     }
 
     #[test]

@@ -258,8 +258,8 @@ pub struct App {
     inertia_t: Instant,
     /// Start and end of the running animated reset of the view.
     view_reset: Option<(ViewState, ViewState)>,
-    /// The left button went down on the compass.
-    compass_pressed: bool,
+    /// The left button went down on the orient.
+    orient_pressed: bool,
     /// Origin of the seconds in drag samples.
     epoch: Instant,
 
@@ -443,7 +443,7 @@ impl App {
             inertia: None,
             inertia_t: Instant::now(),
             view_reset: None,
-            compass_pressed: false,
+            orient_pressed: false,
             epoch: Instant::now(),
             shutting_down: false,
             closing_engine: false,
@@ -914,7 +914,7 @@ impl App {
 
     fn redraw_all(&mut self) {
         self.sync_bar();
-        self.sync_compass();
+        self.sync_orient();
         let (title, empty) = (self.title.clone(), self.empty_visible());
         let t = if self.controls_visible { 1.0 } else { self.ui.as_ref().map_or(0.0, Ui::controls_t) };
         self.with_ui(|ui| {
@@ -1047,8 +1047,11 @@ impl App {
 
     // ------------------------------------------------------------------ OSD
 
+    /// Shows a notice; warnings and errors stay longer than plain changes.
     fn osd(&mut self, message: impl Into<Osd>) {
-        self.osd_for(message, theme::OSD_HOLD);
+        let message = message.into();
+        let hold = message.severity().hold();
+        self.osd_for(message, hold);
     }
 
     /// Like [`App::osd`], staying visible for `hold` before fading out.
@@ -1066,8 +1069,8 @@ impl App {
 
     fn refresh_osd(&mut self) {
         if let Some(message) = &self.osd_message {
-            let text = message.text();
-            self.with_ui(|ui| ui.set_osd_text(&text));
+            let (text, severity) = (message.text(), message.severity());
+            self.with_ui(|ui| ui.set_osd(&text, severity));
         }
     }
 
@@ -1180,7 +1183,7 @@ impl App {
             || self.pressed.is_some()
             || self.focus.is_some()
             || self.look.is_some()
-            || self.compass_pressed;
+            || self.orient_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.
             let wait = if busy { 500 } else { theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).as_millis().max(30) as u32 };
@@ -1204,7 +1207,7 @@ impl App {
             }
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
-                CoreEvent::Loaded(info, audio_width) => self.on_loaded(info, audio_width),
+                CoreEvent::Loaded(info, audio_width) => self.on_loaded(*info, audio_width),
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
@@ -1243,10 +1246,10 @@ impl App {
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
                     self.loading = false;
-                    self.osd_for(Key::ErrorEngine, theme::OSD_HOLD_ERROR);
+                    self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
-                CoreEvent::Notice(key) => self.osd(key),
+                CoreEvent::Notice(key, severity) => self.osd(Osd::Flagged(severity, Box::new(key.into()))),
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -1347,6 +1350,13 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.projection = info.projection;
+            self.info = Some(info);
+            self.osd(Osd::warning(Key::OsdInsta360Preview));
+            return;
+        }
         self.ab_loop = AbLoop::Off;
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.read_file_preferences(info.path.clone());
@@ -1384,11 +1394,12 @@ impl App {
         self.end_look(false);
         self.cancel_view_motion();
         let cover_path = audio.then(|| PathBuf::from(&info.path));
+        let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
         self.auto_loaded();
         self.auto_check();
         self.set_audio_mode(audio, audio_width);
-        self.sync_compass();
+        self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
             self.aspect = Aspect::Auto;
@@ -1423,7 +1434,10 @@ impl App {
             self.osd(Osd::Resume(pos));
         }
         if !audio && projection.is_unsupported() {
-            self.osd(Key::Osd360Unsupported);
+            self.osd(Osd::warning(Key::Osd360Unsupported));
+        }
+        if let Some(message) = insta360_notice {
+            self.osd(message);
         }
         self.after_media_change();
         self.activity();
@@ -1471,12 +1485,12 @@ impl App {
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();
-        self.sync_compass();
+        self.sync_orient();
         self.folder = self.engine.folder_position();
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
         self.set_window_title();
-        self.osd_for(Key::ErrorOpen, theme::OSD_HOLD_ERROR);
+        self.osd(Osd::error(Key::ErrorOpen));
         self.after_media_change();
         self.check_remembered_device();
         if !self.opts.measure {
@@ -1695,8 +1709,8 @@ impl App {
                 if self.pressed.is_none() {
                     let hit = self.hit(x, y);
                     self.set_hover(hit);
-                    let on_compass = self.compass_hit(x, y);
-                    self.set_compass_hot(on_compass);
+                    let on_orient = self.orient_hit(x, y);
+                    self.set_orient_hot(on_orient);
                 }
             }
         }
@@ -1737,12 +1751,12 @@ impl App {
             }
         } else if !self.win.audio && self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
             // Padding of the bar: swallow the click.
-        } else if self.compass_hit(x, y) {
+        } else if self.orient_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
                 SetCapture(self.hwnd);
             }
-            self.compass_pressed = true;
+            self.orient_pressed = true;
         } else if double_click {
             // SAFETY: plain timer call.
             unsafe {
@@ -1774,8 +1788,8 @@ impl App {
             self.flush();
             return;
         }
-        if std::mem::take(&mut self.compass_pressed) {
-            if self.compass_hit(x, y) {
+        if std::mem::take(&mut self.orient_pressed) {
+            if self.orient_hit(x, y) {
                 self.reset_view();
             }
             self.flush();
@@ -1822,7 +1836,7 @@ impl App {
         self.settings_capture_lost();
         self.drag = Drag::None;
         self.press = None;
-        self.compass_pressed = false;
+        self.orient_pressed = false;
         self.end_look(false);
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
@@ -2335,7 +2349,7 @@ impl App {
             return;
         }
         let Some(dir) = dialogs::screenshots_dir() else {
-            self.osd(Key::ScreenshotFailed);
+            self.osd(Osd::error(Key::ScreenshotFailed));
             return;
         };
         let base = sanitize_file_name(&self.title);
@@ -2348,6 +2362,21 @@ impl App {
     }
 }
 
+/// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview, or
+/// the other half of the recording is not on disk.
+fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
+    if info.insta360_preview {
+        return Some(Osd::warning(Key::OsdInsta360Preview));
+    }
+    if !info.insta360_missing_twin {
+        return info.insta360_missing_lens.then(|| Osd::warning(Key::OsdInsta360MissingLens));
+    }
+    // The other file of the pair: missing, or there but unusable.
+    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
+    let name = twin.file_name()?.to_string_lossy().into_owned();
+    Some(Osd::warning(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)]))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2358,6 +2387,23 @@ mod tests {
         assert_eq!(end_session_action(0x8000_0000), EndSessionAction::Save);
         assert_eq!(end_session_action(ENDSESSION_CLOSEAPP), EndSessionAction::SaveAndClose);
         assert_eq!(end_session_action(ENDSESSION_CLOSEAPP | 0x8000_0000), EndSessionAction::SaveAndClose);
+    }
+
+    #[test]
+    fn insta360_notices_are_warnings_and_the_missing_twin_comes_first() {
+        let mut info = MediaInfo {
+            path: String::new(), duration: 0.0, title: None, kind: MediaKind::Video, artist: None, album: None,
+            video_width: 0, video_height: 0, video_rotation: 0, tracks: Vec::new(), chapters: Vec::new(),
+            resume_position: None, projection: Projection::flat(), insta360_missing_twin: false,
+            insta360_missing_lens: false, insta360_preview: false, loaded_at: Instant::now(),
+        };
+        assert!(insta360_notice(&info).is_none());
+        info.insta360_missing_lens = true;
+        let lens = insta360_notice(&info).unwrap();
+        assert_eq!(lens.severity(), lanterna_kit::notice::Severity::Warning);
+        assert_eq!(lens.text(), strings::text(Key::OsdInsta360MissingLens));
+        info.insta360_preview = true;
+        assert_eq!(insta360_notice(&info).unwrap().text(), strings::text(Key::OsdInsta360Preview));
     }
 
     #[test]

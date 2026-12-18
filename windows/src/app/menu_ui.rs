@@ -85,6 +85,8 @@ impl App {
             aspect: self.aspect,
             projection: self.proj_choice,
             is_360: self.is_360(),
+            level_horizon: self.settings.level_horizon,
+            can_level: self.projection.can_level(),
             topmost: self.topmost,
             pip: self.win.is_pip(),
             cast: self.cast_menu_state(),
@@ -194,6 +196,10 @@ impl App {
             Action::Rotate(degrees) => self.rotate_video(degrees),
             Action::Projection(choice) => self.set_projection_choice(choice),
             Action::ResetView => self.execute(Command::ResetView),
+            Action::ToggleLevelHorizon => {
+                self.settings.level_horizon = !self.settings.level_horizon;
+                self.commit_settings(true);
+            }
             Action::ToggleTopmost => {
                 self.topmost = !self.topmost;
                 window::set_topmost(self.hwnd, self.topmost);

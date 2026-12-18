@@ -203,12 +203,12 @@ impl App {
         let active = Active::new(id, known.device.clone(), path.clone(), machine, self.st.volume.clamp(0.0, 100.0), self.st.paused);
         let Some(job) = self.cast_job(id, &known.device, path, &active.slot, &active.cancel, self.st.position) else {
             log::warn!("cast: cannot find the program folder");
-            self.osd_for(Key::CastFailed, theme::OSD_HOLD_ERROR);
+            self.osd(Osd::error(Key::CastFailed));
             return;
         };
         if !job.ffmpeg.is_file() {
             log::warn!("cast: {} is missing", job.ffmpeg.display());
-            self.osd_for(Key::CastFailed, theme::OSD_HOLD_ERROR);
+            self.osd(Osd::error(Key::CastFailed));
             return;
         }
         log::info!("cast: starting on {} ({}) at {:.1} s", known.device.name, known.device.ip, self.st.position);
@@ -248,7 +248,7 @@ impl App {
     }
 
     /// Leaves the cast mode. `stop_tv`: the TV still has to be stopped (on a worker).
-    fn end_cast(&mut self, resume: Resume, notice: Option<Key>, stop_tv: bool) {
+    fn end_cast(&mut self, resume: Resume, notice: Option<Osd>, stop_tv: bool) {
         let Some(active) = self.cast.active.take() else { return };
         // SAFETY: plain timer call on our own window.
         unsafe {
@@ -275,8 +275,9 @@ impl App {
         }
         // Dropping `active` here gives the PC back its permission to sleep.
         drop(active);
-        if let Some(key) = notice {
-            self.osd_for(key, theme::OSD_HOLD_ERROR);
+        if let Some(notice) = notice {
+            let hold = notice.severity().hold().max(theme::OSD_HOLD_LONG);
+            self.osd_for(notice, hold);
         }
         self.sync_bar();
         if resume != Resume::NewFile {
@@ -340,7 +341,7 @@ impl App {
                 active.machine.started(now);
                 active.started_once = true;
                 if let Some(key) = cast::plan_notice(&reasons) {
-                    self.osd_for(key, theme::OSD_HOLD_ERROR);
+                    self.osd(Osd::warning(key));
                 }
                 self.sync_bar();
             }
@@ -352,11 +353,11 @@ impl App {
                 }
                 let resume = if active.started_once { Resume::Pause(active.machine.position()) } else { Resume::Restore };
                 let notice = match failure {
-                    Failure::FirewallDeclined => Some(Key::CastFirewallDeclined),
-                    Failure::FirewallError => Some(Key::CastFirewallFailed),
+                    Failure::FirewallDeclined => Some(Osd::error(Key::CastFirewallDeclined)),
+                    Failure::FirewallError => Some(Osd::error(Key::CastFirewallFailed)),
                     Failure::NotStarted => None,
-                    Failure::NoEncoder => Some(Key::CastNoEncoder),
-                    Failure::Other => Some(Key::CastFailed),
+                    Failure::NoEncoder => Some(Osd::error(Key::CastNoEncoder)),
+                    Failure::Other => Some(Osd::error(Key::CastFailed)),
                 };
                 self.end_cast(resume, notice, true);
             }
@@ -409,12 +410,14 @@ impl App {
             let position = active.machine.position();
             let duration = active.machine.duration().unwrap_or(self.st.duration);
             match effect {
-                Effect::Hint(key) => self.osd_for(key, theme::OSD_HOLD_ERROR),
-                Effect::CommandFailed => self.osd(Key::CastCommandFailed),
-                Effect::Leave(Leave::Ended) => self.end_cast(Resume::Pause((duration - 1.0).max(0.0)), Some(Key::CastEnded), true),
-                Effect::Leave(Leave::StoppedOnTv) => self.end_cast(Resume::Pause(position), Some(Key::CastStoppedOnTv), true),
-                Effect::Leave(Leave::Lost) => self.end_cast(Resume::Pause(position), Some(Key::CastLost), true),
-                Effect::Leave(Leave::LoadFailed) => self.end_cast(Resume::Pause(position), Some(Key::CastFailed), true),
+                // Asking to accept is an instruction, the others say something does not work as it should.
+                Effect::Hint(Key::CastHintAccept) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG),
+                Effect::Hint(key) => self.osd(Osd::warning(key)),
+                Effect::CommandFailed => self.osd(Osd::error(Key::CastCommandFailed)),
+                Effect::Leave(Leave::Ended) => self.end_cast(Resume::Pause((duration - 1.0).max(0.0)), Some(Key::CastEnded.into()), true),
+                Effect::Leave(Leave::StoppedOnTv) => self.end_cast(Resume::Pause(position), Some(Key::CastStoppedOnTv.into()), true),
+                Effect::Leave(Leave::Lost) => self.end_cast(Resume::Pause(position), Some(Osd::error(Key::CastLost)), true),
+                Effect::Leave(Leave::LoadFailed) => self.end_cast(Resume::Pause(position), Some(Osd::error(Key::CastFailed)), true),
             }
         }
     }

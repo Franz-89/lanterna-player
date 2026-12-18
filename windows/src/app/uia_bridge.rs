@@ -41,8 +41,8 @@ impl App {
                     }
                     out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
-                if self.compass_state().is_some() {
-                    out.push(ElemId::Compass);
+                if self.orient_state().is_some() {
+                    out.push(ElemId::Orient);
                 }
                 if self.empty_visible() && let Some(ui) = &self.ui {
                     out.extend(ui.empty_widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
@@ -131,7 +131,7 @@ impl App {
             ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
             ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
             ElemId::Bar(_)
-            | ElemId::Compass
+            | ElemId::Orient
             | ElemId::AudioTitle
             | ElemId::AudioDetails
             | ElemId::SettingsPane
@@ -222,11 +222,11 @@ impl App {
         Some(info)
     }
 
-    /// The compass: a button that resets the view, with the heading as its value.
-    fn compass_info(&self) -> Option<Info> {
-        let (heading, fov) = self.compass_state()?;
-        let r = self.compass_rect_px()?;
-        let mut info = Info::new(strings::reset_view(), Role::Button, "Compass");
+    /// The orient: a button that resets the view, with the heading as its value.
+    fn orient_info(&self) -> Option<Info> {
+        let (heading, fov) = self.orient_state()?;
+        let r = self.orient_rect_px()?;
+        let mut info = Info::new(strings::reset_view(), Role::Button, "Orient");
         info.rect = self.screen_rect(r);
         info.offscreen = !self.controls_visible;
         info.invoke = true;
@@ -385,7 +385,7 @@ impl App {
         match id {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
-            ElemId::Compass => self.compass_info(),
+            ElemId::Orient => self.orient_info(),
             ElemId::AudioTitle | ElemId::AudioDetails => {
                 let details = id == ElemId::AudioDetails;
                 let (text, r) = self.ui.as_ref()?.audio_label(details)?;
@@ -464,8 +464,8 @@ impl App {
                 None => ElemId::SettingsPane,
             });
         }
-        if self.compass_hit(p.x, p.y) {
-            return Some(ElemId::Compass);
+        if self.orient_hit(p.x, p.y) {
+            return Some(ElemId::Orient);
         }
         if self.win.audio && let Some(ui) = &self.ui {
             for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
@@ -519,8 +519,8 @@ impl App {
                 }
                 usable
             }
-            ElemId::Compass => {
-                let usable = self.compass_state().is_some();
+            ElemId::Orient => {
+                let usable = self.orient_state().is_some();
                 if usable {
                     self.reset_view();
                 }
