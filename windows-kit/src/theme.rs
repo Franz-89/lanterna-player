@@ -192,6 +192,8 @@ pub const FADE_OUT: Duration = Duration::from_millis(240);
 pub const HOVER_ANIM: Duration = Duration::from_millis(120);
 pub const OSD_FADE_IN: Duration = Duration::from_millis(150);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
+/// Plain notices that still have to be read (casting ended, accept on the TV).
+pub const OSD_HOLD_LONG: Duration = Duration::from_millis(4000);
 /// Warnings and errors: whole sentences that have to be read (slow PC, a failed open).
 pub const OSD_HOLD_NOTICE: Duration = Duration::from_millis(8000);
 pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);

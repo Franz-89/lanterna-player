@@ -274,7 +274,8 @@ impl App {
         // Dropping `active` here gives the PC back its permission to sleep.
         drop(active);
         if let Some(notice) = notice {
-            self.osd(notice);
+            let hold = notice.severity().hold().max(theme::OSD_HOLD_LONG);
+            self.osd_for(notice, hold);
         }
         self.sync_bar();
     }
@@ -405,7 +406,7 @@ impl App {
             let duration = active.machine.duration().unwrap_or(self.st.duration);
             match effect {
                 // Asking to accept is an instruction, the others say something does not work as it should.
-                Effect::Hint(Key::CastHintAccept) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_NOTICE),
+                Effect::Hint(Key::CastHintAccept) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG),
                 Effect::Hint(key) => self.osd(Osd::warning(key)),
                 Effect::CommandFailed => self.osd(Osd::error(Key::CastCommandFailed)),
                 Effect::Leave(Leave::Ended) => self.end_cast(Resume::Pause((duration - 1.0).max(0.0)), Some(Key::CastEnded.into()), true),

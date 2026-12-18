@@ -77,6 +77,13 @@ mod tests {
     }
 
     #[test]
+    fn the_long_plain_hold_sits_between_the_others() {
+        assert!(theme::OSD_HOLD < theme::OSD_HOLD_LONG && theme::OSD_HOLD_LONG < theme::OSD_HOLD_NOTICE);
+        assert_eq!(Severity::Info.hold().max(theme::OSD_HOLD_LONG), theme::OSD_HOLD_LONG);
+        assert_eq!(Severity::Error.hold().max(theme::OSD_HOLD_LONG), theme::OSD_HOLD_NOTICE);
+    }
+
+    #[test]
     fn problems_stay_longer_than_changes() {
         assert_eq!(Severity::Info.hold(), theme::OSD_HOLD);
         assert_eq!(Severity::Warning.hold(), theme::OSD_HOLD_NOTICE);
