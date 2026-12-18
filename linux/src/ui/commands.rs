@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib::translate::IntoGlib;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
 
@@ -68,7 +67,8 @@ impl Inner {
             return glib::Propagation::Proceed;
         }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
-        let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
+        // By the key itself: Shift turns Tab into ISO_Left_Tab, the physical key stays the same.
+        let repeat = !self.s.borrow_mut().held.insert(keycode);
         // An open panel takes its keys first; the others keep their meaning.
         if self.panel_open() && self.panel_key(key, keycode, state, repeat) {
             self.activity();
@@ -131,8 +131,8 @@ impl Inner {
             || w.is::<gtk::Popover>()
     }
 
-    pub(super) fn on_key_released(&self, key: gdk::Key) {
-        self.s.borrow_mut().held.remove(&key.to_lower().into_glib());
+    pub(super) fn on_key_released(&self, keycode: u32) {
+        self.s.borrow_mut().held.remove(&keycode);
     }
 
     /// The window lost the focus: its key releases will not arrive.
@@ -344,12 +344,12 @@ impl Inner {
         } else if forward {
             self.cast_leave_for_new_file();
             self.clear_ab_loop();
-            self.s.borrow_mut().loading = true;
+            self.begin_loading();
             self.controller.next_in_folder();
         } else {
             self.cast_leave_for_new_file();
             self.clear_ab_loop();
-            self.s.borrow_mut().loading = true;
+            self.begin_loading();
             self.controller.previous_in_folder();
         }
     }

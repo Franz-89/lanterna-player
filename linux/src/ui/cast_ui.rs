@@ -217,7 +217,8 @@ impl Inner {
             shown: ass && (c.active.is_some() || self.cast_available()),
             on: c.keep_sub_style,
             // Known once the first cast has probed the encoders; before that the cast itself falls back.
-            no_encoder: c.encoders.get().is_some_and(|caps| !caps.h264),
+            no_encoder: c.encoders.get().is_some_and(|caps| !caps.h264)
+                || c.burn_filter.get() == Some(&false),
         }
     }
 
@@ -300,6 +301,7 @@ impl Inner {
             device: device.clone(),
             ffmpeg: cast::find_ffmpeg(),
             encoders: Arc::clone(&self.cast.borrow().encoders),
+            burn_filter: Arc::clone(&self.cast.borrow().burn_filter),
             player: self.controller.player(),
             path,
             title,

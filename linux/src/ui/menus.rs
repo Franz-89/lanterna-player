@@ -603,7 +603,7 @@ impl Inner {
             repeat: self.controller.repeat(),
             ab_loop,
             can_repeat_ab: self.can_repeat_ab(),
-            loading: self.s.borrow().loading,
+            loading: self.s.borrow().loading > 0,
             playlist_count,
             shuffled,
             fill_screen,
@@ -646,7 +646,10 @@ impl Inner {
         set("audio-device", NO_DEVICE.to_variant());
         set("sub-background", settings.subtitle_background.to_variant());
         set("clearer-dialogue", settings.clearer_dialogue.to_variant());
-        set("keep-sub-style", sub_style.on.to_variant());
+        set(
+            "keep-sub-style",
+            (sub_style.on && !sub_style.no_encoder).to_variant(),
+        );
         set("repeat-ab", (ab_loop != AbLoop::Off).to_variant());
         set("shuffle", shuffled.to_variant());
         set("fill-screen", fill_screen.to_variant());

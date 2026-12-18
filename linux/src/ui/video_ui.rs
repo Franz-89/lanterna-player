@@ -29,9 +29,21 @@ impl Inner {
     pub(super) fn can_repeat_ab(&self) -> bool {
         let ready = {
             let s = self.s.borrow();
-            s.wanted && !s.loading
+            s.wanted && s.loading == 0
         };
         ready && !self.cast_active() && self.controller.state().duration > 0.0
+    }
+
+    /// Another file was asked for: the gate stays closed until each request has loaded or failed.
+    pub(super) fn begin_loading(&self) {
+        let mut s = self.s.borrow_mut();
+        s.loading = s.loading.saturating_add(1);
+    }
+
+    /// A request for another file came to nothing.
+    pub(super) fn end_loading_request(&self) {
+        let mut s = self.s.borrow_mut();
+        s.loading = s.loading.saturating_sub(1);
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.
@@ -53,12 +65,23 @@ impl Inner {
         let st = self.controller.state();
         // As on Windows: the last committed seek target while the player catches up, never the
         // pointer of a drag in progress.
-        let position = self
-            .s
-            .borrow()
-            .seek_shown
-            .map_or(st.position, |(target, _)| target)
-            .clamp(0.0, st.duration);
+        let position = {
+            let mut s = self.s.borrow_mut();
+            match s.seek_shown {
+                // Still settling: the player has not reached the target yet.
+                Some((t, at))
+                    if at.elapsed() < theme::SEEK_SETTLE && (st.position - t).abs() > 0.75 =>
+                {
+                    t
+                }
+                Some(_) => {
+                    s.seek_shown = None;
+                    st.position
+                }
+                None => st.position,
+            }
+        }
+        .clamp(0.0, st.duration);
         let old = self.s.borrow().ab_loop;
         let new = old.advance(position);
         self.s.borrow_mut().ab_loop = new;
@@ -76,7 +99,7 @@ impl Inner {
 
     /// Z: the picture fills the window, cropping what does not fit.
     pub(super) fn toggle_fill_screen(self: &Rc<Self>) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading {
+        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         let enabled = {
@@ -97,7 +120,7 @@ impl Inner {
 
     /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
     pub(super) fn rotate_video(&self, degrees: u32) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading {
+        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         self.controller.rotate(degrees);
@@ -135,7 +158,7 @@ impl Inner {
                 s.shuffled,
             )
         };
-        if !wanted || loading || count < 2 {
+        if !wanted || loading > 0 || count < 2 {
             return;
         }
         let enabled = !shuffled;

@@ -704,7 +704,11 @@ impl Sizing {
     /// Picture-in-Picture ended: a fit that waited for the normal window runs now (unless the
     /// window comes back maximized, which runs it when that ends).
     fn pip_left(&self, window: &adw::ApplicationWindow) {
-        if self.deferred.get() {
+        if self.mode.get() == WindowSize::Custom {
+            // Custom leaves the window as it is; judging it now would take the compact size that
+            // GTK has not yet replaced for a resize by the user.
+            self.deferred.set(false);
+        } else if self.deferred.get() {
             self.apply(window);
         }
     }
@@ -815,13 +819,17 @@ impl Sizing {
         self.widget.set_opacity(0.0);
         window.set_default_size(target.0, target.1);
         let (window, widget) = (window.clone(), self.widget.clone());
-        let release = move |hold_now: u32| {
-            if hold_now == hold {
-                widget.set_opacity(1.0);
+        let current_hold = self.hold.clone();
+        // Only the latest request shows the video again.
+        let release = {
+            let current_hold = current_hold.clone();
+            move |hold_now: u32| {
+                if current_hold.get() == hold_now {
+                    widget.set_opacity(1.0);
+                }
             }
         };
         let early = release.clone();
-        let current_hold = self.hold.clone();
         let deadline = std::time::Instant::now() + HOLD_LIMIT;
         window.add_tick_callback(move |window, _| {
             // Past the moment the video is shown anyway the watch has no purpose.

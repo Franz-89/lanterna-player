@@ -574,6 +574,7 @@ pub struct CastJob {
     /// The ffmpeg to use; `None` when none is installed.
     pub ffmpeg: Option<PathBuf>,
     pub encoders: Arc<OnceLock<EncoderCaps>>,
+    pub burn_filter: Arc<OnceLock<bool>>,
     pub player: Option<Arc<Player>>,
     pub path: PathBuf,
     pub title: String,
@@ -699,6 +700,19 @@ impl Recasts {
     }
 }
 
+/// Whether this ffmpeg lists the `subtitles` filter in `-filters`.
+fn has_subtitles_filter(ffmpeg: &Path) -> bool {
+    std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-filters"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|l| l.split_whitespace().nth(1) == Some("subtitles"))
+        })
+}
+
 fn run_start(job: &CastJob, recasts: &Recasts) {
     if job.cancelled() {
         return;
@@ -711,8 +725,11 @@ fn run_start(job: &CastJob, recasts: &Recasts) {
         Some(path) => EncoderCaps::probe(path),
         None => EncoderCaps::default(),
     });
+    let burn = *job
+        .burn_filter
+        .get_or_init(|| job.ffmpeg.as_deref().is_some_and(has_subtitles_filter));
     log::info!(
-        "cast: ffmpeg {:?}, encoders {:?}",
+        "cast: ffmpeg {:?}, subtitles filter {burn}, encoders {:?}",
         job.ffmpeg.as_deref().map(Path::display),
         encoders
     );
@@ -776,7 +793,13 @@ fn cast_current(job: &CastJob, controller: &CastController) {
         cover: None,
         start_at: job.start_at,
     };
-    match controller.cast(&media, source, &job.prefs) {
+    // Printing subtitles into the video needs the `subtitles` filter (libass): without it the plain
+    // conversion is used, as when no encoder exists.
+    let mut prefs = job.prefs.clone();
+    if !job.burn_filter.get().copied().unwrap_or(true) {
+        prefs.keep_sub_style = false;
+    }
+    match controller.cast(&media, source, &prefs) {
         Ok(plan) => {
             log::info!(
                 "cast: plan {:?}, video {:?}, audio {:?}, subtitles {:?}, reasons {:?}",
@@ -1249,6 +1272,8 @@ pub struct CastState {
     pub next_session: u64,
     pub searching: Arc<AtomicBool>,
     pub encoders: Arc<OnceLock<EncoderCaps>>,
+    /// Whether ffmpeg has the `subtitles` filter (libass), known after the first probe.
+    pub burn_filter: Arc<OnceLock<bool>>,
     /// Keep the look of ASS subtitles by burning them in (a menu choice, kept for the session).
     pub keep_sub_style: bool,
     pub active: Option<Active>,
@@ -1269,6 +1294,7 @@ impl CastState {
             next_session: 1,
             searching: Arc::new(AtomicBool::new(false)),
             encoders: Arc::new(OnceLock::new()),
+            burn_filter: Arc::new(OnceLock::new()),
             keep_sub_style: false,
             active: None,
             last_search: None,

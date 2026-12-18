@@ -27,7 +27,7 @@ impl Inner {
     pub(super) fn open_playlist(self: &Rc<Self>) {
         {
             let s = self.s.borrow();
-            if crate::window::is_pip() || !s.wanted || s.loading {
+            if crate::window::is_pip() || !s.wanted || s.loading > 0 {
                 return;
             }
         }
@@ -103,8 +103,8 @@ impl Inner {
         });
         let Some(path) = path else { return };
         self.cast_leave_for_new_file();
-        self.clear_ab_loop();
-        self.s.borrow_mut().loading = true;
+        // The loop stays until the new file loads: the request may fail and the old file go on.
+        self.begin_loading();
         let at_end = self.controller.state().eof_reached;
         self.controller.play_playlist_item(index, path, at_end);
     }
