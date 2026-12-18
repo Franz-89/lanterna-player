@@ -463,8 +463,10 @@ struct ImuFormat {
 /// `acc_range / 32768` g) or six f64 LE values (56 bytes, already in g). The timestamps share the
 /// clock of `first_frame_timestamp` (microseconds on the X3, X5 and ONE RS, milliseconds on the
 /// ONE X2). The camera's record index (X4, X5) is used to find the record when the descriptors stop.
-/// At most about 1 MiB is read (the metadata and [`MAX_IMU_SAMPLES`] samples plus a margin of
-/// [`IMU_SEARCH_MARGIN`] on each side of the estimated first frame), in a handful of reads.
+/// At most about 3 MiB is read, in a handful of reads: the metadata (up to 1 MiB), a window of
+/// [`MAX_IMU_SAMPLES`] samples plus a margin of [`IMU_SEARCH_MARGIN`] on each side of the estimated
+/// first frame (about 1 MiB with 56-byte samples) and, only when that estimate misses, a binary
+/// search of 8-byte reads and one more window of [`MAX_IMU_SAMPLES`] samples.
 /// `None` also when the first frame lies after the last sample (the clocks do not match).
 pub fn read_up(path: &Path) -> Option<[f64; 3]> {
     let mut f = File::open(path).ok()?;
@@ -731,7 +733,11 @@ fn acc_range(data: &[u8]) -> Option<f64> {
 
 #[derive(Default)]
 struct Mp4Tracks {
+    /// The video tracks whose picture size could be read.
     video: Vec<VideoTrack>,
+    /// Every video track but cover images, readable or not: a file that declares two lenses is a
+    /// one-file camera even when one of them cannot be read.
+    declared_video: usize,
     audio: bool,
 }
 
@@ -768,39 +774,56 @@ fn read_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usi
     let Some(h) = read_at(r, hdlr.content(), 12, len) else { return };
     match &h[8..12] {
         b"soun" => out.audio = true,
-        b"vide" => {
-            if let Some(t) = read_video_entry(r, &kids, len, steps) {
+        b"vide" => match read_video_entry(r, &kids, len, steps) {
+            VideoEntry::Cover => {}
+            VideoEntry::Picture(t) => {
+                out.declared_video += 1;
                 out.video.push(t);
             }
-        }
+            VideoEntry::Unreadable => out.declared_video += 1,
+        },
         _ => {}
     }
 }
 
-fn read_video_entry<R: Read + Seek>(r: &mut R, mdia_kids: &[BoxHdr], len: u64, steps: &mut usize) -> Option<VideoTrack> {
-    let minf = mdia_kids.iter().find(|k| &k.kind == b"minf")?;
-    let kids = children(r, minf.content(), minf.end(), len, steps, 16);
-    let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
-    let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
-    let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
-    // full box (4) + entry count (4), then the first sample entry.
-    let entry = box_header(r, stsd.content() + 8, stsd.end(), len)?;
+/// What the sample entry of a video track says.
+enum VideoEntry {
+    /// A cover image, not a lens.
+    Cover,
+    Picture(VideoTrack),
+    /// A video track whose picture size cannot be read.
+    Unreadable,
+}
+
+fn read_video_entry<R: Read + Seek>(r: &mut R, mdia_kids: &[BoxHdr], len: u64, steps: &mut usize) -> VideoEntry {
+    let entry = (|| {
+        let minf = mdia_kids.iter().find(|k| &k.kind == b"minf")?;
+        let kids = children(r, minf.content(), minf.end(), len, steps, 16);
+        let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
+        let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
+        let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
+        // full box (4) + entry count (4), then the first sample entry.
+        box_header(r, stsd.content() + 8, stsd.end(), len)
+    })();
+    let Some(entry) = entry else { return VideoEntry::Unreadable };
     // Cover images are tracks too; skip them.
     if matches!(&entry.kind, b"jpeg" | b"mjpg" | b"png ") {
-        return None;
+        return VideoEntry::Cover;
     }
     // 6 reserved + 2 data reference index + 16 predefined/reserved, then width and height (u16 BE).
-    let b = read_at(r, entry.content() + 24, 4, len)?;
+    let Some(b) = read_at(r, entry.content() + 24, 4, len) else { return VideoEntry::Unreadable };
     let width = u32::from(u16::from_be_bytes([b[0], b[1]]));
     let height = u32::from(u16::from_be_bytes([b[2], b[3]]));
-    (width > 0 && height > 0).then_some(VideoTrack { width, height })
+    if width > 0 && height > 0 { VideoEntry::Picture(VideoTrack { width, height }) } else { VideoEntry::Unreadable }
 }
 
 /// Everything the player needs to know about an Insta360 file; `None` when `path` is not one (wrong
 /// extension, unreadable, not an MP4, or neither a pair file nor carrying an Insta360 trailer).
 ///
 /// Layout choice: a `..._00_NNN.insv` / `..._10_NNN.insv` name with fewer than two video tracks is a
-/// [`Layout::PairOfFiles`]. Any other file is [`Layout::TwoTracks`] with two or more video tracks, otherwise [`Layout::SideBySide`]
+/// [`Layout::PairOfFiles`]. Any other file is [`Layout::TwoTracks`] with two or more video tracks
+/// (counted even when their picture size cannot be read: `video_tracks` lists only the readable ones),
+/// otherwise [`Layout::SideBySide`]
 /// (the LRV preview, and the best guess for a single odd-shaped track: an `.insv` is always a
 /// 360-degree picture, so the caller decides what to do with `video_tracks`).
 pub fn inspect(path: &Path) -> Option<InsvInfo> {
@@ -820,8 +843,9 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
             has_audio: tracks.audio,
         });
     }
-    // A `_00_` name with two video tracks is a one-file camera (X4/X5 name their files the same way).
-    let pair = pair_parts(path).filter(|_| tracks.video.len() < 2);
+    // A `_00_` name with two video tracks is a one-file camera (X4/X5 name their files the same way),
+    // also when one of the two cannot be read (that lens is then reported unusable).
+    let pair = pair_parts(path).filter(|_| tracks.declared_video < 2);
 
     let (layout, trailer, has_audio) = match pair {
         Some((is_primary, _)) => {
@@ -841,7 +865,7 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
         None => {
             let trailer = read_trailer_reader(&mut f, len);
             trailer.as_ref()?;
-            let layout = if tracks.video.len() >= 2 { Layout::TwoTracks } else { Layout::SideBySide };
+            let layout = if tracks.declared_video >= 2 { Layout::TwoTracks } else { Layout::SideBySide };
             (layout, trailer, tracks.audio)
         }
     };
@@ -1198,6 +1222,13 @@ mod tests {
         assert_eq!(inspect(&x5).unwrap().layout, Layout::TwoTracks);
         let two = write("VID_20250416_143628_00_005b.insv", with_trailer(&video(2), std::slice::from_ref(&meta), 3));
         assert_eq!(inspect(&two).unwrap().layout, Layout::TwoTracks);
+        // The second lens cannot be read: still one file with two tracks (one usable), not a pair
+        // whose twin is missing.
+        let broken = mp4(&[trak(b"vide", b"avc1", 2880, 2880), trak(b"vide", b"avc1", 0, 0)]);
+        let broken = write("VID_20250416_143628_00_006.insv", with_trailer(&broken, std::slice::from_ref(&meta), 3));
+        let i = inspect(&broken).unwrap();
+        assert_eq!(i.layout, Layout::TwoTracks);
+        assert_eq!(i.video_tracks, vec![VideoTrack { width: 2880, height: 2880 }]);
         // Side-by-side preview.
         let lrv = mp4(&[trak(b"vide", b"avc1", 736, 368)]);
         let lrv = write("LRV_20220625_140410_11_008.insv", with_trailer(&lrv, std::slice::from_ref(&meta), 3));

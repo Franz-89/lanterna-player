@@ -160,10 +160,11 @@ impl FolderPlaylist {
 
     /// Makes the current entry the file that actually plays. For an Insta360 pair the entry is the
     /// `_00_` file; when only the `_10_` file can be used, that is the file that plays and the entry
-    /// names it. Any other path, or one that does not belong to the current entry's pair, is ignored.
+    /// names it (and names the `_00_` file again once that one plays). Any other path, or one that
+    /// does not belong to the current entry's pair, is ignored.
     pub fn set_current_path(&mut self, played: &Path) {
         let Some(current) = self.items.get_mut(self.index) else { return };
-        if current != played && crate::insta360::is_insta360_name(played) && primary_of(played) == *current {
+        if current != played && crate::insta360::is_insta360_name(played) && primary_of(played) == primary_of(current) {
             *current = played.to_path_buf();
         }
     }
@@ -338,6 +339,9 @@ mod tests {
         list.set_current_path(&a1);
         assert_eq!(list.items(), [a1.clone(), b0.clone()]);
         assert_eq!(list.current(), Some(a1.as_path()));
+        // Once the `_00_` file plays again, the entry names it again.
+        list.set_current_path(&a0);
+        assert_eq!(list.items(), [a0.clone(), b0.clone()]);
         // The file that plays is the entry already: nothing changes. A file of another entry is ignored.
         let mut list = FolderPlaylist::for_file(&a0);
         list.set_current_path(&a0);
