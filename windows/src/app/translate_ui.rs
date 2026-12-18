@@ -14,6 +14,7 @@ use windows::Win32::Foundation::HWND;
 use super::App;
 use crate::engine::CoreEvent;
 use crate::menu::{TranslateMenu, TranslateRun};
+use crate::speech::auto::FollowAction;
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::Handle;
@@ -228,11 +229,14 @@ impl App {
             return;
         }
         let target = self.translate.target.clone().unwrap_or_else(|| self.translation_target());
-        let source = SubtitleSource::Generated(follow.key);
         if follow.automatic {
-            self.auto_follow(target, source);
+            match self.auto_follow() {
+                FollowAction::Retry => self.translate.follow = Some(follow),
+                FollowAction::Start => self.auto_start(target, SubtitleSource::Generated(follow.key)),
+                FollowAction::Drop => {}
+            }
         } else {
-            self.translate_launch(target, source);
+            self.translate_launch(target, SubtitleSource::Generated(follow.key));
         }
     }
 
@@ -333,7 +337,7 @@ impl App {
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
             self.translate.run = None;
-            self.auto_finished(session, TOutcome::Failed(TFail::Unknown));
+            self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             self.osd_for(Key::TranslationErrorUnknown, theme::OSD_HOLD_ERROR);
         }
     }
@@ -344,10 +348,10 @@ impl App {
         self.translate.follow = None;
         let Some(run) = self.translate.run.take() else { return };
         run.handle.cancel();
-        if notice && self.auto_session(run.session) {
-            self.auto_user_chose_subtitle();
+        if notice && self.info.as_ref().is_some_and(|i| i.path == run.path) {
+            self.auto_user_choice(true);
         }
-        self.auto_finished(run.session, TOutcome::Cancelled);
+        self.auto_finished(run.session, TOutcome::Cancelled, notice);
         if notice {
             let key = if run.phase == TPhase::Downloading { Key::OsdSpeechDownloadCancelled } else { Key::OsdTranslateStopped };
             self.osd(key);
@@ -426,7 +430,7 @@ impl App {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         self.translate.run = None;
-                        self.auto_finished(session, TOutcome::Failed(TFail::Source));
+                        self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
                         self.osd_for(Key::TranslationErrorSource, theme::OSD_HOLD_ERROR);
                     }
                     _ => {}
@@ -454,7 +458,7 @@ impl App {
                 }
             }
             TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
-                let select = !self.auto_session(session) || self.auto_select_track();
+                let select = self.auto.track_produced(session);
                 self.translate_show_track(srt, select);
             }
             TranslateEvent::NoticeAccepted { session, notice } if self.translate_run_is(session) => {
@@ -465,7 +469,7 @@ impl App {
             }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
                 let automatic = self.auto_session(session);
-                let setup_only = self.auto_finished(session, outcome);
+                let setup_only = self.auto_finished(session, outcome, false);
                 let generated = self.translate.run.take().and_then(|r| r.generated.map(|key| Follow { path: r.path, key, automatic }));
                 match outcome {
                     TOutcome::Complete if setup_only => self.auto_check(),
@@ -512,6 +516,7 @@ impl App {
             TranslateEvent::Gpu(gpu) => self.auto_gpu(gpu),
             TranslateEvent::Readiness { request, missing, online } => self.auto_readiness(request, missing, online),
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
+            TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),
             TranslateEvent::Cached { request, path, target, srt, complete } => self.auto_cached(request, path, target, srt, complete),
             TranslateEvent::AutoAnswer { path, yes, never } => self.auto_answer(path, yes, never),
             // Events of a run that is over.
@@ -582,6 +587,7 @@ impl App {
     }
 
     pub(super) fn translation_shutdown(&mut self) {
+        self.auto_option_turned_off();
         self.translate_cancel(false);
     }
 }

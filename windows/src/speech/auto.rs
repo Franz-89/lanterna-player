@@ -2,7 +2,7 @@
 
 use lanterna_core::speech::{TranslationEngine, lang::is_same_language, planner::GAP_EPS};
 
-use super::logic::Gpu;
+use super::logic::{Gpu, is_local_file};
 use super::{TFail, TOutcome};
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -129,8 +129,56 @@ pub fn enable_action(engine: TranslationEngine, gpu: Option<Gpu>, online_usable:
     }
 }
 
-pub fn undo_enable(enabling: bool, outcome: TOutcome) -> bool {
-    enabling && matches!(outcome, TOutcome::Declined | TOutcome::Cancelled | TOutcome::Failed(TFail::Download(_)))
+pub fn available(has_media: bool, casting: bool, loaded: Option<&str>, playing: Option<&str>) -> bool {
+    has_media && !casting && loaded == playing && loaded.is_some_and(is_local_file)
+}
+
+pub fn takes_over(file: FileState, waiting: bool, automatic: bool, stopped: bool) -> bool {
+    stopped || waiting || file.started || automatic
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    Enable,
+    No { decline_file: bool, never_ask: bool },
+}
+
+pub fn answer(yes: bool, never: bool, same_path: bool) -> Answer {
+    if yes { Answer::Enable } else { Answer::No { decline_file: same_path, never_ask: never } }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EnableResult {
+    Disable,
+    Pending,
+    Done,
+}
+
+pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_down: bool) -> EnableResult {
+    if !enabling || shutting_down {
+        return EnableResult::Done;
+    }
+    match outcome {
+        TOutcome::Declined | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
+        TOutcome::Cancelled if stopped => EnableResult::Disable,
+        TOutcome::Cancelled => EnableResult::Pending,
+        _ => EnableResult::Done,
+    }
+}
+
+pub fn retry_cache_hit(loading: bool, running: bool, same_target: bool) -> bool {
+    loading || running || !same_target
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FollowAction {
+    Drop,
+    Retry,
+    Start,
+}
+
+pub fn follow_action(option_on: bool, took_over: bool, ready: bool) -> FollowAction {
+    if !option_on || took_over { FollowAction::Drop } else if ready { FollowAction::Start } else { FollowAction::Retry }
 }
 
 pub fn select_cached(option_on: bool, file: FileState) -> bool {
@@ -169,14 +217,62 @@ mod tests {
     }
 
     #[test]
-    fn only_failed_setup_undoes_an_opt_in() {
-        for outcome in [TOutcome::Declined, TOutcome::Cancelled, TOutcome::Failed(TFail::Download(crate::speech::Fail::Disk))] {
-            assert!(undo_enable(true, outcome));
-            assert!(!undo_enable(false, outcome));
+    fn only_refusal_undoes_an_opt_in() {
+        use EnableResult::*;
+        for outcome in [TOutcome::Declined, TOutcome::Failed(TFail::Download(crate::speech::Fail::Disk))] {
+            assert_eq!(enable_result(true, outcome, false, false), Disable);
+            assert_eq!(enable_result(false, outcome, false, false), Done);
         }
+        assert_eq!(enable_result(true, TOutcome::Cancelled, true, false), Disable);
+        assert_eq!(enable_result(true, TOutcome::Cancelled, false, false), Pending);
+        assert_eq!(enable_result(true, TOutcome::Cancelled, false, true), Done);
         for outcome in [TOutcome::Complete, TOutcome::UpTo, TOutcome::Failed(TFail::Engine)] {
-            assert!(!undo_enable(true, outcome));
+            assert_eq!(enable_result(true, outcome, false, false), Done);
         }
+    }
+
+    #[test]
+    fn picks_after_start_and_all_stops_take_over() {
+        let file = FileState::default();
+        assert!(!takes_over(file, false, false, false));
+        assert!(takes_over(file, true, false, false));
+        assert!(takes_over(FileState { started: true, ..file }, false, false, false));
+        assert!(takes_over(file, false, true, false));
+        assert!(takes_over(file, false, false, true));
+    }
+
+    #[test]
+    fn global_answers_survive_file_changes() {
+        assert_eq!(answer(true, true, false), Answer::Enable);
+        assert_eq!(answer(false, true, false), Answer::No { decline_file: false, never_ask: true });
+        assert_eq!(answer(false, false, true), Answer::No { decline_file: true, never_ask: false });
+    }
+
+    #[test]
+    fn dropped_hits_need_another_lookup() {
+        assert!(retry_cache_hit(true, false, true));
+        assert!(retry_cache_hit(false, true, true));
+        assert!(retry_cache_hit(false, false, false));
+        assert!(!retry_cache_hit(false, false, true));
+    }
+
+    #[test]
+    fn follow_retries_until_ready() {
+        assert_eq!(follow_action(true, false, false), FollowAction::Retry);
+        assert_eq!(follow_action(true, false, true), FollowAction::Start);
+        assert_eq!(follow_action(false, false, false), FollowAction::Drop);
+        assert_eq!(follow_action(true, true, true), FollowAction::Drop);
+    }
+
+    #[test]
+    fn runs_require_local_playback() {
+        let local = Some("C:/film.mkv");
+        let remote = Some("https://example.org/film.mkv");
+        assert!(available(true, false, local, local));
+        assert!(!available(true, true, local, local));
+        assert!(!available(false, false, local, local));
+        assert!(!available(true, false, remote, remote));
+        assert!(!available(true, false, local, None));
     }
 
     #[test]

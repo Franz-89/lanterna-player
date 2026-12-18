@@ -84,7 +84,7 @@ impl App {
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::SubtitleMode {
-                        self.auto_user_chose_subtitle();
+                        self.auto_recheck_source();
                     }
                     if change.row == RowId::TranslationEngine {
                         self.auto_refresh_engine();

@@ -99,6 +99,7 @@ pub enum TranslateEvent {
     Gpu(logic::Gpu),
     /// The ranges the translation cache entry covers now.
     Covered { session: u64, ranges: Vec<(f64, f64)> },
+    LookupAbandoned { request: u64 },
     /// A miss also releases the question waiting on this lookup.
     Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
     /// Model and credential checks run off the window thread.
