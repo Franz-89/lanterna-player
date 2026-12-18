@@ -202,17 +202,10 @@ mod tests {
     }
 
     #[test]
-    fn the_linux_engine_is_not_downloadable_until_it_is_pinned() {
-        // Today the engine of this platform has no size and hash; a run must say "unavailable".
-        if let Some(engine) =
-            lanterna_core::speech::catalog::whisper_runtime().filter(|c| !c.is_pinned())
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let stop = AtomicBool::new(false);
-            assert_eq!(
-                download_all(&[engine], dir.path(), &stop, |_, _| {}),
-                Err(Outcome::Failed(Fail::Unavailable))
-            );
+    fn every_linux_engine_is_pinned() {
+        // A run downloads an engine only when it has a size and a hash to check.
+        for engine in lanterna_core::speech::catalog::LINUX_COMPONENTS {
+            assert!(engine.is_pinned(), "{} is not pinned", engine.id);
         }
     }
 

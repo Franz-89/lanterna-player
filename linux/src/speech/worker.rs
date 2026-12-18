@@ -216,31 +216,53 @@ fn start_server(
     model: WhisperModel,
     gpu: Gpu,
 ) -> Result<u16, Outcome> {
+    match start_server_once(cfg, engine, model, gpu == Gpu::None) {
+        // A server that was asked for the graphics card and quit before it was ready (the driver
+        // listed a device but could not make a logical one, say) is started once more for the
+        // processor.
+        Err((_, true)) if gpu != Gpu::None && !stopped(cfg) => {
+            log::warn!(
+                "speech: whisper-server quit with the graphics card, retrying on the processor"
+            );
+            start_server_once(cfg, engine, model, true).map_err(|(outcome, _)| outcome)
+        }
+        other => other.map_err(|(outcome, _)| outcome),
+    }
+}
+
+/// One start of the server. The error says whether the program quit before it was ready.
+fn start_server_once(
+    cfg: &Config,
+    engine: &Engine,
+    model: WhisperModel,
+    no_gpu: bool,
+) -> Result<u16, (Outcome, bool)> {
     let exe = &engine.exe;
     let model_file = model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| Outcome::Failed(Fail::Engine))?;
+    let port = free_port().map_err(|_| (Outcome::Failed(Fail::Engine), false))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
-    let args = logic::server_args(&model_file, port, threads, gpu == Gpu::None);
+    let args = logic::server_args(&model_file, port, threads, no_gpu);
     let _ = std::fs::create_dir_all(&cfg.dirs.data);
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
     let server = Server::start(exe, &args, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
-        Outcome::Failed(Fail::Engine)
+        (Outcome::Failed(Fail::Engine), false)
     })?;
     cfg.slot.set(server);
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
         if stopped(cfg) {
-            return Err(Outcome::Cancelled);
+            return Err((Outcome::Cancelled, false));
         }
         match wait_ready(port, Duration::from_millis(500)) {
             Ok(()) => return Ok(port),
             Err(_) if cfg.slot.exited() || Instant::now() >= deadline => {
                 log::warn!("speech: whisper-server did not become ready");
+                let exited = cfg.slot.exited();
                 return Err(if stopped(cfg) {
-                    Outcome::Cancelled
+                    (Outcome::Cancelled, false)
                 } else {
-                    Outcome::Failed(Fail::Engine)
+                    (Outcome::Failed(Fail::Engine), exited)
                 });
             }
             Err(_) => {}
