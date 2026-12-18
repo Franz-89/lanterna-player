@@ -3,8 +3,8 @@
 
 # Shared texts that name a shortcut: the Mac one is Command, not Ctrl
 empty_hint = "ビデオをここにドラッグするか、⌘Oを押してください"
-windows_default = "System default"
-audio_device_missing = "Audio device unavailable. Using the system default."
+windows_default = "システムのデフォルト"
+audio_device_missing = "音声出力を利用できません。システムのデフォルトを使用します。"
 
 # Menu bar: application menu
 mac_hide = "Lanternaを隠す"
