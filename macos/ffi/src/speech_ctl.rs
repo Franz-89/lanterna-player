@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -18,7 +18,11 @@ use lanterna_core::speech::catalog;
 use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::speech::lang;
 
+mod auto_flow;
+
+use crate::speech::auto::FollowAction;
 use crate::speech::coord::Feed;
+use auto_flow::{AutoState, SubtitleSource};
 use crate::speech::form::{self, Form};
 use crate::speech::legacy::{self, OnlineSettings, TranslationEngine};
 use crate::speech::service;
@@ -153,6 +157,14 @@ pub trait SpeechHost: Send + Sync {
     /// The title of the subtitle track this controller adds: `Generated (Italian)` when `translated`
     /// is false (the language of the speech, if known), `Italian (translated)` when it is true.
     fn track_title(&self, translated: bool, language: Option<String>) -> String;
+    /// The subtitles shown are in another language than the one wanted: ask whether to translate them
+    /// (`source` and `target` are language codes) and call `SpeechController::answer_auto(id, ...)`.
+    fn auto_ask(&self, id: u64, source: String, target: String);
+    /// The question `id` no longer applies: close it. It is still answered (with `withdrawn` set).
+    fn auto_withdraw(&self, id: u64);
+    /// Whether the position being watched has no translation yet while an automatic translation runs:
+    /// the indicator "Translating subtitles..." shows exactly then.
+    fn working_changed(&self, visible: bool);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -287,6 +299,8 @@ struct TRun {
 
 #[derive(Clone)]
 struct Follow {
+    /// Started by the automatic translation: it goes on only while that is still wanted.
+    automatic: bool,
     path: String,
     key: String,
 }
@@ -314,6 +328,8 @@ struct Inner {
     setting_up: bool,
     t_pending: Option<translate::Config>,
     follow: Option<Follow>,
+    // automatic translation
+    auto: AutoState,
 }
 
 struct Shared {
@@ -330,6 +346,8 @@ struct Shared {
     next_question: AtomicU64,
     /// One swap of a subtitle track at a time.
     swap: Mutex<()>,
+    /// One step of the automatic translation at a time: its decisions read and then act on the player.
+    auto_gate: Mutex<()>,
     me: Mutex<Option<std::sync::Weak<Shared>>>,
 }
 
@@ -418,6 +436,21 @@ fn lc_track(t: &Track) -> lc::Track {
     }
 }
 
+/// What the subtitle shown is, as a translation source: the generated text (by the key of its cache
+/// entry), or the track of the player. The generated track counts only once the player gave it a number.
+fn subtitle_source(inner: &Inner, st: &lc::PlaybackState) -> Option<SubtitleSource> {
+    let generated = inner.track.as_ref().filter(|t| t.id.is_some() && t.id == st.subtitle_track);
+    match generated {
+        Some(track) => track
+            .loaded
+            .as_ref()
+            .unwrap_or(&track.srt)
+            .file_stem()
+            .map(|stem| SubtitleSource::Generated(stem.to_string_lossy().into_owned())),
+        None => st.subtitle_track.map(SubtitleSource::Track),
+    }
+}
+
 fn lc_tracks(media: &SpeechMedia) -> Vec<lc::Track> {
     media.tracks.iter().map(lc_track).collect()
 }
@@ -478,6 +511,7 @@ impl SpeechController {
             questions: Mutex::new(HashMap::new()),
             next_question: AtomicU64::new(1),
             swap: Mutex::new(()),
+            auto_gate: Mutex::new(()),
             me: Mutex::new(None),
         });
         *lock(&shared.me) = Some(Arc::downgrade(&shared));
@@ -528,16 +562,19 @@ impl SpeechController {
             }
         }
         self.shared.state_changed();
+        self.shared.auto_check();
         self.shared.host.menu_changed();
     }
 
     /// The playback state changed (position, audio track, subtitle track).
     pub fn state_changed(&self) {
         self.shared.state_changed();
+        self.shared.auto_check();
     }
 
     /// The window is closing: nothing may keep running.
     pub fn shutdown(&self) {
+        self.shared.auto_shutdown();
         self.shared.cancel_speech(false);
         self.shared.cancel_translate(false);
     }
@@ -575,6 +612,39 @@ impl SpeechController {
         } else {
             self.shared.translate_start();
         }
+    }
+
+    // ----- automatic translation
+
+    /// The answer to `SpeechHost::auto_ask`: `never` is the "Don't ask again" box, `withdrawn` says the
+    /// question was closed by `auto_withdraw` and not answered by the user.
+    pub fn answer_auto(&self, id: u64, yes: bool, never: bool, withdrawn: bool) {
+        self.shared.auto_answer(id, yes, never, withdrawn);
+    }
+
+    /// The user picked a subtitle track (or none) by hand. Call it before the choice is made.
+    pub fn user_chose_subtitle(&self) {
+        self.shared.auto_user_chose_subtitle();
+    }
+
+    /// The subtitle mode (automatic, always, never) changed.
+    pub fn subtitle_mode_changed(&self) {
+        self.shared.auto_subtitle_mode_changed();
+    }
+
+    /// The "translate automatically" switch of the settings was turned on or off.
+    pub fn translate_auto_changed(&self, on: bool) {
+        self.shared.auto_switched(on);
+    }
+
+    /// The translation engine (local or online) or the files it needs changed.
+    pub fn translation_engine_changed(&self) {
+        self.shared.auto_engine_changed();
+    }
+
+    /// The settings panel opened or closed: no question is asked over it.
+    pub fn settings_open_changed(&self, open: bool) {
+        self.shared.auto_settings_open(open);
     }
 
     // ----- questions and the settings rows
@@ -724,12 +794,14 @@ impl SpeechController {
         self.shared.update_settings(self.shared.settings());
         lock(&self.shared.inner).setting_up = false;
         self.shared.host.settings_changed();
+        self.shared.auto_setup_done(true);
         Ok(())
     }
 
     /// The dialog closed without saving.
     pub fn online_dialog_closed(&self) {
         lock(&self.shared.inner).setting_up = false;
+        self.shared.auto_setup_done(false);
     }
 }
 
@@ -758,6 +830,7 @@ impl Shared {
 
     fn opening(&self) {
         speech::file_changed();
+        self.auto_opening();
         self.cancel_speech(false);
         self.cancel_translate_keeping_follow();
         let mut inner = lock(&self.inner);
@@ -793,11 +866,12 @@ impl Shared {
                 inner.t_target = None;
             }
             inner.t_track = None;
-            if inner.follow.as_ref().is_some_and(|f| f.path != path) {
+            if inner.follow.as_ref().is_some_and(|f| f.automatic || f.path != path) {
                 inner.follow = None;
             }
             inner.media = Some(media);
         }
+        self.auto_loaded();
         self.menu_changed();
         // No lookup yet: the state seen now may still be the one of the file before. The state that
         // follows the load carries its own path and audio track.
@@ -1066,7 +1140,7 @@ impl Shared {
             }
             select
         };
-        self.spawn_swap(remove, srt, title, select, move |file, id| {
+        self.spawn_swap(remove, srt, title, select, None, move |file, id| {
             SpeechEvent::TrackAdded { path, file, id }
         });
     }
@@ -1078,6 +1152,7 @@ impl Shared {
         srt: PathBuf,
         title: String,
         select: bool,
+        takeover: Option<Arc<AtomicBool>>,
         answer: impl FnOnce(u64, Option<i64>) -> SpeechEvent + Send + 'static,
     ) {
         let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else { return };
@@ -1089,6 +1164,8 @@ impl Shared {
             }
             let file = srt.to_string_lossy().into_owned();
             remove.push(file.clone());
+            // A choice made by the user while this swap waited keeps the track from being selected.
+            let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
             let added = swap_track(&me.player, &remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
             if let Err(e) = &added {
@@ -1134,30 +1211,36 @@ impl Shared {
         if logic::translate_avail(selected.as_ref(), spoken.as_deref(), &target) != TranslateAvail::Ready {
             return;
         }
-        let st = self.player.state();
+        // The generated track is followed as it grows; any other is read once. The tag that tells the
+        // translations of a file apart is the cache entry of the generated text itself, so that another
+        // spoken language or audio track makes another translation.
         let source = {
-            let inner = lock(&self.inner);
-            let generated = inner.track.as_ref().is_some_and(|t| t.id.is_some() && t.id == st.subtitle_track);
-            if generated {
-                inner
-                    .track
-                    .as_ref()
-                    .and_then(|t| t.loaded.as_ref().unwrap_or(&t.srt).file_stem().map(|s| s.to_string_lossy().into_owned()))
-                    .map(|key| (Source::Generated { key: key.clone() }, key))
-            } else {
-                None
-            }
+            let st = self.player.state();
+            subtitle_source(&lock(&self.inner), &st)
         };
-        self.translate_launch(target, source);
+        if let Some(source) = source {
+            self.translate_launch(target, source);
+        }
     }
 
+    /// Starts again on the generated text of `follow`, after the generation made more of it.
     fn translate_follow(&self, follow: Follow) {
         let current = lock(&self.inner).media.as_ref().is_some_and(|m| m.path == follow.path);
         if self.host.cast_active() || lock(&self.inner).t_run.is_some() || !current {
             return;
         }
         let target = lock(&self.inner).t_target.clone().unwrap_or_else(|| self.translation_target());
-        self.translate_launch(target, Some((Source::Generated { key: follow.key.clone() }, follow.key)));
+        if follow.automatic {
+            let _gate = lock(&self.auto_gate);
+            match self.auto_follow() {
+                FollowAction::Retry => lock(&self.inner).follow = Some(follow),
+                FollowAction::Start => self.auto_start(target, SubtitleSource::Generated(follow.key)),
+                FollowAction::Drop => {}
+            }
+            self.sync_working();
+        } else {
+            self.translate_launch(target, SubtitleSource::Generated(follow.key));
+        }
     }
 
     /// The generation added text: a translation that had caught up with it goes on.
@@ -1177,20 +1260,40 @@ impl Shared {
         }
     }
 
-    fn translate_launch(&self, target: String, source: Option<(Source, String)>) {
-        if self.deleting_notice() {
+    /// The user asks for a translation: the question about automatic translation is moot, and the
+    /// service is set up first when it has to be.
+    fn translate_launch(&self, target: String, source: SubtitleSource) {
+        self.auto_manual_start();
+        let settings = legacy::online();
+        if settings.engine == TranslationEngine::Online && configured_form(&settings).is_none() {
+            self.setup_online();
             return;
+        }
+        self.translate_begin(target, source, false, true);
+    }
+
+    /// Starts a translation; the caller has already checked the engine. `silent`: the run must not ask
+    /// anything (an automatic run that finds something missing ends instead). `announce`: shows the
+    /// starting message; the automatic translation has its own indicator. Returns the session of the
+    /// run if it is under way.
+    fn translate_begin(&self, target: String, source: SubtitleSource, silent: bool, announce: bool) -> Option<u64> {
+        if self.deleting_notice() {
+            return None;
         }
         let settings = legacy::online();
         let engine = settings.engine;
         let online = configured_form(&settings);
         if engine == TranslationEngine::Online && online.is_none() {
-            self.setup_online();
-            return;
+            return None;
         }
-        let Some((path, duration)) = lock(&self.inner).media.as_ref().map(|m| (m.path.clone(), m.duration)) else { return };
+        let setup_only = source == SubtitleSource::Setup;
+        let (path, duration) = match lock(&self.inner).media.as_ref() {
+            Some(media) => (media.path.clone(), media.duration),
+            None if setup_only => (String::new(), 0.0),
+            None => return None,
+        };
         let ffmpeg = self.ffmpeg.clone().unwrap_or_default();
-        let Some(target_name) = lang::english_name(&target) else { return };
+        let target_name = lang::english_name(&target)?;
         // The notice that the text goes online is asked once for each service and address.
         let ask_about = online
             .as_ref()
@@ -1207,6 +1310,8 @@ impl Shared {
                 session,
                 translate::Config {
                     session,
+                    silent,
+                    setup_only,
                     events: Arc::clone(&self.events),
                     media: PathBuf::from(&path),
                     duration,
@@ -1229,35 +1334,39 @@ impl Shared {
         };
         {
             let mut inner = lock(&self.inner);
-            inner.t_target = Some(target);
-            inner.follow = None;
+            if !setup_only {
+                inner.t_target = Some(target);
+                inner.follow = None;
+            }
             inner.t_run = Some(TRun {
                 session,
                 path,
                 phase: TPhase::Preparing,
                 percent: 0,
                 handle,
-                generated: source.as_ref().and_then(|(s, _)| match s {
-                    Source::Generated { key } => Some(key.clone()),
-                    Source::Track(_) => None,
-                }),
+                generated: match &source {
+                    SubtitleSource::Generated(key) => Some(key.clone()),
+                    _ => None,
+                },
             });
         }
-        self.message(SpeechMessage::TranslateStarting);
+        if announce {
+            self.message(SpeechMessage::TranslateStarting);
+        }
         self.menu_changed();
         match source {
-            Some((source, tag)) => self.translate_spawn(translate::Config { source, source_tag: tag, ..config }),
-            None => self.translate_resolve_source(config),
+            SubtitleSource::Generated(key) => {
+                self.translate_spawn(translate::Config { source: Source::Generated { key: key.clone() }, source_tag: key, ..config })
+            }
+            SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
+            SubtitleSource::Setup => self.translate_spawn(config),
         }
+        lock(&self.inner).t_run.as_ref().filter(|r| r.session == session).map(|r| r.session)
     }
 
     /// An external or embedded track: ask the player which stream it is, then start.
-    fn translate_resolve_source(&self, config: translate::Config) {
+    fn translate_resolve_source(&self, config: translate::Config, id: i64) {
         let session = config.session;
-        let Some(id) = self.player.state().subtitle_track else {
-            lock(&self.inner).t_run = None;
-            return;
-        };
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
         lock(&self.inner).t_pending = Some(config);
@@ -1276,9 +1385,11 @@ impl Shared {
     }
 
     fn translate_spawn(&self, config: translate::Config) {
+        let session = config.session;
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
             lock(&self.inner).t_run = None;
+            self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             self.error(SpeechMessage::TranslateUnknown);
             self.menu_changed();
         }
@@ -1293,11 +1404,17 @@ impl Shared {
         };
         let Some(run) = run else { return };
         run.handle.cancel();
+        // Stopping a translation by hand is a choice about the subtitles of this file.
+        if notice && lock(&self.inner).media.as_ref().is_some_and(|m| m.path == run.path) {
+            self.auto_user_choice(true);
+        }
+        self.auto_finished(run.session, TOutcome::Cancelled, notice);
         if notice {
             let message = if run.phase == TPhase::Downloading { SpeechMessage::DownloadCancelled } else { SpeechMessage::TranslateStopped };
             self.message(message);
         }
         self.menu_changed();
+        self.sync_working();
     }
 
     /// Ends the run for a file that is being opened or loaded; a translation waiting for the
@@ -1345,7 +1462,15 @@ impl Shared {
             }
             (self.host.track_title(true, inner.t_target.clone()), select)
         };
-        self.spawn_swap(remove, srt, title, select, move |file, id| {
+        let takeover = {
+            let inner = lock(&self.inner);
+            let automatic_or_none = match inner.t_run.as_ref() {
+                None => true,
+                Some(run) => inner.auto.session == Some(run.session),
+            };
+            (select && automatic_or_none).then(|| Arc::clone(&inner.auto.took_over))
+        };
+        self.spawn_swap(remove, srt, title, select, takeover, move |file, id| {
             SpeechEvent::Translate(TranslateEvent::TrackAdded { path, file, id })
         });
     }
@@ -1388,7 +1513,9 @@ impl Shared {
             SpeechEvent::Track { session, srt, language } if self.run_is(session) => {
                 let stream = lock(&self.inner).run.as_ref().map(|r| r.audio_index);
                 self.show_track(srt, language, stream, true);
+                // A translation that had caught up with this text goes on.
                 self.generation_grew();
+                self.auto_check();
             }
             SpeechEvent::Measured { session, rtf } if self.run_is(session) => {
                 log::info!("speech: the turbo model runs at {rtf:.1}x real time");
@@ -1416,7 +1543,12 @@ impl Shared {
                     question.answer(false);
                 }
             }
-            SpeechEvent::Translate(event) => self.on_translate_event(event),
+            SpeechEvent::Translate(event) => {
+                // The decisions of the automatic translation read the state and then act on it: one at a time.
+                let _gate = lock(&self.auto_gate);
+                self.on_translate_event(event);
+                self.sync_working();
+            }
             // A late answer for an earlier load (of another file, or of this one before a reload).
             SpeechEvent::Cached { file, .. } if file != speech::file_session() => {}
             SpeechEvent::Cached { path, srt, language, audio_index, spoken, .. } => {
@@ -1433,6 +1565,7 @@ impl Shared {
                     if show {
                         let select = self.player.state().subtitle_track.is_none() && self.settings().subtitle_mode != lc::SubtitleMode::Off;
                         self.show_track(srt, language, Some(audio_index), select);
+                        self.auto_check();
                     }
                 }
             }
@@ -1471,9 +1604,11 @@ impl Shared {
                     self.show_track(srt, language, stream, false);
                 }
                 self.menu_changed();
+                self.auto_check();
             }
             SpeechEvent::ModelsDeleted(result) => {
                 lock(&self.inner).deleting = false;
+                self.auto_engine_changed();
                 match result {
                     Some(true) => self.message(SpeechMessage::Deleted),
                     Some(false) => self.error(SpeechMessage::DeleteFailed),
@@ -1509,6 +1644,7 @@ impl Shared {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         lock(&self.inner).t_run = None;
+                        self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
                         self.error(SpeechMessage::TranslateSourceFailed);
                         self.menu_changed();
                     }
@@ -1520,8 +1656,13 @@ impl Shared {
                     if phase == TPhase::Preparing || phase == TPhase::Downloading {
                         run.percent = 0;
                     }
+                    let downloaded = run.phase == TPhase::Downloading && phase != TPhase::Downloading;
                     run.phase = phase;
+                    if downloaded {
+                        self.auto_downloaded();
+                    }
                 }
+                self.auto_phase(session, phase);
                 self.menu_changed();
             }
             TranslateEvent::Progress { session, percent } if self.t_run_is(session) => {
@@ -1534,7 +1675,10 @@ impl Shared {
                 }
                 self.menu_changed();
             }
-            TranslateEvent::Track { session, srt } if self.t_run_is(session) => self.translate_show_track(srt, true),
+            TranslateEvent::Track { session, srt } if self.t_run_is(session) => {
+                let select = self.auto_track_produced(session);
+                self.translate_show_track(srt, select);
+            }
             TranslateEvent::NoticeAccepted { session, notice } if self.t_run_is(session) => {
                 if !legacy::online().notice.contains(&notice) {
                     legacy::update_online(|online| online.notice.push(notice));
@@ -1542,9 +1686,12 @@ impl Shared {
                 }
             }
             TranslateEvent::Finished { session, outcome } if self.t_run_is(session) => {
+                let automatic = lock(&self.inner).auto.session == Some(session);
+                let setup_only = self.auto_finished(session, outcome, false);
                 let run = lock(&self.inner).t_run.take();
-                let generated = run.and_then(|r| r.generated.map(|key| Follow { path: r.path, key }));
+                let generated = run.and_then(|r| r.generated.map(|key| Follow { automatic, path: r.path, key }));
                 match outcome {
+                    TOutcome::Complete if setup_only => self.check(),
                     TOutcome::Complete => self.message(SpeechMessage::TranslateDone),
                     // Caught up with generated text that is not growing: starts again when it does.
                     TOutcome::UpTo => lock(&self.inner).follow = generated,
@@ -1573,7 +1720,14 @@ impl Shared {
                 if let Some(srt) = again {
                     self.translate_show_track(srt, false);
                 }
+                self.auto_track_added(id);
                 self.menu_changed();
+                self.check();
+            }
+            TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
+            TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
+            TranslateEvent::Cached { request, path, target, srt, complete } => {
+                self.auto_cached(request, path, target, srt, complete)
             }
             _ => {}
         }

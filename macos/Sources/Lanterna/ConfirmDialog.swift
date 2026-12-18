@@ -7,6 +7,8 @@ enum ConfirmButtons: Equatable {
     case download
     /// The notice before text goes online: "Continue" and "Cancel".
     case continueCancel
+    /// The offer to translate the subtitles: "Yes, translate" and "No".
+    case translate
 
     /// The default (first) button, the one that agrees, then the other. The words are the ones of the Windows dialog.
     var labels: (agree: String, decline: String) {
@@ -15,6 +17,7 @@ enum ConfirmButtons: Equatable {
         case .yesNo: (Strings.text(.settingYes), Strings.text(.settingNo))
         case .download: (Strings.text(.speechDownloadButton), Strings.text(.setupCancel))
         case .continueCancel: (Strings.text(.macTranslationContinue), Strings.text(.setupCancel))
+        case .translate: (Strings.text(.translateAskYes), Strings.text(.translateAskNo))
         }
     }
 }
@@ -24,7 +27,7 @@ enum ConfirmButtons: Equatable {
 enum ConfirmDialog {
     /// The alert for `text`: the application name as title, the text under it, the agreeing button first.
     @MainActor
-    static func makeAlert(_ text: String, buttons: ConfirmButtons, link: String? = nil) -> NSAlert {
+    static func makeAlert(_ text: String, buttons: ConfirmButtons, link: String? = nil, check: String? = nil) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = Strings.appName
@@ -42,6 +45,11 @@ enum ConfirmDialog {
         } else {
             alert.informativeText = text
         }
+        if let check {
+            // The box sits between the text and the buttons, as in the Windows window.
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = check
+        }
         alert.window.appearance = NSAppearance(named: .darkAqua)
         let labels = buttons.labels
         alert.addButton(withTitle: labels.agree).keyEquivalent = "\r"
@@ -53,6 +61,14 @@ enum ConfirmDialog {
     @MainActor
     static func ask(_ text: String, buttons: ConfirmButtons, link: String? = nil) -> Bool {
         makeAlert(text, buttons: buttons, link: link).runModal() == .alertFirstButtonReturn
+    }
+
+    /// Shows the question with a check box under the text and returns the answer and the box. Blocks until
+    /// answered, or until `abort` is called for the returned alert (the question no longer applies).
+    @MainActor
+    static func askWithCheck(_ alert: NSAlert) -> (agreed: Bool, checked: Bool) {
+        let agreed = alert.runModal() == .alertFirstButtonReturn
+        return (agreed, alert.suppressionButton?.state == .on)
     }
 }
 

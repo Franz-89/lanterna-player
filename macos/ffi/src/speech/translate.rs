@@ -44,6 +44,10 @@ pub enum Source {
 /// What a translation needs; all of it is decided on the window thread.
 pub struct Config {
     pub session: u64,
+    /// A background run must never prompt, even if a model disappeared.
+    pub silent: bool,
+    /// An opt-in from the settings can prepare the engine with no subtitle selected.
+    pub setup_only: bool,
     /// Where the run reports, and asks its questions.
     pub events: Arc<Events>,
     pub media: PathBuf,
@@ -80,6 +84,31 @@ const MAX_LINE_TRIES: u32 = 2;
 /// translation.
 pub fn cache_tag(target: &str, source_tag: &str) -> String {
     format!("tr-{}-{source_tag}", target.to_ascii_lowercase())
+}
+
+/// Finds the saved SRT for this translation when its cache entry has cues, and whether the entry is
+/// complete for a file `duration` long. Reads the disk: not for the window thread.
+pub fn check_cache(
+    dirs: &Dirs,
+    media: &Path,
+    target: &str,
+    source_tag: &str,
+    duration: f64,
+) -> Option<(PathBuf, bool)> {
+    let key = cache_key_for_file(media, 0, &cache_tag(target, source_tag)).ok()?;
+    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
+    (!cache.cues().is_empty()).then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
+}
+
+/// Whether the local translation engine or model must be downloaded (or cannot be had at all): the
+/// answer a run without prompts needs before it starts. Reads the disk.
+pub fn local_missing(models: &Path) -> bool {
+    match local_plan(engine::resolve_llama_here(models), models) {
+        LocalPlan::Ready { download, .. } => {
+            !logic::missing_translation_components(models, download).is_empty()
+        }
+        LocalPlan::Unavailable => true,
+    }
 }
 
 /// A tag for an external subtitle file: its path, size and modification time, so that a file that
@@ -227,6 +256,9 @@ fn run(cfg: &Config) -> TOutcome {
                 engine::resolve_llama_here(&cfg.dirs.models),
                 &cfg.dirs.models,
             ) else {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 ask(
                     cfg,
                     strings::text(Key::SpeechErrorUnavailable).to_string(),
@@ -236,6 +268,9 @@ fn run(cfg: &Config) -> TOutcome {
                 return TOutcome::Declined;
             };
             if gpu::detect() != Gpu::Discrete {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 ask(
                     cfg,
                     strings::text(Key::TranslationNoGpu).to_string(),
@@ -246,6 +281,9 @@ fn run(cfg: &Config) -> TOutcome {
             }
             let missing = logic::missing_translation_components(&cfg.dirs.models, download);
             if !missing.is_empty() {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 if missing.iter().any(|c| !c.is_pinned()) {
                     return TOutcome::Failed(TFail::Download(Fail::Unavailable));
                 }
@@ -295,6 +333,9 @@ fn run(cfg: &Config) -> TOutcome {
             };
             let form = &form;
             if let Some(service) = cfg.ask_about.as_deref() {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 let text =
                     strings::text_with(Key::TranslationNoticeOnline, &[("service", service)]);
                 if !ask(cfg, text, AskKind::Continue, None) || stopped(cfg) {
@@ -322,7 +363,11 @@ fn run(cfg: &Config) -> TOutcome {
     if stopped(cfg) {
         return TOutcome::Cancelled;
     }
-    translate(cfg, &mut backend)
+    if cfg.setup_only {
+        TOutcome::Complete
+    } else {
+        translate(cfg, &mut backend)
+    }
 }
 
 /// The lines to translate and the stretches of time they cover.
@@ -445,14 +490,27 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
             },
         )
     };
+    let covered = |cache: &SubtitleCache| {
+        send(
+            cfg,
+            TranslateEvent::Covered {
+                session: cfg.session,
+                ranges: cache.covered().to_vec(),
+            },
+        )
+    };
+    let progress = |cache: &SubtitleCache, percent| {
+        send(
+            cfg,
+            TranslateEvent::Progress {
+                session: cfg.session,
+                percent,
+            },
+        );
+        covered(cache);
+    };
     let mut last_percent = logic::coverage_percent(cache.covered(), duration);
-    send(
-        cfg,
-        TranslateEvent::Progress {
-            session: cfg.session,
-            percent: last_percent,
-        },
-    );
+    progress(&cache, last_percent);
     if !cache.cues().is_empty() {
         show(&cache);
     }
@@ -503,26 +561,14 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                         if let Err(e) = result {
                             log::warn!("translate: cannot mark the translation complete: {e}");
                         }
-                        send(
-                            cfg,
-                            TranslateEvent::Progress {
-                                session: cfg.session,
-                                percent: 100,
-                            },
-                        );
+                        progress(&cache, 100);
                         TOutcome::Complete
                     }
                 };
             }
             // Something is left that the model could not do: this run is done with it.
             if text.finished || generated_key.is_none() {
-                send(
-                    cfg,
-                    TranslateEvent::Progress {
-                        session: cfg.session,
-                        percent: last_percent,
-                    },
-                );
+                progress(&cache, last_percent);
                 return TOutcome::UpTo;
             }
             // The generated text is ahead of the translation. While the generation goes on, wait for
@@ -674,13 +720,10 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let percent = logic::coverage_percent(cache.covered(), duration);
         if percent != last_percent {
             last_percent = percent;
-            send(
-                cfg,
-                TranslateEvent::Progress {
-                    session: cfg.session,
-                    percent,
-                },
-            );
+            progress(&cache, percent);
+        } else {
+            // A small range can change coverage without changing the rounded percentage.
+            covered(&cache);
         }
         show(&cache);
         if let Some(t) = began_translating {
@@ -763,6 +806,8 @@ mod tests {
         std::fs::write(&media, b"x").unwrap();
         Config {
             session: 1,
+            silent: false,
+            setup_only: false,
             events: Arc::clone(events),
             media,
             duration,
@@ -913,12 +958,104 @@ mod tests {
             .collect();
         assert_eq!(texts, [(1.0, "Ciao"), (40.0, "Addio")]);
         assert!(cache.is_complete(60.0));
+        // Every progress report is followed by the ranges the entry covers.
+        let reported = events.take();
+        for (i, event) in reported.iter().enumerate() {
+            if let SpeechEvent::Translate(TranslateEvent::Progress { session, .. }) = event {
+                assert!(
+                    matches!(reported.get(i + 1), Some(SpeechEvent::Translate(TranslateEvent::Covered { session: s, .. })) if s == session)
+                );
+            }
+        }
         // A second run finds everything done and asks nothing.
         cfg.online = Some(Form {
             address: "http://127.0.0.1:1/v1".into(),
             ..cfg.online.clone().unwrap()
         });
         assert_eq!(run(&cfg), TOutcome::Complete);
+        let ranges = events.take().into_iter().find_map(|event| match event {
+            SpeechEvent::Translate(TranslateEvent::Covered { session, ranges })
+                if session == cfg.session =>
+            {
+                Some(ranges)
+            }
+            _ => None,
+        });
+        assert_eq!(ranges.as_deref(), Some(cache.covered()));
+    }
+
+    #[test]
+    fn a_silent_run_cannot_send_text_before_the_notice_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(
+            dir.path(),
+            &events,
+            Source::Generated { key: "k".into() },
+            100.0,
+        );
+        cfg.silent = true;
+        cfg.online = online(1, "");
+        cfg.ask_about = Some("service".into());
+        assert_eq!(run(&cfg), TOutcome::Declined);
+        assert!(!events.take().iter().any(|e| matches!(
+            e,
+            SpeechEvent::Translate(TranslateEvent::NoticeAccepted { .. })
+        )));
+    }
+
+    #[test]
+    fn setup_without_a_file_stops_before_reading_subtitles() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(
+            dir.path(),
+            &events,
+            Source::Generated { key: "k".into() },
+            100.0,
+        );
+        cfg.setup_only = true;
+        cfg.online = online(1, "");
+        cfg.media = PathBuf::new();
+        assert_eq!(run(&cfg), TOutcome::Complete);
+        assert!(!cfg.dirs.subtitles.exists());
+    }
+
+    #[test]
+    fn cache_lookup_finds_only_the_requested_translation_with_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let cfg = config(
+            dir.path(),
+            &events,
+            Source::Generated { key: "gen0".into() },
+            60.0,
+        );
+        let lookup = |target, source_tag| {
+            check_cache(&cfg.dirs, &cfg.media, target, source_tag, cfg.duration)
+        };
+        assert_eq!(lookup("it", "t"), None);
+
+        std::fs::create_dir_all(&cfg.dirs.subtitles).unwrap();
+        let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
+        let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
+        cache.add_chunk((0.0, 10.0), Vec::new()).unwrap();
+        assert_eq!(lookup("it", "t"), None);
+
+        cache
+            .add_chunk((10.0, 20.0), vec![Cue::new(11.0, 12.0, "Ciao")])
+            .unwrap();
+        assert_eq!(
+            lookup("IT", "t"),
+            Some((cache.srt_path().to_path_buf(), false))
+        );
+        cache.mark_complete().unwrap();
+        assert_eq!(
+            lookup("it", "t"),
+            Some((cache.srt_path().to_path_buf(), true))
+        );
+        assert_eq!(lookup("en", "t"), None);
+        assert_eq!(lookup("it", "e3"), None);
     }
 
     #[test]

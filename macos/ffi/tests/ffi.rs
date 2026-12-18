@@ -240,6 +240,24 @@ fn settings_round_trip_through_mirror_types() {
 }
 
 #[test]
+fn the_mirror_carries_the_automatic_translation_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s = load_settings(d.clone(), None).unwrap();
+    assert!(!s.translate_auto && !s.translate_never_ask, "both start off");
+    s.translate_auto = true;
+    s.translate_never_ask = true;
+    save_settings(s, d.clone()).unwrap();
+    let again = load_settings(d.clone(), None).unwrap();
+    assert!(again.translate_auto && again.translate_never_ask);
+    let mut off = again;
+    off.translate_auto = false;
+    save_settings(off, d.clone()).unwrap();
+    let last = load_settings(d, None).unwrap();
+    assert!(!last.translate_auto && last.translate_never_ask, "each one is saved on its own");
+}
+
+#[test]
 fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     use lanterna_core as lc;
     let dir = tempfile::tempdir().unwrap();

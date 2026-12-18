@@ -676,6 +676,10 @@ pub struct Settings {
     pub translation_model: Option<String>,
     /// Services the user accepted to send the subtitle text to (never the API key).
     pub translation_notice: Vec<String>,
+    /// Translate subtitles by themselves when they are in another language than the one wanted.
+    pub translate_auto: bool,
+    /// The user asked not to be offered the automatic translation again.
+    pub translate_never_ask: bool,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -764,6 +768,8 @@ impl From<lc::Settings> for Settings {
             translation_address: online.address,
             translation_model: online.model,
             translation_notice: online.notice,
+            translate_auto: s.translate_auto,
+            translate_never_ask: s.translate_never_ask,
         }
     }
 }
@@ -798,6 +804,8 @@ impl Settings {
             speech_model: self.speech_model.into(),
             speech_language: self.speech_language,
             speech_turbo_rtf: self.speech_turbo_rtf,
+            translate_auto: self.translate_auto,
+            translate_never_ask: self.translate_never_ask,
             ..base
         }
     }

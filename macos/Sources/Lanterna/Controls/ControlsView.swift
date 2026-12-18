@@ -13,6 +13,8 @@ final class ControlsView: NSView {
     let osd = OSDView()
     /// "Casting to <TV> · state", while the window is a remote control for a TV.
     let castStatus = CastStatusView()
+    /// "Translating subtitles…", above the subtitle area, while an automatic translation is catching up.
+    let working = WorkingView()
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
     /// The 360 orientation sphere (hidden for flat video), top right. Named `compass` for what it replaced.
@@ -48,7 +50,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, audio, topBar, bottomBar, compass, castStatus, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, topBar, bottomBar, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         audio.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
@@ -75,6 +77,7 @@ final class ControlsView: NSView {
         compass.frame.origin = OrientGeometry.origin(containerWidth: contentWidth)
         placeOSD()
         placeCastStatus()
+        placeWorking()
         glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
 
@@ -164,6 +167,21 @@ final class ControlsView: NSView {
             x: ((contentWidth - Theme.osdW) / 2).rounded(), y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio))
     }
 
+    /// The core says whether the translation indicator is needed.
+    func setWorking(_ on: Bool) {
+        working.setText(Strings.text(.translateWorking))
+        working.setWanted(on)
+    }
+
+    /// The indicator goes above the subtitles (and above the bar while it is shown), where the window leaves room for it.
+    private func placeWorking() {
+        working.setText(Strings.text(.translateWorking))
+        working.place(
+            area: WorkingGeometry.area(
+                contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, audio: isAudio,
+                hasMedia: videoArea.hasMedia))
+    }
+
     /// Whether `point` (in this view's coordinates) is on the bar, which is also where the pointer
     /// keeps the controls from hiding.
     func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
@@ -178,6 +196,7 @@ final class ControlsView: NSView {
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
+        placeWorking()
         if !shown { tooltip.hide() }
         compass.setControlsShown(shown)
         if osd.isActive { placeOSD() }

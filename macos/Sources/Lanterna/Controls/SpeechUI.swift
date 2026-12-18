@@ -96,6 +96,16 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
                 run: .idle, language: nil, canGenerate: false, translateRun: .idle, translateTarget: "", translate: .noSubtitle)
     }
 
+    // MARK: Automatic translation (main thread)
+
+    /// The user picked a subtitle track by hand (called before the choice is made).
+    func userChoseSubtitle() { controller?.userChoseSubtitle() }
+    func subtitleModeChanged() { controller?.subtitleModeChanged() }
+    /// The switch of the settings was turned on (translation starts as soon as it can) or off.
+    func translateAutoChanged(_ on: Bool) { controller?.translateAutoChanged(on: on) }
+    func translationEngineChanged() { controller?.translationEngineChanged() }
+    func settingsOpenChanged(_ open: Bool) { controller?.settingsOpenChanged(open: open) }
+
     func toggleGeneration() { controller?.toggleGeneration() }
     func toggleTranslation() { controller?.toggleTranslation() }
     func setSpokenLanguage(_ code: String?) { controller?.setSpokenLanguage(language: code) }
@@ -192,6 +202,58 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         DispatchQueue.main.async { [self] in
             if let onSetupOnline { onSetupOnline() } else { controller?.onlineDialogClosed() }
         }
+    }
+
+    /// The question about translating the subtitles that are shown. The alert is the native one; the text and
+    /// the words of the buttons and the box are those of the Windows window. A question the core withdraws
+    /// closes and is answered as withdrawn.
+    func autoAsk(id: UInt64, source: String, target: String) {
+        DispatchQueue.main.async { [self] in
+            #if DEBUG
+            // `LANTERNA_DEBUG_SPEECH=1`: the question is answered No without a dialog (checks with nobody at the keyboard).
+            if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
+                print("auto translation question (answered no): \(source) -> \(target)")
+                controller?.answerAuto(id: id, yes: false, never: false, withdrawn: false)
+                return
+            }
+            #endif
+            let alert = Self.autoAlert(source: source, target: target)
+            openQuestions[id] = alert
+            let answer = ConfirmDialog.askWithCheck(alert)
+            openQuestions[id] = nil
+            let withdrawn = withdrawnQuestions.remove(id) != nil
+            controller?.answerAuto(id: id, yes: answer.agreed, never: answer.checked, withdrawn: withdrawn)
+        }
+    }
+
+    func autoWithdraw(id: UInt64) {
+        DispatchQueue.main.async { [self] in
+            guard openQuestions[id] != nil else { return }
+            withdrawnQuestions.insert(id)
+            NSApp.abortModal()
+        }
+    }
+
+    func workingChanged(visible: Bool) {
+        DispatchQueue.main.async { [self] in controls.setWorking(visible) }
+    }
+
+    /// The questions that are on screen (main thread), and those the core has taken back.
+    private var openQuestions: [UInt64: NSAlert] = [:]
+    private var withdrawnQuestions: Set<UInt64> = []
+
+    /// The alert of the offer: "The subtitles of this video are in {source}. ... {target} ...", with the box.
+    @MainActor
+    static func autoAlert(source: String, target: String) -> NSAlert {
+        let text = Strings.format(.translateAskText, ["source": languageName(source), "target": languageName(target)])
+        return ConfirmDialog.makeAlert(text, buttons: .translate, check: Strings.text(.translateAskNever))
+    }
+
+    /// A language code (`en`, `pt-BR`, `eng`) in words, in the interface language; the code in capitals when
+    /// the name is not known.
+    static func languageName(_ code: String) -> String {
+        let language = code.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? code
+        return Strings.languageName(language) ?? code.uppercased()
     }
 
     func trackTitle(translated: Bool, language: String?) -> String {

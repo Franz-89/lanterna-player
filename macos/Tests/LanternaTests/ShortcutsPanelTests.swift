@@ -175,6 +175,28 @@ import Testing
         #expect(ConfirmButtons.yesNo.labels.decline == Strings.text(.settingNo))
     }
 
+    @Test func theTranslationOfferUsesTheWindowsWords() {
+        #expect(ConfirmButtons.translate.labels.agree == Strings.text(.translateAskYes))
+        #expect(ConfirmButtons.translate.labels.decline == Strings.text(.translateAskNo))
+    }
+
+    @MainActor @Test func theAutomaticTranslationOfferHasTheNeverAskBoxAndNamesBothLanguages() {
+        let alert = SpeechUI.autoAlert(source: "ita", target: "en")
+        #expect(alert.showsSuppressionButton)
+        #expect(alert.suppressionButton?.title == Strings.text(.translateAskNever))
+        #expect(alert.suppressionButton?.state == .off)
+        #expect(alert.informativeText == Strings.format(.translateAskText, ["source": SpeechUI.languageName("ita"), "target": SpeechUI.languageName("en")]))
+        #expect(alert.buttons.map(\.title) == [Strings.text(.translateAskYes), Strings.text(.translateAskNo)])
+        let plain = ConfirmDialog.makeAlert("Question?", buttons: .yesNo)
+        #expect(!plain.showsSuppressionButton)
+    }
+
+    @Test func languageNamesFollowTheCodeOfTheTrackOrFallBackToCapitals() {
+        #expect(SpeechUI.languageName("pt-BR") == Strings.languageName("pt"))
+        #expect(SpeechUI.languageName(" eng ") == Strings.languageName("eng"))
+        #expect(SpeechUI.languageName("xx") == "XX")
+    }
+
     @MainActor @Test func theAlertIsDarkAndTheAgreeingButtonComesFirst() {
         let alert = ConfirmDialog.makeAlert("Question?", buttons: .yesNo)
         #expect(alert.window.appearance?.name == .darkAqua)
