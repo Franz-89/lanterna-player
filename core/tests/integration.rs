@@ -373,13 +373,17 @@ fn file_preferences_restore_with_position_memory_off() {
 
 #[test]
 fn video_rotation_includes_the_files_own_rotation_metadata() {
-    run(30, |dll| {
+    // Room for the load and the first frame (each may take up to 20 s on a busy machine).
+    run(60, |dll| {
         let media = "rotated-90.mp4";
         if !sample_or_skip(media) {
             return;
         }
         let f = start(&dll, |c| c.settings.remember_position = false);
         let info = open_and_wait(&f, media);
+        // The decoder reports the rotation from its first frame on, which can come after the load
+        // event on a busy machine.
+        wait_for(20, "first decoded frame", || f.player.mpv_property("video-dec-params/rotate").is_ok());
         let source = f.player.source_rotation().unwrap();
         assert!(matches!(source, 90 | 270), "source rotation {source}");
         assert_eq!(info.video_rotation, source);

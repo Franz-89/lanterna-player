@@ -39,7 +39,7 @@ sudo dconf update
 
 # Build dependencies.
 sudo dnf install -y gcc git rsync ffmpeg rustup \
-  gtk4-devel libadwaita-devel libepoxy-devel 'pkgconfig(mpv)' mpv-libs
+  gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs
 
 # Rust through rustup, like on Windows and Mac.
 if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
