@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
+use crate::insta360::{self, Layout};
+use crate::insta360_open::mpv_quote;
+use crate::projection::{DualFisheye, FisheyeLens};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::player::{media_kind_from_tracks, parse_tracks};
 use crate::tracks::TrackKind;
@@ -209,7 +212,10 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<Pa
     let _ = std::fs::remove_file(&frame);
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     let options = match job.request {
-        Request::Thumbnail(start) => format!("start={start}"),
+        Request::Thumbnail(start) => match insta360_filter(&job.path) {
+            Some(filter) => format!("start={start},vf={}", mpv_quote(&filter)),
+            None => format!("start={start}"),
+        },
         // mpv keeps still images on screen after rendering the frame unless their duration is set.
         Request::CoverArt => "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1".to_string(),
     };
@@ -264,6 +270,57 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<Pa
     Ok(Some(job.out.clone()))
 }
 
+/// Fraction of a lens circle's diameter that a thumbnail shows (the middle, where distortion is lowest).
+const FISHEYE_CROP: f64 = 0.6;
+
+/// The `vf` of a thumbnail of an Insta360 file: a 16:9 piece from the middle of lens 1's circle (the left
+/// half of an LRV preview), turned upright. `None` for other files and for anything unreadable, which then
+/// keep the default `scale` only.
+fn insta360_filter(path: &Path) -> Option<String> {
+    if !insta360::is_insta360_name(path) {
+        return None;
+    }
+    let info = insta360::inspect(path)?;
+    let track = info.video_tracks.first()?;
+    let lenses = match info.trailer.and_then(|t| t.calibration) {
+        Some(cal) => DualFisheye::from_calibration(&cal),
+        None => DualFisheye::nominal(200.0),
+    };
+    // A `_10_` file shows lens 2 on its own; everything else starts with lens 1.
+    let second = matches!(info.layout, Layout::PairOfFiles { .. }) && insta360::is_second_lens_file(path);
+    let one_lens = info.layout != Layout::SideBySide;
+    fisheye_crop_filter(&lenses.lenses[usize::from(second)], second, one_lens, track.width, track.height)
+}
+
+/// The crop, turn and scale for the circle of `lens` in a `frame_w` x `frame_h` picture. The lens centre
+/// is normalised over a side-by-side frame, so for a picture holding one lens (`one_lens`: a pair file or
+/// a track) it is mapped back to that lens's own half first. The picture is turned by the multiple of 90
+/// degrees nearest to the lens roll (the only turns that keep it a plain crop).
+fn fisheye_crop_filter(lens: &FisheyeLens, second: bool, one_lens: bool, frame_w: u32, frame_h: u32) -> Option<String> {
+    let (fw, fh) = (f64::from(frame_w), f64::from(frame_h));
+    let u = if one_lens { (lens.u - if second { 0.5 } else { 0.0 }) * 2.0 } else { lens.u };
+    let (cx, cy, r) = (u * fw, lens.v * fh, lens.radius * fh);
+    if !(cx.is_finite() && cy.is_finite() && r.is_finite()) || r < 8.0 {
+        return None;
+    }
+    let turns = ((lens.roll / 90.0).round() as i32).rem_euclid(4);
+    // A multiple of 32 wide, so the 16:9 height is a whole even number.
+    let out_w = ((FISHEYE_CROP * 2.0 * r) / 32.0).floor().max(1.0) * 32.0;
+    let out_h = out_w / 16.0 * 9.0;
+    // The crop is made before the turn, so a quarter turn swaps its sides.
+    let (w, h) = if turns % 2 == 1 { (out_h, out_w) } else { (out_w, out_h) };
+    let (w, h) = (w.min(fw), h.min(fh));
+    let x = ((cx - w / 2.0).round()).clamp(0.0, fw - w);
+    let y = ((cy - h / 2.0).round()).clamp(0.0, fh - h);
+    let turn = match turns {
+        1 => ",transpose=1",
+        2 => ",hflip,vflip",
+        3 => ",transpose=2",
+        _ => "",
+    };
+    Some(format!("crop={w}:{h}:{x}:{y}{turn},scale=320:-2"))
+}
+
 enum CoverSource {
     Video,
     Folder,
@@ -297,4 +354,55 @@ fn folder_cover(path: &Path) -> Option<PathBuf> {
         })
         .min()
         .map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lens(u: f64, v: f64, radius: f64, roll: f64) -> FisheyeLens {
+        FisheyeLens { u, v, radius, yaw: 0.0, pitch: 0.0, roll, half_fov: 95.0 }
+    }
+
+    #[test]
+    fn an_upright_lens_gives_a_16_9_crop_of_60_percent_of_the_circle() {
+        // Circle of radius 500 in a 1000 x 1000 picture: 576 wide (a multiple of 32 below 600), 324 high.
+        let f = fisheye_crop_filter(&lens(0.25, 0.5, 0.5, 0.0), false, true, 1000, 1000);
+        assert_eq!(f.as_deref(), Some("crop=576:324:212:338,scale=320:-2"));
+        // The second lens of a pair file sits in its own picture at the same place.
+        let g = fisheye_crop_filter(&lens(0.75, 0.5, 0.5, 0.0), true, true, 1000, 1000);
+        assert_eq!(g, f);
+    }
+
+    #[test]
+    fn the_crop_of_a_side_by_side_preview_stays_in_the_left_half() {
+        let f = fisheye_crop_filter(&lens(0.25, 0.5, 0.475, 0.0), false, false, 736, 368).unwrap();
+        // Centre x = 0.25 * 736 = 184, radius = 0.475 * 368 = 174.8: 192 x 108 around (184, 184).
+        assert_eq!(f, "crop=192:108:88:130,scale=320:-2");
+    }
+
+    #[test]
+    fn a_turned_lens_is_cropped_sideways_and_turned_back() {
+        let crop = |roll| fisheye_crop_filter(&lens(0.25, 0.5, 0.5, roll), false, true, 1000, 1000).unwrap();
+        assert_eq!(crop(91.9), "crop=324:576:338:212,transpose=1,scale=320:-2");
+        assert_eq!(crop(-90.2), "crop=324:576:338:212,transpose=2,scale=320:-2");
+        assert_eq!(crop(179.4), "crop=576:324:212:338,hflip,vflip,scale=320:-2");
+        assert_eq!(crop(-179.3), "crop=576:324:212:338,hflip,vflip,scale=320:-2");
+        assert_eq!(crop(44.0), "crop=576:324:212:338,scale=320:-2");
+    }
+
+    #[test]
+    fn a_crop_never_leaves_the_picture_and_nonsense_gives_no_filter() {
+        let f = fisheye_crop_filter(&lens(0.04, 0.5, 0.7, 0.0), false, true, 400, 400).unwrap();
+        // Centre x = 0.04 * 400 = 16 with radius 280: the crop is pushed back inside the 400 x 400 picture.
+        assert!(f.starts_with("crop=320:180:0:110,"), "{f}");
+        assert_eq!(fisheye_crop_filter(&lens(0.25, 0.5, 0.5, 0.0), false, true, 10, 10), None);
+        assert_eq!(fisheye_crop_filter(&lens(f64::NAN, 0.5, 0.5, 0.0), false, true, 1000, 1000), None);
+    }
+
+    #[test]
+    fn other_files_get_no_filter() {
+        assert_eq!(insta360_filter(Path::new("movie.mp4")), None);
+        assert_eq!(insta360_filter(Path::new("Z:/missing/VID_1_00_001.insv")), None);
+    }
 }

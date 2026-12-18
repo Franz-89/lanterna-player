@@ -174,6 +174,11 @@ pub fn primary_of(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether `path` is the `_10_` file of a pair, the one holding lens 2.
+pub fn is_second_lens_file(path: &Path) -> bool {
+    matches!(pair_parts(path), Some((false, _)))
+}
+
 /// The full-quality recording an LRV preview belongs to: `LRV_<date>_<time>_11_NNN.insv` (or `.lrv`)
 /// maps to `VID_<date>_<time>_00_NNN.insv` in the same folder. The returned path is not checked against
 /// the disk. `None` for any other name.

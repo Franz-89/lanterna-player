@@ -1830,3 +1830,62 @@ fn changing_hardware_decoding_while_a_merged_file_plays_reaches_the_next_file() 
         f.player.shutdown();
     });
 }
+
+// --- Insta360 files: seek-bar thumbnails --------------------------------------------------------------
+
+/// (width, height) from the first start-of-frame marker of a JPEG.
+fn jpeg_size(bytes: &[u8]) -> (u32, u32) {
+    let mut i = 2;
+    while i + 9 < bytes.len() {
+        assert_eq!(bytes[i], 0xFF, "not a JPEG marker at {i}");
+        let marker = bytes[i + 1];
+        let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+            return (w, h);
+        }
+        i += 2 + len;
+    }
+    panic!("no frame header");
+}
+
+#[test]
+fn insta360_thumbnails_show_a_cropped_16_9_picture_instead_of_the_raw_circles() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(120, |dll| {
+        let lib = MpvLib::load(&dll).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let generator = ThumbnailGenerator::new(lib, cache.path()).unwrap();
+        for name in [INSTA_PAIR, INSTA_PAIR_SECOND, INSTA_TWO_TRACKS, INSTA_LRV] {
+            let thumb = generator.thumbnail_at(&sample(name), 0.0).unwrap();
+            assert_eq!(jpeg_size(&std::fs::read(&thumb).unwrap()), (320, 180), "{name}");
+        }
+        // A plain video keeps its own shape.
+        let plain = generator.thumbnail_at(&sample("h264-1080p.mp4"), 0.0).unwrap();
+        assert_eq!(jpeg_size(&std::fs::read(&plain).unwrap()), (320, 180));
+    });
+}
+
+#[test]
+fn a_pair_whose_second_file_is_unreadable_plays_one_lens_with_the_matching_geometry() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("VID_20990101_000000_00_001.insv");
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        std::fs::write(dir.path().join("VID_20990101_000000_10_001.insv"), b"not an mp4").unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&first).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        assert_eq!(played_size(&f), (1920, 960));
+        assert!(info.insta360_missing_twin);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        f.player.shutdown();
+    });
+}
