@@ -44,8 +44,8 @@ final class SettingsModelTests: XCTestCase {
         let rows = SettingsRows.rows(for: s, serviceSummary: "OpenAI", speechBytes: 574_041_195)
         func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
         XCTAssertEqual(row(.speechModel).selectedLabel, Strings.text(.speechModelAuto))
-        XCTAssertEqual(row(.translationEngine).selectedLabel, Strings.text(.translationEngineLocal))
-        XCTAssertEqual(row(.translationService).control, .action(value: "OpenAI", button: Strings.text(.translationServiceSetup)))
+        XCTAssertEqual(row(.translationEngine).selectedLabel, Strings.text(.macTranslationEngineLocal))
+        XCTAssertEqual(row(.translationService).control, .action(value: "OpenAI", button: Strings.text(.macTranslationServiceSetup)))
         XCTAssertEqual(
             row(.speechSpace).control,
             .action(value: Strings.format(.speechSpaceValue, ["size": "574"]), button: Strings.text(.speechSpaceDelete)))

@@ -30,23 +30,23 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
             ("speech_confirm_download", .speechConfirmDownload),
             ("speech_download_item", .speechDownloadItem),
             ("translation_component_engine", .translationComponentEngine),
-            ("translation_component_model", .translationComponentModel),
+            ("translation_component_model_light", .translationComponentModelLight),
             ("translation_confirm_download", .translationConfirmDownload),
-            ("translation_no_gpu", .translationNoGpu),
-            ("translation_notice_online", .translationNoticeOnline),
-            ("translation_reason_address", .translationReasonAddress),
-            ("translation_reason_forbidden", .translationReasonForbidden),
-            ("translation_reason_key", .translationReasonKey),
-            ("translation_reason_limit", .translationReasonLimit),
-            ("translation_reason_model", .translationReasonModel),
+            ("mac_translation_no_gpu", .macTranslationNoGpu),
+            ("mac_translation_notice_online", .macTranslationNoticeOnline),
+            ("mac_translation_reason_address", .macTranslationReasonAddress),
+            ("mac_translation_reason_forbidden", .macTranslationReasonForbidden),
+            ("mac_translation_reason_key", .macTranslationReasonKey),
+            ("mac_translation_reason_limit", .macTranslationReasonLimit),
+            ("mac_translation_reason_model", .macTranslationReasonModel),
             ("translation_reason_network", .translationReasonNetwork),
             ("translation_reason_other", .translationReasonOther),
             ("translation_reason_server", .translationReasonServer),
             ("translation_reason_timeout", .translationReasonTimeout),
-            ("translation_service_lmstudio", .translationServiceLmstudio),
-            ("translation_service_none", .translationServiceNone),
-            ("translation_service_ollama", .translationServiceOllama),
-            ("translation_service_other", .translationServiceOther),
+            ("mac_translation_service_lmstudio", .macTranslationServiceLmstudio),
+            ("mac_translation_service_none", .macTranslationServiceNone),
+            ("mac_translation_service_ollama", .macTranslationServiceOllama),
+            ("mac_translation_service_other", .macTranslationServiceOther),
             ("speech_error_unavailable", .speechErrorUnavailable),
         ]
         return Dictionary(uniqueKeysWithValues: keys.map { ($0.0, Strings.text($0.1)) })
@@ -244,10 +244,10 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         case .translateDownloadFailed(let fail): failure(fail)
         case .translateEngineFailed: Strings.text(.translationErrorEngine)
         case .translateSourceFailed: Strings.text(.translationErrorSource)
-        case .translateSetupMissing: Strings.text(.translationErrorSetup)
+        case .translateSetupMissing: Strings.text(.macTranslationErrorSetup)
         case .translateUnknown: Strings.text(.translationErrorUnknown)
         case .missingFfmpeg: Strings.text(.speechErrorFfmpeg)
-        case .keyNotSaved: Strings.text(.translationErrorSetup)
+        case .keyNotSaved: Strings.text(.macTranslationErrorSetup)
         }
     }
 

@@ -4,10 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lanterna_core::speech::service::{self, SERVICES};
 use lanterna_core::speech::{ChatClient, HttpTransport};
 
+use super::legacy::{KeyedTransport, OnlineSettings};
 use super::logic::{TranslateFail, translate_failure};
+use super::service::{self, SERVICES};
 use super::transport::UreqTransport;
 use crate::strings::{self, Key};
 
@@ -96,10 +97,10 @@ pub fn service_name(id: &str) -> String {
 }
 
 /// The value shown in the settings row of the online service.
-pub fn service_summary(s: &lanterna_core::Settings) -> String {
-    match s.translation_service.as_deref().and_then(service::find) {
+pub fn service_summary(s: &OnlineSettings) -> String {
+    match s.service.as_deref().and_then(service::find) {
         Some(preset) => {
-            let model = s.translation_model.as_deref().unwrap_or(preset.model);
+            let model = s.model.as_deref().unwrap_or(preset.model);
             format!("{} · {model}", service_name(preset.id))
         }
         None => strings::text(Key::TranslationServiceNone).to_string(),
@@ -147,9 +148,12 @@ pub fn test_service(form: &Form) -> Result<(), String> {
 /// both.
 pub fn client_for(transport: Arc<dyn HttpTransport>, form: &Form) -> ChatClient {
     let address = form.address.trim();
+    let transport: Arc<dyn HttpTransport> = Arc::new(KeyedTransport {
+        inner: transport,
+        key: Some(form.key.trim().to_string()).filter(|k| !k.is_empty()),
+        tuned: service::is_local_address(address),
+    });
     let mut client = ChatClient::new(transport, address, form.model.trim());
-    client.api_key = Some(form.key.trim().to_string()).filter(|k| !k.is_empty());
-    client.tuned = service::is_local_address(address);
     client.timeout = Duration::from_secs(60);
     client
 }
@@ -215,14 +219,7 @@ mod tests {
             key: " sk-x ".into(),
         };
         let client = client_for(Arc::clone(&transport), &cloud);
-        assert_eq!(
-            (
-                client.base_url.as_str(),
-                client.api_key.as_deref(),
-                client.tuned
-            ),
-            ("https://api.openai.com/v1", Some("sk-x"), false)
-        );
+        assert_eq!(client.base_url.as_str(), "https://api.openai.com/v1");
         let local = Form {
             service: "ollama".into(),
             address: "http://127.0.0.1:11434/v1".into(),
@@ -230,7 +227,7 @@ mod tests {
             key: String::new(),
         };
         let client = client_for(transport, &local);
-        assert_eq!((client.api_key, client.tuned), (None, true));
+        assert_eq!(client.base_url.as_str(), "http://127.0.0.1:11434/v1");
     }
 
     #[test]
@@ -298,11 +295,11 @@ mod tests {
     #[test]
     fn the_service_row_names_the_service_and_the_model() {
         strings::set_language(Lang::En);
-        let mut s = lanterna_core::Settings::default();
+        let mut s = OnlineSettings::default();
         assert_eq!(service_summary(&s), "Not set up");
-        s.translation_service = Some("openai".into());
+        s.service = Some("openai".into());
         assert_eq!(service_summary(&s), "OpenAI · gpt-6-luna");
-        s.translation_model = Some("gpt-x".into());
+        s.model = Some("gpt-x".into());
         assert_eq!(service_summary(&s), "OpenAI · gpt-x");
     }
 

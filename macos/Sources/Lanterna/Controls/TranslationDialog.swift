@@ -124,7 +124,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
             contentRect: NSRect(x: 0, y: 0, width: l.width, height: l.height),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        panel.title = Strings.text(.translationDialogTitle)
+        panel.title = Strings.text(.macTranslationDialogTitle)
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
         panel.onCancel = { [weak self] in self?.close(save: false) }
@@ -145,21 +145,21 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
             field.frame = NSRect(x: l.margin, y: y, width: inner, height: 18)
             content.addSubview(field)
         }
-        label(.translationServiceLabel, 16)
+        label(.macTranslationServiceLabel, 16)
         service.frame = NSRect(x: l.margin, y: 36, width: inner, height: l.fieldH)
         for s in services { service.addItem(withTitle: s.name) }
         if let i = services.firstIndex(where: { $0.id == initial.service }) { service.selectItem(at: i) }
         service.target = self
         service.action = #selector(serviceChosen)
-        service.setAccessibilityLabel(Strings.text(.translationServiceLabel))
+        service.setAccessibilityLabel(Strings.text(.macTranslationServiceLabel))
         content.addSubview(service)
-        label(.translationAddressLabel, 74)
-        label(.translationModelLabel, 128)
-        label(.translationKeyLabel, 182)
+        label(.macTranslationAddressLabel, 74)
+        label(.macTranslationModelLabel, 128)
+        label(.macTranslationKeyLabel, 182)
         for (field, y, value, name) in [
-            (address, CGFloat(94), initial.address, Key.translationAddressLabel),
-            (model, 148, initial.model, .translationModelLabel),
-            (key, 202, initial.key, .translationKeyLabel),
+            (address, CGFloat(94), initial.address, Key.macTranslationAddressLabel),
+            (model, 148, initial.model, .macTranslationModelLabel),
+            (key, 202, initial.key, .macTranslationKeyLabel),
         ] as [(NSTextField, CGFloat, String, Key)] {
             field.frame = NSRect(x: l.margin, y: y, width: inner, height: l.fieldH)
             field.stringValue = value
@@ -183,7 +183,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
         status.lineBreakMode = .byWordWrapping
         status.cell?.wraps = true
         content.addSubview(status)
-        let labels = [Strings.text(.translationTest), Strings.text(.translationSave), Strings.text(.setupCancel)]
+        let labels = [Strings.text(.macTranslationTest), Strings.text(.macTranslationSave), Strings.text(.setupCancel)]
         let actions = [#selector(testPressed), #selector(savePressed), #selector(cancelPressed)]
         for (i, rect) in l.buttonRects().enumerated() {
             let b = DialogButton(frame: rect)
@@ -225,7 +225,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
         let warn = check?.keyInClear ?? false
         if warn != keyWarning {
             keyWarning = warn
-            if warn { show(Strings.text(.translationErrorHttpKey), good: false) } else { show("", good: nil) }
+            if warn { show(Strings.text(.macTranslationErrorHttpKey), good: false) } else { show("", good: nil) }
         }
     }
 
@@ -250,7 +250,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
         let value = back ? initialKey : ""
         if key.stringValue != value { key.stringValue = value }
         if !back, !initialKey.isEmpty, !testing {
-            show(Strings.text(.translationKeyElsewhere), good: nil)
+            show(Strings.text(.macTranslationKeyElsewhere), good: nil)
             hintShown = true
         } else if back, hintShown {
             show("", good: nil)
@@ -268,7 +268,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
         let f = form()
         guard buttons[0].isEnabled else { return }
         testing = true
-        show(Strings.text(.translationTestRunning), good: nil)
+        show(Strings.text(.macTranslationTestRunning), good: nil)
         refreshButtons()
         DispatchQueue.global(qos: .userInitiated).async { [speech] in
             let failure = speech.test(f)
@@ -276,9 +276,9 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
                 guard let self else { return }
                 testing = false
                 if let failure {
-                    show(Strings.format(.translationTestFailed, ["reason": failure]), good: false)
+                    show(Strings.format(.macTranslationTestFailed, ["reason": failure]), good: false)
                 } else {
-                    show(Strings.text(.translationTestOk), good: true)
+                    show(Strings.text(.macTranslationTestOk), good: true)
                 }
                 refreshButtons()
             }
@@ -296,7 +296,7 @@ final class TranslationDialogController: NSObject, NSTextFieldDelegate {
                 guard let self else { return }
                 saving = false
                 if let failure {
-                    show(Strings.format(.translationTestFailed, ["reason": failure]), good: false)
+                    show(Strings.format(.macTranslationTestFailed, ["reason": failure]), good: false)
                     refreshButtons()
                 } else {
                     saved = true

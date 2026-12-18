@@ -32,23 +32,23 @@ keys! {
     SpeechConfirmDownload => "speech_confirm_download",
     SpeechDownloadItem => "speech_download_item",
     TranslationComponentEngine => "translation_component_engine",
-    TranslationComponentModel => "translation_component_model",
+    TranslationComponentModelLight => "translation_component_model_light",
     TranslationConfirmDownloadLink => "translation_confirm_download",
-    TranslationNoGpu => "translation_no_gpu",
-    TranslationNoticeOnline => "translation_notice_online",
-    TranslationReasonAddress => "translation_reason_address",
-    TranslationReasonForbidden => "translation_reason_forbidden",
-    TranslationReasonKeyRefused => "translation_reason_key",
-    TranslationReasonLimit => "translation_reason_limit",
-    TranslationReasonModel => "translation_reason_model",
+    TranslationNoGpu => "mac_translation_no_gpu",
+    TranslationNoticeOnline => "mac_translation_notice_online",
+    TranslationReasonAddress => "mac_translation_reason_address",
+    TranslationReasonForbidden => "mac_translation_reason_forbidden",
+    TranslationReasonKeyRefused => "mac_translation_reason_key",
+    TranslationReasonLimit => "mac_translation_reason_limit",
+    TranslationReasonModel => "mac_translation_reason_model",
     TranslationReasonNetwork => "translation_reason_network",
     TranslationReasonOther => "translation_reason_other",
     TranslationReasonServer => "translation_reason_server",
     TranslationReasonTimeout => "translation_reason_timeout",
-    TranslationServiceLmstudio => "translation_service_lmstudio",
-    TranslationServiceNone => "translation_service_none",
-    TranslationServiceOllama => "translation_service_ollama",
-    TranslationServiceOther => "translation_service_other",
+    TranslationServiceLmstudio => "mac_translation_service_lmstudio",
+    TranslationServiceNone => "mac_translation_service_none",
+    TranslationServiceOllama => "mac_translation_service_ollama",
+    TranslationServiceOther => "mac_translation_service_other",
     SpeechErrorUnavailable => "speech_error_unavailable",
 }
 
@@ -100,9 +100,12 @@ mod tests_support {
 
     /// Loads the English texts of the shared translation file (the tests assert on them).
     pub fn set_language(_: Lang) {
-        let source = include_str!("../../../windows-kit/i18n/en.toml");
-        let texts = source
+        // The Mac file comes last: its texts win, as in the generated tables.
+        let shared = include_str!("../../../windows-kit/i18n/en.toml");
+        let mac = include_str!("../../i18n/en.toml");
+        let texts = shared
             .lines()
+            .chain(mac.lines())
             .filter_map(|line| {
                 let (key, value) = line.split_once(" = ")?;
                 let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;

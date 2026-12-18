@@ -439,6 +439,7 @@ dependencies = [
  "log",
  "rustls",
  "security-framework",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

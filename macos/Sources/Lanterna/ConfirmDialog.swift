@@ -14,7 +14,7 @@ enum ConfirmButtons: Equatable {
         case .okCancel: (Strings.text(.dialogOk), Strings.text(.setupCancel))
         case .yesNo: (Strings.text(.settingYes), Strings.text(.settingNo))
         case .download: (Strings.text(.speechDownloadButton), Strings.text(.setupCancel))
-        case .continueCancel: (Strings.text(.translationContinue), Strings.text(.setupCancel))
+        case .continueCancel: (Strings.text(.macTranslationContinue), Strings.text(.setupCancel))
         }
     }
 }

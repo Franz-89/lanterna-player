@@ -713,26 +713,27 @@ pub enum TranslationMode {
     Online,
 }
 
-impl From<lc::speech::TranslationEngine> for TranslationMode {
-    fn from(m: lc::speech::TranslationEngine) -> Self {
+impl From<speech::legacy::TranslationEngine> for TranslationMode {
+    fn from(m: speech::legacy::TranslationEngine) -> Self {
         match m {
-            lc::speech::TranslationEngine::Local => TranslationMode::Local,
-            lc::speech::TranslationEngine::Online => TranslationMode::Online,
+            speech::legacy::TranslationEngine::Local => TranslationMode::Local,
+            speech::legacy::TranslationEngine::Online => TranslationMode::Online,
         }
     }
 }
 
-impl From<TranslationMode> for lc::speech::TranslationEngine {
+impl From<TranslationMode> for speech::legacy::TranslationEngine {
     fn from(m: TranslationMode) -> Self {
         match m {
-            TranslationMode::Local => lc::speech::TranslationEngine::Local,
-            TranslationMode::Online => lc::speech::TranslationEngine::Online,
+            TranslationMode::Local => speech::legacy::TranslationEngine::Local,
+            TranslationMode::Online => speech::legacy::TranslationEngine::Online,
         }
     }
 }
 
 impl From<lc::Settings> for Settings {
     fn from(s: lc::Settings) -> Self {
+        let online = speech::legacy::online();
         Settings {
             audio_languages: s.audio_languages,
             subtitle_languages: s.subtitle_languages,
@@ -757,11 +758,12 @@ impl From<lc::Settings> for Settings {
             speech_model: s.speech_model.into(),
             speech_language: s.speech_language,
             speech_turbo_rtf: s.speech_turbo_rtf,
-            translation_engine: s.translation_engine.into(),
-            translation_service: s.translation_service,
-            translation_address: s.translation_address,
-            translation_model: s.translation_model,
-            translation_notice: s.translation_notice,
+            // The core no longer keeps the online translation choices: they live in memory for the session.
+            translation_engine: online.engine.into(),
+            translation_service: online.service,
+            translation_address: online.address,
+            translation_model: online.model,
+            translation_notice: online.notice,
         }
     }
 }
@@ -796,17 +798,19 @@ impl Settings {
             speech_model: self.speech_model.into(),
             speech_language: self.speech_language,
             speech_turbo_rtf: self.speech_turbo_rtf,
-            translation_engine: self.translation_engine.into(),
-            translation_service: self.translation_service,
-            translation_address: self.translation_address,
-            translation_model: self.translation_model,
-            translation_notice: self.translation_notice,
             ..base
         }
     }
 
     /// Converts for the player: the fields the app does not mirror keep the value last loaded or saved.
     fn into_core(self) -> lc::Settings {
+        speech::legacy::set_online(speech::legacy::OnlineSettings {
+            engine: self.translation_engine.into(),
+            service: self.translation_service.clone(),
+            address: self.translation_address.clone(),
+            model: self.translation_model.clone(),
+            notice: self.translation_notice.clone(),
+        });
         self.overlay(last_core_settings())
     }
 }
