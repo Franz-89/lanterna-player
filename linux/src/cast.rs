@@ -498,10 +498,11 @@ impl Events {
 
     fn deliver(&self) {
         self.pending.store(false, Ordering::SeqCst);
-        let events: Vec<CastEvent> = lock(&self.queue).drain(..).collect();
+        // Without a sink yet the events stay queued: the next push delivers them too.
         let Some(sink) = SINK.with(|s| s.borrow().clone()) else {
             return;
         };
+        let events: Vec<CastEvent> = lock(&self.queue).drain(..).collect();
         for event in events {
             sink(event);
         }
