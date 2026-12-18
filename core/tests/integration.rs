@@ -2056,6 +2056,31 @@ fn opening_the_second_file_of_a_pair_whose_first_file_is_unusable_makes_it_the_p
 }
 
 #[test]
+fn selecting_a_playlist_entry_keeps_the_entry_equal_to_the_file_that_plays() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("VID_20990101_000000_00_001.insv");
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        std::fs::copy(sample(INSTA_PAIR_SECOND), dir.path().join("VID_20990101_000000_10_001.insv")).unwrap();
+        let other = dir.path().join("VID_20990101_000001_00_002.insv");
+        std::fs::copy(sample(INSTA_TWO_TRACKS), &other).unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&first).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        assert!(f.player.play_playlist_item(1, &other).unwrap());
+        wait_for(20, "second file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        let info = f.rec.loaded.lock().unwrap()[1].clone();
+        let list = f.player.playlist().expect("playlist");
+        assert_eq!(Path::new(&info.path), other);
+        assert_eq!(list.current(), Some(other.as_path()));
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn the_preview_keeps_the_a_b_loop_and_the_added_subtitles() {
     if !insta_samples_present() {
         return;

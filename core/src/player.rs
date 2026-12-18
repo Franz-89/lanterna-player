@@ -714,9 +714,12 @@ impl Player {
             if !path.is_file() {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
+            let played = plan.as_ref().map_or_else(|| path.to_path_buf(), |p| p.main.clone());
             s.load_file(&mut f, path, None, plan)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
+                // The entry names the file that plays (the `_10_` file when its pair cannot be used).
+                playlist.set_current_path(&played);
             }
         }
         s.flush_resume();
@@ -1740,9 +1743,9 @@ impl Shared {
     /// The LRV preview failed to load (or to play): load the original again at the same position and
     /// tell the listener that playback is slow, once the file has loaded. The preview is not tried a
     /// second time for this file. False when no preview was playing or the original cannot be loaded.
-    fn recover_from_failed_preview(&self) -> bool {
+    /// `loaded`: the preview had loaded before it failed (its position is then the failure position).
+    fn recover_from_failed_preview(&self, loaded: bool) -> bool {
         let mut f = lock(&self.file);
-        let loaded = f.loaded;
         let Some(p) = f.preview.as_mut() else { return false };
         let mut plan = p.original.clone();
         let returned = Returned { view: p.view, override_: p.override_, carried: p.carried.take() };
@@ -2030,8 +2033,8 @@ impl Shared {
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
-                lock(&self.file).loaded = false;
-                if self.recover_from_failed_preview() {
+                let was_loaded = std::mem::replace(&mut lock(&self.file).loaded, false);
+                if self.recover_from_failed_preview(was_loaded) {
                     *dirty = true;
                     return;
                 }
