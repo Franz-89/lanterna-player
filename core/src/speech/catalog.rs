@@ -1,0 +1,292 @@
+//! The downloadable components as fixed data: URL, size and SHA-256 are pinned in the code. The app
+//! downloads (after the user confirms), verifies the full hash and extracts zips; the core only says
+//! where things go and whether they are there.
+
+use std::path::{Path, PathBuf};
+
+use crate::error::Result;
+use crate::util::dir_size;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComponentKind {
+    /// `whisper-server.exe` and its libraries.
+    Engine,
+    /// A whisper ggml model.
+    Model,
+    /// `llama-server.exe` and its libraries.
+    TranslationEngine,
+    /// A GGUF chat model for the translation.
+    TranslationModel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Component {
+    pub id: &'static str,
+    pub kind: ComponentKind,
+    /// Name of the downloaded file.
+    pub file_name: &'static str,
+    pub url: &'static str,
+    /// Size in bytes; [`UNPINNED_SIZE`] until pinned.
+    pub size: u64,
+    /// Lowercase SHA-256 hex; [`UNPINNED_SHA256`] until pinned.
+    pub sha256: &'static str,
+    /// The download is a zip to extract into the install folder.
+    pub zip: bool,
+    /// Folder under the models root.
+    pub subdir: &'static str,
+    /// For zips: a file of the extracted tree that shows it is installed.
+    pub marker: Option<&'static str>,
+}
+
+/// Placeholder for the size of an entry that is not pinned yet.
+pub const UNPINNED_SIZE: u64 = 0;
+/// Placeholder for the hash of an entry that is not pinned yet.
+pub const UNPINNED_SHA256: &str = "";
+
+// Hugging Face revisions: ggerganov/whisper.cpp 5359861c..., ggml-org/gemma-3-4b-it-qat-GGUF bbcac0d0...
+// (from the HF API, 2026-12-18). llama.cpp is release b13435.
+
+pub const WHISPER_RUNTIME: Component = Component {
+    id: "whisper-runtime",
+    kind: ComponentKind::Engine,
+    file_name: "whisper-runtime-x64.zip",
+    url: "https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-2/whisper-runtime-x64.zip",
+    size: 19_503_782,
+    sha256: "87f69051853e551714ad0be337e51771cc9d19aa1fdefe856117f7a505f6e2bd",
+    zip: true,
+    subdir: "whisper-runtime",
+    marker: Some("whisper-server.exe"),
+};
+
+pub const WHISPER_TURBO: Component = Component {
+    id: "whisper-large-v3-turbo-q5_0",
+    kind: ComponentKind::Model,
+    file_name: "ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+    size: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    zip: false,
+    subdir: "whisper",
+    marker: None,
+};
+
+pub const WHISPER_SMALL: Component = Component {
+    id: "whisper-small-q5_1",
+    kind: ComponentKind::Model,
+    file_name: "ggml-small-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+    size: 190_085_487,
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    zip: false,
+    subdir: "whisper",
+    marker: None,
+};
+
+pub const LLAMA_SERVER: Component = Component {
+    id: "llama-server",
+    kind: ComponentKind::TranslationEngine,
+    file_name: "llama-b13435-bin-win-vulkan-x64.zip",
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13435/llama-b13435-bin-win-vulkan-x64.zip",
+    size: 30_929_806,
+    sha256: "3944d9c22ea564b768eff65086dd701686912b9d4c4f88306dff6fe9c35fffc4",
+    zip: true,
+    subdir: "llama-server",
+    marker: Some("llama-server.exe"),
+};
+
+pub const GEMMA_TRANSLATION: Component = Component {
+    id: "gemma-3-4b-it-qat-q4_0",
+    kind: ComponentKind::TranslationModel,
+    file_name: "gemma-3-4b-it-qat-Q4_0.gguf",
+    url: "https://huggingface.co/ggml-org/gemma-3-4b-it-qat-GGUF/resolve/bbcac0d065076c47042838c0675c602411b0dd4c/gemma-3-4b-it-qat-Q4_0.gguf",
+    size: 2_526_080_992,
+    sha256: "ee91c3e7a4ab95d8c95672f9fcb58bf236b257e9f217966bcf53a5a6df4ab49a",
+    zip: false,
+    subdir: "translation",
+    marker: None,
+};
+
+/// Every component, engines first.
+pub const COMPONENTS: [Component; 5] = [WHISPER_RUNTIME, WHISPER_TURBO, WHISPER_SMALL, LLAMA_SERVER, GEMMA_TRANSLATION];
+
+/// The component with this id.
+pub fn find(id: &str) -> Option<&'static Component> {
+    COMPONENTS.iter().find(|c| c.id == id)
+}
+
+/// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam).
+pub fn default_models_dir() -> PathBuf {
+    dirs::data_local_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna")).join("models")
+}
+
+impl Component {
+    /// True when size and hash are filled in; the app refuses to download anything else.
+    pub fn is_pinned(&self) -> bool {
+        self.size != UNPINNED_SIZE && self.sha256.len() == 64 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    /// Folder the component lives in (the extraction folder of a zip).
+    pub fn install_dir(&self, root: &Path) -> PathBuf {
+        root.join(self.subdir)
+    }
+
+    /// Where the downloaded file is written.
+    pub fn download_path(&self, root: &Path) -> PathBuf {
+        self.install_dir(root).join(self.file_name)
+    }
+
+    /// The file to start or load once installed: the marker of a zip, the model file otherwise.
+    pub fn main_file(&self, root: &Path) -> PathBuf {
+        self.install_dir(root).join(self.marker.unwrap_or(self.file_name))
+    }
+
+    /// A model file is there with the pinned size, or a zip's marker file is there. The full hash is
+    /// checked when downloading.
+    pub fn installed(&self, root: &Path) -> bool {
+        let file = self.main_file(root);
+        match self.marker {
+            Some(_) => file.is_file(),
+            None => self.is_pinned() && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == self.size),
+        }
+    }
+}
+
+/// Bytes used under the models root, recursively.
+pub fn space_used(root: &Path) -> u64 {
+    dir_size(root)
+}
+
+/// Deletes everything under the models root. A missing folder is not an error.
+pub fn remove_all(root: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(root) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// The two whisper models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhisperModel {
+    /// large-v3-turbo q5_0, for a GPU.
+    Turbo,
+    /// small q5_1, fast enough on a processor.
+    Small,
+}
+
+impl WhisperModel {
+    pub fn component(self) -> &'static Component {
+        match self {
+            WhisperModel::Turbo => &COMPONENTS[1],
+            WhisperModel::Small => &COMPONENTS[2],
+        }
+    }
+}
+
+/// The setting: Accurate is the turbo, Fast is the small, Auto decides from a measured speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelChoice {
+    #[default]
+    Auto,
+    Accurate,
+    Fast,
+}
+
+/// Speed, in times real time, the turbo needs to be used by `Auto`.
+pub const TURBO_MIN_RTF: f64 = 2.0;
+
+/// Turbo when its measured speed is at least twice real time, else small (also when not measured).
+pub fn auto_model(turbo_rtf: Option<f64>) -> WhisperModel {
+    match turbo_rtf {
+        Some(rtf) if rtf.is_finite() && rtf >= TURBO_MIN_RTF => WhisperModel::Turbo,
+        _ => WhisperModel::Small,
+    }
+}
+
+impl ModelChoice {
+    pub fn resolve(self, turbo_rtf: Option<f64>) -> WhisperModel {
+        match self {
+            ModelChoice::Accurate => WhisperModel::Turbo,
+            ModelChoice::Fast => WhisperModel::Small,
+            ModelChoice::Auto => auto_model(turbo_rtf),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_found() {
+        for c in COMPONENTS {
+            assert_eq!(find(c.id), Some(&c));
+            assert_eq!(COMPONENTS.iter().filter(|o| o.id == c.id).count(), 1);
+            assert!(c.url.starts_with("https://"));
+        }
+        assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn every_component_is_pinned() {
+        assert!(COMPONENTS.iter().all(Component::is_pinned));
+    }
+
+    #[test]
+    fn hf_urls_use_the_pinned_revisions() {
+        assert!(WHISPER_TURBO.url.contains("/resolve/5359861c") && WHISPER_SMALL.url.contains("/resolve/5359861c"));
+        assert!(GEMMA_TRANSLATION.url.contains("/resolve/bbcac0d0"));
+        assert!(WHISPER_TURBO.url.ends_with(WHISPER_TURBO.file_name));
+    }
+
+    #[test]
+    fn installed_checks_size_and_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let model = WHISPER_SMALL;
+        assert!(!model.installed(root.path()));
+        std::fs::create_dir_all(model.install_dir(root.path())).unwrap();
+        std::fs::write(model.main_file(root.path()), b"short").unwrap();
+        assert!(!model.installed(root.path()));
+        let fake = Component { size: 5, ..model };
+        assert!(fake.installed(root.path()));
+
+        assert!(!LLAMA_SERVER.installed(root.path()));
+        std::fs::create_dir_all(LLAMA_SERVER.install_dir(root.path())).unwrap();
+        std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
+        assert!(LLAMA_SERVER.installed(root.path()));
+        // An unpinned model is never reported as installed.
+        std::fs::write(WHISPER_TURBO.install_dir(root.path()).join(WHISPER_TURBO.file_name), b"x").unwrap();
+        assert!(!Component { size: UNPINNED_SIZE, ..WHISPER_TURBO }.installed(root.path()));
+    }
+
+    #[test]
+    fn space_used_and_remove_all() {
+        let root = tempfile::tempdir().unwrap();
+        let models = root.path().join("models");
+        assert_eq!(space_used(&models), 0);
+        std::fs::create_dir_all(models.join("a/b")).unwrap();
+        std::fs::write(models.join("a/b/x.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(models.join("y.bin"), vec![0u8; 20]).unwrap();
+        assert_eq!(space_used(&models), 120);
+        remove_all(&models).unwrap();
+        assert!(!models.exists());
+        remove_all(&models).unwrap();
+    }
+
+    #[test]
+    fn model_choice_rules() {
+        assert_eq!(auto_model(Some(12.0)), WhisperModel::Turbo);
+        assert_eq!(auto_model(Some(2.0)), WhisperModel::Turbo);
+        assert_eq!(auto_model(Some(1.9)), WhisperModel::Small);
+        assert_eq!(auto_model(None), WhisperModel::Small);
+        assert_eq!(auto_model(Some(f64::NAN)), WhisperModel::Small);
+        assert_eq!(ModelChoice::Accurate.resolve(Some(0.1)), WhisperModel::Turbo);
+        assert_eq!(ModelChoice::Fast.resolve(Some(50.0)), WhisperModel::Small);
+        assert_eq!(ModelChoice::Auto.resolve(Some(3.0)), WhisperModel::Turbo);
+        assert_eq!(WhisperModel::Turbo.component().id, "whisper-large-v3-turbo-q5_0");
+    }
+
+    #[test]
+    fn default_models_dir_ends_with_lanterna_models() {
+        assert!(default_models_dir().ends_with("Lanterna/models") || default_models_dir().ends_with(".lanterna"));
+    }
+}

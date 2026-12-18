@@ -64,3 +64,16 @@ pub(crate) fn file_key(path: &Path) -> Result<String> {
     let text = format!("{}|{}|{}", abs.to_string_lossy(), meta.len(), mtime);
     Ok(format!("{:016x}", fnv1a64(text.as_bytes())))
 }
+
+/// Total size in bytes of the files under `dir`, recursively; 0 when it does not exist.
+pub(crate) fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_dir() => dir_size(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}

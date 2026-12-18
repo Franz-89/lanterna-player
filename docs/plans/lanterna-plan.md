@@ -553,7 +553,15 @@
 - Decisioni sulla traduzione:
   - Locale: Gemma 3 4B via `llama-server` (Vulkan), scaricato solo su richiesta con i termini d'uso mostrati prima del download, a gruppi di 10 righe con 2 righe di contesto. Presentata come traduzione automatica approssimativa. Senza GPU adatta la traduzione locale non si offre (sul processore un 4B impiega minuti per 30 righe).
   - Esterna, facoltativa: un solo client compatibile con l'API di OpenAI copre Gemini, Claude e OpenAI (modelli veloci: fascia Flash, Haiku, mini) con la chiave dell'utente in Gestione credenziali, e Ollama o LM Studio in locale. Esce dal PC solo il testo dei sottotitoli, dopo un avviso esplicito.
-- [ ] Nucleo: download del motore e del modello con verifica, cache dei sottotitoli generati, con test
+- Architettura (decisa il 2026-12-18):
+  - Processi esterni, figli di Lanterna in un Job object (si chiudono con lei): `whisper-server.exe` tiene il modello caricato e riceve un pezzo alla volta via HTTP su 127.0.0.1; `ffmpeg.exe` (già incluso) estrae pezzi di 30 s a 16 kHz mono dalla traccia audio in uso; `llama-server.exe` per la traduzione locale.
+  - File scaricati in `%LOCALAPPDATA%\Lanterna\models`, archivi zip estratti con il `tar.exe` di Windows (presente da Windows 10 1809). Sottotitoli generati in `%LOCALAPPDATA%\Lanterna\subtitles`, uno per file, lingua e traccia audio, con l'elenco dei tratti già fatti.
+  - Catalogo fisso nel codice: per ogni componente URL, dimensione e SHA-256. Motore whisper dalla release di servizio del progetto; modelli da Hugging Face `ggerganov/whisper.cpp` e `ggml-org/gemma-3-4b-it-qat-GGUF` a una revisione fissata; `llama-server` dalla release Vulkan ufficiale di llama.cpp.
+  - Nessun download senza conferma: la finestra di conferma dice cosa, quanto pesa e dove va.
+- [x] Motore: build Vulkan di whisper.cpp nella CI (tag `whisper-runtime-*`, release di servizio non "Latest"), provata qui sulla GPU e sul solo processore
+  - `whisper-runtime-2` (whisper.cpp v1.9.6, Vulkan SDK 1.4.370.0, runtime MSVC statico, backend caricati a richiesta): 19,5 MB. Sulla RX 6700 XT turbo q5_0 11,6× il tempo reale (caricamento compreso); solo processore (`-ng`) small q5_1 2,4×; senza il backend Vulkan ripiega sul processore. `whisper-runtime-1` ha bisogno del runtime Visual C++: da non usare.
+  - whisper-server: `POST /inference` multipart (`file`, `response_format=verbose_json`, `language`, `temperature`); la lingua predefinita è `en`, quindi si manda sempre `auto` o il codice. `POST /load` con `model=<percorso>` cambia modello senza riavviare.
+- [x] Nucleo: catalogo dei componenti, cache dei sottotitoli generati con i tratti già fatti, scelta del prossimo pezzo avanti rispetto alla riproduzione, client di whisper-server e del server di traduzione (API compatibile con OpenAI), con test
 - [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
 - [ ] Traduzione nella lingua dei sottotitoli preferita
 - [ ] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
