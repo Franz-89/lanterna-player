@@ -485,7 +485,7 @@
 - [x] Pannello impostazioni diviso in gruppi con titolo (Riproduzione, Audio, Sottotitoli, Finestra) se le voci nuove lo fanno uscire da una schermata
 - [x] Testi nuovi in tutte le lingue
 - [x] Verifica: test e clippy; prova reale di ogni funzione con catture; ritardi e tracce ripresi dopo la chiusura; prova d'uso della 3.O; avvio invariato (cuffie Bluetooth e uscita HDMI in `docs/verifiche-utente.md`)
-- [ ] Release e sito aggiornati
+- [x] Release e sito aggiornati (0.5.0, 2026-12-18)
 
 - Menu (11 voci al primo livello): Traccia audio ▸ (tracce, Ritardo: valore, Azzera ritardo, Dispositivo di uscita ▸, Dialoghi più chiari), Sottotitoli ▸ (tracce, Carica, Ritardo: valore, Azzera, Dimensione ▸, Sfondo scuro), Riproduzione ▸ (Velocità ▸, Ripetizione ▸), Video ▸, Apri recenti ▸ (fino a 10 file e Cancella elenco).
 - Tasti: G/H ritardo dei sottotitoli ±100 ms, Maiusc+G/Maiusc+H ritardo dell'audio ±50 ms, D dialoghi più chiari, Ctrl+R ripetizione; messaggio sullo schermo a ogni cambio; elencati nel riquadro F1.
@@ -513,7 +513,7 @@
 - [x] Windows: casuale e pannello playlist
 - [x] Testi nuovi in tutte le lingue
 - [x] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
-- [ ] Release e sito aggiornati
+- [x] Release e sito aggiornati (0.6.0, 2026-12-18)
 
 - Menu Video: Riempi lo schermo (Z; `panscan`, spento con i video a 360°), Ruota ▸ 0°/90°/180°/270° (si somma alla rotazione del file, ricordata per file; la finestra si adatta come all'apertura di un file, anche in Picture-in-Picture e al ripristino da massimizzata).
 - Menu Riproduzione: Ripeti A-B (B: primo punto, secondo punto, annulla; tratto arancione sulla barra, annullato al cambio di file), Casuale (spento con un solo file), Playlist (Ctrl+P: pannello laterale con il file corrente evidenziato, clic o Invio per saltare, Esc per chiudere; Spazio e Invio attivano la riga solo con l'anello di focus visibile).
