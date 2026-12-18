@@ -246,15 +246,13 @@ struct FileCtx {
     position_carried: bool,
     /// The slow-playback notice waits for the file that was loaded again after a failed preview.
     slow_notice_pending: bool,
-    /// What the failed preview held (view, projection choice, A-B loop, added subtitles), for the
-    /// original that is loaded again.
+    /// The original was loaded again after its preview failed: it keeps the live view and
+    /// projection choice, and gets back what the preview held (A-B loop, added subtitles).
     returned: Option<Returned>,
 }
 
 /// The state of a preview that failed to load, handed back to the original.
 struct Returned {
-    view: ViewState,
-    override_: Option<ProjectionOverride>,
     carried: Option<Carried>,
 }
 
@@ -275,8 +273,6 @@ struct PreviewSwitch {
     identity: String,
     /// Size of the original's picture, so the window does not resize.
     size: Option<(u32, u32)>,
-    view: ViewState,
-    override_: Option<ProjectionOverride>,
     missing_twin: bool,
     missing_lens: bool,
     /// mpv drops it with the original file; put back once the preview has loaded.
@@ -1575,8 +1571,9 @@ impl Shared {
             }
         }
         let tracks = visible_tracks(parse_tracks(&list), insta);
-        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size, p.view, p.override_));
-        let restored = preview.as_ref().map(|p| (p.2, p.3)).or_else(|| f.returned.as_ref().map(|r| (r.view, r.override_)));
+        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size));
+        // A preview, or the original loaded again after its preview failed, keeps the view.
+        let keeps_view = preview.is_some() || f.returned.is_some();
         let preview_missing_twin = f.preview.as_ref().is_some_and(|p| p.missing_twin);
         let preview_missing_lens = f.preview.as_ref().is_some_and(|p| p.missing_lens);
         let path = match &preview {
@@ -1591,15 +1588,15 @@ impl Shared {
         if let Err(e) = self.update_dialogue_filter(false) {
             log::warn!("cannot prepare the dialogue audio filter: {e}");
         }
-        {
+        // The preview (or the original loaded again after its preview failed) looks the way the
+        // file before it does now, from its first frame: the view and the projection choice are the
+        // live ones, with any turn or choice made while it loaded.
+        let view = {
             let mut v = lock(&self.v360);
             v.detected = detected;
-            if let Some((_, override_)) = restored {
-                v.override_ = override_;
-            }
-        }
-        // The preview looks the same way as the original from its first frame.
-        let projection = self.apply_projection(restored.map(|r| r.0));
+            keeps_view.then_some(v.view)
+        };
+        let projection = self.apply_projection(view);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
@@ -1726,20 +1723,19 @@ impl Shared {
         let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
         preview_plan.options = format!("start={position:.3}");
         let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
-        let (view, override_) = {
-            let v = lock(&self.v360);
-            (v.view, v.override_)
-        };
+        let override_ = lock(&self.v360).override_;
         let playlist = None;
         if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan)) {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
+        // Loading forgets a manual projection choice, which belongs to the recording, not to the
+        // file mpv plays: it is put back before the preview's load hook can read it (that hook
+        // takes the file lock first), so a choice made while the preview loads still wins.
+        lock(&self.v360).override_ = override_;
         f.preview = Some(PreviewSwitch {
             identity,
             size,
-            view,
-            override_,
             missing_twin,
             missing_lens,
             carried: Some(carried),
@@ -1758,15 +1754,18 @@ impl Shared {
         let mut f = lock(&self.file);
         let Some(p) = f.preview.as_mut() else { return false };
         let mut plan = p.original.clone();
-        let returned = Returned { view: p.view, override_: p.override_, carried: p.carried.take() };
+        let returned = Returned { carried: p.carried.take() };
         let position = if loaded { lock(&self.state).position.max(0.0) } else { p.position };
         let main = plan.main.clone();
         plan.options = format!("{},start={position:.3}", plan.options);
         log::warn!("the LRV preview cannot play: loading {} again at {position:.1} s", main.display());
+        let override_ = lock(&self.v360).override_;
         if let Err(e) = self.load_file(&mut f, &main, None, Some(plan)) {
             log::warn!("cannot load the original again: {e}");
             return false;
         }
+        // As for the preview: the projection choice made on the recording stays with it.
+        lock(&self.v360).override_ = override_;
         // The slow verdict was acted on: no second one, no second preview.
         f.watch = None;
         f.preview_failed = true;
