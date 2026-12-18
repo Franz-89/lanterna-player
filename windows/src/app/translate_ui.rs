@@ -22,6 +22,25 @@ use crate::strings::{self, Key};
 use crate::theme;
 use crate::translation_dialog::{self, Form};
 
+/// The source survives selection of a partially translated track.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum SubtitleSource {
+    Track(i64),
+    Generated(String),
+    Setup,
+}
+
+pub(super) fn resolve_source(p: &Player, id: i64) -> Result<(TrackSource, String), String> {
+    let media = p.cast_media().map_err(|e| e.to_string())?;
+    let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
+    let source = track_source(stream)?;
+    let tag = match &source {
+        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
+        TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
+    };
+    Ok((source, tag))
+}
+
 /// A translation in progress.
 struct Run {
     session: u64,
@@ -50,6 +69,7 @@ struct TrackState {
 /// itself when that entry grows.
 #[derive(Clone)]
 struct Follow {
+    automatic: bool,
     path: String,
     /// The cache entry of the generated text.
     key: String,
@@ -61,9 +81,9 @@ pub(super) struct TranslateUi {
     position: Arc<AtomicU64>,
     track: Option<TrackState>,
     /// The target of the translated track, for its title.
-    target: Option<String>,
+    pub(super) target: Option<String>,
     /// The service dialog is open.
-    setting_up: bool,
+    pub(super) setting_up: bool,
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<translate::Config>,
     follow: Option<Follow>,
@@ -106,7 +126,19 @@ impl App {
         logic::translation_target(&self.settings.subtitle_languages, strings::language().code())
     }
 
-    fn selected_subtitle(&self) -> Option<&lanterna_core::Track> {
+    pub(super) fn translation_present(&self) -> bool {
+        self.translate.track.as_ref().is_some_and(|t| t.adding || t.id.is_some())
+    }
+
+    pub(super) fn translated_id(&self) -> Option<i64> {
+        self.translate.track.as_ref()?.id
+    }
+
+    pub(super) fn translate_session(&self) -> Option<u64> {
+        self.translate.run.as_ref().map(|r| r.session)
+    }
+
+    pub(super) fn selected_subtitle(&self) -> Option<&lanterna_core::Track> {
         let id = self.st.subtitle_track?;
         self.info.as_ref()?.tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.id == id)
     }
@@ -151,8 +183,7 @@ impl App {
     }
 
     /// The online service as set up, with its key.
-    fn online_form(&self) -> Option<Form> {
-        let s = &self.settings;
+    pub(super) fn online_form(s: &lanterna_core::Settings) -> Option<Form> {
         let id = s.translation_service.clone()?;
         let preset = service::find(&id)?;
         let address = s.translation_address.clone().unwrap_or_else(|| preset.address.to_string());
@@ -178,8 +209,17 @@ impl App {
         // The generated track is followed as it grows; any other is read once. The tag that tells the
         // translations of a file apart is the cache key of the generated entry itself, so that another
         // spoken language or audio track makes another translation.
-        let source = if self.selected_is_generated() { self.speech_track_key().map(|key| (Source::Generated { key: key.clone() }, key)) } else { None };
-        self.translate_launch(target, source);
+        if let Some(source) = self.subtitle_source() {
+            self.translate_launch(target, source);
+        }
+    }
+
+    pub(super) fn subtitle_source(&self) -> Option<SubtitleSource> {
+        if self.selected_is_generated() {
+            self.speech_track_key().map(SubtitleSource::Generated)
+        } else {
+            self.st.subtitle_track.map(SubtitleSource::Track)
+        }
     }
 
     /// Starts again on the generated text of `follow`, after the generation made more of it.
@@ -188,7 +228,12 @@ impl App {
             return;
         }
         let target = self.translate.target.clone().unwrap_or_else(|| self.translation_target());
-        self.translate_launch(target, Some((Source::Generated { key: follow.key.clone() }, follow.key)));
+        let source = SubtitleSource::Generated(follow.key);
+        if follow.automatic {
+            self.auto_follow(target, source);
+        } else {
+            self.translate_launch(target, source);
+        }
     }
 
     /// The generation added text: a translation that had caught up with it goes on.
@@ -200,14 +245,25 @@ impl App {
         }
     }
 
-    fn translate_launch(&mut self, target: String, source: Option<(Source, String)>) {
+    fn translate_launch(&mut self, target: String, source: SubtitleSource) {
         let engine = self.settings.translation_engine;
-        let online = self.online_form();
+        let online = if engine == TranslationEngine::Online { Self::online_form(&self.settings) } else { None };
         if engine == TranslationEngine::Online && online.is_none() {
             self.translation_setup();
             return;
         }
-        let Some(info) = self.info.as_ref() else { return };
+        self.translate_begin(target, source, online, false);
+    }
+
+    /// The caller has already checked the engine. Only explicit requests may ask for setup.
+    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, online: Option<Form>, silent: bool) {
+        let engine = self.settings.translation_engine;
+        let setup_only = source == SubtitleSource::Setup;
+        let (path, duration) = match &self.info {
+            Some(info) => (info.path.clone(), info.duration),
+            None if setup_only => (String::new(), 0.0),
+            None => return,
+        };
         let Some(ffmpeg) = std::env::current_exe().ok().map(|exe| exe.with_file_name("ffmpeg.exe")) else { return };
         let Some(target_name) = lang::english_name(&target) else { return };
         // The notice that the text goes online is asked once for each service and address.
@@ -219,10 +275,12 @@ impl App {
         self.translate.next_session += 1;
         let handle = Handle::new();
         self.translate.position.store(self.st.position.to_bits(), Ordering::SeqCst);
-        let (path, duration) = (info.path.clone(), info.duration);
+
         let config = translate::Config {
             session,
             owner: self.hwnd.0 as isize,
+            silent,
+            setup_only,
             events: Arc::clone(&self.events),
             media: PathBuf::from(&path),
             duration,
@@ -240,45 +298,42 @@ impl App {
             slot: Arc::clone(&handle.slot),
             feed: Arc::clone(&self.speech.feed),
         };
-        self.translate.target = Some(target);
-        self.translate.follow = None;
-        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated: source.as_ref().and_then(|(s, _)| match s {
-            Source::Generated { key } => Some(key.clone()),
-            Source::Track(_) => None,
-        }) });
-        self.osd(Key::OsdTranslateStarting);
+        if !setup_only {
+            self.translate.target = Some(target);
+            self.translate.follow = None;
+            self.osd(Key::OsdTranslateStarting);
+        }
+        let generated = match &source {
+            SubtitleSource::Generated(key) => Some(key.clone()),
+            _ => None,
+        };
+        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated });
         match source {
-            Some((source, tag)) => self.translate_spawn(translate::Config { source, source_tag: tag, ..config }),
-            None => self.translate_resolve_source(config),
+            SubtitleSource::Generated(key) => self.translate_spawn(translate::Config { source: Source::Generated { key: key.clone() }, source_tag: key, ..config }),
+            SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
+            SubtitleSource::Setup => self.translate_spawn(config),
         }
     }
 
     /// An external or embedded track: ask the player which stream it is, then start.
-    fn translate_resolve_source(&mut self, config: translate::Config) {
-        let Some(id) = self.st.subtitle_track else { return };
+    fn translate_resolve_source(&mut self, config: translate::Config, id: i64) {
         let session = config.session;
         // The config waits on the window thread for the answer of the player thread.
         self.translate.pending = Some(config);
         let events = Arc::clone(&self.events);
         self.engine.run("find the subtitle to translate", move |p: &Player| {
-            let found = p.cast_media().map_err(|e| e.to_string()).and_then(|media| {
-                let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
-                let source = track_source(stream)?;
-                let tag = match &source {
-                    TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
-                    TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
-                };
-                Ok((source, tag))
-            });
+            let found = resolve_source(p, id);
             events.push(CoreEvent::Translate(TranslateEvent::Source { session, source: found }));
             Ok(())
         });
     }
 
     fn translate_spawn(&mut self, config: translate::Config) {
+        let session = config.session;
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
             self.translate.run = None;
+            self.auto_finished(session, TOutcome::Failed(TFail::Unknown));
             self.osd_for(Key::TranslationErrorUnknown, theme::OSD_HOLD_ERROR);
         }
     }
@@ -289,6 +344,10 @@ impl App {
         self.translate.follow = None;
         let Some(run) = self.translate.run.take() else { return };
         run.handle.cancel();
+        if notice && self.auto_session(run.session) {
+            self.auto_user_chose_subtitle();
+        }
+        self.auto_finished(run.session, TOutcome::Cancelled);
         if notice {
             let key = if run.phase == TPhase::Downloading { Key::OsdSpeechDownloadCancelled } else { Key::OsdTranslateStopped };
             self.osd(key);
@@ -297,7 +356,7 @@ impl App {
 
     /// A file was loaded: a translation belongs to the file it started on.
     pub(super) fn translate_loaded(&mut self, info: &MediaInfo) {
-        if self.translate.run.as_ref().is_some_and(|r| r.path != info.path) {
+        if self.translate.run.as_ref().is_some_and(|r| r.path != info.path || self.auto_session(r.session)) {
             self.translate_cancel(false);
         }
         // A file that was just loaded has none of the tracks added to the one before.
@@ -305,7 +364,7 @@ impl App {
             self.translate.target = None;
         }
         self.translate.track = None;
-        if self.translate.follow.as_ref().is_some_and(|f| f.path != info.path) {
+        if self.translate.follow.as_ref().is_some_and(|f| f.automatic || f.path != info.path) {
             self.translate.follow = None;
         }
     }
@@ -318,7 +377,7 @@ impl App {
     }
 
     /// Adds the translated subtitles as a track, or replaces it after it grew (as the generated track does).
-    fn translate_show_track(&mut self, srt: PathBuf, select: bool) {
+    pub(super) fn translate_show_track(&mut self, srt: PathBuf, select: bool) {
         let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else { return };
         let mut remove: Vec<String> = Vec::new();
         // Only the first time the track goes into the player is it selected for the viewer; when it grows later,
@@ -338,12 +397,15 @@ impl App {
         }
         let title = track_title(self.translate.target.as_deref().unwrap_or(""));
         let (events, file_session) = (Arc::clone(&self.events), crate::speech::file_session());
+        let takeover = (select && (self.translate.run.is_none() || self.translate_session().is_some_and(|s| self.auto_session(s))))
+            .then(|| Arc::clone(&self.auto.took_over));
         self.engine.run("add translated subtitles", move |p| {
             if crate::speech::file_session() != file_session {
                 return Ok(());
             }
             let file = srt.to_string_lossy().into_owned();
             remove.push(file.clone());
+            let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
             let added = super::speech_ui::swap_track(p, &remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
             events.push(CoreEvent::Translate(TranslateEvent::TrackAdded { path, file: file_session, id }));
@@ -364,6 +426,7 @@ impl App {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         self.translate.run = None;
+                        self.auto_finished(session, TOutcome::Failed(TFail::Source));
                         self.osd_for(Key::TranslationErrorSource, theme::OSD_HOLD_ERROR);
                     }
                     _ => {}
@@ -374,7 +437,11 @@ impl App {
                     if phase == TPhase::Preparing || phase == TPhase::Downloading {
                         run.percent = 0;
                     }
+                    let downloaded = run.phase == TPhase::Downloading && phase != TPhase::Downloading;
                     run.phase = phase;
+                    if downloaded {
+                        self.auto_downloaded();
+                    }
                 }
             }
             TranslateEvent::Progress { session, percent } if self.translate_run_is(session) => {
@@ -386,7 +453,10 @@ impl App {
                     self.osd(super::osd::Osd::TranslateDownload(percent));
                 }
             }
-            TranslateEvent::Track { session, srt } if self.translate_run_is(session) => self.translate_show_track(srt, true),
+            TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
+                let select = !self.auto_session(session) || self.auto_select_track();
+                self.translate_show_track(srt, select);
+            }
             TranslateEvent::NoticeAccepted { session, notice } if self.translate_run_is(session) => {
                 if !self.settings.translation_notice.contains(&notice) {
                     self.settings.translation_notice.push(notice);
@@ -394,8 +464,11 @@ impl App {
                 }
             }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
-                let generated = self.translate.run.take().and_then(|r| r.generated.map(|key| Follow { path: r.path, key }));
+                let automatic = self.auto_session(session);
+                let setup_only = self.auto_finished(session, outcome);
+                let generated = self.translate.run.take().and_then(|r| r.generated.map(|key| Follow { path: r.path, key, automatic }));
                 match outcome {
+                    TOutcome::Complete if setup_only => self.auto_check(),
                     TOutcome::Complete => self.osd(Key::OsdTranslateDone),
                     // Caught up with generated text that is not growing: starts again when it does.
                     TOutcome::UpTo => self.translate.follow = generated,
@@ -421,20 +494,26 @@ impl App {
                     }
                     None => false,
                 };
+                self.auto_track_added(id);
                 if let (true, Some(track)) = (again, self.translate.track.as_ref()) {
                     let srt = track.srt.clone();
                     self.translate_show_track(srt, false);
                 }
+                self.auto_check();
             }
             TranslateEvent::SetupDone(form) => {
                 self.translate.setting_up = false;
-                if let Some(form) = form {
-                    self.translation_save(form);
+                let form = form.filter(Form::is_usable);
+                if let Some(form) = form.as_ref() {
+                    self.translation_save(form.clone());
                 }
+                self.auto_setup_done(form);
             }
-            TranslateEvent::Gpu(_) | TranslateEvent::Covered { .. } | TranslateEvent::Cached { .. } | TranslateEvent::AutoAnswer { .. } => {
-                // Wired by the automatic translation flow.
-            }
+            TranslateEvent::Gpu(gpu) => self.auto_gpu(gpu),
+            TranslateEvent::Readiness { request, missing, online } => self.auto_readiness(request, missing, online),
+            TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
+            TranslateEvent::Cached { request, path, target, srt, complete } => self.auto_cached(request, path, target, srt, complete),
+            TranslateEvent::AutoAnswer { path, yes, never } => self.auto_answer(path, yes, never),
             // Events of a run that is over.
             _ => {}
         }
@@ -470,6 +549,7 @@ impl App {
         if let Err(e) = spawned {
             log::warn!("translate: cannot open the service dialog: {e}");
             self.translate.setting_up = false;
+            self.auto_setup_done(None);
         }
     }
 

@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[allow(dead_code, reason = "the automatic translation flow will call these decisions")]
 pub mod auto;
 pub mod coord;
 pub mod gpu;
@@ -97,15 +96,14 @@ pub enum TranslateEvent {
     Phase { session: u64, phase: TPhase },
     Progress { session: u64, percent: u8 },
     /// The kind of GPU, detected once on a worker thread.
-    #[allow(dead_code, reason = "sent by the automatic translation flow")]
     Gpu(logic::Gpu),
     /// The ranges the translation cache entry covers now.
     Covered { session: u64, ranges: Vec<(f64, f64)> },
-    /// A saved translation was found for the loaded file.
-    #[allow(dead_code, reason = "sent by the automatic translation flow")]
-    Cached { path: String, srt: PathBuf, target: String },
+    /// A miss also releases the question waiting on this lookup.
+    Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
+    /// Model and credential checks run off the window thread.
+    Readiness { request: u64, missing: bool, online: Option<crate::translation_dialog::Form> },
     /// The answer to the automatic translation question for this file.
-    #[allow(dead_code, reason = "sent by the automatic translation flow")]
     AutoAnswer { path: String, yes: bool, never: bool },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track { session: u64, srt: PathBuf },

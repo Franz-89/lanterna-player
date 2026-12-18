@@ -43,6 +43,10 @@ pub enum Source {
 pub struct Config {
     pub session: u64,
     pub owner: isize,
+    /// A background resumption must never prompt, even if a model disappeared.
+    pub silent: bool,
+    /// An opt-in from settings can prepare the engine with no subtitle selected.
+    pub setup_only: bool,
     pub events: Arc<Events>,
     pub media: PathBuf,
     pub duration: f64,
@@ -77,11 +81,10 @@ pub fn cache_tag(target: &str, source_tag: &str) -> String {
 }
 
 /// Finds the saved SRT for this translation when its cache entry has cues. Reads the disk on a worker thread.
-#[allow(dead_code, reason = "called by the automatic translation flow")]
-pub fn check_cache(dirs: &Dirs, media: &Path, target: &str, source_tag: &str) -> Option<PathBuf> {
+pub fn check_cache(dirs: &Dirs, media: &Path, target: &str, source_tag: &str, duration: f64) -> Option<(PathBuf, bool)> {
     let key = cache_key_for_file(media, 0, &cache_tag(target, source_tag)).ok()?;
     let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
-    (!cache.cues().is_empty()).then(|| cache.srt_path().to_path_buf())
+    (!cache.cues().is_empty()).then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
 }
 
 /// A tag for an external subtitle file: its path, size and modification time, so that a file that was
@@ -152,11 +155,17 @@ fn run(cfg: &Config) -> TOutcome {
     let mut backend = match cfg.engine {
         TranslationEngine::Local => {
             if gpu::detect() != Gpu::Discrete {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 dialogs::ask_unless_stopped(owner, strings::text(Key::TranslationNoGpu), Buttons::OkCancel, &cfg.stop);
                 return TOutcome::Declined;
             }
             let missing = logic::missing_translation_components(&cfg.dirs.models);
             if !missing.is_empty() {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 if missing.iter().any(|c| !c.is_pinned()) {
                     return TOutcome::Failed(TFail::Download(Fail::Unavailable));
                 }
@@ -184,6 +193,9 @@ fn run(cfg: &Config) -> TOutcome {
         TranslationEngine::Online => {
             let Some(form) = cfg.online.as_ref().filter(|f| f.is_complete()) else { return TOutcome::Failed(TFail::Setup) };
             if let Some(service) = cfg.ask_about.as_deref() {
+                if cfg.silent {
+                    return TOutcome::Declined;
+                }
                 let text = strings::text_with(Key::TranslationNoticeOnline, &[("service", service)]);
                 if !dialogs::ask_unless_stopped(owner, &text, Buttons::Continue, &cfg.stop) || stopped(cfg) {
                     return TOutcome::Declined;
@@ -197,7 +209,7 @@ fn run(cfg: &Config) -> TOutcome {
     if stopped(cfg) {
         return TOutcome::Cancelled;
     }
-    translate(cfg, &mut backend)
+    if cfg.setup_only { TOutcome::Complete } else { translate(cfg, &mut backend) }
 }
 
 /// The lines to translate and the stretches of time they cover.
@@ -518,6 +530,8 @@ mod tests {
         Config {
             session: 1,
             owner: 0,
+            silent: false,
+            setup_only: false,
             events: Arc::clone(events),
             media,
             duration,
@@ -579,6 +593,30 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_run_cannot_send_text_before_the_notice_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
+        cfg.silent = true;
+        cfg.online = online(1, "");
+        cfg.ask_about = Some("service".into());
+        assert_eq!(run(&cfg), TOutcome::Declined);
+        assert!(!events.drain().iter().any(|e| matches!(e, CoreEvent::Translate(TranslateEvent::NoticeAccepted { .. }))));
+    }
+
+    #[test]
+    fn setup_without_a_file_stops_before_reading_subtitles() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
+        cfg.setup_only = true;
+        cfg.online = online(1, "");
+        cfg.media = PathBuf::new();
+        assert_eq!(run(&cfg), TOutcome::Complete);
+        assert!(!cfg.dirs.subtitles.exists());
+    }
+
+    #[test]
     fn without_a_set_up_service_an_online_translation_fails_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
@@ -624,7 +662,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
         let cfg = config(dir.path(), &events, Source::Generated { key: "gen0".into() }, 60.0);
-        let lookup = |target, source_tag| check_cache(&cfg.dirs, &cfg.media, target, source_tag);
+        let lookup = |target, source_tag| check_cache(&cfg.dirs, &cfg.media, target, source_tag, cfg.duration);
         assert_eq!(lookup("it", "t"), None);
 
         std::fs::create_dir_all(&cfg.dirs.subtitles).unwrap();
@@ -634,7 +672,9 @@ mod tests {
         assert_eq!(lookup("it", "t"), None);
 
         cache.add_chunk((10.0, 20.0), vec![Cue::new(11.0, 12.0, "Ciao")]).unwrap();
-        assert_eq!(lookup("IT", "t").as_deref(), Some(cache.srt_path()));
+        assert_eq!(lookup("IT", "t"), Some((cache.srt_path().to_path_buf(), false)));
+        cache.mark_complete().unwrap();
+        assert_eq!(lookup("it", "t"), Some((cache.srt_path().to_path_buf(), true)));
         assert_eq!(lookup("en", "t"), None);
         assert_eq!(lookup("it", "e3"), None);
     }

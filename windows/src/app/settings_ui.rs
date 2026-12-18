@@ -59,6 +59,7 @@ impl App {
         self.release_playlist_capture();
         self.playlist_open = false;
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
+        self.auto_check();
         self.schedule_idle();
         self.flush();
     }
@@ -82,6 +83,12 @@ impl App {
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
+                    if change.row == RowId::SubtitleMode {
+                        self.auto_user_chose_subtitle();
+                    }
+                    if change.row == RowId::TranslationEngine {
+                        self.auto_refresh_engine();
+                    }
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }

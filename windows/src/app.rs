@@ -54,6 +54,7 @@ mod about_ui;
 mod settings_ui;
 mod shortcuts_ui;
 mod speech_ui;
+mod auto_translate_ui;
 mod translate_ui;
 mod uia_bridge;
 
@@ -184,6 +185,7 @@ pub struct App {
     cast: crate::cast::CastState,
     /// Generated subtitles: the run in progress and the track it feeds.
     speech: speech_ui::SpeechUi,
+    auto: auto_translate_ui::AutoUi,
     translate: translate_ui::TranslateUi,
 
     // context menu, overlays and window modes
@@ -383,6 +385,7 @@ impl App {
             language_updates: language::LanguageUpdates::default(),
             cast: crate::cast::CastState::new(),
             speech: speech_ui::SpeechUi::new(speech_dirs),
+            auto: auto_translate_ui::AutoUi::default(),
             translate: translate_ui::TranslateUi::new(),
             pending_menu: None,
             menu_open: false,
@@ -1172,6 +1175,7 @@ impl App {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
                         info.tracks = tracks;
+                        self.auto_check();
                     }
                 }
                 CoreEvent::Projection(p) => self.on_projection(p),
@@ -1292,6 +1296,7 @@ impl App {
         }
         self.speech_state();
         self.translate_state();
+        self.auto_check();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -1340,6 +1345,8 @@ impl App {
         self.cancel_view_motion();
         let cover_path = audio.then(|| PathBuf::from(&info.path));
         self.info = Some(info);
+        self.auto_loaded();
+        self.auto_check();
         self.set_audio_mode(audio, audio_width);
         self.sync_compass();
         if self.aspect != Aspect::Auto {
@@ -1502,6 +1509,7 @@ impl App {
             self.clear_cover();
         }
         self.loading = true;
+        self.auto_show_subtitles();
         crate::speech::file_changed();
         self.clear_ab_loop();
         self.dirty_empty = true;
@@ -2254,6 +2262,7 @@ impl App {
         };
         let track = next.map(|i| subs[i].clone());
         let target = track.as_ref().map(|t| t.id);
+        self.auto_user_chose_subtitle();
         self.st.subtitle_track = target;
         self.engine.run("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();

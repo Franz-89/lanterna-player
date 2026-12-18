@@ -3,6 +3,7 @@
 use lanterna_core::speech::{TranslationEngine, lang::is_same_language, planner::GAP_EPS};
 
 use super::logic::Gpu;
+use super::{TFail, TOutcome};
 
 /// A trimmed subtitle language tag, if it names a known language.
 pub fn known_language(tag: Option<&str>) -> Option<&str> {
@@ -101,10 +102,90 @@ pub fn engine_ready(engine: TranslationEngine, gpu: Option<Gpu>, missing_local: 
     }
 }
 
+/// A cached track suppresses the question even before mpv reports the new track list.
+/// A partial translation can still resume from its original source.
+pub fn need_with_cache(need: &Need, cached: bool, resume: bool, option_on: bool) -> bool {
+    if resume {
+        need.available && option_on
+    } else {
+        !cached && needs_translation(need)
+    }
+}
+
+/// Only an explicit opt-in can authorize a setup or a download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnableAction {
+    Wait,
+    Setup,
+    Start,
+}
+
+pub fn enable_action(engine: TranslationEngine, gpu: Option<Gpu>, online_usable: bool) -> EnableAction {
+    match engine {
+        TranslationEngine::Local if gpu.is_none() => EnableAction::Wait,
+        TranslationEngine::Local if gpu != Some(Gpu::Discrete) => EnableAction::Setup,
+        TranslationEngine::Online if !online_usable => EnableAction::Setup,
+        _ => EnableAction::Start,
+    }
+}
+
+pub fn undo_enable(enabling: bool, outcome: TOutcome) -> bool {
+    enabling && matches!(outcome, TOutcome::Declined | TOutcome::Cancelled | TOutcome::Failed(TFail::Download(_)))
+}
+
+pub fn select_cached(option_on: bool, file: FileState) -> bool {
+    option_on && !file.took_over
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lanterna_core::speech::TranslationEngine::{Local, Online};
+
+    #[test]
+    fn a_partial_cache_resumes_only_with_the_option_on_and_local_playback() {
+        let mut need = Need {
+            selected_lang: Some("en".into()), selected_is_text: true,
+            other_langs: vec![], target: "it".into(), available: true,
+        };
+        assert!(need_with_cache(&need, false, false, false));
+        assert!(!need_with_cache(&need, true, false, false));
+        assert!(!need_with_cache(&need, true, false, true));
+        need.selected_lang = Some("it".into());
+        assert!(!need_with_cache(&need, true, true, false));
+        assert!(need_with_cache(&need, true, true, true));
+        need.available = false;
+        assert!(!need_with_cache(&need, true, true, true));
+    }
+
+    #[test]
+    fn explicit_opt_in_waits_for_the_gpu_and_offers_online_setup_when_needed() {
+        assert_eq!(enable_action(Local, None, false), EnableAction::Wait);
+        assert_eq!(enable_action(Local, Some(Gpu::Integrated), true), EnableAction::Setup);
+        assert_eq!(enable_action(Local, Some(Gpu::None), false), EnableAction::Setup);
+        assert_eq!(enable_action(Local, Some(Gpu::Discrete), false), EnableAction::Start);
+        assert_eq!(enable_action(Online, None, false), EnableAction::Setup);
+        assert_eq!(enable_action(Online, None, true), EnableAction::Start);
+    }
+
+    #[test]
+    fn only_failed_setup_undoes_an_opt_in() {
+        for outcome in [TOutcome::Declined, TOutcome::Cancelled, TOutcome::Failed(TFail::Download(crate::speech::Fail::Disk))] {
+            assert!(undo_enable(true, outcome));
+            assert!(!undo_enable(false, outcome));
+        }
+        for outcome in [TOutcome::Complete, TOutcome::UpTo, TOutcome::Failed(TFail::Engine)] {
+            assert!(!undo_enable(true, outcome));
+        }
+    }
+
+    #[test]
+    fn cached_track_respects_the_option_and_manual_choice() {
+        let file = FileState::default();
+        assert!(select_cached(true, file));
+        assert!(!select_cached(false, file));
+        assert!(!select_cached(true, FileState { took_over: true, ..file }));
+    }
 
     #[test]
     fn only_a_known_tag_names_a_language() {
