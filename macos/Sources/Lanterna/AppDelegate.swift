@@ -247,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
         controls.onRotated = { [weak self] info in
             guard let self else { return }
-            window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+            window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }

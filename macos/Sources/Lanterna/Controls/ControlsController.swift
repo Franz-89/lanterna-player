@@ -433,7 +433,8 @@ final class ControlsController: NSObject {
 
     /// The Rotate submenu: adds `degrees` to the file's own rotation. The window follows the new shape.
     func rotateVideo(_ degrees: Int) {
-        guard canAdjustPicture, let info, rotation != degrees else { return }
+        // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
+        guard canAdjustPicture, let info else { return }
         player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
             guard let self, var current = self.info, current.path == info.path else { return }
             current.videoRotation = effective
@@ -499,7 +500,6 @@ final class ControlsController: NSObject {
 
     /// A row of the playlist panel was chosen.
     private func playPlaylistItem(index: Int, path: String) {
-        clearAbLoop()
         player?.playPlaylistItem(index: index, path: path, resume: state.eofReached) { [weak self] in
             self?.showError(Strings.cannotOpen)
         }
@@ -565,6 +565,11 @@ final class ControlsController: NSObject {
 
     /// The list of TVs or the cast mode changed: the bar and the status line are redrawn.
     private func castChanged() {
+        // Repeat A-B is off while casting and cannot be cleared then: the loop ends when the cast starts.
+        if cast.isActive, abLoop != .off, let path = info?.path {
+            abLoop = .off
+            player?.setAbLoop(path: path, range: nil) {}
+        }
         syncBar()
         reschedule()
     }
