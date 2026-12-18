@@ -12,3 +12,4 @@ cast_no_ffmpeg = "このファイルをテレビにキャストするにはFFmpe
 translation_confirm_download_link = "この PC で字幕を翻訳するため、Lanterna は以下をダウンロードします:\n{items}\n合計 {total} MB、保存先:\n{folder}\nこのモデルは Google により Gemma Terms of Use に基づいて提供されています: {terms}\n字幕がこの PC から外部に送信されることはありません。"
 translation_local_unavailable = "このバージョンでは、この PC での翻訳は利用できません。設定の「字幕」で「オンラインサービス」を選ぶか、Ollama などのローカルサービスを設定してください。"
 translation_key_label_keyring = "API キー (システムのキーリングに保存)"
+translation_key_not_saved = "システムのキーリングにキーを保存できませんでした。サービスの設定は変更されていません。"

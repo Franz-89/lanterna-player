@@ -182,6 +182,10 @@ pub enum SpeechEvent {
         path: String,
         srt: PathBuf,
         language: Option<String>,
+        /// What the lookup was made for: the audio stream and the spoken language the user had
+        /// fixed. The answer is used only if they are still the current ones.
+        audio_index: u32,
+        spoken: Option<String>,
     },
     /// The track swap for the SRT of the file at `path` ran, while file load number `file` was
     /// current; `id` is the track it got.
@@ -268,6 +272,8 @@ pub enum TranslateEvent {
     /// The player says which stream the subtitle to translate is.
     Source {
         session: u64,
+        /// The file load the answer is for.
+        file: u64,
         source: Result<(lanterna_core::speech::source::TrackSource, String), String>,
     },
 }

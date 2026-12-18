@@ -68,7 +68,7 @@ fn redirect_target(current: &str, location: &str) -> Result<String, FetchError> 
 
 /// Opens `url` (following redirects) and sends the body in pieces; runs on its own thread so that
 /// a connection that hangs never blocks the cancellation.
-fn read_body(url: &str, version: &str, tx: &SyncSender<Piece>) {
+fn read_body(url: &str, version: &str, stall: Duration, tx: &SyncSender<Piece>) {
     let result = (|| -> Result<(), FetchError> {
         // `ring` has no post-quantum key exchange (rustls marks it deprecated for that); the
         // alternative, aws-lc, needs a C++ toolchain, and the hash of the file is checked anyway.
@@ -85,6 +85,10 @@ fn read_body(url: &str, version: &str, tx: &SyncSender<Piece>) {
             .user_agent(format!("Lanterna/{version}"))
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
+            // Each read of the transport, the body's included: a server that stops sending ends
+            // this thread by itself even when nobody is waiting for it any more. A slow download that
+            // keeps delivering data is never cut, whatever its total time.
+            .timeout_per_read(Some(stall))
             .build()
             .into();
         let mut current = url.to_string();
@@ -197,7 +201,7 @@ pub fn fetch_verified(
         let (url, version) = (url.to_string(), version.to_string());
         std::thread::Builder::new()
             .name("lanterna-download".into())
-            .spawn(move || read_body(&url, &version, &tx))
+            .spawn(move || read_body(&url, &version, STALL, &tx))
             .map_err(|e| FetchError::Network(e.to_string()))?;
         let mut hasher = Sha256::new();
         let (mut done, mut last_data) = (0u64, Instant::now());
@@ -269,6 +273,38 @@ mod tests {
             let _ = stream.write_all(&body);
         });
         (url, handle)
+    }
+
+    #[test]
+    fn a_body_that_stalls_ends_the_download_thread_by_itself() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/x",
+            listener.local_addr().unwrap().port()
+        );
+        let server = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab");
+            // Headers and two bytes, then silence: the socket stays open.
+            std::thread::sleep(Duration::from_secs(4));
+        });
+        let (tx, rx) = sync_channel(8);
+        let began = Instant::now();
+        let reader =
+            std::thread::spawn(move || read_body(&url, "test", Duration::from_millis(300), &tx));
+        // Nobody reads the channel after the first piece, as when a download was cancelled.
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+        reader.join().unwrap();
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "the thread waited for the server"
+        );
+        drop(rx);
+        let _ = server.join();
     }
 
     const HELLO_SHA: &str = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";

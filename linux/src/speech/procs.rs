@@ -73,6 +73,20 @@ impl Server {
         })
     }
 
+    /// Kills the process now and waits for it on a thread of its own, so the caller never blocks on
+    /// a child that is slow to die (stuck in uninterruptible I/O). The kernel reaps it whenever it
+    /// can; the thread only collects the exit status.
+    pub fn kill_detached(mut self) {
+        let _ = self.child.kill();
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-reaper".into())
+            .spawn(move || drop(self));
+        if let Err(e) = spawned {
+            // The closure (and the server in it) was dropped on this thread: it waited there.
+            log::warn!("speech: cannot start the reaper thread: {e}");
+        }
+    }
+
     /// The process has ended (crashed or was killed).
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
@@ -102,8 +116,13 @@ impl ServerSlot {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
     }
 
+    /// Takes the server out and kills it. The lock is free again before the process is waited for,
+    /// and the wait happens on another thread: this is called from the window's thread.
     pub fn kill(&self) {
-        drop(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let server = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(server) = server {
+            server.kill_detached();
+        }
     }
 
     #[cfg(test)]
@@ -202,6 +221,17 @@ mod tests {
     }
 
     #[test]
+    fn killing_the_slot_does_not_wait_for_the_process() {
+        // A signal the process ignores cannot stop `kill`, but SIGKILL still ends it; the call returns
+        // at once whatever the process does.
+        let slot = ServerSlot::default();
+        slot.set(Server::start(Path::new("/bin/sleep"), &["30".into()], None).unwrap());
+        let began = Instant::now();
+        slot.kill();
+        assert!(began.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn a_free_port_can_be_bound_again() {
         let port = free_port().unwrap();
         assert!(port > 0);
@@ -253,6 +283,11 @@ mod tests {
         assert!(slot.is_running() && !slot.exited() && alive(pid));
         slot.kill();
         assert!(!slot.is_running());
+        // Reaped by a thread of its own, so it takes a moment.
+        let gone = Instant::now() + Duration::from_secs(5);
+        while alive(pid) && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!alive(pid), "the process was killed and reaped");
 
         // A process that ends by itself is seen as exited.

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gtk::{gio, glib};
 use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::speech::{TranslationEngine, lang, service};
-use lanterna_core::{MediaInfo, Track, TrackKind};
+use lanterna_core::{MediaInfo, Player, Track, TrackKind};
 
 use super::confirm::{self, Buttons};
 use super::speech_ui::swap_track;
@@ -270,6 +270,9 @@ impl Inner {
     }
 
     fn translate_launch(self: &Rc<Self>, target: String, source: Option<(Source, String)>) {
+        if self.speech_deleting_notice() {
+            return;
+        }
         let settings = self.controller.settings();
         let engine = settings.translation_engine;
         let online = translation_dialog::configured_form(&settings);
@@ -354,57 +357,35 @@ impl Inner {
         }
     }
 
-    /// An external or embedded track: ask the player which stream it is, then start.
+    /// An external or embedded track: ask the player which stream it is, then start. The question
+    /// runs on the player's command queue, behind any file load already queued, and the answer is
+    /// only used if the same file is still loaded.
     fn translate_resolve_source(self: &Rc<Self>, config: Config) {
         let session = config.session;
-        let (Some(id), Some(player)) = (
-            self.controller.state().subtitle_track,
-            self.controller.player(),
-        ) else {
+        let Some(id) = self.controller.state().subtitle_track else {
             self.translate.borrow_mut().run = None;
             return;
         };
-        // The config waits on the window thread for the answer of the thread that asks the player.
+        let path = config.media.to_string_lossy().into_owned();
+        let file_session = speech::file_session();
+        // The config waits on the window thread for the answer of the player's queue.
         self.translate.borrow_mut().pending = Some(config);
         let events = Arc::clone(&self.speech.borrow().events);
-        let spawned = std::thread::Builder::new()
-            .name("lanterna-translate-source".into())
-            .spawn({
-                let events = Arc::clone(&events);
-                move || {
-                    let found = player
-                        .cast_media()
-                        .map_err(|e| e.to_string())
-                        .and_then(|media| {
-                            let stream = media
-                                .subtitles
-                                .iter()
-                                .find(|s| s.id == id)
-                                .ok_or("the subtitle track is gone")?;
-                            let source = track_source(stream)?;
-                            let tag = match &source {
-                                TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
-                                TrackSource::Srt(path) | TrackSource::Convert(path) => {
-                                    translate::file_tag(path)
-                                }
-                            };
-                            Ok((source, tag))
-                        });
-                    events.push(SpeechEvent::Translate(TranslateEvent::Source {
-                        session,
-                        source: found,
-                    }));
-                }
+        self.controller
+            .on_player("translation source", move |player| {
+                let found = if speech::file_session() != file_session
+                    || player.mpv_property("path").ok().as_deref() != Some(path.as_str())
+                {
+                    Err("the file changed".to_string())
+                } else {
+                    resolve_track_source(player, id)
+                };
+                events.push(SpeechEvent::Translate(TranslateEvent::Source {
+                    session,
+                    file: file_session,
+                    source: found,
+                }));
             });
-        if let Err(e) = spawned {
-            log::warn!("translate: cannot look for the subtitle stream: {e}");
-            self.translate.borrow_mut().run = None;
-            self.translate.borrow_mut().pending = None;
-            self.osd(
-                || strings::text(Key::TranslationErrorUnknown).to_string(),
-                theme::OSD_HOLD_ERROR,
-            );
-        }
     }
 
     fn translate_spawn(self: &Rc<Self>, config: Config) {
@@ -442,17 +423,27 @@ impl Inner {
         self.refresh_menu_if_closed();
     }
 
+    /// A file is being opened: the swap on its way is forgotten (its answer would be discarded).
+    pub(super) fn translate_forget_swap(&self) {
+        if let Some(track) = self.translate.borrow_mut().track.as_mut() {
+            track.adding = false;
+            track.reload = false;
+            track.in_flight = None;
+        }
+    }
+
+    /// Ends the run for a file that is being opened or loaded; a translation waiting for the
+    /// generated text to grow stays (it only goes on for the same file).
+    pub(super) fn translate_cancel_keeping_follow(self: &Rc<Self>) {
+        let follow = self.translate.borrow_mut().follow.take();
+        self.translate_cancel(false);
+        self.translate.borrow_mut().follow = follow;
+    }
+
     /// A file was loaded: a translation belongs to the file it started on.
     pub(super) fn translate_loaded(self: &Rc<Self>, info: &MediaInfo) {
-        if self
-            .translate
-            .borrow()
-            .run
-            .as_ref()
-            .is_some_and(|r| r.path != info.path)
-        {
-            self.translate_cancel(false);
-        }
+        // A run belongs to the load it started on, a reload of the same path included.
+        self.translate_cancel_keeping_follow();
         let mut translate = self.translate.borrow_mut();
         // A file that was just loaded has none of the tracks added to the one before.
         if translate
@@ -571,7 +562,16 @@ impl Inner {
 
     pub(super) fn on_translate_event(self: &Rc<Self>, event: TranslateEvent) {
         match event {
-            TranslateEvent::Source { session, source } if self.translate_run_is(session) => {
+            TranslateEvent::Source {
+                session,
+                file,
+                source,
+            } if self.translate_run_is(session) => {
+                if file != speech::file_session() {
+                    // The file changed meanwhile: this run belongs to the one before.
+                    self.translate_cancel(false);
+                    return;
+                }
                 let pending = {
                     let mut translate = self.translate.borrow_mut();
                     translate.pending.take().filter(|c| c.session == session)
@@ -713,17 +713,18 @@ impl Inner {
     }
 
     fn translation_setup_done(self: &Rc<Self>, form: Option<Form>) {
-        self.translate.borrow_mut().setting_up = false;
-        if let Some(form) = form {
-            self.translation_save(form);
+        // A saved form keeps the setup busy until the keyring answered: opening it again before
+        // would show the old settings, and two saves could finish out of order.
+        match form {
+            Some(form) if form.is_usable() => self.translation_save(form),
+            _ => self.translate.borrow_mut().setting_up = false,
         }
     }
 
     /// The dialog was saved: the key goes into the keyring, then the service into the settings.
+    /// Only when the new key is stored (or cleared) do the settings change and the old key go; if the
+    /// keyring refuses, the old service and key stay as they were.
     fn translation_save(self: &Rc<Self>, form: Form) {
-        if !form.is_usable() {
-            return;
-        }
         let settings = self.controller.settings();
         // The key belongs to this service and address; the one of the pair that was set up before goes.
         let old = settings.translation_service.clone().map(|id| {
@@ -744,31 +745,47 @@ impl Inner {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let saved = form.clone();
-            let _ = gio::spawn_blocking(move || {
-                if let Some((old_service, old_address)) = old
-                    && let Err(e) = keyring::delete(&old_service, &old_address)
-                {
-                    log::warn!("translate: {e}");
-                }
+            let stored = gio::spawn_blocking(move || {
                 let key = saved.key.trim();
-                let stored = if key.is_empty() {
-                    keyring::delete(&saved.service, &saved.address)
-                } else {
-                    keyring::save(&saved.service, &saved.address, key)
-                };
-                if let Err(e) = stored {
-                    log::warn!("translate: {e}");
-                }
+                replace_key(
+                    || {
+                        if key.is_empty() {
+                            keyring::delete(&saved.service, &saved.address)
+                        } else {
+                            keyring::save(&saved.service, &saved.address, key)
+                        }
+                    },
+                    || {
+                        if let Some((old_service, old_address)) = old
+                            && let Err(e) = keyring::delete(&old_service, &old_address)
+                        {
+                            log::warn!("translate: {e}");
+                        }
+                    },
+                )
             })
-            .await;
+            .await
+            .unwrap_or_else(|_| Err("the keyring task failed".to_string()));
             alive(&weak, |i| {
-                let mut settings = i.controller.settings();
-                settings.translation_service = Some(form.service.clone());
-                settings.translation_address = Some(form.address.trim().to_string());
-                settings.translation_model = Some(form.model.trim().to_string());
-                // A service was just set up: it is the one to use.
-                settings.translation_engine = TranslationEngine::Online;
-                i.controller.update_settings(settings);
+                i.translate.borrow_mut().setting_up = false;
+                match stored {
+                    Ok(()) => {
+                        let mut settings = i.controller.settings();
+                        settings.translation_service = Some(form.service.clone());
+                        settings.translation_address = Some(form.address.trim().to_string());
+                        settings.translation_model = Some(form.model.trim().to_string());
+                        // A service was just set up: it is the one to use.
+                        settings.translation_engine = TranslationEngine::Online;
+                        i.controller.update_settings(settings);
+                    }
+                    Err(e) => {
+                        log::warn!("translate: {e}");
+                        i.osd(
+                            || strings::text(Key::TranslationKeyNotSaved).to_string(),
+                            theme::OSD_HOLD_ERROR,
+                        );
+                    }
+                }
                 i.refresh_settings_rows();
             });
         });
@@ -780,10 +797,45 @@ impl Inner {
     }
 }
 
+/// Stores the new key, and only when that worked drops the old service's key.
+fn replace_key(
+    store: impl FnOnce() -> Result<(), String>,
+    drop_old: impl FnOnce(),
+) -> Result<(), String> {
+    store()?;
+    drop_old();
+    Ok(())
+}
+
+/// The stream and cache tag of the subtitle track `id` of the loaded file.
+fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
+    let media = player.cast_media().map_err(|e| e.to_string())?;
+    let stream = media
+        .subtitles
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or("the subtitle track is gone")?;
+    let source = track_source(stream)?;
+    let tag = match &source {
+        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
+        TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
+    };
+    Ok((source, tag))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::strings::Lang;
+
+    #[test]
+    fn the_old_key_goes_only_after_the_new_one_is_stored() {
+        let mut dropped = false;
+        assert!(replace_key(|| Err("locked".into()), || dropped = true).is_err());
+        assert!(!dropped, "a failed save keeps the old key");
+        assert!(replace_key(|| Ok(()), || dropped = true).is_ok());
+        assert!(dropped);
+    }
 
     #[test]
     fn the_track_title_names_the_target_language() {

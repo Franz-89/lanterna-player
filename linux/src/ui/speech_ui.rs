@@ -25,8 +25,6 @@ use crate::theme;
 /// A run in progress.
 struct Run {
     session: u64,
-    /// The file it works on.
-    path: String,
     audio_index: u32,
     phase: Phase,
     percent: u8,
@@ -48,6 +46,15 @@ struct GenTrack {
     adding: bool,
     /// The file grew while it was being added: reload once the id is known.
     reload: bool,
+}
+
+impl GenTrack {
+    /// Forgets the swap on its way: its answer is discarded once the file changed.
+    fn reset_swap(&mut self) {
+        self.adding = false;
+        self.reload = false;
+        self.in_flight = None;
+    }
 }
 
 pub(super) struct SpeechUi {
@@ -280,7 +287,11 @@ impl Inner {
             && !self.is_audio()
             && !self.cast_active()
             && info.duration > 0.0
-            && logic::has_audio(&self.controller.tracks())
+            && logic::audio_stream_index(
+                &self.controller.tracks(),
+                self.controller.state().audio_track,
+            )
+            .is_some()
             && self.speech.borrow().local
     }
 
@@ -331,12 +342,19 @@ impl Inner {
         if !self.can_generate_subtitles() {
             return;
         }
+        if self.speech_deleting_notice() {
+            return;
+        }
         let Some(info) = self.controller.media() else {
             return;
         };
         let st = self.controller.state();
-        let audio_index =
-            logic::audio_stream_index(&self.controller.tracks(), st.audio_track).unwrap_or(0);
+        // The stream that plays, never another one: an external audio file cannot be recognized.
+        let Some(audio_index) =
+            logic::audio_stream_index(&self.controller.tracks(), st.audio_track)
+        else {
+            return;
+        };
         let Some(ffmpeg) = crate::cast::find_ffmpeg() else {
             self.osd(
                 || strings::text(Key::SpeechErrorFfmpeg).to_string(),
@@ -385,7 +403,6 @@ impl Inner {
         }
         self.speech.borrow_mut().run = Some(Run {
             session,
-            path: info.path,
             audio_index,
             phase: Phase::Preparing,
             percent: 0,
@@ -419,15 +436,8 @@ impl Inner {
     /// an earlier run are looked up once the audio track is known.
     pub(super) fn speech_loaded(self: &Rc<Self>, info: &MediaInfo) {
         speech::file_changed();
-        if self
-            .speech
-            .borrow()
-            .run
-            .as_ref()
-            .is_some_and(|r| r.path != info.path)
-        {
-            self.speech_cancel(false);
-        }
+        // A run belongs to the load it started on, a reload of the same path included.
+        self.speech_cancel(false);
         {
             let mut speech = self.speech.borrow_mut();
             // A file that was just loaded has none of the tracks that were added to the one before (or to an
@@ -445,12 +455,35 @@ impl Inner {
                 && speech.local;
             speech.check_for = lookup.then(|| info.path.clone());
         }
-        self.speech_state();
+        // No lookup yet: the playback state seen now may still be the one of the file before. The
+        // state that follows the load carries its own path and audio track.
+    }
+
+    /// The lookup made for `audio_index` and `spoken` still matches the playback.
+    fn cache_lookup_is_current(
+        &self,
+        path: &str,
+        audio_index: u32,
+        spoken: &Option<String>,
+    ) -> bool {
+        let st = self.controller.state();
+        st.path.as_deref() == Some(path)
+            && logic::audio_stream_index(&self.controller.tracks(), st.audio_track)
+                == Some(audio_index)
+            && self.controller.settings().speech_language == *spoken
     }
 
     /// A file is about to be opened: whatever was started for the one before is stale.
+    /// A reload of the same path counts too, and so does an open that fails: the runs end and the
+    /// track states start over, so no swap whose answer is now discarded leaves one stuck.
     pub(super) fn speech_opening(self: &Rc<Self>) {
         speech::file_changed();
+        self.speech_cancel(false);
+        self.translate_cancel_keeping_follow();
+        if let Some(track) = self.speech.borrow_mut().track.as_mut() {
+            track.reset_swap();
+        }
+        self.translate_forget_swap();
     }
 
     /// The playback state changed: the recognizer follows the position; a run ends when another
@@ -470,12 +503,17 @@ impl Inner {
                 .borrow()
                 .position
                 .store(st.position.to_bits(), Ordering::SeqCst);
-            let index = logic::audio_stream_index(&self.controller.tracks(), st.audio_track);
-            if st.audio_track.is_some() && index.is_some() && index != Some(run_audio) {
+            if logic::run_audio_changed(&self.controller.tracks(), st.audio_track, run_audio) {
                 self.speech_cancel(true);
             }
         }
-        if self.speech.borrow().check_for.is_some() && st.audio_track.is_some() {
+        // The state of this load: it names the file, and its audio track is the one chosen for it.
+        let current = st.path.is_some()
+            && self
+                .controller
+                .media()
+                .is_some_and(|i| st.path.as_deref() == Some(i.path.as_str()));
+        if self.speech.borrow().check_for.is_some() && st.audio_track.is_some() && current {
             let Some(path) = self.speech.borrow_mut().check_for.take() else {
                 return;
             };
@@ -672,9 +710,15 @@ impl Inner {
                 path,
                 srt,
                 language,
+                audio_index,
+                spoken,
             } => {
                 let current = self.controller.media().is_some_and(|i| i.path == path);
-                if current && self.speech.borrow().run.is_none() {
+                if current && !self.cache_lookup_is_current(&path, audio_index, &spoken) {
+                    // The audio track or the spoken language changed while the lookup ran: look again.
+                    self.speech.borrow_mut().check_for = Some(path);
+                    self.speech_state();
+                } else if current && self.speech.borrow().run.is_none() {
                     let select = self.controller.state().subtitle_track.is_none()
                         && self.controller.settings().subtitle_mode != SubtitleMode::Off;
                     self.speech_show_track(srt, language, select);
@@ -740,6 +784,19 @@ impl Inner {
     /// Bytes the speech models use on the disk.
     pub(super) fn speech_space(&self) -> u64 {
         catalog::space_used(&self.speech.borrow().dirs.models)
+    }
+
+    /// While the models are being deleted no run may start (it would resolve or download files the
+    /// deletion removes): says so and returns true.
+    pub(super) fn speech_deleting_notice(self: &Rc<Self>) -> bool {
+        if !self.speech.borrow().deleting {
+            return false;
+        }
+        self.osd(
+            || strings::text(Key::SpeechDeleteBusy).to_string(),
+            theme::OSD_HOLD,
+        );
+        true
     }
 
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.

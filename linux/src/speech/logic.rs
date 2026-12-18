@@ -89,6 +89,13 @@ pub fn audio_stream_index(tracks: &[Track], aid: Option<i64>) -> Option<u32> {
         .map(|(i, _)| i as u32)
 }
 
+/// A run recognizing audio stream `run_audio` no longer matches the playback: a track was chosen
+/// (`aid` is `Some`) that is another stream of the file, or one that is not in the file at all
+/// (an external audio file). While no track is chosen (`None`, a load in between) it is kept.
+pub fn run_audio_changed(tracks: &[Track], aid: Option<i64>, run_audio: u32) -> bool {
+    aid.is_some() && audio_stream_index(tracks, aid) != Some(run_audio)
+}
+
 /// The file has an audio stream of its own to recognize.
 pub fn has_audio(tracks: &[Track]) -> bool {
     tracks
@@ -533,6 +540,13 @@ mod tests {
         );
         assert_eq!(audio_stream_index(&tracks, Some(9)), None);
         assert_eq!(audio_stream_index(&tracks, None), None);
+        assert!(!run_audio_changed(&tracks, Some(1), 0));
+        assert!(run_audio_changed(&tracks, Some(2), 0));
+        assert!(
+            run_audio_changed(&tracks, Some(9), 0),
+            "an unknown or external track ends the run"
+        );
+        assert!(!run_audio_changed(&tracks, None, 0));
         // mpv ids need not start at 1 or be contiguous.
         let odd = vec![
             track(5, TrackKind::Audio, false),

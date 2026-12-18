@@ -153,9 +153,10 @@ fn run(cfg: &Config) -> Outcome {
     };
     let model = logic::pick_model(cfg.choice, gpu, cfg.turbo_rtf);
     log::info!(
-        "speech: model {model:?} (choice {:?}, card {gpu:?}, turbo {:?}x)",
+        "speech: model {model:?} (choice {:?}, card {gpu:?}, turbo speed {})",
         cfg.choice,
         cfg.turbo_rtf
+            .map_or_else(|| "not measured".to_string(), |r| format!("{r:.1}x"))
     );
     let missing = logic::missing_components(&cfg.dirs.models, download, model);
     if !missing.is_empty() {
@@ -497,6 +498,8 @@ pub fn check_cache(
         path: path.to_string(),
         srt: cache.srt_path().to_path_buf(),
         language: cache.language().map(str::to_string),
+        audio_index,
+        spoken: language.map(str::to_string),
     };
     events.push(event);
 }

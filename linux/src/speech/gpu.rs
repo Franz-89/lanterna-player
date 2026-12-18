@@ -4,6 +4,7 @@
 
 use std::ffi::{CStr, c_void};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use super::logic::Gpu;
 
@@ -38,10 +39,31 @@ type GetProperties = unsafe extern "C" fn(*mut c_void, *mut u8);
 pub fn detect() -> Gpu {
     static GPU: OnceLock<Gpu> = OnceLock::new();
     *GPU.get_or_init(|| {
-        let gpu = probe().unwrap_or(Gpu::None);
+        let gpu = first_usable(probe, PROBE_ATTEMPTS, PROBE_PAUSE);
         log::info!("speech: graphics card for the recognition: {gpu:?}");
         gpu
     })
+}
+
+/// How often the loader is asked while it reports no usable card, and the pause between asks. A
+/// driver that is still starting (a virtual GPU, a card waking up) can fail one enumeration and
+/// answer the next; a machine without a card just pays a few quick extra asks, once.
+const PROBE_ATTEMPTS: u32 = 3;
+const PROBE_PAUSE: Duration = Duration::from_millis(150);
+
+/// The first answer of `probe` that names a usable card; [`Gpu::None`] if none of the `attempts` does.
+/// Every ask looks at all the devices (the best type counts, whatever their order), so a usable
+/// answer never depends on which device the loader lists first.
+fn first_usable(mut probe: impl FnMut() -> Option<Gpu>, attempts: u32, pause: Duration) -> Gpu {
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(pause);
+        }
+        if let Some(gpu) = probe().filter(|g| *g != Gpu::None) {
+            return gpu;
+        }
+    }
+    Gpu::None
 }
 
 /// Looks one symbol up in the loaded library; `None` when it is missing.
@@ -160,6 +182,30 @@ mod tests {
         assert_eq!(Gpu::Integrated.max_with(Gpu::Discrete), Gpu::Discrete);
         assert_eq!(Gpu::Discrete.max_with(Gpu::Integrated), Gpu::Discrete);
         assert_eq!(Gpu::None.max_with(Gpu::None), Gpu::None);
+    }
+
+    #[test]
+    fn a_failed_first_ask_does_not_decide_the_answer() {
+        let mut calls = 0;
+        let found = first_usable(
+            || {
+                calls += 1;
+                (calls == 2).then_some(Gpu::Discrete)
+            },
+            3,
+            Duration::ZERO,
+        );
+        assert_eq!((found, calls), (Gpu::Discrete, 2));
+        let mut calls = 0;
+        let found = first_usable(
+            || {
+                calls += 1;
+                Some(Gpu::None)
+            },
+            3,
+            Duration::ZERO,
+        );
+        assert_eq!((found, calls), (Gpu::None, 3));
     }
 
     #[test]

@@ -180,6 +180,7 @@ impl HttpTransport for UreqTransport {
             return Err(SpeechError::Io(CANCELLED.into()));
         }
         let (tx, rx) = channel();
+        let stop = self.stop.clone();
         let (agent, url, headers, body) = (
             self.agent(url),
             url.to_string(),
@@ -190,6 +191,10 @@ impl HttpTransport for UreqTransport {
         std::thread::Builder::new()
             .name("lanterna-translate-http".into())
             .spawn(move || {
+                // The caller may have given up while this thread was starting: send nothing then.
+                if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
+                    return;
+                }
                 let _ = tx.send(send(&agent, &url, &headers, &body, timeout));
             })
             .map_err(|e| SpeechError::Io(format!("cannot start the request: {e}")))?;

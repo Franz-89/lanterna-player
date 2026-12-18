@@ -159,10 +159,11 @@ fn main() -> glib::ExitCode {
         // the cleanup deadline starts; when the session is ending that deadline already runs, so
         // the TV gets less and the resume position is still saved in time.
         ui::stop_cast(session_end::deadline_armed());
+        // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
+        // before the speech cleanup too: a recognizer that does not die must not hold the exit.
+        session_end::arm_deadline();
         // The recognizer of generated subtitles goes with the window.
         ui::stop_speech();
-        // Whatever started the exit, the cleanup below has a deadline until it is done.
-        session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
         ui::stop_previews();
         if let Some(desktop) = session.desktop.take() {
