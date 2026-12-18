@@ -2,9 +2,10 @@
 //! built from it. A native menu gives keyboard navigation, mnemonics and accessibility for free;
 //! it is switched to the dark theme through the documented-in-practice `uxtheme` ordinals.
 
+use std::path::PathBuf;
 use std::sync::Once;
 
-use lanterna_core::{ProjectionOverride, StereoLayout};
+use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
@@ -16,7 +17,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCSTR, PWSTR, w};
 
-use crate::strings;
+use crate::input::{Command, menu_keys};
+use crate::strings::{self, Key};
+use crate::ui::empty::recent_name;
 use crate::util::wide;
 
 /// Display aspect ratios the menu offers.
@@ -59,12 +62,20 @@ impl Aspect {
 pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 /// What choosing an entry does.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Audio(i64),
     /// `None` turns subtitles off.
     Subtitle(Option<i64>),
     LoadSubtitles,
+    DelayValue,
+    ResetSubtitleDelay,
+    ResetAudioDelay,
+    SubtitleSize(SubtitleSize),
+    ToggleSubtitleBackground,
+    Repeat(Repeat),
+    OutputDevice(Option<String>),
+    ToggleClearerDialogue,
     Speed(f64),
     Aspect(Aspect),
     /// The 360 mode of the current file: `None` follows the file's metadata.
@@ -73,6 +84,8 @@ pub enum Action {
     ToggleTopmost,
     TogglePip,
     OpenFile,
+    OpenRecent(PathBuf),
+    ClearRecent,
     OpenSettings,
     Screenshot,
     OpenAbout,
@@ -124,6 +137,42 @@ pub struct MenuState {
     pub topmost: bool,
     pub pip: bool,
     pub cast: CastMenu,
+    pub prefs: FilePrefs,
+    pub subtitle_size: SubtitleSize,
+    pub subtitle_background: bool,
+    pub repeat: Repeat,
+    pub audio_devices: Vec<AudioDevice>,
+    pub audio_device: Option<String>,
+    pub clearer_dialogue: bool,
+    pub recent: Vec<PathBuf>,
+    pub remember_recent: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
+}
+
+pub const SUBTITLE_SIZES: [(SubtitleSize, Key); 4] = [
+    (SubtitleSize::Small, Key::SubtitleSmall),
+    (SubtitleSize::Normal, Key::SubtitleNormal),
+    (SubtitleSize::Large, Key::SubtitleLarge),
+    (SubtitleSize::ExtraLarge, Key::SubtitleExtraLarge),
+];
+
+pub const REPEAT_MODES: [(Repeat, Key); 3] = [
+    (Repeat::Off, Key::RepeatOff),
+    (Repeat::File, Key::RepeatFile),
+    (Repeat::Folder, Key::RepeatFolder),
+];
+
+pub fn repeat_label(repeat: Repeat) -> &'static str {
+    strings::text(match repeat {
+        Repeat::Off => Key::RepeatOff,
+        Repeat::File => Key::RepeatFile,
+        Repeat::Folder => Key::RepeatFolder,
+    })
 }
 
 /// The choices of the 360 submenu, in display order.
@@ -152,6 +201,46 @@ fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool)
     Entry::Item { action, label: label.into(), checked, radio: false, enabled }
 }
 
+pub fn delay_millis(seconds: f64) -> i64 {
+    (seconds * 1000.0).round() as i64
+}
+
+fn delay_items(delay: f64, audio: bool, enabled: bool) -> [Entry; 2] {
+    let ms = delay_millis(delay);
+    let value = strings::text_with(Key::MenuDelay, &[("value", &strings::delay_ms(ms))]);
+    let (keys, reset) = if audio {
+        ([Command::AudioDelay(-50), Command::AudioDelay(50)], Action::ResetAudioDelay)
+    } else {
+        ([Command::SubtitleDelay(-100), Command::SubtitleDelay(100)], Action::ResetSubtitleDelay)
+    };
+    [
+        plain(Action::DelayValue, menu_keys(&value, &keys), false, false),
+        plain(reset, strings::text(Key::ResetDelay), false, enabled && delay != 0.0),
+    ]
+}
+
+fn output_devices(s: &MenuState) -> Vec<Entry> {
+    let mut items = vec![radio(Action::OutputDevice(None), strings::text(Key::WindowsDefault), s.audio_device.is_none())];
+    for device in s.audio_devices.iter().filter(|d| d.name != "auto") {
+        items.push(radio(Action::OutputDevice(Some(device.name.clone())), device.description.clone(),
+            s.audio_device.as_ref() == Some(&device.name)));
+    }
+    items
+}
+
+fn recent_menu(s: &MenuState) -> Entry {
+    let enabled = s.remember_recent && !s.recent.is_empty();
+    let mut items = Vec::new();
+    if enabled {
+        items.extend(s.recent.iter().take(10).map(|path| {
+            plain(Action::OpenRecent(path.clone()), recent_name(path), false, true)
+        }));
+        items.push(Entry::Separator);
+    }
+    items.push(plain(Action::ClearRecent, strings::text(Key::ClearRecent), false, enabled));
+    Entry::Submenu { label: strings::text(Key::MenuOpenRecent).into(), enabled, items }
+}
+
 /// The entries of the cast list: the TVs (or a stop entry while casting), then the search.
 pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -177,15 +266,32 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let video = s.has_media && !s.audio_mode;
-    let audio: Vec<Entry> = if s.audio.is_empty() {
+    let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), strings::menu_no_tracks(), false, false)]
     } else {
         s.audio.iter().map(|t| radio(Action::Audio(t.id), t.label.clone(), s.audio_current == Some(t.id))).collect()
     };
-    let mut subtitles = vec![radio(Action::Subtitle(None), strings::subtitles_none(), s.subtitle_current.is_none())];
+    audio.push(Entry::Separator);
+    audio.extend(delay_items(s.prefs.audio_delay.unwrap_or_default(), true, s.has_media && !s.audio.is_empty()));
+    audio.push(Entry::Submenu { label: strings::text(Key::MenuOutputDevice).into(), enabled: true, items: output_devices(s) });
+    audio.push(plain(Action::ToggleClearerDialogue,
+        menu_keys(strings::text(Key::ClearerDialogue), &[Command::ToggleClearerDialogue]), s.clearer_dialogue, true));
+    let mut subtitles = vec![Entry::Item {
+        action: Action::Subtitle(None), label: strings::subtitles_none().into(), checked: s.subtitle_current.is_none(),
+        radio: true, enabled: video,
+    }];
     subtitles.extend(s.subtitles.iter().map(|t| radio(Action::Subtitle(Some(t.id)), t.label.clone(), s.subtitle_current == Some(t.id))));
     subtitles.push(Entry::Separator);
-    subtitles.push(plain(Action::LoadSubtitles, strings::load_subtitles(), false, s.has_media));
+    subtitles.push(plain(Action::LoadSubtitles, strings::load_subtitles(), false, video));
+    subtitles.extend(delay_items(s.prefs.sub_delay.unwrap_or_default(), false, video));
+    subtitles.push(Entry::Submenu {
+        label: strings::text(Key::SubtitleSize).into(),
+        enabled: true,
+        items: SUBTITLE_SIZES.into_iter().map(|(size, key)| {
+            radio(Action::SubtitleSize(size), strings::text(key), size == s.subtitle_size)
+        }).collect(),
+    });
+    subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
     let mut spherical: Vec<Entry> = projection_choices()
@@ -193,21 +299,78 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
         .collect();
     spherical.push(Entry::Separator);
-    spherical.push(plain(Action::ResetView, strings::menu_shortcut(strings::reset_view(), "R"), false, s.is_360));
-    vec![
-        Entry::Submenu { label: strings::menu_audio().into(), enabled: !s.audio.is_empty(), items: audio },
-        Entry::Submenu { label: strings::menu_subtitles().into(), enabled: s.has_media, items: subtitles },
+    spherical.push(plain(
+        Action::ResetView,
+        strings::menu_shortcut(strings::reset_view(), "R"),
+        false,
+        s.is_360,
+    ));
+    let playback = vec![
         Entry::Submenu { label: strings::menu_speed().into(), enabled: s.has_media, items: speeds },
-        Entry::Submenu { label: strings::menu_aspect().into(), enabled: video, items: aspects },
-        Entry::Submenu { label: strings::menu_360().into(), enabled: video, items: spherical },
+        Entry::Submenu {
+            label: menu_keys(strings::text(Key::MenuRepeat), &[Command::CycleRepeat]),
+            enabled: s.has_media,
+            items: REPEAT_MODES.into_iter().map(|(mode, key)| radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)).collect(),
+        },
+    ];
+    let video_items = vec![
+        Entry::Submenu {
+            label: strings::menu_aspect().into(),
+            enabled: video,
+            items: aspects,
+        },
+        Entry::Submenu {
+            label: strings::menu_360().into(),
+            enabled: video,
+            items: spherical,
+        },
+        Entry::Separator,
+        plain(
+            Action::Screenshot,
+            strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"),
+            false,
+            video,
+        ),
+    ];
+    vec![
+        Entry::Submenu {
+            label: strings::menu_audio().into(),
+            enabled: true,
+            items: audio,
+        },
+        Entry::Submenu {
+            label: strings::menu_subtitles().into(),
+            enabled: true,
+            items: subtitles,
+        },
+        Entry::Submenu {
+            label: strings::menu_playback().into(),
+            enabled: s.has_media,
+            items: playback,
+        },
+        Entry::Submenu {
+            label: strings::menu_video().into(),
+            enabled: video,
+            items: video_items,
+        },
         Entry::Separator,
         plain(Action::ToggleTopmost, strings::always_on_top(), s.topmost || s.pip, !s.pip),
         plain(Action::TogglePip, strings::menu_shortcut(strings::picture_in_picture(), "I"), s.pip, video),
         Entry::Submenu { label: strings::text(strings::Key::MenuCast).into(), enabled: s.has_media, items: build_cast(&s.cast) },
         Entry::Separator,
-        plain(Action::OpenFile, strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"), false, true),
-        plain(Action::OpenSettings, strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"), false, true),
-        plain(Action::Screenshot, strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"), false, video),
+        plain(
+            Action::OpenFile,
+            strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"),
+            false,
+            true,
+        ),
+        recent_menu(s),
+        plain(
+            Action::OpenSettings,
+            strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"),
+            false,
+            true,
+        ),
         plain(Action::OpenAbout, strings::menu_about(), false, true),
     ]
 }
@@ -247,7 +410,7 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
                 insert(menu, position as u32, &info);
             }
             Entry::Item { action, label, checked, radio, enabled } => {
-                actions.push(*action);
+                actions.push(action.clone());
                 let mut text = wide(&menu_text(label));
                 let mut state = windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0);
                 if *checked {
@@ -351,7 +514,7 @@ pub fn show(hwnd: HWND, entries: &[Entry], anchor: Anchor) -> Option<Action> {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(root);
         let _ = SetFocus(Some(hwnd));
-        usize::try_from(id).ok().and_then(|i| i.checked_sub(1)).and_then(|i| actions.get(i).copied())
+        usize::try_from(id).ok().and_then(|i| i.checked_sub(1)).and_then(|i| actions.into_iter().nth(i))
     }
 }
 
@@ -385,25 +548,178 @@ mod tests {
         }
     }
 
+    /// The items of the submenu at `entries[index]`.
+    fn items(entries: &[Entry], index: usize) -> &[Entry] {
+        match &entries[index] {
+            Entry::Submenu { items, .. } => items,
+            other => panic!("not a submenu: {other:?}"),
+        }
+    }
+
+    fn submenu_with<'a>(items: &'a [Entry], label: &str) -> &'a Entry {
+        items
+            .iter()
+            .find(|e| matches!(e, Entry::Submenu { label: l, .. } if l == label))
+            .expect("submenu present")
+    }
+
+    /// The 360 submenu of the Video submenu.
+    fn spherical(entries: &[Entry]) -> Entry {
+        submenu_with(items(entries, 3), strings::menu_360()).clone()
+    }
+
+    #[test]
+    fn the_top_level_has_eleven_entries_in_order() {
+        let entries = build(&state());
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| !matches!(e, Entry::Separator))
+                .count(),
+            11
+        );
+        let labels: Vec<&str> = entries
+            .iter()
+            .take(4)
+            .map(|e| match e {
+                Entry::Submenu { label, .. } => label.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                strings::menu_audio(),
+                strings::menu_subtitles(),
+                strings::menu_playback(),
+                strings::menu_video()
+            ]
+        );
+        assert_eq!(entries[4], Entry::Separator);
+        assert!(matches!(
+            &entries[5],
+            Entry::Item {
+                action: Action::ToggleTopmost,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&entries[7], Entry::Submenu { label, .. } if label == strings::text(strings::Key::MenuCast))
+        );
+        assert_eq!(entries[8], Entry::Separator);
+        assert!(matches!(
+            &entries[9],
+            Entry::Item {
+                action: Action::OpenFile,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[10],
+            Entry::Submenu { label, .. } if label == strings::text(Key::MenuOpenRecent)
+        ));
+        assert!(matches!(
+            &entries[11],
+            Entry::Item {
+                action: Action::OpenSettings,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[12],
+            Entry::Item {
+                action: Action::OpenAbout,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn playback_holds_the_speed_with_the_current_one_checked() {
+        let entries = build(&state());
+        let speed = submenu_with(items(&entries, 2), strings::menu_speed());
+        assert_eq!(checked_labels(speed), vec![strings::speed_normal()]);
+        let Entry::Submenu { enabled, items, .. } = speed else {
+            unreachable!()
+        };
+        assert!(*enabled);
+        assert_eq!(items.len(), SPEEDS.len());
+    }
+
+    #[test]
+    fn video_holds_aspect_360_and_the_screenshot() {
+        let entries = build(&state());
+        let video = items(&entries, 3);
+        assert_eq!(
+            checked_labels(submenu_with(video, strings::menu_aspect())),
+            vec!["16:9"]
+        );
+        submenu_with(video, strings::menu_360());
+        assert!(matches!(
+            video.last(),
+            Some(Entry::Item {
+                action: Action::Screenshot,
+                enabled: true,
+                ..
+            })
+        ));
+        assert!(video.len() <= 8);
+        assert!(
+            !entries.iter().any(|e| matches!(
+                e,
+                Entry::Item {
+                    action: Action::Screenshot,
+                    ..
+                }
+            )),
+            "no screenshot at the top level"
+        );
+    }
+
     #[test]
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
         assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
-        assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
-        assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
     }
 
     #[test]
     fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
         let mut s = state();
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_auto()]);
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_auto()]
+        );
         s.projection = Some(ProjectionOverride::Flat);
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_off()]);
-        s.projection = Some(ProjectionOverride::Equirectangular180 { stereo: StereoLayout::Mono });
-        assert_eq!(checked_labels(&build(&s)[4]), vec![strings::projection_on_180()]);
-        let reset_enabled = |s: &MenuState| match &build(s)[4] {
-            Entry::Submenu { items, .. } => items.iter().any(|i| matches!(i, Entry::Item { action: Action::ResetView, enabled: true, .. })),
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_off()]
+        );
+        s.projection = Some(ProjectionOverride::Equirectangular180 {
+            stereo: StereoLayout::Mono,
+        });
+        assert_eq!(
+            checked_labels(&spherical(&build(&s))),
+            vec![strings::projection_on_180()]
+        );
+        let reset_enabled = |s: &MenuState| match &spherical(&build(s)) {
+            Entry::Submenu { items, .. } => items.iter().any(|i| {
+                matches!(
+                    i,
+                    Entry::Item {
+                        action: Action::ResetView,
+                        enabled: true,
+                        ..
+                    }
+                )
+            }),
             _ => false,
         };
         assert!(!reset_enabled(&s));
@@ -420,14 +736,124 @@ mod tests {
 
     #[test]
     fn menu_without_media_disables_what_needs_a_file() {
-        let entries = build(&MenuState { speed: 1.0, ..MenuState::default() });
-        for e in &entries[..5] {
+        let entries = build(&MenuState {
+            speed: 1.0,
+            ..MenuState::default()
+        });
+        for e in &entries[2..4] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, enabled: false, .. }));
-        assert!(matches!(&entries[11], Entry::Item { action: Action::OpenSettings, enabled: true, .. }));
-        assert!(matches!(&entries[8], Entry::Submenu { enabled: false, .. }), "the cast list needs a file");
-        assert!(matches!(entries.last(), Some(Entry::Item { action: Action::OpenAbout, enabled: true, .. })), "About is the last entry");
+        assert!(entries[..2].iter().all(|e| matches!(e, Entry::Submenu { enabled: true, .. })));
+        assert!(items(&entries, 1).iter().any(|e| matches!(e, Entry::Item { action: Action::LoadSubtitles, enabled: false, .. })));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                enabled: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[11],
+            Entry::Item {
+                action: Action::OpenSettings,
+                enabled: true,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&entries[7], Entry::Submenu { enabled: false, .. }),
+            "the cast list needs a file"
+        );
+        assert!(
+            matches!(
+                entries.last(),
+                Some(Entry::Item {
+                    action: Action::OpenAbout,
+                    enabled: true,
+                    ..
+                })
+            ),
+            "About is the last entry"
+        );
+    }
+
+    #[test]
+    fn delays_show_signed_values_shortcuts_and_reset_only_when_needed() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.prefs.sub_delay = Some(0.30000000000000004);
+        s.prefs.audio_delay = Some(-0.05);
+        let entries = build(&s);
+        let audio = items(&entries, 0);
+        let subs = items(&entries, 1);
+        assert!(audio.iter().any(|e| matches!(e, Entry::Item { action: Action::DelayValue, enabled: false, label, .. }
+            if label == "Delay: \u{2212}50 ms\tShift+G / Shift+H")));
+        assert!(subs.iter().any(|e| matches!(e, Entry::Item { action: Action::DelayValue, enabled: false, label, .. }
+            if label == "Delay: +300 ms\tG / H")));
+        assert!(subs.iter().any(|e| matches!(e, Entry::Item { action: Action::ResetSubtitleDelay, enabled: true, .. })));
+        s.prefs.sub_delay = None;
+        assert!(items(&build(&s), 1).iter().any(|e| matches!(e,
+            Entry::Item { action: Action::ResetSubtitleDelay, enabled: false, .. })));
+    }
+
+    #[test]
+    fn repeat_size_and_audio_device_show_current_radio_choices() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.repeat = Repeat::Folder;
+        s.subtitle_size = SubtitleSize::ExtraLarge;
+        s.subtitle_background = true;
+        s.clearer_dialogue = true;
+        s.audio_device = Some("wasapi/abc".into());
+        s.audio_devices = vec![
+            AudioDevice { name: "auto".into(), description: "Ignored".into() },
+            AudioDevice { name: "wasapi/abc".into(), description: "Speakers".into() },
+        ];
+        let entries = build(&s);
+        let audio = items(&entries, 0);
+        let subs = items(&entries, 1);
+        let Entry::Submenu { items: devices, .. } = submenu_with(audio, "Output device") else { unreachable!() };
+        assert_eq!(devices.len(), 2);
+        assert!(matches!(&devices[0], Entry::Item { action: Action::OutputDevice(None), label, .. } if label == "Windows default"));
+        assert_eq!(checked_labels(submenu_with(audio, "Output device")), ["Speakers"]);
+        assert_eq!(checked_labels(submenu_with(subs, "Size")), ["Extra large"]);
+        assert_eq!(checked_labels(submenu_with(items(&entries, 2), "Repeat\tCtrl+R")), ["Folder"]);
+        assert!(checked_labels(&entries[0]).contains(&"Clearer dialogue\tD".to_string()));
+        assert!(checked_labels(&entries[1]).contains(&"Dark background".to_string()));
+    }
+
+    #[test]
+    fn recent_menu_limits_entries_and_respects_the_setting() {
+        let mut s = state();
+        s.recent = (0..15).map(|i| PathBuf::from(format!("folder/{i} & file.mp4"))).collect();
+        assert!(matches!(recent_menu(&s), Entry::Submenu { enabled: false, .. }));
+        s.remember_recent = true;
+        let Entry::Submenu { enabled: true, items, .. } = recent_menu(&s) else { panic!("no recent menu") };
+        assert_eq!(items.len(), 12);
+        assert!(matches!(&items[0], Entry::Item { action: Action::OpenRecent(path), label, .. }
+            if path == &s.recent[0] && menu_text(label) == "0 && file.mp4"));
+        assert_eq!(items[10], Entry::Separator);
+        assert!(matches!(&items[11], Entry::Item { action: Action::ClearRecent, enabled: true, .. }));
+        s.recent.clear();
+        assert!(matches!(recent_menu(&s), Entry::Submenu { enabled: false, .. }));
+    }
+
+    #[test]
+    fn audio_only_media_disables_the_video_submenu_but_not_playback() {
+        let mut s = state();
+        s.audio_mode = true;
+        let entries = build(&s);
+        assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
+        assert!(matches!(&entries[3], Entry::Submenu { enabled: false, .. }));
+        assert!(matches!(
+            items(&entries, 3).last(),
+            Some(Entry::Item {
+                action: Action::Screenshot,
+                enabled: false,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -435,8 +861,23 @@ mod tests {
         let mut s = state();
         s.pip = true;
         let entries = build(&s);
-        assert!(matches!(&entries[6], Entry::Item { action: Action::ToggleTopmost, checked: true, enabled: false, .. }));
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, checked: true, .. }));
+        assert!(matches!(
+            &entries[5],
+            Entry::Item {
+                action: Action::ToggleTopmost,
+                checked: true,
+                enabled: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                checked: true,
+                ..
+            }
+        ));
     }
 
     fn cast_menu(devices: &[(u64, &str, &str)]) -> CastMenu {
@@ -480,9 +921,28 @@ mod tests {
         let mut s = state();
         s.cast = cast_menu(&[(1, "TV", "")]);
         let entries = build(&s);
-        assert!(matches!(&entries[7], Entry::Item { action: Action::TogglePip, .. }));
-        let Entry::Submenu { enabled: true, items, .. } = &entries[8] else { panic!("{:?}", entries[8]) };
-        assert!(matches!(&items[0], Entry::Item { action: Action::CastTo(1), .. }));
+        assert!(matches!(
+            &entries[6],
+            Entry::Item {
+                action: Action::TogglePip,
+                ..
+            }
+        ));
+        let Entry::Submenu {
+            enabled: true,
+            items,
+            ..
+        } = &entries[7]
+        else {
+            panic!("{:?}", entries[7])
+        };
+        assert!(matches!(
+            &items[0],
+            Entry::Item {
+                action: Action::CastTo(1),
+                ..
+            }
+        ));
     }
 
     #[test]

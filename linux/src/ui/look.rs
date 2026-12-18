@@ -79,7 +79,7 @@ impl Inner {
     fn compass_rect(&self) -> Rect {
         let (w, panel_t, top) = (
             self.layer.width() as f32,
-            self.layer.read(|m| m.panel_t),
+            self.layer.read(|m| m.reserve_t()),
             self.layer.read(|m| m.panel_top),
         );
         compass::rect(layout::content_width(w, panel_t), top)

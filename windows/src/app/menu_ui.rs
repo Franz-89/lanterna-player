@@ -85,11 +85,29 @@ impl App {
             topmost: self.topmost,
             pip: self.win.is_pip(),
             cast: self.cast_menu_state(),
+            prefs: self.file_prefs,
+            subtitle_size: self.settings.subtitle_scale,
+            subtitle_background: self.settings.subtitle_background,
+            repeat: self.repeat,
+            audio_devices: self.audio_devices(),
+            audio_device: self.settings.audio_device.clone().filter(|name| name != "auto"),
+            clearer_dialogue: self.settings.clearer_dialogue,
+            recent: self.recent.entries.iter().map(|entry| entry.path.clone()).collect(),
+            remember_recent: self.settings.remember_recent,
         }
     }
 
     /// Hands the pending menu to the window procedure, which runs it outside the state borrow.
     pub fn take_menu(&mut self) -> Option<(Vec<Entry>, Anchor)> {
+        let anchor = self.pending_menu?;
+        if self.shutting_down {
+            self.pending_menu = None;
+            return None;
+        }
+        if !anchor.cast {
+            self.refresh_recent();
+            self.check_remembered_device();
+        }
         let anchor = self.pending_menu.take()?;
         self.menu_open = true;
         if anchor.cast {
@@ -127,6 +145,20 @@ impl App {
                 }
             }
             Action::LoadSubtitles => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles),
+            Action::DelayValue => {}
+            Action::ResetSubtitleDelay => self.change_delay(false, None),
+            Action::ResetAudioDelay => self.change_delay(true, None),
+            Action::SubtitleSize(size) => {
+                self.settings.subtitle_scale = size;
+                self.commit_settings(true);
+            }
+            Action::ToggleSubtitleBackground => {
+                self.settings.subtitle_background = !self.settings.subtitle_background;
+                self.commit_settings(true);
+            }
+            Action::Repeat(mode) => self.set_repeat(mode),
+            Action::OutputDevice(name) => self.set_audio_device(name),
+            Action::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
             Action::Speed(v) => self.set_speed(v),
             Action::Aspect(a) if !self.win.audio => {
                 self.aspect = a;
@@ -146,6 +178,9 @@ impl App {
             }
             Action::TogglePip => self.execute(Command::TogglePip),
             Action::OpenFile => self.execute(Command::OpenFile),
+            Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),
+            Action::OpenRecent(_) => {}
+            Action::ClearRecent => self.clear_recent(),
             Action::OpenSettings => self.execute(Command::OpenSettings),
             Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),

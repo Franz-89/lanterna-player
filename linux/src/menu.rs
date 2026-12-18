@@ -84,6 +84,8 @@ pub enum Action {
     OpenSettings,
     OpenAbout,
     TogglePip,
+    /// Saves the current frame (Video submenu).
+    Screenshot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,6 +265,31 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         s.is_360,
         Some("r"),
     ));
+    let video = s.has_media && !s.audio_file;
+    let playback = vec![Entry::Submenu {
+        label: strings::menu_speed().into(),
+        enabled: s.has_media,
+        items: speeds,
+    }];
+    let video_items = vec![
+        Entry::Submenu {
+            label: strings::menu_aspect().into(),
+            enabled: video,
+            items: aspects,
+        },
+        Entry::Submenu {
+            label: strings::menu_360().into(),
+            enabled: video,
+            items: spherical,
+        },
+        Entry::Separator,
+        plain(
+            Action::Screenshot,
+            strings::text(strings::Key::MenuScreenshot),
+            video,
+            Some("<Control>s"),
+        ),
+    ];
     vec![
         Entry::Submenu {
             label: strings::menu_audio().into(),
@@ -275,25 +302,20 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             items: subtitles,
         },
         Entry::Submenu {
-            label: strings::menu_speed().into(),
+            label: strings::menu_playback().into(),
             enabled: s.has_media,
-            items: speeds,
+            items: playback,
         },
         Entry::Submenu {
-            label: strings::menu_aspect().into(),
-            enabled: s.has_media && !s.audio_file,
-            items: aspects,
-        },
-        Entry::Submenu {
-            label: strings::menu_360().into(),
-            enabled: s.has_media && !s.audio_file,
-            items: spherical,
+            label: strings::menu_video().into(),
+            enabled: video,
+            items: video_items,
         },
         Entry::Separator,
         plain(
             Action::TogglePip,
             strings::picture_in_picture(),
-            s.has_media && !s.audio_file,
+            video,
             Some("i"),
         ),
         Entry::Separator,
@@ -408,9 +430,8 @@ mod tests {
             [
                 strings::menu_audio(),
                 strings::menu_subtitles(),
-                strings::menu_speed(),
-                strings::menu_aspect(),
-                strings::menu_360(),
+                strings::menu_playback(),
+                strings::menu_video(),
                 "-",
                 "pip",
                 "-",
@@ -426,8 +447,11 @@ mod tests {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
         assert_eq!(checked_labels(&entries[1]), vec![strings::subtitles_none()]);
-        assert_eq!(checked_labels(&entries[2]), vec![strings::speed_normal()]);
-        assert_eq!(checked_labels(&entries[3]), vec!["16:9"]);
+        assert_eq!(
+            checked_labels(&items(&entries[2])[0]),
+            vec![strings::speed_normal()]
+        );
+        assert_eq!(checked_labels(&items(&entries[3])[0]), vec!["16:9"]);
     }
 
     #[test]
@@ -440,11 +464,7 @@ mod tests {
         let video = build(&s);
         s.audio_file = true;
         let audio = build(&s);
-        let titles = [
-            strings::menu_aspect(),
-            strings::menu_360(),
-            strings::picture_in_picture(),
-        ];
+        let titles = [strings::menu_video(), strings::picture_in_picture()];
         let named = |entries: &[Entry]| -> Vec<bool> {
             entries
                 .iter()
@@ -459,16 +479,17 @@ mod tests {
                 .map(disabled)
                 .collect()
         };
-        assert_eq!(named(&video), vec![false; 3]);
-        assert_eq!(named(&audio), vec![true; 3]);
+        assert_eq!(named(&video), vec![false; 2]);
+        assert_eq!(named(&audio), vec![true; 2]);
     }
 
     #[test]
     fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
         let mut s = state();
         let e = build(&s);
+        let sphere = &items(&e[3])[1];
         assert_eq!(
-            labels(&e[4]),
+            labels(sphere),
             vec![
                 strings::projection_auto(),
                 strings::projection_on(),
@@ -477,7 +498,7 @@ mod tests {
                 strings::reset_view(),
             ]
         );
-        assert_eq!(checked_labels(&e[4]), vec![strings::projection_auto()]);
+        assert_eq!(checked_labels(sphere), vec![strings::projection_auto()]);
         let reset = |e: &Entry| {
             matches!(
                 items(e).last(),
@@ -489,21 +510,21 @@ mod tests {
                 })
             )
         };
-        assert!(!reset(&e[4]), "reset is disabled while the video is flat");
+        assert!(!reset(sphere), "reset is disabled while the video is flat");
         s.projection = Some(ProjectionOverride::Flat);
         assert_eq!(
-            checked_labels(&build(&s)[4]),
+            checked_labels(&items(&build(&s)[3])[1]),
             vec![strings::projection_off()]
         );
         s.projection = Some(ProjectionOverride::Equirectangular180 {
             stereo: StereoLayout::Mono,
         });
         assert_eq!(
-            checked_labels(&build(&s)[4]),
+            checked_labels(&items(&build(&s)[3])[1]),
             vec![strings::projection_on_180()]
         );
         s.is_360 = true;
-        assert!(reset(&build(&s)[4]));
+        assert!(reset(&items(&build(&s)[3])[1]));
     }
 
     #[test]
@@ -535,9 +556,9 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        assert_eq!(labels(&e[2]), speeds);
+        assert_eq!(labels(&items(&e[2])[0]), speeds);
         assert_eq!(
-            labels(&e[3]),
+            labels(&items(&e[3])[0]),
             vec![strings::aspect_auto(), "16:9", "4:3", "21:9", "1:1"]
         );
     }
@@ -561,7 +582,7 @@ mod tests {
     fn pip_entry_is_after_the_submenus_and_panels_are_off_in_pip() {
         let entries = build(&state());
         assert!(matches!(
-            &entries[6],
+            &entries[5],
             Entry::Item {
                 action: Action::TogglePip,
                 enabled: true,
@@ -587,11 +608,11 @@ mod tests {
             speed: 1.0,
             ..MenuState::default()
         });
-        for e in &entries[..5] {
+        for e in &entries[..4] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
         }
         assert!(matches!(
-            &entries[6],
+            &entries[5],
             Entry::Item {
                 action: Action::TogglePip,
                 enabled: false,
@@ -599,7 +620,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            &entries[8],
+            &entries[7],
             Entry::Item {
                 action: Action::OpenFile,
                 enabled: true,
@@ -622,6 +643,38 @@ mod tests {
             matches!(&audio[0], Entry::Item { enabled: false, .. }),
             "an empty audio list shows a disabled placeholder"
         );
+    }
+
+    #[test]
+    fn the_video_submenu_holds_aspect_360_and_the_screenshot() {
+        let e = build(&state());
+        let video = items(&e[3]);
+        assert_eq!(video.len(), 4);
+        assert!(
+            matches!(&video[0], Entry::Submenu { label, .. } if label == strings::menu_aspect())
+        );
+        assert!(matches!(&video[1], Entry::Submenu { label, .. } if label == strings::menu_360()));
+        assert!(matches!(video[2], Entry::Separator));
+        assert!(matches!(
+            &video[3],
+            Entry::Item {
+                action: Action::Screenshot,
+                enabled: true,
+                accel: Some("<Control>s"),
+                ..
+            }
+        ));
+        let playback = items(&e[2]);
+        assert_eq!(playback.len(), 1);
+        assert!(
+            matches!(&playback[0], Entry::Submenu { label, .. } if label == strings::menu_speed())
+        );
+        let audio = build(&MenuState {
+            audio_file: true,
+            ..state()
+        });
+        assert!(matches!(&audio[3], Entry::Submenu { enabled: false, .. }));
+        assert!(matches!(&audio[2], Entry::Submenu { enabled: true, .. }));
     }
 
     #[test]

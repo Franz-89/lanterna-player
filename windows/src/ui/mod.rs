@@ -11,13 +11,17 @@ pub mod empty;
 mod scene;
 pub mod settings_panel;
 pub mod about_panel;
+pub mod shortcuts_panel;
 pub mod thumb;
 
 pub use lanterna_kit::{anim, gfx, widgets};
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use lanterna_core::RecentEntry;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
@@ -27,6 +31,7 @@ use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
+use self::shortcuts_panel::ShortcutsPanel;
 use self::thumb::{CoverArt, Image};
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
@@ -68,6 +73,8 @@ pub struct SettingsUi {
     pub model: SettingsPanel,
     /// The About panel takes the place of the settings in the same overlay while it is shown.
     pub about: Option<AboutPanel>,
+    /// So does the keyboard shortcuts panel, which is wider than the settings.
+    pub shortcuts: Option<ShortcutsPanel>,
     /// 0 hidden, 1 fully shown.
     t: f32,
 }
@@ -81,6 +88,9 @@ pub struct Ui {
     client_px: (i32, i32),
     pub bar: BottomBar,
     pub empty_widgets: Vec<Widget>,
+    recent_entries: Vec<RecentEntry>,
+    recent_images: HashMap<(PathBuf, u64), Image>,
+    recent_version: u64,
     controls_t: f32,
     empty_visible: bool,
     title: String,
@@ -111,6 +121,7 @@ impl Ui {
         let mut ui = Ui {
             hwnd, scale, client_px, scene: RefCell::new(None),
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
+            recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
             osd_text: String::new(), osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
@@ -153,6 +164,7 @@ impl Ui {
             self.scale = scale;
             self.client_px = client_px;
             self.layout();
+            empty::layout_recent(&mut self.empty_widgets, &self.recent_entries, (client_px.0 as f32 / scale, client_px.1 as f32 / scale));
             self.empty_dirty.set(true);
             if let Some(audio) = &self.audio {
                 audio.dirty.set(true);
@@ -168,7 +180,12 @@ impl Ui {
         if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
             return full;
         }
-        let reserve = (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t();
+        // The wide shortcuts panel covers the video instead of squeezing it.
+        let reserve = if self.shortcuts_ref().is_some() {
+            0.0
+        } else {
+            (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t()
+        };
         (full - reserve).max(0.0)
     }
 
@@ -343,6 +360,41 @@ impl Ui {
         Ok(())
     }
 
+    /// The Continue watching rows that fit in the window.
+    pub fn shown_recent(&self) -> &[RecentEntry] {
+        &self.recent_entries[..empty::visible_rows(self.client_dip(), self.recent_entries.len())]
+    }
+
+    pub fn empty_rect_px(&self) -> Rect {
+        let (w, h) = empty::size(self.client_dip(), self.shown_recent().len());
+        let (w, h) = (w * self.scale, h * self.scale);
+        Rect::new((self.client_px.0 as f32 - w) / 2.0, (self.client_px.1 as f32 - h) / 2.0, w, h)
+    }
+
+    /// Takes the rows to show and returns the thumbnails to produce: `(file, position)`.
+    pub fn set_recent(&mut self, entries: &[RecentEntry]) -> Vec<(PathBuf, f64)> {
+        if self.recent_entries == entries {
+            return Vec::new();
+        }
+        self.recent_entries = entries.to_vec();
+        self.recent_version = self.recent_version.wrapping_add(1);
+        let client = self.client_dip();
+        empty::layout_recent(&mut self.empty_widgets, entries, client);
+        self.empty_dirty.set(true);
+        self.recent_images.retain(|key, _| entries.iter().any(|e| empty::thumb_key(e) == *key));
+        entries.iter().filter(|e| !self.recent_images.contains_key(&empty::thumb_key(e)))
+            .map(|e| (e.path.clone(), empty::resume_position(e).unwrap_or(0.0))).collect()
+    }
+
+    pub fn set_recent_images(&mut self, images: Vec<(PathBuf, f64, Image)>) {
+        let wanted: Vec<_> = self.recent_entries.iter().map(empty::thumb_key).collect();
+        self.recent_images.extend(images.into_iter()
+            .map(|(path, position, image)| ((path, position.to_bits()), image))
+            .filter(|(key, _)| wanted.contains(key)));
+        self.recent_version = self.recent_version.wrapping_add(1);
+        self.empty_dirty.set(true);
+    }
+
     pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
         if let Some(Widget { kind: Kind::TextButton { label }, .. }) = self.widget_mut(WidgetId::OpenFile) {
             *label = crate::strings::open_file();
@@ -442,7 +494,16 @@ impl Ui {
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         let t = self.settings_t();
-        self.settings = Some(SettingsUi { model: SettingsPanel::new(rows, height), about: None, t });
+        let before = self.content_width_px();
+        self.settings = Some(SettingsUi {
+            model: SettingsPanel::new(rows, height),
+            about: None,
+            shortcuts: None,
+            t,
+        });
+        if self.content_width_px() != before {
+            self.layout();
+        }
         self.draw_settings()
     }
 
@@ -483,6 +544,10 @@ impl Ui {
                 a.set_height(h);
             }
         }
+        let w = self.shortcuts_width();
+        if let Some(p) = self.settings.as_mut().and_then(|s| s.shortcuts.as_mut()) {
+            p.set_size(w, h);
+        }
     }
 
     /// Shows the About panel in the overlay (replacing the settings if they are shown).
@@ -490,11 +555,89 @@ impl Ui {
         let height = self.settings_rect_px().h / self.scale;
         let panel = AboutPanel::new(components, has_licences, has_notices, height);
         let t = self.settings_t();
+        let before = self.content_width_px();
         match self.settings.as_mut() {
-            Some(s) => s.about = Some(panel),
-            None => self.settings = Some(SettingsUi { model: SettingsPanel::new(Vec::new(), height), about: Some(panel), t }),
+            Some(s) => {
+                s.about = Some(panel);
+                s.shortcuts = None;
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: Some(panel),
+                    shortcuts: None,
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
         self.draw_settings()
+    }
+
+    /// Width of the shortcuts panel for the current window, in dip.
+    fn shortcuts_width(&self) -> f32 {
+        ShortcutsPanel::width_for(self.client_dip().0)
+    }
+
+    pub fn shortcuts_ref(&self) -> Option<&ShortcutsPanel> {
+        self.settings.as_ref()?.shortcuts.as_ref()
+    }
+
+    /// Shows the shortcuts panel in the overlay (replacing the settings or the About panel if shown). It is
+    /// built here, on first use, so that the startup path never pays for it.
+    pub fn open_shortcuts(&mut self) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        // The widths come from DirectWrite, once, so the long texts of other languages fit.
+        let fonts = gfx::Fonts::new()?;
+        let measure = |t: &str, face| match face {
+            shortcuts_panel::Face::Cap => fonts.measure(t, &fonts.button),
+            shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
+        };
+        let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure);
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        match self.settings.as_mut() {
+            Some(s) => {
+                s.about = None;
+                s.shortcuts = Some(panel);
+            }
+            None => {
+                self.settings = Some(SettingsUi {
+                    model: SettingsPanel::new(Vec::new(), height),
+                    about: None,
+                    shortcuts: Some(panel),
+                    t,
+                })
+            }
+        }
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+
+    pub fn shortcuts_mut(&mut self) -> Option<&mut ShortcutsPanel> {
+        self.settings.as_mut().and_then(|s| s.shortcuts.as_mut())
+    }
+
+    /// What lies under a client-pixel point while the shortcuts panel is shown: `None` outside the panel.
+    pub fn shortcuts_hit(&self, x_px: i32, y_px: i32) -> Option<Option<shortcuts_panel::Part>> {
+        let p = self.shortcuts_ref()?;
+        let r = self.settings_rect_px();
+        if !r.contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        Some(p.hit(
+            (x_px as f32 - r.x) / self.scale,
+            (y_px as f32 - r.y) / self.scale,
+        ))
+    }
+
+    /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
+    pub fn overlay_width(&self) -> f32 {
+        self.shortcuts_ref().map_or(theme::SETTINGS_W, |p| p.width)
     }
 
     pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
@@ -520,7 +663,7 @@ impl Ui {
 
     /// Where the overlay sits when fully shown, in client pixels.
     pub fn settings_rect_px(&self) -> Rect {
-        let w = theme::SETTINGS_W * self.scale;
+        let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
         Rect::new((self.client_px.0 as f32 - w - inset).round(), inset, w, (self.client_px.1 as f32 - 2.0 * inset).max(0.0))
     }
@@ -548,7 +691,7 @@ impl Ui {
 
     /// Widgets of the bar or of the empty state, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id == WidgetId::OpenFile { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
+        if id.is_empty_state() { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
     }
 
     pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
@@ -566,9 +709,8 @@ impl Ui {
             }
         }
         if empty_active {
-            let ox = (self.client_px.0 as f32 - theme::EMPTY_W * s) / 2.0;
-            let oy = (self.client_px.1 as f32 - theme::EMPTY_H * s) / 2.0;
-            return widgets::hit_test(&self.empty_widgets, (x - ox) / s, (y - oy) / s, theme::SLIDER_HIT_H);
+            let r = self.empty_rect_px();
+            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s, theme::SLIDER_HIT_H);
         }
         None
     }
@@ -609,7 +751,8 @@ mod tests {
         let model = &ui.settings.as_ref().unwrap().model;
         assert_eq!(model.scroll, scroll);
         assert_eq!(model.focus, settings_panel::Stop::Row(2));
-        assert_eq!(model.rows[1].selected_label(), "Französisch");
+        let audio = model.rows.iter().find(|row| row.id == settings_panel::RowId::AudioLanguage).unwrap();
+        assert_eq!(audio.selected_label(), "Französisch");
         assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
         assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
     }
@@ -637,13 +780,15 @@ mod tests {
             assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
 
             ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
-            for part in [Part::Close, Part::Previous(0), Part::Next(0)] {
+            for part in [Part::Close, Part::Toggle(0), Part::Toggle(1)] {
                 let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
                 assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
             }
             let model = &mut ui.settings.as_mut().unwrap().model;
-            model.scroll_by(1000.0);
             let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+            for _ in 0..last_segmented_row {
+                model.key(settings_panel::PanelKey::Down);
+            }
             let part = Part::Segment(last_segmented_row, 2);
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));

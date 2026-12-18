@@ -1,7 +1,7 @@
 //! Lanterna for Windows: a native video player built on `lanterna-core` (libmpv), with an
 //! interface drawn on DirectComposition / Direct2D / DirectWrite.
 //!
-//! Usage: `lanterna.exe [file]`. Developer switches: `--measure` (print startup timings and
+//! Usage: `lanterna.exe [file ...]`. Developer switches: `--measure` (print startup timings and
 //! quit), `--profile-dir <dir>` (keep settings, resume data and caches there), `--verbose`
 //! (log everything), `--mpv-opt key=value`, `--dpi <n>` (draw at another scale).
 
@@ -9,6 +9,7 @@
 
 mod app;
 mod cast;
+mod confirm;
 mod dialogs;
 mod engine;
 mod firewall;
@@ -47,12 +48,18 @@ use crate::engine::{BootParams, Engine, Events};
 
 #[derive(Default)]
 struct Args {
-    file: Option<PathBuf>,
+    files: Vec<PathBuf>,
     measure: bool,
     verbose: bool,
     profile_dir: Option<PathBuf>,
     mpv_options: Vec<(String, String)>,
     dpi: Option<u32>,
+    /// Debug builds: show the confirmation dialogs and quit.
+    #[cfg(debug_assertions)]
+    debug_ask: bool,
+    /// Debug builds: interface language of `--debug-ask`.
+    #[cfg(debug_assertions)]
+    debug_lang: Option<String>,
 }
 
 impl Args {
@@ -63,6 +70,10 @@ impl Args {
             match a.to_string_lossy().as_ref() {
                 "--measure" => out.measure = true,
                 "--verbose" => out.verbose = true,
+                #[cfg(debug_assertions)]
+                "--debug-ask" => out.debug_ask = true,
+                #[cfg(debug_assertions)]
+                "--debug-lang" => out.debug_lang = it.next().and_then(|v| v.into_string().ok()),
                 "--profile-dir" => out.profile_dir = it.next().map(PathBuf::from),
                 "--dpi" => out.dpi = it.next().and_then(|v| v.to_string_lossy().parse().ok()).filter(|d| (48..=480).contains(d)),
                 "--mpv-opt" => {
@@ -73,11 +84,7 @@ impl Args {
                     }
                 }
                 s if s.starts_with("--") => {}
-                _ => {
-                    if out.file.is_none() {
-                        out.file = Some(PathBuf::from(a));
-                    }
-                }
+                _ => out.files.push(PathBuf::from(a)),
             }
         }
         out
@@ -92,12 +99,18 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(id.as_ptr()));
     }
     let args = Args::parse(std::env::args_os().skip(1));
-    // A second launch hands its file to the running window and leaves before loading anything.
+    #[cfg(debug_assertions)]
+    if args.debug_ask {
+        strings::set_language(util::interface_language(args.debug_lang.as_deref()).0);
+        confirm::debug_show();
+        return;
+    }
+    // A second launch hands its selection to the running window before loading anything.
     let instance_key = single::instance_key(args.profile_dir.as_deref());
     let _instance = if args.measure {
         None
     } else {
-        match single::claim(instance_key, args.file.as_deref()) {
+        match single::claim(instance_key, &args.files) {
             single::Role::HandedOff => return,
             single::Role::Primary(guard) => guard,
         }
@@ -151,12 +164,13 @@ fn run(
         let (hwnd, container) = window::create_windows(hinst, &placement)?;
         single::tag_window(hwnd, single::instance_key(args.profile_dir.as_deref()));
         events.set_hwnd(hwnd);
+        let starts_with_media = !args.files.is_empty();
         let _ = boot_tx.send(BootParams {
             wid: container.0 as i64,
             settings: settings.clone(),
             config_dir: dirs.config_dir.clone(),
             data_dir: dirs.data_dir.clone(),
-            file: args.file.clone(),
+            files: args.files,
             mpv_options: args.mpv_options.clone(),
         });
 
@@ -165,7 +179,7 @@ fn run(
         app::install(App::new(AppInit {
             hwnd,
             container,
-            opts: Options { file: args.file, measure, dpi_override: args.dpi },
+            opts: Options { starts_with_media, measure, dpi_override: args.dpi },
             settings,
             config_dir: dirs.config_dir,
             data_dir: dirs.data_dir,
@@ -203,4 +217,16 @@ fn run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_all_media_arguments_in_order() {
+        let args = Args::parse(["z.mp4", "--dpi", "192", "a file.mkv", "b.flac"].map(Into::into).into_iter());
+        assert_eq!(args.files, ["z.mp4", "a file.mkv", "b.flac"].map(PathBuf::from));
+        assert_eq!(args.dpi, Some(192));
+    }
 }

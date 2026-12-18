@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
 
 use super::{Inner, alive};
+use crate::input::Command;
 use crate::menu::{self, Action, Aspect, Entry, MenuState, TrackItem};
 use crate::{strings, theme};
 
@@ -45,6 +46,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
         Action::TogglePip => ("player.pip", None),
+        Action::Screenshot => ("player.screenshot", None),
     }
 }
 
@@ -222,6 +224,7 @@ impl Inner {
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());
+        plain("screenshot", true, |i| i.execute(Command::Screenshot));
         let disabled = gio::SimpleAction::new("disabled", None);
         disabled.set_enabled(false);
         actions.add_action(&disabled);
