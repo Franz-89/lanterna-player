@@ -584,14 +584,14 @@
 - Comandi di verifica: `cargo test --workspace` e `cargo clippy --all-targets` senza avvisi; le prove dell'interfaccia mandano messaggi alla finestra e la catturano, senza input globale.
 - Testi nuovi (it.toml è il riferimento; le altre nove lingue le traduce Codex): `translate_ask_text` con `{source}` e `{target}`, `translate_ask_yes`, `translate_ask_no`, `translate_ask_never`, `setting_translate_auto`, `setting_translate_auto_hint` (avverte del credito dei servizi online), `translate_working` ("Traduzione dei sottotitoli…").
 
-- [ ] Logica pura in `windows/src/speech/auto.rs`, con test
+- [x] Logica pura in `windows/src/speech/auto.rs`, con test
   - `known_language(tag: Option<&str>) -> Option<&str>`: `None` per tag assente, vuoto, `und`, `mis`, `mul`, `zxx`.
   - `needs_translation(&Need) -> bool` con `Need { selected_lang: Option<String>, selected_is_text: bool, other_langs: Vec<Option<String>>, target: String, available: bool }` (`available` = file locale e niente TV): vero solo con le quattro condizioni del design.
   - `decide(&Inputs) -> AutoAction` con `AutoAction { Nothing, Ask, Start }` e `Inputs { needed, option_on, never_ask, engine_ready, dialog_open, file: FileState }`, `FileState { asked, declined, took_over, started }`: Ask solo a opzione spenta, mai due volte per file, mai con un dialogo aperto; Start solo a opzione accesa e motore pronto; niente dopo `took_over`.
   - `position_covered(covered: &[(f64, f64)], position: f64) -> bool` con la tolleranza `planner::GAP_EPS`.
   - Test: tag sconosciuti, stessa lingua con codici diversi (`eng`/`en`), traccia nella lingua di destinazione già presente, sottotitoli a immagini, "No" e "Non chiedere più", motore non pronto con opzione accesa (nessun Ask), posizione al bordo di un tratto.
-- [ ] Impostazioni nel nucleo: `translate_auto: bool` e `translate_never_ask: bool` in `core/src/settings.rs`, entrambi `false` in `for_language`; test che il file salvato e riletto li conservi e che un file vecchio senza i campi si legga con `false`
-- [ ] Finestra di conferma con casella "Non chiedere più"
+- [x] Impostazioni nel nucleo: `translate_auto: bool` e `translate_never_ask: bool` in `core/src/settings.rs`, entrambi `false` in `for_language`; test che il file salvato e riletto li conservi e che un file vecchio senza i campi si legga con `false`
+- [x] Finestra di conferma con casella "Non chiedere più"
   - `confirm::show_with_check(owner, text, buttons, check: &str) -> windows::core::Result<(bool, bool)>` (risposta, casella) e `dialogs::ask_with_check(...) -> (bool, bool)` con ripiego senza casella su `MessageBoxW`; nuovo `Buttons::Translate` con etichette `translate_ask_yes` / `translate_ask_no`.
   - La casella sta tra il testo e i pulsanti in `Layout`; il Tab passa per tre fermate; Spazio cambia la casella.
   - Test del layout (casella sotto il testo, sopra i pulsanti, finestra più alta di `BUTTON_H` più la casella); prova visiva catturando la finestra.
