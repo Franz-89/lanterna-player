@@ -46,6 +46,21 @@ enum MediaFiles {
         return types
     }
 
+    /// What opening a set of files does: one file plays as before (its folder is the playlist); several media files
+    /// become the playlist, in the order received.
+    enum OpenRequest: Equatable {
+        case single(String)
+        case playlist([String])
+    }
+
+    static func request(from urls: [URL]) -> OpenRequest? {
+        let files = urls.filter(\.isFileURL)
+        let media = files.filter(isMedia)
+        if media.count > 1 { return .playlist(media.map(\.path)) }
+        guard let url = media.first ?? files.first else { return nil }
+        return .single(url.path)
+    }
+
     /// The file to open among several dropped or opened ones: the first media file, else the first file
     /// (mpv may still play it); `nil` when there is no file URL at all.
     static func pick(from urls: [URL]) -> URL? {

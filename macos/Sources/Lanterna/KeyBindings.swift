@@ -127,6 +127,7 @@ enum KeyBindings {
         row(.char("["), .menu(.speedDown), .playback, .shortcutSpeedDown),
         row(.char("]"), .menu(.speedUp), .playback, .shortcutSpeedUp),
         row(.plain(.delete), .menu(.speedReset), .playback, .shortcutSpeedReset),
+        row(.char("r", .command), .menu(.cycleRepeat), .playback, .shortcutRepeat),
         row(.plain(.pageUp), .menu(.previousChapter), .playback, .shortcutPreviousChapter),
         row(.plain(.pageDown), .menu(.nextChapter), .playback, .shortcutNextChapter),
         row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),
@@ -147,8 +148,13 @@ enum KeyBindings {
         row(.plain(.down), .keyMap(.volumeStep(direction: -1)), .volume, .shortcutVolumeDown),
         row(.char("m"), .keyMap(.toggleMute), .volume, .shortcutMute),
         row(.char("a"), .keyMap(.cycleAudio), .volume, .shortcutCycleAudio),
+        row(KeyChord(modifiers: .shift, key: .char("g")), .keyMap(.audioDelay(step: -DelayFormat.audioStep)), .volume, .shortcutAudioDelay),
+        row(KeyChord(modifiers: .shift, key: .char("h")), .keyMap(.audioDelay(step: DelayFormat.audioStep)), .volume, .shortcutAudioDelay),
+        row(.char("d"), .keyMap(.toggleClearerDialogue), .volume, .clearerDialogue),
         // Subtitles
         row(.char("s"), .keyMap(.cycleSubtitles), .subtitles, .shortcutCycleSubtitles),
+        row(.char("g"), .keyMap(.subtitleDelay(step: -DelayFormat.subtitleStep)), .subtitles, .shortcutSubDelay),
+        row(.char("h"), .keyMap(.subtitleDelay(step: DelayFormat.subtitleStep)), .subtitles, .shortcutSubDelay),
         // Window
         row(.plain(.returnKey), .keyMap(.toggleFullscreen), .window, .accFullscreen),
         row(.char("f", [.command, .control]), .menu(.fullscreen), .window, .accFullscreen),

@@ -18,6 +18,13 @@ final class ControlsController: NSObject {
     private(set) var info: MediaInfo?
     private(set) var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
+    /// The repeat mode (it stays across files, like the player's).
+    private(set) var repeatMode = Repeat.off
+    /// Delays of the current file in seconds, as the core remembers them.
+    private(set) var subtitleDelay = 0.0
+    private(set) var audioDelay = 0.0
+    /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
+    private var delayEdits = 0
     /// An audio file is open: the compact window with the cover, no picture-only features.
     private(set) var isAudio = false
     private var showRemaining = false
@@ -28,6 +35,8 @@ final class ControlsController: NSObject {
     var onSettingsProgress: ((CGFloat) -> Void)?
     /// Called after the user picked another interface language in the settings (the choice is saved).
     var onLanguageChanged: (() -> Void)?
+    /// Called after the user changed a setting in the panel (it is already saved).
+    var onSettingChanged: ((SettingsRowID) -> Void)?
     /// The position being dragged to, shown on the bar while the player is still catching up.
     private var scrub: Double?
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
@@ -115,6 +124,15 @@ final class ControlsController: NSObject {
         hasMedia = true
         isAudio = loaded.kind == .audio
         folder = player?.folderPosition()
+        subtitleDelay = 0
+        audioDelay = 0
+        checkRememberedDevice()
+        let editsAtLoad = delayEdits
+        player?.readFilePreferences(path: loaded.path) { [weak self] prefs in
+            guard let self, delayEdits == editsAtLoad else { return }
+            self.subtitleDelay = prefs.subDelay ?? 0
+            self.audioDelay = prefs.audioDelay ?? 0
+        }
         preview.fileChanged(loaded)
         look.fileLoaded(loaded)
         scrub = nil
@@ -142,6 +160,8 @@ final class ControlsController: NSObject {
         isAudio = false
         info = nil
         folder = nil
+        subtitleDelay = 0
+        audioDelay = 0
         scrub = nil
         settling = nil
         view.audio.title = ""
@@ -201,8 +221,8 @@ final class ControlsController: NSObject {
             paused: state.paused,
             volume: state.volume,
             muted: state.muted,
-            hasPrevious: folder.map { $0.index > 0 } ?? false,
-            hasNext: folder.map { $0.index + 1 < $0.count } ?? false,
+            hasPrevious: canStep(forward: false),
+            hasNext: canStep(forward: true),
             subtitlesOn: state.subtitleTrack != nil,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
@@ -307,13 +327,97 @@ final class ControlsController: NSObject {
         syncBar()
     }
 
-    func stepFile(forward: Bool) {
-        let atEdge = folder.map { forward ? $0.index + 1 >= $0.count : $0.index == 0 } ?? true
-        if atEdge {
+    /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.
+    func canStep(forward: Bool) -> Bool {
+        guard let folder else { return false }
+        return repeatMode == .folder || (forward ? folder.index + 1 < folder.count : folder.index > 0)
+    }
+
+    func stepFile(forward: Bool, play: Bool = false) {
+        if !canStep(forward: forward) {
             osd(forward ? Strings.lastFile : Strings.firstFile)
             return
         }
-        player?.stepFile(forward: forward)
+        player?.stepFile(forward: forward, play: play)
+    }
+
+    // MARK: Playback options (delays, repeat, clearer dialogue)
+
+    /// Moves the subtitle or audio delay by `step` ms, or back to 0 with `nil`; the core saves it for the file.
+    /// Subtitles need a video, the audio delay needs an audio track.
+    func changeDelay(audio: Bool, step: Int?) {
+        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : !isAudio else { return }
+        delayEdits += 1
+        let old = DelayFormat.millis(audio ? audioDelay : subtitleDelay)
+        let ms = step.map { old &+ $0 } ?? 0
+        if audio { audioDelay = Double(ms) / 1000 } else { subtitleDelay = Double(ms) / 1000 }
+        player.setDelay(audio: audio, ms: ms, path: info.path)
+        osd(DelayFormat.message(audio: audio, ms: ms))
+    }
+
+    func cycleRepeat() { setRepeat(RepeatModes.next(after: repeatMode)) }
+
+    func setRepeat(_ mode: Repeat) {
+        guard hasMedia, mode != repeatMode else { return }
+        repeatMode = mode
+        player?.setRepeat(mode)
+        syncBar()
+        osd(RepeatModes.message(mode))
+    }
+
+    /// The D key and the menu item: the settings carry the choice.
+    func toggleClearerDialogue() {
+        guard hasMedia, let player, var settings = player.settings else { return }
+        settings.clearerDialogue.toggle()
+        player.updateSettings(settings)
+        clearerDialogueNotice()
+    }
+
+    func clearerDialogueNotice() {
+        guard let on = player?.settings?.clearerDialogue else { return }
+        osd(Strings.text(on ? .clearerDialogueOn : .clearerDialogueOff))
+    }
+
+    // MARK: Output device
+
+    /// The remembered output device is missing and playback runs on the default one.
+    private var deviceFallback = false
+
+    /// The menu choice: `nil` follows the system default.
+    func chooseOutputDevice(_ name: String?) {
+        deviceFallback = false
+        changeSettings { $0.audioDevice = name }
+    }
+
+    /// Checks, off the main thread and only when a device is remembered, that it is still there: while it is absent
+    /// playback uses the default device (with a message), and the saved one is used again as soon as it is listed.
+    /// The setting itself is never changed by this.
+    func checkRememberedDevice() {
+        guard let player, let name = player.settings?.audioDevice, name != "auto" else {
+            deviceFallback = false
+            return
+        }
+        player.checkAudioDevice(name) { [weak self] present in self?.deviceChecked(name, present: present) }
+    }
+
+    private func deviceChecked(_ name: String, present: Bool) {
+        guard let player, player.settings?.audioDevice == name else { return }
+        if !present, !deviceFallback {
+            deviceFallback = true
+            player.useAudioDevice("auto")
+            osd(Strings.text(.audioDeviceMissing))
+        } else if present, deviceFallback {
+            deviceFallback = false
+            player.useAudioDevice(name)
+        }
+    }
+
+    /// Sets a subtitle or audio option kept in the settings (size, background, output device) and saves it.
+    func changeSettings(_ change: (inout Settings) -> Void) {
+        guard let player, var settings = player.settings else { return }
+        let before = settings
+        change(&settings)
+        if settings != before { player.updateSettings(settings) }
     }
 
     // MARK: Subtitles menu
@@ -393,6 +497,7 @@ final class ControlsController: NSObject {
             reschedule()
         }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
+        created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
         settingsPanel = created
         return created
     }

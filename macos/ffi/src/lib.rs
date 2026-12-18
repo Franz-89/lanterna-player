@@ -564,13 +564,71 @@ impl From<WindowSize> for lc::settings::WindowSize {
     }
 }
 
+/// Text subtitle size (mpv `sub-scale` 0.75, 1, 1.25, 1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleSize {
+    Small,
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl From<lc::SubtitleSize> for SubtitleSize {
+    fn from(s: lc::SubtitleSize) -> Self {
+        match s {
+            lc::SubtitleSize::Small => SubtitleSize::Small,
+            lc::SubtitleSize::Normal => SubtitleSize::Normal,
+            lc::SubtitleSize::Large => SubtitleSize::Large,
+            lc::SubtitleSize::ExtraLarge => SubtitleSize::ExtraLarge,
+        }
+    }
+}
+
+impl From<SubtitleSize> for lc::SubtitleSize {
+    fn from(s: SubtitleSize) -> Self {
+        match s {
+            SubtitleSize::Small => lc::SubtitleSize::Small,
+            SubtitleSize::Normal => lc::SubtitleSize::Normal,
+            SubtitleSize::Large => lc::SubtitleSize::Large,
+            SubtitleSize::ExtraLarge => lc::SubtitleSize::ExtraLarge,
+        }
+    }
+}
+
+/// How playback repeats: not at all, the current file, or the whole folder playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Repeat {
+    Off,
+    File,
+    Folder,
+}
+
+impl From<Repeat> for lc::Repeat {
+    fn from(r: Repeat) -> Self {
+        match r {
+            Repeat::Off => lc::Repeat::Off,
+            Repeat::File => lc::Repeat::File,
+            Repeat::Folder => lc::Repeat::Folder,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Settings {
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
     pub subtitle_mode: SubtitleMode,
+    pub subtitle_scale: SubtitleSize,
+    /// Dark box behind text subtitles.
+    pub subtitle_background: bool,
     pub volume: u32,
     pub remember_position: bool,
+    /// Keep the list of recent files (empty start screen, File menu).
+    pub remember_recent: bool,
+    /// Compress the dynamics and lift the centre channel so speech is easier to follow.
+    pub clearer_dialogue: bool,
+    /// mpv name of the audio output device; `None` follows the system default.
+    pub audio_device: Option<String>,
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
@@ -590,8 +648,13 @@ impl From<lc::Settings> for Settings {
             audio_languages: s.audio_languages,
             subtitle_languages: s.subtitle_languages,
             subtitle_mode: s.subtitle_mode.into(),
+            subtitle_scale: s.subtitle_scale.into(),
+            subtitle_background: s.subtitle_background,
             volume: s.volume,
             remember_position: s.remember_position,
+            remember_recent: s.remember_recent,
+            clearer_dialogue: s.clearer_dialogue,
+            audio_device: s.audio_device,
             hardware_decoding: s.hardware_decoding,
             seek_step_secs: s.seek_step_secs,
             volume_step: s.volume_step,
@@ -604,26 +667,48 @@ impl From<lc::Settings> for Settings {
     }
 }
 
-impl From<Settings> for lc::Settings {
-    fn from(s: Settings) -> Self {
+impl Settings {
+    /// The core settings with the fields this mirror carries replaced and every other field taken from
+    /// `base`, so a setting the Mac app does not show (cast quality, speech, translation...) is never reset.
+    fn overlay(self, base: lc::Settings) -> lc::Settings {
         lc::Settings {
-            audio_languages: s.audio_languages,
-            subtitle_languages: s.subtitle_languages,
-            subtitle_mode: s.subtitle_mode.into(),
-            volume: s.volume,
-            remember_position: s.remember_position,
-            hardware_decoding: s.hardware_decoding,
-            seek_step_secs: s.seek_step_secs,
-            volume_step: s.volume_step,
-            auto_update: s.auto_update,
-            ui_language: s.ui_language,
-            window_size: s.window_size.into(),
-            window: s.window.map(Into::into),
-            level_horizon: s.level_horizon,
-            // Settings the Mac app does not expose yet keep their defaults.
-            ..lc::Settings::default()
+            audio_languages: self.audio_languages,
+            subtitle_languages: self.subtitle_languages,
+            subtitle_mode: self.subtitle_mode.into(),
+            subtitle_scale: self.subtitle_scale.into(),
+            subtitle_background: self.subtitle_background,
+            volume: self.volume,
+            remember_position: self.remember_position,
+            remember_recent: self.remember_recent,
+            clearer_dialogue: self.clearer_dialogue,
+            audio_device: self.audio_device,
+            hardware_decoding: self.hardware_decoding,
+            seek_step_secs: self.seek_step_secs,
+            volume_step: self.volume_step,
+            auto_update: self.auto_update,
+            ui_language: self.ui_language,
+            window_size: self.window_size.into(),
+            window: self.window.map(Into::into),
+            level_horizon: self.level_horizon,
+            ..base
         }
     }
+
+    /// Converts for the player: the fields the app does not mirror keep the value last loaded or saved.
+    fn into_core(self) -> lc::Settings {
+        self.overlay(last_core_settings())
+    }
+}
+
+/// The core settings as last loaded or saved by this process: the base the mirrored fields are laid over.
+static LAST_CORE: std::sync::Mutex<Option<lc::Settings>> = std::sync::Mutex::new(None);
+
+fn last_core_settings() -> lc::Settings {
+    LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+fn remember_core_settings(settings: &lc::Settings) {
+    *LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(settings.clone());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -639,6 +724,38 @@ fn path_string(p: &Path) -> String {
 impl From<lc::Dirs> for Dirs {
     fn from(d: lc::Dirs) -> Self {
         Dirs { config_dir: path_string(&d.config_dir), data_dir: path_string(&d.data_dir) }
+    }
+}
+
+/// The per-file playback preferences the Mac menus show: the delays remembered for the current file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, uniffi::Record)]
+pub struct FilePrefs {
+    /// Subtitle delay in seconds; `None` when none is set for the file.
+    pub sub_delay: Option<f64>,
+    /// Audio delay in seconds; `None` when none is set for the file.
+    pub audio_delay: Option<f64>,
+}
+
+/// An audio output device as mpv lists it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AudioDevice {
+    /// The mpv name (`coreaudio/...`), what the setting stores.
+    pub name: String,
+    pub description: String,
+}
+
+/// One recent file with how far it was watched.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RecentEntry {
+    pub path: String,
+    pub position: f64,
+    pub duration: f64,
+    pub opened_at: u64,
+}
+
+impl From<&lc::RecentEntry> for RecentEntry {
+    fn from(e: &lc::RecentEntry) -> Self {
+        RecentEntry { path: path_string(&e.path), position: e.position, duration: e.duration, opened_at: e.opened_at }
     }
 }
 
@@ -737,7 +854,7 @@ impl Player {
         let mut config = lc::PlayerConfig::new(PathBuf::from(libmpv_path), PathBuf::from(data_dir));
         config.render_api = render_api;
         config.mpv_options = mpv_options.into_iter().map(|o| (o.key, o.value)).collect();
-        config.settings = settings.into();
+        config.settings = settings.into_core();
         let inner = lc::Player::new(config, Arc::new(ListenerAdapter(listener)))?;
         Ok(Arc::new(Player { inner }))
     }
@@ -844,7 +961,40 @@ impl Player {
     /// Applies new settings at runtime (language preferences and subtitle mode for the next file,
     /// hardware decoding and position memory immediately).
     pub fn update_settings(&self, settings: Settings) -> Res<()> {
-        Ok(self.inner.update_settings(settings.into())?)
+        Ok(self.inner.update_settings(settings.into_core())?)
+    }
+
+    /// Opens several files as one playlist, in the given order, replacing the folder playlist.
+    pub fn open_files(&self, paths: Vec<String>) -> Res<()> {
+        Ok(self.inner.open_files(paths.iter().map(PathBuf::from))?)
+    }
+
+    /// Repeat mode: `File` loops the current file in mpv, `Folder` makes the folder playlist wrap.
+    pub fn set_repeat(&self, repeat: Repeat) -> Res<()> {
+        let mode: lc::Repeat = repeat.into();
+        self.inner.mpv_command(&["set", "loop-file", if mode == lc::Repeat::File { "inf" } else { "no" }])?;
+        Ok(self.inner.set_repeat(mode)?)
+    }
+
+    /// Delays remembered for the current file.
+    pub fn file_preferences(&self) -> FilePrefs {
+        let prefs = self.inner.file_preferences();
+        FilePrefs { sub_delay: prefs.sub_delay, audio_delay: prefs.audio_delay }
+    }
+
+    /// Subtitle delay of the current file in seconds (saved with the file's preferences).
+    pub fn set_subtitle_delay(&self, seconds: f64) -> Res<()> {
+        Ok(self.inner.set_subtitle_delay(seconds)?)
+    }
+
+    /// Audio delay of the current file in seconds (saved with the file's preferences).
+    pub fn set_audio_delay(&self, seconds: f64) -> Res<()> {
+        Ok(self.inner.set_audio_delay(seconds)?)
+    }
+
+    /// Audio output devices mpv lists now. An empty list means unknown.
+    pub fn audio_devices(&self) -> Res<Vec<AudioDevice>> {
+        Ok(self.inner.audio_devices()?.into_iter().map(|(name, description)| AudioDevice { name, description }).collect())
     }
 
     // Render API. Call these on the thread that owns the current OpenGL context.
@@ -920,6 +1070,49 @@ impl Player {
     }
 }
 
+// ---------------------------------------------------------------- RecentHistory
+
+/// The list of recently opened files (`recent.json` in the data folder). Calls may block on slow disks
+/// or network paths: use them off the main thread.
+#[derive(uniffi::Object)]
+pub struct RecentHistory {
+    list: std::sync::Mutex<lc::RecentList>,
+}
+
+impl RecentHistory {
+    fn locked(&self) -> std::sync::MutexGuard<'_, lc::RecentList> {
+        self.list.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[uniffi::export]
+impl RecentHistory {
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Arc<RecentHistory> {
+        Arc::new(RecentHistory { list: std::sync::Mutex::new(lc::RecentList::load(Path::new(&data_dir))) })
+    }
+
+    /// The files, newest first, without those that no longer exist.
+    pub fn entries(&self) -> Vec<RecentEntry> {
+        self.locked().entries_existing().iter().map(Into::into).collect()
+    }
+
+    /// Records a file with its position and duration (seconds) and saves the list.
+    pub fn touch(&self, path: String, position: f64, duration: f64) -> Res<()> {
+        let mut list = self.locked();
+        list.touch(Path::new(&path), position, duration);
+        list.entries_existing();
+        Ok(list.save()?)
+    }
+
+    /// Forgets every file and saves the empty list.
+    pub fn clear(&self) -> Res<()> {
+        let mut list = self.locked();
+        list.clear();
+        Ok(list.save()?)
+    }
+}
+
 // ---------------------------------------------------------------- ThumbnailGenerator
 
 /// Produces and caches JPEG thumbnails on its own libmpv instance.
@@ -961,13 +1154,23 @@ impl ThumbnailGenerator {
 /// subtitle languages, an existing file is left as it is. `None` falls back to the environment.
 #[uniffi::export]
 pub fn load_settings(dir: String, language: Option<String>) -> Res<Settings> {
-    Ok(lc::Settings::load_with_language(Path::new(&dir), language.as_deref())?.into())
+    let core = lc::Settings::load_with_language(Path::new(&dir), language.as_deref())?;
+    remember_core_settings(&core);
+    Ok(core.into())
 }
 
 #[uniffi::export]
 pub fn save_settings(settings: Settings, dir: String) -> Res<()> {
-    let settings: lc::Settings = settings.into();
-    Ok(settings.save(Path::new(&dir))?)
+    save_settings_in(settings, Path::new(&dir))
+}
+
+/// Saves the mirrored fields over the settings stored in `dir`: every other stored field stays as it is.
+fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
+    let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() { lc::Settings::load(dir).ok() } else { None };
+    let core = settings.overlay(base.unwrap_or_else(last_core_settings));
+    core.save(dir)?;
+    remember_core_settings(&core);
+    Ok(())
 }
 
 /// Config and data directories (`~/Library/Application Support/Lanterna` on macOS).
@@ -1016,4 +1219,16 @@ pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
 #[uniffi::export]
 pub fn is_media_file(path: String) -> bool {
     lc::formats::is_media_file(Path::new(&path))
+}
+
+/// Seconds before the end from which a file counts as watched to the end.
+#[uniffi::export]
+pub fn resume_end_margin() -> f64 {
+    lc::ResumeRules::default().end_margin
+}
+
+/// Whether two paths name the same file the way the recent list compares them.
+#[uniffi::export]
+pub fn same_recent_file(a: String, b: String) -> bool {
+    lc::recent::same_recent_file(Path::new(&a), Path::new(&b))
 }

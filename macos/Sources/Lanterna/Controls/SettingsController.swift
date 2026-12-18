@@ -31,6 +31,8 @@ final class SettingsController: NSObject {
     var onOpenChanged: ((Bool) -> Void)?
     /// Called after the user picked another interface language (already saved in the settings).
     var onLanguageChanged: (() -> Void)?
+    /// Called after a setting changed and was saved, with the row that changed.
+    var onSettingChanged: ((SettingsRowID) -> Void)?
 
     init(window: PlayerWindow, player: @escaping () -> PlayerController?, resources: URL? = Bundle.main.resourceURL) {
         self.window = window
@@ -290,6 +292,7 @@ final class SettingsController: NSObject {
             if SettingsRows.apply(change, to: &settings) {
                 player.updateSettings(settings)
                 if change.row == .uiLanguage { onLanguageChanged?() }
+                onSettingChanged?(change.row)
             }
         }
     }
