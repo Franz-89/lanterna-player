@@ -555,6 +555,16 @@ Source archives:
 $(for v in MPV FFMPEG AMF FFNVCODEC LIBPLACEBO UCHARDET LIBDOVI FRIBIDI ICONV LIBASS HARFBUZZ FREETYPE DAV1D LCMS2 ZLIB SHADERC SC_GLSLANG SC_SPVTOOLS SC_SPVHEADERS SPVCROSS PL_FAST_FLOAT PL_VULKAN_HEADERS; do
   declare -n a="$v"; echo "  ${a[2]}"; done)
 
+Lanterna project: https://github.com/Franz-89/lanterna-player   Website: https://lanternaplayer.com/
+
+Corresponding source code: the archives above, the build script and the rebuild steps are also published as one
+package (all the archives, build-libmpv.sh, README-SOURCES.txt and SHA-256 sums) at
+  https://github.com/Franz-89/lanterna-player/releases/tag/libmpv-sources-1
+Written offer: for at least three years from the release of this version of Lanterna, you may ask for the
+corresponding source code of the LGPL components above, on any physical medium customarily used for software
+interchange, for a charge no more than the cost of performing that distribution, by opening an issue at
+  https://github.com/Franz-89/lanterna-player/issues
+
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
 
 FFmpeg configuration: ${FFMPEG_OPTS[*]}
