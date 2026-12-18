@@ -159,6 +159,10 @@ pub struct App {
     registry_auto_update: OnceCell<Option<bool>>,
     startup_version_checked: bool,
     update_checked: bool,
+    /// State of the manual check for updates (settings panel).
+    update_check: crate::ui::settings_panel::UpdateCheckStatus,
+    /// A manual check downloaded an installer: it runs on exit even with automatic updates off.
+    manual_update_ready: bool,
     engine: Engine,
     events: Arc<Events>,
     ui: Option<Ui>,
@@ -359,6 +363,8 @@ impl App {
             registry_auto_update: OnceCell::new(),
             startup_version_checked: false,
             update_checked: false,
+            update_check: crate::ui::settings_panel::UpdateCheckStatus::Idle,
+            manual_update_ready: false,
             engine,
             events,
             ui: None,
@@ -604,7 +610,7 @@ impl App {
     }
 
     pub fn exit_update_info(&self) -> (PathBuf, bool, bool) {
-        (self.data_dir.clone(), self.auto_update_enabled(), self.opts.measure)
+        (self.data_dir.clone(), self.auto_update_enabled() || self.manual_update_ready, self.opts.measure)
     }
 
     fn registry_auto_update(&self) -> Option<bool> {
@@ -645,7 +651,7 @@ impl App {
                 events.push(CoreEvent::UpdateNotice(ver));
             }
             if need_feed {
-                crate::update::check_and_download(&data_dir);
+                crate::update::check_and_download(&data_dir, false);
             }
         });
         if let Err(e) = spawned {
@@ -1233,6 +1239,7 @@ impl App {
                 CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
                 CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
+                CoreEvent::UpdateCheck(outcome) => self.on_update_check(outcome),
                 CoreEvent::ShutdownDone => {
                     self.closing_engine = false;
                     if !self.closing_recent {

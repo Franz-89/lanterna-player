@@ -1,0 +1,232 @@
+name: Release
+
+# Publishes a Lanterna release when a pull request is merged into main: reads the
+# version from the Cargo.toml files, builds and tests it on Windows, builds the
+# installer and creates the GitHub release v<version> from
+# docs/release-notes/v<version>.md. If the tag already exists (a merge without a
+# version bump) nothing is released and the run succeeds.
+#
+# Dry run from any branch: Actions > Release > Run workflow, leaving "publish" off.
+# The installer is attached to the run as an artifact (kept 7 days). Only a run on
+# main can publish.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the GitHub release too (leave off for a dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Service pre-release with libmpv, FFmpeg and the licence texts (not in git).
+  # Republish it as libmpv-bin-<n> and update both values when libmpv/FFmpeg change.
+  LIBMPV_TAG: libmpv-bin-1
+  LIBMPV_ASSET: lanterna-libmpv-bin-1.zip
+  LIBMPV_SHA256: 537bd9feafbd091f4a01b2a93932e0b285fc82e39a7234272cb3c2d131a92710
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version and the release notes
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          read_version() { sed -n 's/^version *= *"\(.*\)"/\1/p' "$1" | head -n 1; }
+          version=$(read_version windows/Cargo.toml)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=windows/Cargo.toml,line=3::Cannot read a x.y.z version from windows/Cargo.toml (got '$version')"
+            exit 1
+          fi
+          bad=0
+          for f in core/Cargo.toml setup/Cargo.toml windows-kit/Cargo.toml; do
+            v=$(read_version "$f")
+            if [ "$v" != "$version" ]; then
+              echo "::error file=$f,line=3::$f is at version '$v' but windows/Cargo.toml is at $version: bump all four Cargo.toml files together"
+              bad=1
+            fi
+          done
+          [ "$bad" = 0 ] || exit 1
+          notes="docs/release-notes/v$version.md"
+          if [ ! -s "$notes" ]; then
+            echo "::error file=$notes::Release notes for $version are missing: write $notes"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" 2>&1); then
+            echo "::notice::v$version is already released, nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$out" == *"Not Found"* ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Cannot check whether tag v$version exists: $out"
+            exit 1
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.installer.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download libmpv and FFmpeg (SHA-256 checked)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release download $env:LIBMPV_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:LIBMPV_ASSET --dir "$env:RUNNER_TEMP\libmpv-dl"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Cannot download $env:LIBMPV_ASSET from release $env:LIBMPV_TAG"; exit 1 }
+          $zip = Join-Path "$env:RUNNER_TEMP\libmpv-dl" $env:LIBMPV_ASSET
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:LIBMPV_SHA256) {
+            Write-Host "::error::$env:LIBMPV_ASSET SHA-256 is $hash, expected $env:LIBMPV_SHA256"
+            exit 1
+          }
+          Expand-Archive -Path $zip -DestinationPath vendor\libmpv -Force
+          foreach ($f in 'libmpv-2.dll', 'ffmpeg.exe', 'licenses\README.txt') {
+            if (-not (Test-Path "vendor\libmpv\$f")) { Write-Host "::error::vendor\libmpv\$f is missing from $env:LIBMPV_ASSET"; exit 1 }
+          }
+
+      - name: Cache cargo and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Clippy
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::cargo clippy reported warnings"; exit 1 }
+
+      - name: Tests
+        shell: pwsh
+        # Excluded: core/tests/rendering.rs opens a visible Win32 window and renders with
+        # d3d11 and hardware decoding, which a headless runner cannot do. The core tests run
+        # one at a time because they share libmpv and are timing-sensitive (as in
+        # CONTRIBUTING.md). Also excluded: core/tests/cast_controller.rs and
+        # core/tests/integration.rs, which mostly open files from samples/ (not in git), and
+        # setup/tests/lifecycle.rs, which runs real
+        # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
+        # process exit without a report on the hosted runner: run it locally before a release.
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test -p lanterna -p lanterna-kit
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows-kit crates"; exit 1 }
+          cargo test -p lanterna-setup --lib --bins
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the setup crate"; exit 1 }
+          cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
+
+      - name: Build the installer
+        id: installer
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          powershell -File installer\build.ps1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer\build.ps1 failed"; exit 1 }
+          $exe = "installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
+          if (-not (Test-Path $exe)) {
+            $found = (Get-ChildItem installer\dist -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+            Write-Host "::error::Expected $exe but the build produced: $found"
+            exit 1
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "### Lanterna $env:VERSION installer`n`n- File: ``Lanterna-Setup-$env:VERSION-x64.exe`` ($size MB)`n- SHA-256: ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: installer/dist/Lanterna-Setup-${{ needs.prepare.outputs.version }}-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, build]
+    if: >-
+      needs.prepare.outputs.release == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: dist
+
+      - name: Create the release
+        shell: bash
+        run: |
+          exe="dist/Lanterna-Setup-$VERSION-x64.exe"
+          if [ ! -f "$exe" ]; then
+            echo "::error::$exe is missing from the build artifact"
+            exit 1
+          fi
+          actual=$(sha256sum "$exe" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::The installer changed between the build and the publish job (SHA-256 $actual, expected $EXPECTED_SHA256)"
+            exit 1
+          fi
+          if ! gh release create "v$VERSION" "$exe" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Lanterna $VERSION" --notes-file "docs/release-notes/v$VERSION.md" --latest; then
+            echo "::error::gh release create v$VERSION failed"
+            exit 1
+          fi
+
+      - name: Verify the published asset
+        shell: bash
+        run: |
+          name="Lanterna-Setup-$VERSION-x64.exe"
+          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          if [ "$digest" != "sha256:$EXPECTED_SHA256" ]; then
+            echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_SHA256"
+            exit 1
+          fi
+          echo "::notice::Published Lanterna $VERSION ($name, sha256:$EXPECTED_SHA256)"
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"

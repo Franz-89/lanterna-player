@@ -38,3 +38,15 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 ## Release 0.7.0
 
 - [ ] Aggiornamento automatico dalla 0.6.0 alla 0.7.0 (come per le versioni precedenti).
+
+## Release 0.7.1
+
+- [ ] Aggiornamento automatico dalla 0.7.0 alla 0.7.1 (come per le versioni precedenti).
+- [ ] Pulsante "Controlla ora" in Impostazioni ▸ Aggiornamenti: con una versione più vecchia installata trova e scarica la nuova, e la installa quando si chiude Lanterna, anche con gli aggiornamenti automatici spenti.
+- [ ] Dopo l'aggiornamento da una 0.4.0, un DVD o una registrazione TV (per esempio un file VOB) non mostra più le righe "a pettine" nelle scene in movimento.
+
+## Rimasti aperti nel piano e che dipendono da te
+
+- [ ] Barra delle applicazioni (fase 3, Windows): guardare le icone dei pulsanti nell'anteprima e l'avanzamento sul pulsante di Lanterna. Su questo PC la barra è nascosta; lo script pronto è `windows/tools/check-taskbar.ps1`.
+- [ ] Certificato di firma del codice: acquistarlo, poi si firmano installer e programma per la prima versione pubblica.
+- [ ] Fase 4 (macOS) e binding UniFFI per Swift: servono il Mac per compilare e provare.

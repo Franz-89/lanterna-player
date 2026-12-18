@@ -72,8 +72,13 @@ pub fn download_all(
         .map_err(outcome_of)?;
         before += c.size;
         if c.zip {
-            let unpacked = unpack(&dest, &root.join(c.subdir), c.marker.unwrap_or_default());
+            let target = root.join(c.subdir);
+            let unpacked = unpack(&dest, &target, c.marker.unwrap_or_default());
             let _ = std::fs::remove_file(&dest);
+            if unpacked.is_ok() && c.id == "llama-server" {
+                // The llama.cpp release zip carries no copy of its MIT licence: keep one next to the program.
+                ensure_licence(&target, LLAMA_CPP_LICENCE);
+            }
             unpacked.map_err(|e| {
                 log::warn!("speech: cannot unpack {}: {e}", c.file_name);
                 Outcome::Failed(Fail::Extract)
@@ -81,6 +86,19 @@ pub fn download_all(
         }
     }
     Ok(())
+}
+
+/// The MIT licence of llama.cpp (its release archives do not include it).
+const LLAMA_CPP_LICENCE: &str = include_str!("llama-cpp-LICENSE.txt");
+
+/// Writes `LICENSE` in `dir` unless the folder already has a file of that name.
+fn ensure_licence(dir: &Path, text: &str) {
+    let file = dir.join("LICENSE");
+    if !file.exists()
+        && let Err(e) = std::fs::write(&file, text)
+    {
+        log::warn!("speech: cannot write {}: {e}", file.display());
+    }
 }
 
 /// The `tar.exe` that ships with Windows 10 (1809) and later.
@@ -154,6 +172,17 @@ mod tests {
         assert!(target.join("whisper-server.exe").is_file());
         assert!(!target.join("old.txt").exists(), "an earlier installation is replaced, not mixed");
         assert!(!dir.path().join("whisper-runtime.unpacking").exists());
+    }
+
+    #[test]
+    fn the_llama_licence_is_written_unless_the_archive_has_one() {
+        assert!(LLAMA_CPP_LICENCE.starts_with("MIT License"));
+        let dir = tempfile::tempdir().unwrap();
+        ensure_licence(dir.path(), LLAMA_CPP_LICENCE);
+        assert_eq!(std::fs::read_to_string(dir.path().join("LICENSE")).unwrap(), LLAMA_CPP_LICENCE);
+        std::fs::write(dir.path().join("LICENSE"), "own").unwrap();
+        ensure_licence(dir.path(), LLAMA_CPP_LICENCE);
+        assert_eq!(std::fs::read_to_string(dir.path().join("LICENSE")).unwrap(), "own");
     }
 
     #[test]
