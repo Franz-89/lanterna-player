@@ -78,6 +78,7 @@ impl PlayerListener for Quiet {
     fn on_error(&self, _: String) {}
     fn on_playback_restarted(&self) {}
     fn on_slow_playback(&self) {}
+    fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, _: Projection) {}
 }
 

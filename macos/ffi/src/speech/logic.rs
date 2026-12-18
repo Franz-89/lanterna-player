@@ -13,6 +13,7 @@ use lanterna_core::{Track, TrackKind};
 pub enum Gpu {
     /// No usable Vulkan device: the processor does the work (`-ng`).
     None,
+    #[allow(dead_code)]
     Integrated,
     Discrete,
 }

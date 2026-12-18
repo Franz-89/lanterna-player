@@ -28,7 +28,10 @@ pub use cast::*;
 
 pub mod cast;
 mod speech;
+mod speech_ctl;
 mod strings;
+
+pub use speech_ctl::*;
 
 uniffi::setup_scaffolding!();
 
@@ -650,6 +653,72 @@ pub struct Settings {
     pub cast_quality: CastQuality,
     /// TVs found before, most recent first (probed directly when the TV does not answer the search).
     pub cast_known_tvs: Vec<KnownTv>,
+    /// Which speech model generates subtitles.
+    pub speech_model: SpeechModel,
+    /// ISO 639-1 code of the language the speech is in; `None` lets whisper detect it.
+    pub speech_language: Option<String>,
+    /// Speed of the accurate model on this Mac, in times real time (measured once).
+    pub speech_turbo_rtf: Option<f64>,
+    pub translation_engine: TranslationMode,
+    /// Online translation service (`None` until set up), its address and model.
+    pub translation_service: Option<String>,
+    pub translation_address: Option<String>,
+    pub translation_model: Option<String>,
+    /// Services the user accepted to send the subtitle text to (never the API key).
+    pub translation_notice: Vec<String>,
+}
+
+/// The model that recognizes the speech: automatic, accurate (large) or fast (small).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SpeechModel {
+    Auto,
+    Accurate,
+    Fast,
+}
+
+impl From<lc::speech::ModelChoice> for SpeechModel {
+    fn from(m: lc::speech::ModelChoice) -> Self {
+        match m {
+            lc::speech::ModelChoice::Auto => SpeechModel::Auto,
+            lc::speech::ModelChoice::Accurate => SpeechModel::Accurate,
+            lc::speech::ModelChoice::Fast => SpeechModel::Fast,
+        }
+    }
+}
+
+impl From<SpeechModel> for lc::speech::ModelChoice {
+    fn from(m: SpeechModel) -> Self {
+        match m {
+            SpeechModel::Auto => lc::speech::ModelChoice::Auto,
+            SpeechModel::Accurate => lc::speech::ModelChoice::Accurate,
+            SpeechModel::Fast => lc::speech::ModelChoice::Fast,
+        }
+    }
+}
+
+/// Where subtitles are translated: on this Mac or with an online service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TranslationMode {
+    Local,
+    Online,
+}
+
+impl From<lc::speech::TranslationEngine> for TranslationMode {
+    fn from(m: lc::speech::TranslationEngine) -> Self {
+        match m {
+            lc::speech::TranslationEngine::Local => TranslationMode::Local,
+            lc::speech::TranslationEngine::Online => TranslationMode::Online,
+        }
+    }
+}
+
+impl From<TranslationMode> for lc::speech::TranslationEngine {
+    fn from(m: TranslationMode) -> Self {
+        match m {
+            TranslationMode::Local => lc::speech::TranslationEngine::Local,
+            TranslationMode::Online => lc::speech::TranslationEngine::Online,
+        }
+    }
 }
 
 impl From<lc::Settings> for Settings {
@@ -675,6 +744,14 @@ impl From<lc::Settings> for Settings {
             level_horizon: s.level_horizon,
             cast_quality: s.cast_quality.into(),
             cast_known_tvs: s.cast_known_tvs.into_iter().map(Into::into).collect(),
+            speech_model: s.speech_model.into(),
+            speech_language: s.speech_language,
+            speech_turbo_rtf: s.speech_turbo_rtf,
+            translation_engine: s.translation_engine.into(),
+            translation_service: s.translation_service,
+            translation_address: s.translation_address,
+            translation_model: s.translation_model,
+            translation_notice: s.translation_notice,
         }
     }
 }
@@ -682,6 +759,8 @@ impl From<lc::Settings> for Settings {
 impl Settings {
     /// The core settings with the fields this mirror carries replaced and every other field taken from
     /// `base`, so a setting the Mac app does not show (cast quality, speech, translation...) is never reset.
+    // Every core field is mirrored now; `base` keeps a field the core adds later from being reset.
+    #[allow(clippy::needless_update, unused_variables)]
     fn overlay(self, base: lc::Settings) -> lc::Settings {
         lc::Settings {
             audio_languages: self.audio_languages,
@@ -704,6 +783,14 @@ impl Settings {
             level_horizon: self.level_horizon,
             cast_quality: self.cast_quality.into(),
             cast_known_tvs: self.cast_known_tvs.into_iter().map(Into::into).collect(),
+            speech_model: self.speech_model.into(),
+            speech_language: self.speech_language,
+            speech_turbo_rtf: self.speech_turbo_rtf,
+            translation_engine: self.translation_engine.into(),
+            translation_service: self.translation_service,
+            translation_address: self.translation_address,
+            translation_model: self.translation_model,
+            translation_notice: self.translation_notice,
             ..base
         }
     }
@@ -792,6 +879,9 @@ pub trait PlayerListener: Send + Sync {
     fn on_error(&self, message: String);
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded` means the first frame is on screen.
     fn on_playback_restarted(&self);
+    /// The track list of the loaded file changed (a subtitle file was added or removed). Never called
+    /// before `on_file_loaded` for the same file.
+    fn on_tracks_changed(&self, tracks: Vec<Track>);
     /// The 360 mode of the current file changed after loading (a manual choice, see `Player::set_projection`).
     fn on_projection_changed(&self, projection: Projection);
     /// An Insta360 file plays slowly on this Mac and has no LRV preview to fall back to.
@@ -824,6 +914,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_playback_restarted(&self) {
         self.0.on_playback_restarted();
+    }
+    fn on_tracks_changed(&self, tracks: Vec<lc::Track>) {
+        self.0.on_tracks_changed(tracks.into_iter().map(Into::into).collect());
     }
     fn on_projection_changed(&self, projection: lc::Projection) {
         self.0.on_projection_changed(projection.into());

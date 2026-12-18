@@ -38,7 +38,7 @@ keys! {
     TranslationNoticeOnline => "translation_notice_online",
     TranslationReasonAddress => "translation_reason_address",
     TranslationReasonForbidden => "translation_reason_forbidden",
-    TranslationReasonKey => "translation_reason_key",
+    TranslationReasonKeyRefused => "translation_reason_key",
     TranslationReasonLimit => "translation_reason_limit",
     TranslationReasonModel => "translation_reason_model",
     TranslationReasonNetwork => "translation_reason_network",

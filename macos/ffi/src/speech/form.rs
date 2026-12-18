@@ -109,7 +109,7 @@ pub fn service_summary(s: &lanterna_core::Settings) -> String {
 /// The text a failed test or translation shows: the reason, in the user's language.
 pub fn failure_text(fail: TranslateFail) -> String {
     let key = match fail {
-        TranslateFail::KeyRefused => Key::TranslationReasonKey,
+        TranslateFail::KeyRefused => Key::TranslationReasonKeyRefused,
         TranslateFail::Forbidden => Key::TranslationReasonForbidden,
         TranslateFail::NoModel => Key::TranslationReasonModel,
         TranslateFail::Limit => Key::TranslationReasonLimit,
