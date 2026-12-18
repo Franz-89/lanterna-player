@@ -1531,3 +1531,49 @@ fn cast_media_container_of_audio_samples() {
         f.player.shutdown();
     });
 }
+
+#[test]
+fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
+    use lanterna_core::insta360::{self, Layout};
+    let names = [
+        "insta360/VID_20990101_000000_00_001.insv",
+        "insta360/VID_20990101_000000_10_001.insv",
+        "insta360/VID_20990101_000001_00_002.insv",
+        "insta360/LRV_20990101_000000_11_001.insv",
+        "insta360/VID_20990101_000002_00_003.insv",
+    ];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    let info = |i: usize| insta360::inspect(&sample(names[i])).unwrap_or_else(|| panic!("{} not recognised", names[i]));
+
+    for i in [0, 1] {
+        let a = info(i);
+        assert_eq!(a.layout, Layout::PairOfFiles { primary: sample(names[0]), twin: Some(sample(names[1])) }, "{}", names[i]);
+        assert_eq!(a.video_tracks.len(), 1);
+        let t = a.trailer.as_ref().expect("the pair shares the trailer of the _00_ file");
+        assert_eq!(t.model.as_deref(), Some("Insta360 Synthetic"));
+        assert_eq!(t.version, 3);
+        let c = t.calibration.as_ref().expect("calibration");
+        assert_eq!((c.eq_width, c.eq_height), (1920, 960));
+        let (l0, l1) = (c.scaled(0, 960), c.scaled(1, 960));
+        for l in [l0, l1] {
+            assert_eq!((l.cx, l.cy, l.radius, l.angles), (480.0, 480.0, 480.0, [0.0; 3]));
+        }
+    }
+    assert!(info(0).has_audio);
+
+    let two = info(2);
+    assert_eq!(two.layout, Layout::TwoTracks);
+    assert_eq!(two.video_tracks.len(), 2);
+    assert!(two.trailer.as_ref().and_then(|t| t.calibration.as_ref()).is_some());
+
+    let lrv = info(3);
+    assert_eq!(lrv.layout, Layout::SideBySide);
+    assert_eq!((lrv.video_tracks[0].width, lrv.video_tracks[0].height), (1920, 960));
+    assert_eq!(lrv.trailer.as_ref().and_then(|t| t.model.as_deref()), Some("Insta360 Synthetic"));
+
+    let lonely = info(4);
+    assert_eq!(lonely.layout, Layout::PairOfFiles { primary: sample(names[4]), twin: None });
+    assert!(lonely.trailer.is_some());
+}
