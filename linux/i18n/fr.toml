@@ -6,3 +6,4 @@ seek_value = "{position} sur {duration}"
 # Audio output device (English until translated)
 output_device_default = "System default"
 output_device_missing = "Audio device unavailable. Using the system default."
+cast_no_ffmpeg = "Installez FFmpeg pour diffuser ce fichier sur le téléviseur"

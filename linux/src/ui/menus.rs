@@ -32,6 +32,8 @@ const NO_DEVICE: &str = "\u{1}";
 pub(super) struct Menus {
     button: gtk::MenuButton,
     context: gtk::PopoverMenu,
+    /// The list of TVs, opened at the cast button of the bar.
+    cast: gtk::PopoverMenu,
     actions: gio::SimpleActionGroup,
 }
 
@@ -72,6 +74,9 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
             Some(path.as_os_str().as_bytes().to_variant()),
         ),
         Action::ClearRecent => ("player.clear-recent", None),
+        Action::CastTo(id) => ("player.cast-to", Some((*id as i64).to_variant())),
+        Action::CastStop => ("player.cast-stop", None),
+        Action::CastSearch => ("player.cast-search", None),
     }
 }
 
@@ -325,6 +330,18 @@ impl Inner {
         plain("reset-sub-delay", true, |i| i.change_delay(false, None));
         plain("reset-audio-delay", true, |i| i.change_delay(true, None));
         plain("clear-recent", true, |i| i.clear_recent());
+        plain("cast-stop", true, |i| i.stop_cast());
+        plain("cast-search", true, |i| i.search_again());
+        let cast_to = gio::SimpleAction::new("cast-to", Some(glib::VariantTy::INT64));
+        cast_to.connect_activate({
+            let weak = weak.clone();
+            move |_, param| {
+                if let Some(id) = param.and_then(|p| p.get::<i64>()) {
+                    alive(&weak, |i| i.start_cast(id as u64));
+                }
+            }
+        });
+        actions.add_action(&cast_to);
         let disabled = gio::SimpleAction::new("disabled", None);
         disabled.set_enabled(false);
         actions.add_action(&disabled);
@@ -341,6 +358,16 @@ impl Inner {
             move |_| context.unparent()
         });
 
+        let cast = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        cast.set_parent(&self.overlay);
+        cast.set_has_arrow(true);
+        cast.set_position(gtk::PositionType::Top);
+        self.watch_popover(cast.upcast_ref());
+        self.window.connect_destroy({
+            let cast = cast.clone();
+            move |_| cast.unparent()
+        });
+
         let button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             // Empty until the first refresh; it gives the button its popover.
@@ -352,7 +379,12 @@ impl Inner {
         button.update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
         button.set_create_popup_func({
             let weak = weak.clone();
-            move |_| alive(&weak, |i| i.refresh_menu_now())
+            move |_| {
+                alive(&weak, |i| {
+                    i.search_before_menu(false);
+                    i.refresh_menu_now();
+                })
+            }
         });
         // The button may replace its popover when the model changes, so it is the button's own
         // state that tells whether the menu is on screen (it also turns off when the popover is
@@ -375,6 +407,7 @@ impl Inner {
         let _ = self.menus.set(Menus {
             button,
             context,
+            cast,
             actions,
         });
         self.refresh_menu();
@@ -516,6 +549,7 @@ impl Inner {
                 .map(|e| e.path)
                 .collect(),
             remember_recent: settings.remember_recent,
+            cast: self.cast_menu_state(),
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -558,11 +592,32 @@ impl Inner {
         }
     }
 
+    /// Rebuilds the list of TVs (the popover of the cast button) from what is known now.
+    pub(super) fn refresh_cast_menu(self: &Rc<Self>) {
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
+        let model = fill(&menu::build_cast(&self.cast_menu_state()));
+        menus.cast.set_menu_model(Some(&model));
+    }
+
+    /// Opens the list of TVs at the cast button (`at`: its rectangle in overlay coordinates).
+    pub(super) fn popup_cast_menu(self: &Rc<Self>, at: gdk::Rectangle) {
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
+        self.search_before_menu(true);
+        self.refresh_cast_menu();
+        menus.cast.set_pointing_to(Some(&at));
+        menus.cast.popup();
+    }
+
     /// Opens the context menu with its corner at `(x, y)` (overlay coordinates).
     pub(super) fn popup_context_menu(self: &Rc<Self>, x: f64, y: f64) {
         let Some(menus) = self.menus.get() else {
             return;
         };
+        self.search_before_menu(false);
         self.refresh_menu_now();
         menus
             .context
@@ -594,6 +649,7 @@ impl Inner {
         };
         let render = super::track_osd(strings::audio_track, t);
         self.controller.select_audio(id);
+        self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
         true
     }
@@ -620,6 +676,7 @@ impl Inner {
             }
         };
         self.controller.select_subtitle(id);
+        self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
         self.sync_bar();
         true

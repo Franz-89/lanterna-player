@@ -314,6 +314,27 @@ fn draw_icon(pen: &Pen, icon: Icon) {
             pen.polyline(&[(-0.28, 0.14), (-0.10, 0.14)], 0.075);
             pen.polyline(&[(0.02, 0.14), (0.28, 0.14)], 0.075);
         }
+        Icon::Tv => {
+            // A rounded screen on a short foot, like the TV glyph of Segoe Fluent Icons.
+            let (x, y) = pen.pt(-0.44, -0.36);
+            rrect_path(
+                pen.cr,
+                Rect::new(
+                    x as f32,
+                    y as f32,
+                    (0.88 * pen.size) as f32,
+                    (0.58 * pen.size) as f32,
+                )
+                .inflate(
+                    -(LINE * pen.size / 2.0) as f32,
+                    -(LINE * pen.size / 2.0) as f32,
+                ),
+                (0.1 * pen.size) as f32,
+            );
+            pen.cr.set_line_width(LINE * pen.size);
+            let _ = pen.cr.stroke();
+            pen.polyline(&[(-0.2, 0.36), (0.2, 0.36)], LINE);
+        }
         Icon::Fullscreen => {
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 pen.corner((0.42 * sx, 0.42 * sy), -0.26 * sx, -0.26 * sy);

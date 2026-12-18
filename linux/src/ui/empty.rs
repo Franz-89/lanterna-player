@@ -752,7 +752,7 @@ fn set_goal(weak: &glib::WeakRef<Empty>, goal: f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -828,20 +828,15 @@ mod tests {
     }
 
     /// Draws the start screen with five rows of Continue watching, and the settings panel with its
-    /// group titles, into PNG files (1280x720), to look at them: needs a display, so it only runs
-    /// on request (`cargo test render_png -- --ignored`, in the GNOME session). The files go to
-    /// `LANTERNA_PANEL_PNG` (a folder, default `/tmp`).
-    #[test]
-    #[ignore = "needs a display; writes PNG files"]
-    fn render_png() {
+    /// group titles, into PNG files (1280x720) in `dir`, to look at them. Called by
+    /// `ui::render_png`, which has initialised GTK.
+    pub(crate) fn render_png(dir: &str) {
         use crate::ui::paint::{Cache, Painter};
         use crate::ui::settings::{SettingsPanel, rows_for};
         use gtk::prelude::*;
         use std::cell::RefCell;
 
-        gtk::init().expect("a display");
         strings::set_language(strings::Lang::En);
-        let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
         let render = |node: gtk::gsk::RenderNode, name: &str| {
             let renderer = gtk::gsk::CairoRenderer::new();
             renderer.realize(None::<&gtk::gdk::Surface>).unwrap();

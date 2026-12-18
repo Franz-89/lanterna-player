@@ -92,6 +92,11 @@ impl Deadline {
         self.change(ARMED, FINISHED)
     }
 
+    /// Armed and still running: neither finished nor expired.
+    pub fn is_armed(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == ARMED
+    }
+
     /// The time is up. True only if the cleanup had not finished: then the caller ends the process.
     pub fn expire(&self) -> bool {
         self.change(ARMED, EXPIRED)
@@ -114,6 +119,11 @@ pub fn arm_deadline() {
             unsafe { libc::_exit(0) };
         }
     });
+}
+
+/// The deadline is running (the session is ending and the cleanup has not finished).
+pub fn deadline_armed() -> bool {
+    DEADLINE.is_armed()
 }
 
 /// The cleanup finished: the deadline no longer applies.

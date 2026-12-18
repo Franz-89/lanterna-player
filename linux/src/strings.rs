@@ -209,6 +209,7 @@ text_functions! {
     acc_previous => AccPrevious,
     acc_seek => AccSeek,
     acc_subtitles => AccSubtitles,
+    acc_cast => AccCast,
     acc_total => AccTotal,
     acc_unmute => AccUnmute,
     acc_volume => AccVolume,
@@ -377,6 +378,11 @@ pub fn resume(secs: f64) -> String {
 pub fn volume(percent: f64) -> String {
     let value = percent.round() as i64;
     format_text(Key::Volume, &[("value", &value.to_string())])
+}
+
+/// The permanent line over the video while casting: "Casting to <TV> · state".
+pub fn cast_status(name: &str, state: &str) -> String {
+    format_text(Key::CastStatus, &[("name", name), ("state", state)])
 }
 
 pub fn seek_offset(secs: f64) -> String {

@@ -27,6 +27,9 @@ finish-args:
   # Media keys and GNOME's media controls (MPRIS). Sleep and screen-saver inhibition needs no
   # entry: inside the sandbox GTK goes through the Inhibit portal, not org.gnome.SessionManager.
   - --own-name=org.mpris.MediaPlayer2.lanterna
+  # Casting to a TV (DLNA): the SSDP search on the home network (UDP multicast) and the small HTTP
+  # server the TV reads the video from.
+  - --share=network
 cleanup:
   - /include
   - /lib/pkgconfig
@@ -74,16 +77,24 @@ modules:
     config-opts:
       - --enable-shared
       - --disable-static
+      # The `ffmpeg` program (in /app/bin) prepares the stream for casting to a TV; ffprobe and ffplay
+      # are not needed.
       - --disable-programs
+      - --enable-ffmpeg
       - --disable-doc
       - --disable-debug
       - --disable-network
       - --disable-avdevice
       - --disable-devices
-      # Decoding only; PNG and JPEG encoders are what mpv's screenshots use.
+      # PNG and JPEG encoders are what mpv's screenshots use. Casting to a TV adds AAC and AC-3 for the
+      # sound, SRT for the subtitles and the VA-API video encoders (Intel and AMD GPUs); no software
+      # H.264 encoder: x264 is GPL and OpenH264 is not in the runtime (see docs/linux-app-spec.md).
       - --disable-encoders
-      - --enable-encoder=png,mjpeg
+      - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi
       - --disable-muxers
+      - --enable-muxer=mpegts,adts,srt
+      # The `subtitles` filter that burns text subtitles into a converted video.
+      - --enable-libass
       - --enable-libdav1d
       - --enable-vaapi
       - --enable-libdrm

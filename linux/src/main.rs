@@ -1,9 +1,11 @@
 //! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
 
+mod cast;
 mod controller;
 mod gl;
 mod inhibit;
 mod input;
+mod logging;
 mod look360;
 mod menu;
 #[cfg(test)]
@@ -78,6 +80,7 @@ fn start_desktop(app: &adw::Application, session: &Session) {
 
 fn main() -> glib::ExitCode {
     timing::init();
+    logging::init();
     set_locale();
 
     // `--measure` is ours: strip it before GApplication parses the command line.
@@ -151,6 +154,10 @@ fn main() -> glib::ExitCode {
         move |app, files, _| show(app, &session, files, measure, has_file)
     });
     app.connect_shutdown(move |_| {
+        // The TV stops before the process goes. On a normal close it has its own few seconds before
+        // the cleanup deadline starts; when the session is ending that deadline already runs, so
+        // the TV gets less and the resume position is still saved in time.
+        ui::stop_cast(session_end::deadline_armed());
         // Whatever started the exit, the cleanup below has a deadline until it is done.
         session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.

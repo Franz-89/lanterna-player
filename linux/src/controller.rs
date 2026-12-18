@@ -448,6 +448,11 @@ impl Controller {
 
     // ---- reading
 
+    /// Settings are written (false in `--measure` runs, which also do no network work).
+    pub fn persists(&self) -> bool {
+        self.persist
+    }
+
     pub fn state(&self) -> PlaybackState {
         self.state.borrow().clone()
     }

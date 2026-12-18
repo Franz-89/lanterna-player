@@ -1,7 +1,7 @@
 //! What the controls show: the bar's widgets and how a playback view fills them (mirrors
 //! windows/src/ui/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
 
-use super::layout::{Rect, Shape, WidgetId, compute_audio_layout, compute_layout, shape_of};
+use super::layout::{Rect, Shape, WidgetId, compute_audio_layout, compute_layout_with, shape_of};
 use crate::util::fmt_time;
 
 /// Vector icons drawn by `icons.rs`; the shapes follow the Segoe Fluent Icons glyphs of Windows.
@@ -16,6 +16,8 @@ pub enum Icon {
     VolumeLow,
     Mute,
     Subtitles,
+    /// A TV: casting.
+    Tv,
     Fullscreen,
     Windowed,
     Folder,
@@ -37,6 +39,10 @@ pub struct BarView {
     pub has_previous: bool,
     pub has_next: bool,
     pub subtitles_on: bool,
+    /// A TV is known and a file is open: the cast button is shown.
+    pub cast_available: bool,
+    /// The window is a remote control for a TV.
+    pub casting: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
     /// Chapter start times in seconds.
@@ -123,6 +129,8 @@ pub struct Bar {
     pub pip: bool,
     /// The compact audio window: two rows of controls beside the cover.
     pub audio: bool,
+    /// The cast button takes part in the layout.
+    pub cast: bool,
     /// The playback view last applied (read by the accessibility tree).
     pub view: BarView,
 }
@@ -160,6 +168,7 @@ impl Bar {
                 slider(VOLUME_TRACK_H, VOLUME_TRACK_H + 2.0),
             ),
             Widget::new(WidgetId::Subtitles, Kind::Icon(Icon::Subtitles)),
+            Widget::new(WidgetId::Cast, Kind::Icon(Icon::Tv)),
             Widget::new(WidgetId::Fullscreen, Kind::Icon(Icon::Fullscreen)),
             Widget::new(WidgetId::Restore, Kind::Icon(Icon::Windowed)),
             Widget::new(WidgetId::Close, Kind::Icon(Icon::Close)),
@@ -169,6 +178,7 @@ impl Bar {
             width: 0.0,
             pip: false,
             audio: false,
+            cast: false,
             view: BarView::default(),
         };
         bar.set_width(BAR_MAX_W);
@@ -205,7 +215,7 @@ impl Bar {
         let layout = if self.audio {
             compute_audio_layout(width)
         } else {
-            compute_layout(width, self.pip)
+            compute_layout_with(width, self.pip, self.cast)
         };
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
@@ -239,6 +249,10 @@ impl Bar {
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
     pub fn apply_view(&mut self, v: &BarView) -> bool {
         let before = self.widgets.clone();
+        if self.cast != v.cast_available {
+            self.cast = v.cast_available;
+            self.set_width(self.width);
+        }
         if self.view != *v {
             self.view = v.clone();
         }
@@ -312,6 +326,7 @@ impl Bar {
             w.enabled = v.has_media;
             w.active = v.subtitles_on;
         });
+        set(self, WidgetId::Cast, &|w| w.active = v.casting);
         set(self, WidgetId::Fullscreen, &|w| {
             w.kind = Kind::Icon(if v.fullscreen {
                 Icon::Windowed
@@ -326,6 +341,36 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
+        let mut bar = Bar::new();
+        bar.set_width(900.0);
+        assert!(!bar.widget(WidgetId::Cast).unwrap().visible, "no TV known");
+        let mut v = BarView {
+            has_media: true,
+            duration: 60.0,
+            cast_available: true,
+            ..BarView::default()
+        };
+        assert!(bar.apply_view(&v));
+        assert!(bar.widget(WidgetId::Cast).unwrap().visible);
+        assert!(!bar.widget(WidgetId::Cast).unwrap().active);
+        assert!(bar.focus_order().contains(&WidgetId::Cast));
+        v.casting = true;
+        assert!(bar.apply_view(&v));
+        assert!(bar.widget(WidgetId::Cast).unwrap().active);
+        bar.set_width(840.0);
+        assert!(
+            bar.widget(WidgetId::Cast).unwrap().visible,
+            "a resize keeps it"
+        );
+        v.cast_available = false;
+        v.casting = false;
+        assert!(bar.apply_view(&v));
+        assert!(!bar.widget(WidgetId::Cast).unwrap().visible);
+        assert!(!bar.focus_order().contains(&WidgetId::Cast));
+    }
 
     #[test]
     fn compact_bar_drops_the_volume_slider() {

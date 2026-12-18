@@ -17,6 +17,13 @@
 //! tones come out as they should), but it clips the highlights instead of rolling them off. It is used on AMD
 //! (`Reason::HdrToneMapClipped`). With any other encoder the frames are only re-tagged BT.709 and look flat
 //! (`Reason::HdrToneMapFlat`).
+//!
+//! ## Linux
+//! The same command lines run with the system `ffmpeg` (or the Flatpak's `/app/bin/ffmpeg`). Decoding and
+//! the GPU pipeline follow the encoder instead of D3D11 (`Host`): VA-API keeps the frames on the GPU
+//! (`scale_vaapi`, and `tonemap_vaapi` for HDR to SDR where the driver has it, Intel; elsewhere the safe
+//! pipeline takes over with the flat conversion), and the software encoders (`libx264`, `libopenh264`,
+//! H.264 only) decode on the CPU and take `yuv420p`. Auto quality stops at 720p with a software encoder.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -83,12 +90,22 @@ pub(crate) fn parse_encoder_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The probes to run: every hardware encoder the build has, 8-bit; HEVC also in 10-bit.
+/// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit (the software encoders make
+/// H.264 only).
 pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
+    probe_cases_on(Host::CURRENT, available)
+}
+
+/// [`probe_cases`] for `host`. Windows never uses the software encoders, even when its ffmpeg has them:
+/// without a GPU encoder a cast there reports [`CastError::NoEncoder`](super::CastError::NoEncoder) as before.
+pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<ProbeCase> {
     let mut cases = Vec::new();
     for encoder in HwEncoder::PREFERRED {
+        if host == Host::Windows && encoder.is_software() {
+            continue;
+        }
         for codec in [OutVideo::H264, OutVideo::Hevc] {
-            if !available.contains(encoder.ffmpeg_name(codec)) {
+            if !encoder.makes(codec) || !available.contains(encoder.ffmpeg_name(codec)) {
                 continue;
             }
             cases.push(ProbeCase { encoder, codec, ten_bit: false });
@@ -100,13 +117,22 @@ pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
     cases
 }
 
-/// Command line of one probe. The source is a filter (this build has no `lavfi` input) and the output a
-/// discarded MPEG-TS on stdout (it has no `null` muxer either). `nv12` is what every encoder takes;
-/// 10-bit goes in as `p010le`, and AMF H.264 would refuse it.
+/// Command line of one probe. The source is a filter (the Windows build has no `lavfi` input) and the output
+/// a discarded MPEG-TS on stdout (it has no `null` muxer either). `nv12` is what every hardware encoder
+/// takes; 10-bit goes in as `p010le`, and AMF H.264 would refuse it. VA-API takes GPU frames, so the
+/// picture is uploaded to the default VA-API device (the first render node); the software encoders take
+/// `yuv420p`. A VA-API driver without an encoder for the codec makes the probe fail, as it should.
 pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
-    let format = if case.ten_bit { "p010le" } else { "nv12" };
-    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error", "-filter_complex"].map(String::from).to_vec();
-    a.push(format!("color=c=black:s=256x144:r=25:d=0.2,format={format}[v]"));
+    let format = pixel_format(case.encoder, case.ten_bit);
+    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
+    let upload = if case.encoder == HwEncoder::Vaapi {
+        a.extend(VAAPI_DEVICE.map(String::from));
+        ",hwupload"
+    } else {
+        ""
+    };
+    a.push("-filter_complex".into());
+    a.push(format!("color=c=black:s=256x144:r=25:d=0.2,format={format}{upload}[v]"));
     a.extend(["-map", "[v]", "-c:v"].map(String::from));
     a.push(case.encoder.ffmpeg_name(case.codec).to_string());
     if case.ten_bit {
@@ -118,7 +144,7 @@ pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
 
 /// Combines the probe results into the capabilities.
 pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
-    let mut support = [HwSupport::NONE; 3];
+    let mut support = [HwSupport::NONE; HwEncoder::PREFERRED.len()];
     for (case, _) in results.iter().filter(|(_, ok)| *ok) {
         let s = &mut support[HwEncoder::PREFERRED.iter().position(|e| *e == case.encoder).unwrap_or(0)];
         match (case.codec, case.ten_bit) {
@@ -128,10 +154,23 @@ pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
         }
     }
     // 10-bit HEVC means nothing without 8-bit HEVC on the same encoder.
-    for s in &mut support {
+    HwEncoder::PREFERRED.into_iter().zip(support).fold(EncoderCaps::default(), |caps, (encoder, mut s)| {
         s.hevc_10bit &= s.hevc;
+        caps.with(encoder, s)
+    })
+}
+
+/// The VA-API device of a probe or a conversion: the default one (the first render node), named `va`, and
+/// the device of `hwupload`.
+const VAAPI_DEVICE: [&str; 4] = ["-init_hw_device", "vaapi=va", "-filter_hw_device", "va"];
+
+/// The pixel format the encoder takes from the CPU filters (VA-API uploads it afterwards).
+fn pixel_format(encoder: HwEncoder, ten_bit: bool) -> &'static str {
+    match (encoder.is_software(), ten_bit) {
+        (true, _) => "yuv420p",
+        (false, true) => "p010le",
+        (false, false) => "nv12",
     }
-    EncoderCaps::new(support[0], support[1], support[2])
 }
 
 impl EncoderCaps {
@@ -264,11 +303,24 @@ fn audio_only_bytes(plan: &CastPlan, media: &CastMedia, duration: f64) -> f64 {
 /// How the frames reach the encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pipeline {
-    /// Decoding, scaling and the HDR conversion all stay on the GPU (AMD only; very little CPU).
+    /// Decoding, scaling and the HDR conversion all stay on the GPU (AMF on Windows, VA-API on Linux; very
+    /// little CPU).
     Gpu,
     /// GPU decoding when possible, frames downloaded, filters on the CPU; works with every encoder, and for
     /// every source `ffmpeg` can decode.
     Safe,
+}
+
+/// The system `ffmpeg` runs on: it decides how frames are decoded on the GPU (D3D11VA on Windows; on
+/// Linux VA-API with the VA-API encoder, the first working method with NVENC, the CPU otherwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Host {
+    Windows,
+    Linux,
+}
+
+impl Host {
+    pub(crate) const CURRENT: Host = if cfg!(windows) { Host::Windows } else { Host::Linux };
 }
 
 /// Builds `ffmpeg` command lines.
@@ -281,14 +333,22 @@ impl FfmpegArgs {
         Self::build_with(plan, media, input, start, caps, Self::preferred_pipeline(plan, media, caps))
     }
 
-    /// The pipeline to try first: the GPU one when the encoder is AMF, the source is H.264/HEVC (decodable by
-    /// D3D11VA) and nothing is burnt into the picture; otherwise the safe one.
+    /// The pipeline to try first: the GPU one when the encoder is AMF on Windows or VA-API on Linux, the
+    /// source is H.264/HEVC (decodable on the GPU) and nothing is burnt into the picture; otherwise the safe
+    /// one.
     pub fn preferred_pipeline(plan: &CastPlan, media: &CastMedia, caps: &EncoderCaps) -> Pipeline {
+        Self::preferred_pipeline_on(Host::CURRENT, plan, media, caps)
+    }
+
+    pub(crate) fn preferred_pipeline_on(host: Host, plan: &CastPlan, media: &CastMedia, caps: &EncoderCaps) -> Pipeline {
         let VideoAction::Encode { codec, bit_depth, .. } = &plan.video else { return Pipeline::Safe };
-        let amf = caps.best(*codec, *bit_depth > 8) == Some(HwEncoder::Amf);
+        let gpu_encoder = matches!(
+            (host, caps.best(*codec, *bit_depth > 8)),
+            (Host::Windows, Some(HwEncoder::Amf)) | (Host::Linux, Some(HwEncoder::Vaapi))
+        );
         let burn = matches!(plan.subtitles, SubAction::BurnIn { .. });
         let decodable = media.video.as_ref().is_some_and(|v| matches!(v.codec, VideoCodec::H264 | VideoCodec::Hevc));
-        if amf && !burn && decodable { Pipeline::Gpu } else { Pipeline::Safe }
+        if gpu_encoder && !burn && decodable { Pipeline::Gpu } else { Pipeline::Safe }
     }
 
     /// Like [`FfmpegArgs::build`] with the pipeline given. `Pipeline::Gpu` falls back to `Safe` where it does
@@ -301,16 +361,23 @@ impl FfmpegArgs {
         caps: &EncoderCaps,
         pipeline: Pipeline,
     ) -> Result<Vec<String>, CastError> {
+        Self::build_on(Host::CURRENT, plan, media, input, start, caps, pipeline)
+    }
+
+    pub(crate) fn build_on(
+        host: Host,
+        plan: &CastPlan,
+        media: &CastMedia,
+        input: &Path,
+        start: f64,
+        caps: &EncoderCaps,
+        pipeline: Pipeline,
+    ) -> Result<Vec<String>, CastError> {
         let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
         let audio_only = is_audio_only(media);
-        let gpu = pipeline == Pipeline::Gpu && Self::preferred_pipeline(plan, media, caps) == Pipeline::Gpu;
-        let converting = matches!(plan.video, VideoAction::Encode { .. }) && !audio_only;
-        if converting {
-            // Decoding on the GPU; the decoder quietly falls back to the CPU for what it cannot do.
-            a.extend(["-hwaccel", "d3d11va"].map(String::from));
-            if gpu {
-                a.extend(["-hwaccel_output_format", "d3d11"].map(String::from));
-            }
+        let gpu = pipeline == Pipeline::Gpu && Self::preferred_pipeline_on(host, plan, media, caps) == Pipeline::Gpu;
+        if let (VideoAction::Encode { codec, bit_depth, .. }, false) = (&plan.video, audio_only) {
+            a.extend(decode_args(host, caps.best(*codec, *bit_depth > 8), gpu));
         }
         if start > 0.0 {
             a.extend(["-ss".to_string(), format!("{start:.3}")]);
@@ -389,9 +456,41 @@ fn kbps(bps: u64) -> String {
     format!("{}k", bps / 1000)
 }
 
+/// Decoding on the GPU before the encoder; the decoder quietly falls back to the CPU for what it cannot do.
+/// With `gpu` the frames stay on the GPU.
+fn decode_args(host: Host, encoder: Option<HwEncoder>, gpu: bool) -> Vec<String> {
+    let mut a: Vec<&str> = Vec::new();
+    match (host, encoder) {
+        (Host::Windows, _) => {
+            a.extend(["-hwaccel", "d3d11va"]);
+            if gpu {
+                a.extend(["-hwaccel_output_format", "d3d11"]);
+            }
+        }
+        (Host::Linux, Some(HwEncoder::Vaapi)) => {
+            a.extend(VAAPI_DEVICE);
+            a.extend(["-hwaccel", "vaapi", "-hwaccel_device", "va"]);
+            if gpu {
+                a.extend(["-hwaccel_output_format", "vaapi"]);
+            }
+        }
+        // NVENC on Linux: CUDA, VA-API or VDPAU, whichever works.
+        (Host::Linux, Some(HwEncoder::Nvenc)) => a.extend(["-hwaccel", "auto"]),
+        // The software encoders decode on the CPU as well: the GPU may have no driver at all.
+        (Host::Linux, _) => {}
+    }
+    a.into_iter().map(String::from).collect()
+}
+
 /// The filter chain from the source picture to what the encoder takes.
 fn video_filters(plan: &CastPlan, media: &CastMedia, input: &Path, video_map: &str, t: &Target, encoder: HwEncoder, gpu: bool) -> Filters {
     let pix = if t.ten_bit { "p010le" } else { "nv12" };
+    if gpu && encoder == HwEncoder::Vaapi {
+        // VA-API scales on the GPU; `tonemap_vaapi` (Intel's video processor; other drivers refuse it, and
+        // the safe pipeline takes over) converts HDR to SDR first.
+        let scale = format!("scale_vaapi=w={}:h={}:format={pix}", t.width, t.height);
+        return Filters::Simple(if t.tonemap { format!("tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709,{scale}") } else { scale });
+    }
     if gpu {
         // `vpp_amf` scales and converts on the GPU. Tone mapping to SDR is the conversion of the transfer
         // curve and the primaries to BT.709 (highlights are clipped).
@@ -408,7 +507,9 @@ fn video_filters(plan: &CastPlan, media: &CastMedia, input: &Path, video_map: &s
         // Without a tone mapping filter only the YCbCr matrix can be converted.
         scale.push_str(":out_color_matrix=bt709");
     }
-    let _ = encoder;
+    // The pixel format the encoder takes; VA-API then gets the frames uploaded.
+    let upload = if encoder == HwEncoder::Vaapi { ",hwupload" } else { "" };
+    let pix = format!("{}{upload}", pixel_format(encoder, t.ten_bit));
     match &plan.subtitles {
         SubAction::BurnIn { track_id } => match media.subtitles.iter().find(|s| s.id == *track_id) {
             Some(sub) if sub.is_text() => {
@@ -483,6 +584,19 @@ fn encoder_args(encoder: HwEncoder, codec: OutVideo, ten_bit: bool, bps: u64, go
         }
         HwEncoder::MediaFoundation => {
             push(&["-rate_control", "cbr", "-b:v", &rate, "-g", &gop.to_string(), "-hw_encoding", "1"]);
+        }
+        HwEncoder::Vaapi => {
+            push(&["-rc_mode", "CBR", "-b:v", &rate, "-maxrate", &rate, "-bufsize", &buffer]);
+            push(&["-g", &gop.to_string(), "-bf", "0"]);
+        }
+        HwEncoder::Libx264 => {
+            // The fastest presets lose little at these bitrates; zerolatency drops the look-ahead and the
+            // B-frames, so the first picture after a seek comes out at once.
+            push(&["-preset", "veryfast", "-tune", "zerolatency", "-b:v", &rate, "-maxrate", &rate, "-bufsize", &buffer]);
+            push(&["-g", &gop.to_string(), "-bf", "0"]);
+        }
+        HwEncoder::OpenH264 => {
+            push(&["-rc_mode", "bitrate", "-b:v", &rate, "-maxrate", &rate, "-g", &gop.to_string()]);
         }
     }
     if codec == OutVideo::Hevc && ten_bit {
@@ -739,8 +853,14 @@ mod tests {
     const NVENC: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::FULL, HwSupport::NONE);
     const MF: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::H264_ONLY);
 
+    /// The command line `ffmpeg.exe` gets on Windows.
     fn build(plan: &CastPlan, m: &CastMedia, start: f64, caps: &EncoderCaps) -> Vec<String> {
-        FfmpegArgs::build(plan, m, Path::new("C:\\films\\a b.mkv"), start, caps).unwrap()
+        build_on(Host::Windows, plan, m, start, caps)
+    }
+
+    fn build_on(host: Host, plan: &CastPlan, m: &CastMedia, start: f64, caps: &EncoderCaps) -> Vec<String> {
+        let pipeline = FfmpegArgs::preferred_pipeline_on(host, plan, m, caps);
+        FfmpegArgs::build_on(host, plan, m, Path::new("C:\\films\\a b.mkv"), start, caps, pipeline).unwrap()
     }
     fn pos(a: &[String], s: &str) -> usize {
         a.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} missing in {a:?}"))
@@ -830,7 +950,7 @@ mod tests {
     fn convert_amf_1080_uses_the_gpu_pipeline() {
         let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::Encode { track_id: 1, codec: OutAudio::Aac, channels: 2 }, SubAction::None);
         let m = media(video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr), vec![audio(1, 1, AudioCodec::Dts, 6, true)], vec![]);
-        assert_eq!(FfmpegArgs::preferred_pipeline(&plan, &m, &AMF), Pipeline::Gpu);
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &AMF), Pipeline::Gpu);
         let a = build(&plan, &m, 0.0, &AMF);
         assert!(has_seq(&a, &["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"]));
         assert_eq!(after(&a, "-vf"), "vpp_amf=w=1920:h=1080:format=nv12:scale_type=bicubic");
@@ -857,7 +977,7 @@ mod tests {
             (MF, "h264_mf", vec!["-rate_control", "cbr", "-b:v", "8000k"]),
         ] {
             let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::None);
-            assert_eq!(FfmpegArgs::preferred_pipeline(&plan, &m, &caps), Pipeline::Safe);
+            assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &caps), Pipeline::Safe);
             let a = build(&plan, &m, 0.0, &caps);
             assert!(has_seq(&a, &["-hwaccel", "d3d11va"]) && !a.contains(&"-hwaccel_output_format".to_string()));
             assert_eq!(after(&a, "-vf"), "scale=1920:1080,format=nv12");
@@ -939,7 +1059,7 @@ mod tests {
         );
         let plan = plan_of(encode(OutVideo::H264, 1280, 720, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::BurnIn { track_id: 2 });
         // Burn-in cannot use the GPU filters.
-        assert_eq!(FfmpegArgs::preferred_pipeline(&plan, &m, &AMF), Pipeline::Safe);
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &AMF), Pipeline::Safe);
         let a = build(&plan, &m, 0.0, &AMF);
         // si is the number among the subtitle streams of the file (the second one), not its stream index.
         assert_eq!(after(&a, "-vf"), "scale=1280:720,subtitles=C\\\\:/films/a b.mkv:si=1,format=nv12");
@@ -1058,6 +1178,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_does_not_probe_the_software_encoders() {
+        let list = " V....D libx264              libx264 H.264 (codec h264)
+ V....D libopenh264          OpenH264 H.264 (codec h264)
+ V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
+";
+        let available = parse_encoder_list(list);
+        assert_eq!(probe_cases_on(Host::Windows, &available), vec![ProbeCase { encoder: HwEncoder::Amf, codec: OutVideo::H264, ten_bit: false }]);
+        let linux = probe_cases_on(Host::Linux, &available);
+        assert!(linux.iter().any(|c| c.encoder == HwEncoder::Libx264) && linux.iter().any(|c| c.encoder == HwEncoder::OpenH264));
+    }
+
+    #[test]
     fn probe_command_lines() {
         let a = probe_args(ProbeCase { encoder: HwEncoder::Amf, codec: OutVideo::H264, ten_bit: false });
         assert!(a.iter().any(|x| x == "color=c=black:s=256x144:r=25:d=0.2,format=nv12[v]"));
@@ -1098,5 +1230,115 @@ mod tests {
         assert_eq!(gop_for(Some(29.97)), 60);
         assert_eq!(gop_for(Some(60.0)), 120);
         assert_eq!(gop_for(None), 60);
+    }
+
+    // ---- Linux encoders -------------------------------------------------------------------
+
+    const VAAPI: EncoderCaps = EncoderCaps::linux(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+    const X264: EncoderCaps = EncoderCaps::linux(HwSupport::NONE, HwSupport::H264_ONLY, HwSupport::NONE);
+    const OPENH264: EncoderCaps = EncoderCaps::linux(HwSupport::NONE, HwSupport::NONE, HwSupport::H264_ONLY);
+
+    #[test]
+    fn vaapi_keeps_decoding_scaling_and_encoding_on_the_gpu() {
+        let m = media(video(VideoCodec::Hevc, 3840, 2160, 8, Hdr::Sdr), vec![audio(1, 1, AudioCodec::Aac, 2, true)], vec![]);
+        let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::None);
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Linux, &plan, &m, &VAAPI), Pipeline::Gpu);
+        let a = build_on(Host::Linux, &plan, &m, 30.0, &VAAPI);
+        assert!(has_seq(&a, &["-init_hw_device", "vaapi=va", "-filter_hw_device", "va", "-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"]), "{a:?}");
+        assert!(pos(&a, "-hwaccel") < pos(&a, "-ss") && pos(&a, "-ss") < pos(&a, "-i"));
+        assert!(!a.iter().any(|x| x.contains("d3d11")));
+        assert_eq!(after(&a, "-vf"), "scale_vaapi=w=1920:h=1080:format=nv12");
+        assert!(has_seq(&a, &["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-b:v", "8000k", "-maxrate", "8000k", "-bufsize", "16000k", "-g", "48", "-bf", "0"]), "{a:?}");
+    }
+
+    #[test]
+    fn vaapi_safe_pipeline_uploads_the_cpu_frames() {
+        let m = media(video(VideoCodec::Mpeg2, 1920, 1080, 8, Hdr::Sdr), vec![], vec![sub(1, None, SubCodec::Srt, Some("/home/u/a.srt"))]);
+        // MPEG-2 is not decoded on the GPU pipeline; burn-in needs the CPU anyway.
+        let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::None, SubAction::BurnIn { track_id: 1 });
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Linux, &plan, &m, &VAAPI), Pipeline::Safe);
+        let a = build_on(Host::Linux, &plan, &m, 0.0, &VAAPI);
+        assert!(has_seq(&a, &["-hwaccel", "vaapi", "-hwaccel_device", "va"]) && !a.contains(&"-hwaccel_output_format".to_string()));
+        assert_eq!(after(&a, "-vf"), "scale=1920:1080,subtitles=/home/u/a.srt,format=nv12,hwupload");
+        assert_eq!(after(&a, "-c:v"), "h264_vaapi");
+    }
+
+    #[test]
+    fn vaapi_hdr_tone_maps_on_the_gpu_or_keeps_hevc_main10() {
+        let m = media(video(VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10), vec![], vec![]);
+        let sdr = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, true), AudioAction::None, SubAction::None);
+        let a = build_on(Host::Linux, &sdr, &m, 0.0, &VAAPI);
+        assert_eq!(after(&a, "-vf"), "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709,scale_vaapi=w=1920:h=1080:format=nv12");
+        assert!(!a.contains(&"-color_trc".to_string()), "the GPU frames carry their tags");
+        // The safe pipeline (when the driver has no tone mapping) only converts the matrix, then uploads.
+        let safe = FfmpegArgs::build_on(Host::Linux, &sdr, &m, Path::new("/a.mkv"), 0.0, &VAAPI, Pipeline::Safe).unwrap();
+        assert_eq!(after(&safe, "-vf"), "scale=1920:1080:out_color_matrix=bt709,format=nv12,hwupload");
+        let hdr = plan_of(encode(OutVideo::Hevc, 3840, 2160, 10, Hdr::Hdr10, false), AudioAction::None, SubAction::None);
+        let b = build_on(Host::Linux, &hdr, &m, 0.0, &VAAPI);
+        assert_eq!(after(&b, "-vf"), "scale_vaapi=w=3840:h=2160:format=p010le");
+        assert!(has_seq(&b, &["-c:v", "hevc_vaapi"]) && has_seq(&b, &["-profile:v", "main10"]));
+    }
+
+    #[test]
+    fn software_encoders_decode_on_the_cpu_and_take_yuv420p() {
+        let m = media(video(VideoCodec::Vc1, 1920, 1080, 8, Hdr::Sdr), vec![audio(1, 1, AudioCodec::Aac, 2, true)], vec![]);
+        let plan = plan_of(encode(OutVideo::H264, 1280, 720, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::None);
+        for (caps, enc_args) in [
+            (X264, vec!["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k", "-g", "48", "-bf", "0"]),
+            (OPENH264, vec!["-c:v", "libopenh264", "-rc_mode", "bitrate", "-b:v", "4500k", "-maxrate", "4500k", "-g", "48"]),
+        ] {
+            assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Linux, &plan, &m, &caps), Pipeline::Safe);
+            let a = build_on(Host::Linux, &plan, &m, 0.0, &caps);
+            assert!(!a.contains(&"-hwaccel".to_string()), "{a:?}");
+            assert_eq!(after(&a, "-vf"), "scale=1280:720,format=yuv420p");
+            assert!(has_seq(&a, &enc_args), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn nvenc_on_linux_decodes_with_whatever_works_and_amf_stays_safe() {
+        let m = media(video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr), vec![], vec![]);
+        let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::None, SubAction::None);
+        let a = build_on(Host::Linux, &plan, &m, 0.0, &NVENC);
+        assert!(has_seq(&a, &["-hwaccel", "auto"]) && !a.iter().any(|x| x.contains("d3d11")));
+        assert_eq!(after(&a, "-vf"), "scale=1920:1080,format=nv12");
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Linux, &plan, &m, &AMF), Pipeline::Safe);
+        // On Windows a VA-API encoder never exists; were it there, it would not change the D3D11 decoding.
+        assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &VAAPI), Pipeline::Safe);
+    }
+
+    #[test]
+    fn linux_encoders_are_probed_and_preferred_after_the_gpu_ones() {
+        let list = " V....D libx264              libx264 H.264 (codec h264)
+ V....D libx265              libx265 H.265 / HEVC (codec hevc)
+ V....D libopenh264          OpenH264 H.264 (codec h264)
+ V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)
+ V....D h264_vaapi           H.264/AVC (VAAPI) (codec h264)
+ V....D hevc_vaapi           H.265/HEVC (VAAPI) (codec hevc)
+";
+        let cases = probe_cases_on(Host::Linux, &parse_encoder_list(list));
+        // nvenc h264; vaapi h264, hevc and hevc 10-bit; x264 and openh264 h264 only.
+        assert_eq!(cases.len(), 1 + 3 + 2, "{cases:?}");
+        assert!(!cases.iter().any(|c| c.encoder.is_software() && c.codec == OutVideo::Hevc));
+        let v = probe_args(ProbeCase { encoder: HwEncoder::Vaapi, codec: OutVideo::Hevc, ten_bit: true });
+        assert!(has_seq(&v, &["-init_hw_device", "vaapi=va", "-filter_hw_device", "va", "-filter_complex"]));
+        assert!(v.iter().any(|x| x.ends_with("format=p010le,hwupload[v]")));
+        assert!(has_seq(&v, &["-c:v", "hevc_vaapi", "-profile:v", "main10"]));
+        let x = probe_args(ProbeCase { encoder: HwEncoder::Libx264, codec: OutVideo::H264, ten_bit: false });
+        assert!(x.iter().any(|a| a.ends_with("format=yuv420p[v]")) && !x.contains(&"-init_hw_device".to_string()));
+        let case = |encoder, codec, ten_bit| (ProbeCase { encoder, codec, ten_bit }, true);
+        let caps = caps_from_results(&[
+            case(HwEncoder::Libx264, OutVideo::H264, false),
+            case(HwEncoder::OpenH264, OutVideo::H264, false),
+            case(HwEncoder::Vaapi, OutVideo::H264, false),
+        ]);
+        assert_eq!(caps.best(OutVideo::H264, false), Some(HwEncoder::Vaapi));
+        assert_eq!((caps.vaapi, caps.x264, caps.openh264), (HwSupport::H264_ONLY, HwSupport::H264_ONLY, HwSupport::H264_ONLY));
+        assert!(!caps.hevc);
+        let soft = caps_from_results(&[case(HwEncoder::Libx264, OutVideo::H264, false), case(HwEncoder::OpenH264, OutVideo::H264, false)]);
+        assert_eq!(soft.best(OutVideo::H264, false), Some(HwEncoder::Libx264), "x264 before OpenH264");
+        assert_eq!(soft.best(OutVideo::Hevc, false), None);
+        // The Windows caps are built as before.
+        assert_eq!(EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE), EncoderCaps::default().with(HwEncoder::Amf, HwSupport::FULL));
     }
 }
