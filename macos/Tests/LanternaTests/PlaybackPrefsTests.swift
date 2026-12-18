@@ -43,7 +43,7 @@ import Testing
         // Other shifted letters and command chords stay untouched.
         #expect(action("d", .shift) == nil)
         #expect(action("g", .command) == nil)
-        #expect(!(action("g")?.repeats ?? true))
+        #expect(action("g")?.repeats == true, "Windows repeats the delay keys on hold")
     }
 
     @Test func theShortcutsPanelListsTheNewKeys() {
