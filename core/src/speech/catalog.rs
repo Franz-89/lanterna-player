@@ -119,10 +119,10 @@ pub const WHISPER_RUNTIME_MACOS_ARM64: Component = Component {
     kind: ComponentKind::Engine,
     file_name: "whisper-runtime-macos-arm64.tar.gz",
     url: "https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-4/whisper-runtime-macos-arm64.tar.gz",
-    // Not pinned until the `whisper-runtime-4` service release exists: its size and the SHA-256 of
-    // its `SHA256SUMS.txt` go here. The app refuses to download an unpinned component.
-    size: UNPINNED_SIZE,
-    sha256: UNPINNED_SHA256,
+    // Built by the `build-macos` job of `whisper-runtime.yml` for the `whisper-runtime-4` service
+    // release; size and SHA-256 from its `SHA256SUMS-macos.txt`.
+    size: 2_760_078,
+    sha256: "5d3a1a4b092779d2b2fb6895efa774ddd478a58b087489648c6aff5179846613",
     zip: true,
     subdir: "whisper-runtime",
     marker: Some("whisper-server"),
