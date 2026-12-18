@@ -533,8 +533,9 @@ struct Shared {
     /// The view changed: the view thread must push it to mpv.
     view_dirty: Mutex<bool>,
     view_cv: Condvar,
-    /// A projection change to report to the listener from the event thread.
-    projection_notice: Mutex<Option<Projection>>,
+    /// A projection change to report to the listener from the event thread, with the generation of
+    /// the file it is about: dropped when another file was loaded before it was reported.
+    projection_notice: Mutex<Option<(u64, Projection)>>,
     /// The thread building the continuous level of the current file, if any (one at a time).
     level_loader: Mutex<Option<LevelLoader>>,
 }
@@ -1182,7 +1183,8 @@ impl Player {
         lock(&s.v360).override_ = choice;
         let now = s.apply_projection(false);
         if now != before {
-            *lock(&s.projection_notice) = Some(now);
+            let generation = lock(&s.file).generation;
+            *lock(&s.projection_notice) = Some((generation, now));
             *lock(&s.wake) = true;
             s.wake_cv.notify_one();
         }
@@ -2061,7 +2063,10 @@ impl Shared {
                 self.notify_state();
             }
             self.start_level_track();
-            if let Some(p) = lock(&self.projection_notice).take() {
+            let notice = lock(&self.projection_notice).take();
+            if let Some((generation, p)) = notice
+                && generation == lock(&self.file).generation
+            {
                 self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
             self.expire_guard();
@@ -2138,7 +2143,7 @@ impl Shared {
         *lock(&self.view_dirty) = true;
         self.view_cv.notify_one();
         if let Adopted::Levelled(p) = adopted {
-            *lock(&self.projection_notice) = Some(*p);
+            *lock(&self.projection_notice) = Some((generation, *p));
             *lock(&self.wake) = true;
             self.wake_cv.notify_one();
         }
