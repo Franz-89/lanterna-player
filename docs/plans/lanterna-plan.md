@@ -573,7 +573,7 @@
 - Traduzione online: OpenAI, Google Gemini, Anthropic Claude, Ollama e LM Studio sul PC, o un altro servizio compatibile con OpenAI. Chiave in Gestione credenziali di Windows per servizio e indirizzo, mai in `settings.toml` né nei log; avviso prima del primo invio (solo il testo dei sottotitoli); `http://` verso un altro computer rifiutato se c'è una chiave; nessun redirect seguito.
 - ffmpeg.exe ricompilato con l'encoder PCM e il muxer WAV per i pezzi di audio (+11 KB, avvio invariato: 1080p 160 ms, HEVC 2160p 198 ms).
 - Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
-- [ ] Release e sito aggiornati
+- [x] Release e sito aggiornati (0.7.0, 2026-12-18)
 
 ## Fase 4 — Interfaccia macOS (`macos/`)
 

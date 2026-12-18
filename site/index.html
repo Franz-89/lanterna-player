@@ -307,6 +307,52 @@
     </div>
   </section>
 
+  <!-- SUBTITLES FROM SPEECH (0.7.0): copy beside a still of the player and the real Subtitles menu items -->
+  <section class="section" id="subtitles" aria-labelledby="subtitles-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4 sub-copy">
+          <h2 id="subtitles-h">Subtitles made from the audio, on your PC</h2>
+          <p class="t-lead muted">No subtitle file? On Windows, choose Subtitles, then Generate subtitles. Lanterna listens to the audio and writes the lines on your PC. The audio never leaves it.</p>
+          <ul class="rows sub-rows" aria-label="How generated subtitles work">
+            <li><span class="rows__name">First lines</span><span class="rows__value">Within seconds, and it keeps ahead while you watch</span></li>
+            <li><span class="rows__name">Languages</span><span class="rows__value">Understands 99 spoken languages</span></li>
+            <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, automatic and approximate</span></li>
+            <li><span class="rows__name">Downloads</span><span class="rows__value">Only when you ask: about 200 to 600 MB, more for translation on your graphics card</span></li>
+          </ul>
+          <a class="link" href="#faq">Is my video sent anywhere?</a>
+        </div>
+        <div class="span-6 start-7 sub-demo ui" data-visual role="img" aria-label="A Lanterna video with a translated subtitle line at the bottom, and the Subtitles menu open on Translate into Italian">
+          <div class="sub-demo__video">
+            <img src="media/subtitles-still.jpg" alt="" width="1280" height="720" loading="lazy">
+            <div class="sub-demo__line">Un lettore video che non ti intralcia.</div>
+          </div>
+          <div class="sub-demo__menus" aria-hidden="true">
+            <div class="lt-menu">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Off</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Load subtitles…</div>
+              <div class="lt-menu__item">Size<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item">Dark background</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Generate subtitles…</div>
+              <div class="lt-menu__item is-open">Spoken language<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item is-on">Translate into Italian</div>
+            </div>
+            <div class="lt-menu lt-menu--sub">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Automatic</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">English</div>
+              <div class="lt-menu__item">Spanish</div>
+              <div class="lt-menu__item">French</div>
+              <div class="lt-menu__item">German</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- SCREEN 3: WORD-HIGHLIGHT STATEMENT + VLC FIRST-FRAME SPEED COMPARISON (Beat 2, bg-mist) -->
   <section class="bg-mist" id="speed" data-moment="word-highlight" data-moment-opts='{"from":0.75,"to":0.28}' aria-labelledby="speed-h">
     <div class="wrap">
@@ -673,6 +719,7 @@
             <li><span class="rows__name">TV casting</span><span class="rows__value">DLNA smart TVs on your home network</span></li>
             <li><span class="rows__name">Remembers each file</span><span class="rows__value">Position, audio and subtitle tracks, and their delays</span></li>
             <li><span class="rows__name">Continue watching</span><span class="rows__value">Recent files with thumbnails on the start screen</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Generated on your PC in 99 languages, with translation into yours</span></li>
             <li><span class="rows__name">Subtitles</span><span class="rows__value">Four sizes and an optional dark background</span></li>
             <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with, Default apps and Start menu</span></li>
             <li><span class="rows__name">Updates</span><span class="rows__value">Automatic, installed when you close Lanterna</span></li>
@@ -681,8 +728,8 @@
           </ul>
           <div class="dl-file-row">
             <img class="dl-icon" loading="lazy" src="lanterna.ico" width="72" height="72" alt="">
-            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.6.0-x64.exe</span>
-            <p class="dl-meta" data-dl-meta="windows">Version 0.6.0 · 18.9 MB</p>
+            <span class="dl-file-name" data-dl-file="windows">Lanterna-Setup-0.7.0-x64.exe</span>
+            <p class="dl-meta" data-dl-meta="windows">Version 0.7.0 · 19.1 MB</p>
           </div>
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-os="windows">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -735,6 +782,10 @@
           <div class="faq__item">
             <h3>How does Lanterna find subtitles?</h3>
             <p>Put them beside the video or in a subfolder. Lanterna loads them automatically.</p>
+          </div>
+          <div class="faq__item">
+            <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
+            <p>No. On Windows, the speech is recognised on your PC and the audio never leaves it. The engine and models download only when you ask, after Lanterna shows their size. Translation can run on a dedicated graphics card, also on your PC. If you set up an online translation service with your own key, only the subtitle text is sent to it. Translations are automatic and approximate.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna update itself?</h3>
