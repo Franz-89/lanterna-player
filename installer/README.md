@@ -67,10 +67,10 @@ The real `UserChoice` default handlers are only read, to prove they never change
 
 Releases are built and published by `.github/workflows/release.yml`; nothing is uploaded by hand.
 
-1. Bump `version` in `core`, `windows`, `windows-kit` and `setup` (`Cargo.toml`, all four equal) and in `Cargo.lock` (`cargo update -w`).
+1. Bump `version` in `core`, `windows`, `windows-kit` and `setup` (`Cargo.toml`, all four equal) and in `Cargo.lock` (`cargo update -w`). The macOS app is released with the same version: set it too in `macos/ffi/Cargo.toml` (and `macos/ffi/Cargo.lock`, `cargo update -w` there) and in `CFBundleShortVersionString` of `macos/Info.plist`. The workflow refuses to release when they differ.
 2. Write `docs/release-notes/v<version>.md` (it becomes the release body) and update the file name and size in the static download fallback of `site/index.html`.
-3. Open a pull request `initial-development` -> `main`. Merging it runs the workflow: it checks the versions and the notes, runs clippy and the tests, builds the installer, creates the release `v<version>` (latest, tagged on the merge commit) and checks the asset digest. If the tag already exists (a merge without a version bump) it does nothing.
-4. Dry run: Actions > Release > Run workflow on any branch, with "publish" off. It builds and tests everything and leaves the installer as a run artifact for 7 days.
+3. Open a pull request `initial-development` -> `main`. Merging it runs the workflow: it checks the versions and the notes, runs clippy and the tests, builds the installer and the universal macOS app (`Lanterna-<version>-macOS-universal.dmg`, ad-hoc signed, not notarized), creates the release `v<version>` with both files (latest, tagged on the merge commit) and checks the asset digests. If the tag already exists (a merge without a version bump) it does nothing.
+4. Dry run: Actions > Release > Run workflow on any branch, with "publish" off. It builds and tests everything and leaves the installer and the DMG as run artifacts for 7 days.
 
 The build needs libmpv and FFmpeg, which are not in git: the workflow downloads the pinned service release `libmpv-bin-<n>` (asset and SHA-256 in the `env:` block of the workflow). When libmpv or FFmpeg change, publish a new `libmpv-bin-<n+1>` release and update that block.
 
