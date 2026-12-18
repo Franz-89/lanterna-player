@@ -59,12 +59,54 @@ shipped. The AMF and NVENC headers used to build them are MIT licensed.
 
 Source code and build script
 ----------------------------
-The corresponding source code of every library above is the unmodified release
-archive at the URL listed next to it. The script that builds libmpv-2.dll from those
-archives (versions, SHA-256 checks and exact build flags) is build-libmpv.sh, published
-with the rebuild steps at:
+Lanterna project: https://github.com/Franz-89/lanterna-player
+Website:          https://lanternaplayer.com/
 
-  https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv
+The corresponding source code of every library above is the unmodified release
+archive at the URL listed next to it (no patches are applied). The same archives, the
+script that builds libmpv-2.dll and the FFmpeg files from them (versions, SHA-256
+checks and exact build flags), the rebuild steps and SHA-256 sums are also published
+as one package, the corresponding source for the version of Lanterna you have:
+
+  https://github.com/Franz-89/lanterna-player/releases/tag/libmpv-sources-1
+
+The script alone, with the rebuild steps, is at
+https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv
+
+Written offer: for at least three years from the release of this version of Lanterna,
+you may ask for the corresponding source code of the LGPL components above, on any
+physical medium customarily used for software interchange, for a charge no more than
+the cost of performing that distribution, by opening an issue at
+https://github.com/Franz-89/lanterna-player/issues
+
+Downloaded on request
+---------------------
+These components are not part of the installer. Lanterna downloads them, after asking
+you, when you use speech recognition (generating subtitles) or subtitle translation on
+this PC. They are stored in your Lanterna data folder and are not linked into
+libmpv-2.dll.
+
+whisper.cpp runtime   MIT   Copyright (c) 2023-2026 The ggml authors
+  whisper-server.exe and its DLLs (ggml, Vulkan backend), built by this project's
+  GitHub Actions from whisper.cpp v1.9.6. The licence is the file LICENSE in the
+  downloaded folder; the build details are in BUILD.txt there.
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-2
+  Source: https://github.com/ggml-org/whisper.cpp
+Whisper models   MIT   Copyright (c) OpenAI and The ggml authors
+  ggml-large-v3-turbo-q5_0.bin and ggml-small-q5_1.bin (converted weights of OpenAI's
+  Whisper), from https://huggingface.co/ggerganov/whisper.cpp
+llama.cpp (llama-server.exe)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Official release b13435 (Windows, Vulkan), from
+  https://github.com/ggml-org/llama.cpp/releases/tag/b13435
+  Lanterna saves the MIT licence as LICENSE next to it; the LLVM OpenMP runtime in the
+  archive has its own licence in LICENSE-LLVM-OpenMP (Apache-2.0 with LLVM exceptions).
+Gemma 3 4B (gemma-3-4b-it-qat-Q4_0.gguf)   Gemma Terms of Use
+  Google's Gemma model, quantized, from https://huggingface.co/ggml-org/gemma-3-4b-it-qat-GGUF
+  Gemma is provided under and subject to the Gemma Terms of Use:
+  https://ai.google.dev/gemma/terms
+  Use of the model is subject to the Gemma Prohibited Use Policy:
+  https://ai.google.dev/gemma/prohibited_use_policy
+  The model is downloaded by you onto your PC; Lanterna does not redistribute it.
 
 Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
 above.
