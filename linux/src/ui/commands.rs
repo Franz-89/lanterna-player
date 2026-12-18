@@ -161,6 +161,10 @@ impl Inner {
         if !wanted && !input::works_without_media(cmd) {
             return;
         }
+        // While casting the transport commands go to the TV.
+        if self.cast_command(cmd) {
+            return;
+        }
         let st = self.controller.state();
         let settings = self.controller.settings();
         match cmd {
@@ -328,8 +332,10 @@ impl Inner {
                 theme::OSD_HOLD,
             );
         } else if forward {
+            self.cast_leave_for_new_file();
             self.controller.next_in_folder();
         } else {
+            self.cast_leave_for_new_file();
             self.controller.previous_in_folder();
         }
     }
@@ -368,6 +374,7 @@ impl Inner {
                 Box::new(|| strings::subtitles_off().to_owned())
             }
         };
+        self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
         self.sync_bar();
     }
@@ -390,6 +397,7 @@ impl Inner {
             .and_then(|id| audio.iter().position(|t| t.id == id));
         let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
         self.controller.select_audio(t.id);
+        self.cast_tracks_changed();
         self.osd(super::track_osd(strings::audio_track, t), theme::OSD_HOLD);
     }
 

@@ -2,3 +2,4 @@
 menu_button = "Главное меню"
 pip_keep_on_top_hint = "Alt+Пробел → Поверх всех окон"
 seek_value = "{position} из {duration}"
+cast_no_ffmpeg = "Установите FFmpeg, чтобы транслировать этот файл на телевизор"

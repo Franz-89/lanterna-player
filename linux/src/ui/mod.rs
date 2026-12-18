@@ -9,6 +9,7 @@ mod a11y;
 mod about;
 mod anim;
 mod audio;
+mod cast_ui;
 mod commands;
 mod compass;
 mod confirm;
@@ -46,7 +47,7 @@ use self::model::BarView;
 use self::scrub::Throttle;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
-use crate::input::{SMOOTH_PIXELS_PER_STEP, WheelSteps};
+use crate::input::{Command, SMOOTH_PIXELS_PER_STEP, WheelSteps};
 use crate::{startup, strings, theme, util, window};
 
 thread_local! {
@@ -192,6 +193,10 @@ struct Inner {
     controller: Rc<Controller>,
     menus: std::cell::OnceCell<menus::Menus>,
     s: RefCell<State>,
+    /// The TVs found and the cast mode.
+    cast: RefCell<crate::cast::CastState>,
+    /// What the cast worker threads report, for the main loop.
+    cast_events: std::sync::Arc<crate::cast::Events>,
 }
 
 pub struct Controls {
@@ -213,6 +218,14 @@ pub fn stop_previews() {
     drop(worker);
 }
 
+/// Stops the TV if one is playing the file (main thread): call when the application shuts down.
+/// Waits a few seconds at most, one when the session is ending (`session_ending`).
+pub fn stop_cast(session_ending: bool) {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.cast_shutdown(session_ending);
+    }
+}
+
 impl Controls {
     /// Wires the layer, the pointer and key controllers and the controller updates together.
     pub fn attach(
@@ -230,6 +243,8 @@ impl Controls {
             empty: parts.empty,
             controller: controller.clone(),
             menus: std::cell::OnceCell::new(),
+            cast: RefCell::new(crate::cast::CastState::new()),
+            cast_events: crate::cast::Events::new(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -300,6 +315,7 @@ impl Controls {
         ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
         inner.connect();
         inner.install_menus();
+        inner.install_cast();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
             alive(&weak, |i| {
@@ -641,18 +657,23 @@ impl Inner {
     fn bar_view(&self) -> BarView {
         let st = self.controller.state();
         let position = self.shown_position(&st);
+        // While casting the bar shows the TV: its position, state and volume.
+        let tv = self.cast_bar_overrides();
+        let (cast_available, casting) = self.cast_bar_flags();
         let s = self.s.borrow();
         BarView {
             has_media: s.wanted,
             position,
-            duration: st.duration,
-            buffered: st.buffered,
-            paused: st.paused,
-            volume: st.volume,
-            muted: st.muted,
+            duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
+            buffered: if casting { 0.0 } else { st.buffered },
+            paused: tv.as_ref().map_or(st.paused, |t| t.paused),
+            volume: tv.as_ref().map_or(st.volume, |t| t.volume),
+            muted: tv.as_ref().map_or(st.muted, |t| t.muted),
             has_previous: s.folder.is_some_and(|(i, _)| i > 0),
             has_next: s.folder.is_some_and(|(i, n)| i + 1 < n),
             subtitles_on: st.subtitle_track.is_some(),
+            cast_available,
+            casting,
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
             chapters: s.chapters.clone(),
@@ -662,9 +683,13 @@ impl Inner {
     /// The position the bar shows: the pointer while scrubbing, then the target until the player
     /// has caught up (or 1.2 s have passed).
     fn shown_position(&self, st: &PlaybackState) -> f64 {
+        let tv = self.cast_bar_overrides().map(|t| t.position);
         let mut s = self.s.borrow_mut();
         if let Some(t) = s.scrub {
             return t;
+        }
+        if let Some(position) = tv {
+            return position;
         }
         if let Some((t, at)) = s.seek_shown {
             if at.elapsed() < theme::SEEK_SETTLE && (st.position - t).abs() > 0.75 {
@@ -677,7 +702,15 @@ impl Inner {
 
     fn sync_bar(&self) {
         let view = self.bar_view();
-        if self.layer.with(|m| m.bar.apply_view(&view)) {
+        let status = self.cast_status_text();
+        let changed = self.layer.with(|m| {
+            let status_changed = m.status != status;
+            if status_changed {
+                m.status = status;
+            }
+            m.bar.apply_view(&view) || status_changed
+        });
+        if changed {
             self.redraw();
         }
     }
@@ -689,6 +722,7 @@ impl Inner {
                 || m.osd_alpha > 0.0
                 || m.glyph_progress < 1.0
                 || m.panel_t > 0.0
+                || !m.status.is_empty()
         });
         let empty = self.layer.read(|m| m.empty);
         if shown && (empty || self.s.borrow().ready || self.is_audio()) {
@@ -811,6 +845,8 @@ impl Inner {
                 self.show_controls();
             }
             Update::Opening => {
+                // A TV playing the old file stops; the new one plays here.
+                self.cast_leave_for_new_file();
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
                 // again. Reset here, before the open is queued, so a later pick is never overtaken.
                 if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
@@ -859,6 +895,7 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        self.cast_file_loaded(&info.path);
         self.video.new_file();
         // mpv would keep a forced ratio for the next file, however it was opened (the folder
         // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
@@ -927,7 +964,7 @@ impl Inner {
             (s.wanted, old.is_some_and(|o| o != st.paused), eof_started)
         };
         if wanted && paused_changed {
-            if !st.eof_reached {
+            if !st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!st.paused);
             }
             if st.paused {
@@ -972,6 +1009,8 @@ impl Inner {
         if let Some(render) = render {
             self.layer.with(|m| m.osd_text = render());
         }
+        // The status line speaks the language too.
+        self.sync_bar();
     }
 
     fn pop_glyph(self: &Rc<Self>, playing: bool) {
@@ -1299,10 +1338,12 @@ impl Inner {
             s.window_drag_from = None;
             s.compass_pressed = false;
         }
+        let casting = self.cast_active();
         let pressed = {
             let mut s = self.s.borrow_mut();
             // A cancelled seek drag leaves the player at a keyframe: finish it at the last position.
             if s.drag == Drag::Seek
+                && !casting
                 && let Some(t) = s.scrub
             {
                 s.seek_shown = Some((t, Instant::now()));
@@ -1359,11 +1400,13 @@ impl Inner {
                 w.pressed = false;
             }
         });
-        {
+        let casting = self.cast_active();
+        let cast_seek = {
             let mut s = self.s.borrow_mut();
             s.pressed = None;
             s.drag = Drag::None;
-            if let Some(t) = s.scrub.take() {
+            let scrub = s.scrub.take();
+            if let Some(t) = scrub.filter(|_| !casting) {
                 s.seek_shown = Some((t, Instant::now()));
                 // The drag only asked for keyframes: the final position is the exact one.
                 if drag == Drag::Seek {
@@ -1374,6 +1417,10 @@ impl Inner {
             if let Some(timer) = s.scrub_timer.take() {
                 timer.remove();
             }
+            scrub.filter(|_| casting && drag == Drag::Seek)
+        };
+        if let Some(t) = cast_seek {
+            self.cast_seek_to(t);
         }
         if drag == Drag::Seek {
             let weak = Rc::downgrade(self);
@@ -1407,14 +1454,18 @@ impl Inner {
         let frac = f64::from(layout::fraction_at(rect, bx));
         match drag {
             Drag::Seek => {
-                let duration = self.controller.state().duration;
+                let duration = self.view_duration();
                 if duration <= 0.0 {
                     return;
                 }
                 let t = frac * duration;
                 self.s.borrow_mut().scrub = Some(t);
-                self.scrub_seek(t);
+                // The TV jumps once, when the knob is released.
+                if !self.cast_active() {
+                    self.scrub_seek(t);
+                }
             }
+            Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
             Drag::Volume => {
                 let v = (frac * 100.0).round();
                 // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
@@ -1661,9 +1712,13 @@ impl Inner {
 
     fn activate(self: &Rc<Self>, id: WidgetId) {
         match id {
-            WidgetId::PlayPause => self.controller.toggle_pause(),
+            WidgetId::PlayPause => self.toggle_pause_or_cast(),
+            // While casting, the new file ends the cast when it loads (`cast_file_loaded`); at the
+            // edge of the folder nothing opens and the cast goes on.
             WidgetId::Previous => self.controller.previous_in_folder(),
             WidgetId::Next => self.controller.next_in_folder(),
+            WidgetId::Cast => self.cast_button_pressed(),
+            WidgetId::Mute if self.cast_command(Command::ToggleMute) => {}
             WidgetId::Mute => {
                 self.controller.toggle_mute();
                 let muted = self.controller.state().muted;
@@ -1708,14 +1763,19 @@ impl Inner {
         }
         match id {
             WidgetId::Seek => {
-                let duration = self.controller.state().duration;
+                let duration = self.view_duration();
                 if duration <= 0.0 {
                     return false;
                 }
                 let t = value.clamp(0.0, duration);
-                self.controller.seek_absolute(t);
-                self.s.borrow_mut().seek_shown = Some((t, Instant::now()));
+                if self.cast_active() {
+                    self.cast_seek_to(t);
+                } else {
+                    self.controller.seek_absolute(t);
+                    self.s.borrow_mut().seek_shown = Some((t, Instant::now()));
+                }
             }
+            WidgetId::Volume if self.cast_active() => self.cast_set_volume(value.clamp(0.0, 100.0)),
             WidgetId::Volume => {
                 let v = value.clamp(0.0, 100.0).round();
                 self.controller.set_volume(v);
@@ -1746,6 +1806,7 @@ impl Inner {
         if let Some(current) = self.controller.state().subtitle_track {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
+            self.cast_tracks_changed();
             self.osd(|| strings::subtitles_off().to_owned(), theme::OSD_HOLD);
             return;
         }
@@ -1754,6 +1815,7 @@ impl Inner {
             .and_then(|id| tracks.iter().find(|t| t.id == id))
             .unwrap_or(&tracks[0]);
         self.controller.select_subtitle(Some(track.id));
+        self.cast_tracks_changed();
         self.osd(track_osd(strings::subtitle_track, track), theme::OSD_HOLD);
     }
 
@@ -1840,7 +1902,7 @@ impl Inner {
         let id = glib::timeout_add_local_once(Duration::from_millis(delay + 30), move || {
             alive(&weak, |i| {
                 i.s.borrow_mut().click_timer = None;
-                i.controller.toggle_pause();
+                i.toggle_pause_or_cast();
             })
         });
         self.s.borrow_mut().click_timer = Some(id);

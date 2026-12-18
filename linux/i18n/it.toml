@@ -2,3 +2,4 @@
 menu_button = "Menu principale"
 pip_keep_on_top_hint = "Alt+Spazio → Sempre in primo piano"
 seek_value = "{position} di {duration}"
+cast_no_ffmpeg = "Installa FFmpeg per trasmettere questo file alla TV"

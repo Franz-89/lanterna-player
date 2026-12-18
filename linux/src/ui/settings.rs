@@ -3,6 +3,7 @@
 //! nothing about GTK or the player: the controls feed it the current values and apply the
 //! [`Change`]s it reports; `panel.rs` draws it.
 
+use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
 use lanterna_core::{Settings, SubtitleMode};
 
@@ -22,6 +23,7 @@ pub enum RowId {
     WindowSize,
     SeekStep,
     VolumeStep,
+    CastQuality,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +139,13 @@ pub enum PanelKey {
 pub const LANGUAGES: [&str; 10] = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"];
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
+/// The quality choices of casting to a TV, in the order the row shows them.
+const CAST_QUALITIES: [(Quality, strings::Key); 4] = [
+    (Quality::Auto, strings::Key::CastQualityAuto),
+    (Quality::P1080, strings::Key::CastQuality1080),
+    (Quality::P720, strings::Key::CastQuality720),
+    (Quality::P2160, strings::Key::CastQuality2160),
+];
 /// The window-size choices, in the order of the stepper.
 const WINDOW_SIZES: [WindowSize; 4] = [
     WindowSize::Half,
@@ -325,6 +334,21 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
                     .unwrap_or(1),
             ),
         },
+        Row {
+            id: RowId::CastQuality,
+            label: strings::text(strings::Key::SettingCastQuality),
+            hint: Some(strings::text(strings::Key::SettingCastQualityHint)),
+            control: segmented(
+                CAST_QUALITIES
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                CAST_QUALITIES
+                    .iter()
+                    .position(|(q, _)| *q == s.cast_quality)
+                    .unwrap_or(0),
+            ),
+        },
     ]
 }
 
@@ -349,6 +373,12 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::WindowSize => s.window_size = WINDOW_SIZES.get(c.index).copied().unwrap_or_default(),
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
+        RowId::CastQuality => {
+            s.cast_quality = CAST_QUALITIES
+                .get(c.index)
+                .map(|(q, _)| *q)
+                .unwrap_or_default()
+        }
     }
     *s != before
 }
@@ -661,6 +691,28 @@ mod tests {
         assert_eq!(rows[6].selected_label(), strings::window_size_double());
         assert_eq!(rows[7].selected_label(), "10 s");
         assert_eq!(rows[8].selected_label(), "2 %");
+        assert_eq!(rows[9].id, RowId::CastQuality);
+        assert_eq!(
+            rows[9].selected_label(),
+            strings::text(strings::Key::CastQualityAuto)
+        );
+    }
+
+    #[test]
+    fn the_cast_quality_row_saves_the_choice() {
+        let mut s = Settings::default();
+        assert_eq!(rows_for(&s)[9].option_count(), 4);
+        for (index, quality) in [
+            (1, Quality::P1080),
+            (2, Quality::P720),
+            (3, Quality::P2160),
+            (0, Quality::Auto),
+        ] {
+            let row = RowId::CastQuality;
+            assert!(apply_change(&mut s, Change { row, index }));
+            assert_eq!(s.cast_quality, quality);
+            assert_eq!(rows_for(&s)[9].selected(), index);
+        }
     }
 
     #[test]
@@ -816,7 +868,9 @@ mod tests {
             "Shift+Tab wraps through the close button"
         );
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(8), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(9), "and then to the last row");
+        p.key(PanelKey::Up);
+        assert_eq!(p.focus, Stop::Row(8));
         assert_eq!(
             p.key(PanelKey::Left),
             Outcome::Changed(Change {

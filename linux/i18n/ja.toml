@@ -2,3 +2,4 @@
 menu_button = "メイン メニュー"
 pip_keep_on_top_hint = "Alt+スペース → 常に最前面"
 seek_value = "{duration} のうち {position}"
+cast_no_ffmpeg = "このファイルをテレビにキャストするにはFFmpegをインストールしてください"
