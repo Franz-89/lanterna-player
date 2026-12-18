@@ -7,9 +7,38 @@ use super::*;
 use crate::registry::Entry;
 use std::path::PathBuf;
 
-const INNO: &str = include_str!("../../installer/lanterna.iss");
+const INNO: &str = include_str!("../testdata/inno-registry.txt");
 const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.payload"));
 
+#[test]
+fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
+    let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-finishing-").unwrap();
+    let engine = Engine::for_environment(Some(scratch.path()), None).unwrap();
+    let cancel = engine.cancel_handle();
+    let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+        if event == Progress::Finishing {
+            assert!(!cancel.request(), "a cancellation after the commit must be refused");
+        }
+    });
+    // Finishing is announced after the last cancellation check: the swap runs to the end.
+    assert!(result.is_ok(), "{result:?}");
+    assert!(engine.paths().install_dir.exists());
+    // The sandbox registry subtree must not outlive the test.
+    engine.registry.clear_sandbox().unwrap();
+}
+
+#[test]
+fn a_cancellation_and_the_commit_exclude_each_other() {
+    let handle = CancelHandle::default();
+    assert!(handle.request());
+    assert!(handle.request(), "asking again keeps the accepted cancellation");
+    let committed = CancelHandle::default();
+    assert!(committed.commit());
+    assert!(!committed.request(), "too late once committed");
+    assert!(committed.is_committed());
+    assert!(!handle.commit(), "a commit after an accepted cancellation fails");
+    assert!(!handle.is_committed());
+}
 #[test]
 fn command_line_accepts_inno_flags() {
     let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from));

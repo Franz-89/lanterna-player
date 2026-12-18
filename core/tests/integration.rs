@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, ProjectionKind,
-    ProjectionOverride, ProjectionSource, RenderHost, ResumeRules, ResumeStore, SeekPrecision, Settings, StereoLayout, SubtitleMode,
+    ProjectionOverride, ProjectionSource, RenderHost, ResumeRules, ResumeStore, SeekPrecision, Settings, StereoLayout, SubtitleMode, SubtitleSize,
     ThumbnailGenerator, Track, TrackKind, ViewState,
 };
 
@@ -94,6 +94,7 @@ struct Recorder {
     log: Mutex<Vec<(Instant, Ev)>>,
     tracks_changed: Mutex<Vec<Vec<Track>>>,
     projections: Mutex<Vec<Projection>>,
+    slow_notices: AtomicUsize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +128,9 @@ impl PlayerListener for Recorder {
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.projections.lock().unwrap().push(projection);
+    }
+    fn on_slow_playback(&self) {
+        self.slow_notices.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -307,6 +311,157 @@ fn track_choice_is_applied_on_file_loaded() {
         wait_for(10, "subtitle on", || f.player.state().subtitle_track.is_some());
         f.player.select_subtitle(None).unwrap();
         wait_for(10, "subtitle off", || f.player.state().subtitle_track.is_none());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn file_preferences_restore_with_position_memory_off() {
+    run(60, |dll| {
+        let media = "multi-audio-subs.mkv";
+        if !sample_or_skip(media) {
+            return;
+        }
+        let f = start(&dll, |c| {
+            c.settings.remember_position = false;
+            c.settings.subtitle_mode = SubtitleMode::Always;
+        });
+        let info = open_and_wait(&f, media);
+        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        f.player.select_audio(ita).unwrap();
+        f.player.select_subtitle(None).unwrap();
+        f.player.set_subtitle_delay(-0.25).unwrap();
+        f.player.set_audio_delay(0.125).unwrap();
+        assert!(f.player.set_rotation(45).is_err());
+        f.player.set_rotation(90).unwrap();
+        let prefs = f.player.file_preferences();
+        assert_eq!(prefs.sub_delay, Some(-0.25));
+        assert_eq!(prefs.audio_delay, Some(0.125));
+        assert_eq!(prefs.rotation, Some(90));
+        assert!(ResumeStore::load(f.data.path()).is_empty());
+        f.player.shutdown();
+        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media)), prefs);
+
+        let mut cfg = PlayerConfig::new(dll, f.data.path().to_path_buf());
+        cfg.settings.audio_languages = vec!["en".into()];
+        cfg.settings.remember_position = false;
+        cfg.settings.subtitle_mode = SubtitleMode::Always;
+        let rec = Arc::new(Recorder::default());
+        let p = Player::new(cfg, rec.clone()).unwrap();
+        let delay = |name| p.mpv_property(name).unwrap().parse::<f64>().unwrap();
+        p.open(&sample(media)).unwrap();
+        wait_for(20, "file loaded", || rec.loaded.lock().unwrap().len() == 1);
+        assert_eq!(rec.loaded.lock().unwrap()[0].resume_position, None);
+        assert_eq!(rec.loaded.lock().unwrap()[0].video_rotation, 90);
+        assert_eq!(p.state().audio_track, Some(ita));
+        assert_eq!(p.state().subtitle_track, None);
+        assert_eq!(delay("sub-delay"), -0.25);
+        assert_eq!(delay("audio-delay"), 0.125);
+        assert_eq!(p.mpv_property("video-rotate").unwrap(), "90");
+        p.set_rotation(0).unwrap();
+        assert_eq!(p.file_preferences().rotation, None);
+        p.open(&sample("h264-1080p.mp4")).unwrap();
+        wait_for(20, "different file loaded", || rec.loaded.lock().unwrap().len() == 2);
+        assert_eq!(delay("sub-delay"), 0.0);
+        assert_eq!(delay("audio-delay"), 0.0);
+        assert_eq!(p.mpv_property("video-rotate").unwrap(), "0");
+        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media)).rotation, None);
+        p.shutdown();
+    });
+}
+
+#[test]
+fn video_rotation_includes_the_files_own_rotation_metadata() {
+    run(30, |dll| {
+        let media = "rotated-90.mp4";
+        if !sample_or_skip(media) {
+            return;
+        }
+        let f = start(&dll, |c| c.settings.remember_position = false);
+        let info = open_and_wait(&f, media);
+        let source = f.player.source_rotation().unwrap();
+        assert!(matches!(source, 90 | 270), "source rotation {source}");
+        assert_eq!(info.video_rotation, source);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn playback_settings_apply_at_startup_and_update_live() {
+    run(30, |dll| {
+        let f = start(&dll, |c| {
+            c.settings.subtitle_scale = SubtitleSize::Large;
+            c.settings.subtitle_background = true;
+            c.settings.audio_device = Some("null/test-device".into());
+            c.settings.clearer_dialogue = true;
+            c.mpv_options.push(("af".into(), "@other:volume=0.5".into()));
+        });
+        let property = |name| f.player.mpv_property(name).unwrap();
+        assert_eq!(property("sub-scale").parse::<f64>().unwrap(), 1.25);
+        assert_eq!(property("sub-border-style"), "background-box");
+        assert_eq!(property("sub-ass-override"), "scale");
+        assert_eq!(property("audio-device"), "null/test-device");
+        assert!(property("af").contains("@other"));
+        assert!(property("af").contains("@lanterna-dialogue"));
+
+        f.player.update_settings(Settings::default()).unwrap();
+        assert_eq!(property("sub-scale").parse::<f64>().unwrap(), 1.0);
+        assert_eq!(property("sub-border-style"), "outline-and-shadow");
+        assert_eq!(property("sub-ass-override"), "scale");
+        assert_eq!(property("audio-device"), "auto");
+        assert!(property("af").contains("@other"));
+        assert!(!property("af").contains("@lanterna-dialogue"));
+
+        f.player.update_settings(Settings { clearer_dialogue: true, ..Settings::default() }).unwrap();
+        assert!(property("af").contains("@other"));
+        assert!(property("af").contains("@lanterna-dialogue"));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn clearer_dialogue_follows_the_audio_track_channel_count() {
+    fn write_silent_wave(path: &Path, channels: u16) {
+        let rate = 48_000_u32;
+        let frame_bytes = channels * 2;
+        let data_bytes = rate * u32::from(frame_bytes) * 5;
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((36 + data_bytes).to_le_bytes());
+        wave.extend(b"WAVEfmt ");
+        wave.extend(16_u32.to_le_bytes()); // PCM format chunk size.
+        wave.extend(1_u16.to_le_bytes()); // PCM format tag.
+        wave.extend(channels.to_le_bytes());
+        wave.extend(rate.to_le_bytes());
+        wave.extend((rate * u32::from(frame_bytes)).to_le_bytes());
+        wave.extend(frame_bytes.to_le_bytes());
+        wave.extend(16_u16.to_le_bytes());
+        wave.extend(b"data");
+        wave.extend(data_bytes.to_le_bytes());
+        wave.resize(44 + data_bytes as usize, 0);
+        std::fs::write(path, wave).unwrap();
+    }
+
+    run(30, |dll| {
+        let f = start(&dll, |c| {
+            c.settings.clearer_dialogue = true;
+            c.mpv_options.push(("audio-channels".into(), "stereo".into()));
+            c.mpv_options.push(("ad-lavc-downmix".into(), "no".into()));
+            c.mpv_options.push(("pause".into(), "yes".into()));
+        });
+        let surround = f.data.path().join("surround.wav");
+        let stereo = f.data.path().join("stereo.wav");
+        write_silent_wave(&surround, 6);
+        write_silent_wave(&stereo, 2);
+        f.player.open(&surround).unwrap();
+        let has_downmix = || f.player.mpv_property("af").unwrap().contains("pan=stereo");
+        wait_for(10, "surround audio downmix", has_downmix);
+        let surround_id = f.player.state().audio_track.unwrap();
+        f.player.mpv_command(&["audio-add", stereo.to_str().unwrap(), "select"]).unwrap();
+        wait_for(10, "stereo audio compressor", || {
+            f.player.state().audio_track.is_some_and(|id| id != surround_id) && !has_downmix()
+        });
+        f.player.select_audio(surround_id).unwrap();
+        wait_for(10, "surround downmix restored", has_downmix);
         f.player.shutdown();
     });
 }
@@ -567,6 +722,97 @@ fn folder_navigation_walks_natural_order() {
         assert!(f.player.previous_in_folder().unwrap());
         wait_for(20, "back to ep2", || f.rec.loaded.lock().unwrap().len() == 3);
         f.player.shutdown();
+    });
+}
+
+#[test]
+fn explicit_playlist_replaces_folder_order_and_can_repeat() {
+    run(90, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::copy(sample("multi-audio-subs.mkv"), path).unwrap();
+        }
+        let f = start(&dll, |_| {});
+        f.player.set_repeat(lanterna_core::Repeat::Folder).unwrap();
+        f.player.open_files([&paths[2], &paths[0]]).unwrap();
+        wait_for(20, "ep10 loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(f.rec.loaded.lock().unwrap()[0].path.ends_with("ep10.mkv"));
+        assert_eq!(f.player.folder_position(), Some((0, 2)));
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "ep1 loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].path.ends_with("ep1.mkv"));
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "ep10 loaded again", || f.rec.loaded.lock().unwrap().len() == 3);
+        assert!(f.rec.loaded.lock().unwrap()[2].path.ends_with("ep10.mkv"));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn playlist_jump_keeps_playback_order_and_ignores_a_stale_row() {
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::copy(sample("multi-audio-subs.mkv"), path).unwrap();
+        }
+        let f = start(&dll, |_| {});
+        f.player.open_files([&paths[2], &paths[0], &paths[1]]).unwrap();
+        wait_for(20, "first playlist file loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(!f.player.play_playlist_item(2, &paths[0]).unwrap());
+        assert!(f.player.play_playlist_item(2, &paths[1]).unwrap());
+        wait_for(20, "selected playlist file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].path.ends_with("ep2.mkv"));
+        let list = f.player.playlist().unwrap();
+        assert_eq!(list.index(), 2);
+        assert_eq!(list.items(), [paths[2].clone(), paths[0].clone(), paths[1].clone()]);
+        f.player.set_shuffle(true).unwrap();
+        let shuffled = f.player.playlist().unwrap();
+        assert_eq!(shuffled.index(), 0);
+        assert_eq!(shuffled.current(), Some(paths[1].as_path()));
+    });
+}
+
+#[test]
+fn ab_loop_is_active_only_for_its_file() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "first frame", || f.rec.restarts.load(Ordering::SeqCst) != 0);
+        let prop = |name| f.player.mpv_property(name).unwrap();
+        f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
+        assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
+        assert_eq!(prop("ab-loop-b").parse::<f64>().unwrap(), 2.0);
+        f.player.set_ab_loop("stale path", None).unwrap();
+        assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
+        f.player.set_ab_loop(&info.path, None).unwrap();
+        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+        f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+    });
+}
+
+#[test]
+fn automatic_deinterlacing_only_activates_for_interlaced_video() {
+    let interlaced = "mpeg2-interlaced.ts";
+    let progressive = "h264-1080p.mp4";
+    if ![interlaced, progressive].into_iter().all(sample_or_skip) {
+        return;
+    }
+    run(60, move |dll| {
+        let f = start(&dll, |_| {});
+        assert_eq!(f.player.mpv_property("deinterlace").unwrap(), "auto");
+        for (sample, expected) in [(progressive, "no"), (interlaced, "yes"), (progressive, "no")] {
+            let restarts = f.rec.restarts.load(Ordering::SeqCst);
+            open_and_wait(&f, sample);
+            wait_for(10, "automatic deinterlacing", || {
+                f.rec.restarts.load(Ordering::SeqCst) > restarts
+                    && f.player.mpv_property("deinterlace-active").is_ok_and(|value| value == expected)
+            });
+            eprintln!("{sample}: deinterlace-active={expected}");
+        }
     });
 }
 
@@ -983,6 +1229,10 @@ fn media_info_and_state_report_the_projection() {
         assert_eq!(f.player.projection(), Projection::flat());
         assert_eq!(f.player.view(), ViewState::default());
         assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        f.player.set_aspect_override(Some(4.0 / 3.0)).unwrap();
+        f.player.set_fill_screen(true).unwrap();
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 1.0);
+        assert!(f.player.mpv_property("video-aspect-override").unwrap().parse::<f64>().unwrap() > 1.3);
 
         let info = open_and_wait(&f, "360-equirect-mono.mp4");
         assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
@@ -991,12 +1241,15 @@ fn media_info_and_state_report_the_projection() {
         // Shader on, output stretched to the window for the shader.
         assert!(f.player.mpv_property("glsl-shaders").unwrap().contains("equirect.glsl"));
         assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        f.player.set_fill_screen(true).unwrap();
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 0.0);
 
         // Back to a flat file: everything restored.
         let info = open_and_wait(&f, "h264-1080p.mp4");
         assert_eq!(info.projection, Projection::flat());
         assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
         assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 0.0);
 
         // MKV, V1 (initial heading 90) and top-bottom stereo.
         assert_eq!(open_and_wait(&f, "360-equirect-mono.mkv").projection.kind, ProjectionKind::Equirectangular);
@@ -1315,6 +1568,41 @@ fn render_mode_reports_projection_without_shader() {
     });
 }
 
+#[test]
+fn cast_media_describes_the_loaded_file() {
+    use lanterna_core::cast::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
+    if !sample_or_skip("multi-audio-subs.mkv") || !sample_or_skip("hevc10-hdr10-2160p.mp4") {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let m = f.player.cast_media().unwrap();
+        assert_eq!(m.container, Container::Matroska);
+        assert!(m.duration.is_some_and(|d| d > 0.0));
+        let v = m.video.as_ref().expect("video");
+        assert_eq!(v.codec, VideoCodec::H264);
+        assert_eq!(v.bit_depth, 8);
+        assert_eq!(v.hdr, Hdr::Sdr);
+        let audio_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
+        let sub_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).count();
+        assert_eq!((m.audio.len(), m.subtitles.len()), (audio_tracks, sub_tracks));
+        assert!(m.audio.len() >= 2 && m.audio.iter().all(|a| a.channels >= 1));
+        assert!(m.audio.iter().any(|a| matches!(a.codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Mp3 | AudioCodec::Opus)));
+        assert!(m.subtitles.iter().any(|s| s.is_text()));
+        eprintln!("multi-audio-subs.mkv: {m:?}");
+
+        open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
+        let m = f.player.cast_media().unwrap();
+        eprintln!("hevc10-hdr10-2160p.mp4: {m:?}");
+        assert_eq!(m.container, Container::Mp4);
+        let v = m.video.as_ref().expect("video");
+        assert_eq!((v.codec.clone(), v.width, v.height, v.bit_depth, v.hdr), (VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10));
+        let _ = SubCodec::Srt;
+        f.player.shutdown();
+    });
+}
+
 struct NoopHost;
 impl RenderHost for NoopHost {
     fn get_proc_address(&self, _name: String) -> u64 {
@@ -1328,6 +1616,32 @@ fn renderer_needs_render_api_mode() {
     run(30, |dll| {
         let f = start(&dll, |_| {});
         assert!(matches!(f.player.attach_gl_renderer(Arc::new(NoopHost)), Err(CoreError::InvalidArgument(_))));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn cast_media_container_of_audio_samples() {
+    use lanterna_core::cast::{AudioCodec, Container};
+    let names = ["audio/cover-embedded.mp3", "audio/flac-folder/track.flac", "audio/audiobook.m4b", "audio/no-cover.opus"];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    run(90, move |dll| {
+        let f = start(&dll, |_| {});
+        let mut got = Vec::new();
+        for n in names {
+            open_and_wait(&f, n);
+            let format = f.player.mpv_property("file-format").unwrap();
+            let m = f.player.cast_media().unwrap();
+            eprintln!("{n}: file-format={format:?} -> {:?} audio={:?} video={:?}", m.container, m.audio.iter().map(|a| a.codec.clone()).collect::<Vec<_>>(), m.video.is_some());
+            assert!(m.video.is_none(), "cover art is not video: {n}");
+            got.push((m.container, m.audio[0].codec.clone()));
+        }
+        assert_eq!(got[0], (Container::Mp3, AudioCodec::Mp3));
+        assert_eq!(got[1], (Container::Flac, AudioCodec::Flac));
+        assert_eq!(got[2], (Container::Mp4, AudioCodec::Aac));
+        assert_eq!(got[3], (Container::Ogg, AudioCodec::Opus));
         f.player.shutdown();
     });
 }
@@ -1478,4 +1792,640 @@ mod gl {
             }
         });
     }
+}
+
+#[test]
+fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
+    use lanterna_core::insta360::{self, Layout};
+    let names = [
+        "insta360/VID_20990101_000000_00_001.insv",
+        "insta360/VID_20990101_000000_10_001.insv",
+        "insta360/VID_20990101_000001_00_002.insv",
+        "insta360/LRV_20990101_000000_11_001.insv",
+        "insta360/VID_20990101_000002_00_003.insv",
+    ];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    let info = |i: usize| insta360::inspect(&sample(names[i])).unwrap_or_else(|| panic!("{} not recognised", names[i]));
+
+    for i in [0, 1] {
+        let a = info(i);
+        assert_eq!(a.layout, Layout::PairOfFiles { primary: sample(names[0]), twin: Some(sample(names[1])) }, "{}", names[i]);
+        assert_eq!(a.video_tracks.len(), 1);
+        let t = a.trailer.as_ref().expect("the pair shares the trailer of the _00_ file");
+        assert_eq!(t.model.as_deref(), Some("Insta360 Synthetic"));
+        assert_eq!(t.version, 3);
+        let c = t.calibration.as_ref().expect("calibration");
+        assert_eq!((c.eq_width, c.eq_height), (1920, 960));
+        let (l0, l1) = (c.scaled(0, 960), c.scaled(1, 960));
+        for l in [l0, l1] {
+            assert_eq!((l.cx, l.cy, l.radius, l.angles), (480.0, 480.0, 456.0, [0.0, 0.0, 90.0]));
+        }
+    }
+    assert!(info(0).has_audio);
+
+    let two = info(2);
+    assert_eq!(two.layout, Layout::TwoTracks);
+    assert_eq!(two.video_tracks.len(), 2);
+    assert!(two.trailer.as_ref().and_then(|t| t.calibration.as_ref()).is_some());
+
+    let lrv = info(3);
+    assert_eq!(lrv.layout, Layout::SideBySide);
+    assert_eq!((lrv.video_tracks[0].width, lrv.video_tracks[0].height), (1920, 960));
+    assert_eq!(lrv.trailer.as_ref().and_then(|t| t.model.as_deref()), Some("Insta360 Synthetic"));
+
+    let lonely = info(4);
+    assert_eq!(lonely.layout, Layout::PairOfFiles { primary: sample(names[4]), twin: None });
+    assert!(lonely.trailer.is_some());
+}
+
+#[test]
+fn a_dji_osv_sample_is_detected_as_dual_fisheye_with_nominal_lenses_and_no_level() {
+    if !sample_or_skip(OSV_SAMPLE) {
+        return;
+    }
+    let p = lanterna_core::projection::detect(&sample(OSV_SAMPLE)).expect("osv detected");
+    assert_eq!((p.kind, p.source), (ProjectionKind::DualFisheye, ProjectionSource::Metadata));
+    assert!(p.is_360());
+    let d = p.lenses.expect("lens geometry");
+    assert_eq!(d.level, None);
+    assert_eq!(d, lanterna_core::projection::DualFisheye::nominal(200.0));
+}
+
+#[test]
+fn synthetic_insta360_samples_are_detected_as_dual_fisheye_with_their_lens_geometry() {
+    let names = [
+        "insta360/VID_20990101_000000_00_001.insv",
+        "insta360/VID_20990101_000000_10_001.insv",
+        "insta360/VID_20990101_000001_00_002.insv",
+        "insta360/LRV_20990101_000000_11_001.insv",
+        "insta360/VID_20990101_000002_00_003.insv",
+    ];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    for n in names {
+        let p = lanterna_core::projection::detect(&sample(n)).unwrap_or_else(|| panic!("{n} not detected"));
+        assert_eq!((p.kind, p.source, p.yaw, p.pitch, p.roll), (ProjectionKind::DualFisheye, ProjectionSource::Metadata, 0.0, 0.0, 0.0), "{n}");
+        assert!(p.is_360(), "{n}");
+        let l = p.lenses.expect("lens geometry").lenses;
+        // The calibration of the samples: circles centred in their halves, radius 456/960 at 95 degrees.
+        for (i, lens) in l.iter().enumerate() {
+            assert!((lens.u - [0.25, 0.75][i]).abs() < 1e-9 && (lens.v - 0.5).abs() < 1e-9, "{n} lens {i}: {lens:?}");
+            assert!((lens.radius - 0.475).abs() < 1e-9 && lens.half_fov == 95.0, "{n} lens {i}: {lens:?}");
+            assert_eq!((lens.yaw, lens.pitch, lens.roll), ([0.0, 180.0][i], 0.0, 0.0), "{n} lens {i}");
+        }
+    }
+}
+
+// --- Insta360 files: both lenses merged ------------------------------------------------------------
+
+const INSTA_PAIR: &str = "insta360/VID_20990101_000000_00_001.insv";
+const INSTA_PAIR_SECOND: &str = "insta360/VID_20990101_000000_10_001.insv";
+const INSTA_TWO_TRACKS: &str = "insta360/VID_20990101_000001_00_002.insv";
+const INSTA_LRV: &str = "insta360/LRV_20990101_000000_11_001.insv";
+const INSTA_LONE: &str = "insta360/VID_20990101_000002_00_003.insv";
+/// A DJI Osmo 360 style file: two video tracks, no Insta360 trailer.
+const OSV_SAMPLE: &str = "insta360/CAM_20990101000000_0001_D.OSV";
+
+fn insta_samples_present() -> bool {
+    [INSTA_PAIR, INSTA_PAIR_SECOND, INSTA_TWO_TRACKS, INSTA_LRV, INSTA_LONE].iter().all(|n| sample_or_skip(n))
+}
+
+/// Waits for the first frame and returns the size mpv really plays.
+fn played_size(f: &Fixture) -> (i64, i64) {
+    wait_for(20, "first frame", || f.player.mpv_property("video-params/w").is_ok());
+    let n = |k: &str| f.player.mpv_property(k).unwrap().parse::<i64>().unwrap();
+    (n("video-params/w"), n("video-params/h"))
+}
+
+fn assert_merged_and_playing(f: &Fixture, info: &MediaInfo) {
+    assert_eq!(played_size(f), (1920, 960));
+    assert_eq!((info.video_width, info.video_height), (1920, 960));
+    assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+    assert!(!info.insta360_missing_twin);
+    wait_for(10, "playback advances", || f.player.state().position > 0.3);
+    f.player.seek_absolute(1.0).unwrap();
+    wait_for(10, "seek lands", || (f.player.state().position - 1.0).abs() < 0.5 && f.rec.restarts.load(Ordering::SeqCst) > 1);
+    wait_for(10, "playback goes on after the seek", || f.player.state().position > 1.3);
+    assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
+}
+
+#[test]
+fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_merged_and_playing(&f, &info);
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
+        assert_eq!(f.player.mpv_property("current-tracks/audio/id").unwrap(), "1");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn opening_the_second_file_of_a_pair_plays_the_first_with_the_same_identity() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR_SECOND);
+        assert_merged_and_playing(&f, &info);
+        assert_eq!(Path::new(&info.path), sample(INSTA_PAIR), "mpv plays the _00_ file");
+        // The playlist holds the pair once, as the _00_ file.
+        let list = f.player.playlist().expect("playlist");
+        assert_eq!(list.current(), Some(sample(INSTA_PAIR).as_path()));
+        assert!(!list.items().contains(&sample(INSTA_PAIR_SECOND)));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_file_with_two_video_tracks_opens_merged() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
+        assert_merged_and_playing(&f, &info);
+        assert_eq!(f.player.mpv_property("external-files").unwrap_or_default(), "");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_dji_osv_file_opens_merged_with_audio_and_seeking() {
+    if !sample_or_skip(OSV_SAMPLE) {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, OSV_SAMPLE);
+        assert_merged_and_playing(&f, &info);
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
+        assert_eq!(info.projection.lenses.map(|d| d.level), Some(None));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn an_insta360_preview_opens_without_a_filter_graph() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_LRV);
+        assert_merged_and_playing(&f, &info);
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "auto-safe");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_pair_with_a_missing_file_plays_one_lens_and_says_so() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_LONE);
+        assert_eq!(played_size(&f), (1920, 960), "the lens image is padded to the width of two");
+        assert!(info.insta360_missing_twin);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        wait_for(10, "playback advances", || f.player.state().position > 0.3);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn files_opened_after_an_insta360_one_get_no_leftover_options() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_eq!(played_size(&f), (1920, 960));
+        let info2 = open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!((info2.video_width, info2.video_height), (1920, 1080));
+        assert!(!info2.insta360_missing_twin);
+        assert_eq!(info2.projection.kind, ProjectionKind::Flat);
+        wait_for(10, "first frame of the normal file", || f.player.mpv_property("video-params/h").is_ok_and(|h| h == "1080"));
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        assert_eq!(f.player.mpv_property("external-files").unwrap_or_default(), "");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "auto-safe");
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio));
+        assert!(info2.tracks.iter().all(|t| !t.external));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_hardware_decoding_setting_picks_the_copy_variant_or_software_for_merged_files() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |c| c.settings.hardware_decoding = false);
+        open_and_wait(&f, INSTA_PAIR);
+        assert_eq!(played_size(&f), (1920, 960));
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "no");
+        let _ = open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "no");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn paths_with_option_separators_still_merge() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let odd = dir.path().join("a,b;[c]=d %5%");
+        std::fs::create_dir(&odd).unwrap();
+        let first = odd.join("VID_20990101_000000_00_001.insv");
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        std::fs::copy(sample(INSTA_PAIR_SECOND), odd.join("VID_20990101_000000_10_001.insv")).unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&first).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        assert_eq!(played_size(&f), (1920, 960));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn choosing_another_audio_track_does_not_disturb_a_merged_file() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_eq!(played_size(&f), (1920, 960));
+        // The audio of the other file is not offered, and asking for it changes nothing.
+        assert!(info.tracks.iter().all(|t| !(t.external && t.kind == TrackKind::Audio)), "{:?}", info.tracks);
+        f.player.select_audio(2).unwrap();
+        let at = f.player.state().position;
+        wait_for(10, "playback goes on", || f.player.state().position > at + 0.3);
+        assert_eq!(f.player.mpv_property("current-tracks/audio/id").unwrap(), "1");
+        assert!(f.rec.errors.lock().unwrap().is_empty());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn deciding_how_to_open_an_insta360_file_takes_well_under_a_frame() {
+    if !insta_samples_present() {
+        return;
+    }
+    let path = sample(INSTA_PAIR);
+    let t = Instant::now();
+    for _ in 0..20 {
+        assert!(lanterna_core::insta360::inspect(&path).is_some());
+    }
+    let each = t.elapsed() / 20;
+    eprintln!("insta360::inspect of a pair: {each:?}");
+    assert!(each < Duration::from_millis(50), "{each:?}");
+}
+
+#[test]
+fn changing_hardware_decoding_while_a_merged_file_plays_reaches_the_next_file() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, INSTA_PAIR);
+        assert_eq!(played_size(&f), (1920, 960));
+        let s = Settings {
+            audio_languages: vec!["en".into()],
+            subtitle_languages: vec!["it".into()],
+            hardware_decoding: false,
+            ..Settings::default()
+        };
+        f.player.update_settings(s).unwrap();
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "no");
+        f.player.shutdown();
+    });
+}
+
+// --- Insta360 files: seek-bar thumbnails --------------------------------------------------------------
+
+/// (width, height) from the first start-of-frame marker of a JPEG.
+fn jpeg_size(bytes: &[u8]) -> (u32, u32) {
+    let mut i = 2;
+    while i + 9 < bytes.len() {
+        assert_eq!(bytes[i], 0xFF, "not a JPEG marker at {i}");
+        let marker = bytes[i + 1];
+        let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+            return (w, h);
+        }
+        i += 2 + len;
+    }
+    panic!("no frame header");
+}
+
+#[test]
+fn insta360_thumbnails_show_a_cropped_16_9_picture_instead_of_the_raw_circles() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(120, |dll| {
+        let lib = MpvLib::load(&dll).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let generator = ThumbnailGenerator::new(lib, cache.path()).unwrap();
+        for name in [INSTA_PAIR, INSTA_PAIR_SECOND, INSTA_TWO_TRACKS, INSTA_LRV] {
+            let thumb = generator.thumbnail_at(&sample(name), 0.0).unwrap();
+            assert_eq!(jpeg_size(&std::fs::read(&thumb).unwrap()), (320, 180), "{name}");
+        }
+        // A plain video keeps its own shape.
+        let plain = generator.thumbnail_at(&sample("h264-1080p.mp4"), 0.0).unwrap();
+        assert_eq!(jpeg_size(&std::fs::read(&plain).unwrap()), (320, 180));
+    });
+}
+
+#[test]
+fn a_pair_whose_second_file_is_unreadable_plays_one_lens_with_the_matching_geometry() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("VID_20990101_000000_00_001.insv");
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        std::fs::write(dir.path().join("VID_20990101_000000_10_001.insv"), b"not an mp4").unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&first).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        assert_eq!(played_size(&f), (1920, 960));
+        assert!(info.insta360_missing_twin);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_slow_pc_switches_to_the_lrv_next_to_the_file_and_keeps_the_original_identity() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_merged_and_playing(&f, &info);
+        assert!(!info.insta360_preview);
+        f.player.set_view(40.0, 10.0, 80.0).unwrap();
+        let view = f.player.view();
+        f.player.seek_absolute(1.0).unwrap();
+        wait_for(10, "seek lands", || (f.player.state().position - 1.0).abs() < 0.5);
+        f.player.simulate_slow_playback();
+        wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        let preview = f.rec.loaded.lock().unwrap()[1].clone();
+        assert!(preview.insta360_preview && !preview.insta360_missing_twin);
+        assert_eq!(preview.path, info.path, "identity of the original");
+        assert_eq!(preview.projection.kind, ProjectionKind::DualFisheye);
+        assert_eq!((preview.video_width, preview.video_height), (info.video_width, info.video_height));
+        assert_eq!(preview.resume_position, None);
+        wait_for(20, "first frame of the preview", || f.player.mpv_property("video-params/w").is_ok());
+        assert!(f.player.mpv_property("path").unwrap().contains("LRV_"), "the preview file is the one playing");
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        assert_eq!(f.player.state().path.as_deref(), Some(info.path.as_str()));
+        assert_eq!(f.player.view(), view, "same view direction");
+        wait_for(10, "playback goes on from the same position", || f.player.state().position > 0.8);
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);
+        assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
+        // Checked once: another forced decision on the preview does nothing.
+        f.player.simulate_slow_playback();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 2);
+        f.player.shutdown();
+    });
+}
+
+/// The three files of the pair sample and its preview, copied into a fresh folder.
+fn insta_folder_with_preview() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for n in [INSTA_PAIR, INSTA_PAIR_SECOND, INSTA_LRV] {
+        std::fs::copy(sample(n), dir.path().join(Path::new(n).file_name().unwrap())).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_preview_that_cannot_load_falls_back_to_the_original_at_the_same_position_and_says_so_once() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = insta_folder_with_preview();
+        let f = start(&dll, |_| {});
+        f.player.open(&dir.path().join("VID_20990101_000000_00_001.insv")).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        assert_merged_and_playing(&f, &info);
+        // The preview was found when the file was opened; it is gone when it is needed.
+        std::fs::remove_file(dir.path().join("LRV_20990101_000000_11_001.insv")).unwrap();
+        f.player.simulate_slow_playback();
+        wait_for(20, "the original loaded again", || f.rec.loaded.lock().unwrap().len() == 2);
+        let again = f.rec.loaded.lock().unwrap()[1].clone();
+        assert!(!again.insta360_preview);
+        assert_eq!(again.path, info.path);
+        assert_eq!(again.resume_position, None);
+        wait_for(10, "the slow-playback notice", || f.rec.slow_notices.load(Ordering::SeqCst) == 1);
+        assert_eq!(played_size(&f), (1920, 960), "the merged original plays");
+        wait_for(10, "playback goes on from the same position", || f.player.state().position > 0.8);
+        assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
+        assert!(!f.rec.eof.lock().unwrap().contains(&EndReason::Error));
+        // Neither a second preview attempt nor a second notice, whoever asks.
+        f.player.simulate_slow_playback();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 2);
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 1);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_slow_verdict_about_a_file_that_was_replaced_is_dropped() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_merged_and_playing(&f, &info);
+        let old = f.player.file_generation();
+        let next = open_and_wait(&f, INSTA_TWO_TRACKS);
+        assert_merged_and_playing(&f, &next);
+        // The late verdict is about the pair, which has a preview: it must neither switch the two-track
+        // file to it nor give a notice.
+        f.player.simulate_slow_playback_of(old);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 2, "no preview switch");
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);
+        assert_ne!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn casting_describes_the_original_while_the_preview_plays() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_merged_and_playing(&f, &info);
+        let original = f.player.cast_media().unwrap();
+        f.player.simulate_slow_playback();
+        wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        wait_for(20, "first frame of the preview", || f.player.mpv_property("path").is_ok_and(|p| p.contains("LRV_")));
+        assert_eq!(f.player.cast_media().unwrap(), original);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_speed_watch_looks_again_when_playback_resumes_after_the_end() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
+        assert_merged_and_playing(&f, &info);
+        wait_for(10, "watching", || f.player.speed_watch_running());
+        wait_for(20, "the end of the file", || !f.rec.eof.lock().unwrap().is_empty());
+        wait_for(5, "the watch rests at the end", || !f.player.speed_watch_running());
+        f.player.seek_absolute(0.5).unwrap();
+        wait_for(10, "watching again after the seek back", || f.player.speed_watch_running());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn opening_the_second_file_of_a_pair_whose_first_file_is_unusable_makes_it_the_playlist_entry() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("VID_20990101_000000_00_001.insv"), b"not an mp4").unwrap();
+        let second = dir.path().join("VID_20990101_000000_10_001.insv");
+        std::fs::copy(sample(INSTA_PAIR_SECOND), &second).unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&second).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        assert_eq!(Path::new(&info.path), second, "the file that plays");
+        let list = f.player.playlist().expect("playlist");
+        assert_eq!(list.current(), Some(second.as_path()), "the entry is the file that plays");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn selecting_a_playlist_entry_keeps_the_entry_equal_to_the_file_that_plays() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("VID_20990101_000000_00_001.insv");
+        std::fs::copy(sample(INSTA_PAIR), &first).unwrap();
+        std::fs::copy(sample(INSTA_PAIR_SECOND), dir.path().join("VID_20990101_000000_10_001.insv")).unwrap();
+        let other = dir.path().join("VID_20990101_000001_00_002.insv");
+        std::fs::copy(sample(INSTA_TWO_TRACKS), &other).unwrap();
+        let f = start(&dll, |_| {});
+        f.player.open(&first).unwrap();
+        wait_for(20, "file loaded", || !f.rec.loaded.lock().unwrap().is_empty());
+        assert!(f.player.play_playlist_item(1, &other).unwrap());
+        wait_for(20, "second file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        let info = f.rec.loaded.lock().unwrap()[1].clone();
+        let list = f.player.playlist().expect("playlist");
+        assert_eq!(Path::new(&info.path), other);
+        assert_eq!(list.current(), Some(other.as_path()));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_preview_keeps_the_a_b_loop_and_the_added_subtitles() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
+        let info = open_and_wait(&f, INSTA_PAIR);
+        wait_for(10, "first frame", || f.rec.restarts.load(Ordering::SeqCst) != 0);
+        assert!(f.player.set_ab_loop(&info.path, Some((0.5, 2.5))).unwrap());
+        f.player.add_subtitle_file(&sample("subs.ass")).unwrap();
+        wait_for(10, "external subtitle selected", || f.player.state().subtitle_track.is_some());
+        f.player.simulate_slow_playback();
+        wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].insta360_preview);
+        let prop = |name| f.player.mpv_property(name).unwrap_or_default();
+        wait_for(10, "subtitle file added again", || prop("track-list").contains("subs.ass"));
+        assert!(prop("path").contains("LRV_"));
+        assert_eq!(prop("ab-loop-a").parse::<f64>().ok(), Some(0.5));
+        assert_eq!(prop("ab-loop-b").parse::<f64>().ok(), Some(2.5));
+        wait_for(10, "the subtitle is selected again", || f.player.state().subtitle_track.is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_slow_pc_without_an_lrv_keeps_playing_the_full_file_and_says_so() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
+        assert_merged_and_playing(&f, &info);
+        f.player.simulate_slow_playback();
+        wait_for(10, "notice", || f.rec.slow_notices.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1, "no reload");
+        assert_ne!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn files_that_are_not_merged_are_never_judged_slow() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_LRV);
+        assert_merged_and_playing(&f, &info);
+        f.player.simulate_slow_playback();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        f.player.shutdown();
+    });
 }

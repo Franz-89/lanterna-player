@@ -15,12 +15,21 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// Opens the list of TVs (shown only when one is known).
+    Cast,
     Fullscreen,
     OpenFile,
+    Recent(u8),
     /// Picture-in-Picture only: back to the normal window.
     Restore,
     /// Picture-in-Picture only: close the player.
     Close,
+}
+
+impl WidgetId {
+    pub fn is_empty_state(self) -> bool {
+        matches!(self, Self::OpenFile | Self::Recent(_))
+    }
 }
 
 /// Icon-font code points (Segoe Fluent Icons / Segoe MDL2 Assets share them).
@@ -34,6 +43,7 @@ pub mod glyph {
     pub const VOLUME_LOW: char = '\u{E993}';
     pub const MUTE: char = '\u{E74F}';
     pub const SUBTITLES: char = '\u{E7F0}';
+    pub const TV: char = '\u{E7F4}';
     pub const FULLSCREEN: char = '\u{E740}';
     pub const WINDOWED: char = '\u{E73F}';
     pub const FOLDER: char = '\u{ED25}';
@@ -48,6 +58,8 @@ pub struct Slider {
     pub value: f32,
     /// Buffered extent, 0..1 (seek slider only).
     pub buffered: f32,
+    /// An A marker and optional B endpoint, both in 0..1.
+    pub loop_points: Option<(f32, Option<f32>)>,
     /// Chapter boundaries, 0..1 ascending.
     pub ticks: Vec<f32>,
     pub track_h: f32,
@@ -195,7 +207,9 @@ mod tests {
     fn slider_has_taller_hit_target_and_maps_fractions() {
         let mut s = Widget::new(
             WidgetId::Seek,
-            Kind::Slider(Slider { value: 0.0, buffered: 0.0, ticks: vec![], track_h: 4.0, track_hover_h: 6.0 }),
+            Kind::Slider(Slider {
+                value: 0.0, buffered: 0.0, loop_points: None, ticks: vec![], track_h: 4.0, track_hover_h: 6.0,
+            }),
         );
         s.rect = Rect::new(100.0, 26.0, 400.0, 4.0);
         let ws = vec![s.clone()];

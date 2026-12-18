@@ -290,39 +290,46 @@ impl Registry {
     }
 
     /// Rolls back values already written if any registration step fails.
-    pub(crate) fn register(&self, entries: &[Entry]) -> io::Result<()> {
+    pub(crate) fn register(&self, entries: &[Entry], finalize: impl FnOnce() -> io::Result<()>)
+        -> Result<(), (io::Error, bool)>
+    {
+        let unchanged = |error| (error, true);
         let previous = entries.iter().map(|e| self.raw(&e.key, &e.name))
-            .collect::<io::Result<Vec<_>>>()?;
+            .collect::<io::Result<Vec<_>>>().map_err(unchanged)?;
         let mut absent_keys = std::collections::BTreeSet::new();
         for entry in entries {
             for (end, _) in entry.key.match_indices('\\').chain([(entry.key.len(), "")]) {
                 let key = &entry.key[..end];
-                if !absent_keys.contains(key) && !self.key_exists(key)? {
+                if !absent_keys.contains(key) && !self.key_exists(key).map_err(unchanged)? {
                     absent_keys.insert(key.to_owned());
                 }
             }
         }
-        for (index, entry) in entries.iter().enumerate() {
-            if let Err(error) = self.set(entry) {
-                for (entry, old) in entries[..=index].iter().zip(&previous).rev() {
-                    let result = match old {
-                        Some(value) => self.set_raw(&entry.key, &entry.name, value),
-                        None => self.remove(&Removal::Value(entry.key.clone(), entry.name.clone())),
-                    };
-                    if let Err(rollback) = result {
-                        log::error!("Could not restore registry value {}\\{}: {rollback}", entry.key, entry.name);
-                    }
-                }
-                for key in absent_keys.into_iter().rev() {
-                    if let Err(rollback) = self.remove(&Removal::EmptyKey(key.clone())) {
-                        log::error!("Could not restore registry key {key}: {rollback}");
-                    }
-                }
-                return Err(io::Error::new(error.kind(),
-                    format!("registering {}\\{}: {error}", entry.key, entry.name)));
+        let mut attempted = 0;
+        let result = entries.iter().try_for_each(|entry| {
+            attempted += 1;
+            self.set(entry).map_err(|error| io::Error::new(error.kind(),
+                format!("registering {}\\{}: {error}", entry.key, entry.name)))
+        }).and_then(|()| finalize());
+        let Err(error) = result else { return Ok(()) };
+        let mut restored = true;
+        for (entry, old) in entries[..attempted].iter().zip(&previous).rev() {
+            let result = match old {
+                Some(value) => self.set_raw(&entry.key, &entry.name, value),
+                None => self.remove(&Removal::Value(entry.key.clone(), entry.name.clone())),
+            };
+            if let Err(rollback) = result {
+                restored = false;
+                log::error!("Could not restore registry value {}\\{}: {rollback}", entry.key, entry.name);
             }
         }
-        Ok(())
+        for key in absent_keys.into_iter().rev() {
+            if let Err(rollback) = self.remove(&Removal::EmptyKey(key.clone())) {
+                restored = false;
+                log::error!("Could not restore registry key {key}: {rollback}");
+            }
+        }
+        Err((error, restored))
     }
 }
 

@@ -34,16 +34,22 @@ Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
 cargo build --release -p lanterna -p lanterna-setup
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $release = Join-Path $root 'target\release'
-foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
+foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
     if (-not (Test-Path (Join-Path $release $f))) { throw "Missing $release\$f" }
 }
+# FFmpeg's shared libraries (libmpv and ffmpeg.exe use them); their names carry the major version.
+$ffmpegDlls = foreach ($lib in 'avcodec', 'avformat', 'avutil', 'avfilter', 'swscale', 'swresample') {
+    $dll = Get-ChildItem (Join-Path $release "$lib-*.dll") -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $dll) { throw "Missing $release\$lib-*.dll" }
+    $dll.Name
+}
 
-# Staging folder: the same files the Inno [Files] section installed, plus the uninstaller.
+# Staging folder: the program files, licences and the uninstaller.
 $work = Join-Path $root 'target\installer'
 $stage = Join-Path $work 'stage'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'lanterna-uninstall.exe') {
+foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe') + $ffmpegDlls) {
     Copy-Item (Join-Path $release $f) $stage
 }
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).

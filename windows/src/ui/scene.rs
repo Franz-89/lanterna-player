@@ -9,9 +9,10 @@ use super::bottom_bar::{self, BarMode};
 use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
 use super::thumb::CoverArt;
-use super::{ThumbBitmap, Ui, compass, empty};
+use super::{ThumbBitmap, Ui, empty, orient_sphere};
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
+use lanterna_kit::notice::{self, Severity};
 use crate::util::Rect;
 
 /// The background owns the transform, the foreground owns the changing pixels.
@@ -60,6 +61,11 @@ impl Widgets {
     }
 
     fn sync(&mut self, gfx: &Gfx, parent: &Panel, scale: f32, widgets: &[Widget]) -> Result<()> {
+        for hover in &mut self.highlights {
+            if !widgets.iter().any(|w| w.id == hover.id) {
+                hover.layer.set_opacity(0.0)?;
+            }
+        }
         for w in widgets {
             let opacity = if w.visible && w.enabled && !w.pressed { w.hover_t } else { 0.0 };
             let hover = match self.highlights.iter_mut().find(|h| h.id == w.id) {
@@ -97,6 +103,7 @@ pub(super) struct Scene {
     empty: Panel,
     empty_widgets: Widgets,
     empty_language: Option<Lang>,
+    recent_version: u64,
     top: Panel,
     title: String,
     title_width: f32,
@@ -104,13 +111,17 @@ pub(super) struct Scene {
     bar_widgets: Widgets,
     glyph: Panel,
     playing: bool,
+    status: Glass,
+    status_msg: String,
+    status_width: f32,
     osd: Glass,
     message: String,
     message_width: f32,
+    message_severity: Severity,
     tooltip: Glass,
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
-    compass: Glass,
+    orient: Glass,
     audio: Option<AudioLayer>,
 }
 
@@ -123,6 +134,7 @@ impl Scene {
             empty: Panel::new(&gfx, &gfx.root)?,
             empty_widgets: Widgets::default(),
             empty_language: None,
+            recent_version: 0,
             top: Panel::new(&gfx, &gfx.root)?,
             title: String::new(),
             title_width: 0.0,
@@ -130,13 +142,17 @@ impl Scene {
             bar_widgets: Widgets::default(),
             glyph: Panel::new(&gfx, &gfx.root)?,
             playing: false,
+            status: Glass::new(&gfx)?,
+            status_msg: String::new(),
+            status_width: 0.0,
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
+            message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
             settings: None,
-            compass: Glass::new(&gfx)?,
+            orient: Glass::new(&gfx)?,
             audio: None,
             gfx,
         })
@@ -148,7 +164,7 @@ impl Scene {
             self.audio(ui)?;
         }
         self.controls(ui)?;
-        self.compass(ui)?;
+        self.orient(ui)?;
         self.feedback(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
@@ -160,6 +176,7 @@ impl Scene {
         self.title.clear();
         self.title_width = 0.0;
         self.message.clear();
+        self.status_msg.clear();
         self.bar_widgets.painted.clear();
         Ok(())
     }
@@ -208,26 +225,36 @@ impl Scene {
         let s = ui.scale;
         let opacity = if ui.empty_visible { 1.0 - 0.5 * ui.settings_t() } else { 0.0 };
         self.empty.set_opacity(opacity)?;
-        self.lantern.set_opacity(opacity)?;
+        self.lantern.set_opacity(if ui.shown_recent().is_empty() { opacity } else { 0.0 })?;
         if ui.empty_visible && ui.empty_dirty.get() {
-            let (w, h) = (theme::EMPTY_W, theme::EMPTY_H);
-            let y = (ui.client_dip().1 - h) / 2.0;
-            self.empty.set_offset((ui.client_px.0 as f32 - w * s) / 2.0, y * s)?;
+            let r = ui.empty_rect_px();
+            let (w, h, y) = (r.w / s, r.h / s, r.y / s);
+            self.empty.set_offset(r.x, r.y)?;
             // Keep the lens above the wordmark, leaving room for error feedback
             // even in a minimum-height window. The button never moves independently.
-            let g = theme::LANTERN_SIZE;
-            let base = theme::LANTERN_BASE;
-            let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP)).clamp(0.55, 1.0);
-            self.lantern.paint(&self.gfx, (g, g), s, false, empty::lantern)?;
-            self.lantern.set_scale_about_center(k, g * s, g * s)?;
-            self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
+            if ui.shown_recent().is_empty() {
+                let g = theme::LANTERN_SIZE;
+                let base = theme::LANTERN_BASE;
+                let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP)).clamp(0.55, 1.0);
+                self.lantern.paint(&self.gfx, (g, g), s, false, empty::lantern)?;
+                self.lantern.set_scale_about_center(k, g * s, g * s)?;
+                self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
+            }
             let widgets = &ui.empty_widgets;
             let language = strings::language();
-            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language);
-            self.empty.paint(&self.gfx, (w, h), s, changed, |c| empty::draw(c, widgets))?;
+            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language)
+                || self.recent_version != ui.recent_version;
+            self.empty.paint(&self.gfx, (w, h), s, changed, |c| {
+                if ui.shown_recent().is_empty() {
+                    empty::draw(c, widgets)
+                } else {
+                    empty::draw_recent(c, &self.gfx, w, widgets, ui.shown_recent(), &ui.recent_images)
+                }
+            })?;
             if changed {
                 self.empty_widgets.painted.clone_from(widgets);
                 self.empty_language = Some(language);
+                self.recent_version = ui.recent_version;
             }
             self.empty_widgets.sync(&self.gfx, &self.empty, s, widgets)?;
             ui.empty_dirty.set(false);
@@ -278,24 +305,24 @@ impl Scene {
         Ok(())
     }
 
-    /// The 360 compass fades and slides with the controls; its content is redrawn only when the
+    /// The 360 orient fades and slides with the controls; its content is redrawn only when the
     /// view (or the hover) changed.
-    fn compass(&mut self, ui: &Ui) -> Result<()> {
-        let Some(view) = ui.compass else { return self.compass.back.set_opacity(0.0) };
+    fn orient(&mut self, ui: &Ui) -> Result<()> {
+        let Some(view) = ui.orient else { return self.orient.back.set_opacity(0.0) };
         let t = ui.controls_t;
-        self.compass.back.set_opacity(t)?;
+        self.orient.back.set_opacity(t)?;
         if t <= 0.0 {
             return Ok(());
         }
         let s = ui.scale;
-        let d = theme::COMPASS_SIZE;
-        let r = ui.compass_rect_px();
+        let d = theme::ORIENT_SIZE;
+        let r = ui.orient_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s - slide, d, d);
-        self.compass.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
-        let hot = ui.compass_hot;
-        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| compass::draw(c, d, view, hot))?;
-        ui.compass_dirty.set(false);
+        self.orient.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
+        let hot = ui.orient_hot;
+        self.orient.front.paint(&self.gfx, (d, d), s, ui.orient_dirty.get(), |c| orient_sphere::draw(c, d, view, hot))?;
+        ui.orient_dirty.set(false);
         Ok(())
     }
 
@@ -319,15 +346,42 @@ impl Scene {
             self.glyph.set_offset((cw - g) * s / 2.0, (ch - g) * s / 2.0)?;
             self.glyph.set_scale_about_center(0.78 + 0.32 * settle(p), g * s, g * s)?;
         }
+        let has_status = !ui.status.is_empty();
+        self.status.back.set_opacity(if has_status { 1.0 } else { 0.0 })?;
+        if has_status {
+            let changed = self.status_msg != ui.status;
+            if changed {
+                self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
+            }
+            let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
+            let width = (self.status_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            // Centred over the video; below the message line where that is taken (audio window, small window).
+            let y = if ui.bar.mode == BarMode::Pip {
+                8.0 + h + 8.0
+            } else if ui.audio.is_some() {
+                theme::OSD_TOP + h + 8.0
+            } else {
+                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0)
+            };
+            self.status.place(&self.gfx, s, Rect::new((cw - width) / 2.0, y, width, h), h / 2.0, theme::FLOATING_GLASS)?;
+            self.status.front.paint(&self.gfx, (width, h), s, changed, |c| {
+                c.text(&ui.status, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
+                Ok(())
+            })?;
+            if changed {
+                self.status_msg.clone_from(&ui.status);
+            }
+        }
         let alpha = ui.osd_alpha;
         self.osd.back.set_opacity(alpha)?;
         if alpha > 0.0 && !ui.osd_text.is_empty() {
-            let changed = self.message != ui.osd_text;
+            let severity = ui.osd_severity;
+            let changed = self.message != ui.osd_text || self.message_severity != severity;
             if changed {
                 self.message_width = self.gfx.fonts.measure(&ui.osd_text, &self.gfx.fonts.osd);
             }
             let pad = theme::OSD_PAD_X;
-            let width = (self.message_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            let width = notice::pill_width(self.message_width, severity, cw);
             let h = theme::OSD_PILL_H;
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
@@ -342,11 +396,14 @@ impl Scene {
             let body = Rect::new(x, y - 5.0 * (1.0 - settle(alpha)), width, h);
             self.osd.place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
             self.osd.front.paint(&self.gfx, (width, h), s, changed, |c| {
-                c.text(&ui.osd_text, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
-                Ok(())
+                let lead = severity.icon_extent();
+                c.text(&ui.osd_text, Rect::new(pad + lead, 0.0, notice::text_width(width, severity), h), &c.fonts.osd, theme::TEXT);
+                let icon = theme::OSD_ICON;
+                c.notice_icon(severity, Rect::new(pad, (h - icon) / 2.0, icon, icon))
             })?;
             if changed {
                 self.message.clone_from(&ui.osd_text);
+                self.message_severity = severity;
             }
         }
         Ok(())
@@ -406,14 +463,33 @@ impl Scene {
         let s = ui.scale;
         let r = ui.settings_rect_px();
         let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
-        let height = settings.about.as_ref().map_or(settings.model.height, |a| a.height);
-        let body = Rect::new(r.x / s + slide, r.y / s, theme::SETTINGS_W, height);
-        layer.place(&self.gfx, s, body, theme::SETTINGS_RADIUS, theme::SETTINGS_BG)?;
+        let height = match (&settings.about, &settings.shortcuts, &settings.playlist) {
+            (Some(a), _, _) => a.height,
+            (_, Some(p), _) => p.height,
+            (_, _, Some(p)) => p.height,
+            _ => settings.model.height,
+        };
+        let body = Rect::new(r.x / s + slide, r.y / s, ui.overlay_width(), height);
+        layer.place(
+            &self.gfx,
+            s,
+            body,
+            theme::SETTINGS_RADIUS,
+            theme::SETTINGS_BG,
+        )?;
         layer.back.set_opacity(settings.t)?;
-        layer.front.paint(&self.gfx, (body.w, body.h), s, ui.settings_dirty.get(), |c| match &settings.about {
-            Some(about) => about.draw(c),
-            None => settings.model.draw(c),
-        })?;
+        layer.front.paint(
+            &self.gfx,
+            (body.w, body.h),
+            s,
+            ui.settings_dirty.get(),
+            |c| match (&settings.about, &settings.shortcuts, &settings.playlist) {
+                (Some(about), _, _) => about.draw(c),
+                (_, Some(shortcuts), _) => shortcuts.draw(c),
+                (_, _, Some(playlist)) => playlist.draw(c),
+                _ => settings.model.draw(c),
+            },
+        )?;
         ui.settings_dirty.set(false);
         Ok(())
     }

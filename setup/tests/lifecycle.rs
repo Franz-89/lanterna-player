@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lanterna_setup::registry::{self, Entry, PRODUCT_KEY, UNINSTALL_KEY, Value};
@@ -54,7 +53,17 @@ fn sandbox_paths(root: &Path) -> Paths {
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let registry = self.registry.clear_sandbox();
-        let files = fs::remove_dir_all(&self.root);
+        // Setup leaves the install folder by moving the whole process into the sandbox, and tests run
+        // in parallel in one process: step out again, and retry if another test moved in meanwhile.
+        let mut files = Ok(());
+        for _ in 0..100 {
+            let _ = std::env::set_current_dir(std::env::temp_dir());
+            files = fs::remove_dir_all(&self.root);
+            if files.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         if !std::thread::panicking() {
             registry.unwrap();
             files.unwrap();
@@ -206,6 +215,8 @@ fn running_uninstaller_removes_everything_including_itself() {
         && !sandbox.registry.key_exists(UNINSTALL_KEY).unwrap());
     assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists());
     // The copy that did the work may linger shortly. It must live under the test root.
+    // engine.install above moved this test process into the sandbox temp folder: step out of it first.
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
     wait_until("the copy to exit", || fs::remove_dir_all(&paths.temp_dir).is_ok() || !paths.temp_dir.exists());
 }
 
@@ -295,13 +306,13 @@ fn cancelling_before_the_swap_leaves_the_install_untouched() {
     let cancel = engine.cancel_handle();
     let result = engine.install_with_progress(&upgrade, &InstallOptions::default(), &mut |event| {
         if matches!(event, Progress::Extract { .. }) {
-            cancel.store(true, Ordering::SeqCst);
+            assert!(cancel.request());
         }
     });
     assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(fs::read(paths.install_dir.join("lanterna.exe")).unwrap(), before);
     assert_eq!(fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count(), 1);
-    // The flag is consumed, so the next attempt works.
+    // The cancellation is used up, so the next attempt works.
     engine.install(&upgrade, &InstallOptions::default()).unwrap();
 }
 
@@ -310,7 +321,7 @@ fn start_fake_app(install_dir: &Path) -> std::process::Child {
     let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let exe = install_dir.join("lanterna.exe");
     fs::copy(system.join("System32").join("ping.exe"), &exe).unwrap();
-    Command::new(&exe).args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap()
+    Command::new(&exe).args(["-n", "120", "127.0.0.1"]).current_dir(std::env::temp_dir()).stdout(Stdio::null()).spawn().unwrap()
 }
 
 #[test]
@@ -573,4 +584,102 @@ fn measure_payload() {
             manifest.files.iter().map(|file| file.size).sum::<u64>(),
             start.elapsed().as_secs_f64());
     }
+}
+
+/// A leftover whose file is held open without delete sharing, like an antivirus scan would.
+fn locked_leftover(paths: &Paths) -> (PathBuf, fs::File) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let old = paths.install_dir.parent().unwrap().join(format!("Lanterna.old-{}", random_id().unwrap()));
+    fs::create_dir_all(&old).unwrap();
+    let file = old.join("install-manifest.json");
+    fs::write(&file, "{}").unwrap();
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+    (old, held)
+}
+
+#[test]
+fn a_locked_leftover_never_fails_an_install_and_is_cleaned_later() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    let (old, held) = locked_leftover(&paths);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(old.exists(), "a locked leftover stays for the next run");
+    drop(held);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(!old.exists(), "the next setup removes the leftover");
+}
+
+#[test]
+fn a_locked_leftover_never_fails_an_uninstall() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let (old, held) = locked_leftover(&paths);
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!paths.install_dir.join("lanterna.exe").exists());
+    assert!(old.exists(), "still locked: left for later");
+    drop(held);
+    // A later setup (or uninstall) finishes the job.
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!old.exists());
+}
+
+#[test]
+fn a_briefly_locked_leftover_is_removed_by_retrying() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let (old, held) = locked_leftover(&paths);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    release.join().unwrap();
+    assert!(!old.exists(), "the leftover is retried while the lock is transient");
+}
+
+#[test]
+fn uninstalling_a_migrated_inno_install_removes_the_start_menu_shortcut() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    seed_inno(&sandbox, &paths, true);
+    fs::create_dir_all(&paths.start_menu_dir).unwrap();
+    fs::create_dir_all(&paths.desktop_dir).unwrap();
+    fs::write(paths.start_menu_dir.join("Lanterna.lnk"), "inno start menu shortcut").unwrap();
+    fs::write(paths.desktop_dir.join("Lanterna.lnk"), "inno desktop shortcut").unwrap();
+    engine.install_silent(FIXTURE, None).unwrap();
+    check_shortcut(&paths.start_menu_dir.join("Lanterna.lnk"), &paths.install_dir);
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(!paths.start_menu_dir.join("Lanterna.lnk").exists(), "the Start menu shortcut must go");
+    assert!(!paths.desktop_dir.join("Lanterna.lnk").exists(), "the desktop shortcut must go");
+    let leftovers = fs::read_dir(paths.install_dir.parent().unwrap()).unwrap().count();
+    assert_eq!(leftovers, 0, "no .old/.failed folder may remain");
+}
+
+const CHILD_SANDBOX: &str = "LANTERNA_TEST_CHILD_SANDBOX";
+
+/// Runs inside a child process whose working folder is the install folder. Does nothing otherwise.
+#[test]
+fn child_update_from_the_install_folder() {
+    let Some(root) = std::env::var_os(CHILD_SANDBOX) else { return };
+    let root = PathBuf::from(root);
+    let id = root.file_name().unwrap().to_string_lossy().replacen("LanternaSetupTest-", "", 1);
+    let engine = Engine::new(sandbox_paths(&root), Registry::sandbox(&id).unwrap()).unwrap();
+    engine.install_silent(FIXTURE, None).unwrap();
+}
+
+#[test]
+fn an_update_started_from_the_install_folder_leaves_nothing_behind() {
+    // The auto-updater starts the installer from a shortcut whose working folder is the install
+    // folder. That folder is renamed during the swap, so a handle to it must not stay open. The
+    // working folder is per process, hence the child process.
+    let (sandbox, paths, engine) = shared_sandbox();
+    engine.install_silent(FIXTURE, None).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["child_update_from_the_install_folder", "--exact", "--nocapture"])
+        .env(CHILD_SANDBOX, &sandbox.root)
+        .current_dir(&paths.install_dir).status().unwrap();
+    assert!(status.success(), "the update must succeed from inside the install folder");
+    let leftovers = fs::read_dir(paths.install_dir.parent().unwrap()).unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("Lanterna.old-"))
+        .count();
+    assert_eq!(leftovers, 0, "the previous folder must be removed by the same setup run");
 }

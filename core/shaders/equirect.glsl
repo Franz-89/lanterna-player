@@ -1,4 +1,4 @@
-// Lanterna: equirectangular (360 degree) video -> rectilinear (perspective) view, on the GPU.
+// Lanterna: 360 degree video (equirectangular or dual fisheye) -> rectilinear (perspective) view, on the GPU.
 //
 // One mpv/libplacebo user shader hooked at MAIN (the decoded frame converted to RGB, before scaling
 // and colour management, so HDR and hardware decoding keep working untouched). The hook resizes the
@@ -14,6 +14,18 @@
 //   eq_stereo 0 mono, 1 top-bottom, 2 left-right (only the first eye, top or left, is sampled)
 //   eq_cov_h / eq_cov_v  angular coverage of the source picture (360 x 180 for a full sphere,
 //                        180 x 180 for VR180); outside it the view is black
+//   eq_mode   0 equirectangular source, 1 dual fisheye (two circles side by side, Insta360)
+//
+// Dual fisheye (eq_mode 1), per lens N = 1 (left half of the frame) and 2 (right half):
+//   eq_lN_u / eq_lN_v  centre of the circle, normalised over the whole frame
+//   eq_lN_r            image radius at eq_lN_hfov from the axis, as a fraction of the frame height
+//   eq_lN_yaw / eq_lN_pitch / eq_lN_roll  where the lens looks and its turn about its axis
+//   eq_lN_hfov         angle from the axis to the edge of the circle (half the field of view)
+//   eq_lv_IJ           levelling: row I, column J of the rotation from the levelled world to the
+//                      camera (from its accelerometer), applied before looking up the lenses; the
+//                      identity when off. Unused in eq_mode 0.
+// Equidistant lens model. Where both lenses see a ray (the band around the seam) their pictures are
+// blended with weights that fall smoothly to 0 at each lens's edge; where neither does, black.
 
 //!PARAM eq_yaw
 //!DESC 360: yaw
@@ -64,11 +76,179 @@
 //!MAXIMUM 180
 180.0
 
+//!PARAM eq_mode
+//!DESC 360: source projection (0 equirectangular, 1 dual fisheye)
+//!TYPE DYNAMIC int
+//!MINIMUM 0
+//!MAXIMUM 1
+0
+
+//!PARAM eq_l1_u
+//!DESC 360: lens 1 centre u
+//!TYPE DYNAMIC float
+//!MINIMUM 0
+//!MAXIMUM 1
+0.25
+
+//!PARAM eq_l1_v
+//!DESC 360: lens 1 centre v
+//!TYPE DYNAMIC float
+//!MINIMUM 0
+//!MAXIMUM 1
+0.5
+
+//!PARAM eq_l1_r
+//!DESC 360: lens 1 radius
+//!TYPE DYNAMIC float
+//!MINIMUM 0.05
+//!MAXIMUM 2
+0.5
+
+//!PARAM eq_l1_yaw
+//!DESC 360: lens 1 yaw
+//!TYPE DYNAMIC float
+//!MINIMUM -360
+//!MAXIMUM 360
+0.0
+
+//!PARAM eq_l1_pitch
+//!DESC 360: lens 1 pitch
+//!TYPE DYNAMIC float
+//!MINIMUM -90
+//!MAXIMUM 90
+0.0
+
+//!PARAM eq_l1_roll
+//!DESC 360: lens 1 roll
+//!TYPE DYNAMIC float
+//!MINIMUM -360
+//!MAXIMUM 360
+0.0
+
+//!PARAM eq_l1_hfov
+//!DESC 360: lens 1 half field of view
+//!TYPE DYNAMIC float
+//!MINIMUM 30
+//!MAXIMUM 150
+100.0
+
+//!PARAM eq_l2_u
+//!DESC 360: lens 2 centre u
+//!TYPE DYNAMIC float
+//!MINIMUM 0
+//!MAXIMUM 1
+0.75
+
+//!PARAM eq_l2_v
+//!DESC 360: lens 2 centre v
+//!TYPE DYNAMIC float
+//!MINIMUM 0
+//!MAXIMUM 1
+0.5
+
+//!PARAM eq_l2_r
+//!DESC 360: lens 2 radius
+//!TYPE DYNAMIC float
+//!MINIMUM 0.05
+//!MAXIMUM 2
+0.5
+
+//!PARAM eq_l2_yaw
+//!DESC 360: lens 2 yaw
+//!TYPE DYNAMIC float
+//!MINIMUM -360
+//!MAXIMUM 360
+180.0
+
+//!PARAM eq_l2_pitch
+//!DESC 360: lens 2 pitch
+//!TYPE DYNAMIC float
+//!MINIMUM -90
+//!MAXIMUM 90
+0.0
+
+//!PARAM eq_l2_roll
+//!DESC 360: lens 2 roll
+//!TYPE DYNAMIC float
+//!MINIMUM -360
+//!MAXIMUM 360
+0.0
+
+//!PARAM eq_l2_hfov
+//!DESC 360: lens 2 half field of view
+//!TYPE DYNAMIC float
+//!MINIMUM 30
+//!MAXIMUM 150
+100.0
+
+//!PARAM eq_lv_00
+//!DESC 360: levelling rotation, row 0 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
+//!PARAM eq_lv_01
+//!DESC 360: levelling rotation, row 0 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_02
+//!DESC 360: levelling rotation, row 0 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_10
+//!DESC 360: levelling rotation, row 1 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_11
+//!DESC 360: levelling rotation, row 1 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
+//!PARAM eq_lv_12
+//!DESC 360: levelling rotation, row 1 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_20
+//!DESC 360: levelling rotation, row 2 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_21
+//!DESC 360: levelling rotation, row 2 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_22
+//!DESC 360: levelling rotation, row 2 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
 //!HOOK MAIN
 //!BIND HOOKED
 //!WIDTH OUTPUT.w
 //!HEIGHT OUTPUT.h
-//!DESC 360: equirectangular to perspective
+//!DESC 360: equirectangular or dual fisheye to perspective
 
 const float PI = 3.14159265358979;
 
@@ -133,11 +313,129 @@ vec4 fetch_cubic(vec2 uv) {
     return max(c / wsum, 0.0);
 }
 
+// ---- dual fisheye (eq_mode 1) ----
+
+// World direction d in the camera frame: the levelling rotation (eq_lv_IJ, row by row).
+vec3 level(vec3 d) {
+    return vec3(dot(vec3(eq_lv_00, eq_lv_01, eq_lv_02), d),
+                dot(vec3(eq_lv_10, eq_lv_11, eq_lv_12), d),
+                dot(vec3(eq_lv_20, eq_lv_21, eq_lv_22), d));
+}
+
+// World direction d in the frame of a lens looking at (yaw, pitch) and turned by roll about its axis:
+// the inverse of the rotations ray() applies, so a lens with the view's angles sees d at its centre.
+vec3 to_lens(vec3 d, float yaw, float pitch, float roll) {
+    float y = radians(yaw), cy = cos(y), sy = sin(y);
+    d.xz = vec2(cy * d.x - sy * d.z, sy * d.x + cy * d.z);
+    float p = radians(pitch), cp = cos(p), sp = sin(p);
+    d.yz = vec2(cp * d.y - sp * d.z, sp * d.y + cp * d.z);
+    float r = radians(roll), cr = cos(r), sr = sin(r);
+    d.xy = vec2(cr * d.x - sr * d.y, sr * d.x + cr * d.y);
+    return d;
+}
+
+// Bilinear fetch kept half a texel inside the rectangle lo..hi (one lens's half of the frame).
+vec4 fetch_rect(vec2 uv, vec2 lo, vec2 hi) {
+    vec2 m = 0.5 * HOOKED_pt;
+    return HOOKED_tex(clamp(uv, lo + m, hi - m));
+}
+
+// Catmull-Rom with five bilinear taps inside lo..hi (as fetch_cubic).
+vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
+    vec2 size = HOOKED_size;
+    vec2 sp = uv * size;
+    vec2 t1 = floor(sp - 0.5) + 0.5;
+    vec2 f = sp - t1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t12 = (t1 + w2 / w12) / size;
+    vec2 t0 = (t1 - 1.0) / size, t3 = (t1 + 2.0) / size;
+    vec4 c = fetch_rect(vec2(t12.x, t0.y), lo, hi) * (w12.x * w0.y)
+           + fetch_rect(vec2(t0.x, t12.y), lo, hi) * (w0.x * w12.y)
+           + fetch_rect(vec2(t12.x, t12.y), lo, hi) * (w12.x * w12.y)
+           + fetch_rect(vec2(t3.x, t12.y), lo, hi) * (w3.x * w12.y)
+           + fetch_rect(vec2(t12.x, t3.y), lo, hi) * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(c / wsum, 0.0);
+}
+
+// What one lens sees in world direction d: xy = texture position, z = blend weight (0 = not seen),
+// w = source texels per radian along the ray's worst direction (for the filter choice).
+vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float hfov) {
+    vec3 q = to_lens(d, yaw, pitch, roll);
+    float l = length(q.xy);
+    float th = atan(l, q.z);                              // angle off the axis, exact near both poles
+    float hf = radians(hfov);
+    if (th >= hf) return vec4(0.0);
+    float rho = r * th / hf * HOOKED_size.y;              // pixels from the centre
+    vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
+    vec2 uv = c + dir * rho / HOOKED_size;
+    // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
+    float ramp = max(2.0 * (hfov - 90.0), 1.0);
+    float w = smoothstep(0.0, ramp, hfov - degrees(th));
+    // Radial texels per radian, stretched around the axis by theta / sin(theta).
+    float tpr = r * HOOKED_size.y / hf * max(1.0, th / max(sin(th), 1e-3));
+    return vec4(uv, w, tpr);
+}
+
+vec4 lens1_uv(vec3 d) {
+    return lens_uv(d, vec2(eq_l1_u, eq_l1_v), eq_l1_r, eq_l1_yaw, eq_l1_pitch, eq_l1_roll, eq_l1_hfov);
+}
+
+vec4 lens2_uv(vec3 d) {
+    return lens_uv(d, vec2(eq_l2_u, eq_l2_v), eq_l2_r, eq_l2_yaw, eq_l2_pitch, eq_l2_roll, eq_l2_hfov);
+}
+
+// Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
+// sources, bilinear otherwise.
+vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
+    float wsum = a.z + b.z;
+    if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 c = vec4(0.0);
+    if (a.z > 0.0) {
+        vec2 lo = vec2(0.0), hi = vec2(0.5, 1.0);
+        c += (cubic ? fetch_cubic_rect(a.xy, lo, hi) : fetch_rect(a.xy, lo, hi)) * a.z;
+    }
+    if (b.z > 0.0) {
+        vec2 lo = vec2(0.5, 0.0), hi = vec2(1.0);
+        c += (cubic ? fetch_cubic_rect(b.xy, lo, hi) : fetch_rect(b.xy, lo, hi)) * b.z;
+    }
+    return vec4(c.rgb / wsum, 1.0);
+}
+
+// Blended colour of world direction d.
+vec4 dual_sample(vec3 d, bool cubic) {
+    return dual_blend(lens1_uv(d), lens2_uv(d), cubic);
+}
+
+vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
+    vec3 r0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec3 d0 = level(r0);
+    vec4 a = lens1_uv(d0), b = lens2_uv(d0);
+    float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
+    if (s <= 1.0) return dual_blend(a, b, true);
+    int n = int(clamp(ceil(s), 2.0, 4.0));
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            sum += dual_sample(level(ray(pos + o * px, aspect)), false);
+        }
+    }
+    return vec4(sum.rgb / float(n * n), 1.0);
+}
+
 vec4 hook() {
     vec2 ts = target_size;
     float aspect = ts.x / ts.y;
     vec2 pos = HOOKED_pos;
     vec2 px = 1.0 / ts;
+    if (eq_mode == 1) return hook_dual(pos, px, aspect);
 
     // Size of one output pixel on the source, in source texels: from the angle between neighbouring
     // rays, across (longitude, latitude) of the source picture.

@@ -5,7 +5,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_OEM_COMMA, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
+use std::sync::Arc;
+
 use super::App;
+use crate::engine::CoreEvent;
 use crate::input::Mods;
 use crate::theme;
 use crate::ui::anim::Target;
@@ -16,7 +19,7 @@ pub(super) const WHEEL_STEP: f32 = 48.0;
 
 impl App {
     pub(super) fn toggle_settings(&mut self) {
-        if self.settings_open && !self.about_open {
+        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
             self.close_settings();
         } else {
             self.open_settings();
@@ -24,13 +27,19 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
-        if (self.settings_open && !self.about_open) || self.win.is_pip() || self.ui.is_none() {
+        if (self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open)
+            || self.win.is_pip()
+            || self.ui.is_none()
+        {
             return;
         }
         self.settings_open = true;
         self.about_open = false;
+        self.shortcuts_open = false;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.focus_clear();
-        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+        let rows = self.settings_rows();
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
         self.update_tooltip();
@@ -46,9 +55,17 @@ impl App {
         }
         self.settings_open = false;
         self.about_open = false;
+        self.shortcuts_open = false;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.flush();
+    }
+
+    /// The rows of the panel for the current settings and the space the speech models use.
+    fn settings_rows(&self) -> Vec<settings_panel::Row> {
+        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space(), &self.update_check)
     }
 
     pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -60,23 +77,21 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
+            Outcome::Changed(change) if change.row == RowId::TranslationService => self.translation_setup(),
+            Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row != RowId::UiLanguage {
-                        // Live: the core re-applies what it can to the current file and the next ones.
-                        let new = self.settings.clone();
-                        self.engine.run("update settings", move |p| p.update_settings(new));
-                    }
-                    if !self.opts.measure
-                        && let Err(e) = self.settings.save(&self.config_dir)
-                    {
-                        log::warn!("cannot save settings: {e}");
-                    }
-                    if change.row == RowId::UiLanguage {
-                        self.change_ui_language();
+                    self.commit_settings(change.row != RowId::UiLanguage);
+                    match change.row {
+                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::RememberRecent if !self.settings.remember_recent => self.clear_recent(),
+                        RowId::RememberRecent => self.refresh_recent(),
+                        RowId::ClearerDialogue => self.clearer_dialogue_notice(),
+                        _ => {}
                     }
                 }
             }
@@ -84,11 +99,72 @@ impl App {
         self.dirty_settings = true;
     }
 
+    /// The "check now" button: asks the feed regardless of the 24 h wait and of the automatic setting.
+    fn update_check_now(&mut self) {
+        use settings_panel::UpdateCheckStatus;
+        if self.update_check == UpdateCheckStatus::Running || self.opts.measure || self.shutting_down {
+            return;
+        }
+        self.update_check = UpdateCheckStatus::Running;
+        let (data_dir, events) = (self.data_dir.clone(), Arc::clone(&self.events));
+        let spawned = std::thread::Builder::new().name("lanterna-update-manual".into()).spawn(move || {
+            events.push(CoreEvent::UpdateCheck(crate::update::check_and_download(&data_dir, true)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the manual update check: {e}");
+            self.update_check = UpdateCheckStatus::Failed;
+        }
+        self.commit_settings(true);
+    }
+
+    /// The manual check finished.
+    pub(super) fn on_update_check(&mut self, outcome: crate::update::CheckOutcome) {
+        use crate::update::CheckOutcome;
+        use settings_panel::UpdateCheckStatus;
+        self.update_check = match outcome {
+            // A forced check never skips; treat it as the latest to stay total.
+            CheckOutcome::Skipped | CheckOutcome::UpToDate => UpdateCheckStatus::Latest,
+            CheckOutcome::Ready(version) => {
+                self.manual_update_ready = true;
+                UpdateCheckStatus::Ready(version)
+            }
+            CheckOutcome::Failed => UpdateCheckStatus::Failed,
+        };
+        self.commit_settings(true);
+    }
+
+    pub(super) fn commit_settings(&mut self, live: bool) {
+        if live {
+            let new = self.settings.clone();
+            self.engine.run("update settings", move |p| p.update_settings(new));
+            if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+                let rows = self.settings_rows();
+                if let Some(panel) = self.settings_model() {
+                    panel.rows = rows;
+                    self.dirty_settings = true;
+                }
+            }
+        }
+        if !self.opts.measure && let Err(e) = self.settings.save(&self.config_dir) {
+            log::warn!("cannot save settings: {e}");
+        }
+    }
+
     pub(super) fn settings_hover(&mut self, x: i32, y: i32) {
         if self.about_open {
             return self.about_hover(x, y);
         }
-        let hit = self.ui.as_ref().and_then(|u| u.settings_hit(x, y)).flatten();
+        if self.shortcuts_open {
+            return self.shortcuts_hover(x, y);
+        }
+        if self.playlist_open {
+            return self.playlist_hover(x, y);
+        }
+        let hit = self
+            .ui
+            .as_ref()
+            .and_then(|u| u.settings_hit(x, y))
+            .flatten();
         let pressed = self.settings_model().is_some_and(|m| m.pressed.is_some());
         if let Some(m) = self.settings_model()
             && m.hot != hit
@@ -103,6 +179,12 @@ impl App {
     pub(super) fn settings_button_down(&mut self, x: i32, y: i32) -> bool {
         if self.about_open {
             return self.about_button_down(x, y);
+        }
+        if self.shortcuts_open {
+            return self.shortcuts_button_down(x, y);
+        }
+        if self.playlist_open {
+            return self.playlist_button_down(x, y);
         }
         match self.ui.as_ref().and_then(|u| u.settings_hit(x, y)) {
             None => {
@@ -130,7 +212,15 @@ impl App {
         if self.about_open {
             return self.about_button_up(x, y);
         }
-        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else { return false };
+        if self.shortcuts_open {
+            return self.shortcuts_button_up(x, y);
+        }
+        if self.playlist_open {
+            return self.playlist_button_up(x, y);
+        }
+        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else {
+            return false;
+        };
         // SAFETY: releasing our own capture.
         unsafe {
             let _ = ReleaseCapture();
@@ -147,6 +237,12 @@ impl App {
         if self.about_open {
             return self.about_capture_lost();
         }
+        if self.shortcuts_open {
+            return self.shortcuts_capture_lost();
+        }
+        if self.playlist_open {
+            return self.playlist_capture_lost();
+        }
         if let Some(m) = self.settings_model() {
             m.pressed = None;
             self.dirty_settings = true;
@@ -157,7 +253,16 @@ impl App {
         if self.about_open {
             return self.about_wheel(delta);
         }
-        let over = self.ui.as_ref().is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
+        if self.shortcuts_open {
+            return self.shortcuts_wheel(delta);
+        }
+        if self.playlist_open {
+            return self.playlist_wheel(delta);
+        }
+        let over = self
+            .ui
+            .as_ref()
+            .is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
         if over && let Some(m) = self.settings_model() {
             m.scroll_by(-(delta.signum() as f32) * WHEEL_STEP);
             self.dirty_settings = true;
@@ -166,9 +271,15 @@ impl App {
     }
 
     /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
-    pub(super) fn settings_key(&mut self, vk: u16, mods: Mods) -> bool {
+    pub(super) fn settings_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
         if self.about_open {
             return self.about_key(vk, mods);
+        }
+        if self.shortcuts_open {
+            return self.shortcuts_key(vk, mods);
+        }
+        if self.playlist_open {
+            return self.playlist_key(vk, mods, repeat);
         }
         let key = match vk {
             v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },

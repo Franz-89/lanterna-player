@@ -35,6 +35,12 @@ pub fn settle(progress: f32) -> f32 {
     p + 1.55 * p.powi(3) * (1.0 - p)
 }
 
+/// A repeating 0…1 pulse that rests gently at both ends.
+pub fn pulse(elapsed: Duration, period: Duration) -> f32 {
+    let turns = elapsed.as_secs_f32() / period.as_secs_f32();
+    (1.0 - (std::f32::consts::TAU * turns.fract()).cos()) * 0.5
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Item {
     target: Target,

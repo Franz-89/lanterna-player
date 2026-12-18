@@ -1,8 +1,9 @@
-//! Single instance: a second `lanterna.exe [file]` hands its file to the window that already runs
+//! Single instance: a second `lanterna.exe [file ...]` hands its selection to the running window
 //! (named mutex scoped to the user session, `WM_COPYDATA` to a window found by class name) and
 //! exits. The check costs a few microseconds for the first instance.
 
 use std::ffi::c_void;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ use crate::util::wide;
 
 /// Class name of the main window (shared with the window module and the test scripts).
 pub const MAIN_CLASS_NAME: &str = "LanternaMain";
-/// Marks `WM_COPYDATA` messages that carry a file to open.
+/// Marks `WM_COPYDATA` messages that carry NUL-separated paths to open.
 const OPEN_REQUEST: usize = 0x4C4E_5441;
 /// How long a second instance waits for the first one's window to appear.
 const WAIT_FOR_WINDOW: Duration = Duration::from_secs(5);
@@ -30,8 +31,8 @@ const WAIT_FOR_WINDOW: Duration = Duration::from_secs(5);
 /// What the first instance is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
-    /// `None` only brings the window forward.
-    pub file: Option<PathBuf>,
+    /// An empty selection only brings the window forward.
+    pub files: Vec<PathBuf>,
 }
 
 static PENDING: Mutex<Vec<Request>> = Mutex::new(Vec::new());
@@ -62,8 +63,8 @@ pub enum Role {
     HandedOff,
 }
 
-/// Becomes the primary instance, or hands `file` to the running one.
-pub fn claim(key: u32, file: Option<&Path>) -> Role {
+/// Becomes the primary instance, or hands the selection to the running one.
+pub fn claim(key: u32, files: &[PathBuf]) -> Role {
     let name = wide(&format!("Local\\Lanterna.Instance.{key:08x}"));
     // SAFETY: the name is NUL terminated and outlives the call.
     let (mutex, already) = unsafe {
@@ -78,11 +79,11 @@ pub fn claim(key: u32, file: Option<&Path>) -> Role {
     unsafe {
         let _ = CloseHandle(mutex);
     }
-    let absolute = file.map(|f| std::path::absolute(f).unwrap_or_else(|_| f.to_path_buf()));
+    let absolute: Vec<_> = files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
     let started = Instant::now();
     loop {
         if let Some(hwnd) = find_window(key) {
-            return if send(hwnd, absolute.as_deref()) { Role::HandedOff } else { Role::Primary(None) };
+            return if send(hwnd, &absolute) { Role::HandedOff } else { Role::Primary(None) };
         }
         if started.elapsed() > WAIT_FOR_WINDOW {
             // The other instance never showed a window (it is shutting down): run on our own.
@@ -127,8 +128,19 @@ fn find_window(key: u32) -> Option<HWND> {
 }
 
 /// Lets the running instance take the foreground, then sends it the request.
-fn send(hwnd: HWND, file: Option<&Path>) -> bool {
-    let payload: Vec<u16> = file.map(|f| f.to_string_lossy().encode_utf16().collect()).unwrap_or_default();
+fn encode(files: &[PathBuf]) -> Vec<u16> {
+    let mut payload = Vec::new();
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 {
+            payload.push(0);
+        }
+        payload.extend(file.as_os_str().encode_wide());
+    }
+    payload
+}
+
+fn send(hwnd: HWND, files: &[PathBuf]) -> bool {
+    let payload = encode(files);
     let data = COPYDATASTRUCT {
         dwData: OPEN_REQUEST,
         cbData: (payload.len() * 2) as u32,
@@ -167,13 +179,15 @@ pub fn decode(lparam: LPARAM) -> Option<Request> {
         }
         let units = data.cbData as usize / 2;
         if units == 0 {
-            return Some(Request { file: None });
+            return Some(Request { files: Vec::new() });
         }
         if data.lpData.is_null() {
             return None;
         }
         let text = std::slice::from_raw_parts(data.lpData as *const u16, units);
-        Some(Request { file: Some(PathBuf::from(String::from_utf16_lossy(text))) })
+        let files = text.split(|&unit| unit == 0).filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(std::ffi::OsString::from_wide(path))).collect();
+        Some(Request { files })
     }
 }
 
@@ -199,13 +213,13 @@ mod tests {
 
     #[test]
     fn requests_survive_the_copy_data_round_trip() {
-        let path = "C:\\Video\\Caff\u{e8}.mp4";
-        let payload: Vec<u16> = path.encode_utf16().collect();
+        let paths = ["C:\\Video\\Caff\u{e8}.mp4", "D:\\Other videos\\a.mkv"].map(PathBuf::from);
+        let payload = encode(&paths);
         let data = COPYDATASTRUCT { dwData: OPEN_REQUEST, cbData: (payload.len() * 2) as u32, lpData: payload.as_ptr() as *mut c_void };
         let request = decode(LPARAM(&raw const data as isize)).expect("our request");
-        assert_eq!(request.file, Some(PathBuf::from(path)));
+        assert_eq!(request.files, paths);
         let focus_only = COPYDATASTRUCT { dwData: OPEN_REQUEST, cbData: 0, lpData: std::ptr::null_mut() };
-        assert_eq!(decode(LPARAM(&raw const focus_only as isize)), Some(Request { file: None }));
+        assert_eq!(decode(LPARAM(&raw const focus_only as isize)), Some(Request { files: Vec::new() }));
         let foreign = COPYDATASTRUCT { dwData: 7, cbData: 0, lpData: std::ptr::null_mut() };
         assert_eq!(decode(LPARAM(&raw const foreign as isize)), None);
     }
@@ -213,9 +227,9 @@ mod tests {
     #[test]
     fn first_claim_wins_and_second_finds_no_window() {
         let key = instance_key(Some(Path::new("unit-test-profile-claim")));
-        let first = claim(key, None);
+        let first = claim(key, &[]);
         assert!(matches!(first, Role::Primary(Some(_))));
         drop(first);
-        assert!(matches!(claim(key, None), Role::Primary(Some(_))), "released with the guard");
+        assert!(matches!(claim(key, &[]), Role::Primary(Some(_))), "released with the guard");
     }
 }

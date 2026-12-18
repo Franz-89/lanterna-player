@@ -4,11 +4,25 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cast::Quality;
 use crate::error::{CoreError, Result};
+use crate::speech::{ModelChoice, TranslationEngine};
 use crate::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
 pub const SETTINGS_FILE: &str = "settings.toml";
+
+/// Most TVs remembered in the settings.
+pub const MAX_KNOWN_TVS: usize = 8;
+
+/// A TV that was found on the network once.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct KnownTv {
+    /// URL of the device description.
+    pub location: String,
+    pub udn: String,
+    pub name: String,
+}
 
 /// When to show subtitles automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -21,6 +35,29 @@ pub enum SubtitleMode {
     Always,
     /// Never show subtitles automatically.
     Off,
+}
+
+/// Text subtitle size relative to mpv's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl SubtitleSize {
+    /// The corresponding mpv `sub-scale` value.
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Small => 0.75,
+            Self::Normal => 1.0,
+            Self::Large => 1.25,
+            Self::ExtraLarge => 1.5,
+        }
+    }
 }
 
 /// How the window is sized when opening a video.
@@ -53,8 +90,15 @@ pub struct Settings {
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
     pub subtitle_mode: SubtitleMode,
+    pub subtitle_scale: SubtitleSize,
+    pub subtitle_background: bool,
     pub volume: u32,
     pub remember_position: bool,
+    pub remember_recent: bool,
+    pub clearer_dialogue: bool,
+    /// mpv device name. `None` lets mpv follow the system default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_device: Option<String>,
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
@@ -67,6 +111,37 @@ pub struct Settings {
     pub ui_language: Option<String>,
     #[serde(default)]
     pub window_size: WindowSize,
+    /// Quality of the video sent to a TV when it has to be converted.
+    #[serde(default)]
+    pub cast_quality: Quality,
+    /// Level the horizon of Insta360 360 videos with the camera's motion data.
+    pub level_horizon: bool,
+    /// Which whisper model generates subtitles.
+    #[serde(default)]
+    pub speech_model: ModelChoice,
+    /// ISO 639-1 code of the language the speech is in; `None` lets whisper detect it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_language: Option<String>,
+    /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_turbo_rtf: Option<f64>,
+    /// Where subtitles are translated.
+    #[serde(default)]
+    pub translation_engine: TranslationEngine,
+    /// Id of the online service (`openai`, `gemini`, `anthropic`, `ollama`, `lmstudio`, `other`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_model: Option<String>,
+    /// Online services whose "only the text is sent" notice the user accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translation_notice: Vec<String>,
+    /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
+    /// TV does not answer the network search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cast_known_tvs: Vec<KnownTv>,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,14 +164,30 @@ impl Settings {
             audio_languages: langs.clone(),
             subtitle_languages: langs,
             subtitle_mode: SubtitleMode::Auto,
+            subtitle_scale: SubtitleSize::default(),
+            subtitle_background: false,
             volume: 100,
             remember_position: true,
+            remember_recent: true,
+            clearer_dialogue: false,
+            audio_device: None,
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
             auto_update: None,
             ui_language: None,
             window_size: WindowSize::default(),
+            cast_quality: Quality::default(),
+            level_horizon: true,
+            speech_model: ModelChoice::default(),
+            speech_language: None,
+            speech_turbo_rtf: None,
+            translation_engine: TranslationEngine::default(),
+            translation_service: None,
+            translation_address: None,
+            translation_model: None,
+            translation_notice: Vec::new(),
+            cast_known_tvs: Vec::new(),
             window: None,
         }
     }
@@ -211,6 +302,76 @@ mod tests {
         assert_eq!(s.window_size, WindowSize::Original);
         assert_eq!(s.seek_step_secs, 5);
         assert!(s.remember_position);
+        assert_eq!(s.subtitle_scale, SubtitleSize::Normal);
+        assert!(!s.subtitle_background);
+        assert!(s.remember_recent);
+        assert!(!s.clearer_dialogue);
+        assert_eq!(s.audio_device, None);
+        assert!(s.level_horizon, "the horizon is levelled unless the user turns it off");
+    }
+
+    #[test]
+    fn turning_off_the_horizon_levelling_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Settings { level_horizon: false, ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        assert!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap().contains("level_horizon = false"));
+        assert!(!Settings::load(dir.path()).unwrap().level_horizon);
+    }
+
+    #[test]
+    fn playback_preferences_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        for (subtitle_scale, name, scale) in [
+            (SubtitleSize::Small, "small", 0.75),
+            (SubtitleSize::Normal, "normal", 1.0),
+            (SubtitleSize::Large, "large", 1.25),
+            (SubtitleSize::ExtraLarge, "extralarge", 1.5),
+        ] {
+            let s = Settings {
+                subtitle_scale,
+                subtitle_background: true,
+                remember_recent: false,
+                clearer_dialogue: true,
+                audio_device: Some("wasapi/Device name".into()),
+                ..Settings::default()
+            };
+            assert_eq!(subtitle_scale.scale(), scale);
+            s.save(dir.path()).unwrap();
+            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+            assert!(text.contains(&format!("subtitle_scale = \"{name}\"")));
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("audio_device"));
+    }
+
+    #[test]
+    fn known_tvs_round_trip_and_old_files_load() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
+        let tv = |n: &str| KnownTv { location: format!("http://192.168.50.9:1819/{n}"), udn: format!("uuid:{n}"), name: n.into() };
+        let s = Settings { cast_known_tvs: vec![tv("a"), tv("b")], ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_known_tvs, vec![tv("a"), tv("b")]);
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
+        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
+    }
+
+    #[test]
+    fn cast_quality_round_trips_and_defaults_to_auto() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto);
+        for quality in [Quality::Auto, Quality::P1080, Quality::P720, Quality::P2160] {
+            let s = Settings { cast_quality: quality, ..Settings::default() };
+            s.save(dir.path()).unwrap();
+            assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, quality);
+        }
+        std::fs::write(dir.path().join(SETTINGS_FILE), "cast_quality = \"p720\"\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::P720);
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto, "old files without the key");
     }
 
     #[test]
@@ -259,8 +420,8 @@ mod tests {
     }
 
     #[test]
-    fn unknown_window_size_uses_the_same_recovery_as_subtitle_mode() {
-        for key in ["window_size", "subtitle_mode"] {
+    fn unknown_setting_enum_uses_default_recovery() {
+        for key in ["window_size", "subtitle_mode", "subtitle_scale"] {
             let dir = tempfile::tempdir().unwrap();
             let text = format!("volume = 80\n{key} = \"unknown\"\n");
             std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
@@ -353,5 +514,50 @@ mod tests {
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!text.contains("ui_language"));
+    }
+
+    #[test]
+    fn translation_settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!((s.translation_engine, s.translation_service.as_deref(), s.translation_notice.len()), (TranslationEngine::Local, None, 0));
+        let s = Settings {
+            translation_engine: TranslationEngine::Online,
+            translation_service: Some("openai".into()),
+            translation_address: Some("https://api.openai.com/v1".into()),
+            translation_model: Some("gpt-6-luna".into()),
+            translation_notice: vec!["openai".into()],
+            ..Settings::default()
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("translation_engine = \"online\"") && !text.to_lowercase().contains("key"));
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("translation_service") && !text.contains("translation_notice"));
+    }
+
+    #[test]
+    fn speech_settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!((s.speech_model, s.speech_language, s.speech_turbo_rtf), (ModelChoice::Auto, None, None));
+
+        for model in [ModelChoice::Auto, ModelChoice::Accurate, ModelChoice::Fast] {
+            let s = Settings { speech_model: model, speech_language: Some("it".into()), speech_turbo_rtf: Some(11.5), ..Settings::default() };
+            s.save(dir.path()).unwrap();
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("speech_model = \"fast\"") && text.contains("speech_language = \"it\""));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("speech_language") && !text.contains("speech_turbo_rtf"));
+        std::fs::write(dir.path().join(SETTINGS_FILE), "speech_model = \"nonsense\"\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().speech_model, ModelChoice::Auto, "an unknown value falls back");
     }
 }

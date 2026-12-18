@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind, SeekPrecision};
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind, SeekPrecision, Settings};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
@@ -402,6 +402,24 @@ fn is_green(c: [f64; 3]) -> bool {
     c[1] > 90.0 && c[1] > c[0] + 40.0 && c[1] > c[2] + 40.0
 }
 
+fn is_blue(c: [f64; 3]) -> bool {
+    c[2] > 120.0 && c[2] > c[0] + 60.0 && c[2] > c[1] + 40.0
+}
+
+fn is_yellow(c: [f64; 3]) -> bool {
+    c[0] > 180.0 && c[1] > 110.0 && c[0] > c[2] + 100.0 && c[1] > c[2] + 60.0
+}
+
+fn is_purple(c: [f64; 3]) -> bool {
+    c[0] > 70.0 && c[2] > 110.0 && c[0] > c[1] + 30.0 && c[2] > c[1] + 60.0
+}
+
+/// The grey-blue DOWN face of the test cube.
+fn is_grey(c: [f64; 3]) -> bool {
+    let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    lo > 40.0 && hi < 140.0 && hi - lo < 45.0
+}
+
 /// Takes window screenshots until the centre colour satisfies `ok` (a changed view needs a redraw).
 fn wait_for_centre(rig: &Rig, file: &Path, what: &str, ok: impl Fn([f64; 3]) -> bool) {
     let mut last = [0.0; 3];
@@ -445,6 +463,97 @@ fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
         let (took, _) = rig.finish();
         eprintln!("shutdown+drop took {took:?}");
         assert!(took < Duration::from_secs(8), "shutdown took {took:?}");
+    });
+}
+
+/// Levelling the horizon only turns dual fisheye videos: an equirectangular video draws exactly the
+/// same pixels with the setting on and off.
+#[test]
+fn levelling_the_horizon_leaves_equirectangular_videos_untouched() {
+    run(120, |dll| {
+        let rig = start(&dll);
+        let info = rig.open("360-equirect-mono.mp4");
+        assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
+        wait_for(15, "shader options", || rig.prop("glsl-shader-opts").contains("eq_fov"));
+        wait_for(30, "playback started", || rig.rec.restarts.load(Ordering::SeqCst) > 0);
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+        let shot = rig.data.path().join("window.png");
+        rig.player.set_view(30.0, 10.0, 90.0).unwrap();
+        wait_for_centre(&rig, &shot, "yaw 30", is_red);
+        let take = |on: bool| {
+            rig.player.update_settings(Settings { level_horizon: on, ..Settings::default() }).unwrap();
+            settle(500);
+            let opts = rig.prop("glsl-shader-opts");
+            let _ = std::fs::remove_file(&shot);
+            rig.player.mpv_command(&["screenshot-to-file", shot.to_str().unwrap(), "window"]).unwrap();
+            (opts, read_png(&shot))
+        };
+        let (on_opts, on_px) = take(true);
+        let (off_opts, off_px) = take(false);
+        assert_eq!(on_opts, off_opts);
+        assert_eq!(on_px.0, WIN_W as usize);
+        assert!(on_px == off_px, "the picture changed when levelling was turned off");
+        rig.finish();
+    });
+}
+
+/// The synthetic Insta360 preview (both lens circles side by side, known geometry: lens 1 looks at the
+/// north face of the test cube, lens 2 at the south face) seen through the dual-fisheye shader: every
+/// direction shows the matching face.
+#[test]
+fn dual_fisheye_insta360_preview_shows_the_matching_cube_faces() {
+    cube_faces_of("insta360/LRV_20990101_000000_11_001.insv");
+}
+
+/// The same check with both lenses merged from two files, whichever of the two the user opens.
+#[test]
+fn dual_fisheye_insta360_pair_shows_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000000_00_001.insv");
+    cube_faces_of("insta360/VID_20990101_000000_10_001.insv");
+}
+
+/// And with the two video tracks of one file.
+#[test]
+fn dual_fisheye_insta360_two_tracks_show_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000001_00_002.insv");
+}
+
+fn cube_faces_of(name: &'static str) {
+    if !sample(name).is_file() {
+        eprintln!("SKIPPED: sample {name} missing (run tools/make-samples.sh)");
+        return;
+    }
+    run(120, move |dll| {
+        let rig = start(&dll);
+        let info = rig.open(name);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        wait_for(15, "shader options", || rig.prop("glsl-shader-opts").contains("eq_mode=1"));
+        assert!(!rig.prop("glsl-shaders").is_empty(), "the projection shader is not active");
+        assert_eq!(rig.prop("keepaspect"), "no");
+        wait_for(30, "playback started", || rig.rec.restarts.load(Ordering::SeqCst) > 0);
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+
+        let shot = rig.data.path().join("window.png");
+        type Face = (f64, f64, &'static str, fn([f64; 3]) -> bool);
+        let faces: [Face; 6] = [
+            (0.0, 0.0, "yaw 0: north (lens 1)", is_red),
+            (90.0, 0.0, "yaw 90: east (across the seam)", is_green),
+            (180.0, 0.0, "yaw 180: south (lens 2)", is_blue),
+            (-90.0, 0.0, "yaw -90: west (across the other seam)", is_yellow),
+            (0.0, 60.0, "pitch 60: up", is_purple),
+            (0.0, -60.0, "pitch -60: down", is_grey),
+        ];
+        for (yaw, pitch, what, ok) in faces {
+            rig.player.set_view(yaw, pitch, 90.0).unwrap();
+            wait_for_centre(&rig, &shot, what, ok);
+        }
+        // A screenshot of the merged picture works too.
+        let still = rig.data.path().join("still.png");
+        rig.player.screenshot(&still).unwrap();
+        wait_for(10, "screenshot file", || std::fs::metadata(&still).is_ok_and(|m| m.len() > 1000));
+        rig.finish();
     });
 }
 

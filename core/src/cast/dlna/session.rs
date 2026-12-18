@@ -1,0 +1,340 @@
+//! A casting session: commands run on a worker thread and the state is polled on another, so the
+//! caller (the UI) never waits for the renderer.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use super::renderer::{Renderer, TransportState};
+use super::DlnaError;
+
+const POLL_LOADED: Duration = Duration::from_millis(500);
+const POLL_IDLE: Duration = Duration::from_secs(2);
+/// Consecutive failed polls behind each error event: one after 3, another after 6, and so on.
+const POLL_FAILURES: u32 = 3;
+/// How long `shutdown` waits for a thread that is inside a slow call before leaving it to finish alone.
+const JOIN_GRACE: Duration = Duration::from_secs(1);
+
+/// What was being done when an error happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandKind {
+    Load,
+    Play,
+    Pause,
+    Seek,
+    Stop,
+    SetVolume,
+    /// Reading the state of the renderer failed repeatedly (the TV is gone or unreachable).
+    Poll,
+}
+
+/// A command for the worker.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Stop, `SetAVTransportURI`, `Play`, then seek to `start_at`. Supersedes everything still queued.
+    Load { url: String, didl: String, start_at: Option<f64> },
+    Play,
+    Pause,
+    /// Consecutive seeks are coalesced: only the last one runs.
+    Seek(f64),
+    Stop,
+    SetVolume(u8),
+    /// Ends the session (queued commands are dropped).
+    Shutdown,
+}
+
+/// Receives the events of a session, from the worker and poller threads. Must not block for long.
+pub trait SessionListener: Send + Sync {
+    /// The transport state changed (also the first time it is read after a load).
+    fn state(&self, _state: TransportState) {}
+    /// Position and duration of the item, on every poll while something is loaded or playing.
+    fn position(&self, _track_time: Option<f64>, _duration: Option<f64>) {}
+    /// A command failed.
+    fn error(&self, _command: CommandKind, _error: DlnaError) {}
+    /// A load finished: the renderer is playing the new item.
+    fn loaded(&self) {}
+}
+
+struct St {
+    queue: VecDeque<Command>,
+    loaded: bool,
+    poke: bool,
+    force_state: bool,
+    shutdown: bool,
+    /// Counts the loads queued: a load that fails while a newer one exists is not an error.
+    load_seq: u64,
+}
+
+struct Shared {
+    renderer: Arc<Renderer>,
+    listener: Arc<dyn SessionListener>,
+    st: Mutex<St>,
+    worker_cv: Condvar,
+    poll_cv: Condvar,
+    down: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    fn quiet(&self) -> bool {
+        self.down.load(Ordering::SeqCst)
+    }
+
+    fn error(&self, kind: CommandKind, e: DlnaError) {
+        log::warn!("dlna {kind:?} failed: {e}");
+        if !self.quiet() {
+            self.listener.error(kind, e);
+        }
+    }
+
+    fn set_loaded(&self, loaded: bool, force_state: bool) {
+        let mut g = lock(&self.st);
+        g.loaded = loaded;
+        g.poke = true;
+        g.force_state |= force_state;
+        self.poll_cv.notify_all();
+    }
+
+    fn poke(&self) {
+        lock(&self.st).poke = true;
+        self.poll_cv.notify_all();
+    }
+}
+
+/// A renderer with a command queue and a poller. Dropping it shuts it down (without stopping the
+/// playback: send [`Command::Stop`] first for that).
+pub struct CastSession {
+    shared: Arc<Shared>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl CastSession {
+    pub fn new(renderer: Renderer, listener: Arc<dyn SessionListener>) -> CastSession {
+        let shared = Arc::new(Shared {
+            renderer: Arc::new(renderer),
+            listener,
+            st: Mutex::new(St { queue: VecDeque::new(), loaded: false, poke: false, force_state: false, shutdown: false, load_seq: 0 }),
+            worker_cv: Condvar::new(),
+            poll_cv: Condvar::new(),
+            down: AtomicBool::new(false),
+        });
+        let spawn = |name: &str, f: fn(Arc<Shared>)| {
+            let s = shared.clone();
+            thread::Builder::new().name(name.into()).spawn(move || f(s)).expect("spawn dlna thread")
+        };
+        let threads = vec![spawn("dlna-worker", worker), spawn("dlna-poller", poller)];
+        CastSession { shared, threads: Mutex::new(threads) }
+    }
+
+    /// The renderer, for direct (blocking) calls the session does not wrap.
+    pub fn renderer(&self) -> &Renderer {
+        &self.shared.renderer
+    }
+
+    /// Queues a command and returns at once.
+    pub fn send(&self, cmd: Command) {
+        let mut g = lock(&self.shared.st);
+        if g.shutdown {
+            return;
+        }
+        match cmd {
+            Command::Shutdown => {
+                g.shutdown = true;
+                g.queue.clear();
+                self.shared.down.store(true, Ordering::SeqCst);
+            }
+            Command::Load { .. } => {
+                g.load_seq += 1;
+                g.queue.clear();
+                g.queue.push_back(cmd);
+            }
+            Command::Seek(_) | Command::SetVolume(_) => {
+                let same = |a: &Command, b: &Command| std::mem::discriminant(a) == std::mem::discriminant(b);
+                match g.queue.back_mut() {
+                    Some(last) if same(last, &cmd) => *last = cmd,
+                    _ => g.queue.push_back(cmd),
+                }
+            }
+            _ => g.queue.push_back(cmd),
+        }
+        self.shared.worker_cv.notify_all();
+        if g.shutdown {
+            self.shared.poll_cv.notify_all();
+        }
+    }
+
+    pub fn load(&self, url: &str, didl: &str, start_at: Option<f64>) {
+        self.send(Command::Load { url: url.into(), didl: didl.into(), start_at });
+    }
+
+    pub fn play(&self) {
+        self.send(Command::Play);
+    }
+
+    pub fn pause(&self) {
+        self.send(Command::Pause);
+    }
+
+    pub fn seek(&self, secs: f64) {
+        self.send(Command::Seek(secs));
+    }
+
+    pub fn stop(&self) {
+        self.send(Command::Stop);
+    }
+
+    pub fn set_volume(&self, volume: u8) {
+        self.send(Command::SetVolume(volume));
+    }
+
+    /// Ends the session and waits for the threads; a thread stuck in a slow call is left to finish
+    /// alone after a short grace period (it sends no more events).
+    pub fn shutdown(&self) {
+        self.send(Command::Shutdown);
+        let handles = std::mem::take(&mut *lock(&self.threads));
+        let deadline = Instant::now() + JOIN_GRACE;
+        for h in handles {
+            while !h.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(2));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
+impl Drop for CastSession {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn worker(sh: Arc<Shared>) {
+    loop {
+        let (cmd, seq) = {
+            let mut g = lock(&sh.st);
+            loop {
+                if g.shutdown {
+                    return;
+                }
+                if let Some(c) = g.queue.pop_front() {
+                    break (c, g.load_seq);
+                }
+                g = sh.worker_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        run(&sh, cmd, seq);
+        sh.poke();
+    }
+}
+
+/// `seq` is the number of the newest load queued when `cmd` was taken from the queue.
+fn run(sh: &Shared, cmd: Command, seq: u64) {
+    let r = &sh.renderer;
+    let fail = |kind: CommandKind, res: Result<(), DlnaError>| {
+        if let Err(e) = res {
+            sh.error(kind, e);
+        }
+    };
+    match cmd {
+        Command::Load { url, didl, start_at } => {
+            // A renderer that is already stopped answers 701: nothing to report.
+            let _ = r.stop();
+            // The TV refusing an item that a newer load already replaced is not an error: the newer load decides.
+            let superseded = || lock(&sh.st).load_seq != seq;
+            if let Err(e) = r.set_uri(&url, &didl) {
+                if superseded() {
+                    log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
+                    return;
+                }
+                sh.set_loaded(false, false);
+                return sh.error(CommandKind::Load, e);
+            }
+            sh.set_loaded(true, true);
+            if let Err(e) = r.play() {
+                if superseded() {
+                    log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
+                    return;
+                }
+                sh.set_loaded(false, false);
+                return sh.error(CommandKind::Load, e);
+            }
+            if superseded() {
+                return;
+            }
+            if !sh.quiet() {
+                sh.listener.loaded();
+            }
+            if let Some(t) = start_at.filter(|t| *t > 0.0) {
+                fail(CommandKind::Seek, r.seek(t));
+            }
+        }
+        Command::Play => fail(CommandKind::Play, r.play()),
+        Command::Pause => fail(CommandKind::Pause, r.pause()),
+        Command::Seek(t) => fail(CommandKind::Seek, r.seek(t)),
+        Command::Stop => {
+            let res = r.stop();
+            sh.set_loaded(false, false);
+            fail(CommandKind::Stop, res);
+        }
+        Command::SetVolume(v) => fail(CommandKind::SetVolume, r.set_volume(v)),
+        Command::Shutdown => {}
+    }
+}
+
+fn poller(sh: Arc<Shared>) {
+    let mut last: Option<TransportState> = None;
+    let mut failures = 0u32;
+    loop {
+        let loaded = {
+            let mut g = lock(&sh.st);
+            if g.shutdown {
+                return;
+            }
+            if !g.poke {
+                let interval = if g.loaded { POLL_LOADED } else { POLL_IDLE };
+                g = sh.poll_cv.wait_timeout(g, interval).unwrap_or_else(|e| e.into_inner()).0;
+                if g.shutdown {
+                    return;
+                }
+            }
+            g.poke = false;
+            if std::mem::take(&mut g.force_state) {
+                last = None;
+            }
+            g.loaded
+        };
+        match sh.renderer.transport() {
+            Ok(state) => {
+                failures = 0;
+                let active = matches!(state, TransportState::Playing | TransportState::Paused | TransportState::Transitioning);
+                if last.as_ref() != Some(&state) {
+                    last = Some(state.clone());
+                    if !sh.quiet() {
+                        sh.listener.state(state);
+                    }
+                }
+                if loaded || active {
+                    match sh.renderer.position() {
+                        Ok(p) if !sh.quiet() => sh.listener.position(p.track_time, p.duration),
+                        Ok(_) => {}
+                        Err(e) => log::debug!("dlna position poll failed: {e}"),
+                    }
+                }
+            }
+            Err(e) => {
+                failures += 1;
+                log::debug!("dlna state poll failed ({failures}): {e}");
+                if failures.is_multiple_of(POLL_FAILURES) {
+                    sh.error(CommandKind::Poll, e);
+                }
+            }
+        }
+    }
+}

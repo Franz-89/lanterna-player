@@ -135,6 +135,7 @@ pub enum ProjectionKind {
     Equirectangular,
     Cubemap,
     Mesh,
+    DualFisheye,
 }
 
 impl From<lc::ProjectionKind> for ProjectionKind {
@@ -144,6 +145,7 @@ impl From<lc::ProjectionKind> for ProjectionKind {
             lc::ProjectionKind::Equirectangular => ProjectionKind::Equirectangular,
             lc::ProjectionKind::Cubemap => ProjectionKind::Cubemap,
             lc::ProjectionKind::Mesh => ProjectionKind::Mesh,
+            lc::ProjectionKind::DualFisheye => ProjectionKind::DualFisheye,
         }
     }
 }
@@ -155,6 +157,7 @@ impl From<ProjectionKind> for lc::ProjectionKind {
             ProjectionKind::Equirectangular => lc::ProjectionKind::Equirectangular,
             ProjectionKind::Cubemap => lc::ProjectionKind::Cubemap,
             ProjectionKind::Mesh => lc::ProjectionKind::Mesh,
+            ProjectionKind::DualFisheye => lc::ProjectionKind::DualFisheye,
         }
     }
 }
@@ -252,6 +255,8 @@ impl From<Projection> for lc::Projection {
             coverage_h: p.coverage_h,
             coverage_v: p.coverage_v,
             source: p.source.into(),
+            // The lens geometry is not mirrored yet (the Mac app does not play dual-fisheye files).
+            lenses: None,
         }
     }
 }
@@ -548,6 +553,8 @@ impl From<Settings> for lc::Settings {
             ui_language: s.ui_language,
             window_size: s.window_size.into(),
             window: s.window.map(Into::into),
+            // Settings the Mac app does not expose yet keep their defaults.
+            ..lc::Settings::default()
         }
     }
 }

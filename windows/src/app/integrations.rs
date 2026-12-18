@@ -102,7 +102,7 @@ impl App {
             return;
         }
         let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
-        let (can_previous, can_next) = (self.folder.is_some_and(|(i, _)| i > 0), self.folder.is_some_and(|(i, n)| i + 1 < n));
+        let (can_previous, can_next) = (self.can_step_file(false), self.can_step_file(true));
         if let Some(t) = self.integrations.taskbar.as_mut() {
             t.update(ThumbState { playing, has_media: self.has_media, can_previous, can_next });
             t.set_progress(taskbar::progress_for(self.has_media, self.st.paused, self.st.eof_reached, self.st.position, self.st.duration));
@@ -157,7 +157,7 @@ impl App {
 
     /// A media key or the "now playing" flyout asked for something.
     pub fn on_media_key(&mut self, key: MediaKey) {
-        if !self.has_media {
+        if !self.has_media || self.cast_media_key(key) {
             return;
         }
         match key {
@@ -173,7 +173,7 @@ impl App {
         self.flush();
     }
 
-    /// Another instance handed over a file (or only asked us to come forward).
+    /// Another instance handed over a selection (or only asked us to come forward).
     pub fn on_external_requests(&mut self) {
         let requests = single::take_pending();
         if requests.is_empty() {
@@ -186,8 +186,9 @@ impl App {
             }
             let _ = SetForegroundWindow(self.hwnd);
         }
-        if let Some(path) = requests.into_iter().rev().find_map(|r| r.file) {
-            self.open_path(path);
+        // Explorer sends one request per selected file: the engine joins those that arrive together.
+        for request in requests.into_iter().filter(|r| !r.files.is_empty()) {
+            self.open_external_paths(request.files);
         }
         self.activity();
         self.flush();

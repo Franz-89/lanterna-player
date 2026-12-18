@@ -120,12 +120,9 @@ fn scan_test_root(args: &[OsString]) -> Option<PathBuf> {
     found
 }
 
-fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Result<()> {
+fn log_path(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> PathBuf {
     let default = test_root.map_or_else(std::env::temp_dir, std::path::Path::to_path_buf)
         .join("Lanterna-Setup.log");
-    if let Some(root) = test_root {
-        std::fs::create_dir_all(root)?;
-    }
     let mut path = path.map(std::path::Path::new);
     if let (Some(root), Some(requested)) = (test_root, path)
         && !crate::is_inside(requested, root).unwrap_or(false)
@@ -133,17 +130,46 @@ fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Re
         eprintln!("Ignoring /LOG outside the test root: {}", requested.display());
         path = None;
     }
-    let path = path.unwrap_or(default.as_path());
-    let file = OpenOptions::new().create(true).append(true).open(path)
+    path.map_or(default, std::path::Path::to_path_buf)
+}
+
+pub(crate) fn resolved_log_path(args: &Args) -> PathBuf {
+    log_path(args.log.as_ref().map(|path| path.as_os_str()), args.test_root.as_deref())
+}
+
+fn open_log(path: Option<&OsStr>, test_root: Option<&std::path::Path>) -> io::Result<()> {
+    if let Some(root) = test_root {
+        std::fs::create_dir_all(root)?;
+    }
+    let path = log_path(path, test_root);
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)
         .map_err(|error| io::Error::new(error.kind(), format!("Cannot open log {}: {error}", path.display())))?;
+    // The log is UTF-8 (Windows error texts carry accents). A BOM on a new file lets Windows
+    // PowerShell 5.1 and Notepad read it as UTF-8 instead of the ANSI code page.
+    if file.metadata().map(|meta| meta.len() == 0).unwrap_or(false) {
+        let _ = file.write_all(b"\xEF\xBB\xBF");
+    }
     log::set_boxed_logger(Box::new(FileLog(Mutex::new(file)))).map_err(io::Error::other)?;
     log::set_max_level(log::LevelFilter::Info);
     Ok(())
 }
 
 pub fn run(action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
+    run_impl(None, action)
+}
+
+pub fn run_interactive(uninstall: bool, action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
+    run_impl(Some(uninstall), action)
+}
+
+fn run_impl(uninstall: Option<bool>, action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let test_root = scan_test_root(&raw);
+    let silent = raw.iter().any(|arg| {
+        let arg = arg.to_string_lossy();
+        let name = arg.split('=').next().unwrap_or_default();
+        name.eq_ignore_ascii_case("/SILENT") || name.eq_ignore_ascii_case("/VERYSILENT")
+    });
     let args = parse(raw);
     let path = args.as_ref().ok().and_then(|args| args.log.as_deref()).map(std::path::Path::as_os_str);
     // Nothing is logged when the command line is invalid: the sandbox is then unknown.
@@ -153,7 +179,11 @@ pub fn run(action: impl FnOnce(Args) -> io::Result<()>) -> ExitCode {
     {
         eprintln!("File logging is off: {error}");
     }
-    match args.and_then(action) {
+    let result = match (args, uninstall) {
+        (Err(error), Some(uninstall)) if !silent => crate::ui::argument_error(uninstall, error),
+        (parsed, _) => parsed.and_then(action),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log::error!("{error}");
@@ -198,6 +228,8 @@ mod tests {
         let _ = open_log(Some(outside.as_os_str()), Some(&root));
         assert!(!outside.exists());
         assert!(root.join("Lanterna-Setup.log").exists());
+        let log = std::fs::read(root.join("Lanterna-Setup.log")).unwrap();
+        assert!(log.starts_with(b"\xEF\xBB\xBF"), "a new log must start with a UTF-8 BOM");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

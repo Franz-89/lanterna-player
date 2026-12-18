@@ -223,11 +223,28 @@ impl std::fmt::Debug for MpvLib {
     }
 }
 
+/// Opens libmpv. On Windows an absolute path is loaded with `LOAD_WITH_ALTERED_SEARCH_PATH`, so the DLLs libmpv
+/// depends on (FFmpeg's `avcodec-N.dll`, ...) are found in its own folder, not only in the executable's: that is
+/// what lets the tests and `LANTERNA_MPV_DLL` use a libmpv outside the application folder.
+///
+/// # Safety
+/// Loading a library runs its initialisation code.
+unsafe fn open_library(path: &Path) -> std::result::Result<Library, libloading::Error> {
+    #[cfg(windows)]
+    if path.is_absolute() {
+        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as WinLibrary};
+        // SAFETY: as for `Library::new`.
+        return unsafe { WinLibrary::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Library::from);
+    }
+    // SAFETY: as for `Library::new`.
+    unsafe { Library::new(path) }
+}
+
 impl MpvLib {
     /// Loads the DLL at `path` and resolves every needed symbol.
     pub fn load(path: &Path) -> Result<Arc<MpvLib>> {
         // SAFETY: loading a DLL runs its initialisation code; the caller chooses the path.
-        let lib = unsafe { Library::new(path) }
+        let lib = unsafe { open_library(path) }
             .map_err(|e| CoreError::LibraryLoad(format!("{}: {e}", path.display())))?;
         macro_rules! sym {
             ($name:literal) => {

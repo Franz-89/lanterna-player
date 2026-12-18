@@ -11,7 +11,9 @@ use crate::strings;
 use crate::theme;
 use crate::uia::{self, ElemId, Info, Range, Role};
 use crate::ui::about_panel;
+use crate::ui::playlist_panel;
 use crate::ui::settings_panel::{Control, Part, Stop};
+use crate::ui::shortcuts_panel;
 use crate::ui::widgets::{Kind, Widget, WidgetId};
 use crate::util::Rect;
 
@@ -39,14 +41,22 @@ impl App {
                     }
                     out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
-                if self.compass_state().is_some() {
-                    out.push(ElemId::Compass);
+                if self.orient_state().is_some() {
+                    out.push(ElemId::Orient);
                 }
-                if self.empty_visible() {
-                    out.push(ElemId::Bar(WidgetId::OpenFile));
+                if self.empty_visible() && let Some(ui) = &self.ui {
+                    out.extend(ui.empty_widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
                 if self.settings_open {
-                    out.push(if self.about_open { ElemId::AboutPane } else { ElemId::SettingsPane });
+                    out.push(if self.about_open {
+                        ElemId::AboutPane
+                    } else if self.shortcuts_open {
+                        ElemId::ShortcutsPane
+                    } else if self.playlist_open {
+                        ElemId::PlaylistPane
+                    } else {
+                        ElemId::SettingsPane
+                    });
                 }
                 out
             }
@@ -58,6 +68,18 @@ impl App {
                 out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
                 out
             }
+            ElemId::ShortcutsPane => {
+                let Some(p) = self.shortcuts_ref() else {
+                    return Vec::new();
+                };
+                std::iter::once(ElemId::ShortcutsClose)
+                    .chain((0..p.items().len()).map(ElemId::ShortcutsItem))
+                    .collect()
+            }
+            ElemId::PlaylistPane if self.playlist_open => vec![ElemId::PlaylistClose, ElemId::PlaylistList],
+            ElemId::PlaylistList if self.playlist_open => self.playlist_ref().map_or_else(Vec::new, |p| {
+                (0..p.names().len()).map(ElemId::PlaylistItem).collect()
+            }),
             ElemId::SettingsPane => {
                 let rows = self.ui.as_ref().and_then(|u| u.settings.as_ref()).map_or(0, |s| s.model.rows.len());
                 std::iter::once(ElemId::SettingsClose).chain((0..rows).map(ElemId::Row)).collect()
@@ -99,22 +121,29 @@ impl App {
             ElemId::Root => None,
             ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
             ElemId::Segment(i, _) => Some(ElemId::Row(i)),
-            ElemId::AboutClose | ElemId::AboutVersion | ElemId::AboutLicences | ElemId::AboutNotices | ElemId::AboutItem(_) => {
-                Some(ElemId::AboutPane)
-            }
-            ElemId::Bar(_) | ElemId::Compass | ElemId::AudioTitle | ElemId::AudioDetails | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
+            ElemId::AboutClose
+            | ElemId::AboutVersion
+            | ElemId::AboutLicences
+            | ElemId::AboutNotices
+            | ElemId::AboutItem(_) => Some(ElemId::AboutPane),
+            ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
+            ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
+            ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
+            ElemId::Bar(_)
+            | ElemId::Orient
+            | ElemId::AudioTitle
+            | ElemId::AudioDetails
+            | ElemId::SettingsPane
+            | ElemId::AboutPane
+            | ElemId::PlaylistPane
+            | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
 
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
         let Some(ui) = self.ui.as_ref() else { return w.rect };
         let s = self.scale;
-        if w.id == WidgetId::OpenFile {
-            let (cw, ch) = self.client();
-            let (ox, oy) = ((cw as f32 - theme::EMPTY_W * s) / 2.0, (ch as f32 - theme::EMPTY_H * s) / 2.0);
-            return Rect::new(ox + w.rect.x * s, oy + w.rect.y * s, w.rect.w * s, w.rect.h * s);
-        }
-        let bar = ui.bar_rect_px();
+        let bar = if w.id.is_empty_state() { ui.empty_rect_px() } else { ui.bar_rect_px() };
         Rect::new(bar.x + w.rect.x * s, bar.y + w.rect.y * s, w.rect.w * s, w.rect.h * s)
     }
 
@@ -135,8 +164,13 @@ impl App {
             WidgetId::Mute => if self.st.muted { strings::acc_unmute() } else { strings::acc_mute() }.to_string(),
             WidgetId::Volume => strings::acc_volume().to_string(),
             WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
             WidgetId::Fullscreen => if self.win.fullscreen { strings::acc_windowed() } else { strings::acc_fullscreen() }.to_string(),
             WidgetId::OpenFile => strings::open_file().to_string(),
+            WidgetId::Recent(_) => match &w.kind {
+                Kind::Label { text, .. } => text.clone(),
+                _ => String::new(),
+            },
             WidgetId::Restore => strings::pip_restore().to_string(),
             WidgetId::Close => strings::pip_close().to_string(),
         }
@@ -144,7 +178,14 @@ impl App {
 
     fn bar_info(&self, id: WidgetId) -> Option<Info> {
         let ui = self.ui.as_ref()?;
-        let w = if id == WidgetId::OpenFile { ui.empty_widgets.iter().find(|w| w.id == id)? } else { ui.bar.widget(id)? };
+        let w = if id.is_empty_state() {
+            if !self.empty_visible() {
+                return None;
+            }
+            ui.empty_widgets.iter().find(|w| w.id == id)?
+        } else {
+            ui.bar.widget(id)?
+        };
         if !w.visible {
             return None;
         }
@@ -158,7 +199,7 @@ impl App {
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = id != WidgetId::OpenFile && !self.controls_visible;
+        info.offscreen = !id.is_empty_state() && !self.controls_visible;
         info.invoke = role == Role::Button;
         info.range = match id {
             WidgetId::Seek => Some(Range {
@@ -180,11 +221,11 @@ impl App {
         Some(info)
     }
 
-    /// The compass: a button that resets the view, with the heading as its value.
-    fn compass_info(&self) -> Option<Info> {
-        let (heading, fov) = self.compass_state()?;
-        let r = self.compass_rect_px()?;
-        let mut info = Info::new(strings::reset_view(), Role::Button, "Compass");
+    /// The orient: a button that resets the view, with the heading as its value.
+    fn orient_info(&self) -> Option<Info> {
+        let (heading, fov) = self.orient_state()?;
+        let r = self.orient_rect_px()?;
+        let mut info = Info::new(strings::reset_view(), Role::Button, "Orient");
         info.rect = self.screen_rect(r);
         info.offscreen = !self.controls_visible;
         info.invoke = true;
@@ -236,7 +277,7 @@ impl App {
                         info.toggle = Some(*on);
                         info.help = row.hint.map(str::to_string);
                     }
-                    Control::Stepper { .. } => {
+                    Control::Stepper { .. } | Control::Action { .. } => {
                         info.role = Role::Button;
                         info.invoke = true;
                         info.value = Some(row.selected_label());
@@ -316,11 +357,92 @@ impl App {
         Some(i)
     }
 
+    /// The line of the shortcuts panel under a client-pixel point.
+    fn shortcuts_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
+        let p = self.shortcuts_ref()?;
+        let r = self.ui.as_ref()?.settings_rect_px();
+        let (lx, ly) = ((x as f32 - r.x) / self.scale, (y as f32 - r.y) / self.scale);
+        p.items()
+            .iter()
+            .position(|i| i.rect.contains(lx, ly) && p.is_visible(i.rect))
+            .map(ElemId::ShortcutsItem)
+    }
+
+    fn shortcuts_info(&mut self, id: ElemId) -> Option<Info> {
+        let ui = self.ui.as_ref()?;
+        let p = ui.shortcuts_ref()?;
+        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let mut i = match id {
+            ElemId::ShortcutsPane => {
+                let mut i = Info::new(strings::shortcuts_title(), Role::Pane, "ShortcutsPanel");
+                i.rect = self.screen_rect(ui.settings_rect_px());
+                return Some(i);
+            }
+            ElemId::ShortcutsItem(n) => {
+                let item = p.items().into_iter().nth(n)?;
+                let mut i = Info::new(item.name, Role::Text, format!("ShortcutsItem{n}"));
+                i.rect = to_screen(item.rect);
+                i.offscreen = !p.is_visible(item.rect);
+                return Some(i);
+            }
+            ElemId::ShortcutsClose => {
+                Info::new(strings::shortcuts_close(), Role::Button, "ShortcutsClose")
+            }
+            _ => return None,
+        };
+        i.rect = to_screen(p.part_rect(shortcuts_panel::Part::Close));
+        i.invoke = true;
+        i.focusable = true;
+        i.focused = p.focus_visible;
+        Some(i)
+    }
+
+    fn playlist_info(&self, id: ElemId) -> Option<Info> {
+        use playlist_panel::Part;
+        let ui = self.ui.as_ref()?;
+        let panel = ui.playlist_ref()?;
+        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let title = strings::text(strings::Key::PlaylistTitle);
+        let info = match id {
+            ElemId::PlaylistPane => {
+                let mut i = Info::new(title, Role::Pane, "PlaylistPanel");
+                i.rect = self.screen_rect(ui.settings_rect_px());
+                i
+            }
+            ElemId::PlaylistList => {
+                let mut i = Info::new(title, Role::List, "PlaylistList");
+                i.rect = to_screen(panel.list_rect());
+                i
+            }
+            ElemId::PlaylistClose => {
+                let mut i = Info::new(strings::text(strings::Key::PlaylistClose), Role::Button, "PlaylistClose");
+                i.rect = to_screen(panel.close_rect());
+                i.invoke = true;
+                i.focusable = true;
+                i.focused = panel.focus == Part::Close;
+                i
+            }
+            ElemId::PlaylistItem(index) => {
+                let mut i = Info::new(panel.names().get(index)?.as_str(), Role::ListItem, format!("PlaylistItem{index}"));
+                let rect = panel.visible_row_rect(index);
+                i.rect = rect.map_or([0.0; 4], to_screen);
+                i.offscreen = rect.is_none();
+                i.invoke = true;
+                i.focusable = true;
+                i.focused = panel.focus == Part::File(index);
+                i.selected = Some(index == panel.current);
+                i
+            }
+            _ => return None,
+        };
+        Some(info)
+    }
+
     pub fn uia_info(&mut self, id: ElemId) -> Option<Info> {
         match id {
             ElemId::Root => None,
             ElemId::Bar(w) => self.bar_info(w),
-            ElemId::Compass => self.compass_info(),
+            ElemId::Orient => self.orient_info(),
             ElemId::AudioTitle | ElemId::AudioDetails => {
                 let details = id == ElemId::AudioDetails;
                 let (text, r) = self.ui.as_ref()?.audio_label(details)?;
@@ -329,6 +451,8 @@ impl App {
                 Some(info)
             }
             _ if self.settings_open && self.about_open => self.about_info(id),
+            _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
+            _ if self.settings_open && self.playlist_open => self.playlist_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -353,7 +477,30 @@ impl App {
             });
         }
         if self.settings_open
+            && self.shortcuts_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.shortcuts_hit(p.x, p.y))
+        {
+            return Some(match hit {
+                Some(shortcuts_panel::Part::Close) => ElemId::ShortcutsClose,
+                None => self
+                    .shortcuts_item_at(p.x, p.y)
+                    .unwrap_or(ElemId::ShortcutsPane),
+            });
+        }
+        if self.settings_open
+            && self.playlist_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.playlist_hit(p.x, p.y))
+        {
+            return Some(match hit {
+                Some(playlist_panel::Part::Close) => ElemId::PlaylistClose,
+                Some(playlist_panel::Part::File(index)) => ElemId::PlaylistItem(index),
+                None => ElemId::PlaylistPane,
+            });
+        }
+        if self.settings_open
             && !self.about_open
+            && !self.shortcuts_open
+            && !self.playlist_open
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -363,8 +510,8 @@ impl App {
                 None => ElemId::SettingsPane,
             });
         }
-        if self.compass_hit(p.x, p.y) {
-            return Some(ElemId::Compass);
+        if self.orient_hit(p.x, p.y) {
+            return Some(ElemId::Orient);
         }
         if self.win.audio && let Some(ui) = &self.ui {
             for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
@@ -382,6 +529,15 @@ impl App {
                 about_panel::Part::Close => ElemId::AboutClose,
                 about_panel::Part::Licences => ElemId::AboutLicences,
                 about_panel::Part::Notices => ElemId::AboutNotices,
+            });
+        }
+        if self.settings_open && self.shortcuts_open {
+            return Some(ElemId::ShortcutsClose);
+        }
+        if self.settings_open && self.playlist_open {
+            return self.playlist_ref().map(|p| match p.focus {
+                playlist_panel::Part::Close => ElemId::PlaylistClose,
+                playlist_panel::Part::File(index) => ElemId::PlaylistItem(index),
             });
         }
         if self.settings_open {
@@ -409,8 +565,8 @@ impl App {
                 }
                 usable
             }
-            ElemId::Compass => {
-                let usable = self.compass_state().is_some();
+            ElemId::Orient => {
+                let usable = self.orient_state().is_some();
                 if usable {
                     self.reset_view();
                 }
@@ -421,6 +577,9 @@ impl App {
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
             ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
+            ElemId::ShortcutsClose => self.shortcuts_click(shortcuts_panel::Part::Close),
+            ElemId::PlaylistClose => self.playlist_activate(playlist_panel::Part::Close),
+            ElemId::PlaylistItem(index) => self.playlist_activate(playlist_panel::Part::File(index)),
             _ => false,
         };
         self.flush();
@@ -434,13 +593,39 @@ impl App {
     }
 
     pub fn uia_select(&mut self, id: ElemId) -> bool {
-        let done = matches!(id, ElemId::Segment(i, j) if self.settings_click(Part::Segment(i, j)));
+        let done = match id {
+            ElemId::Segment(i, j) => self.settings_click(Part::Segment(i, j)),
+            ElemId::PlaylistItem(index) => self.playlist_activate(playlist_panel::Part::File(index)),
+            _ => false,
+        };
         self.flush();
+        done
+    }
+
+    pub fn uia_focus_playlist(&mut self, id: ElemId) -> bool {
+        if !self.playlist_open {
+            return false;
+        }
+        let part = match id {
+            ElemId::PlaylistClose => playlist_panel::Part::Close,
+            ElemId::PlaylistItem(index) => playlist_panel::Part::File(index),
+            _ => return false,
+        };
+        let done = self.playlist_model().is_some_and(|p| p.focus_part(part));
+        if done {
+            self.dirty_settings = true;
+            self.flush();
+            self.notify_focus_changed();
+        }
         done
     }
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
         let done = match id {
+            ElemId::Bar(WidgetId::Seek) if self.cast_active() && self.view_duration() > 0.0 => {
+                self.cast_seek_to(value);
+                true
+            }
             ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
                 let target = value.clamp(0.0, self.st.duration);
                 self.engine.run_keyed("seek", move |p| p.seek_absolute(target));
