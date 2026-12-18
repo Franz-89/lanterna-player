@@ -64,15 +64,24 @@ import Testing
         var p = Look360Defaults.flat
         #expect(!p.isSphere && !p.canLevel)
         p.kind = .dualFisheye
-        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100)
+        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
         p.lenses = DualFisheye(first: lens, second: lens, level: nil)
         #expect(p.isSphere && !p.canLevel)
         p.lenses = DualFisheye(first: lens, second: lens, level: [1, 0, 0, 0, 1, 0, 0, 0, 1])
         #expect(p.canLevel)
     }
 
+    @Test func lensDistortionIsPaddedToFiveCoefficients() {
+        var lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
+        #expect(SpherePass.distortion(lens) == [0, 0, 0, 0, 0])
+        lens.k = [0.1, -0.2, 0.3, 0, 0.5]
+        #expect(SpherePass.distortion(lens) == [0.1, -0.2, 0.3, 0, 0.5])
+        lens.k = [0.1, 0.2]
+        #expect(SpherePass.distortion(lens) == [0.1, 0.2, 0, 0, 0])
+    }
+
     @Test func theLevelRotationIsTheIdentityWhenOffOrMissing() {
-        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100)
+        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
         let tilt: [Double] = [0, -1, 0, 1, 0, 0, 0, 0, 1]
         var p = SpherePass.Parameters(
             view: ViewState(yaw: 0, pitch: 0, roll: 0, fov: 90), stereo: .mono, coverageH: 360, coverageV: 180,

@@ -21,10 +21,16 @@
 //   eq_lN_r            image radius at eq_lN_hfov from the axis, as a fraction of the frame height
 //   eq_lN_yaw / eq_lN_pitch / eq_lN_roll  where the lens looks and its turn about its axis
 //   eq_lN_hfov         angle from the axis to the edge of the circle (half the field of view)
+//   eq_lN_k1 .. k5     lens distortion polynomial (see below); all 0 = equidistant
 //   eq_lv_IJ           levelling: row I, column J of the rotation from the levelled world to the
 //                      camera (from its accelerometer), applied before looking up the lenses; the
 //                      identity when off. Unused in eq_mode 0.
-// Equidistant lens model. Where both lenses see a ray (the band around the seam) their pictures are
+// Lens model: the image radius of a ray at angle theta from the axis is
+//   r * HOOKED_size.y / hfov * theta_d,  theta_d = theta * (1 + k1 theta^2 + k2 theta^4 + ... + k5 theta^10)
+// (theta in radians; the polynomial of the DJI Osmo 360 calibration). With all k zero this is the plain
+// equidistant model, and eq_lN_r is the radius at hfov; with a polynomial it only scales the radius
+// (a focal length in disguise), because the edge of the circle is no longer at theta = hfov in
+// theta_d terms. The blend weight below follows theta, not theta_d. Where both lenses see a ray (the band around the seam) their pictures are
 // blended with weights that fall smoothly to 0 at each lens's edge; where neither does, black.
 
 //!PARAM eq_yaw
@@ -132,6 +138,41 @@
 //!MAXIMUM 150
 100.0
 
+//!PARAM eq_l1_k1
+//!DESC 360: lens 1 distortion coefficient k1
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l1_k2
+//!DESC 360: lens 1 distortion coefficient k2
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l1_k3
+//!DESC 360: lens 1 distortion coefficient k3
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l1_k4
+//!DESC 360: lens 1 distortion coefficient k4
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l1_k5
+//!DESC 360: lens 1 distortion coefficient k5
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
 //!PARAM eq_l2_u
 //!DESC 360: lens 2 centre u
 //!TYPE DYNAMIC float
@@ -180,6 +221,41 @@
 //!MINIMUM 30
 //!MAXIMUM 150
 100.0
+
+//!PARAM eq_l2_k1
+//!DESC 360: lens 2 distortion coefficient k1
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l2_k2
+//!DESC 360: lens 2 distortion coefficient k2
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l2_k3
+//!DESC 360: lens 2 distortion coefficient k3
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l2_k4
+//!DESC 360: lens 2 distortion coefficient k4
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
+
+//!PARAM eq_l2_k5
+//!DESC 360: lens 2 distortion coefficient k5
+//!TYPE DYNAMIC float
+//!MINIMUM -10
+//!MAXIMUM 10
+0.0
 
 //!PARAM eq_lv_00
 //!DESC 360: levelling rotation, row 0 column 0
@@ -364,13 +440,15 @@ vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
 
 // What one lens sees in world direction d: xy = texture position, z = blend weight (0 = not seen),
 // w = source texels per radian along the ray's worst direction (for the filter choice).
-vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float hfov) {
+vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float hfov, vec4 ka, float k5) {
     vec3 q = to_lens(d, yaw, pitch, roll);
     float l = length(q.xy);
     float th = atan(l, q.z);                              // angle off the axis, exact near both poles
     float hf = radians(hfov);
     if (th >= hf) return vec4(0.0);
-    float rho = r * th / hf * HOOKED_size.y;              // pixels from the centre
+    float t2 = th * th;
+    float td = th * (1.0 + t2 * (ka.x + t2 * (ka.y + t2 * (ka.z + t2 * (ka.w + t2 * k5)))));
+    float rho = r * td / hf * HOOKED_size.y;              // pixels from the centre
     vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
     vec2 uv = c + dir * rho / HOOKED_size;
     // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
@@ -382,11 +460,13 @@ vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float 
 }
 
 vec4 lens1_uv(vec3 d) {
-    return lens_uv(d, vec2(eq_l1_u, eq_l1_v), eq_l1_r, eq_l1_yaw, eq_l1_pitch, eq_l1_roll, eq_l1_hfov);
+    return lens_uv(d, vec2(eq_l1_u, eq_l1_v), eq_l1_r, eq_l1_yaw, eq_l1_pitch, eq_l1_roll, eq_l1_hfov,
+                   vec4(eq_l1_k1, eq_l1_k2, eq_l1_k3, eq_l1_k4), eq_l1_k5);
 }
 
 vec4 lens2_uv(vec3 d) {
-    return lens_uv(d, vec2(eq_l2_u, eq_l2_v), eq_l2_r, eq_l2_yaw, eq_l2_pitch, eq_l2_roll, eq_l2_hfov);
+    return lens_uv(d, vec2(eq_l2_u, eq_l2_v), eq_l2_r, eq_l2_yaw, eq_l2_pitch, eq_l2_roll, eq_l2_hfov,
+                   vec4(eq_l2_k1, eq_l2_k2, eq_l2_k3, eq_l2_k4), eq_l2_k5);
 }
 
 // Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
