@@ -113,7 +113,7 @@ fn build(
             } else {
                 // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
                 // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
-                if other.is_some() { Some(one_lens(primary, main_audio)) } else { Some(one_lens(opened, info.has_audio)) }
+                if other.as_ref().is_some_and(|o| !o.video_tracks.is_empty()) { Some(one_lens(primary, main_audio)) } else { Some(one_lens(opened, info.has_audio)) }
             }
         }
         Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio)),

@@ -248,6 +248,23 @@ struct PreviewSwitch {
     size: Option<(u32, u32)>,
     view: ViewState,
     override_: Option<ProjectionOverride>,
+    missing_twin: bool,
+}
+
+impl SpeedWatch {
+    /// Starts the window again: after a seek, pause or start.
+    fn reset(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Adds a reading; earlier ones that cannot be compared with it (other speed, or a gap that
+    /// means playback stalled or was suspended) are dropped.
+    fn push(&mut self, s: Sample) {
+        if self.samples.last().is_some_and(|l| !insta360_speed::continues(l, &s)) {
+            self.reset();
+        }
+        self.samples.push(s);
+    }
 }
 
 /// How often the watch reads mpv.
@@ -265,7 +282,6 @@ struct InstaFile {
 
 impl InstaFile {
     /// The state after a load attempt: the new file's when it loaded, else the previous one's.
-    #[cfg(test)]
     fn after_load(previous: InstaFile, new: InstaFile, loaded: bool) -> InstaFile {
         if loaded { new } else { previous }
     }
@@ -593,6 +609,9 @@ impl Player {
         };
         if stale(&lock(&s.file)) {
             return Ok(false);
+        }
+        if !path.is_file() {
+            return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
         let plan = s.insta_plan(path);
@@ -966,7 +985,6 @@ impl Player {
         Ok(())
     }
 
-    /// Saves the position and stops the event thread. Safe to call more than once.
     /// Test hook: behaves as if the speed check had just found this PC too slow for the loaded
     /// Insta360 file (LRV preview when there is one, else the slow-playback notice). Does nothing
     /// for other files.
@@ -977,6 +995,7 @@ impl Player {
         }
     }
 
+    /// Saves the position and stops the event thread. Safe to call more than once.
     pub fn shutdown(&self) {
         self.shared.stop_and_save();
         *lock(&self.shared.wake) = true;
@@ -1083,14 +1102,15 @@ impl Shared {
         let target_str = path_str(target)?;
         self.record_resume(f);
         let previous = f.insta;
-        f.insta = InstaFile::from_plan(plan.as_ref());
+        let new = InstaFile::from_plan(plan.as_ref());
+        f.insta = new;
         let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
             Some(plan) => self.mpv.command(&["loadfile", target_str, "replace", "-1", &plan.options]),
             None => self.mpv.command(&["loadfile", target_str, "replace"]),
         };
         if let Err(e) = loaded {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
-            f.insta = previous;
+            f.insta = InstaFile::after_load(previous, new, false);
             return Err(e);
         }
         f.generation += 1;
@@ -1407,6 +1427,7 @@ impl Shared {
         }
         let tracks = visible_tracks(parse_tracks(&list), insta);
         let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size, p.view, p.override_));
+        let preview_missing_twin = f.preview.as_ref().is_some_and(|p| p.missing_twin);
         let path = match &preview {
             Some((identity, ..)) => identity.clone(),
             None => self.mpv.get_property_string("path").unwrap_or_default(),
@@ -1432,7 +1453,7 @@ impl Shared {
             self.update_view(|_| *view);
         }
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
-        info.insta360_missing_twin = insta.missing_twin;
+        info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_preview = preview.is_some();
         if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
             (info.video_width, info.video_height) = (w, h);
@@ -1476,16 +1497,10 @@ impl Shared {
             match sample.flatten() {
                 // Paused (or no clock yet): the window starts again when playback does.
                 None => {
-                    w.samples.clear();
+                    w.reset();
                     return;
                 }
-                Some(s) => {
-                    // A different speed makes the earlier samples incomparable.
-                    if w.samples.last().is_some_and(|l| l.speed != s.speed) {
-                        w.samples.clear();
-                    }
-                    w.samples.push(s);
-                }
+                Some(s) => w.push(s),
             }
             let verdict = insta360_speed::judge(&w.samples);
             if verdict != Verdict::Wait {
@@ -1526,7 +1541,7 @@ impl Shared {
         };
         let Some(identity) = reported.or_else(|| path_str(main).ok().map(str::to_owned)) else { return false };
         plan.options = format!("start={:.3}", position.max(0.0));
-        let size = f.insta.size;
+        let (size, missing_twin) = (f.insta.size, f.insta.missing_twin);
         let (view, override_) = {
             let v = lock(&self.v360);
             (v.view, v.override_)
@@ -1536,7 +1551,7 @@ impl Shared {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
-        f.preview = Some(PreviewSwitch { identity, size, view, override_ });
+        f.preview = Some(PreviewSwitch { identity, size, view, override_, missing_twin });
         true
     }
 
@@ -1673,7 +1688,7 @@ impl Shared {
                 self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
                 // The speed window starts again after every seek and start.
                 if let Some(w) = lock(&self.file).watch.as_mut() {
-                    w.samples.clear();
+                    w.reset();
                 }
                 self.refresh_dialogue_filter();
                 // Every restart is a completed seek (or the start of playback): refresh the position
@@ -1697,6 +1712,11 @@ impl Shared {
                     self.on_track_list(&value);
                 } else if self.on_property(&name, &value) {
                     *dirty = true;
+                }
+                if matches!(name.as_str(), "pause" | "speed")
+                    && let Some(w) = lock(&self.file).watch.as_mut()
+                {
+                    w.reset();
                 }
                 if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
                     self.refresh_dialogue_filter();
@@ -2054,6 +2074,24 @@ fn subtitle_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speed_window_starts_again_after_a_pause_a_stall_or_a_speed_change() {
+        let at = |wall: f64, speed: f64| Sample { wall, playback: wall, avsync: 0.0, speed };
+        let mut w = SpeedWatch { generation: 0, samples: Vec::new(), last_read: None };
+        for t in [0.0, 0.25, 0.5] {
+            w.push(at(t, 1.0));
+        }
+        assert_eq!(w.samples.len(), 3);
+        w.reset();
+        assert!(w.samples.is_empty(), "a seek, restart or pause clears the window");
+        w.push(at(1.0, 1.0));
+        w.push(at(1.25, 1.0));
+        w.push(at(5.0, 1.0));
+        assert_eq!(w.samples.len(), 1, "a gap of seconds between readings means a stall: start again");
+        w.push(at(5.25, 2.0));
+        assert_eq!(w.samples.len(), 1, "another playback speed starts again");
+    }
 
     #[test]
     fn a_failed_load_keeps_the_state_of_the_file_still_playing() {

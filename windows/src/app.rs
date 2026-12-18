@@ -1209,7 +1209,7 @@ impl App {
                     self.after_media_change();
                 }
                 CoreEvent::Notice(key) => self.osd(key),
-                CoreEvent::LongNotice(key) => self.osd_for(key, theme::OSD_HOLD_ERROR),
+                CoreEvent::LongNotice(key) => self.osd_for(key, theme::OSD_HOLD_NOTICE),
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -1303,6 +1303,13 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.projection = info.projection;
+            self.info = Some(info);
+            self.osd_for(Key::OsdInsta360Preview, theme::OSD_HOLD_NOTICE);
+            return;
+        }
         self.ab_loop = AbLoop::Off;
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.read_file_preferences(info.path.clone());
@@ -1381,7 +1388,7 @@ impl App {
             self.osd(Key::Osd360Unsupported);
         }
         if let Some(message) = insta360_notice {
-            self.osd_for(message, theme::OSD_HOLD_ERROR);
+            self.osd_for(message, theme::OSD_HOLD_NOTICE);
         }
         self.after_media_change();
         self.activity();

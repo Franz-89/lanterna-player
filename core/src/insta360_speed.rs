@@ -18,7 +18,8 @@
 //! 0 s. `frame-drop-count` is not used: the X3 drops about 20 frames a second while still advancing
 //! at 0.95x (display-side drops), so it would flag files that play acceptably. A start-up hiccup
 //! cannot flag a smooth file because the first [`SETTLE`] seconds are ignored and the window is
-//! [`WINDOW`] seconds long.
+//! [`WINDOW`] seconds long. The rate is measured against the playback speed setting, so at 2x a file
+//! that plays smoothly at 2x is fine, and one the PC can play at 1x but not at 2x counts as too slow.
 
 /// Wall-clock seconds after playback (re)started that are not measured: the first frames after a
 /// start, seek or unpause include buffering and shader work.
@@ -27,6 +28,8 @@ pub(crate) const SETTLE: f64 = 0.5;
 pub(crate) const WINDOW: f64 = 3.0;
 /// Playback advancing slower than this fraction of the wall clock (times the speed) is too slow.
 const MIN_RATE: f64 = 0.85;
+/// Longest wall-clock gap between two readings of one window (readings come every 0.25 s).
+const MAX_GAP: f64 = 1.0;
 /// An audio-video offset above this (seconds), averaged over the last second, is too slow.
 const MAX_AVSYNC: f64 = 0.5;
 
@@ -51,6 +54,12 @@ pub(crate) enum Verdict {
     Fine,
     /// The PC cannot play in real time.
     TooSlow,
+}
+
+/// Whether `new` can join a window that ends with `last`: same playback speed, and no gap that means
+/// playback stalled (a pause that went unseen, a system sleep) rather than ran slowly.
+pub(crate) fn continues(last: &Sample, new: &Sample) -> bool {
+    last.speed == new.speed && new.wall - last.wall <= MAX_GAP
 }
 
 /// `samples` are the readings since playback last (re)started, oldest first.
