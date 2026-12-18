@@ -58,6 +58,8 @@ pub enum CoreEvent {
     RecentStopped,
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
+    /// A check for updates the user asked for finished.
+    UpdateCheck(crate::update::CheckOutcome),
     /// The worker finished shutting the player down.
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
