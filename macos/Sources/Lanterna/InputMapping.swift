@@ -43,7 +43,7 @@ enum KeyAction: Equatable {
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
         default: false
         }
     }

@@ -23,6 +23,8 @@ final class ControlsController: NSObject {
     /// Delays of the current file in seconds, as the core remembers them.
     private(set) var subtitleDelay = 0.0
     private(set) var audioDelay = 0.0
+    /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
+    private var delayEdits = 0
     /// An audio file is open: the compact window with the cover, no picture-only features.
     private(set) var isAudio = false
     private var showRemaining = false
@@ -125,9 +127,11 @@ final class ControlsController: NSObject {
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
+        let editsAtLoad = delayEdits
         player?.readFilePreferences(path: loaded.path) { [weak self] prefs in
-            self?.subtitleDelay = prefs.subDelay ?? 0
-            self?.audioDelay = prefs.audioDelay ?? 0
+            guard let self, delayEdits == editsAtLoad else { return }
+            self.subtitleDelay = prefs.subDelay ?? 0
+            self.audioDelay = prefs.audioDelay ?? 0
         }
         preview.fileChanged(loaded)
         look.fileLoaded(loaded)
@@ -343,6 +347,7 @@ final class ControlsController: NSObject {
     /// Subtitles need a video, the audio delay needs an audio track.
     func changeDelay(audio: Bool, step: Int?) {
         guard let info, hasMedia, let player, audio ? state.audioTrack != nil : !isAudio else { return }
+        delayEdits += 1
         let old = DelayFormat.millis(audio ? audioDelay : subtitleDelay)
         let ms = step.map { old &+ $0 } ?? 0
         if audio { audioDelay = Double(ms) / 1000 } else { subtitleDelay = Double(ms) / 1000 }
