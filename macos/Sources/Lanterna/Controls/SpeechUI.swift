@@ -131,6 +131,10 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         } catch { return Self.reason(error) }
     }
 
+    func check(_ form: OnlineForm) -> OnlineCheck? { controller?.onlineCheck(form: form) }
+
+    func pair(_ form: OnlineForm) -> String { controller?.onlinePair(form: form) ?? "" }
+
     func dialogClosed() { controller?.onlineDialogClosed() }
 
     private static func reason(_ error: Error) -> String {

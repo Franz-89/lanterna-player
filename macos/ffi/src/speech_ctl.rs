@@ -209,6 +209,15 @@ pub struct OnlineForm {
     pub key: String,
 }
 
+/// What the dialog needs to know about a form before it is tested or saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct OnlineCheck {
+    /// A service, a valid address and a model: the form can be tested and saved.
+    pub usable: bool,
+    /// A key would go in clear text to another computer: refused.
+    pub key_in_clear: bool,
+}
+
 /// Why the dialog of the online service could not test or save: the reason, in words.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum OnlineError {
@@ -659,6 +668,18 @@ impl SpeechController {
     /// The summary of the saved service for the settings row ("Not set up" or the service's name).
     pub fn online_summary(&self) -> String {
         form::service_summary(&self.shared.settings())
+    }
+
+    /// Whether a form can be tested and saved, and whether its key would travel in clear text.
+    pub fn online_check(&self, form: OnlineForm) -> OnlineCheck {
+        let f = Form { service: form.service, address: form.address, model: form.model, key: form.key };
+        OnlineCheck { usable: f.is_usable(), key_in_clear: f.sends_key_in_clear() }
+    }
+
+    /// The service and address a key belongs to, as one string: equal strings share a key.
+    pub fn online_pair(&self, form: OnlineForm) -> String {
+        let (service, address) = Form { service: form.service, address: form.address, model: form.model, key: String::new() }.pair();
+        format!("{service}@{address}")
     }
 
     /// Asks the service a short question to see that the form works. Blocks: call off the main thread.

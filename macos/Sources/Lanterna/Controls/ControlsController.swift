@@ -579,8 +579,23 @@ final class ControlsController: NSObject {
 
     /// The dialog of the online translation service. Until it is drawn the service cannot be set up here.
     func showTranslationSetup() {
-        speech.dialogClosed()
+        let speech = speech
+        // The saved key is read from the Keychain, which can wait for the user: not on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let initial = speech.savedForm()
+            let services = speech.services
+            DispatchQueue.main.async {
+                guard let self, let initial else { speech.dialogClosed(); return }
+                let dialog = TranslationDialogController(speech: speech, services: services, initial: initial)
+                self.translationDialog = dialog
+                dialog.run(over: self.view.window)
+                self.translationDialog = nil
+            }
+        }
     }
+
+    /// The open dialog of the online service, kept alive while it runs.
+    var translationDialog: TranslationDialogController?
 
     // MARK: TV casting
 

@@ -66,6 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--debug-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleSettings() }
         }
+        // `--debug-translation-setup`: opens the dialog of the online translation service once the window is up.
+        if CommandLine.arguments.contains("--debug-translation-setup") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.showTranslationSetup() }
+        }
         // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
         if CommandLine.arguments.contains("--debug-shortcuts") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
