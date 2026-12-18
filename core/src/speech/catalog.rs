@@ -279,6 +279,16 @@ pub enum TranslationChoice {
     Accurate,
 }
 
+/// Saved outcome of a processor calibration run, stored alongside the time limit it was judged
+/// against so a later change to the default limit does not invert an old verdict.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CpuCheck {
+    pub cpu: String,
+    pub model: String,
+    pub secs: f64,
+    pub limit: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +390,18 @@ mod tests {
             assert_eq!(json, expected);
             assert_eq!(serde_json::from_str::<TranslationChoice>(&json).unwrap(), choice);
         }
+    }
+
+    #[test]
+    fn cpu_check_round_trips_with_its_limit() {
+        let check = CpuCheck {
+            cpu: "AMD Ryzen 5 3600 6-Core Processor".into(),
+            model: TranslationModel::Light.id().into(),
+            secs: 11.3,
+            limit: 20.0,
+        };
+        let toml_text = toml::to_string(&check).unwrap();
+        let parsed: CpuCheck = toml::from_str(&toml_text).unwrap();
+        assert_eq!(parsed, check);
     }
 }
