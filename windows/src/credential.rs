@@ -12,6 +12,9 @@ use crate::util::wide;
 /// The single entry the first version used for whatever service was set up.
 pub const LEGACY_TARGET: &str = "Lanterna/translation";
 
+/// A debug override must live under this root, so a typo can never point the cleanup at real keys.
+const TEST_PREFIX_ROOT: &str = "Lanterna/test";
+
 /// Prefix of the legacy online translation entries in Windows Credential Manager.
 /// In debug builds, `LANTERNA_DEBUG_CREDENTIAL_PREFIX` overrides it so tests never touch real keys;
 /// without the override a debug build cleans nothing (empty prefix), so running a development build
@@ -26,7 +29,7 @@ where
 {
     if debug
         && let Some(overridden) = get("LANTERNA_DEBUG_CREDENTIAL_PREFIX")
-        && !overridden.trim().is_empty()
+        && overridden.trim().starts_with(TEST_PREFIX_ROOT)
     {
         return overridden.trim().to_string();
     }
@@ -264,6 +267,7 @@ mod tests {
         assert_eq!(legacy_prefix_for(true, env), "Lanterna/test-override");
         assert_eq!(legacy_prefix_for(true, |_| None), "", "a debug build without the override cleans nothing");
         assert_eq!(legacy_prefix_for(true, |_| Some("   ".into())), "");
+        assert_eq!(legacy_prefix_for(true, |_| Some("Lanterna/translation".into())), "", "only a test root is accepted");
 
         let expected = legacy_prefix_for(cfg!(debug_assertions), |key| std::env::var(key).ok());
         assert_eq!(legacy_prefix(), expected);
