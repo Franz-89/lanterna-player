@@ -20,6 +20,16 @@ final class ControlsController: NSObject {
     private(set) var hasMedia = false
     /// The repeat mode (it stays across files, like the player's).
     private(set) var repeatMode = Repeat.off
+    /// The A-B repeat of the current file (cleared when another file starts).
+    private(set) var abLoop = AbLoop.off
+    /// The playlist plays in shuffled order (read back from the core when the playlist changes).
+    private(set) var shuffled = false
+    /// The picture is cropped to fill the window (a session choice; always off for 360 video).
+    private(set) var fillScreen = false
+    /// The rotation the user added to the current file, in degrees.
+    private(set) var rotation = 0
+    /// The picture's shape changed because the user rotated it: the window follows.
+    var onRotated: ((MediaInfo) -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     private(set) var subtitleDelay = 0.0
     private(set) var audioDelay = 0.0
@@ -123,7 +133,9 @@ final class ControlsController: NSObject {
         info = loaded
         hasMedia = true
         isAudio = loaded.kind == .audio
-        folder = player?.folderPosition()
+        abLoop = .off
+        rotation = 0
+        syncPlaylist()
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
@@ -132,9 +144,11 @@ final class ControlsController: NSObject {
             guard let self, delayEdits == editsAtLoad else { return }
             self.subtitleDelay = prefs.subDelay ?? 0
             self.audioDelay = prefs.audioDelay ?? 0
+            self.rotation = Int(prefs.rotation ?? 0)
         }
         preview.fileChanged(loaded)
         look.fileLoaded(loaded)
+        if look.is360 { fillScreen = false }
         scrub = nil
         settling = nil
         let name = URL(fileURLWithPath: loaded.path).lastPathComponent
@@ -160,6 +174,10 @@ final class ControlsController: NSObject {
         isAudio = false
         info = nil
         folder = nil
+        abLoop = .off
+        rotation = 0
+        shuffled = false
+        if settingsPanel?.playlistOpen == true { settingsPanel?.close() }
         subtitleDelay = 0
         audioDelay = 0
         scrub = nil
@@ -198,6 +216,8 @@ final class ControlsController: NSObject {
         if volumeDragging { new.volume = state.volume }
         let old = state
         state = new
+        // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
+        if abLoop != .off, old.path != new.path { abLoop = .off }
         if hasMedia, old.paused != new.paused {
             if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
@@ -226,7 +246,7 @@ final class ControlsController: NSObject {
             subtitlesOn: state.subtitleTrack != nil,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
-            chapters: info?.chapters.map(\.start) ?? []))
+            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
     }
 
     private func wireBar() {
@@ -378,6 +398,95 @@ final class ControlsController: NSObject {
         osd(Strings.text(on ? .clearerDialogueOn : .clearerDialogueOff))
     }
 
+    // MARK: Video and playlist (fill screen, rotation, A-B repeat, shuffle, playlist)
+
+    /// The video options need a picture that is not a sphere (a 360 video has its own view).
+    var canAdjustPicture: Bool { hasMedia && !isAudio && !look.is360 }
+
+    var canRepeatAb: Bool { hasMedia && state.duration > 0 }
+
+    /// Z and the menu item: crops the black bars until the picture fills the window.
+    func toggleFillScreen() {
+        guard canAdjustPicture else { return }
+        fillScreen.toggle()
+        player?.setFillScreen(fillScreen)
+        osd(Strings.text(fillScreen ? .fillScreenOn : .fillScreenOff))
+    }
+
+    /// The Rotate submenu: adds `degrees` to the file's own rotation. The window follows the new shape.
+    func rotateVideo(_ degrees: Int) {
+        guard canAdjustPicture, let info, rotation != degrees else { return }
+        player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
+            guard let self, var current = self.info, current.path == info.path else { return }
+            current.videoRotation = effective
+            self.info = current
+            self.rotation = degrees
+            self.preview.aspectChanged(current)
+            self.onRotated?(current)
+            self.osd(Strings.format(.osdRotation, ["degrees": String(degrees)]))
+        }
+    }
+
+    /// B and the menu item: sets A, then B (the stretch loops, drawn on the seek bar), then clears.
+    func cycleAbLoop() {
+        guard canRepeatAb, let info else { return }
+        let position = min(max(scrub ?? settling?.target ?? state.position, 0), state.duration)
+        let old = abLoop
+        abLoop = old.advance(at: position)
+        let range = abLoop.range
+        if range?.0 != old.range?.0 || range?.1 != old.range?.1 {
+            player?.setAbLoop(path: info.path, range: range) { [weak self] in
+                guard let self, self.info?.path == info.path else { return }
+                self.abLoop = .off
+                self.syncBar()
+            }
+        }
+        syncBar()
+        osd(abLoop.message)
+    }
+
+    /// Forgets the loop as soon as another file is about to start.
+    func clearAbLoop() {
+        guard abLoop != .off else { return }
+        abLoop = .off
+        syncBar()
+    }
+
+    /// The Shuffle menu item: random order without repeats, the playing file first; off, the natural order again.
+    func toggleShuffle() {
+        guard hasMedia, let count = folder?.count, count > 1 else { return }
+        let enabled = !shuffled
+        player?.setShuffle(enabled) { [weak self] in self?.syncPlaylist() }
+        osd(Strings.text(enabled ? .shuffleOn : .shuffleOff))
+    }
+
+    /// Reads the playlist position and the shuffle state back from the core, and shows them in the panel if open.
+    func syncPlaylist() {
+        guard let player else { return }
+        shuffled = player.isShuffled
+        if settingsPanel?.playlistOpen == true, let list = player.playlist() {
+            folder = (list.index, list.paths.count)
+            settingsPanel?.updatePlaylist(paths: list.paths, current: list.index)
+        } else {
+            folder = player.folderPosition()
+        }
+        syncBar()
+    }
+
+    /// ⌘P and the menu item: opens the playlist panel, or closes it when it is open.
+    func togglePlaylist() {
+        guard !window.isPip, hasMedia, let list = player?.playlist(), !list.paths.isEmpty else { return }
+        overlay().togglePlaylist(paths: list.paths, current: list.index)
+    }
+
+    /// A row of the playlist panel was chosen.
+    private func playPlaylistItem(index: Int, path: String) {
+        clearAbLoop()
+        player?.playPlaylistItem(index: index, path: path, resume: state.eofReached) { [weak self] in
+            self?.showError(Strings.cannotOpen)
+        }
+    }
+
     // MARK: Output device
 
     /// The remembered output device is missing and playback runs on the default one.
@@ -496,6 +605,7 @@ final class ControlsController: NSObject {
             if open { showControls() } else { lastActivity = Date() }
             reschedule()
         }
+        created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
         settingsPanel = created

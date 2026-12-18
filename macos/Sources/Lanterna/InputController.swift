@@ -98,6 +98,8 @@ final class InputController {
         case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
         case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
+        case .repeatAb: controls.cycleAbLoop()
+        case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
         case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break

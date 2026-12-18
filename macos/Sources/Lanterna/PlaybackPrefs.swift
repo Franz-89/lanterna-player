@@ -115,3 +115,8 @@ enum RecentRules {
     /// The entries of the menu: newest first, files that still exist only, at most `menuLimit`.
     static func menuFiles(_ entries: [RecentEntry]) -> [RecentEntry] { Array(entries.prefix(menuLimit)) }
 }
+
+/// The rotations the Rotate submenu offers, in degrees clockwise on top of the file's own.
+enum VideoRotations {
+    static let all = [0, 90, 180, 270]
+}

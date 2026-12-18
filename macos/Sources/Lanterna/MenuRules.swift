@@ -13,6 +13,10 @@ enum MenuCommand: CaseIterable {
     case speedMenu, aspectMenu, alwaysOnTop, recentMenu
     /// Playback > "Ripetizione" (the submenu) and the key that cycles the modes.
     case repeatMenu, cycleRepeat
+    /// Playback > the A-B repeat (B), "Casuale" and the playlist panel (⌘P).
+    case repeatAb, shuffle, playlist
+    /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
+    case fillScreen, rotateMenu
     case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
@@ -22,7 +26,7 @@ enum MenuCommand: CaseIterable {
     var usesBareKey: Bool {
         switch self {
         case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
-             .volumeUp, .volumeDown, .resetView, .pictureInPicture, .shortcuts:
+             .volumeUp, .volumeDown, .resetView, .pictureInPicture, .shortcuts, .repeatAb, .fillScreen:
             true
         default:
             false
@@ -46,6 +50,10 @@ struct MenuContext: Equatable {
     var pip = false
     /// An audio file is open: the features that need a picture are off.
     var audio = false
+    /// The video has a length, so a stretch of it can loop.
+    var canRepeatAb = false
+    /// Files in the playlist.
+    var playlistCount = 0
 }
 
 enum MenuRules {
@@ -63,6 +71,11 @@ enum MenuRules {
         case .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .aspectMenu:
             return c.hasMedia && !c.audio
         case .resetView: return c.hasMedia && !c.audio && c.is360
+        // The crop and the rotation are for flat video: a 360 video has its own view.
+        case .fillScreen, .rotateMenu: return c.hasMedia && !c.audio && !c.is360
+        case .repeatAb: return c.hasMedia && c.canRepeatAb
+        case .shuffle: return c.hasMedia && c.playlistCount > 1
+        case .playlist: return c.hasMedia && c.playlistCount > 0 && !c.pip
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0

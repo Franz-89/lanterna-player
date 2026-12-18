@@ -17,4 +17,6 @@ struct BarModel: Equatable {
     var showRemaining = false
     /// Chapter start times in seconds.
     var chapters: [Double] = []
+    /// The A-B repeat, drawn on the seek bar.
+    var abLoop = AbLoop.off
 }

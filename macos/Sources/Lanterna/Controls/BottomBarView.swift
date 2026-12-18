@@ -195,6 +195,7 @@ final class BottomBarView: NSView {
         seek.value = fraction(new.position)
         seek.buffered = max(fraction(new.buffered), seek.value)
         seek.ticks = SliderMath.tickFractions(chapterStarts: new.chapters, duration: duration)
+        seek.loopPoints = new.abLoop.barPoints(duration: duration)
 
         let silent = new.muted || new.volume <= 0.5
         mute.setSymbol(VolumeIcon.symbol(volume: new.volume, muted: new.muted))

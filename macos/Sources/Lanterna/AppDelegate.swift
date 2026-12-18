@@ -202,9 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the audio window the previous video frame is back, so the size rule applies to it.
             if !audio {
-                window.fit(
-                    toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
-                    mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
@@ -226,6 +224,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             case .quit: break
             }
+        }
+        // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
+        controls.onRotated = { [weak self] info in
+            guard let self else { return }
+            window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }

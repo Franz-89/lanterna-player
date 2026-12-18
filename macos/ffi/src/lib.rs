@@ -390,6 +390,9 @@ pub struct MediaInfo {
     pub insta360_missing_lens: bool,
     /// The file plays as its low-resolution LRV preview because the original is too slow on this Mac.
     pub insta360_preview: bool,
+    /// Clockwise rotation the picture is shown with (the file's metadata plus the user's own): 0, 90, 180 or 270.
+    /// At 90 or 270 the picture is as wide as `video_height` and as tall as `video_width`.
+    pub video_rotation: u32,
 }
 
 impl From<lc::MediaInfo> for MediaInfo {
@@ -410,6 +413,7 @@ impl From<lc::MediaInfo> for MediaInfo {
             insta360_missing_twin: m.insta360_missing_twin,
             insta360_missing_lens: m.insta360_missing_lens,
             insta360_preview: m.insta360_preview,
+            video_rotation: m.video_rotation,
         }
     }
 }
@@ -734,6 +738,16 @@ pub struct FilePrefs {
     pub sub_delay: Option<f64>,
     /// Audio delay in seconds; `None` when none is set for the file.
     pub audio_delay: Option<f64>,
+    /// Rotation added to the file's own, in clockwise degrees (0, 90, 180 or 270); `None` when none is set.
+    pub rotation: Option<u32>,
+}
+
+/// The playlist the player is going through, in playback order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlaylistInfo {
+    pub items: Vec<String>,
+    /// Position of the current file in `items` (from 0).
+    pub index: u64,
 }
 
 /// An audio output device as mpv lists it.
@@ -976,10 +990,54 @@ impl Player {
         Ok(self.inner.set_repeat(mode)?)
     }
 
+    /// Shuffle for the current and future playlists: random order without repeats, the current file first.
+    pub fn set_shuffle(&self, enabled: bool) -> Res<()> {
+        Ok(self.inner.set_shuffle(enabled)?)
+    }
+
+    /// Whether the current playlist is played in shuffled order.
+    pub fn is_shuffled(&self) -> bool {
+        self.inner.is_shuffled()
+    }
+
+    /// The playlist in playback order (folder or files opened together); `None` before any file.
+    pub fn playlist(&self) -> Option<PlaylistInfo> {
+        self.inner.playlist().map(|list| PlaylistInfo {
+            items: list.items().iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+            index: list.index() as u64,
+        })
+    }
+
+    /// Plays the playlist row `index`, which must still be `path` (a stale row is ignored: false).
+    pub fn play_playlist_item(&self, index: u64, path: String) -> Res<bool> {
+        Ok(self.inner.play_playlist_item(index as usize, Path::new(&path))?)
+    }
+
+    /// Sets and remembers a clockwise rotation added to the file's own: 0, 90, 180 or 270 degrees.
+    pub fn set_rotation(&self, degrees: u32) -> Res<()> {
+        Ok(self.inner.set_rotation(degrees)?)
+    }
+
+    /// The rotation in the file's own metadata, before the user's.
+    pub fn source_rotation(&self) -> Res<u32> {
+        Ok(self.inner.source_rotation()?)
+    }
+
+    /// Crops the black bars until the picture fills the window (always off for 360 video).
+    pub fn set_fill_screen(&self, enabled: bool) -> Res<()> {
+        Ok(self.inner.set_fill_screen(enabled)?)
+    }
+
+    /// Loops `start`..`end` of the file at `path`, or clears the loop when either is `None`. False, changing
+    /// nothing, when `path` is not the file that is loaded.
+    pub fn set_ab_loop(&self, path: String, start: Option<f64>, end: Option<f64>) -> Res<bool> {
+        Ok(self.inner.set_ab_loop(&path, start.zip(end))?)
+    }
+
     /// Delays remembered for the current file.
     pub fn file_preferences(&self) -> FilePrefs {
         let prefs = self.inner.file_preferences();
-        FilePrefs { sub_delay: prefs.sub_delay, audio_delay: prefs.audio_delay }
+        FilePrefs { sub_delay: prefs.sub_delay, audio_delay: prefs.audio_delay, rotation: prefs.rotation }
     }
 
     /// Subtitle delay of the current file in seconds (saved with the file's preferences).

@@ -49,6 +49,61 @@ extension PlayerController {
         }
     }
 
+    // MARK: Video and playlist
+
+    /// Crops the black bars until the picture fills the window (the core keeps it off for 360 video).
+    func setFillScreen(_ enabled: Bool) { run("fill screen") { try $0.setFillScreen(enabled: enabled) } }
+
+    /// Adds a rotation to the file's own and remembers it. `done` runs on the main thread with the rotation the
+    /// picture has now (the file's own plus `degrees`), unless another file plays by then or the rotation is the same.
+    func rotate(to degrees: UInt32, path: String, done: @escaping (UInt32) -> Void) {
+        run("video rotation") { player in
+            guard player.state().path == path, !player.projection().isSphere,
+                (player.filePreferences().rotation ?? 0) != degrees else { return }
+            try player.setRotation(degrees: degrees)
+            let effective = (try player.sourceRotation() + degrees) % 360
+            DispatchQueue.main.async { done(effective) }
+        }
+    }
+
+    /// Loops `range` of the file at `path`, or clears the loop. `refused` runs on the main thread when a loop was
+    /// asked for a file that is no longer the loaded one.
+    func setAbLoop(path: String, range: (Double, Double)?, refused: @escaping () -> Void) {
+        run("A-B repeat") { player in
+            let applied = try player.setAbLoop(path: path, start: range?.0, end: range?.1)
+            if !applied, range != nil { DispatchQueue.main.async { refused() } }
+        }
+    }
+
+    /// Shuffles the playlist (the playing file stays first), or puts it back in order from the playing file.
+    /// `done` runs on the main thread once the core has changed it.
+    func setShuffle(_ enabled: Bool, done: @escaping () -> Void) {
+        run("shuffle") { player in
+            try player.setShuffle(enabled: enabled)
+            DispatchQueue.main.async { done() }
+        }
+    }
+
+    var isShuffled: Bool { player?.isShuffled() ?? false }
+
+    /// The files of the playlist in playing order, and the position of the playing one.
+    func playlist() -> (paths: [String], index: Int)? {
+        player?.playlist().map { ($0.items, Int($0.index)) }
+    }
+
+    /// Plays row `index` of the playlist, which must still hold `path`. A finished file left paused starts again
+    /// with the new one. `failed` runs on the main thread when the file cannot be opened.
+    func playPlaylistItem(index: Int, path: String, resume: Bool, failed: @escaping () -> Void) {
+        run("play playlist item") { player in
+            do {
+                if try player.playPlaylistItem(index: UInt64(index), path: path), resume { try player.setPaused(paused: false) }
+            } catch {
+                DispatchQueue.main.async { failed() }
+                throw error
+            }
+        }
+    }
+
     func setRepeat(_ mode: Repeat) { run("repeat") { try $0.setRepeat(repeat: mode) } }
 
     /// Opens several files as one playlist, in order.
