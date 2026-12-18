@@ -669,13 +669,8 @@ pub struct Settings {
     pub speech_language: Option<String>,
     /// Speed of the accurate model on this Mac, in times real time (measured once).
     pub speech_turbo_rtf: Option<f64>,
-    pub translation_engine: TranslationMode,
-    /// Online translation service (`None` until set up), its address and model.
-    pub translation_service: Option<String>,
-    pub translation_address: Option<String>,
-    pub translation_model: Option<String>,
-    /// Services the user accepted to send the subtitle text to (never the API key).
-    pub translation_notice: Vec<String>,
+    /// Which local model translates subtitles: automatic (from this Mac's memory), light or accurate.
+    pub translation_choice: TranslationChoice,
     /// Translate subtitles by themselves when they are in another language than the one wanted.
     pub translate_auto: bool,
     /// The user asked not to be offered the automatic translation again.
@@ -710,34 +705,36 @@ impl From<SpeechModel> for lc::speech::ModelChoice {
     }
 }
 
-/// Where subtitles are translated: on this Mac or with an online service.
+/// The local translation model: automatic (from this Mac's memory), Hy-MT3 1.8B (light) or Hy-MT3 7B (accurate).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum TranslationMode {
-    Local,
-    Online,
+pub enum TranslationChoice {
+    Auto,
+    Light,
+    Accurate,
 }
 
-impl From<speech::legacy::TranslationEngine> for TranslationMode {
-    fn from(m: speech::legacy::TranslationEngine) -> Self {
-        match m {
-            speech::legacy::TranslationEngine::Local => TranslationMode::Local,
-            speech::legacy::TranslationEngine::Online => TranslationMode::Online,
+impl From<lc::speech::TranslationChoice> for TranslationChoice {
+    fn from(c: lc::speech::TranslationChoice) -> Self {
+        match c {
+            lc::speech::TranslationChoice::Auto => TranslationChoice::Auto,
+            lc::speech::TranslationChoice::Light => TranslationChoice::Light,
+            lc::speech::TranslationChoice::Accurate => TranslationChoice::Accurate,
         }
     }
 }
 
-impl From<TranslationMode> for speech::legacy::TranslationEngine {
-    fn from(m: TranslationMode) -> Self {
-        match m {
-            TranslationMode::Local => speech::legacy::TranslationEngine::Local,
-            TranslationMode::Online => speech::legacy::TranslationEngine::Online,
+impl From<TranslationChoice> for lc::speech::TranslationChoice {
+    fn from(c: TranslationChoice) -> Self {
+        match c {
+            TranslationChoice::Auto => lc::speech::TranslationChoice::Auto,
+            TranslationChoice::Light => lc::speech::TranslationChoice::Light,
+            TranslationChoice::Accurate => lc::speech::TranslationChoice::Accurate,
         }
     }
 }
 
 impl From<lc::Settings> for Settings {
     fn from(s: lc::Settings) -> Self {
-        let online = speech::legacy::online();
         Settings {
             audio_languages: s.audio_languages,
             subtitle_languages: s.subtitle_languages,
@@ -762,12 +759,7 @@ impl From<lc::Settings> for Settings {
             speech_model: s.speech_model.into(),
             speech_language: s.speech_language,
             speech_turbo_rtf: s.speech_turbo_rtf,
-            // The core no longer keeps the online translation choices: they live in memory for the session.
-            translation_engine: online.engine.into(),
-            translation_service: online.service,
-            translation_address: online.address,
-            translation_model: online.model,
-            translation_notice: online.notice,
+            translation_choice: s.translation_choice.into(),
             translate_auto: s.translate_auto,
             translate_never_ask: s.translate_never_ask,
         }
@@ -804,6 +796,7 @@ impl Settings {
             speech_model: self.speech_model.into(),
             speech_language: self.speech_language,
             speech_turbo_rtf: self.speech_turbo_rtf,
+            translation_choice: self.translation_choice.into(),
             translate_auto: self.translate_auto,
             translate_never_ask: self.translate_never_ask,
             ..base
@@ -812,13 +805,6 @@ impl Settings {
 
     /// Converts for the player: the fields the app does not mirror keep the value last loaded or saved.
     fn into_core(self) -> lc::Settings {
-        speech::legacy::set_online(speech::legacy::OnlineSettings {
-            engine: self.translation_engine.into(),
-            service: self.translation_service.clone(),
-            address: self.translation_address.clone(),
-            model: self.translation_model.clone(),
-            notice: self.translation_notice.clone(),
-        });
         self.overlay(last_core_settings())
     }
 }
@@ -1353,13 +1339,72 @@ pub fn save_settings(settings: Settings, dir: String) -> Res<()> {
     save_settings_in(settings, Path::new(&dir))
 }
 
+/// Held while the settings file is read and written back, so that the one-time cleanup of the saved keys
+/// and a save of the window never overwrite each other.
+static SETTINGS_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Saves the mirrored fields over the settings stored in `dir`: every other stored field stays as it is.
 fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
+    let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() { lc::Settings::load(dir).ok() } else { None };
     let core = settings.overlay(base.unwrap_or_else(last_core_settings));
     core.save(dir)?;
     remember_core_settings(&core);
     Ok(())
+}
+
+/// Removes, once, the API keys that earlier versions kept in the macOS Keychain for the online translation
+/// services (the translation never leaves this Mac now). Returns how many were removed. The setting
+/// `credentials_cleaned` records that it ran, so a later start does nothing; a failure is logged and tried
+/// again at the next start. A debug build cleans nothing unless `LANTERNA_DEBUG_KEYCHAIN_PREFIX` names a
+/// test entry under `Lanterna/test`. Blocks on the Keychain: call it off the main thread.
+#[uniffi::export]
+pub fn clean_saved_keys(dir: String) -> u32 {
+    clean_saved_keys_with(Path::new(&dir), &speech::keychain::legacy_prefix(), speech::keychain::delete_legacy_keys)
+}
+
+fn clean_saved_keys_with(dir: &Path, prefix: &str, delete: impl FnOnce(&str) -> Result<usize, String>) -> u32 {
+    {
+        let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        match lc::Settings::load(dir) {
+            Ok(settings) if settings.credentials_cleaned => return 0,
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("keychain cleanup: cannot read the settings: {e}");
+                return 0;
+            }
+        }
+    }
+    if prefix.is_empty() {
+        return 0;
+    }
+    let removed = match delete(prefix) {
+        Ok(count) => count,
+        Err(e) => {
+            log::warn!("keychain cleanup failed ({e}); it will run again at the next start");
+            return 0;
+        }
+    };
+    log::info!("keychain cleanup: removed {removed} saved key(s)");
+    // Only the real cleanup is remembered: a test prefix must not stop the real one from running later.
+    if prefix == speech::keychain::LEGACY_SERVICE {
+        let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        match lc::Settings::load(dir) {
+            Ok(mut settings) => {
+                settings.credentials_cleaned = true;
+                match settings.save(dir) {
+                    Ok(()) => {
+                        if let Some(last) = LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                            last.credentials_cleaned = true;
+                        }
+                    }
+                    Err(e) => log::warn!("keychain cleanup: cannot save the settings: {e}"),
+                }
+            }
+            Err(e) => log::warn!("keychain cleanup: cannot read the settings: {e}"),
+        }
+    }
+    u32::try_from(removed).unwrap_or(u32::MAX)
 }
 
 /// Config and data directories (`~/Library/Application Support/Lanterna` on macOS).

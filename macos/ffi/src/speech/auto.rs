@@ -2,8 +2,9 @@
 
 use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
-use super::legacy::TranslationEngine;
-use super::logic::{Gpu, is_local_file};
+use lanterna_core::speech::TranslationModel;
+
+use super::logic::is_local_file;
 use super::{TFail, TOutcome, TPhase};
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -65,6 +66,8 @@ pub enum AutoAction {
 pub struct Inputs {
     /// Whether the selected subtitle needs translation.
     pub needed: bool,
+    /// Whether local translation is known to be unavailable on this Mac.
+    pub unavailable: bool,
     /// Whether automatic translation is enabled.
     pub option_on: bool,
     /// Whether the user chose not to be asked again.
@@ -81,7 +84,7 @@ pub struct Inputs {
 
 /// Chooses whether to ask, start a run, or leave playback as it is.
 pub fn decide(i: &Inputs) -> AutoAction {
-    if !i.needed || i.file.took_over || i.running {
+    if !i.needed || i.unavailable || i.file.took_over || i.running {
         return AutoAction::Nothing;
     }
     if i.option_on {
@@ -95,12 +98,11 @@ pub fn position_covered(covered: &[(f64, f64)], position: f64) -> bool {
     covered.iter().any(|&(start, end)| position >= start - GAP_EPS && position <= end + GAP_EPS)
 }
 
-/// Whether the translation engine can start without setup or a prompt.
-pub fn engine_ready(engine: TranslationEngine, gpu: Option<Gpu>, missing_local: bool, online_usable: bool, notice_ok: bool) -> bool {
-    match engine {
-        TranslationEngine::Local => gpu == Some(Gpu::Discrete) && !missing_local,
-        TranslationEngine::Online => online_usable && notice_ok,
-    }
+/// Whether the translation engine can start without a download or a prompt: `model` is the model the
+/// settings and this Mac's memory pick (`None` when the Mac cannot translate locally), `missing` whether
+/// its files, or the engine's, are not all on the disk.
+pub fn engine_ready(model: Option<TranslationModel>, missing: bool) -> bool {
+    model.is_some() && !missing
 }
 
 /// A cached track suppresses the question even before mpv reports the new track list.
@@ -116,18 +118,14 @@ pub fn need_with_cache(need: &Need, cached: bool, resume: bool, option_on: bool)
 /// Only an explicit opt-in can authorize a setup or a download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnableAction {
-    Wait,
-    Setup,
+    /// This Mac cannot translate locally: say why and turn the option off.
+    Unavailable,
+    /// Translate, downloading what is missing (the run asks first).
     Start,
 }
 
-pub fn enable_action(engine: TranslationEngine, gpu: Option<Gpu>, online_usable: bool) -> EnableAction {
-    match engine {
-        TranslationEngine::Local if gpu.is_none() => EnableAction::Wait,
-        TranslationEngine::Local if gpu != Some(Gpu::Discrete) => EnableAction::Setup,
-        TranslationEngine::Online if !online_usable => EnableAction::Setup,
-        _ => EnableAction::Start,
-    }
+pub fn enable_action(model: Option<TranslationModel>) -> EnableAction {
+    if model.is_some() { EnableAction::Start } else { EnableAction::Unavailable }
 }
 
 pub fn available(has_media: bool, casting: bool, loaded: Option<&str>, playing: Option<&str>) -> bool {
@@ -286,7 +284,6 @@ pub fn select_cached(option_on: bool, file: FileState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::TranslationEngine::{Local, Online};
 
     #[test]
     fn a_partial_cache_resumes_only_with_the_option_on_and_local_playback() {
@@ -305,13 +302,10 @@ mod tests {
     }
 
     #[test]
-    fn explicit_opt_in_waits_for_the_gpu_and_offers_online_setup_when_needed() {
-        assert_eq!(enable_action(Local, None, false), EnableAction::Wait);
-        assert_eq!(enable_action(Local, Some(Gpu::Integrated), true), EnableAction::Setup);
-        assert_eq!(enable_action(Local, Some(Gpu::None), false), EnableAction::Setup);
-        assert_eq!(enable_action(Local, Some(Gpu::Discrete), false), EnableAction::Start);
-        assert_eq!(enable_action(Online, None, false), EnableAction::Setup);
-        assert_eq!(enable_action(Online, None, true), EnableAction::Start);
+    fn an_explicit_opt_in_downloads_when_a_model_fits_and_says_why_when_none_does() {
+        assert_eq!(enable_action(Some(TranslationModel::Light)), EnableAction::Start);
+        assert_eq!(enable_action(Some(TranslationModel::Accurate)), EnableAction::Start);
+        assert_eq!(enable_action(None), EnableAction::Unavailable);
     }
 
     #[test]
@@ -473,6 +467,7 @@ mod tests {
     fn inputs() -> Inputs {
         Inputs {
             needed: true,
+            unavailable: false,
             option_on: false,
             never_ask: false,
             engine_ready: false,
@@ -511,6 +506,7 @@ mod tests {
             let i = Inputs { option_on, engine_ready: true, ..inputs() };
             for blocked in [
                 Inputs { needed: false, ..i },
+                Inputs { unavailable: true, ..i },
                 Inputs { file: FileState { took_over: true, ..i.file }, ..i },
                 Inputs { running: true, ..i },
             ] {
@@ -532,14 +528,12 @@ mod tests {
     }
 
     #[test]
-    fn local_needs_a_discrete_gpu_and_online_needs_an_accepted_service() {
-        for gpu in [None, Some(Gpu::None), Some(Gpu::Integrated)] {
-            assert!(!engine_ready(Local, gpu, false, true, true));
+    fn the_engine_is_ready_with_a_model_that_fits_and_every_file_on_the_disk() {
+        for model in [TranslationModel::Light, TranslationModel::Accurate] {
+            assert!(engine_ready(Some(model), false));
+            assert!(!engine_ready(Some(model), true));
         }
-        assert!(!engine_ready(Local, Some(Gpu::Discrete), true, true, true));
-        assert!(engine_ready(Local, Some(Gpu::Discrete), false, false, false));
-        assert!(!engine_ready(Online, None, false, true, false));
-        assert!(!engine_ready(Online, None, false, false, true));
-        assert!(engine_ready(Online, None, true, true, true));
+        assert!(!engine_ready(None, false));
+        assert!(!engine_ready(None, true));
     }
 }

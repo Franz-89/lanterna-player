@@ -15,6 +15,7 @@ use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use super::coord::{Claim, Feed};
 use super::engine::{self, Engine, Resolution};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::models;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::strings::{self, Key};
@@ -151,9 +152,11 @@ fn run(cfg: &Config) -> Outcome {
     } else {
         Gpu::None
     };
-    let model = logic::pick_model(cfg.choice, gpu, cfg.turbo_rtf);
+    // Accurate needs a GPU with 2 GiB: a saved Accurate that no longer fits acts as Automatic.
+    let effective = models::effective_speech_choice(cfg.choice, gpu, gpu::hardware().vram);
+    let model = logic::pick_model(effective, gpu, cfg.turbo_rtf);
     log::info!(
-        "speech: model {model:?} (choice {:?}, card {gpu:?}, turbo speed {})",
+        "speech: model {model:?} (choice {:?}, effective {effective:?}, card {gpu:?}, turbo speed {})",
         cfg.choice,
         cfg.turbo_rtf
             .map_or_else(|| "not measured".to_string(), |r| format!("{r:.1}x"))

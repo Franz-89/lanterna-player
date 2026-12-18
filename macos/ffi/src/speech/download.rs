@@ -34,7 +34,7 @@ enum Piece {
     Failed(FetchError),
 }
 
-fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     if hex.len() != 64 || !hex.is_ascii() {
         return None;
     }
@@ -150,6 +150,22 @@ fn unique_part(dest: &Path) -> PathBuf {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     PathBuf::from(name)
+}
+
+/// The SHA-256 of a file, read in pieces (a model is gigabytes).
+pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().into())
 }
 
 /// Deletes the `.part` files under `root` that were last written more than `older_than` ago: what a

@@ -5,8 +5,6 @@ enum ConfirmButtons: Equatable {
     case okCancel, yesNo
     /// The speech download: "Download" and "Cancel".
     case download
-    /// The notice before text goes online: "Continue" and "Cancel".
-    case continueCancel
     /// The offer to translate the subtitles: "Yes, translate" and "No".
     case translate
 
@@ -16,7 +14,6 @@ enum ConfirmButtons: Equatable {
         case .okCancel: (Strings.text(.dialogOk), Strings.text(.setupCancel))
         case .yesNo: (Strings.text(.settingYes), Strings.text(.settingNo))
         case .download: (Strings.text(.speechDownloadButton), Strings.text(.setupCancel))
-        case .continueCancel: (Strings.text(.macTranslationContinue), Strings.text(.setupCancel))
         case .translate: (Strings.text(.translateAskYes), Strings.text(.translateAskNo))
         }
     }
@@ -32,7 +29,7 @@ enum ConfirmDialog {
         alert.alertStyle = .informational
         alert.messageText = Strings.appName
         if let link, let range = text.range(of: link) {
-            // The address inside the text opens when clicked (the Gemma terms of use).
+            // The address inside the text opens when clicked.
             let attributed = NSMutableAttributedString(
                 string: text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor])
             if let url = URL(string: link) { attributed.addAttribute(.link, value: url, range: NSRange(range, in: text)) }

@@ -1,5 +1,5 @@
-//! The interface texts the worker threads put into questions (the confirmation of a download, the
-//! notice that text goes online, the reasons of a failed translation). The texts live in the Swift
+//! The interface texts the worker threads put into questions (the confirmation of a download, why
+//! translation is not available on this Mac, the reasons of a failed translation). The texts live in the Swift
 //! string tables, generated from the shared translation files; the app hands the ones listed here to
 //! [`set_texts`] at start-up and whenever the interface language changes, so the Rust side never
 //! carries translations of its own.
@@ -33,22 +33,16 @@ keys! {
     SpeechDownloadItem => "speech_download_item",
     TranslationComponentEngine => "translation_component_engine",
     TranslationComponentModelLight => "translation_component_model_light",
-    TranslationConfirmDownloadLink => "translation_confirm_download",
-    TranslationNoGpu => "mac_translation_no_gpu",
-    TranslationNoticeOnline => "mac_translation_notice_online",
-    TranslationReasonAddress => "mac_translation_reason_address",
-    TranslationReasonForbidden => "mac_translation_reason_forbidden",
-    TranslationReasonKeyRefused => "mac_translation_reason_key",
-    TranslationReasonLimit => "mac_translation_reason_limit",
-    TranslationReasonModel => "mac_translation_reason_model",
+    TranslationComponentModelAccurate => "translation_component_model_accurate",
+    TranslationConfirmDownload => "translation_confirm_download",
+    TranslationConfirmDeleteOld => "translation_confirm_delete_old",
+    TranslationNeedsAppleChip => "mac_translation_needs_apple_chip",
+    TranslationNeedsGpu => "translation_needs_gpu",
     TranslationReasonNetwork => "translation_reason_network",
     TranslationReasonOther => "translation_reason_other",
     TranslationReasonServer => "translation_reason_server",
     TranslationReasonTimeout => "translation_reason_timeout",
-    TranslationServiceLmstudio => "mac_translation_service_lmstudio",
-    TranslationServiceNone => "mac_translation_service_none",
-    TranslationServiceOllama => "mac_translation_service_ollama",
-    TranslationServiceOther => "mac_translation_service_other",
+    TranslationUnavailable => "translation_unavailable",
     SpeechErrorUnavailable => "speech_error_unavailable",
 }
 

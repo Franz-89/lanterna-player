@@ -3,15 +3,16 @@
 //! of whisper-server. The translation helpers live here too, for the translation feature.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use lanterna_core::speech::catalog::{self, Component, ModelChoice, WhisperModel};
+use lanterna_core::speech::catalog::{self, Component, ModelChoice, TranslationModel, WhisperModel};
 use lanterna_core::{Track, TrackKind};
 
-/// What the PC offers for the recognition, from the Vulkan devices it lists.
+/// What this Mac offers the engines. Every Apple Silicon Mac is `Discrete` (its one GPU is the fast
+/// Metal device, with the unified memory as its own); an Intel Mac has no engine and is `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gpu {
-    /// No usable Vulkan device: the processor does the work (`-ng`).
+    /// No usable GPU for the engines: the processor does the work (`-ng`).
     None,
     #[allow(dead_code)]
     Integrated,
@@ -181,22 +182,11 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
     (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
 }
 
-/// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
-/// message both name the reason.
+/// Why a translation request failed, in the terms the user needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateFail {
-    /// 401: the key was refused.
-    KeyRefused,
-    /// 403
-    Forbidden,
-    /// 404: the model or the address does not exist.
-    NoModel,
-    /// 402 or 429: no credit, or too many requests.
-    Limit,
     Network,
     Timeout,
-    /// The address cannot be used.
-    Address,
     Server(u16),
     Other,
 }
@@ -204,26 +194,19 @@ pub enum TranslateFail {
 pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
     use lanterna_core::speech::SpeechError as E;
     match e {
-        E::Status { code: 401, .. } => TranslateFail::KeyRefused,
-        E::Status { code: 403, .. } => TranslateFail::Forbidden,
-        E::Status { code: 404, .. } => TranslateFail::NoModel,
-        E::Status {
-            code: 402 | 429, ..
-        } => TranslateFail::Limit,
         E::Status { code, .. } => TranslateFail::Server(*code),
         E::Timeout => TranslateFail::Timeout,
         E::Io(_) | E::Http(_) => TranslateFail::Network,
-        E::Unsupported(_) => TranslateFail::Address,
-        E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+        E::Parse(_) | E::BadBatch(_) | E::Unsupported(_) => TranslateFail::Other,
     }
 }
 
-/// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
+/// A failure that retrying cannot fix. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    !matches!(
-        fail,
-        TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_)
-    )
+    match fail {
+        TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_) => false,
+        TranslateFail::Other => true,
+    }
 }
 
 /// The language the translation goes into: the first preferred subtitle language when it is one the
@@ -286,10 +269,6 @@ pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
     match e {
         E::Status { code, .. } => {
             let reason = match code {
-                401 => "key refused",
-                403 => "forbidden",
-                404 => "model or address not found",
-                402 | 429 => "no credit or too many requests",
                 300..=399 => "redirect not followed",
                 500..=599 => "server error",
                 _ => "request refused",
@@ -369,17 +348,58 @@ pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
     args
 }
 
-/// The components a local translation needs that are not installed, the engine first (`engine` as
-/// for [`missing_components`]).
+/// The components a local translation with `model` needs that are not installed, the engine first
+/// (`engine` as for [`missing_components`]).
 pub fn missing_translation_components(
     root: &Path,
     engine: Option<&'static Component>,
+    model: TranslationModel,
 ) -> Vec<&'static Component> {
     engine
         .into_iter()
-        .chain([&catalog::HY_MT3_LIGHT])
+        .chain([model.component()])
         .filter(|c| !c.installed(root))
         .collect()
+}
+
+/// Existing legacy translation model files (such as Gemma 3 4B) under `root/translation/`.
+pub fn legacy_translation_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("translation");
+    catalog::LEGACY_TRANSLATION_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Total size in bytes of any legacy translation model files still on disk.
+pub fn legacy_translation_bytes(root: &Path) -> u64 {
+    legacy_translation_files(root)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Deletes legacy translation model files only after a replacement model has been verified by
+/// SHA-256. Returns the total bytes removed; a missing or locked file is logged and skipped, never
+/// an error.
+pub fn cleanup_legacy(root: &Path, verified: bool) -> u64 {
+    if !verified {
+        return 0;
+    }
+    let mut freed = 0u64;
+    for path in legacy_translation_files(root) {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!("translate: removed legacy model {} ({size} bytes)", path.display());
+                freed = freed.saturating_add(size);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("translate: could not remove legacy model {}: {e}", path.display()),
+        }
+    }
+    freed
 }
 
 #[cfg(test)]
@@ -479,10 +499,10 @@ mod tests {
     fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
         use lanterna_core::speech::SpeechError as E;
         let text = describe_failure(&E::Status {
-            code: 401,
+            code: 400,
             body: "invalid key sk-secret-123".into(),
         });
-        assert_eq!(text, "status 401 (key refused)");
+        assert_eq!(text, "status 400 (request refused)");
         assert!(
             !describe_failure(&E::Status {
                 code: 400,
@@ -695,9 +715,7 @@ mod tests {
             code,
             body: String::new(),
         };
-        assert_eq!(translate_failure(&status(401)), TranslateFail::KeyRefused);
-        assert_eq!(translate_failure(&status(404)), TranslateFail::NoModel);
-        assert_eq!(translate_failure(&status(429)), TranslateFail::Limit);
+        assert_eq!(translate_failure(&status(404)), TranslateFail::Server(404));
         assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
         assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
         assert_eq!(
@@ -706,12 +724,13 @@ mod tests {
         );
         assert_eq!(
             translate_failure(&E::Unsupported("x".into())),
-            TranslateFail::Address
+            TranslateFail::Other
         );
         assert!(
-            is_final(TranslateFail::KeyRefused)
-                && is_final(TranslateFail::NoModel)
+            is_final(TranslateFail::Other)
                 && !is_final(TranslateFail::Network)
+                && !is_final(TranslateFail::Timeout)
+                && !is_final(TranslateFail::Server(500))
         );
     }
 
@@ -816,12 +835,30 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let engine = Some(&catalog::LLAMA_SERVER);
-        assert_eq!(
-            missing_translation_components(dir.path(), engine)
+        let ids = |model| {
+            missing_translation_components(dir.path(), engine, model)
                 .iter()
                 .map(|c| c.id)
-                .collect::<Vec<_>>(),
-            ["llama-server", "hy-mt3-1.8b-q4_k_m"]
-        );
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(TranslationModel::Light), ["llama-server", "hy-mt3-1.8b-q4_k_m"]);
+        assert_eq!(ids(TranslationModel::Accurate), ["llama-server", "hy-mt3-7b-q4_k_m"]);
+        assert_eq!(missing_translation_components(dir.path(), None, TranslationModel::Light).len(), 1);
+    }
+
+    #[test]
+    fn the_old_gemma_model_is_removed_only_when_the_new_one_is_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(legacy_translation_files(dir.path()).is_empty());
+        let old = dir.path().join("translation").join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, vec![0u8; 1000]).unwrap();
+        assert_eq!(legacy_translation_files(dir.path()), std::slice::from_ref(&old));
+        assert_eq!(legacy_translation_bytes(dir.path()), 1000);
+        assert_eq!(cleanup_legacy(dir.path(), false), 0);
+        assert!(old.is_file());
+        assert_eq!(cleanup_legacy(dir.path(), true), 1000);
+        assert!(!old.exists() && legacy_translation_files(dir.path()).is_empty());
+        assert_eq!(cleanup_legacy(dir.path(), true), 0);
     }
 }

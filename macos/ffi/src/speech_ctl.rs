@@ -19,19 +19,20 @@ use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::speech::lang;
 
 mod auto_flow;
+mod hardware;
+
+pub use hardware::*;
 
 use crate::speech::auto::FollowAction;
 use crate::speech::coord::Feed;
 use auto_flow::{AutoState, SubtitleSource};
-use crate::speech::form::{self, Form};
-use crate::speech::legacy::{self, OnlineSettings, TranslationEngine};
-use crate::speech::service;
 use crate::speech::logic::{self, TranslateAvail};
+use crate::speech::models;
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::{self, Handle};
 use crate::speech::{
     self, AskKind, Dirs, Events, Fail, Outcome, Part, Phase, Question, SpeechEvent, TFail, TOutcome, TPhase,
-    TranslateEvent, keyring,
+    TranslateEvent,
 };
 use crate::{Player, Settings, Track};
 
@@ -95,15 +96,15 @@ pub enum SpeechMessage {
     TranslateStopped,
     TranslateDone,
     TranslateDownloading { percent: u32 },
-    /// A failed translation; `reason` is already in words (the service's reason).
+    /// A failed translation; `reason` is already in words.
     TranslateFailed { reason: String },
     TranslateDownloadFailed { fail: SpeechFail },
     TranslateEngineFailed,
     TranslateSourceFailed,
-    TranslateSetupMissing,
     TranslateUnknown,
     MissingFfmpeg,
-    KeyNotSaved,
+    /// Local translation cannot run on this Mac; `reason` is already in words.
+    TranslateUnavailable { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -117,8 +118,6 @@ pub enum SpeechSeverity {
 pub enum SpeechAnswers {
     /// "Download" and "Cancel".
     Download,
-    /// "Continue" and "Cancel".
-    Continue,
     /// "OK" and "Cancel".
     Ok,
 }
@@ -127,7 +126,6 @@ impl From<AskKind> for SpeechAnswers {
     fn from(k: AskKind) -> Self {
         match k {
             AskKind::Download => SpeechAnswers::Download,
-            AskKind::Continue => SpeechAnswers::Continue,
             AskKind::Ok => SpeechAnswers::Ok,
         }
     }
@@ -150,10 +148,8 @@ pub trait SpeechHost: Send + Sync {
     fn confirm_delete(&self, megabytes: u64);
     /// The menu entries changed (a run started, progressed or ended; a track was added).
     fn menu_changed(&self);
-    /// The rows of the settings (space used, service) changed.
+    /// The rows of the settings (space used) changed.
     fn settings_changed(&self);
-    /// The online service has to be set up: open its dialog.
-    fn setup_online(&self);
     /// The title of the subtitle track this controller adds: `Generated (Italian)` when `translated`
     /// is false (the language of the speech, if known), `Italian (translated)` when it is true.
     fn track_title(&self, translated: bool, language: Option<String>) -> String;
@@ -212,47 +208,6 @@ pub struct SpeechMenuState {
     /// The code of the language subtitles are translated into.
     pub translate_target: String,
     pub translate: TranslateAvailability,
-}
-
-/// The fields of the dialog of the online translation service.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct OnlineForm {
-    pub service: String,
-    pub address: String,
-    pub model: String,
-    pub key: String,
-}
-
-/// What the dialog needs to know about a form before it is tested or saved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct OnlineCheck {
-    /// A service, a valid address and a model: the form can be tested and saved.
-    pub usable: bool,
-    /// A key would go in clear text to another computer: refused.
-    pub key_in_clear: bool,
-}
-
-/// Why the dialog of the online service could not test or save: the reason, in words.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum OnlineError {
-    #[error("{message}")]
-    Failed { message: String },
-}
-
-impl From<String> for OnlineError {
-    fn from(message: String) -> Self {
-        OnlineError::Failed { message }
-    }
-}
-
-/// A service the dialog offers.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct OnlineService {
-    pub id: String,
-    /// The name in the dialog, in words (service names are brand names, except the local ones).
-    pub name: String,
-    pub address: String,
-    pub model: String,
 }
 
 // ---------------------------------------------------------------- state
@@ -325,7 +280,6 @@ struct Inner {
     t_next: u64,
     t_track: Option<TrackState>,
     t_target: Option<String>,
-    setting_up: bool,
     t_pending: Option<translate::Config>,
     follow: Option<Follow>,
     // automatic translation
@@ -455,30 +409,12 @@ fn lc_tracks(media: &SpeechMedia) -> Vec<lc::Track> {
     media.tracks.iter().map(lc_track).collect()
 }
 
-fn initial_form(s: &OnlineSettings) -> Form {
-    let id = s.service.clone().unwrap_or_else(|| service::SERVICES[0].id.to_string());
-    let preset = Form::preset(&id);
-    Form {
-        address: s.address.clone().unwrap_or(preset.address),
-        model: s.model.clone().unwrap_or(preset.model),
-        ..Form::preset(&id)
-    }
-}
-
-fn configured_form(s: &OnlineSettings) -> Option<Form> {
-    let id = s.service.clone()?;
-    service::find(&id)?;
-    let form = initial_form(s);
-    form.is_complete().then_some(form)
-}
-
 fn failure_message(fail: TFail) -> SpeechMessage {
     match fail {
-        TFail::Service(f) => SpeechMessage::TranslateFailed { reason: form::failure_text(f) },
+        TFail::Service(f) => SpeechMessage::TranslateFailed { reason: translate::failure_text(f) },
         TFail::Download(f) => SpeechMessage::TranslateDownloadFailed { fail: f.into() },
         TFail::Engine => SpeechMessage::TranslateEngineFailed,
         TFail::Source => SpeechMessage::TranslateSourceFailed,
-        TFail::Setup => SpeechMessage::TranslateSetupMissing,
         TFail::MissingFfmpeg => SpeechMessage::MissingFfmpeg,
         TFail::Unknown => SpeechMessage::TranslateUnknown,
     }
@@ -637,8 +573,8 @@ impl SpeechController {
         self.shared.auto_switched(on);
     }
 
-    /// The translation engine (local or online) or the files it needs changed.
-    pub fn translation_engine_changed(&self) {
+    /// The translation model setting or the files it needs changed.
+    pub fn translation_choice_changed(&self) {
         self.shared.auto_engine_changed();
     }
 
@@ -707,101 +643,6 @@ impl SpeechController {
             log::warn!("speech: cannot start the deletion: {e}");
             events.push(SpeechEvent::ModelsDeleted(Some(false)));
         }
-    }
-
-    // ----- the online translation service
-
-    pub fn online_services(&self) -> Vec<OnlineService> {
-        service::SERVICES
-            .iter()
-            .map(|s| {
-                let preset = Form::preset(s.id);
-                OnlineService { id: s.id.to_string(), name: form::service_name(s.id), address: preset.address, model: preset.model }
-            })
-            .collect()
-    }
-
-    /// The saved service for the dialog, with its key read from the Keychain (blocks: call off the main thread).
-    pub fn online_form(&self) -> OnlineForm {
-        let settings = legacy::online();
-        let mut initial = initial_form(&settings);
-        if settings.service.is_some() {
-            initial.key = keyring::load(&initial.service, &initial.address).unwrap_or_default();
-        }
-        OnlineForm { service: initial.service, address: initial.address, model: initial.model, key: initial.key }
-    }
-
-    /// The preset of a service (address and model) for the dialog when the service changes.
-    pub fn online_preset(&self, service: String) -> OnlineForm {
-        let preset = Form::preset(&service);
-        OnlineForm { service: preset.service, address: preset.address, model: preset.model, key: String::new() }
-    }
-
-    /// The summary of the saved service for the settings row ("Not set up" or the service's name).
-    pub fn online_summary(&self) -> String {
-        form::service_summary(&legacy::online())
-    }
-
-    /// Whether a form can be tested and saved, and whether its key would travel in clear text.
-    pub fn online_check(&self, form: OnlineForm) -> OnlineCheck {
-        let f = Form { service: form.service, address: form.address, model: form.model, key: form.key };
-        OnlineCheck { usable: f.is_usable(), key_in_clear: f.sends_key_in_clear() }
-    }
-
-    /// The service and address a key belongs to, as one string: equal strings share a key.
-    pub fn online_pair(&self, form: OnlineForm) -> String {
-        let (service, address) = Form { service: form.service, address: form.address, model: form.model, key: String::new() }.pair();
-        format!("{service}@{address}")
-    }
-
-    /// Asks the service a short question to see that the form works. Blocks: call off the main thread.
-    /// `Ok` is the text of the answer; `Err` the reason in words.
-    pub fn test_online(&self, form: OnlineForm) -> Result<(), OnlineError> {
-        let f = Form { service: form.service, address: form.address, model: form.model, key: form.key };
-        if f.sends_key_in_clear() {
-            return Err(crate::strings::text(crate::strings::Key::TranslationReasonAddress).to_string().into());
-        }
-        Ok(form::test_service(&f)?)
-    }
-
-    /// Saves the form: the key goes into the Keychain, then the service into the settings. Blocks: call off the main thread.
-    pub fn save_online(&self, saved: OnlineForm) -> Result<(), OnlineError> {
-        let f = Form { service: saved.service, address: saved.address, model: saved.model, key: saved.key };
-        if !f.is_usable() {
-            return Err(String::from("the form is not complete").into());
-        }
-        let settings = legacy::online();
-        let old = settings.service.clone().map(|id| {
-            let preset = service::find(&id).map(|p| p.address.to_string()).unwrap_or_default();
-            (id, settings.address.clone().unwrap_or(preset))
-        });
-        let old = old.filter(|(id, address)| Form { service: id.clone(), address: address.clone(), ..Form::default() }.pair() != f.pair());
-        let key = f.key.trim();
-        let stored = if key.is_empty() { keyring::delete(&f.service, &f.address) } else { keyring::save(&f.service, &f.address, key) };
-        stored?;
-        if let Some((old_service, old_address)) = old
-            && let Err(e) = keyring::delete(&old_service, &old_address)
-        {
-            log::warn!("translate: {e}");
-        }
-        legacy::update_online(|online| {
-            online.service = Some(f.service.clone());
-            online.address = Some(f.address.trim().to_string());
-            online.model = Some(f.model.trim().to_string());
-            // A service was just set up: it is the one to use.
-            online.engine = TranslationEngine::Online;
-        });
-        self.shared.update_settings(self.shared.settings());
-        lock(&self.shared.inner).setting_up = false;
-        self.shared.host.settings_changed();
-        self.shared.auto_setup_done(true);
-        Ok(())
-    }
-
-    /// The dialog closed without saving.
-    pub fn online_dialog_closed(&self) {
-        lock(&self.shared.inner).setting_up = false;
-        self.shared.auto_setup_done(false);
     }
 }
 
@@ -1260,15 +1101,9 @@ impl Shared {
         }
     }
 
-    /// The user asks for a translation: the question about automatic translation is moot, and the
-    /// service is set up first when it has to be.
+    /// The user asks for a translation: the question about automatic translation is moot.
     fn translate_launch(&self, target: String, source: SubtitleSource) {
         self.auto_manual_start();
-        let settings = legacy::online();
-        if settings.engine == TranslationEngine::Online && configured_form(&settings).is_none() {
-            self.setup_online();
-            return;
-        }
         self.translate_begin(target, source, false, true);
     }
 
@@ -1280,12 +1115,7 @@ impl Shared {
         if self.deleting_notice() {
             return None;
         }
-        let settings = legacy::online();
-        let engine = settings.engine;
-        let online = configured_form(&settings);
-        if engine == TranslationEngine::Online && online.is_none() {
-            return None;
-        }
+        let choice = self.settings().translation_choice;
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match lock(&self.inner).media.as_ref() {
             Some(media) => (media.path.clone(), media.duration),
@@ -1294,11 +1124,6 @@ impl Shared {
         };
         let ffmpeg = self.ffmpeg.clone().unwrap_or_default();
         let target_name = lang::english_name(&target)?;
-        // The notice that the text goes online is asked once for each service and address.
-        let ask_about = online
-            .as_ref()
-            .filter(|f| !service::is_local_address(&f.address) && !settings.notice.contains(&form::notice_id(f)))
-            .map(|f| form::service_name(&f.service));
         let handle = Handle::new();
         let st = self.player.state();
         let (session, config) = {
@@ -1317,10 +1142,8 @@ impl Shared {
                     duration,
                     ffmpeg,
                     dirs: self.dirs.clone(),
-                    engine,
-                    online,
-                    key_from_keyring: true,
-                    ask_about,
+                    choice,
+                    capacity: models::capacity(),
                     source: Source::Generated { key: String::new() },
                     source_tag: String::new(),
                     target: target.clone(),
@@ -1427,13 +1250,6 @@ impl Shared {
 
     fn t_run_is(&self, session: u64) -> bool {
         lock(&self.inner).t_run.as_ref().is_some_and(|r| r.session == session)
-    }
-
-    fn setup_online(&self) {
-        if std::mem::replace(&mut lock(&self.inner).setting_up, true) {
-            return;
-        }
-        self.host.setup_online();
     }
 
     fn translate_show_track(&self, srt: PathBuf, select: bool) {
@@ -1678,12 +1494,6 @@ impl Shared {
             TranslateEvent::Track { session, srt } if self.t_run_is(session) => {
                 let select = self.auto_track_produced(session);
                 self.translate_show_track(srt, select);
-            }
-            TranslateEvent::NoticeAccepted { session, notice } if self.t_run_is(session) => {
-                if !legacy::online().notice.contains(&notice) {
-                    legacy::update_online(|online| online.notice.push(notice));
-                    self.update_settings(self.settings());
-                }
             }
             TranslateEvent::Finished { session, outcome } if self.t_run_is(session) => {
                 let automatic = lock(&self.inner).auto.session == Some(session);

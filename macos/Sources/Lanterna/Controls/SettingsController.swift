@@ -35,8 +35,8 @@ final class SettingsController: NSObject {
     var onLanguageChanged: (() -> Void)?
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
-    /// The summary of the online translation service and the bytes the speech models use, for their rows.
-    var speechRows: (() -> (summary: String, bytes: UInt64))?
+    /// The bytes the speech models use, for their row.
+    var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.
     var onAction: ((SettingsRowID) -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
@@ -378,11 +378,10 @@ final class SettingsController: NSObject {
     }
 
     private func rows(for settings: Settings) -> [SettingsRow] {
-        let extras = speechRows?()
-        return SettingsRows.rows(for: settings, serviceSummary: extras?.summary ?? "", speechBytes: extras?.bytes ?? 0)
+        SettingsRows.rows(for: settings, speechBytes: speechRows?() ?? 0)
     }
 
-    /// Draws the rows again with the current summary and space (the service was set up, the models were deleted).
+    /// Draws the rows again with the current space (the models were deleted).
     func refreshSpeechRows() {
         guard let panel, let settings = player()?.settings else { return }
         panel.refreshLanguage(rows: rows(for: settings))
@@ -392,7 +391,7 @@ final class SettingsController: NSObject {
         switch outcome {
         case .none: break
         case .close: close()
-        case .changed(let change) where change.row == .translationService || change.row == .speechSpace:
+        case .changed(let change) where change.row == .speechSpace:
             onAction?(change.row)
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }

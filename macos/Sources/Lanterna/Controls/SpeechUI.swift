@@ -2,8 +2,8 @@ import AppKit
 import LanternaCore
 
 /// Generated and translated subtitles on the window side: the words of the messages, the questions the runs ask
-/// (the confirmation of a download, the notice that text goes online), the deletion of the models and the dialog
-/// of the online translation service. The work itself (the engines, the track in the player, what the menu shows)
+/// (the confirmation of a download, why the translation cannot run on this Mac) and the deletion of the models.
+/// The work itself (the engines, the track in the player, what the menu shows)
 /// is in the core's `SpeechController`; this class is its `SpeechHost`. Port of `windows/src/app/speech_ui.rs` and
 /// `translate_ui.rs`. The core calls the host from its own threads, so every method that touches the window hops
 /// to the main thread; `settings()` and the other reads answer from a copy kept under a lock.
@@ -12,9 +12,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     private var controller: SpeechController?
     private let lock = NSLock()
     private var settingsCopy: Settings?
-    /// Opens the dialog of the online service (set by the window that draws it).
-    var onSetupOnline: (() -> Void)?
-    /// The rows of the settings panel show the summary of the service and the space of the models.
+    /// The rows of the settings panel show the space of the models.
     var onRowsChanged: (() -> Void)?
 
     init(controls: ControlsController) {
@@ -32,21 +30,15 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
             ("translation_component_engine", .translationComponentEngine),
             ("translation_component_model_light", .translationComponentModelLight),
             ("translation_confirm_download", .translationConfirmDownload),
-            ("mac_translation_no_gpu", .macTranslationNoGpu),
-            ("mac_translation_notice_online", .macTranslationNoticeOnline),
-            ("mac_translation_reason_address", .macTranslationReasonAddress),
-            ("mac_translation_reason_forbidden", .macTranslationReasonForbidden),
-            ("mac_translation_reason_key", .macTranslationReasonKey),
-            ("mac_translation_reason_limit", .macTranslationReasonLimit),
-            ("mac_translation_reason_model", .macTranslationReasonModel),
+            ("translation_component_model_accurate", .translationComponentModelAccurate),
+            ("translation_confirm_delete_old", .translationConfirmDeleteOld),
+            ("mac_translation_needs_apple_chip", .macTranslationNeedsAppleChip),
+            ("translation_needs_gpu", .translationNeedsGpu),
+            ("translation_unavailable", .translationUnavailable),
             ("translation_reason_network", .translationReasonNetwork),
             ("translation_reason_other", .translationReasonOther),
             ("translation_reason_server", .translationReasonServer),
             ("translation_reason_timeout", .translationReasonTimeout),
-            ("mac_translation_service_lmstudio", .macTranslationServiceLmstudio),
-            ("mac_translation_service_none", .macTranslationServiceNone),
-            ("mac_translation_service_ollama", .macTranslationServiceOllama),
-            ("mac_translation_service_other", .macTranslationServiceOther),
             ("speech_error_unavailable", .speechErrorUnavailable),
         ]
         return Dictionary(uniqueKeysWithValues: keys.map { ($0.0, Strings.text($0.1)) })
@@ -103,7 +95,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     func subtitleModeChanged() { controller?.subtitleModeChanged() }
     /// The switch of the settings was turned on (translation starts as soon as it can) or off.
     func translateAutoChanged(_ on: Bool) { controller?.translateAutoChanged(on: on) }
-    func translationEngineChanged() { controller?.translationEngineChanged() }
+    /// The translation model setting changed.
+    func translationChoiceChanged() { controller?.translationChoiceChanged() }
     func settingsOpenChanged(_ open: Bool) { controller?.settingsOpenChanged(open: open) }
 
     func toggleGeneration() { controller?.toggleGeneration() }
@@ -113,44 +106,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     /// Bytes the downloaded engines and models use (read from the disk).
     var spaceUsed: UInt64 { controller?.spaceUsed() ?? 0 }
 
-    /// What the settings row of the online service says: the service's name, or "Not set up".
-    var serviceSummary: String { controller?.onlineSummary() ?? "" }
-
     func deleteModels() { controller?.deleteModels() }
-
-    // MARK: Online service (the dialog is drawn by the window)
-
-    var services: [OnlineService] { controller?.onlineServices() ?? [] }
-
-    /// The saved service with its key (reads the Keychain: not on the main thread).
-    func savedForm() -> OnlineForm? { controller?.onlineForm() }
-
-    func preset(for service: String) -> OnlineForm? { controller?.onlinePreset(service: service) }
-
-    func test(_ form: OnlineForm) -> String? {
-        do {
-            try controller?.testOnline(form: form)
-            return nil
-        } catch { return Self.reason(error) }
-    }
-
-    func save(_ form: OnlineForm) -> String? {
-        do {
-            try controller?.saveOnline(saved: form)
-            return nil
-        } catch { return Self.reason(error) }
-    }
-
-    func check(_ form: OnlineForm) -> OnlineCheck? { controller?.onlineCheck(form: form) }
-
-    func pair(_ form: OnlineForm) -> String { controller?.onlinePair(form: form) ?? "" }
-
-    func dialogClosed() { controller?.onlineDialogClosed() }
-
-    private static func reason(_ error: Error) -> String {
-        if case OnlineError.Failed(let message) = error { return message }
-        return "\(error)"
-    }
 
     // MARK: SpeechHost (core threads)
 
@@ -174,7 +130,12 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func message(message: SpeechMessage, severity: SpeechSeverity) {
         DispatchQueue.main.async { [self] in
-            controls.osd(Self.text(message), severity: Self.severity(severity))
+            if case .translateUnavailable(let reason) = message {
+                // Why this Mac cannot translate is read, not glanced at: a dialog, as on Windows.
+                Self.explain(reason)
+            } else {
+                controls.osd(Self.text(message), severity: Self.severity(severity))
+            }
         }
     }
 
@@ -196,12 +157,6 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func settingsChanged() {
         DispatchQueue.main.async { [self] in onRowsChanged?() }
-    }
-
-    func setupOnline() {
-        DispatchQueue.main.async { [self] in
-            if let onSetupOnline { onSetupOnline() } else { controller?.onlineDialogClosed() }
-        }
     }
 
     /// The question about translating the subtitles that are shown. The alert is the native one; the text and
@@ -306,11 +261,22 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         case .translateDownloadFailed(let fail): failure(fail)
         case .translateEngineFailed: Strings.text(.translationErrorEngine)
         case .translateSourceFailed: Strings.text(.translationErrorSource)
-        case .translateSetupMissing: Strings.text(.macTranslationErrorSetup)
         case .translateUnknown: Strings.text(.translationErrorUnknown)
         case .missingFfmpeg: Strings.text(.speechErrorFfmpeg)
-        case .keyNotSaved: Strings.text(.macTranslationErrorSetup)
+        case .translateUnavailable(let reason): reason
         }
+    }
+
+    /// Tells the user why local translation cannot run on this Mac.
+    @MainActor
+    static func explain(_ reason: String) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
+            print("translation unavailable: \(reason)")
+            return
+        }
+        #endif
+        _ = ConfirmDialog.ask(reason, buttons: .okCancel)
     }
 
     /// Shows a question of a run and returns the answer. The buttons are the ones of the Windows dialog.
@@ -326,7 +292,6 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         let buttons: ConfirmButtons
         switch answers {
         case .download: buttons = .download
-        case .continue: buttons = .continueCancel
         case .ok: buttons = .okCancel
         }
         return ConfirmDialog.ask(text, buttons: buttons, link: link)
