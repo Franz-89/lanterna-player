@@ -591,7 +591,8 @@
 
 ## Fase 5 — Rilascio
 
-- [ ] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- [x] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
+- Fatto il 2026-12-18: sorgenti corrispondenti pubblicati nella release di servizio `libmpv-sources-1` (i 22 archivi fissati dallo script, verificati con SHA-256, lo script e le istruzioni; 71 MB); `THIRD-PARTY-NOTICES.txt` e `licenses/README.txt` con URL del progetto e del sito, dove sono i sorgenti, offerta scritta valida 3 anni e i componenti scaricati a richiesta (motore whisper.cpp, modelli whisper, llama.cpp, Gemma con i suoi termini d'uso). Entrano nell'installer dalla prossima versione dopo la 0.7.0. Per il Mac resta da fare lo stesso con la sua build.
 - Windows (fatto): libmpv LGPL compilata dai sorgenti con `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versioni fissate e verificate con SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). DLL da 51,6 MB invece di 123, avvio più rapido (1080p 191 contro 205 ms, 4K HDR 194 contro 229) e meno memoria; installer da 17,8 MB invece di 34,7, con i testi delle licenze e `THIRD-PARTY-NOTICES.txt`. Pannello "Informazioni su Lanterna" (menu contestuale) con versione, componenti e licenze lette da `licenses/README.txt`, pulsanti per aprire licenze e note. Mancano, come sul Mac: sorgenti o offerta scritta con i binari e URL pubblico del progetto nelle note.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS
