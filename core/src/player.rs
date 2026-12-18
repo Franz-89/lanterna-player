@@ -1368,7 +1368,6 @@ impl Shared {
         // Insta360 files load as one picture with both lenses; any other file loads with no options.
         let target = plan.as_ref().map_or(path, |p| p.main.as_path());
         let target_str = path_str(target)?;
-        self.cancel_level_track();
         self.record_resume(f);
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
@@ -1382,6 +1381,8 @@ impl Shared {
             f.insta = InstaFile::after_load(previous, new, false);
             return Err(e);
         }
+        // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
+        self.cancel_level_track();
         f.generation += 1;
         f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
         f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
