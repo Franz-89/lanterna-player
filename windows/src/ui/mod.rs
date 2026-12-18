@@ -110,15 +110,15 @@ pub struct Ui {
     thumb_aspect: f32,
     tooltip_view: Option<TooltipView>,
     pub settings: Option<SettingsUi>,
-    /// The 360 compass while the video is a sphere (and not in Picture-in-Picture).
-    compass: Option<OrientView>,
-    compass_hot: bool,
+    /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
+    orient: Option<OrientView>,
+    orient_hot: bool,
     // App::flush holds a shared reference while it batches these invalidations.
     bar_dirty: Cell<bool>,
     empty_dirty: Cell<bool>,
     settings_dirty: Cell<bool>,
     tooltip_dirty: Cell<bool>,
-    compass_dirty: Cell<bool>,
+    orient_dirty: Cell<bool>,
 }
 
 impl Ui {
@@ -130,7 +130,7 @@ impl Ui {
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
             osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
-            compass: None, compass_hot: false, compass_dirty: Cell::new(true),
+            orient: None, orient_hot: false, orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
             settings_dirty: Cell::new(true), tooltip_dirty: Cell::new(true),
         };
@@ -297,41 +297,41 @@ impl Ui {
         (!text.is_empty()).then_some((text, Rect::new((layout.bounds.x + r.x) * s, (layout.bounds.y + r.y) * s, r.w * s, r.h * s)))
     }
 
-    /// Shows the compass at this view, or hides it (`None`). True when the picture changed.
-    pub fn set_compass(&mut self, view: Option<OrientView>) -> bool {
-        if self.compass == view {
+    /// Shows the orient at this view, or hides it (`None`). True when the picture changed.
+    pub fn set_orient(&mut self, view: Option<OrientView>) -> bool {
+        if self.orient == view {
             return false;
         }
-        self.compass = view;
+        self.orient = view;
         if view.is_none() {
-            self.compass_hot = false;
+            self.orient_hot = false;
         }
-        self.compass_dirty.set(true);
+        self.orient_dirty.set(true);
         true
     }
 
-    pub fn compass_view(&self) -> Option<OrientView> {
-        self.compass
+    pub fn orient_view(&self) -> Option<OrientView> {
+        self.orient
     }
 
-    pub fn set_compass_hot(&mut self, hot: bool) -> bool {
-        let hot = hot && self.compass.is_some();
-        if self.compass_hot == hot {
+    pub fn set_orient_hot(&mut self, hot: bool) -> bool {
+        let hot = hot && self.orient.is_some();
+        if self.orient_hot == hot {
             return false;
         }
-        self.compass_hot = hot;
-        self.compass_dirty.set(true);
+        self.orient_hot = hot;
+        self.orient_dirty.set(true);
         true
     }
 
     /// Where the orientation sphere sits, in client pixels: the top right of the video area.
-    pub fn compass_rect_px(&self) -> Rect {
+    pub fn orient_rect_px(&self) -> Rect {
         orient_sphere::rect_px(self.content_width_px(), self.scale)
     }
 
     /// True when the pixel lies on the sphere (which exists only while a 360 video is shown).
-    pub fn over_compass(&self, x_px: i32, y_px: i32) -> bool {
-        self.compass.is_some() && orient_sphere::hit(self.compass_rect_px(), x_px, y_px)
+    pub fn over_orient(&self, x_px: i32, y_px: i32) -> bool {
+        self.orient.is_some() && orient_sphere::hit(self.orient_rect_px(), x_px, y_px)
     }
 
     pub fn set_controls(&mut self, t: f32) -> Result<()> {
@@ -408,7 +408,7 @@ impl Ui {
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }
-        self.compass_dirty.set(true);
+        self.orient_dirty.set(true);
         self.tooltip_dirty.set(true);
         if let Some(scene) = self.scene.get_mut() {
             scene.refresh_text_formats()?;

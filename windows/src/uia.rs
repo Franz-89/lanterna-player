@@ -41,8 +41,8 @@ pub enum ElemId {
     Root,
     /// A control of the bar (or the empty state's "open file" button).
     Bar(WidgetId),
-    /// The 360 compass (a "reset view" button).
-    Compass,
+    /// The 360 orient (a "reset view" button).
+    Orient,
     AudioTitle,
     AudioDetails,
     SettingsPane,
@@ -90,7 +90,7 @@ impl ElemId {
                 WidgetId::Close => 113,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
-            ElemId::Compass => 150,
+            ElemId::Orient => 150,
             ElemId::AudioTitle => 151,
             ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,

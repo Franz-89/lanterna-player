@@ -141,9 +141,6 @@ audio_details = "{artist} · {album}"
 
 # Compass
 compass_north = "북"
-compass_east = "동"
-compass_south = "남"
-compass_west = "서"
 field_of_view = "시야각 {degrees}°"
 heading = "방향 {degrees}°"
 compass_help = "방향 {heading}°, 시야각 {fov}°"

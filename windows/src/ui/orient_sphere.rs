@@ -115,37 +115,40 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
             c.line(at(mid, radius, *a), at(mid, radius, *b), width, edge.with_alpha(alpha));
         }
     };
-    ring(&meridian, false, 1.0, 0.16);
-    ring(&horizon, false, 1.0, 0.30);
-    ring(&meridian, true, 1.0, 0.26);
-    ring(&horizon, true, 1.2, 0.48);
-
-    // the six axis ends, far ones first
     let mut arms: Vec<Arm> = Vec::new();
     for (axis, colour) in [(AXIS_X, RED), (AXIS_Y, GREEN), (AXIS_Z, BLUE)] {
-        let pos = project(&view, axis);
-        let neg = project(&view, axis.map(|v| -v));
-        arms.push(Arm { end: pos, colour, positive: true });
-        arms.push(Arm { end: neg, colour, positive: false });
+        arms.push(Arm { end: project(&view, axis), colour, positive: true });
+        arms.push(Arm { end: project(&view, axis.map(|v| -v)), colour, positive: false });
     }
     arms.sort_by(|a, b| a.end.z.total_cmp(&b.end.z));
     let mut z_tip = None;
-    for arm in &arms {
+    let mut arm = |a: &Arm| {
         // 0 far .. 1 near
-        let near = (arm.end.z * 0.5 + 0.5).clamp(0.0, 1.0);
+        let near = (a.end.z * 0.5 + 0.5).clamp(0.0, 1.0);
         let alpha = 0.55 + 0.45 * near;
-        if arm.positive {
-            let tip = at(mid, radius, arm.end);
-            c.line((mid, mid), tip, 1.7, arm.colour.with_alpha(alpha));
-            c.fill_circle(tip.0, tip.1, 2.0 + 0.9 * near, arm.colour.with_alpha(alpha));
-            if arm.colour == BLUE {
+        if a.positive {
+            let tip = at(mid, radius, a.end);
+            c.line((mid, mid), tip, 1.7, a.colour.with_alpha(alpha));
+            c.fill_circle(tip.0, tip.1, 2.0 + 0.9 * near, a.colour.with_alpha(alpha));
+            if a.colour == BLUE {
                 z_tip = Some((tip, alpha));
             }
         } else {
             // negative ends are short faint stubs
-            let stub = Seen { x: arm.end.x * 0.34, y: arm.end.y * 0.34, z: arm.end.z };
-            c.line((mid, mid), at(mid, radius, stub), 1.2, arm.colour.with_alpha(0.34 * alpha));
+            let stub = Seen { x: a.end.x * 0.34, y: a.end.y * 0.34, z: a.end.z };
+            c.line((mid, mid), at(mid, radius, stub), 1.2, a.colour.with_alpha(0.34 * alpha));
         }
+    };
+    // depth order: the far half of the sphere (rings, then arms) first, the near half over it
+    ring(&meridian, false, 1.0, 0.16);
+    ring(&horizon, false, 1.0, 0.30);
+    for a in arms.iter().filter(|a| a.end.z < 0.0) {
+        arm(a);
+    }
+    ring(&meridian, true, 1.0, 0.26);
+    ring(&horizon, true, 1.2, 0.48);
+    for a in arms.iter().filter(|a| a.end.z >= 0.0) {
+        arm(a);
     }
 
     // the front letter stays next to the forward tip so that the front is always identifiable
@@ -155,7 +158,7 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
         let (ux, uy) = if len > 4.0 { (dx / len, dy / len) } else { (0.7, -0.7) };
         let off = 7.5;
         let (lx, ly) = (x + ux * off, y + uy * off);
-        let lim = mid - 6.0;
+        let lim = mid - 8.0;
         let (lx, ly) = {
             let (ox, oy) = (lx - mid, ly - mid);
             let l = ox.hypot(oy);
@@ -208,8 +211,8 @@ mod tests {
     }
 
     #[test]
-    fn roll_tilts_the_horizon_clockwise() {
-        // the shader's roll turns the picture clockwise, so the world right axis comes up the screen
+    fn rolling_the_view_clockwise_turns_the_world_counter_clockwise() {
+        // a view rolled clockwise (the shader's +roll) sees the world turn counter-clockwise: the right axis rises
         let s = project(&view(0.0, 0.0, 90.0), AXIS_X);
         near(s, 0.0, 1.0, 0.0);
     }

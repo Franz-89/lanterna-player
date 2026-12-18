@@ -253,8 +253,8 @@ pub struct App {
     inertia_t: Instant,
     /// Start and end of the running animated reset of the view.
     view_reset: Option<(ViewState, ViewState)>,
-    /// The left button went down on the compass.
-    compass_pressed: bool,
+    /// The left button went down on the orient.
+    orient_pressed: bool,
     /// Origin of the seconds in drag samples.
     epoch: Instant,
 
@@ -436,7 +436,7 @@ impl App {
             inertia: None,
             inertia_t: Instant::now(),
             view_reset: None,
-            compass_pressed: false,
+            orient_pressed: false,
             epoch: Instant::now(),
             shutting_down: false,
             closing_engine: false,
@@ -878,7 +878,7 @@ impl App {
 
     fn redraw_all(&mut self) {
         self.sync_bar();
-        self.sync_compass();
+        self.sync_orient();
         let (title, empty) = (self.title.clone(), self.empty_visible());
         let t = if self.controls_visible { 1.0 } else { self.ui.as_ref().map_or(0.0, Ui::controls_t) };
         self.with_ui(|ui| {
@@ -1146,7 +1146,7 @@ impl App {
             || self.pressed.is_some()
             || self.focus.is_some()
             || self.look.is_some()
-            || self.compass_pressed;
+            || self.orient_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.
             let wait = if busy { 500 } else { theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).as_millis().max(30) as u32 };
@@ -1352,7 +1352,7 @@ impl App {
         let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
         self.set_audio_mode(audio, audio_width);
-        self.sync_compass();
+        self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
             self.aspect = Aspect::Auto;
@@ -1438,7 +1438,7 @@ impl App {
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();
-        self.sync_compass();
+        self.sync_orient();
         self.folder = self.engine.folder_position();
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
@@ -1660,8 +1660,8 @@ impl App {
                 if self.pressed.is_none() {
                     let hit = self.hit(x, y);
                     self.set_hover(hit);
-                    let on_compass = self.compass_hit(x, y);
-                    self.set_compass_hot(on_compass);
+                    let on_orient = self.orient_hit(x, y);
+                    self.set_orient_hot(on_orient);
                 }
             }
         }
@@ -1702,12 +1702,12 @@ impl App {
             }
         } else if !self.win.audio && self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
             // Padding of the bar: swallow the click.
-        } else if self.compass_hit(x, y) {
+        } else if self.orient_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
                 SetCapture(self.hwnd);
             }
-            self.compass_pressed = true;
+            self.orient_pressed = true;
         } else if double_click {
             // SAFETY: plain timer call.
             unsafe {
@@ -1739,8 +1739,8 @@ impl App {
             self.flush();
             return;
         }
-        if std::mem::take(&mut self.compass_pressed) {
-            if self.compass_hit(x, y) {
+        if std::mem::take(&mut self.orient_pressed) {
+            if self.orient_hit(x, y) {
                 self.reset_view();
             }
             self.flush();
@@ -1787,7 +1787,7 @@ impl App {
         self.settings_capture_lost();
         self.drag = Drag::None;
         self.press = None;
-        self.compass_pressed = false;
+        self.orient_pressed = false;
         self.end_look(false);
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))

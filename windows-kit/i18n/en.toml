@@ -141,9 +141,6 @@ audio_details = "{artist} · {album}"
 
 # Compass
 compass_north = "N"
-compass_east = "E"
-compass_south = "S"
-compass_west = "W"
 field_of_view = "Field of view {degrees}°"
 heading = "Heading {degrees}°"
 compass_help = "Heading {heading}°, field of view {fov}°"

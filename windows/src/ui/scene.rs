@@ -121,7 +121,7 @@ pub(super) struct Scene {
     tooltip: Glass,
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
-    compass: Glass,
+    orient: Glass,
     audio: Option<AudioLayer>,
 }
 
@@ -152,7 +152,7 @@ impl Scene {
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
             settings: None,
-            compass: Glass::new(&gfx)?,
+            orient: Glass::new(&gfx)?,
             audio: None,
             gfx,
         })
@@ -164,7 +164,7 @@ impl Scene {
             self.audio(ui)?;
         }
         self.controls(ui)?;
-        self.compass(ui)?;
+        self.orient(ui)?;
         self.feedback(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
@@ -305,24 +305,24 @@ impl Scene {
         Ok(())
     }
 
-    /// The 360 compass fades and slides with the controls; its content is redrawn only when the
+    /// The 360 orient fades and slides with the controls; its content is redrawn only when the
     /// view (or the hover) changed.
-    fn compass(&mut self, ui: &Ui) -> Result<()> {
-        let Some(view) = ui.compass else { return self.compass.back.set_opacity(0.0) };
+    fn orient(&mut self, ui: &Ui) -> Result<()> {
+        let Some(view) = ui.orient else { return self.orient.back.set_opacity(0.0) };
         let t = ui.controls_t;
-        self.compass.back.set_opacity(t)?;
+        self.orient.back.set_opacity(t)?;
         if t <= 0.0 {
             return Ok(());
         }
         let s = ui.scale;
         let d = theme::ORIENT_SIZE;
-        let r = ui.compass_rect_px();
+        let r = ui.orient_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s - slide, d, d);
-        self.compass.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
-        let hot = ui.compass_hot;
-        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| orient_sphere::draw(c, d, view, hot))?;
-        ui.compass_dirty.set(false);
+        self.orient.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
+        let hot = ui.orient_hot;
+        self.orient.front.paint(&self.gfx, (d, d), s, ui.orient_dirty.get(), |c| orient_sphere::draw(c, d, view, hot))?;
+        ui.orient_dirty.set(false);
         Ok(())
     }
 
