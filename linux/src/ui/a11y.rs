@@ -1,4 +1,4 @@
-//! Accessibility of the drawn controls: what the bar, the compass and the side panels look like to
+//! Accessibility of the drawn controls: what the bar, the orientation sphere and the side panels look like to
 //! a screen reader (AT-SPI, through GTK). The names, roles and values are the ones the Windows app
 //! gives UI Automation (`windows/src/app/uia_bridge.rs`).
 //!
@@ -24,10 +24,10 @@ use gtk::{gdk, glib};
 
 use super::about::AboutPanel;
 use super::about::Part as AboutPart;
-use super::compass;
 use super::layer::Model;
 use super::layout::{self, Rect, WidgetId};
 use super::model::{Kind, Widget};
+use super::orient_sphere;
 use super::panel::Panel;
 use super::playlist::{Part as PlaylistPart, PlaylistPanel};
 use super::settings::{Control, Part as SettingsPart, SettingsPanel, Stop};
@@ -45,7 +45,7 @@ pub enum Key {
     AudioTitle,
     /// Its "Artist · Album" line.
     AudioDetails,
-    Compass,
+    Orient,
     Settings,
     SettingsClose,
     /// Row `.0` of the settings panel.
@@ -105,7 +105,7 @@ impl Role {
     }
 }
 
-/// Value of a slider (or of the compass); `text` is what a screen reader says instead of the bare
+/// Value of a slider (or of the orientation sphere); `text` is what a screen reader says instead of the bare
 /// number, when the number alone would not do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Range {
@@ -198,11 +198,11 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         for widget in m.bar.widgets.iter().filter(|w| w.visible) {
             out.push(bar_spec(m, widget, bar, panel.is_some()));
         }
-        if let Some(view) = m.compass {
-            let r = compass::rect(layout::content_width(w, m.reserve_t()), m.panel_top);
+        if let Some(view) = m.orient {
+            let r = orient_sphere::rect(layout::content_width(w, m.reserve_t()), m.panel_top);
             let heading = crate::look360::heading_degrees(f64::from(view.yaw));
             let fov = crate::look360::fov_degrees(f64::from(view.fov));
-            let mut s = Spec::new(Key::Compass, None, Role::Button, strings::reset_view(), r);
+            let mut s = Spec::new(Key::Orient, None, Role::Button, strings::reset_view(), r);
             // Windows: the heading is the value, heading and field of view the help text.
             s.range = Some(Range {
                 min: 0.0,
@@ -976,8 +976,8 @@ fn holds_value(before: Option<f64>, s: &Spec, locus: bool) -> bool {
 mod tests {
     use super::*;
     use crate::ui::about::{AboutPanel, Component};
-    use crate::ui::compass::CompassView;
     use crate::ui::model::BarView;
+    use crate::ui::orient_sphere::OrientView;
     use crate::ui::settings::{Row, RowId, SettingsPanel};
 
     fn playing() -> Model {
@@ -1230,14 +1230,16 @@ mod tests {
     }
 
     #[test]
-    fn compass_is_a_reset_button_with_the_heading() {
+    fn orient_sphere_is_a_reset_button_with_the_heading() {
         let mut m = playing();
-        m.compass = Some(CompassView {
+        m.orient = Some(OrientView {
             yaw: -90.0,
+            pitch: 0.0,
+            roll: 0.0,
             fov: 100.0,
         });
         let specs = describe(&m, 1280.0, 720.0);
-        let c = find(&specs, Key::Compass);
+        let c = find(&specs, Key::Orient);
         assert_eq!(
             (c.role, c.name.as_str()),
             (Role::Button, strings::reset_view())

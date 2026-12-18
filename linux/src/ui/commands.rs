@@ -418,10 +418,7 @@ impl Inner {
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
     fn screenshot(self: &Rc<Self>) {
         let Some(dir) = screenshots_dir() else {
-            self.osd(
-                || strings::screenshot_failed().to_owned(),
-                theme::OSD_HOLD_ERROR,
-            );
+            self.osd_error(|| strings::screenshot_failed().to_owned());
             return;
         };
         let title = self

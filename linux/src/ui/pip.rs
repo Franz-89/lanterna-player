@@ -47,7 +47,7 @@ impl Inner {
         if first {
             self.osd(
                 || strings::pip_keep_on_top_hint().to_owned(),
-                theme::OSD_HOLD_ERROR,
+                theme::OSD_HOLD_LONG,
             );
         }
     }
@@ -86,7 +86,7 @@ impl Inner {
         });
         self.set_hot(None);
         self.hide_tooltip();
-        self.sync_compass();
+        self.sync_orient();
         self.apply_controls();
         self.sync_bar();
         self.sync_subtitle_inset();

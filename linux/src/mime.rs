@@ -20,6 +20,8 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     // Insta360 recordings: shared-mime-info has no pattern for them, but they are MP4 files and
     // GIO identifies them by content as video/mp4.
     ("insv", &["video/mp4"]),
+    // DJI Osmo 360 recordings: the same, MP4 files without a pattern of their own.
+    ("osv", &["video/mp4"]),
     ("mov", &["video/quicktime"]),
     ("qt", &["video/quicktime"]),
     ("3gp", &["video/3gpp"]),

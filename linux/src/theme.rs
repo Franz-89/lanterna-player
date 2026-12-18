@@ -44,6 +44,13 @@ pub const ICON: Color = Color::white(0.97);
 pub const ICON_DISABLED: Color = Color::white(0.37);
 pub const HOVER_BG: Color = Color::white(0.13);
 pub const PRESSED_BG: Color = Color::white(0.23);
+/// Warning icon: an amber triangle with a dark mark. At least 3:1 against the glass even over a
+/// white video.
+pub const NOTICE_WARNING: Color = Color::rgba(1.0, 0.78, 0.16, 1.0);
+pub const NOTICE_WARNING_MARK: Color = INK;
+/// Error icon: a red disc with a white mark (3:1 over the glass, whatever the video).
+pub const NOTICE_ERROR: Color = Color::rgba(1.0, 0.32, 0.30, 1.0);
+pub const NOTICE_ERROR_MARK: Color = Color::white(1.0);
 pub const FOCUS_RING: Color = Color::rgba(1.0, 0.83, 0.52, 1.0);
 pub const SLIDER_REST: Color = Color::white(0.22);
 pub const SLIDER_BUFFERED: Color = Color::white(0.34);
@@ -137,6 +144,10 @@ pub const OSD_W: f32 = 760.0;
 pub const OSD_TOP: f32 = 20.0;
 pub const OSD_PILL_H: f32 = 44.0;
 pub const OSD_PAD_X: f32 = 20.0;
+/// Severity icon of a notice: about 1.2 times the cap height of the notice font, and the gap
+/// before the text.
+pub const OSD_ICON: f32 = 14.0;
+pub const OSD_ICON_GAP: f32 = 10.0;
 pub const GLYPH_SURFACE: f32 = 128.0;
 pub const GLYPH_DIAMETER: f32 = 80.0;
 pub const GLYPH_ICON_SIZE: f32 = 30.0;
@@ -155,9 +166,9 @@ pub const EMPTY_H: f32 = 320.0;
 pub const EMPTY_BUTTON_W: f32 = 154.0;
 pub const EMPTY_BUTTON_H: f32 = 44.0;
 
-// ---- 360 compass
-pub const COMPASS_SIZE: f32 = 56.0;
-pub const COMPASS_MARGIN: f32 = 16.0;
+// ---- 360 orientation sphere
+pub const ORIENT_SIZE: f32 = 64.0;
+pub const ORIENT_MARGIN: f32 = 16.0;
 
 // ---- Picture-in-Picture
 pub const PIP_W: f32 = 400.0;
@@ -209,9 +220,9 @@ pub const FADE_OUT: Duration = Duration::from_millis(240);
 pub const HOVER_ANIM: Duration = Duration::from_millis(120);
 pub const OSD_FADE_IN: Duration = Duration::from_millis(150);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
-/// Error messages stay long enough to be read.
-pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
-/// Whole-sentence notices (slow PC, missing file of a 360 recording).
+/// Plain notices that still have to be read (casting ended, accept on the TV).
+pub const OSD_HOLD_LONG: Duration = Duration::from_millis(4000);
+/// Warnings and errors: whole sentences that have to be read (slow PC, a failed open).
 pub const OSD_HOLD_NOTICE: Duration = Duration::from_millis(8000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
 /// Animated return of a 360 view to its initial direction.

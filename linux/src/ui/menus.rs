@@ -50,6 +50,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
             Some(menu::projection_key(*choice).to_variant()),
         ),
         Action::ResetView => ("player.reset-view", None),
+        Action::ToggleLevelHorizon => ("player.level-horizon", None),
         Action::OpenFile => ("player.open", None),
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
@@ -150,6 +151,7 @@ fn is_check(action: &Action) -> bool {
         Action::ToggleSubtitleBackground
             | Action::ToggleKeepSubStyle
             | Action::ToggleClearerDialogue
+            | Action::ToggleLevelHorizon
             | Action::RepeatAb
             | Action::ToggleShuffle
             | Action::ToggleFillScreen
@@ -353,6 +355,7 @@ impl Inner {
                 (|i: &Rc<Inner>| i.toggle_subtitle_background()) as fn(&Rc<Inner>),
             ),
             ("clearer-dialogue", |i| i.toggle_clearer_dialogue()),
+            ("level-horizon", |i| i.toggle_level_horizon()),
             ("keep-sub-style", |i| i.toggle_keep_sub_style()),
             ("repeat-ab", |i| i.cycle_ab_loop()),
             ("shuffle", |i| i.toggle_shuffle()),
@@ -582,6 +585,7 @@ impl Inner {
             let s = self.s.borrow();
             (s.wanted, s.aspect, s.proj_choice, s.projection.is_360())
         };
+        let can_level = self.s.borrow().projection.can_level();
         let (ab_loop, shuffled, fill_screen, playlist_count) = {
             let s = self.s.borrow();
             (
@@ -615,6 +619,8 @@ impl Inner {
             aspect,
             projection,
             is_360,
+            level_horizon: settings.level_horizon,
+            can_level,
             pip: crate::window::is_pip(),
             audio_file: self.is_audio(),
             sub_delay: prefs.sub_delay.unwrap_or_default(),
@@ -671,6 +677,7 @@ impl Inner {
         set("spoken-language", NO_DEVICE.to_variant());
         set("sub-background", settings.subtitle_background.to_variant());
         set("clearer-dialogue", settings.clearer_dialogue.to_variant());
+        set("level-horizon", settings.level_horizon.to_variant());
         set(
             "keep-sub-style",
             (sub_style.on && !sub_style.no_encoder).to_variant(),
@@ -817,10 +824,7 @@ impl Inner {
                 i.s.borrow_mut().dialog_open = false;
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.add_subtitle_file(path),
-                    Ok(None) => i.osd(
-                        || strings::subtitles_failed().to_owned(),
-                        theme::OSD_HOLD_ERROR,
-                    ),
+                    Ok(None) => i.osd_error(|| strings::subtitles_failed().to_owned()),
                     Err(_) => {}
                 }
             })

@@ -11,7 +11,6 @@ mod anim;
 mod audio;
 mod cast_ui;
 mod commands;
-mod compass;
 mod confirm;
 mod empty;
 mod layer;
@@ -19,8 +18,10 @@ mod layout;
 mod look;
 mod menus;
 mod model;
+mod notice;
 mod open;
 mod options;
+mod orient_sphere;
 mod paint;
 mod panel;
 mod panel_ui;
@@ -52,6 +53,7 @@ use self::layer::Tooltip;
 use self::layout::WidgetId;
 pub use self::model::AbLoop;
 use self::model::BarView;
+use self::notice::Severity;
 use self::scrub::Throttle;
 pub use self::settings::LANGUAGES;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
@@ -191,8 +193,8 @@ struct State {
     inertia_ticking: bool,
     /// The animated return to the initial view: where it starts and ends.
     view_reset: Option<(ViewState, ViewState)>,
-    /// The button went down on the compass (a click there resets the view).
-    compass_pressed: bool,
+    /// The button went down on the orientation sphere (a click there resets the view).
+    orient_pressed: bool,
     /// Scale of the touchpad pinch at the last step.
     pinch_last: f64,
     /// Origin of the clock of the drag samples.
@@ -344,7 +346,7 @@ impl Controls {
                 inertia_t: Instant::now(),
                 inertia_ticking: false,
                 view_reset: None,
-                compass_pressed: false,
+                orient_pressed: false,
                 pinch_last: 1.0,
                 epoch: Instant::now(),
                 video_size: (0, 0),
@@ -633,7 +635,7 @@ impl Inner {
                         i.controller.open_paths(picked);
                     } else if count > 0 {
                         // Something was dropped but it cannot be opened: a remote file, or only folders.
-                        i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR)
+                        i.osd_error(|| strings::error_open().to_owned())
                     }
                 });
                 accepted
@@ -656,7 +658,7 @@ impl Inner {
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.open(path),
                     // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
-                    Ok(None) => i.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR),
+                    Ok(None) => i.osd_error(|| strings::error_open().to_owned()),
                     // Cancelled.
                     Err(_) => {}
                 }
@@ -914,10 +916,12 @@ impl Inner {
                 self.menus_file_changed();
             }
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
-            Update::SlowPlayback => self.osd(
-                || strings::text(Key::OsdInsta360Slow).to_owned(),
-                theme::OSD_HOLD_NOTICE,
-            ),
+            // A late verdict about the file that is being replaced says nothing about the next one.
+            Update::SlowPlayback if self.s.borrow().loading == 0 => {
+                self.osd_warning(|| strings::text(Key::OsdInsta360Slow).to_owned())
+            }
+            Update::SlowPlayback => {}
+            Update::LevelApplied => self.video.redraw(),
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(reason) => {
@@ -955,14 +959,14 @@ impl Inner {
             Update::NotOpened => self.end_loading_request(),
             Update::Failed(_) => {
                 self.s.borrow_mut().loading = 0;
-                self.osd(|| strings::error_engine().to_owned(), theme::OSD_HOLD_ERROR);
+                self.osd_error(|| strings::error_engine().to_owned());
                 window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
                 self.end_loading_request();
-                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
+                self.osd_error(|| strings::error_open().to_owned());
                 if !self.s.borrow().wanted {
                     // The window may have been made the audio one for a file that did not open.
                     window::leave_audio(&self.window, &self.header);
@@ -971,23 +975,19 @@ impl Inner {
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {
-                self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
+                self.osd_error(|| strings::error_open().to_owned());
                 self.reset_to_empty();
             }
             Update::Screenshot(true) => {
                 self.osd(|| strings::screenshot_saved().to_owned(), theme::OSD_HOLD)
             }
-            Update::Screenshot(false) => self.osd(
-                || strings::screenshot_failed().to_owned(),
-                theme::OSD_HOLD_ERROR,
-            ),
+            Update::Screenshot(false) => self.osd_error(|| strings::screenshot_failed().to_owned()),
             Update::SubtitlesLoaded(true) => {
                 self.osd(|| strings::subtitles_loaded().to_owned(), theme::OSD_HOLD)
             }
-            Update::SubtitlesLoaded(false) => self.osd(
-                || strings::subtitles_failed().to_owned(),
-                theme::OSD_HOLD_ERROR,
-            ),
+            Update::SubtitlesLoaded(false) => {
+                self.osd_error(|| strings::subtitles_failed().to_owned())
+            }
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
@@ -997,10 +997,9 @@ impl Inner {
                 self.sync_bar();
                 self.repeat_notice(*mode)
             }
-            Update::AudioDeviceMissing => self.osd(
-                || strings::output_device_missing().to_owned(),
-                theme::OSD_HOLD_ERROR,
-            ),
+            Update::AudioDeviceMissing => {
+                self.osd_warning(|| strings::output_device_missing().to_owned())
+            }
             Update::Resumed(position) => {
                 let position = *position;
                 self.osd(move || strings::resume(position), theme::OSD_HOLD);
@@ -1116,13 +1115,10 @@ impl Inner {
         self.schedule_idle();
         self.request_cover(info);
         if let Some((key, file)) = insta360_notice(info) {
-            self.osd(
-                move || match &file {
-                    Some(file) => strings::text_with(key, &[("file", file)]),
-                    None => strings::text(key).to_owned(),
-                },
-                theme::OSD_HOLD_NOTICE,
-            );
+            self.osd_warning(move || match &file {
+                Some(file) => strings::text_with(key, &[("file", file)]),
+                None => strings::text(key).to_owned(),
+            });
         }
     }
 
@@ -1138,16 +1134,13 @@ impl Inner {
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
         }
         self.watch_preview_size(info.path.clone());
-        self.sync_compass();
+        self.sync_orient();
         self.sync_render();
         if !self.s.borrow().popover_open {
             self.refresh_menu();
         }
         self.redraw();
-        self.osd(
-            || strings::text(Key::OsdInsta360Preview).to_owned(),
-            theme::OSD_HOLD_NOTICE,
-        );
+        self.osd_warning(|| strings::text(Key::OsdInsta360Preview).to_owned());
     }
 
     /// The core reports the original's size for the preview, so the window keeps its shape; the
@@ -1221,7 +1214,31 @@ impl Inner {
     /// Shows a playback message. `render` builds the text in the active language and is kept, so a
     /// language switch while the message is visible renders it again (see `refresh_osd`).
     fn osd(self: &Rc<Self>, render: impl Fn() -> String + 'static, hold: Duration) {
-        self.layer.with(|m| m.osd_text = render());
+        self.osd_as(Severity::Info, render, hold);
+    }
+
+    /// Shows a warning: something works, but degraded or only in part. It carries its icon and
+    /// stays as long as problems do.
+    fn osd_warning(self: &Rc<Self>, render: impl Fn() -> String + 'static) {
+        self.osd_as(Severity::Warning, render, Severity::Warning.hold());
+    }
+
+    /// Shows an error: an action failed. It carries its icon and stays as long as problems do.
+    fn osd_error(self: &Rc<Self>, render: impl Fn() -> String + 'static) {
+        self.osd_as(Severity::Error, render, Severity::Error.hold());
+    }
+
+    /// Like [`Inner::osd`], with the severity that picks the icon beside the text.
+    fn osd_as(
+        self: &Rc<Self>,
+        severity: Severity,
+        render: impl Fn() -> String + 'static,
+        hold: Duration,
+    ) {
+        self.layer.with(|m| {
+            m.osd_text = render();
+            m.osd_severity = severity;
+        });
         self.s.borrow_mut().osd_render = Some(Rc::new(render));
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
         self.layer.queue_draw();
@@ -1447,13 +1464,13 @@ impl Inner {
         let on_panel = self.panel_hover(x, y);
         let hot = if on_panel { None } else { self.hit(x, y) };
         self.set_hot(hot);
-        self.set_compass_hot(!on_panel && self.compass_hit(x, y));
+        self.set_orient_hot(!on_panel && self.orient_hit(x, y));
         self.update_tooltip();
     }
 
     fn on_leave(self: &Rc<Self>) {
         self.s.borrow_mut().mouse = None;
-        self.set_compass_hot(false);
+        self.set_orient_hot(false);
         self.panel_hover_clear();
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
@@ -1496,12 +1513,12 @@ impl Inner {
             let from_video = s.wanted && id.is_none() && !in_bar && !on_header && can_drag;
             s.window_drag_from = from_video.then_some((x, y));
         }
-        if id.is_none() && !in_bar && !on_header && self.compass_hit(x, y) {
-            // The compass: a click there resets the view; it never starts a drag.
+        if id.is_none() && !in_bar && !on_header && self.orient_hit(x, y) {
+            // The orientation sphere: a click there resets the view; it never starts a drag.
             {
                 let mut s = self.s.borrow_mut();
                 s.window_drag_from = None;
-                s.compass_pressed = true;
+                s.orient_pressed = true;
             }
             gesture.set_state(gtk::EventSequenceState::Claimed);
             self.cancel_click();
@@ -1570,7 +1587,7 @@ impl Inner {
         {
             let mut s = self.s.borrow_mut();
             s.window_drag_from = None;
-            s.compass_pressed = false;
+            s.orient_pressed = false;
         }
         let casting = self.cast_active();
         let pressed = {
@@ -1609,8 +1626,8 @@ impl Inner {
             self.activity();
             return;
         }
-        if std::mem::take(&mut self.s.borrow_mut().compass_pressed) {
-            if self.compass_hit(x, y) {
+        if std::mem::take(&mut self.s.borrow_mut().orient_pressed) {
+            if self.orient_hit(x, y) {
                 self.reset_view();
             }
             self.activity();
@@ -2169,7 +2186,9 @@ fn insta360_notice(info: &lanterna_core::MediaInfo) -> Option<(Key, Option<Strin
         return Some((Key::OsdInsta360Preview, None));
     }
     if !info.insta360_missing_twin {
-        return None;
+        return info
+            .insta360_missing_lens
+            .then_some((Key::OsdInsta360MissingLens, None));
     }
     let twin = lanterna_core::insta360::twin_of(std::path::Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
@@ -2196,6 +2215,7 @@ mod insta360_tests {
             resume_position: None,
             projection: Projection::flat(),
             insta360_missing_twin: missing_twin,
+            insta360_missing_lens: false,
             insta360_preview: preview,
             loaded_at: Instant::now(),
         }
@@ -2220,6 +2240,21 @@ mod insta360_tests {
         assert_eq!(
             insta360_notice(&info("/clips/holiday.insv", false, true)),
             None
+        );
+        // One file whose second lens cannot be used; the missing file of a pair is told first.
+        let mut lens = info("/clips/VID_20250901_103740_00_016.insv", false, false);
+        lens.insta360_missing_lens = true;
+        assert_eq!(
+            insta360_notice(&lens),
+            Some((Key::OsdInsta360MissingLens, None))
+        );
+        lens.insta360_missing_twin = true;
+        assert_eq!(
+            insta360_notice(&lens),
+            Some((
+                Key::OsdInsta360MissingTwin,
+                Some("VID_20250901_103740_10_016.insv".into())
+            ))
         );
     }
 }

@@ -218,10 +218,7 @@ text_functions! {
     audio_files => AudioFiles,
     app_name => AppName,
     aspect_auto => AspectAuto,
-    compass_east => CompassEast,
     compass_north => CompassNorth,
-    compass_south => CompassSouth,
-    compass_west => CompassWest,
     empty_hint => EmptyHint,
     error_engine => ErrorEngine,
     error_open => ErrorOpen,
@@ -328,12 +325,12 @@ pub fn field_of_view(degrees: u32) -> String {
     format_text(Key::FieldOfView, &[("degrees", &degrees.to_string())])
 }
 
-/// Accessibility value of the compass: where the view points.
+/// Accessibility value of the orientation sphere: where the view points.
 pub fn heading(degrees: u32) -> String {
     format_text(Key::Heading, &[("degrees", &degrees.to_string())])
 }
 
-/// Help text of the compass: heading and field of view.
+/// Help text of the orientation sphere: heading and field of view.
 pub fn compass_help(heading: u32, fov: u32) -> String {
     format_text(
         Key::CompassHelp,

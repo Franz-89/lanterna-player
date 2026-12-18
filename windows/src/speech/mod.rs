@@ -145,8 +145,8 @@ pub enum SpeechEvent {
     /// Speed of the turbo model on this PC, in times real time.
     Measured { session: u64, rtf: f64 },
     Finished { session: u64, outcome: Outcome },
-    /// A file that was opened has generated subtitles from before.
-    Cached { path: String, srt: PathBuf, language: Option<String> },
+    /// A file that was opened has generated subtitles from before, made from its audio stream `audio_index`.
+    Cached { path: String, srt: PathBuf, language: Option<String>, audio_index: u32 },
     /// `sub-add` ran for the SRT of the file at `path`, loaded as number `file`; `id` is the track it got.
     TrackAdded { path: String, file: u64, id: Option<i64> },
     /// The delete dialog closed: `None` the user said no, else whether the models are gone.

@@ -22,6 +22,8 @@ use lanterna_core::playlist::natural_cmp;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use lanterna_kit::notice::Severity;
+
 use crate::strings::Key;
 use crate::timing;
 
@@ -46,9 +48,7 @@ pub enum CoreEvent {
     /// The player could not be created.
     Failed(String),
     /// String key for the on-screen display, from a worker thread.
-    Notice(Key),
-    /// Like `Notice`, for a whole sentence: it stays on screen longer.
-    LongNotice(Key),
+    Notice(Key, Severity),
     FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
     DelayChanged { path: String, audio: bool, ms: i64 },
     Rotated { path: String, degrees: u32, effective: u32 },
@@ -163,7 +163,7 @@ impl PlayerListener for UiListener {
         self.events.push(CoreEvent::Projection(projection));
     }
     fn on_slow_playback(&self) {
-        self.events.push(CoreEvent::LongNotice(Key::OsdInsta360Slow));
+        self.events.push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
@@ -401,10 +401,10 @@ impl Engine {
         self.enqueue(
             None,
             Box::new(move |p| match f(p) {
-                Ok(()) => events.push(CoreEvent::Notice(ok)),
+                Ok(()) => events.push(CoreEvent::Notice(ok, Severity::Info)),
                 Err(e) => {
                     log::warn!("{what}: {e}");
-                    events.push(CoreEvent::Notice(failed));
+                    events.push(CoreEvent::Notice(failed, Severity::Error));
                 }
             }),
         );
