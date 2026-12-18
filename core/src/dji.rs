@@ -13,13 +13,24 @@
 //!
 //! # Lens calibration
 //!
-//! `StreamMeta` field 6 (`PanoDewarpParams`, laid out like this on the Osmo 360 only: other DJI 360
-//! cameras put it elsewhere, so anything but product "Osmo 360" / proto `*oq101*` is not read) holds 24
-//! `DewarpParams` slots. Field `2n - 1` is the "slave" lens and `2n` the "master" lens of pair `n`:
-//! (1,2) native refine, (3,4) native refine far, (5,6) lens guards, (7,8) and (9,10) the waterproof
-//! housing above and under water, (11,12) native, then a ladder of refine-far pairs up to (23,24).
-//! [`LensModel`] is one slot. The master lens is the front one (yaw about 0) and was recorded to
-//! video track 1, the slave (yaw about 180) to track 0.
+//! `PanoDewarpParams` holds 24 `DewarpParams` slots. Field `2n - 1` is the "slave" lens and `2n` the
+//! "master" lens of pair `n`: (1,2) native refine, (3,4) native refine far, (5,6) lens guards, (7,8)
+//! and (9,10) the waterproof housing above and under water, (11,12) native, then a ladder of
+//! refine-far pairs up to (23,24). [`LensModel`] is one slot. The master lens is the front one (yaw
+//! about 0), the slave looks backward (yaw about 180).
+//!
+//! Two schemas are known ([`Schema`]), chosen by the product name in `ClipMeta` (field 1, header
+//! field 10), and only for an unknown name by the proto file name (header field 1):
+//! - `dvtm_oq101` (product "Osmo 360" / "DJI Osmo360"): `PanoDewarpParams` is `StreamMeta` field 6,
+//!   `extri_lens_mode` field 7, the IMU rate `ClipMeta` field 10. The master lens was recorded to
+//!   video track 1, the slave to track 0.
+//! - `wa530` / "Eagle 4" (products "Osmo 360 II", "Osmo 360 Air", "DJI Avata360"; the Osmo 360 II
+//!   names its proto file "dvtm_OQ102.proto", which says nothing, so only the product name counts
+//!   there): `PanoDewarpParams` is `StreamMeta` field 5, `extri_lens_mode` field 6, the IMU rate
+//!   `ClipMeta` field 8 (a message holding the rate as field 1). The master lens is on video track
+//!   0 (checked on a real Osmo 360 II clip: track 0 shows the road ahead) and the slave on track 1.
+//!
+//! Any other camera is not read. [`Calibration::lenses`] is always in track order.
 //!
 //! The model is `theta_d = theta * (1 + k1 theta^2 + ... + k5 theta^10)`, pixel = centre + `fx` *
 //! `theta_d` * direction. `fy` (0.02% from `fx` on the sample) and the tangential terms (at most 2 px)
@@ -166,11 +177,76 @@ pub struct LensModel {
     pub roll: f64,
 }
 
-/// The calibration of an Osmo 360 clip: the lens that was recorded to video track 0 (the "slave",
-/// looking backward) and the one of track 1 (the "master", looking forward).
+/// The calibration of a DJI 360 clip, the lenses in video track order: the first is the lens of track
+/// 0 (the left half of the merged frame), the second that of track 1. Which of the two looks forward
+/// depends on the camera ([`Schema::master_track`]); it is the one whose yaw is nearest 0.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Calibration {
     pub lenses: [LensModel; 2],
+}
+
+/// How a DJI 360 camera lays out its `djmd` messages (see the module documentation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Schema {
+    /// `dvtm_oq101`: the Osmo 360.
+    Oq101,
+    /// `wa530` ("Eagle 4"): the Osmo 360 II, Osmo 360 Air and DJI Avata360.
+    Wa530,
+}
+
+impl Schema {
+    /// `StreamMeta` field of the `PanoDewarpParams`.
+    fn dewarp_field(self) -> u32 {
+        match self {
+            Schema::Oq101 => 6,
+            Schema::Wa530 => 5,
+        }
+    }
+
+    /// `StreamMeta` field of `extri_lens_mode`.
+    fn mode_field(self) -> u32 {
+        self.dewarp_field() + 1
+    }
+
+    /// `ClipMeta` field of the IMU sampling rate.
+    fn rate_field(self) -> u32 {
+        match self {
+            Schema::Oq101 => 10,
+            Schema::Wa530 => 8,
+        }
+    }
+
+    /// The video track (0 or 1) that holds the master lens, the one looking forward.
+    pub fn master_track(self) -> usize {
+        match self {
+            Schema::Oq101 => 1,
+            Schema::Wa530 => 0,
+        }
+    }
+
+    /// The schema of the camera that wrote `clip` (`ClipMeta`): by product name first, else for a
+    /// name that is not known by the proto file name. Not by guessing from a name like "OQ102".
+    fn of_clip(clip: &[u8]) -> Option<Schema> {
+        let header = message(clip, 1)?;
+        let text = |n| match first(header, n) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).to_ascii_lowercase(),
+            _ => String::new(),
+        };
+        let product: String = text(10).chars().filter(char::is_ascii_alphanumeric).collect();
+        match product.strip_prefix("dji").unwrap_or(&product) {
+            "osmo360" => return Some(Schema::Oq101),
+            "osmo360ii" | "osmo360air" | "avata360" => return Some(Schema::Wa530),
+            _ => {}
+        }
+        let proto = text(1);
+        if proto.contains("oq101") {
+            Some(Schema::Oq101)
+        } else if proto.contains("wa530") {
+            Some(Schema::Wa530)
+        } else {
+            None
+        }
+    }
 }
 
 impl LensModel {
@@ -313,30 +389,17 @@ fn choose_pair(slots: &[Option<LensModel>; SLOTS], mode: u64) -> Option<[LensMod
     wanted.and_then(pair).or_else(|| [0usize, 1, 5, 6, 7, 8, 9, 10, 11].into_iter().find_map(pair))
 }
 
-/// Whether `ClipMeta` names an Osmo 360 whose schema this module knows.
-fn is_osmo_360(clip: &[u8]) -> bool {
-    let Some(header) = message(clip, 1) else { return false };
-    let text = |n| match first(header, n) {
-        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).to_ascii_lowercase(),
-        _ => String::new(),
-    };
-    let product: String = text(10).chars().filter(char::is_ascii_alphanumeric).collect();
-    product == "osmo360" || product == "djiosmo360" || text(1).contains("oq101")
-}
-
 /// The calibration in the first sample of the `djmd` track (a `ProductMeta` message). `None` when it
-/// is not an Osmo 360 sample or has no complete pair of lenses.
+/// is not a sample of a known DJI 360 camera or has no complete pair of lenses.
 pub fn parse_calibration(sample: &[u8]) -> Option<Calibration> {
-    if !is_osmo_360(message(sample, 1)?) {
-        return None;
-    }
+    let schema = Schema::of_clip(message(sample, 1)?)?;
     let stream = message(sample, 2)?;
-    let mode = match first(stream, 7) {
+    let mode = match first(stream, schema.mode_field()) {
         Some(Value::Varint(m)) => m,
         _ => 0,
     };
     let mut slots: [Option<LensModel>; SLOTS] = std::array::from_fn(|_| None);
-    for (n, v) in fields(message(stream, 6)?) {
+    for (n, v) in fields(message(stream, schema.dewarp_field())?) {
         if let Value::Bytes(b) = v
             && (1..=SLOTS as u32).contains(&n)
             && slots[n as usize - 1].is_none()
@@ -345,7 +408,8 @@ pub fn parse_calibration(sample: &[u8]) -> Option<Calibration> {
         }
     }
     let [slave, master] = choose_pair(&slots, mode)?;
-    Some(Calibration { lenses: [slave, master] })
+    let lenses = if schema.master_track() == 1 { [slave, master] } else { [master, slave] };
+    Some(Calibration { lenses })
 }
 
 /// [`read_calibration`] on any seekable source of `len` bytes.
@@ -353,7 +417,7 @@ pub fn read_calibration_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Ca
     parse_calibration(&read_samples(r, len, 1)?.pop()?)
 }
 
-/// The lens calibration of an Osmo 360 file: one sample of the `djmd` track, a few KB. `None` for any
+/// The lens calibration of a DJI 360 file: one sample of the `djmd` track, a few KB. `None` for any
 /// other file, or when the calibration is missing or unreadable.
 pub fn read_calibration(path: &Path) -> Option<Calibration> {
     let mut f = File::open(path).ok()?;
@@ -474,31 +538,42 @@ fn read_samples<R: Read + Seek>(r: &mut R, len: u64, max: usize) -> Option<Vec<V
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MotionSample {
     /// Microseconds since the first reading of the first packet: the packet's device-clock timestamp
-    /// (which wraps; differences are taken modulo 2^32) plus `j` readings at the clip's rate.
+    /// (which wraps; differences are taken modulo 2^32) plus `j` readings at the clip's rate. Raw
+    /// readings are never earlier than 1 microsecond after the one before.
     pub t_us: i64,
     /// Video frame index (the packet index).
     pub frame: u32,
-    /// The camera's own fused attitude `w, x, y, z`, as stored.
+    /// The camera's own fused attitude `w, x, y, z`, as stored; the identity when the packet has
+    /// readings but no fused attitude (or fewer attitudes than readings).
     pub attitude: [f64; 4],
-    /// Angular rate of the camera about its own sensor axes, rad/s: `2 log(q_prev^-1 q) / dt` of
-    /// consecutive attitudes (made sign-continuous first). Zero for the first reading.
+    /// Angular rate of the camera about its own sensor axes, rad/s. The raw gyroscope reading when
+    /// the file has one ([`Schema::Wa530`]); otherwise `2 log(q_prev^-1 q) / dt` of consecutive fused
+    /// attitudes (made sign-continuous first), zero for the first reading.
     pub gyro: [f64; 3],
+    /// The raw accelerometer reading in g, in the sensor's axes (gravity included: the mean over the
+    /// Osmo 360 II sample is 1 g, -0.99 on z, while single readings swing between 0.4 and 4.6 g with
+    /// the engine's vibration); `None` when the file stores no raw readings ([`Schema::Oq101`]).
+    pub acc: Option<[f64; 3]>,
 }
 
 /// The motion data of a clip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Motion {
-    /// Readings per second (`ClipMeta.IMU_sampling_rate`, 1000 on the sample).
+    /// Readings per second (`ClipMeta.IMU_sampling_rate`, 1000 on both samples).
     pub rate_hz: f64,
     pub samples: Vec<MotionSample>,
 }
 
-/// The attitude readings of one packet: the timestamp of the first one and the quaternions.
-fn parse_attitude(sample: &[u8]) -> Option<(u32, Vec<[f64; 4]>)> {
-    let frame = message(sample, 3)?;
-    let imu = message(frame, 3)?;
-    let fused = message(imu, 2)?;
-    let current = message(fused, 1)?;
+/// What one packet (frame) holds of the motion data: the device-clock timestamp of the first
+/// reading, the fused attitudes and the raw readings `(gyroscope rad/s, accelerometer g)`.
+struct Packet {
+    stamp: u32,
+    quaternions: Vec<[f64; 4]>,
+    raw: Vec<([f64; 3], [f64; 3])>,
+}
+
+/// The quaternions of a `DeviceAttitude` (`current`): timestamp field 1, one quaternion per field 3.
+fn parse_attitude(current: &[u8]) -> (u32, Vec<[f64; 4]>) {
     let timestamp = match first(current, 1) {
         Some(Value::Varint(t)) => t as u32,
         _ => 0,
@@ -518,7 +593,47 @@ fn parse_attitude(sample: &[u8]) -> Option<(u32, Vec<[f64; 4]>)> {
             out
         })
         .collect();
-    Some((timestamp, quaternions))
+    (timestamp, quaternions)
+}
+
+/// The motion data of one packet. `FrameMeta` (3) holds `FrameMetaOfIMU` (3), whose fused attitude is
+/// field 2 (`DeviceMultiAttitude`, its `current_frame` field 1) on the Osmo 360. The wa530 schema
+/// also has a single `DeviceAttitude` at field 4 and the raw readings (`DeviceRawAttitude`) at field
+/// 5: timestamp in microseconds (field 1, the first reading) and one `ImuRawData` per reading
+/// (field 2: gyroscope x, y, z in rad/s as fields 1 to 3, accelerometer x, y, z in g as fields 4 to
+/// 6, floats). `None` when the packet has neither.
+fn parse_packet(sample: &[u8], schema: Schema) -> Option<Packet> {
+    let imu = message(message(sample, 3)?, 3)?;
+    let multi = message(imu, 2).and_then(|m| message(m, 1));
+    let fused = match schema {
+        Schema::Oq101 => multi,
+        Schema::Wa530 => message(imu, 4).or(multi),
+    };
+    let (mut stamp, quaternions) = fused.map_or((0, Vec::new()), parse_attitude);
+    let mut raw = Vec::new();
+    if schema == Schema::Wa530
+        && let Some(r) = message(imu, 5)
+    {
+        if fused.is_none()
+            && let Some(Value::Varint(t)) = first(r, 1)
+        {
+            stamp = t as u32;
+        }
+        for (n, v) in fields(r) {
+            let Value::Bytes(b) = v else { continue };
+            if n != 2 {
+                continue;
+            }
+            let mut x = [0.0f64; 6];
+            for (i, v) in fields(b) {
+                if let (1..=6, Some(f)) = (i, v.number()) {
+                    x[i as usize - 1] = f;
+                }
+            }
+            raw.push(([x[0], x[1], x[2]], [x[3], x[4], x[5]]));
+        }
+    }
+    (fused.is_some() || !raw.is_empty()).then_some(Packet { stamp, quaternions, raw })
 }
 
 fn quaternion_product(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -550,7 +665,8 @@ fn rotation_vector(from: [f64; 4], to: [f64; 4]) -> [f64; 3] {
 pub fn read_motion_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Motion> {
     let packets = read_samples(r, len, MAX_PACKETS)?;
     let clip = message(packets.first()?, 1)?;
-    let rate = first(message(clip, 10)?, 1)?.number()?;
+    let schema = Schema::of_clip(clip)?;
+    let rate = first(message(clip, schema.rate_field())?, 1)?.number()?;
     if !(rate.is_finite() && rate > 0.0) {
         return None;
     }
@@ -558,51 +674,83 @@ pub fn read_motion_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Motion>
     let mut base = 0i64;
     let mut last_stamp: Option<u32> = None;
     let mut last: Option<(i64, [f64; 4])> = None;
+    let mut last_t: Option<i64> = None;
     for (frame, packet) in packets.iter().enumerate() {
-        let Some((stamp, quaternions)) = parse_attitude(packet) else { continue };
+        let Some(Packet { stamp, quaternions, raw }) = parse_packet(packet, schema) else { continue };
         if let Some(previous) = last_stamp {
             base += i64::from(stamp.wrapping_sub(previous));
         }
         last_stamp = Some(stamp);
-        for (j, q) in quaternions.iter().enumerate() {
-            let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if !(norm.is_finite() && norm > 1e-9) {
+        // The raw readings, when there are any, set the readings; else the fused attitudes do.
+        for j in 0..quaternions.len().max(raw.len()) {
+            let q = quaternions.get(j).copied();
+            let reading = raw.get(j).copied();
+            let mut t_us = base + (j as f64 * 1e6 / rate).round() as i64;
+            // The device clock's packets start up to 0.125 ms off their nominal spacing, so a packet
+            // of 41 readings can run into the next one (seen on the Osmo 360 II): raw readings are
+            // kept in order, 1 microsecond apart where they would otherwise tie or cross.
+            if reading.is_some()
+                && let Some(t) = last_t
+            {
+                t_us = t_us.max(t + 1);
+            }
+            if let Some(q) = q {
+                let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if !(norm.is_finite() && norm > 1e-9) {
+                    continue;
+                }
+            }
+            if reading.is_some_and(|(g, a)| !g.iter().chain(&a).all(|x| x.is_finite())) {
                 continue;
             }
-            let t_us = base + (j as f64 * 1e6 / rate).round() as i64;
             // Same hemisphere as the previous reading, so the difference is the short way round.
-            let continuous = match last {
-                Some((_, p)) if p.iter().zip(q).map(|(a, b)| a * b).sum::<f64>() < 0.0 => q.map(|x| -x),
-                _ => *q,
-            };
-            let gyro = match last {
-                Some((t, p)) if t_us > t => {
+            let continuous = q.map(|q| match last {
+                Some((_, p)) if p.iter().zip(&q).map(|(a, b)| a * b).sum::<f64>() < 0.0 => q.map(|x| -x),
+                _ => q,
+            });
+            let derived = match (last, continuous) {
+                (Some((t, p)), Some(c)) if t_us > t => {
                     let dt = (t_us - t) as f64 * 1e-6;
-                    rotation_vector(p, continuous).map(|x| x / dt)
+                    rotation_vector(p, c).map(|x| x / dt)
                 }
                 _ => [0.0; 3],
             };
-            samples.push(MotionSample { t_us, frame: frame as u32, attitude: *q, gyro });
-            last = Some((t_us, continuous));
+            samples.push(MotionSample {
+                t_us,
+                frame: frame as u32,
+                attitude: q.unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                gyro: reading.map_or(derived, |(g, _)| g),
+                acc: reading.map(|(_, a)| a),
+            });
+            last_t = Some(t_us);
+            if let Some(c) = continuous {
+                last = Some((t_us, c));
+            }
         }
     }
     (!samples.is_empty()).then_some(Motion { rate_hz: rate, samples })
 }
 
-/// The camera's motion data over the whole clip: one `djmd` sample per frame, about 1 KB each, read
-/// one by one. Meant for a later continuous horizon levelling; nothing uses it yet.
+/// The camera's motion data over the whole clip: one `djmd` sample per frame, read one by one. Meant
+/// for a later continuous horizon levelling; nothing uses it yet.
 ///
 /// What the Osmo 360 stores, and what it does not:
 /// - Only DJI's FUSED attitude (`IMU_attitude_after_fusion.current_frame`, about 40 quaternions per
 ///   frame at the clip's rate), computed in the camera from its gyroscope and accelerometer. The raw
-///   gyroscope and accelerometer readings are not in the file; they exist only on the Osmo 360 II,
-///   which uses another schema. [`MotionSample::gyro`] is therefore derived from the fused attitude,
-///   in the sensor's frame.
+///   gyroscope and accelerometer readings are not in its file. [`MotionSample::gyro`] is therefore
+///   derived from the fused attitude, in the sensor's frame, and [`MotionSample::acc`] is `None`.
+/// - The Osmo 360 II (and Air, Avata360, [`Schema::Wa530`]) stores both: about 40 raw readings per
+///   frame at 1000 Hz (10 372 in 258 packets on a 10.3 s clip),
+///   which become [`MotionSample::gyro`] and [`MotionSample::acc`], plus the fused attitude when the
+///   packet has it.
 /// - The per-frame `camera_acc` (`FrameMetaOfCamera` field 10) is linear acceleration WITHOUT gravity
 ///   (magnitudes 0.6 to 5 on the sample), so it does not tell which way is up and is not used.
 /// - How the sensor's axes lie in the 360 view (the sensor-to-view mapping) is unknown, and on the
 ///   sample the first 4 seconds of the fused attitude claim a 20 degree tilt that the picture does not
 ///   show. That is why the Osmo 360 is not levelled yet (`DualFisheye::can_level` stays false).
+/// - No DJI camera is levelled: the sensor-to-view axis mapping is not verified on any of them. The
+///   only Osmo 360 II sample is a level motorbike ride, whose accelerometer reads about -1 g on the
+///   sensor's z axis throughout, which fixes one axis and says nothing of the others.
 pub fn read_motion(path: &Path) -> Option<Motion> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -735,6 +883,40 @@ mod tests {
         first_sample(product, &[(1, lens_msg(1046.38, Some([-0.0005, 0.0006]))), (2, lens_msg(1048.03, Some([-0.0005, 0.0006])))], None)
     }
 
+    /// A first `djmd` sample of the wa530 schema: the product name and proto file name in the header,
+    /// the IMU rate at `ClipMeta` field 8, the lens slots at `StreamMeta` field 5, the mode at 6.
+    fn wa_first_sample(product: &str, proto: &str, slots: &[(u32, Vec<u8>)], mode: Option<u64>) -> Vec<u8> {
+        let header = [len(1, proto.as_bytes()), len(10, product.as_bytes())].concat();
+        let clip = [len(1, &header), len(8, &vi(1, 1000))].concat();
+        let pano: Vec<u8> = slots.iter().flat_map(|(n, m)| len(*n, m)).collect();
+        let mut stream = len(5, &pano);
+        if let Some(m) = mode {
+            stream.extend(vi(6, m));
+        }
+        [len(1, &clip), len(2, &stream)].concat()
+    }
+
+    /// A wa530 frame: raw readings `(gyroscope, accelerometer)` from `stamp` (microseconds) and, when
+    /// given, the single fused attitude (`DeviceAttitude`, field 4) with its own timestamp.
+    fn wa_frame_sample(stamp: u64, raw: &[([f32; 3], [f32; 3])], fused: Option<(u32, &[[f32; 4]])>) -> Vec<u8> {
+        let mut imu = Vec::new();
+        if let Some((t, quaternions)) = fused {
+            let mut att = vi(1, u64::from(t));
+            for q in quaternions {
+                let msg: Vec<u8> = q.iter().enumerate().flat_map(|(i, x)| f32f(i as u32 + 1, *x)).collect();
+                att.extend(len(3, &msg));
+            }
+            imu.extend(len(4, &att));
+        }
+        let mut r = vi(1, stamp);
+        for (g, a) in raw {
+            let msg: Vec<u8> = g.iter().chain(a).enumerate().flat_map(|(i, x)| f32f(i as u32 + 1, *x)).collect();
+            r.extend(len(2, &msg));
+        }
+        imu.extend(len(5, &r));
+        len(3, &len(3, &imu))
+    }
+
     // ---- tests
 
     #[test]
@@ -762,8 +944,95 @@ mod tests {
     fn only_the_osmo_360_schema_is_read() {
         assert!(parse_calibration(&slots_for("Osmo 360")).is_some());
         assert!(parse_calibration(&slots_for("DJI Osmo360")).is_some());
-        assert_eq!(parse_calibration(&slots_for("Osmo 360 II")), None);
         assert_eq!(parse_calibration(&slots_for("Osmo Action 5")), None);
+        // The wa530 products need the wa530 layout: the Osmo 360's slots (field 6) are not read for them.
+        assert_eq!(parse_calibration(&slots_for("Osmo 360 II")), None);
+    }
+
+    #[test]
+    fn the_schema_is_chosen_by_product_name_then_by_proto_file_name() {
+        let schema = |product: &str, proto: &str| {
+            let header = [len(1, proto.as_bytes()), len(10, product.as_bytes())].concat();
+            Schema::of_clip(&len(1, &header))
+        };
+        for product in ["Osmo 360", "DJI Osmo360", "DJI OSMO 360"] {
+            assert_eq!(schema(product, "dvtm_OQ101.proto"), Some(Schema::Oq101), "{product}");
+            // The product name wins over a proto file name of the other schema.
+            assert_eq!(schema(product, "dvtm_wa530.proto"), Some(Schema::Oq101), "{product}");
+        }
+        for product in ["Osmo 360 II", "DJI Osmo 360 II", "Osmo 360 Air", "DJI Avata360", "DJI Avata 360"] {
+            assert_eq!(schema(product, "dvtm_OQ102.proto"), Some(Schema::Wa530), "{product}");
+            assert_eq!(schema(product, "dvtm_oq101.proto"), Some(Schema::Wa530), "{product}");
+        }
+        // An unknown product name falls back on the proto file name, and "OQ102" says nothing.
+        assert_eq!(schema("Some Camera", "dvtm_oq101.proto"), Some(Schema::Oq101));
+        assert_eq!(schema("", "dvtm_wa530.proto"), Some(Schema::Wa530));
+        assert_eq!(schema("Some Camera", "dvtm_OQ102.proto"), None);
+        assert_eq!(schema("Osmo Action 5", "dvtm_ac203.proto"), None);
+        assert_eq!(Schema::of_clip(&[]), None);
+    }
+
+    #[test]
+    fn the_wa530_master_lens_is_on_track_0_and_the_osmo_360_s_on_track_1() {
+        let lens = |fx: f32| lens_msg(fx, Some([0.1, 0.1]));
+        // Field 1 is the slave, 2 the master, in both schemas.
+        let wa = wa_first_sample("Osmo 360 II", "dvtm_OQ102.proto", &[(1, lens(1000.0)), (2, lens(1001.0))], None);
+        let c = parse_calibration(&wa).expect("wa530");
+        assert_eq!(c.lenses.map(|l| l.fx.round()), [1001.0, 1000.0]);
+        let oq = first_sample("Osmo 360", &[(1, lens(1000.0)), (2, lens(1001.0))], None);
+        assert_eq!(parse_calibration(&oq).expect("oq101").lenses.map(|l| l.fx.round()), [1000.0, 1001.0]);
+        assert_eq!((Schema::Wa530.master_track(), Schema::Oq101.master_track()), (0, 1));
+        // The housing mode is field 6 of the wa530 StreamMeta (1: lens guards, pair 3).
+        let pair = |n: u32, fx: f32| [(n, lens(fx)), (n + 1, lens(fx + 1.0))];
+        let all: Vec<_> = pair(1, 100.0).into_iter().chain(pair(5, 500.0)).collect();
+        let guards = parse_calibration(&wa_first_sample("Osmo 360 Air", "x", &all, Some(1))).expect("guards");
+        assert_eq!(guards.lenses.map(|l| l.fx.round()), [501.0, 500.0]);
+        // The wa530 rate is field 8 of ClipMeta, not 10.
+        let mut rate_in_oq_field = wa_first_sample("Osmo 360 II", "x", &[(1, lens(1.0))], None);
+        rate_in_oq_field.extend(len(1, &len(10, &vi(1, 1000))));
+        let file = mp4(&[rate_in_oq_field], 1);
+        assert_eq!(read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64), None);
+    }
+
+    #[test]
+    fn wa530_motion_comes_from_the_raw_readings_with_the_fused_attitude_beside_them() {
+        let theta = 0.001f32;
+        let q = |i: f32| [(i * theta / 2.0).cos(), 0.0, 0.0, (i * theta / 2.0).sin()];
+        let reading = |gz: f32| ([0.0, 0.0, gz], [0.0, 0.0, -1.0]);
+        let mut p0 = wa_first_sample("Osmo 360 II", "dvtm_OQ102.proto", &[(1, lens_msg(1000.0, None)), (2, lens_msg(1001.0, None))], None);
+        // Raw readings with their own timestamp (microseconds); the fused attitude's stamp is the one
+        // that places them when it is there.
+        p0.extend(wa_frame_sample(5_000_000, &[reading(1.0), reading(2.0), reading(3.0)], Some((100, &[q(0.0), q(1.0), q(2.0)]))));
+        // No fused attitude in this frame: the raw timestamp places the readings (2000 us later); one
+        // reading is not finite and is skipped.
+        let p1 = wa_frame_sample(5_002_100, &[reading(4.0), ([f32::NAN, 0.0, 0.0], [0.0; 3]), reading(6.0)], None);
+        // Not even raw readings: skipped.
+        let p2 = len(3, &len(3, &[]));
+        let file = mp4(&[p0, p1, p2], 2);
+        let m = read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64).expect("motion");
+        assert_eq!(m.rate_hz, 1000.0);
+        // Packet 1 has no stamp from the attitude: its timestamp (truncated to 32 bits) is compared with
+        // packet 0's fused one, so only its readings' order and spacing are asserted.
+        assert_eq!(m.samples.len(), 5);
+        assert_eq!(m.samples.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![0, 0, 0, 1, 1]);
+        let t: Vec<i64> = m.samples.iter().map(|s| s.t_us).collect();
+        assert_eq!(&t[..3], &[0, 1000, 2000]);
+        assert_eq!(t[4] - t[3], 2000);
+        // The gyroscope is the raw one (not derived from the attitudes) and the accelerometer is kept.
+        assert_eq!(m.samples.iter().map(|s| s.gyro[2]).collect::<Vec<_>>(), vec![1.0, 2.0, 3.0, 4.0, 6.0]);
+        assert!(m.samples.iter().all(|s| s.acc == Some([0.0, 0.0, -1.0])));
+        // The fused attitude is as stored where there is one, the identity where there is none.
+        assert!((m.samples[1].attitude[3] - (theta / 2.0).sin() as f64).abs() < 1e-7);
+        assert_eq!(m.samples[3].attitude, [1.0, 0.0, 0.0, 0.0]);
+        // The Osmo 360 keeps deriving the gyroscope and has no accelerometer.
+        let oq = mp4(&[{
+            let mut p = slots_for("Osmo 360");
+            p.extend(frame_sample(0, &[q(0.0), q(1.0)]));
+            p
+        }], 1);
+        let m = read_motion_reader(&mut Cursor::new(&oq[..]), oq.len() as u64).expect("oq101");
+        assert!(m.samples.iter().all(|s| s.acc.is_none()));
+        assert!((m.samples[1].gyro[2] - 1.0).abs() < 1e-3);
     }
 
     #[test]
@@ -934,5 +1203,70 @@ mod tests {
         // 585 frames at 25 fps are 23.4 s.
         let seconds = m.samples.last().unwrap().t_us as f64 * 1e-6;
         assert!((22.0..25.0).contains(&seconds), "{seconds}");
+    }
+
+    const SAMPLE_II: &str = r"C:\WebDev\campioni-360\dji-osmo360-ii\CAM_20260822131942_0016_D_1.osv";
+
+    /// The Osmo 360 II sample: a level motorbike ride, 10.3 s.
+    fn real_sample_ii() -> Option<std::path::PathBuf> {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from);
+        let p = dir.map_or_else(|| std::path::PathBuf::from(SAMPLE_II), |d| d.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv"));
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return None;
+        }
+        Some(p)
+    }
+
+    #[test]
+    fn the_real_osmo_360_ii_clip_has_its_calibration_master_lens_first() {
+        let Some(p) = real_sample_ii() else { return };
+        let c = read_calibration(&p).expect("calibration");
+        let (master, slave) = (&c.lenses[0], &c.lenses[1]);
+        let near = |a: f64, b: f64, tol: f64| assert!((a - b).abs() <= tol, "{a} {b}");
+        // Track 0 holds the master lens (slot 2 of the first pair, native refine).
+        near(master.fx, 1050.21, 0.01);
+        near(master.fy, 1050.05, 0.01);
+        near(master.cx, 1922.37, 0.01);
+        near(master.cy, 1919.53, 0.01);
+        for (got, want) in master.k.iter().zip([0.0603333, -0.00535294, 0.00550366, -0.0051927, 0.000793635]) {
+            near(*got, want, 1e-6);
+        }
+        near(master.yaw, 0.155815, 1e-4);
+        near(master.pitch, 90.8544, 1e-3);
+        near(master.roll, -0.314221, 1e-4);
+        near(slave.fx, 1053.16, 0.01);
+        near(slave.fy, 1052.9, 0.01);
+        near(slave.cx, 1917.94, 0.01);
+        near(slave.cy, 1915.26, 0.01);
+        for (got, want) in slave.k.iter().zip([0.0607044, -0.00599649, 0.00463063, -0.0047307, 0.000739646]) {
+            near(*got, want, 1e-6);
+        }
+        near(slave.yaw, -179.895, 1e-3);
+        near(slave.pitch, 90.8466, 1e-3);
+        near(slave.roll, 0.0551802, 1e-4);
+        assert_eq!((master.width, master.height), (3840.0, 3840.0));
+    }
+
+    #[test]
+    fn the_real_osmo_360_ii_clip_has_raw_motion_data() {
+        let Some(p) = real_sample_ii() else { return };
+        let m = read_motion(&p).expect("motion");
+        assert_eq!(m.rate_hz, 1000.0);
+        println!("Osmo 360 II: {} readings, last at {:.3} s", m.samples.len(), m.samples.last().unwrap().t_us as f64 * 1e-6);
+        assert!((10_300..=10_450).contains(&m.samples.len()), "{}", m.samples.len());
+        assert!(m.samples.windows(2).all(|w| w[1].t_us > w[0].t_us), "t_us is not increasing");
+        assert!(m.samples.iter().all(|s| s.gyro.iter().all(|g| g.is_finite())));
+        // Gravity shows in the mean over the ride, not in single readings: engine vibration swings
+        // the magnitude of one reading from 0.4 to 4.6 g (median 1.9 g).
+        let mean: Vec<f64> = (0..3).map(|k| m.samples.iter().map(|s| s.acc.expect("raw accelerometer")[k]).sum::<f64>() / m.samples.len() as f64).collect();
+        let magnitude = mean.iter().map(|x| x * x).sum::<f64>().sqrt();
+        println!("Osmo 360 II: mean acc {mean:.3?}, {magnitude:.3} g");
+        assert!((0.9..1.1).contains(&magnitude), "{magnitude}");
+        assert!((-1.1..-0.9).contains(&mean[2]) && mean[0].abs() < 0.3 && mean[1].abs() < 0.3, "{mean:?}");
+        assert_eq!(m.samples[0].frame, 0);
+        assert!(m.samples.last().unwrap().frame >= 250);
+        let seconds = m.samples.last().unwrap().t_us as f64 * 1e-6;
+        assert!((9.5..11.0).contains(&seconds), "{seconds}");
     }
 }

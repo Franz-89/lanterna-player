@@ -657,7 +657,8 @@ pub struct RawMotion {
     /// Accelerometer, g.
     pub acc: [f64; 3],
     /// Gyroscope in the file's own units: counts from -32768 to 32767 for 16-bit samples (full
-    /// scale [`MotionFormat::gyro_range`]), the stored doubles otherwise (unit not documented).
+    /// scale [`MotionFormat::gyro_range`]), the stored doubles otherwise (radians per second, measured on the ONE X2: see `GYRO_FIT` in
+    /// `projection`).
     pub gyro: [f64; 3],
 }
 

@@ -188,10 +188,11 @@ impl Drop for ThumbnailGenerator {
 
 /// Cache-name suffix that keeps thumbnails made before the Insta360 crop (raw circles) from being served:
 /// bump the number whenever the Insta360 filter changes. Other files keep their plain names. `.osv` files
-/// (DJI) have their own number: their thumbnail used to show the back lens.
+/// (DJI) have their own number: their thumbnail used to show the back lens, and the Osmo 360 II's
+/// calibration (front lens on track 0) was not read.
 fn thumbnail_version_tag(path: &Path) -> &'static str {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osv")) {
-        "-osvv2"
+        "-osvv3"
     } else if insta360::is_insta360_name(path) {
         "-i360v1"
     } else {
@@ -302,7 +303,8 @@ fn cached_filter(cache: &mut Option<(PathBuf, Option<String>)>, path: &Path) -> 
 /// The file-local mpv options of a thumbnail of an Insta360 file: a `vf` with a 16:9 piece from the middle
 /// of the front lens's circle (lens 1, the left half of an LRV preview), turned upright. For a file with
 /// a track per lens the front lens is the one whose yaw is nearest 0, which is lens 1 for Insta360 and
-/// the second track for the DJI Osmo 360: then `vid` selects that track too. `None` for other files and
+/// the second track for the DJI Osmo 360 (the first for the Osmo 360 II, whose master lens is on track 0):
+/// then `vid` selects that track too. `None` for other files and
 /// for anything unreadable, which then keep the default `scale` only.
 fn insta360_filter(path: &Path) -> Option<String> {
     if !insta360::is_insta360_name(path) {
@@ -506,7 +508,7 @@ mod tests {
         assert_eq!(thumbnail_version_tag(Path::new("a/VID_1_00_001.insv")), "-i360v1");
         assert_eq!(thumbnail_version_tag(Path::new("a/LRV_1_11_001.LRV")), "-i360v1");
         assert_eq!(thumbnail_version_tag(Path::new("a/movie.mp4")), "");
-        assert_eq!(thumbnail_version_tag(Path::new("a/CAM_1_0003_D.OSV")), "-osvv2");
+        assert_eq!(thumbnail_version_tag(Path::new("a/CAM_1_0003_D.OSV")), "-osvv3");
     }
 
     #[test]
@@ -549,6 +551,20 @@ mod tests {
             // No calibration: the nominal lens 1 (track 0), as before.
             assert!(!f.starts_with("vid="), "{f}");
         }
+    }
+
+    #[test]
+    fn a_real_osmo_360_ii_thumbnail_crops_the_front_lens_from_the_first_track() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"));
+        let p = dir.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        // Track 0 holds the front lens, which is lens 1: no `vid`, the player's default first track.
+        let f = insta360_filter(&p).expect("filter");
+        assert!(f.starts_with("vf="), "{f}");
+        assert!(f.contains("crop="), "{f}");
     }
 
     #[test]
