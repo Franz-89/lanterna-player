@@ -63,7 +63,7 @@ final class InterfaceLanguageRowTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: language, windowSize: .original, window: nil, levelHorizon: true)
+            autoUpdate: nil, uiLanguage: language, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
     }
 
     private func uiRow(_ settings: Settings) -> SettingsRow { SettingsRows.rows(for: settings).first { $0.id == .uiLanguage }! }

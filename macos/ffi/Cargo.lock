@@ -322,6 +322,8 @@ name = "lanterna-ffi"
 version = "0.1.0"
 dependencies = [
  "lanterna-core",
+ "libc",
+ "log",
  "tempfile",
  "thiserror",
  "uniffi",

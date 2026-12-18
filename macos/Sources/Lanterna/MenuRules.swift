@@ -11,6 +11,8 @@ enum MenuCommand: CaseIterable {
     case loadSubtitles
     /// The "Velocità" and "Rapporto d'aspetto" submenus, "Sempre in primo piano" and File > "Apri recenti".
     case speedMenu, aspectMenu, alwaysOnTop, recentMenu
+    /// The "Trasmetti alla TV" submenu: a TV needs a file to show.
+    case castMenu
     /// Playback > "Ripetizione" (the submenu) and the key that cycles the modes.
     case repeatMenu, cycleRepeat
     /// Playback > the A-B repeat (B), "Casuale" and the playlist panel (⌘P).
@@ -63,7 +65,7 @@ enum MenuRules {
         case .alwaysOnTop: return !c.pip
         case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute,
-             .speedMenu, .repeatMenu, .cycleRepeat:
+             .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
         // Subtitle files only go on a video (audio files show no subtitles).
         case .loadSubtitles: return c.hasMedia && !c.audio

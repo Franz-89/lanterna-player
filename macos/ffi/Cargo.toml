@@ -25,6 +25,8 @@ bindgen = ["uniffi/cli"]
 lanterna-core = { path = "../../core" }
 uniffi = "=0.33.0"
 thiserror = "2"
+log = "0.4"
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

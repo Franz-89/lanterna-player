@@ -37,6 +37,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private var aspectMenu = NSMenu()
     private var projectionMenu = NSMenu()
     private var recentMenu = NSMenu()
+    private var castMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     private var aspect = AspectChoice.auto
 
@@ -66,6 +67,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
+        castMenu = NSMenu(title: Strings.text(.menuCast))
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
@@ -128,6 +130,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), command: .fullscreen)
             add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), command: .screenshot)
             add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), command: .pictureInPicture)
+            menu.addItem(lazySubmenu(Strings.text(.menuCast), castMenu, command: .castMenu))
             menu.addItem(.separator())
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             add(menu, Strings.text(.menuFillScreen), #selector(toggleFillScreen(_:)), command: .fillScreen)
@@ -263,6 +266,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.pip = window.isPip
         state.settingsEnabled = MenuRules.isEnabled(.settings, context)
         state.aboutEnabled = MenuRules.isEnabled(.about, context)
+        state.cast = controls.cast.menuState
+        state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
     }
@@ -289,6 +294,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         } else if menu === recentMenu {
             recents.refresh()
             entries = MenuModel.recents(menuState(withRecents: true))
+        } else if menu === castMenu {
+            controls.cast.searchBeforeMenu(fromButton: false)
+            entries = MenuModel.cast(menuState().cast)
         } else {
             return
         }
@@ -393,6 +401,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .openAbout: showAbout(nil)
         case .openRecent(let url): openPath(url.path)
         case .clearRecents: recents.clear()
+        case .castTo, .castStop, .castSearch, .toggleKeepSubStyle: controls.cast.run(action)
         }
     }
 

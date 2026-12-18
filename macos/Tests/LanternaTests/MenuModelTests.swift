@@ -27,7 +27,7 @@ import Testing
         let menu = MenuModel.contextMenu(playing())
         #expect(menu.map { $0.title ?? "-" } == [
             "Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu, "-",
-            "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
+            "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", "Apri…", "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
         ])
         // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
         #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
@@ -39,8 +39,8 @@ import Testing
     }
 
     @Test func theFirstLevelHasNoMoreEntriesThanBefore() {
-        // Ten entries (Windows has eleven: it also has the cast entry) in three groups; the only new one is Open Recent.
-        #expect(MenuModel.contextMenu(playing()).filter { $0 != .separator }.count == 10)
+        // Eleven entries, like Windows, in three groups.
+        #expect(MenuModel.contextMenu(playing()).filter { $0 != .separator }.count == 11)
     }
 
     @Test func videoEntriesAreOffForAnAudioFileButTheMenuStaysInPlace() {
