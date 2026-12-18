@@ -75,6 +75,7 @@ impl App {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
+            Outcome::Changed(change) if change.row == RowId::TranslationService => self.translation_setup(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::WindowSize {

@@ -3,12 +3,29 @@
 //! no process or disk is in [`logic`].
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod coord;
 pub mod gpu;
 pub mod install;
 pub mod logic;
 pub mod procs;
+pub mod translate;
 pub mod worker;
+
+/// Counts the loads of files. A job that was queued for the player thread for one file must do nothing
+/// when another file has been loaded since: it compares the number it was queued with.
+static FILE_SESSION: AtomicU64 = AtomicU64::new(0);
+
+/// The number of the file load that is current.
+pub fn file_session() -> u64 {
+    FILE_SESSION.load(Ordering::SeqCst)
+}
+
+/// A file is being loaded, or finished loading: everything queued for the one before is stale.
+pub fn file_changed() -> u64 {
+    FILE_SESSION.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 /// What is being downloaded now (for the on-screen message).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +41,70 @@ pub enum Phase {
     Preparing,
     Downloading(Part),
     Generating,
+    /// The part ahead of the playback is done; the run waits for the position to move.
+    Waiting,
+}
+
+/// Where a translation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TPhase {
+    /// Reading the subtitles, asking, checking what is installed.
+    Preparing,
+    Downloading,
+    /// Starting the local model.
+    Starting,
+    Translating,
+    /// Nothing to translate yet: waiting for the playback or for the generated text.
+    Waiting,
+}
+
+/// Why a translation failed, in the words the user gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TFail {
+    /// The download of the local model failed.
+    Download(Fail),
+    /// The local translation engine did not start.
+    Engine,
+    /// The service answered with an error, or did not answer.
+    Service(logic::TranslateFail),
+    /// The subtitles cannot be read.
+    Source,
+    /// No online service is set up.
+    Setup,
+    /// `ffmpeg.exe` is missing: an embedded subtitle cannot be read.
+    MissingFfmpeg,
+    Unknown,
+}
+
+/// How a translation ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TOutcome {
+    Complete,
+    /// Everything generated so far is translated and the generation is not running any more: the
+    /// translation ends here and is started again when more text comes.
+    UpTo,
+    Cancelled,
+    /// The user said no to a question, or the PC cannot translate locally.
+    Declined,
+    Failed(TFail),
+}
+
+/// What the translation thread tells the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TranslateEvent {
+    Phase { session: u64, phase: TPhase },
+    Progress { session: u64, percent: u8 },
+    /// The translated SRT has (new) lines: add it as a track, or replace it.
+    Track { session: u64, srt: PathBuf },
+    /// `sub-add` ran for the translated SRT of the file at `path`, loaded as number `file`.
+    TrackAdded { path: String, file: u64, id: Option<i64> },
+    /// The user accepted that the text goes to this online service.
+    NoticeAccepted { session: u64, notice: String },
+    Finished { session: u64, outcome: TOutcome },
+    /// The player says which stream the subtitle to translate is.
+    Source { session: u64, source: Result<(lanterna_core::speech::source::TrackSource, String), String> },
+    /// The service dialog closed: `None` when cancelled, else what was saved (the key included).
+    SetupDone(Option<crate::translation_dialog::Form>),
 }
 
 /// Why a run failed, in the words the user gets.
@@ -66,8 +147,8 @@ pub enum SpeechEvent {
     Finished { session: u64, outcome: Outcome },
     /// A file that was opened has generated subtitles from before.
     Cached { path: String, srt: PathBuf, language: Option<String> },
-    /// `sub-add` ran for the SRT of the file at `path`; `id` is the track it got.
-    TrackAdded { path: String, id: Option<i64> },
+    /// `sub-add` ran for the SRT of the file at `path`, loaded as number `file`; `id` is the track it got.
+    TrackAdded { path: String, file: u64, id: Option<i64> },
     /// The delete dialog closed: `None` the user said no, else whether the models are gone.
     ModelsDeleted(Option<bool>),
 }

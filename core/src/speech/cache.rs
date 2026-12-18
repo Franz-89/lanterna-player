@@ -118,11 +118,28 @@ impl SubtitleCache {
         if !(range.0.is_finite() && range.1.is_finite() && range.1 > range.0) {
             return Err(CoreError::InvalidArgument(format!("bad chunk range {range:?}")));
         }
+        self.add_chunk_ranges(&[range], cues)
+    }
+
+    /// Like [`Self::add_chunk`] for a chunk that is only partly done: `done` are the stretches of it
+    /// that count as covered, the rest is tried again by a later run. Stretches that are empty or
+    /// invalid are ignored, and at least one must be valid.
+    pub fn add_chunk_ranges(&mut self, done: &[(f64, f64)], cues: Vec<Cue>) -> Result<()> {
+        let valid: Vec<(f64, f64)> = done.iter().copied().filter(|r| r.0.is_finite() && r.1.is_finite() && r.1 > r.0).collect();
+        if valid.is_empty() && !done.is_empty() {
+            return Err(CoreError::InvalidArgument(format!("bad chunk ranges {done:?}")));
+        }
         self.cues = srt::merge(std::mem::take(&mut self.cues), cues);
         let mut covered = std::mem::take(&mut self.sidecar.covered);
-        covered.push(range);
+        covered.extend(valid);
         self.sidecar.covered = merge_ranges(covered, GAP_EPS);
         self.save()
+    }
+
+    /// Forgets the cues that start inside `[range.0, range.1)`: a chunk done again replaces them. The change
+    /// is written with the next chunk.
+    pub fn remove_cues_in(&mut self, range: (f64, f64)) {
+        self.cues.retain(|c| !(c.start >= range.0 && c.start < range.1));
     }
 
     /// Everything from 0 to `duration` is covered (or [`Self::mark_complete`] was called).
@@ -163,6 +180,24 @@ mod tests {
 
     fn open(dir: &Path) -> SubtitleCache {
         SubtitleCache::open(dir, "abc", Path::new("C:/films/a.mkv"))
+    }
+
+    #[test]
+    fn a_partly_done_chunk_covers_only_the_done_stretches_and_a_retry_replaces_its_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(dir.path());
+        // Lines at 2 s and 12 s; the one at 12 s could not be translated and keeps its original text.
+        c.add_chunk_ranges(&[(0.0, 11.5), (14.0, 30.0)], vec![Cue::new(2.0, 4.0, "Ciao"), Cue::new(12.0, 13.0, "Hello again")]).unwrap();
+        assert_eq!(c.covered(), [(0.0, 11.5), (14.0, 30.0)]);
+        assert!(!c.is_complete(30.0));
+        // The retry covers the gap and replaces the original with the translation.
+        c.remove_cues_in((11.5, 14.0));
+        c.add_chunk_ranges(&[(11.5, 14.0)], vec![Cue::new(12.0, 13.0, "Di nuovo")]).unwrap();
+        assert!(c.is_complete(30.0));
+        let texts: Vec<_> = c.cues().iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Ciao", "Di nuovo"]);
+        assert!(c.add_chunk_ranges(&[(5.0, 5.0)], vec![]).is_err());
+        assert!(c.add_chunk_ranges(&[], vec![]).is_ok());
     }
 
     #[test]

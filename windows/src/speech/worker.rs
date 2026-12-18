@@ -13,6 +13,7 @@ use lanterna_core::speech::whisper::{transcribe, wait_ready};
 use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use windows::Win32::Foundation::HWND;
 
+use super::coord::{Claim, Feed};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, gpu, install};
@@ -40,6 +41,9 @@ pub struct Config {
     pub position: Arc<AtomicU64>,
     pub stop: Arc<AtomicBool>,
     pub slot: Arc<ServerSlot>,
+    /// Tells the translations that follow the text when it grows; `run` is this run's number in it.
+    pub feed: Arc<Feed>,
+    pub feed_run: u64,
 }
 
 /// The pieces of a run that a window thread keeps to stop it.
@@ -68,6 +72,7 @@ pub fn spawn(cfg: Config) -> std::io::Result<()> {
         let (events, session, slot) = (Arc::clone(&cfg.events), cfg.session, Arc::clone(&cfg.slot));
         let outcome = run(&cfg);
         slot.kill();
+        cfg.feed.ended(cfg.feed_run);
         log::info!("speech: run {session} ended: {outcome:?}");
         events.push(CoreEvent::Speech(SpeechEvent::Finished { session, outcome }));
     })?;
@@ -113,7 +118,7 @@ fn run(cfg: &Config) -> Outcome {
             return Outcome::Failed(Fail::Unavailable);
         }
         let text = confirm_text(&missing, &cfg.dirs.models);
-        let agreed = dialogs::ask(HWND(cfg.owner as *mut _), &text, Buttons::Download);
+        let agreed = dialogs::ask_unless_stopped(HWND(cfg.owner as *mut _), &text, Buttons::Download, &cfg.stop);
         if stopped(cfg) {
             return Outcome::Cancelled;
         }
@@ -188,6 +193,9 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
         log::warn!("speech: cannot create {}: {e}", cfg.dirs.subtitles.display());
         return Outcome::Failed(Fail::Disk);
     }
+    // From here on this run is the only writer of the entry (a run that was stopped can no longer write).
+    let claim = Claim::new(&key);
+    cfg.feed.entry(cfg.feed_run, &key);
     let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
     let duration = cfg.duration;
     send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Generating });
@@ -206,16 +214,22 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
             return Outcome::Cancelled;
         }
         let position = f64::from_bits(cfg.position.load(Ordering::SeqCst));
-        let request = PlanRequest { complete_whole_file: false, ..PlanRequest::new(position, duration, cache.covered()) };
+        // Ahead of the playback first; once that is covered, the rest of the file, so the cache ends complete.
+        let request = PlanRequest::new(position, duration, cache.covered());
         let Some((start, end)) = planner::next_chunk(&request) else {
             if cache.is_complete(duration) {
-                if let Err(e) = cache.mark_complete() {
-                    log::warn!("speech: cannot mark the subtitles complete: {e}");
+                match claim.write(&cfg.stop, || cache.mark_complete()) {
+                    None => return Outcome::Cancelled,
+                    Some(Err(e)) => log::warn!("speech: cannot mark the subtitles complete: {e}"),
+                    Some(Ok(())) => cfg.feed.grew(),
                 }
                 send(cfg, SpeechEvent::Progress { session: cfg.session, percent: 100 });
                 return Outcome::Complete;
             }
             // The window ahead is done: wait for the position to move, and let the server go after a minute.
+            if idle_since.is_none() {
+                send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Waiting });
+            }
             let since = *idle_since.get_or_insert_with(Instant::now);
             if port.is_some() && since.elapsed() >= Duration::from_secs(IDLE_STOP_SECS) {
                 log::info!("speech: idle, stopping whisper-server");
@@ -225,7 +239,9 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
             nap(cfg, Duration::from_millis(250));
             continue;
         };
-        idle_since = None;
+        if idle_since.take().is_some() {
+            send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Generating });
+        }
         let server_port = match port {
             Some(p) => p,
             None => match start_server(cfg, model, gpu) {
@@ -242,9 +258,13 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
             }
             // Nothing to hear here: it counts as done, so that the planner moves on.
             Err(ExtractError::Empty) => {
-                if let Err(e) = cache.add_chunk((start, end), Vec::new()) {
-                    log::warn!("speech: cannot save the subtitles: {e}");
-                    return Outcome::Failed(Fail::Disk);
+                match claim.write(&cfg.stop, || cache.add_chunk((start, end), Vec::new())) {
+                    None => return Outcome::Cancelled,
+                    Some(Err(e)) => {
+                        log::warn!("speech: cannot save the subtitles: {e}");
+                        return Outcome::Failed(Fail::Disk);
+                    }
+                    Some(Ok(())) => cfg.feed.grew(),
                 }
                 continue;
             }
@@ -273,13 +293,20 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: Gpu) -> Outcome {
             send(cfg, SpeechEvent::Measured { session: cfg.session, rtf });
         }
         log::debug!("speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines", transcript.segments.len());
+        // A language is kept only when whisper was sure and there was speech to judge it by: a first
+        // chunk of music or silence must not fix the language of the whole film.
+        let detected = transcript.confident_language().map(str::to_string);
         let cues = planner::clip_to_chunk(transcript.segments, start, end);
         let had_lines = !cues.is_empty();
-        let spoken = cfg.language.as_deref().or(transcript.language.as_deref());
+        let spoken = cfg.language.as_deref().or(detected.as_deref());
         cache.set_info(spoken, model_name);
-        if let Err(e) = cache.add_chunk((start, end), cues) {
-            log::warn!("speech: cannot save the subtitles: {e}");
-            return Outcome::Failed(Fail::Disk);
+        match claim.write(&cfg.stop, || cache.add_chunk((start, end), cues)) {
+            None => return Outcome::Cancelled,
+            Some(Err(e)) => {
+                log::warn!("speech: cannot save the subtitles: {e}");
+                return Outcome::Failed(Fail::Disk);
+            }
+            Some(Ok(())) => cfg.feed.grew(),
         }
         let percent = logic::coverage_percent(cache.covered(), duration);
         if percent != last_percent {
@@ -299,6 +326,10 @@ fn describe(e: &SpeechError) -> String {
 /// Looks for generated subtitles of a file that was just opened and tells the window about them.
 /// Only runs when the folder of the cache exists, i.e. the feature has been used.
 pub fn check_cache(events: &Arc<Events>, dirs: &Dirs, media: &Path, path: &str, audio_index: u32, language: Option<&str>) {
+    // The folder only exists once the feature was used; this runs on a thread of its own, not on the window's.
+    if !dirs.subtitles.is_dir() {
+        return;
+    }
     let tag = logic::spoken_tag(language);
     let Ok(key) = cache_key_for_file(media, i64::from(audio_index), &tag) else { return };
     let cache = SubtitleCache::open(&dirs.subtitles, &key, media);

@@ -64,6 +64,7 @@ pub enum CoreEvent {
     Cast(crate::cast::CastEvent),
     /// Generated subtitles: a run of the recognizer reported something.
     Speech(crate::speech::SpeechEvent),
+    Translate(crate::speech::TranslateEvent),
 }
 
 /// Queue of events for the UI thread.

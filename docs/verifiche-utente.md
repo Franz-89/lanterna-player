@@ -26,3 +26,10 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 
 - [ ] Aggiornamento automatico dalla 0.5.0 alla 0.6.0 (come per la 0.5.0).
 - [ ] Un video girato col telefono in verticale si apre in una finestra verticale; un DVD o una registrazione TV interlacciata non mostra le righe "a pettine" nelle scene in movimento.
+
+## Sottotitoli generati e tradotti (3.R)
+
+- [ ] Genera sottotitoli su due o tre film veri (uno in italiano, uno in inglese, uno con molta musica o rumore): che le frasi siano sensate, a tempo, e che nei tratti di sola musica non compaiano frasi inventate.
+- [ ] Traduci in italiano i sottotitoli inglesi di un film: che la traduzione locale sia accettabile come "traduzione approssimativa".
+- [ ] Se hai una chiave di un servizio online (OpenAI, Gemini o Claude): Impostazioni ▸ Servizio di traduzione online, inserisci la chiave, Testa, poi traduci un film e confronta con la traduzione locale.
+- [ ] Inizia una trasmissione al televisore mentre i sottotitoli si stanno generando: la generazione deve fermarsi.
