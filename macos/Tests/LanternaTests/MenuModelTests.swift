@@ -30,8 +30,12 @@ import Testing
             "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", "Apri…", "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
         ])
         // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
-        #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [Strings.speedMenu, Strings.text(.menuRepeat)])
-        #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [Strings.aspectMenu, Strings.menu360, "-", Strings.screenshot])
+        #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
+            Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
+        ])
+        #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [
+            Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
+        ])
     }
 
     @Test func theFirstLevelHasNoMoreEntriesThanBefore() {
@@ -43,7 +47,7 @@ import Testing
         let menu = MenuModel.contextMenu(playing { $0.isAudioFile = true })
         let video = submenu(menu, Strings.videoMenu)
         #expect(video?.enabled == false)
-        #expect(video?.items.count == 4)
+        #expect(video?.items.count == 6)
         #expect(submenu(menu, Strings.playbackMenu)?.enabled == true)
     }
 

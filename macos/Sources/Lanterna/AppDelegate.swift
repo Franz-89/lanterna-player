@@ -70,6 +70,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--debug-shortcuts") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
         }
+        // `--debug-playlist`, `--debug-rotate=<degrees>`, `--debug-ab=<a>,<b>`: once the file plays, opens the playlist
+        // panel, rotates the picture, or sets the A-B stretch (and pauses so the bar stays), to check how they look.
+        let args = CommandLine.arguments
+        func value(_ name: String) -> String? { args.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } }
+        if args.contains("--debug-playlist") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.togglePlaylist() }
+        }
+        if let degrees = value("--debug-rotate").flatMap(Int.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.rotateVideo(degrees) }
+        }
+        if let points = value("--debug-ab")?.split(separator: ",").compactMap({ Double($0) }), points.count == 2 {
+            for (step, at) in points.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(step) * 1.5) { [weak self] in
+                    self?.controller?.seek(to: at, precision: .exact)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self?.controls.cycleAbLoop() }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in self?.controller?.togglePause() }
+        }
         #endif
     }
 
@@ -202,9 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the audio window the previous video frame is back, so the size rule applies to it.
             if !audio {
-                window.fit(
-                    toVideo: NSSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
-                    mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
@@ -226,6 +243,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             case .quit: break
             }
+        }
+        // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
+        controls.onRotated = { [weak self] info in
+            guard let self else { return }
+            window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }

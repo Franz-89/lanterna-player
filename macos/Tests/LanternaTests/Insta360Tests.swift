@@ -8,7 +8,7 @@ import Testing
         MediaInfo(
             path: path, duration: 3, title: nil, kind: .video, artist: nil, album: nil, videoWidth: 1920, videoHeight: 960,
             tracks: [], chapters: [], resumePosition: nil, projection: Look360Defaults.flat,
-            insta360MissingTwin: twin, insta360MissingLens: lens, insta360Preview: preview)
+            insta360MissingTwin: twin, insta360MissingLens: lens, insta360Preview: preview, videoRotation: 0)
     }
 
     @Test func noNoticeForAnOrdinaryFile() {

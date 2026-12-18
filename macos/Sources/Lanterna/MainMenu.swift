@@ -31,6 +31,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private var subtitleMenu = NSMenu()
     private var speedMenu = NSMenu()
     private var repeatMenu = NSMenu()
+    private var rotateMenu = NSMenu()
     /// The Audio menu of the menu bar: its options after the tracks are made when it opens.
     private var audioTopMenu: NSMenu?
     private var aspectMenu = NSMenu()
@@ -62,6 +63,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         subtitleMenu = NSMenu(title: Strings.subtitlesMenu)
         speedMenu = NSMenu(title: Strings.speedMenu)
         repeatMenu = NSMenu(title: Strings.text(.menuRepeat))
+        rotateMenu = NSMenu(title: Strings.text(.menuRotate))
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
@@ -105,6 +107,10 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(.separator())
             menu.addItem(lazySubmenu(Strings.text(.menuRepeat), repeatMenu, command: .repeatMenu))
             add(menu, Strings.text(.shortcutRepeat), #selector(cycleRepeat(_:)), command: .cycleRepeat)
+            menu.addItem(.separator())
+            add(menu, Strings.text(.menuRepeatAb), #selector(repeatAb(_:)), command: .repeatAb)
+            add(menu, Strings.text(.menuShuffle), #selector(toggleShuffle(_:)), command: .shuffle)
+            add(menu, Strings.text(.playlistTitle), #selector(showPlaylist(_:)), command: .playlist)
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
             audioTopMenu = menu
@@ -127,6 +133,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(lazySubmenu(Strings.text(.menuCast), castMenu, command: .castMenu))
             menu.addItem(.separator())
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
+            add(menu, Strings.text(.menuFillScreen), #selector(toggleFillScreen(_:)), command: .fillScreen)
+            menu.addItem(lazySubmenu(Strings.text(.menuRotate), rotateMenu, command: .rotateMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in
@@ -194,7 +202,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             speed: controls.state.speed,
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip, audio: controls.isAudio)
+            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -209,6 +217,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .mute: item.state = controls.state.muted ? .on : .off
         case .alwaysOnTop: item.state = isTopmost ? .on : .off
         case .pictureInPicture: item.state = window.isPip ? .on : .off
+        case .repeatAb:
+            item.title = Strings.text(controls.abLoop.menuKey)
+            item.state = controls.abLoop != .off ? .on : .off
+        case .shuffle: item.state = controls.shuffled && context.playlistCount > 1 ? .on : .off
+        case .fillScreen: item.state = controls.fillScreen ? .on : .off
         default: break
         }
         return MenuRules.isEnabled(command, context)
@@ -231,6 +244,12 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.subtitleDelay = controls.subtitleDelay
         state.audioDelay = controls.audioDelay
         state.repeatMode = controls.repeatMode
+        state.abLoop = controls.abLoop
+        state.canRepeatAb = controls.canRepeatAb
+        state.playlistCount = controls.folder?.count ?? 0
+        state.shuffled = controls.shuffled
+        state.fillScreen = controls.fillScreen
+        state.rotation = controls.rotation
         if let settings = player()?.settings {
             state.subtitleSize = settings.subtitleScale
             state.subtitleBackground = settings.subtitleBackground
@@ -262,6 +281,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             entries = MenuModel.audioTracks(menuState())
         } else if menu === repeatMenu {
             entries = MenuModel.repeatModes(menuState())
+        } else if menu === rotateMenu {
+            entries = MenuModel.rotations(menuState())
         } else if menu === subtitleMenu {
             entries = MenuModel.subtitles(menuState())
         } else if menu === speedMenu {
@@ -360,6 +381,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .subtitleSize(let size): controls.changeSettings { $0.subtitleScale = size }
         case .toggleSubtitleBackground: controls.changeSettings { $0.subtitleBackground.toggle() }
         case .repeatMode(let mode): controls.setRepeat(mode)
+        case .repeatAb: controls.cycleAbLoop()
+        case .toggleShuffle: controls.toggleShuffle()
+        case .openPlaylist: controls.togglePlaylist()
+        case .toggleFillScreen: controls.toggleFillScreen()
+        case .rotate(let degrees): controls.rotateVideo(degrees)
         case .outputDevice(let name): controls.chooseOutputDevice(name)
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .speed(let value): setSpeed(value)
@@ -380,6 +406,10 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func cycleRepeat(_ sender: Any?) { controls.cycleRepeat() }
+    @objc private func repeatAb(_ sender: Any?) { controls.cycleAbLoop() }
+    @objc private func toggleShuffle(_ sender: Any?) { controls.toggleShuffle() }
+    @objc private func showPlaylist(_ sender: Any?) { controls.togglePlaylist() }
+    @objc private func toggleFillScreen(_ sender: Any?) { controls.toggleFillScreen() }
     @objc private func showSettings(_ sender: Any?) { controls.toggleSettings() }
     @objc private func showShortcuts(_ sender: Any?) { controls.toggleShortcuts() }
     @objc private func openDocument(_ sender: Any?) { openFile() }

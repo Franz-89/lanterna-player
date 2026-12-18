@@ -40,6 +40,12 @@ enum MenuAction: Equatable {
     case subtitleSize(SubtitleSize)
     case toggleSubtitleBackground
     case repeatMode(Repeat)
+    case repeatAb
+    case toggleShuffle
+    case openPlaylist
+    case toggleFillScreen
+    /// Adds this many degrees to the file's own rotation.
+    case rotate(Int)
     /// `nil` follows the system's default output.
     case outputDevice(String?)
     case toggleClearerDialogue
@@ -87,6 +93,14 @@ struct MenuState {
     var subtitleSize = SubtitleSize.normal
     var subtitleBackground = false
     var repeatMode = Repeat.off
+    var abLoop = AbLoop.off
+    /// The video has a length, so a stretch of it can loop.
+    var canRepeatAb = false
+    var playlistCount = 0
+    var shuffled = false
+    var fillScreen = false
+    /// The rotation the user added to the current file.
+    var rotation = 0
     var audioDevices: [AudioDevice] = []
     /// The saved output device; `nil` is the system default.
     var audioDevice: String?
@@ -212,6 +226,31 @@ enum MenuModel {
         RepeatModes.all.map { choice(.repeatMode($0.mode), Strings.text($0.key), checked: s.repeatMode == $0.mode, enabled: s.hasMedia) }
     }
 
+    /// Playback: the A-B repeat, shuffle and the playlist, after the speed and repeat submenus.
+    static func playbackExtras(_ s: MenuState) -> [MenuEntry] {
+        [
+            choice(.repeatAb, Strings.text(s.abLoop.menuKey), checked: s.abLoop != .off, enabled: s.canRepeatAb, key: MenuKey.of(.repeatAb)),
+            choice(.toggleShuffle, Strings.text(.menuShuffle), checked: s.shuffled && s.playlistCount > 1,
+                   enabled: s.hasMedia && s.playlistCount > 1),
+            choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
+                   enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
+        ]
+    }
+
+    /// Video: the crop that fills the window, and the rotation. Neither applies to audio or 360 video.
+    static func pictureOptions(_ s: MenuState) -> [MenuEntry] {
+        let flat = s.hasMedia && !s.isAudioFile && !s.is360
+        return [
+            choice(.toggleFillScreen, Strings.text(.menuFillScreen), checked: s.fillScreen, enabled: flat, key: MenuKey.of(.fillScreen)),
+            .submenu(title: Strings.text(.menuRotate), enabled: flat, items: rotations(s)),
+        ]
+    }
+
+    static func rotations(_ s: MenuState) -> [MenuEntry] {
+        let flat = s.hasMedia && !s.isAudioFile && !s.is360
+        return VideoRotations.all.map { choice(.rotate($0), "\($0)°", checked: s.rotation == $0, enabled: flat) }
+    }
+
     static func speed(_ s: MenuState) -> [MenuEntry] {
         speeds.map { choice(.speed($0), speedLabel($0), checked: abs(s.speed - $0) < 0.005) }
     }
@@ -271,9 +310,10 @@ enum MenuModel {
             .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: [
                 .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
                 .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
-            ]),
+            ] + playbackExtras(s)),
             .submenu(title: Strings.videoMenu, enabled: video, items: [
                 .submenu(title: Strings.aspectMenu, enabled: video, items: aspect(s)),
+            ] + pictureOptions(s) + [
                 .submenu(title: Strings.menu360, enabled: video, items: projection(s)),
                 .separator,
                 choice(.screenshot, Strings.screenshot, checked: false, enabled: video, key: MenuKey.of(.screenshot)),

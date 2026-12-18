@@ -8,6 +8,8 @@ final class SliderLayer: CALayer {
     var value: Double = 0
     var buffered: Double = 0
     var ticks: [Double] = []
+    /// The A marker and the B end of the A-B repeat, as fractions of the track (seek bar only).
+    var loopPoints: (a: Double, b: Double?)?
     var isEnabled = true
     var trackHeight: CGFloat = Theme.seekTrackH
     var trackHoverHeight: CGFloat = Theme.seekTrackHoverH
@@ -21,6 +23,7 @@ final class SliderLayer: CALayer {
         value = other.value
         buffered = other.buffered
         ticks = other.ticks
+        loopPoints = other.loopPoints
         isEnabled = other.isEnabled
         trackHeight = other.trackHeight
         trackHoverHeight = other.trackHoverHeight
@@ -54,6 +57,16 @@ final class SliderLayer: CALayer {
             if bufferedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: bufferedX - track.minX, height: h), Theme.sliderBuffered) }
             if playedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: playedX - track.minX, height: h), Theme.sliderPlayed) }
             ctx.restoreGState()
+        }
+        if isEnabled, let loop = loopPoints {
+            // The A-B stretch in the accent colour; before B is set, a tick marks A.
+            let ax = track.minX + track.width * CGFloat(loop.a)
+            if let b = loop.b {
+                let width = track.width * CGFloat(b - loop.a)
+                fill(CGRect(x: ax, y: track.minY, width: max(width, 1), height: h), Theme.warm)
+            } else {
+                fill(CGRect(x: ax - 1, y: track.minY - 4, width: 2, height: h + 8), Theme.warm)
+            }
         }
         if isEnabled {
             // The knob is always there: small at rest, full size on hover; a soft shadow sits under it.
@@ -106,6 +119,14 @@ final class SliderView: NSView {
     var value: Double { get { sliderLayer.value } set { update(\.value, newValue) } }
     var buffered: Double { get { sliderLayer.buffered } set { update(\.buffered, newValue) } }
     var ticks: [Double] { get { sliderLayer.ticks } set { update(\.ticks, newValue) } }
+    var loopPoints: (a: Double, b: Double?)? {
+        get { sliderLayer.loopPoints }
+        set {
+            guard newValue?.a != sliderLayer.loopPoints?.a || newValue?.b != sliderLayer.loopPoints?.b else { return }
+            sliderLayer.loopPoints = newValue
+            sliderLayer.setNeedsDisplay()
+        }
+    }
 
     init(trackHeight: CGFloat, trackHoverHeight: CGFloat, label: String) {
         super.init(frame: .zero)
