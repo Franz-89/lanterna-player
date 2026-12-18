@@ -247,8 +247,8 @@ struct FileCtx {
     position_carried: bool,
     /// The slow-playback notice waits for the file that was loaded again after a failed preview.
     slow_notice_pending: bool,
-    /// What the failed preview held (view, projection choice, A-B loop, added subtitles), for the
-    /// original that is loaded again.
+    /// The original was loaded again after its preview failed: it keeps the live view and
+    /// projection choice, and gets back what the preview held (A-B loop, added subtitles).
     returned: Option<Returned>,
     /// The Insta360 file whose motion data levels the current one continuously (`None` for any
     /// other file).
@@ -260,8 +260,6 @@ struct FileCtx {
 
 /// The state of a preview that failed to load, handed back to the original.
 struct Returned {
-    view: ViewState,
-    override_: Option<ProjectionOverride>,
     carried: Option<Carried>,
 }
 
@@ -284,12 +282,13 @@ struct PreviewSwitch {
     identity: String,
     /// Size of the original's picture, so the window does not resize.
     size: Option<(u32, u32)>,
-    view: ViewState,
-    override_: Option<ProjectionOverride>,
     missing_twin: bool,
     missing_lens: bool,
     /// mpv drops it with the original file; put back once the preview has loaded.
     carried: Option<Carried>,
+    /// The A-B loop and added subtitles the preview holds now (the carried ones, then the user's
+    /// changes), handed back to the original if the preview fails.
+    holds: Carried,
     /// How the original was opened and where it was, to load it again if the preview fails.
     original: insta360_open::OpenPlan,
     position: f64,
@@ -534,8 +533,9 @@ struct Shared {
     /// The view changed: the view thread must push it to mpv.
     view_dirty: Mutex<bool>,
     view_cv: Condvar,
-    /// A projection change to report to the listener from the event thread.
-    projection_notice: Mutex<Option<Projection>>,
+    /// A projection change to report to the listener from the event thread, with the generation of
+    /// the file it is about: dropped when another file was loaded before it was reported.
+    projection_notice: Mutex<Option<(u64, Projection)>>,
     /// The thread building the continuous level of the current file, if any (one at a time).
     level_loader: Mutex<Option<LevelLoader>>,
 }
@@ -770,12 +770,34 @@ impl Player {
         Ok(())
     }
 
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
-        self.alive()?.mpv.command(&["cycle", "pause"])
+        let s = self.alive()?;
+        if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
+            return Ok(());
+        }
+        s.mpv.command(&["cycle", "pause"])
     }
 
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
+        if !paused && self.restart_if_finished()? {
+            return Ok(());
+        }
         self.alive()?.mpv.set_property_bool("pause", paused)
+    }
+
+    /// With `keep-open` the player stays paused on the last frame at the end of a file, and plain
+    /// unpausing would do nothing there. Asks mpv directly, not the cached state, so a resume right
+    /// after the end is not missed. Returns whether playback restarted.
+    fn restart_if_finished(&self) -> Result<bool> {
+        let s = self.alive()?;
+        if !s.mpv.get_property_bool("eof-reached").unwrap_or(false) {
+            return Ok(false);
+        }
+        s.mpv.command(&["seek", "0", "absolute", "exact"])?;
+        s.mpv.set_property_bool("pause", false)?;
+        Ok(true)
     }
 
     pub fn seek_absolute(&self, secs: f64) -> Result<()> {
@@ -845,7 +867,7 @@ impl Player {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
             let played = plan.as_ref().map_or_else(|| path.to_path_buf(), |p| p.main.clone());
-            s.load_file(&mut f, path, None, plan)?;
+            s.load_file(&mut f, path, None, plan, false)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
                 // The entry names the file that plays (the `_10_` file when its pair cannot be used).
@@ -976,7 +998,7 @@ impl Player {
     /// false, changing nothing, when `path` is not the file that is loaded.
     pub fn set_ab_loop(&self, path: &str, range: Option<(f64, f64)>) -> Result<bool> {
         let s = self.alive()?;
-        let file = lock(&s.file);
+        let mut file = lock(&s.file);
         if !file.loaded || lock(&s.state).path.as_deref() != Some(path) {
             return Ok(false);
         }
@@ -996,6 +1018,10 @@ impl Player {
         } else {
             s.mpv.set_property_string(b, "no")?;
             s.mpv.set_property_string(a, "no")?;
+        }
+        // The loop the preview holds now, for the original if the preview fails.
+        if let Some(p) = file.preview.as_mut() {
+            p.holds.ab_loop = range;
         }
         Ok(true)
     }
@@ -1160,9 +1186,10 @@ impl Player {
         let s = self.alive()?;
         let before = lock(&s.v360).projection;
         lock(&s.v360).override_ = choice;
-        let now = s.apply_projection(None);
+        let now = s.apply_projection(false);
         if now != before {
-            *lock(&s.projection_notice) = Some(now);
+            let generation = lock(&s.file).generation;
+            *lock(&s.projection_notice) = Some((generation, now));
             *lock(&s.wake) = true;
             s.wake_cv.notify_one();
         }
@@ -1332,8 +1359,21 @@ impl Shared {
     /// What the loaded file looks like to the casting table. While the LRV preview plays it is what
     /// was read from the original, whose path and identity the cast serves.
     fn cast_media(&self) -> Result<crate::cast::CastMedia> {
-        match lock(&self.file).preview.as_ref().map(|p| p.cast.clone()) {
-            Some(Some(media)) => return Ok(media),
+        let (cached, loaded) = {
+            let f = lock(&self.file);
+            (f.preview.as_ref().map(|p| p.cast.clone()), f.loaded)
+        };
+        match cached {
+            Some(Some(mut media)) => {
+                // The host picks subtitles by the preview's track ids: the ones it can pick are those
+                // added to the recording (the original's own have no twin in the preview), as the
+                // preview lists them now, with their ids and files.
+                if loaded && let Ok(tracks) = self.mpv.get_property_node("track-list") {
+                    let now = crate::cast::CastMedia::from_mpv("", None, &tracks, None, None);
+                    media.subtitles = now.subtitles.into_iter().filter(|s| s.external).collect();
+                }
+                return Ok(media);
+            }
             Some(None) => return Err(CoreError::Unsupported("the original of the preview was not described".into())),
             None => {}
         }
@@ -1355,7 +1395,7 @@ impl Shared {
 
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let plan = self.insta_plan(path);
-        let result = self.load_file(&mut lock(&self.file), path, playlist, plan);
+        let result = self.load_file(&mut lock(&self.file), path, playlist, plan, false);
         self.flush_resume();
         result
     }
@@ -1366,7 +1406,16 @@ impl Shared {
         insta360_open::plan(path, hardware)
     }
 
-    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>, plan: Option<insta360_open::OpenPlan>) -> Result<()> {
+    /// `same_recording`: the file stands in for the one that plays (the LRV preview, or the original
+    /// loaded again after it), so the manual projection choice stays.
+    fn load_file(
+        &self,
+        f: &mut FileCtx,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
+        plan: Option<insta360_open::OpenPlan>,
+        same_recording: bool,
+    ) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
@@ -1414,9 +1463,11 @@ impl Shared {
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
         }
-        // A manual projection choice applies to one file only.
+        // A manual projection choice applies to one recording only.
         let mut v = lock(&self.v360);
-        v.override_ = None;
+        if !same_recording {
+            v.override_ = None;
+        }
         v.detected = None;
         v.track = None;
         v.dynamic = None;
@@ -1424,16 +1475,14 @@ impl Shared {
     }
 
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
-    /// returns it. `reset_view` (always true when the projection changed) restarts the view from the
-    /// metadata direction.
-    /// Applies the projection the file and the user's override call for, looking at `view` (the
-    /// projection's initial direction when `None`).
-    fn apply_projection(&self, view: Option<ViewState>) -> Projection {
+    /// returns it. `keep_view`: the view stays where it is now (read under the same lock, so a turn
+    /// made just before is not lost), else it restarts from the projection's initial direction.
+    fn apply_projection(&self, keep_view: bool) -> Projection {
         let _serial = lock(&self.v360_apply);
         let (projection, opts, was_active) = {
             let mut v = lock(&self.v360);
             let projection = v.effective();
-            v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
+            v.view = if keep_view { v.view.clamped() } else { ViewState::initial(&projection) };
             v.projection = projection;
             (projection, v.opts(), v.active)
         };
@@ -1708,8 +1757,9 @@ impl Shared {
             }
         }
         let tracks = visible_tracks(parse_tracks(&list), insta);
-        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size, p.view, p.override_));
-        let restored = preview.as_ref().map(|p| (p.2, p.3)).or_else(|| f.returned.as_ref().map(|r| (r.view, r.override_)));
+        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size));
+        // A preview, or the original loaded again after its preview failed, keeps the view.
+        let keeps_view = preview.is_some() || f.returned.is_some();
         let preview_missing_twin = f.preview.as_ref().is_some_and(|p| p.missing_twin);
         let preview_missing_lens = f.preview.as_ref().is_some_and(|p| p.missing_lens);
         let path = match &preview {
@@ -1727,15 +1777,29 @@ impl Shared {
         if let Err(e) = self.update_dialogue_filter(false) {
             log::warn!("cannot prepare the dialogue audio filter: {e}");
         }
+        // The preview (or the original loaded again after its preview failed) looks the way the
+        // file before it does now, from its first frame: the view and the projection choice are the
+        // live ones, with any turn or choice made while it loaded.
         {
             let mut v = lock(&self.v360);
+            // The preview is filmed by the same camera and seen in the same frame (the view carries
+            // over): without motion data of its own it keeps the original's levelling, so the
+            // horizon does not jump and the menu item stays.
+            let original_level = v.projection.lenses.and_then(|l| l.level);
+            let detected = match (preview.is_some(), detected) {
+                (true, Some(mut d)) if d.kind == crate::projection::ProjectionKind::DualFisheye => {
+                    if let Some(lenses) = d.lenses.as_mut().filter(|l| l.level.is_none()) {
+                        lenses.level = original_level;
+                    }
+                    Some(d)
+                }
+                (_, d) => d,
+            };
+            // A file without a fixed level takes the one from the track it already has (a preview
+            // carries its original's).
             v.set_detected(detected);
-            if let Some((_, override_)) = restored {
-                v.override_ = override_;
-            }
         }
-        // The preview looks the same way as the original from its first frame.
-        let projection = self.apply_projection(restored.map(|r| r.0));
+        let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
@@ -1855,12 +1919,14 @@ impl Shared {
             preview: None,
         };
         // Read before the file lock: no lock is held while mpv is asked.
-        let carried = Carried::read(&self.mpv);
         let cast = self.read_cast_media().ok();
         let mut f = lock(&self.file);
         if f.generation != generation || f.preview.is_some() || f.preview_failed || !f.loaded {
             return false;
         }
+        // Read under the file lock, which `set_ab_loop` holds while it changes the loop, so the two
+        // ends read belong to one loop.
+        let carried = Carried::read(&self.mpv);
         // The path as mpv reports it for the loaded file, which is what the listener was told.
         let (position, reported) = {
             let st = lock(&self.state);
@@ -1869,12 +1935,14 @@ impl Shared {
         let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
         preview_plan.options = format!("start={position:.3}");
         let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
-        let (view, override_, track, dynamic) = {
+        let (track, dynamic) = {
             let v = lock(&self.v360);
-            (v.view, v.override_, v.track.clone().filter(|(g, _)| *g == generation).map(|(_, t)| t), v.dynamic)
+            (v.track.clone().filter(|(g, _)| *g == generation).map(|(_, t)| t), v.dynamic)
         };
         let playlist = None;
-        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan)) {
+        // The manual projection choice belongs to the recording, not to the file mpv plays: it
+        // stays, and so does a choice made while the preview loads.
+        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan), true) {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
@@ -1889,10 +1957,9 @@ impl Shared {
         f.preview = Some(PreviewSwitch {
             identity,
             size,
-            view,
-            override_,
             missing_twin,
             missing_lens,
+            holds: carried.clone(),
             carried: Some(carried),
             original: plan.clone(),
             position,
@@ -1905,16 +1972,19 @@ impl Shared {
     /// tell the listener that playback is slow, once the file has loaded. The preview is not tried a
     /// second time for this file. False when no preview was playing or the original cannot be loaded.
     /// `loaded`: the preview had loaded before it failed (its position is then the failure position).
-    fn recover_from_failed_preview(&self, loaded: bool) -> bool {
-        let mut f = lock(&self.file);
+    /// Runs under the file lock taken by the caller, which read `loaded` under the same lock.
+    fn recover_from_failed_preview(&self, f: &mut FileCtx, loaded: bool) -> bool {
         let Some(p) = f.preview.as_mut() else { return false };
         let mut plan = p.original.clone();
-        let returned = Returned { view: p.view, override_: p.override_, carried: p.carried.take() };
+        // What the preview holds now: the original's loop and subtitles, with the changes made
+        // while the preview played.
+        let returned = Returned { carried: Some(p.holds.clone()) };
         let position = if loaded { lock(&self.state).position.max(0.0) } else { p.position };
         let main = plan.main.clone();
         plan.options = format!("{},start={position:.3}", plan.options);
         log::warn!("the LRV preview cannot play: loading {} again at {position:.1} s", main.display());
-        if let Err(e) = self.load_file(&mut f, &main, None, Some(plan)) {
+        // As for the preview: the projection choice made on the recording stays with it.
+        if let Err(e) = self.load_file(f, &main, None, Some(plan), true) {
             log::warn!("cannot load the original again: {e}");
             return false;
         }
@@ -2001,7 +2071,10 @@ impl Shared {
                 self.notify_state();
             }
             self.start_level_track();
-            if let Some(p) = lock(&self.projection_notice).take() {
+            let notice = lock(&self.projection_notice).take();
+            if let Some((generation, p)) = notice
+                && generation == lock(&self.file).generation
+            {
                 self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
             self.expire_guard();
@@ -2078,7 +2151,7 @@ impl Shared {
         *lock(&self.view_dirty) = true;
         self.view_cv.notify_one();
         if let Adopted::Levelled(p) = adopted {
-            *lock(&self.projection_notice) = Some(*p);
+            *lock(&self.projection_notice) = Some((generation, *p));
             *lock(&self.wake) = true;
             self.wake_cv.notify_one();
         }
@@ -2264,13 +2337,18 @@ impl Shared {
     fn on_eof(&self) {
         {
             let mut f = lock(&self.file);
-            if !f.loaded || f.eof_notified {
+            if !f.loaded {
                 return;
             }
-            f.eof_notified = true;
+            // The speed watch rests at every end, also at one reached again after a seek back
+            // (the listener hears of the first only).
             if let Some(w) = f.watch.as_mut() {
                 w.ended = true;
             }
+            if f.eof_notified {
+                return;
+            }
+            f.eof_notified = true;
             if let Some(key) = f.key.as_deref() {
                 lock(&self.resume).clear_position(key);
             }
@@ -2283,8 +2361,12 @@ impl Shared {
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
-                let was_loaded = std::mem::replace(&mut lock(&self.file).loaded, false);
-                if self.recover_from_failed_preview(was_loaded) {
+                let recovered = {
+                    let mut f = lock(&self.file);
+                    let was_loaded = std::mem::replace(&mut f.loaded, false);
+                    self.recover_from_failed_preview(&mut f, was_loaded)
+                };
+                if recovered {
                     *dirty = true;
                     return;
                 }
@@ -2348,18 +2430,19 @@ impl Shared {
             if wants_track && let Some(source) = f.level_source.clone() {
                 f.level_request = Some((f.generation, source));
             }
+            // Put back under the lock that marked the file loaded, so neither another load nor a
+            // loop the user sets meanwhile meets it half done, and before the listener hears of the
+            // file, so no command it sends meets the preview (or the original loaded again) without
+            // the loop and subtitles it had. The subtitles reach the listener as a track change
+            // after this event.
             let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
-            (info, carried, f.generation)
-        };
-        let (info, carried, generation) = info;
-        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
-        if let Some(carried) = carried {
-            // Only onto the file it was taken for; the lock keeps another load from slipping in.
-            let f = lock(&self.file);
-            if f.generation == generation {
+            if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-        }
+            (info, f.generation)
+        };
+        let (info, generation) = info;
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         let notice = {
             let mut f = lock(&self.file);
             f.generation == generation && std::mem::take(&mut f.slow_notice_pending)
@@ -2375,6 +2458,12 @@ impl Shared {
         let tracks = visible_tracks(parse_tracks(value), lock(&self.file).insta);
         let changed = {
             let mut f = lock(&self.file);
+            // The added subtitles of a loaded preview, for the original if the preview fails.
+            if f.loaded
+                && let Some(p) = f.preview.as_mut()
+            {
+                p.holds.subtitles = external_subtitles(value);
+            }
             f.observed_tracks = Some(tracks.clone());
             let changed = f.loaded && f.tracks != tracks;
             if changed {
