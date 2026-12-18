@@ -2102,7 +2102,9 @@ impl Shared {
             (info, carried, f.generation)
         };
         let (info, carried, generation) = info;
-        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        // Put back before the listener hears of the file, so no command it sends meets the preview
+        // (or the original loaded again) without the loop and subtitles it had. The subtitles reach
+        // the listener as a track change after this event.
         if let Some(carried) = carried {
             // Only onto the file it was taken for; the lock keeps another load from slipping in.
             let f = lock(&self.file);
@@ -2110,6 +2112,7 @@ impl Shared {
                 carried.apply(&self.mpv);
             }
         }
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         let notice = {
             let mut f = lock(&self.file);
             f.generation == generation && std::mem::take(&mut f.slow_notice_pending)
