@@ -299,7 +299,7 @@ impl App {
 
     pub(super) fn auto_enable_from_settings(&mut self) {
         self.settings.translate_auto = true;
-        self.commit_settings(false);
+        self.commit_settings(true);
         self.auto.enabling = self.translate_session().is_none();
         self.auto.file.asked = true;
         self.auto_check();
@@ -313,7 +313,7 @@ impl App {
     fn auto_disable(&mut self) {
         self.auto_option_turned_off();
         self.settings.translate_auto = false;
-        self.commit_settings(false);
+        self.commit_settings(true);
     }
 
     pub(super) fn auto_setup_done(&mut self, form: Option<Form>) {
@@ -408,7 +408,6 @@ impl App {
         }
     }
 
-    #[allow(dead_code, reason = "used by the upcoming translation indicator")]
     pub(super) fn auto_working(&self) -> bool {
         self.auto.session.is_some() && !self.auto.setup_only && !self.auto.file.took_over && !auto::position_covered(&self.auto.covered, self.st.position)
     }

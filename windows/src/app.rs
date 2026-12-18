@@ -94,9 +94,11 @@ pub const TIMER_CAST_SEARCH: usize = 10;
 pub const TIMER_CAST_TICK: usize = 11;
 /// A quiet moment after the last audio or subtitle track change: the TV is loaded again then.
 pub const TIMER_CAST_RECAST: usize = 12;
+pub const TIMER_WORKING: usize = 13;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
+const WORKING_INTERVAL_MS: u32 = 33;
 
 pub struct Options {
     pub starts_with_media: bool,
@@ -174,6 +176,7 @@ pub struct App {
     scale: f32,
     anim: Animator,
     anim_timer: bool,
+    working_timer: bool,
     win: WindowState,
     audio_resize_start: Option<u32>,
     center_first_video: bool,
@@ -377,6 +380,7 @@ impl App {
             scale: dpi as f32 / 96.0,
             anim: Animator::default(),
             anim_timer: false,
+            working_timer: false,
             win,
             audio_resize_start: None,
             center_first_video,
@@ -532,7 +536,7 @@ impl App {
         unsafe {
             for id in [
                 TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE,
-                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST,
+                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST, TIMER_WORKING,
             ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -572,7 +576,7 @@ impl App {
             self.save_settings();
             // SAFETY: plain window calls on our own window.
             unsafe {
-                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE] {
+                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE, TIMER_WORKING] {
                     let _ = KillTimer(Some(self.hwnd), id);
                 }
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -871,6 +875,35 @@ impl App {
         }
     }
 
+    fn sync_working(&mut self) {
+        let text = (self.has_media && !self.loading && !self.win.audio && !self.win.is_pip() && self.auto_working())
+            .then(|| strings::text(Key::TranslateWorking));
+        if let Some(ui) = self.ui.as_mut() {
+            self.needs_commit |= ui.set_working(text);
+        }
+        // SAFETY: timer calls and the minimized-state query use our own window.
+        unsafe {
+            let visible = !self.shutting_down && self.ui.as_ref().is_some_and(Ui::working_visible)
+                && !IsIconic(self.hwnd).as_bool();
+            if visible && !self.working_timer {
+                self.working_timer = SetTimer(Some(self.hwnd), TIMER_WORKING, WORKING_INTERVAL_MS, None) != 0;
+            } else if !visible && self.working_timer {
+                let _ = KillTimer(Some(self.hwnd), TIMER_WORKING);
+                self.working_timer = false;
+            }
+        }
+    }
+
+    pub fn on_working_timer(&mut self) {
+        if self.working_timer {
+            if let Some(ui) = self.ui.as_mut() {
+                ui.tick_working();
+            }
+            self.needs_commit = true;
+            self.flush();
+        }
+    }
+
     fn empty_visible(&self) -> bool {
         !self.has_media && !self.loading && !self.shutting_down
     }
@@ -900,6 +933,7 @@ impl App {
         if self.rebuild_pending {
             self.rebuild_ui();
         }
+        self.sync_working();
         let Some(ui) = self.ui.as_ref() else { return };
         let mut result = Ok(());
         let bar_visible = self.controls_visible || ui.controls_t() > 0.0;

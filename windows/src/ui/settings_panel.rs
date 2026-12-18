@@ -39,6 +39,7 @@ pub enum RowId {
     TranslationEngine = 17,
     TranslationService = 18,
     UpdateCheck = 19,
+    TranslateAuto = 20,
 }
 
 impl RowId {
@@ -361,6 +362,12 @@ pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64, update_chec
             control: Control::Action { value: crate::translation_dialog::service_summary(s), button: strings::text(Key::TranslationServiceSetup) },
         },
         Row {
+            id: RowId::TranslateAuto,
+            label: strings::text(Key::SettingTranslateAuto),
+            hint: Some(strings::text(Key::SettingTranslateAutoHint)),
+            control: Control::Switch { on: s.translate_auto },
+        },
+        Row {
             id: RowId::SpeechSpace,
             label: strings::text(Key::SettingSpeechSpace),
             hint: None,
@@ -424,6 +431,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::SpeechModel => s.speech_model = SPEECH_MODELS.get(c.index).map(|(choice, _)| *choice).unwrap_or_default(),
         RowId::TranslationEngine => s.translation_engine = TRANSLATION_ENGINES.get(c.index).map(|(engine, _)| *engine).unwrap_or_default(),
+        RowId::TranslateAuto => s.translate_auto = c.index == 1,
         // Buttons, not settings: the application deletes the models, opens the dialog of the service and checks for updates.
         RowId::SpeechSpace | RowId::TranslationService | RowId::UpdateCheck => {}
     }
@@ -715,11 +723,13 @@ impl SettingsPanel {
                 if let Some(bg) = self.highlight(Part::Toggle(i)) {
                     c.fill_rrect(r.inflate(8.0, 0.0), radius, bg.faded(0.55));
                 }
-                c.text(row.label, Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0), &c.fonts.body, theme::TEXT);
+                let label = Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0);
+                c.text(row.label, label, &c.fonts.body, theme::TEXT);
                 if let Some(h) = row.hint {
-                    c.text(h, Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0), &c.fonts.note, theme::TEXT_DIM);
+                    c.text(h, Rect::new(r.x, label.bottom() + 4.0, r.w, row.hint_height()), &c.fonts.note, theme::TEXT_DIM);
                 }
-                let pill = Rect::new(r.right() - theme::SWITCH_W, r.center().1 - theme::SWITCH_H / 2.0, theme::SWITCH_W, theme::SWITCH_H);
+                let cy = if row.hint.is_some() { label.center().1 } else { r.center().1 };
+                let pill = Rect::new(r.right() - theme::SWITCH_W, cy - theme::SWITCH_H / 2.0, theme::SWITCH_W, theme::SWITCH_H);
                 draw_switch(c, pill, *on, focused)?;
             }
             Control::Stepper { options, selected } => {
@@ -803,6 +813,26 @@ mod tests {
         assert_eq!(row(RowId::VolumeStep).selected_label(), "2 %");
         assert_eq!(row(RowId::AutoUpdate).selected(), 0);
         assert_eq!(row(RowId::AutoUpdate).label, strings::setting_auto_update());
+        assert_eq!(row(RowId::TranslateAuto).selected(), 0);
+        assert_eq!(row(RowId::TranslateAuto).label, strings::text(Key::SettingTranslateAuto));
+        assert_eq!(row(RowId::TranslateAuto).hint, Some(strings::text(Key::SettingTranslateAutoHint)));
+    }
+
+    #[test]
+    fn automatic_translation_switch_follows_the_service_and_maps_both_values() {
+        let mut settings = Settings::default();
+        let rows = rows_for(&settings, true);
+        let i = row_index(&rows, RowId::TranslateAuto);
+        assert_eq!(i, row_index(&rows, RowId::TranslationService) + 1);
+        assert_eq!(rows[i].control, Control::Switch { on: false });
+        let mut panel = SettingsPanel::new(rows, 700.0);
+        for on in [true, false] {
+            let change = Change { row: RowId::TranslateAuto, index: usize::from(on) };
+            assert_eq!(panel.click(Part::Toggle(i)), Outcome::Changed(change));
+            assert!(apply_change(&mut settings, change));
+            assert_eq!(settings.translate_auto, on);
+            assert_eq!(rows_for(&settings, true)[i].control, Control::Switch { on });
+        }
     }
 
     #[test]

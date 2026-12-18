@@ -6,13 +6,14 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::{HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
     D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateDevice,
+    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -348,6 +349,30 @@ impl Canvas<'_> {
         unsafe { self.dc.FillEllipse(&e, self.solid(c)) };
     }
 
+    /// Circular arc from the top, sweeping clockwise by less than one turn.
+    pub fn stroke_arc(&self, center: (f32, f32), radius: f32, sweep: f32, width: f32, c: Color) -> Result<()> {
+        let (x, y) = center;
+        let (sin, cos) = sweep.sin_cos();
+        let arc = D2D1_ARC_SEGMENT {
+            point: Vector2 { x: x + radius * sin, y: y - radius * cos },
+            size: windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F { width: radius, height: radius },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: if sweep > std::f32::consts::PI { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+        };
+        // SAFETY: the geometry and its sink are used and closed within this call.
+        unsafe {
+            let geometry = self.dc.GetFactory()?.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(Vector2 { x, y: y - radius }, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&arc);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.dc.DrawGeometry(&geometry, self.solid(c), width, None);
+        }
+        Ok(())
+    }
+
     /// Straight line from `a` to `b`.
     pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
         // SAFETY: as above.
@@ -609,6 +634,17 @@ impl Panel {
     /// Scale and offset around the centre of a `w` x `h` pixel region (used by the glyph pop).
     pub fn set_scale_about_center(&self, k: f32, w_px: f32, h_px: f32) -> Result<()> {
         let m = Matrix3x2 { m11: k, m12: 0.0, m21: 0.0, m22: k, m31: w_px / 2.0 * (1.0 - k), m32: h_px / 2.0 * (1.0 - k) };
+        // SAFETY: plain COM call.
+        unsafe { self.visual.SetTransform2(&m) }
+    }
+
+    /// Rotates the visual clockwise around a point in surface pixels.
+    pub fn set_rotation(&self, radians: f32, x: f32, y: f32) -> Result<()> {
+        let (sin, cos) = radians.sin_cos();
+        let m = Matrix3x2 {
+            m11: cos, m12: sin, m21: -sin, m22: cos,
+            m31: x * (1.0 - cos) + y * sin, m32: y * (1.0 - cos) - x * sin,
+        };
         // SAFETY: plain COM call.
         unsafe { self.visual.SetTransform2(&m) }
     }

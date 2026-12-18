@@ -92,7 +92,14 @@ impl App {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    self.commit_settings(change.row != RowId::UiLanguage);
+                    if change.row == RowId::TranslateAuto && self.settings.translate_auto {
+                        self.auto_enable_from_settings();
+                    } else {
+                        if change.row == RowId::TranslateAuto {
+                            self.auto_option_turned_off();
+                        }
+                        self.commit_settings(change.row != RowId::UiLanguage);
+                    }
                     match change.row {
                         RowId::UiLanguage => self.change_ui_language(),
                         RowId::RememberRecent if !self.settings.remember_recent => self.clear_recent(),

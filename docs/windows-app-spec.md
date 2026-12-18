@@ -42,6 +42,16 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Window title**: "<title> — Lanterna"; "Lanterna" when empty.
 - All interface text in Italian for now, centralised in one `strings.rs` module (an i18n step will come later).
 
+## Subtitles
+
+### Automatic translation
+
+When a selected embedded, external or generated text track has a known language and no track is available in the preferred subtitle language (or interface language by default), Lanterna offers to translate it. **No** dismisses the question for that file in the current session. **Don't ask again** suppresses future questions. **Yes, translate** enables **Translate subtitles automatically** in Settings. Turning it on from either place runs any required setup. Cancelling setup turns the option off again. Online translation uses service credit.
+
+Automatic translation hides the original subtitles until the first translated lines arrive, then selects the translated track. A spinner above the subtitle area shows when the current position is still being translated, including after a seek. The original remains available in the subtitle menu. A manual track selection or stopping the translation restores subtitle visibility and leaves further track choices to the user for that playback.
+
+Saved translations are added when the source track becomes available. With the option on, Lanterna selects the saved translation and translates any missing parts. With it off, the saved track is available in the subtitle menu.
+
 ## Audio mode
 
 When the file has no real video track (embedded cover art does not count), switch to a compact client area of 440 × 160 DIP. Its width is resizable (minimum 360 DIP), its height is fixed, and changing mode changes only the size, keeping the window position. Remember audio width separately from video geometry. Opening a video again returns to the size fitted to the video.

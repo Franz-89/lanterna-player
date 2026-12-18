@@ -37,6 +37,21 @@ impl Glass {
     }
 }
 
+struct WorkingLayer {
+    glass: Glass,
+    spinner: Panel,
+    text: String,
+    text_width: f32,
+}
+
+impl WorkingLayer {
+    fn new(gfx: &Gfx) -> Result<Self> {
+        let glass = Glass::new(gfx)?;
+        let spinner = Panel::new(gfx, &glass.front.visual)?;
+        Ok(Self { glass, spinner, text: String::new(), text_width: 0.0 })
+    }
+}
+
 struct Hover {
     id: WidgetId,
     layer: Panel,
@@ -113,6 +128,7 @@ pub(super) struct Scene {
     status: Glass,
     status_msg: String,
     status_width: f32,
+    working: WorkingLayer,
     osd: Glass,
     message: String,
     message_width: f32,
@@ -143,6 +159,7 @@ impl Scene {
             status: Glass::new(&gfx)?,
             status_msg: String::new(),
             status_width: 0.0,
+            working: WorkingLayer::new(&gfx)?,
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
@@ -163,6 +180,7 @@ impl Scene {
         self.controls(ui)?;
         self.compass(ui)?;
         self.feedback(ui)?;
+        self.working(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
         self.gfx.commit()
@@ -174,6 +192,7 @@ impl Scene {
         self.title_width = 0.0;
         self.message.clear();
         self.status_msg.clear();
+        self.working.text.clear();
         self.bar_widgets.painted.clear();
         Ok(())
     }
@@ -385,7 +404,7 @@ impl Scene {
             } else if ui.bar.mode == BarMode::Pip {
                 8.0
             } else if ui.audio.is_none() && ui.controls_t > 0.0 && self.title_width + theme::TOP_PAD_X + 12.0 > x {
-                54.0
+                theme::OSD_BELOW_TITLE_TOP
             } else {
                 theme::OSD_TOP
             };
@@ -400,6 +419,36 @@ impl Scene {
             }
         }
         Ok(())
+    }
+
+    fn working(&mut self, ui: &Ui) -> Result<()> {
+        let layer = &mut self.working;
+        let (Some(w), Some(area)) = (&ui.working, ui.working_area()) else {
+            return layer.glass.back.set_opacity(0.0);
+        };
+        layer.glass.back.set_opacity(w.opacity())?;
+        let (s, h, pad, d) = (ui.scale, area.h, theme::WORKING_PAD_X, theme::WORKING_SPINNER);
+        let changed = layer.text != w.text;
+        if changed {
+            layer.text_width = self.gfx.fonts.measure(&w.text, &self.gfx.fonts.osd);
+        }
+        let text_x = pad + d + theme::WORKING_SPINNER_GAP;
+        let width = (text_x + layer.text_width.ceil() + pad + 4.0).min(area.w);
+        let body = Rect::new(area.x + (area.w - width) / 2.0, area.y, width, h);
+        layer.glass.place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
+        layer.glass.front.paint(&self.gfx, (width, h), s, changed, |c| {
+            c.text(&w.text, Rect::new(text_x, 0.0, width - text_x - pad, h), &c.fonts.osd, theme::TEXT);
+            Ok(())
+        })?;
+        if changed {
+            layer.text.clone_from(&w.text);
+        }
+        layer.spinner.set_offset(pad * s, (h - d) * s / 2.0)?;
+        layer.spinner.paint(&self.gfx, (d, d), s, false, |c| {
+            c.stroke_arc((d / 2.0, d / 2.0), d / 2.0 - 2.0, 4.4, 1.75, theme::TEXT)
+        })?;
+        let angle = w.frame_at.duration_since(w.shown_at).as_secs_f64().fract() as f32 * std::f32::consts::TAU;
+        layer.spinner.set_rotation(angle, d * s / 2.0, d * s / 2.0)
     }
 
     fn preview(&mut self, ui: &Ui) -> Result<()> {

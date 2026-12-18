@@ -35,6 +35,15 @@ Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'As
 - [ ] Inizia una trasmissione al televisore mentre i sottotitoli si stanno generando: la generazione deve fermarsi.
 - [ ] Trasmetti al televisore un MKV con sottotitoli ASS stilizzati (anime o cartelli colorati), accendi Sottotitoli ▸ "Mantieni lo stile dei sottotitoli": lo stile deve comparire sul televisore.
 
+## Traduzione automatica dei sottotitoli (3.U)
+
+- [ ] Imposta l'italiano come lingua preferita dei sottotitoli, metti Sottotitoli su «Sempre» e lascia spenta la traduzione automatica. Apri un film vero con soli sottotitoli inglesi incorporati e controlla che Lanterna proponga di tradurli in italiano. Apri un film con sottotitoli già in italiano e controlla che la domanda non compaia.
+- [ ] Su un altro film in inglese, genera i sottotitoli dal menu. La domanda deve comparire quando Lanterna riconosce l'inglese. Con la traduzione automatica già attiva e il motore pronto, la traduzione deve partire da sola.
+- [ ] Rispondi «No», poi riapri lo stesso film senza chiudere Lanterna. La domanda non deve tornare. Su un altro film, spunta «Non chiedere più» e rispondi «No». Riapri Lanterna e prova un altro film in inglese. La domanda deve restare nascosta e la traduzione manuale deve essere disponibile.
+- [ ] Con un profilo in cui la domanda è ancora attiva e il motore non è configurato, rispondi «Sì, traduci» e annulla la configurazione. Controlla in Impostazioni che la traduzione automatica sia di nuovo spenta.
+- [ ] Completa la configurazione e lascia partire la traduzione automatica. Durante l'attesa si deve vedere l'indicatore e non si devono vedere i sottotitoli originali. Appena arrivano le prime righe in italiano, controlla che siano visibili. Salta avanti in un punto ancora da tradurre e controlla che l'indicatore ricompaia fino all'arrivo della traduzione.
+- [ ] Riapri un film con una traduzione già salvata. Con l'opzione attiva, la traccia tradotta deve essere selezionata e visibile da subito. Con l'opzione spenta, deve comparire nel menu delle tracce senza essere selezionata automaticamente. Durante una traduzione, scegli a mano un'altra traccia e controlla che Lanterna rispetti la scelta.
+
 ## Release 0.7.0
 
 - [ ] Aggiornamento automatico dalla 0.6.0 alla 0.7.0 (come per le versioni precedenti).
