@@ -1331,8 +1331,9 @@
   footer#contact > .wrap { height: auto; row-gap: clamp(40px,5svh,56px); }
   #contact .closing__cta .close__word { margin-block: clamp(24px,4svh,48px) 0; }
 
-  /* Subtitles from speech (0.7.0): copy beside a still of the player and the real Subtitles menu */
+  /* AI subtitles and translation on the PC: copy beside a still of the player and the real Subtitles menu */
   #subtitles .sub-copy { gap: 16px; }
+  #subtitles h2 { hyphens: manual; -webkit-hyphens: manual; text-wrap: balance; }
   #subtitles .sub-rows { margin: 4px 0 0; }
   #subtitles .sub-rows li { padding-block: 9px; display: grid; grid-template-columns: minmax(96px, .6fr) minmax(0, 1.6fr); gap: 14px; align-items: baseline; }
   #subtitles .rows__name { color: #bfc2cd; }
