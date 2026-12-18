@@ -575,6 +575,80 @@
 - Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
 - [x] Release e sito aggiornati (0.7.0, 2026-12-18)
 
+### 3.S Video Insta360 (.insv)
+
+- Richiesta del 2026-12-18: aprire i video `.insv` delle videocamere 360 di Insta360 e guardarli come un video a 360° normale, con trascinamento, zoom e bussola di 3.D.
+- Cos'è un `.insv`: un MP4 normale (H.265, a volte H.264, audio AAC) con un blocco proprietario in coda. Il blocco finisce con la firma `8db42d694ccc418790edff439fe026bf` e contiene modello, calibrazione delle lenti (`offset_v3`, `offset_v6`, `offset_v8`), giroscopio, esposizione e GPS. La libmpv lo apre già, ma mostra un solo obiettivo come cerchio fisheye, e `.insv` non è tra le estensioni riconosciute.
+- Disposizioni da riconoscere al caricamento:
+  - un file con due tracce video, una per obiettivo (X4, X4 Air, X5, X6);
+  - due file per registrazione, `_00_` e `_10_` (ONE X, X2, X3 a 5,7K e oltre);
+  - un file solo (X2, X3 sotto 5,7K): disposizione da verificare con un file vero;
+  - `.lrv`: anteprima a bassa risoluzione con i due cerchi affiancati nello stesso fotogramma (ordine invertito su X4).
+- Le registrazioni lunghe sono divise in parti, collegate dal riferimento alla "prima parte" nel blocco finale.
+- Proposta: unire i due obiettivi in un'immagine sola con `lavfi-complex` di mpv (`hstack` delle due tracce, oppure della traccia del file `_10_` caricato come `external-file`), poi disegnare con uno shader GLSL "doppio fisheye → prospettica" sulla GPU, accanto a quello equirettangolare di 3.D. Niente conversione intermedia in equirettangolare né filtro `v360` sulla CPU.
+- Rischio principale: `hstack` lavora sulla CPU, quindi i fotogrammi decodificati in hardware vanno copiati in memoria (`hwdec=auto-copy`). Con due flussi 3840×3840 a 30 fps sono circa 1,3 GB/s. Si misura per primo. Se è troppo lento: unione sulla GPU se la build di FFmpeg ha un filtro adatto (Vulkan), altrimenti anteprima `LRV` o avviso (vedi la decisione più sotto).
+- Calibrazione: senza, campo visivo fisso di circa 200–205° per lente e cucitura visibile. Con `offset_v3` (k1 k2 k3 p1 p2 ξ per lente) la cucitura migliora. Riferimento per leggere il blocco finale: `telemetry-parser` di AdrianEddy (autore di Gyroflow); verificarne la licenza prima di usarlo come dipendenza.
+- Fuori da questa fase: stabilizzazione FlowState e livellamento dell'orizzonte col giroscopio, esportazione in equirettangolare, foto `.insp`, cucitura durante la trasmissione alla TV (si trasmette il file così com'è). macOS riusa riconoscimento e shader del nucleo.
+- Le informazioni sui modelli diversi dalla ONE X2 vengono da ricerche sul web, non da file veri.
+- File dell'utente (`C:\Users\frazz\Desktop\360\INSV`, da non modificare né copiare nel repo): 13 registrazioni di una Insta360 ONE X2 in modalità 5,7K, tutte in coppia `_00_`/`_10_`, più le anteprime `LRV_..._11_...insv`.
+  - Ogni file: una traccia H.264 Main 2880×2880 a 25 fps (`yuvj420p`) e una traccia audio AAC 128 kb/s; anche `_10_` ha l'audio. Durate uguali a meno di 40 ms. Nessuna rotazione nei metadati.
+  - Il blocco finale (versione 3) c'è solo in `_00_` e nell'anteprima: `_10_` non ce l'ha, quindi modello e calibrazione si leggono sempre dal file `_00_`.
+  - Calibrazione testuale nel blocco finale, per esempio `2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_4550.000_1515.690_-0.543_-1.860_-0.179_6080_3040_...`: sembra centro, raggio e angoli per ciascuna lente più la dimensione dell'equirettangolare (6080×3040). Il roll di circa −178° spiega l'immagine capovolta. Significato esatto dei campi da confermare su `telemetry-parser`.
+  - Anteprima `LRV`: 736×368, i due cerchi affiancati nello stesso fotogramma, capovolti.
+  - Le registrazioni oltre 4 GB (fino a 5 GB) non sono divise in parti: con questa camera l'unione delle parti non serve.
+  - Carico stimato per l'unione sulla CPU: due flussi 2880×2880 a 25 fps, circa 0,6 GB/s di copie, molto meno del caso 3840×3840.
+- Calibrazione negli altri modelli (stesso blocco finale, versione 3, firma scritta in ASCII alla fine del file): `Insta360 X5` `v0.8.50_build1*p2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_...`; `Insta360 OneRS` `...*o2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_..._6528_3264_...`; `Insta360 X3` `...*p2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_..._11904_5952_...`. Sei valori per lente (centro, raggio e tre angoli, da confermare) più la dimensione dell'equirettangolare; la lettera iniziale (`o`, `p`, `q`) cambia per modello. Seguono varianti estese `2_...` con altri coefficienti di distorsione.
+- DJI Osmo 360 `.osv`: niente blocco Insta360. Dopo il `moov` c'è un box non standard `camd` con un MP4 annidato e metadati protobuf (`dvtm_oq101.proto`, "Osmo 360"); la calibrazione, se c'è, è lì dentro in binario, da decodificare.
+
+- [x] Analizzare i file dell'utente (ONE X2): tracce, risoluzioni, audio, blocco finale, calibrazione, anteprima
+- [ ] Procurarsi un `.insv` a due tracce in un file solo (X4 o X5) e una registrazione divisa in parti, se esiste, e annotarne le stesse cose
+- [ ] Versioni brevi e piccole dei file di prova in `samples/` tramite `tools/make-samples.sh`, generate o tagliate da file con licenza adatta (non quelli personali dell'utente)
+- [x] Prova di fattibilità usa e getta a 5,7K (ONE X2, coppia di file): `external-files` col file `_10_` e `lavfi-complex=[vid1][vid2]hstack[vo];[aid1]anull[ao]` danno un fotogramma 5760×2880 fluido. Esito: unione sulla CPU con `hwdec=d3d11va-copy`
+  - Senza unione (solo `_00_`, d3d11va): primo fotogramma 0,12 s, 0 persi, CPU 1,4% di un core, 280 MB
+  - Unione con `d3d11va-copy`: primo fotogramma 0,43 s, 0 fotogrammi persi in 30 s, A/V allineati, CPU 53% di un core (4,4% della macchina), 734 MB; salti nel video in 0,2–0,4 s
+  - Unione con decodifica software: 0 persi ma 2,4 core e 1 GB; con `auto-safe` mpv ripiega da solo su `d3d11va-copy` (i fotogrammi hardware non entrano in `hstack`)
+  - Con il grafo attivo `hwdec-current`, `decoder-frame-drop-count` e `container-fps` non sono disponibili: il codice non deve contarci
+  - I cerchi escono ruotati di circa 90° e la lente `_00_` è a sinistra: lo shader deve applicare gli angoli della calibrazione
+- [x] Ripetere la prova sui campioni scaricati in `C:\WebDev\campioni-360` (fuori dal repo, fonti e licenze in `SOURCES.md`)
+  - Fluidi, 0 fotogrammi persi: ONE RS 1-inch (coppia 3072² H.264 24 fps, 51% di un core, 821 MB), X3 (coppia 2880² H.264 30 fps, 57%, 746 MB), GoPro MAX `.360` (due tracce 4096×1344 HEVC unite con `vstack`, 32%, 410 MB)
+  - Non fluidi: X5 e DJI Osmo 360 (due tracce HEVC 3840×3840 25 fps in un file solo): circa 200–270 fotogrammi persi in 24 s e audio fino a 6 s avanti, con o senza decodifica hardware. Nessun rimedio provato aiuta (ridurre a 2880, thread del decodificatore, `d3d11va` senza copia)
+  - Causa: su questo PC (Radeon RX 6700 XT) la scheda video decodifica le due tracce a circa 1,2 volte il tempo reale anche senza copiare i fotogrammi (8,2 s per 10 s di video con `ffmpeg -hwaccel_output_format d3d11`). Il margine è troppo piccolo per copia, unione e disegno
+  - Un obiettivo solo del X5 (`vid=1`) è fluido
+- Abbassare la risoluzione secondo la potenza del PC non alleggerisce la decodifica: H.265 si decodifica sempre a piena risoluzione (ridurre a 2880 dopo la decodifica non ha aiutato) e il X5 ha solo fotogrammi I e P (2 I ogni 100), quindi non si possono saltare fotogrammi senza perdere tutti quelli fino al fotogramma chiave successivo (solo i chiave: 0,5 fps)
+- Decisione dell'utente (2026-12-18): niente versione leggera preparata in sottofondo e niente vista con un obiettivo solo. Ogni `.insv` si vede sempre come panoramica a 360°, mai come due cerchi affiancati, anteprima `LRV` compresa.
+- [ ] Video 8K a due tracce (X5, Osmo 360) quando la decodifica non regge: misurare nei primi secondi se la riproduzione tiene il passo (fotogrammi persi e ritardo A/V, perché `decoder-frame-drop-count` non è disponibile col grafo attivo). Se non regge e c'è l'anteprima `LRV` accanto, riprodurre quella a 360° con un avviso; altrimenti riprodurre il file intero a 360° con un avviso che sul PC può andare lento
+- [ ] Indagare l'unione sulla GPU senza copie (FFmpeg con Vulkan e filtri Vulkan, oppure seconda texture in uno shader libplacebo): utile solo se la decodifica stessa regge; provare anche su schede NVIDIA e Intel
+- [x] Confrontare con Insta360 Studio 6.1.2 sullo stesso PC: neanche Studio riproduce fluido il file X5 a 8K. Decodifica le due tracce a piena risoluzione sulla scheda video (decodificatore video all'83% di media, picchi al 100%) e va al rallentatore, circa 0,5 volte il tempo reale (~12 fps); non crea anteprime né file in cache. Il limite è la decodifica di questa scheda, non Lanterna: un avviso chiaro e una vista ridotta fluida sarebbero già meglio di Studio
+- [ ] Nucleo: leggere il blocco finale Insta360 (firma, indice dei record, modello, `pano_record_type`, ordine delle tracce, prima parte, `offset_v3`), con test su campioni e su file troncati o danneggiati; un blocco illeggibile non deve mai impedire l'apertura
+- [ ] Nucleo: riconoscere la disposizione (due tracce, coppia di file, anteprima affiancata), trovare il file gemello `_10_` partendo da `_00_` e viceversa, nuovo tipo di proiezione "doppio fisheye" in `projection.rs`
+- [ ] Nucleo: configurare mpv per unire i due obiettivi (tracce o file gemello) e tornare alle impostazioni normali al file successivo
+- [ ] Nucleo: shader doppio fisheye → prospettica con campo visivo, ordine e rotazione per lente e fusione morbida nella zona di sovrapposizione; calibrazione `offset_v3` quando c'è, altrimenti valori predefiniti per modello
+- [ ] Nucleo: unire le parti di una registrazione lunga in un'unica linea del tempo (playlist EDL di mpv), condiviso con i capitoli GoPro e DJI di 3.T
+- [ ] Formati: `insv` tra le estensioni video (`core/src/formats.rs` e test sui conteggi), finestra Apri, associazioni dell'installer, `setup/testdata/inno-registry.txt`, `docs/core-spec.md`, `docs/windows-app-spec.md` e conteggio sul sito
+- [ ] Playlist della cartella: una registrazione compare una volta sola (nascondere `_10_` quando c'è `_00_`, e l'anteprima `LRV_..._11_...insv` o `.lrv` quando c'è l'originale; l'anteprima da sola si apre comunque, a 360° come l'originale)
+- [ ] Miniature della barra di avanzamento: vista cucita o almeno un obiettivo, non i due cerchi
+- [ ] Windows: trascinamento, zoom, bussola e voce di menu di 3.D anche per il doppio fisheye; avviso chiaro se manca il file gemello (la panoramica mostra solo la metà dell'obiettivo presente, il resto nero)
+- [ ] Verifica: test e clippy; prova con file veri di più modelli; fluidità del trascinamento a 5,7K e 8K; tempi di avvio dei video normali invariati
+- [ ] Release e sito aggiornati
+
+### 3.T Altri formati delle videocamere
+
+- Richiesta del 2026-12-18: valutare i formati "strani" più diffusi oltre a Insta360 (GoPro, RED e simili). Le voci sotto sono in ordine di quante persone li incontrano; quali fare e in che ordine si decide con l'utente prima di iniziare.
+- Già coperti: molte estensioni sono già riconosciute (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), e gpu-next di mpv gestisce già HDR, HLG e lo strato base Dolby Vision. Mancano `.360` (GoPro MAX), `.osv` (DJI Osmo 360), `.lrf` (anteprime DJI) e `.mod` (videocamere JVC).
+- Esclusi per un lettore gratuito per tutti: RED `.r3d`, ARRIRAW `.ari`, Canon `.crm`, Sony X-OCN. Servono SDK proprietari con licenze di ridistribuzione non chiare, e chi li usa lavora con programmi professionali. Blackmagic `.braw` solo se l'SDK gratuito si può ridistribuire. ProRes RAW è letto da FFmpeg 8: verificare la versione inclusa.
+- Le voci segnate "da verificare" vengono da ricerche rapide sul web, non da prove.
+
+- [ ] Decidere con l'utente quali voci fare e in che ordine
+- [ ] Registrazioni divise in capitoli (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): riconoscerle nella cartella e riprodurle come un unico video con una sola linea del tempo (EDL di mpv)
+- [ ] GoPro MAX `.360`: due tracce in proiezione EAC (cubo equi-angolare), shader EAC con la stessa unione delle tracce di 3.S; orientamento dalla traccia GPMF (da verificare)
+- [ ] Video in log (DJI D-Log e D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): voce per correggere i colori verso Rec.709 con una LUT; licenze delle LUT dei produttori da verificare
+- [ ] AVCHD: aprire la cartella `BDMV` e unire le clip spezzate; aggiungere `.mod`
+- [ ] Foto in movimento: Live Photo iPhone (`.mov` accanto a `.heic`) e foto Samsung e Google con video incorporato (`.jpg` con MP4 in coda): riprodurre la parte video
+- [ ] DJI Osmo 360 `.osv` e anteprime `.lrf`: prima la riproduzione delle tracce, poi la cucitura con lo shader di 3.S (da verificare con un file vero)
+- [ ] Video spaziali iPhone (MV-HEVC): almeno la vista base; vista stereo se FFmpeg la decodifica (da verificare)
+- [ ] Blackmagic `.braw`, solo se l'SDK si può ridistribuire gratuitamente
+- [ ] Avviso chiaro per i RAW non supportati (`.r3d`, `.ari`, `.crm`) al posto di un errore generico
+
 ### 3.U Traduzione automatica dei sottotitoli
 
 - Richiesta del 2026-12-18: se i sottotitoli mostrati sono in una lingua diversa da quella scelta, Lanterna propone la traduzione con IA; con l'opzione attiva la fa da sola e mostra la traccia tradotta, l'originale resta selezionabile.
