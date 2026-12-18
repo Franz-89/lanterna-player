@@ -916,9 +916,12 @@ impl Inner {
                 self.menus_file_changed();
             }
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
-            Update::SlowPlayback => {
+            // A late verdict about the file that is being replaced says nothing about the next one.
+            Update::SlowPlayback if self.s.borrow().loading == 0 => {
                 self.osd_warning(|| strings::text(Key::OsdInsta360Slow).to_owned())
             }
+            Update::SlowPlayback => {}
+            Update::LevelApplied => self.video.redraw(),
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(reason) => {

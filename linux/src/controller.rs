@@ -96,6 +96,8 @@ enum Raw {
     Playlist,
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     SlowPlayback,
+    /// The player has the new horizon levelling setting.
+    LevelApplied,
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -341,6 +343,9 @@ pub enum Update {
     PreviewLoaded(MediaInfo),
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
+    /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
+    /// differently.
+    LevelApplied,
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -675,6 +680,7 @@ impl Controller {
                 }
                 Raw::Playlist => self.notify(&Update::Playlist),
                 Raw::SlowPlayback => self.notify(&Update::SlowPlayback),
+                Raw::LevelApplied => self.notify(&Update::LevelApplied),
                 Raw::Recent {
                     generation,
                     entries,
@@ -1074,7 +1080,16 @@ impl Controller {
             old.remember_recent != new.remember_recent,
         );
         let remember = new.remember_recent;
-        self.run("update settings", None, move |p| p.update_settings(new));
+        let level_changed = old.level_horizon != new.level_horizon;
+        let bridge = self.bridge.clone();
+        self.run("update settings", None, move |p| {
+            p.update_settings(new)?;
+            // The 360 pass reads the levelling from the player: drawn again only once it has it.
+            if level_changed {
+                bridge.push(Raw::LevelApplied);
+            }
+            Ok(())
+        });
         self.schedule_save();
         if device_changed {
             self.device_fallback.set(false);

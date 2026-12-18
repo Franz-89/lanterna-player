@@ -25,6 +25,9 @@ use crate::theme::{self, Color};
 /// Top of the OSD pill under the header bar.
 pub const OSD_TOP_UNDER_HEADER: f32 = 54.0;
 
+/// Top of the OSD pill in picture-in-picture.
+const OSD_TOP_PIP: f32 = 8.0;
+
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
 pub struct Tooltip {
@@ -713,6 +716,9 @@ fn osd_top(m: &Model, w: f32, h: f32) -> f32 {
     if m.empty {
         let rows = super::empty::visible_rows((w, h), m.recent_count);
         super::empty::osd_top(h, m.header_visible, rows)
+    } else if m.pip {
+        // The small window has no room to spare above the picture (like Windows).
+        OSD_TOP_PIP
     } else if m.header_visible {
         lerp(theme::OSD_TOP, OSD_TOP_UNDER_HEADER, m.controls_t)
     } else {

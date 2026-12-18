@@ -103,14 +103,11 @@ const UNIFORMS: [&std::ffi::CStr; 19] = [
 /// The view, the projection and the rotation that levels the picture (the identity when it is not
 /// levelled) while the video is a sphere, `None` for a flat video.
 pub fn active(player: &Player) -> Option<(ViewState, Projection, Rotation)> {
-    let projection = player.projection();
-    projection.is_360().then(|| {
-        (
-            player.view(),
-            projection,
-            player.level().unwrap_or(IDENTITY),
-        )
-    })
+    // Read together, so a new file's lenses never meet the previous file's levelling.
+    let (view, projection, level) = player.sphere_view();
+    projection
+        .is_360()
+        .then(|| (view, projection, level.unwrap_or(IDENTITY)))
 }
 
 pub struct SpherePass {
@@ -939,8 +936,8 @@ pub(crate) mod tests {
             }
         }
         // A camera tilted by 20 degrees about the line of sight, levelled: the same view comes out
-        // turned. What is straight ahead stays (red), the picture around it is not the unlevelled
-        // one.
+        // turned. What is straight ahead stays (red); the turn brings the green east face into the
+        // bottom-right corner (not the top-right one), where the unlevelled view is all red.
         let (s, c) = 20f64.to_radians().sin_cos();
         let tilt = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
         let pair = samples.join(files[0].1);
@@ -960,10 +957,19 @@ pub(crate) mod tests {
             "{}",
             out.display()
         );
-        assert_ne!(
-            plain,
-            levelled,
-            "{}: the levelling turned nothing",
+        let (bottom_right, top_right) = ((945, 480), (945, 60));
+        assert_eq!(
+            colour_at(&plain, bottom_right.0, bottom_right.1),
+            'r',
+            "insv-pair-front.png"
+        );
+        assert_eq!(
+            (
+                colour_at(&levelled, bottom_right.0, bottom_right.1),
+                colour_at(&levelled, top_right.0, top_right.1),
+            ),
+            ('g', 'r'),
+            "{}: the levelling turns the view the wrong way",
             out.display()
         );
         gdk::GLContext::clear_current();

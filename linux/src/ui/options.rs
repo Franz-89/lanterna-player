@@ -71,8 +71,8 @@ impl Inner {
     /// 360 menu: levelling of the horizon of Insta360 videos on or off. The picture is projected
     /// here, so it is drawn again at once, even when paused.
     pub(super) fn toggle_level_horizon(self: &Rc<Self>) {
+        // The picture is drawn again when the player has the setting (`Update::LevelApplied`).
         self.change_settings(|s| s.level_horizon = !s.level_horizon);
-        self.video.redraw();
     }
 
     /// D: clearer dialogue on or off.
