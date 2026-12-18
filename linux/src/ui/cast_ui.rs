@@ -300,6 +300,13 @@ impl Inner {
         };
         let path = PathBuf::from(&info.path);
         let st = self.controller.state();
+        // Near the end (the limit the resume uses) the TV starts from the beginning.
+        let start_at =
+            if lanterna_core::ResumeRules::default().is_near_end(st.position, st.duration) {
+                0.0
+            } else {
+                st.position
+            };
         let id = {
             let mut c = self.cast.borrow_mut();
             let id = c.next_session;
@@ -314,7 +321,7 @@ impl Inner {
             id,
             device.clone(),
             path.clone(),
-            Machine::new(st.position, st.duration),
+            Machine::new(start_at, st.duration),
             st.volume.clamp(0.0, 100.0),
             st.paused,
             sleep,
@@ -324,12 +331,12 @@ impl Inner {
             Arc::clone(&active.cancel),
             Arc::clone(&active.recasts),
         );
-        let job = self.cast_job(id, &device, path, &slot, &cancel, st.position);
+        let job = self.cast_job(id, &device, path, &slot, &cancel, start_at);
         log::info!(
             "cast: starting on {} ({}) at {:.1} s",
             device.name,
             device.ip,
-            st.position
+            start_at
         );
         self.cast.borrow_mut().active = Some(active);
         // The picture stays where it is while the TV plays; the file is not unloaded.
