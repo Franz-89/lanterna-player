@@ -1177,7 +1177,7 @@ impl App {
                         info.tracks = tracks;
                     }
                 }
-                CoreEvent::Projection(p) => self.on_projection(p),
+                CoreEvent::Projection(p) => self.on_projection(*p),
                 CoreEvent::Ended(reason) => self.on_ended(reason),
                 CoreEvent::Error(msg) => self.on_error(&msg),
                 CoreEvent::FirstFrame => {

@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::insta360;
+use crate::{dji, insta360};
 
 /// How the picture maps onto the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +81,12 @@ pub struct Projection {
 /// One fisheye lens of a dual-fisheye frame. Positions are normalised over the whole side-by-side
 /// frame (`u` 0..1 across its width, `v` 0..1 down its height); angles are degrees.
 ///
-/// The lens model is equidistant: a ray at angle `theta` from the lens axis lands at
-/// `radius * theta / half_fov` from the centre, in the direction of the ray around the axis.
+/// The lens model is a polynomial in the angle `theta` of a ray from the lens axis: it lands at
+/// `radius * theta_d / half_fov` from the centre (in the direction of the ray around the axis) with
+/// `theta_d = theta * (1 + k1 theta^2 + ... + k5 theta^10)`, theta in radians. With `k` all zero this
+/// is the equidistant model: `radius` is the image radius at `half_fov`. With a polynomial it is only
+/// a scale (a focal length in disguise: `radius * H / half_fov` pixels per radian), not the radius of
+/// the image circle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FisheyeLens {
     /// Centre of the circle.
@@ -97,6 +101,8 @@ pub struct FisheyeLens {
     pub roll: f64,
     /// Angle from the axis to the edge of the image circle (half the field of view).
     pub half_fov: f64,
+    /// Distortion polynomial `k1 ..= k5` (see above); all zero is equidistant.
+    pub k: [f64; 5],
 }
 
 /// Geometry of a dual-fisheye frame: lens 1 (left half) looks forward, lens 2 (right half) backward.
@@ -220,7 +226,7 @@ impl DualFisheye {
     /// `fov` degrees across, lens 2 looking backward, nothing rotated.
     pub fn nominal(fov: f64) -> DualFisheye {
         let half_fov = if fov.is_finite() { (fov * 0.5).clamp(60.0, 140.0) } else { 100.0 };
-        let lens = |u: f64, yaw: f64| FisheyeLens { u, v: 0.5, radius: 0.5, yaw, pitch: 0.0, roll: 0.0, half_fov };
+        let lens = |u: f64, yaw: f64| FisheyeLens { u, v: 0.5, radius: 0.5, yaw, pitch: 0.0, roll: 0.0, half_fov, k: [0.0; 5] };
         DualFisheye { lenses: [lens(0.25, 0.0), lens(0.75, 180.0)], level: None }
     }
 
@@ -282,6 +288,51 @@ impl DualFisheye {
                     ..nominal.lenses[i]
                 };
             }
+        }
+        out
+    }
+}
+
+impl DualFisheye {
+    /// The geometry of a DJI Osmo 360 calibration ([`dji::Calibration`]: lens 0 = video track 0 = the
+    /// left half of the merged frame). Each lens image is `width` x `height` pixels of its own track, and
+    /// the merged frame is the two side by side, so with `H` = `height`:
+    /// - `u = (cx + i W) / 2W`, `v = cy / H` (lens `i` = 0 or 1), whatever size the track was coded at,
+    ///   because the calibration size is the reference;
+    /// - `radius = fx * radians(half_fov) / H`, which makes the shader's `radius * H / half_fov`
+    ///   equal `fx` pixels per radian (a scale here, not the radius of the image circle);
+    /// - `half_fov` is the usable field of the polynomial ([`dji::LensModel::usable_half_fov`]);
+    /// - the angles come from [`dji::view_angles`], and `k` is the polynomial.
+    ///
+    /// A calibration with out-of-range values in either lens gives the nominal geometry for both:
+    /// lenses of two different models do not make a sphere. No `level`: the camera's attitude is not
+    /// used (see [`dji::read_motion`]).
+    pub fn from_dji(cal: &dji::Calibration) -> DualFisheye {
+        let nominal = DualFisheye::nominal(200.0);
+        let mut out = nominal;
+        for (i, l) in cal.lenses.iter().enumerate() {
+            let Some(half_fov) = l.usable_half_fov() else { return nominal };
+            let (cx, cy, radius) = (l.cx / l.width, l.cy / l.height, l.fx * half_fov.to_radians() / l.height);
+            let (yaw, pitch, roll) = dji::view_angles(l.yaw, l.pitch, l.roll);
+            let sane = (0.25..=0.75).contains(&cx)
+                && (0.25..=0.75).contains(&cy)
+                && (0.2..=1.0).contains(&radius)
+                && (60.0..=140.0).contains(&half_fov)
+                && l.k.iter().all(|k| k.is_finite() && k.abs() <= 10.0)
+                && [yaw, pitch, roll].iter().all(|a| a.is_finite());
+            if !sane {
+                return nominal;
+            }
+            out.lenses[i] = FisheyeLens {
+                u: (cx + i as f64) * 0.5,
+                v: cy,
+                radius,
+                yaw: wrap_degrees(yaw),
+                pitch,
+                roll: wrap_degrees(roll),
+                half_fov,
+                k: l.k,
+            };
         }
         out
     }
@@ -462,7 +513,8 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
                 None => lenses,
             }
         }
-        _ => DualFisheye::nominal(200.0),
+        // A DJI Osmo 360 (`.osv`, no trailer) carries its calibration in the `djmd` data track.
+        _ => dji::read_calibration(path).map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_dji(&c)),
     };
     Some(Projection::dual_fisheye(lenses))
 }
@@ -1364,7 +1416,7 @@ mod tests {
     #[test]
     fn dual_fisheye_nominal_and_damaged_calibration() {
         let n = DualFisheye::nominal(200.0);
-        assert_eq!(n.lenses[0], FisheyeLens { u: 0.25, v: 0.5, radius: 0.5, yaw: 0.0, pitch: 0.0, roll: 0.0, half_fov: 100.0 });
+        assert_eq!(n.lenses[0], FisheyeLens { u: 0.25, v: 0.5, radius: 0.5, yaw: 0.0, pitch: 0.0, roll: 0.0, half_fov: 100.0, k: [0.0; 5] });
         assert_eq!(n.lenses[1], FisheyeLens { u: 0.75, yaw: 180.0, ..n.lenses[0] });
         assert_eq!(DualFisheye::nominal(f64::NAN).lenses[0].half_fov, 100.0);
         // A lens with absurd values falls back to the nominal lens; the other keeps its calibration.
@@ -1545,6 +1597,84 @@ mod tests {
             // The X4's 8000 x 6000 sensor images: the circles sit in the middle of each video track.
             assert!((found.lenses[0].u - 0.25).abs() < 0.001 && (found.lenses[1].u - 0.75).abs() < 0.001, "{found:?}");
         }
+    }
+
+    fn dji_lens(fx: f64, cx: f64, cy: f64, k: [f64; 5], angles: (f64, f64, f64)) -> dji::LensModel {
+        dji::LensModel { fx, fy: fx, cx, cy, k, width: 3840.0, height: 3840.0, yaw: angles.0, pitch: angles.1, roll: angles.2 }
+    }
+
+    fn dji_calibration() -> dji::Calibration {
+        dji::Calibration {
+            lenses: [
+                dji_lens(1046.38, 1920.85, 1916.73, [0.068134, -0.013797, 0.0117944, -0.00733225, 0.00104408], (179.546, 90.6169, -1.35563)),
+                dji_lens(1048.03, 1910.77, 1916.24, [0.0644356, -0.00886799, 0.00849704, -0.00639127, 0.000955506], (-0.522708, 90.5975, 0.403851)),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_dji_calibration_places_both_lenses_in_the_merged_frame() {
+        let g = DualFisheye::from_dji(&dji_calibration());
+        assert_eq!(g.level, None);
+        let (a, b) = (g.lenses[0], g.lenses[1]);
+        // Track 0 left, track 1 right; u = (cx + i W) / 2W, v = cy / H.
+        assert!((a.u - 1920.85 / 7680.0).abs() < 1e-9 && (b.u - (1910.77 + 3840.0) / 7680.0).abs() < 1e-9);
+        assert!((a.v - 1916.73 / 3840.0).abs() < 1e-9 && (b.v - 1916.24 / 3840.0).abs() < 1e-9);
+        assert!((a.half_fov - 99.11).abs() < 0.011 && (b.half_fov - 98.56).abs() < 0.011);
+        // radius * H / half_fov is the focal length in pixels per radian.
+        assert!((a.radius * 3840.0 / a.half_fov.to_radians() - 1046.38).abs() < 1e-6);
+        assert!((b.radius * 3840.0 / b.half_fov.to_radians() - 1048.03).abs() < 1e-6);
+        let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-3, "{got} {want}");
+        close(a.yaw, -179.5607);
+        close(a.pitch, 0.6275);
+        close(a.roll, -1.3557);
+        close(b.yaw, 0.5185);
+        close(b.pitch, 0.6012);
+        close(b.roll, -0.4039);
+        assert_eq!(a.k, [0.068134, -0.013797, 0.0117944, -0.00733225, 0.00104408]);
+        assert_eq!(DualFisheye::nominal(200.0).lenses[0].k, [0.0; 5]);
+    }
+
+    #[test]
+    fn an_unusable_dji_calibration_falls_back_to_the_nominal_lenses() {
+        let nominal = DualFisheye::nominal(200.0);
+        let mut c = dji_calibration();
+        c.lenses[1].fx = 100.0; // the polynomial never reaches the edge of the image
+        assert_eq!(DualFisheye::from_dji(&c), nominal);
+        let mut c = dji_calibration();
+        c.lenses[0].cx = 3000.0; // centre far from the middle
+        assert_eq!(DualFisheye::from_dji(&c), nominal);
+        let mut c = dji_calibration();
+        c.lenses[0].k[0] = f64::NAN;
+        assert_eq!(DualFisheye::from_dji(&c), nominal);
+    }
+
+    #[test]
+    fn the_real_osmo_360_clip_is_a_calibrated_dual_fisheye() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        let p = dir.join("dji-osmo360/CAM_20250715191201_0003_D.OSV");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        let found = detect(&p).expect("projection").lenses.expect("lenses");
+        assert_eq!(found.level, None);
+        assert!(!Projection::dual_fisheye(found).can_level());
+        let (a, b) = (found.lenses[0], found.lenses[1]);
+        let near = |got: f64, want: f64, tol: f64| assert!((got - want).abs() <= tol, "{got} {want}");
+        near(a.yaw, -179.5607, 2e-3);
+        near(a.pitch, 0.6275, 2e-3);
+        near(a.roll, -1.3557, 2e-3);
+        near(b.yaw, 0.5185, 2e-3);
+        near(b.pitch, 0.6012, 2e-3);
+        near(b.roll, -0.4039, 2e-3);
+        near(a.u, 1920.85 / 7680.0, 1e-5);
+        near(b.u, (1910.77 + 3840.0) / 7680.0, 1e-5);
+        near(a.v, 1916.73 / 3840.0, 1e-5);
+        near(b.v, 1916.24 / 3840.0, 1e-5);
+        near(a.half_fov, 99.11, 0.011);
+        near(b.half_fov, 98.56, 0.011);
+        assert!(a.k[0] > 0.06 && b.k[0] > 0.06);
     }
 
     #[test]

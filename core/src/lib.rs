@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 pub mod cast;
+pub mod dji;
 pub mod error;
 pub mod formats;
 pub mod insta360;
