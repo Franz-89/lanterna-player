@@ -1650,7 +1650,7 @@ fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
         assert_merged_and_playing(&f, &info);
         assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
         assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
-        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "auto-copy-safe");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
         assert_eq!(f.player.mpv_property("current-tracks/audio/id").unwrap(), "1");
         f.player.shutdown();
     });

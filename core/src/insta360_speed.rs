@@ -13,6 +13,11 @@
 //! | X3 pair 5760x2880 29.97 fps | 1.00 | 0.00 s |
 //! | X5, two HEVC 3840² tracks at 25 fps | 1.00 at first, then 0.40-0.49 | grows by 0.5 s a second once slow |
 //!
+//! The X5 row is with `d3d11va-copy`; with `d3d12va-copy`, which merged files now use first (see
+//! `insta360_open`), the X5 holds 1.00 with no dropped frames. The check still matters for PCs whose
+//! GPU decodes slower, and for 10-bit files such as the DJI Osmo 360, where copying and stacking two
+//! 10-bit 3840² pictures on the CPU (0.8x in FFmpeg) is slower than decoding them (1.6x).
+//!
 //! The X5 does not fall behind at once: it plays in real time for the first 3 to 16 seconds (it
 //! varied between runs of the same file), then settles at about 0.45x. So the check is not taken once
 //! after the start: it runs while the file plays and looks at the last [`WINDOW`] seconds each time.
