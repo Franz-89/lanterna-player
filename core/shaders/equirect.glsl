@@ -293,11 +293,11 @@ vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
 // w = source texels per radian along the ray's worst direction (for the filter choice).
 vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float hfov) {
     vec3 q = to_lens(d, yaw, pitch, roll);
-    float th = acos(clamp(q.z, -1.0, 1.0));
+    float l = length(q.xy);
+    float th = atan(l, q.z);                              // angle off the axis, exact near both poles
     float hf = radians(hfov);
     if (th >= hf) return vec4(0.0);
     float rho = r * th / hf * HOOKED_size.y;              // pixels from the centre
-    float l = length(q.xy);
     vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
     vec2 uv = c + dir * rho / HOOKED_size;
     // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
@@ -316,9 +316,9 @@ vec4 lens2_uv(vec3 d) {
     return lens_uv(d, vec2(eq_l2_u, eq_l2_v), eq_l2_r, eq_l2_yaw, eq_l2_pitch, eq_l2_roll, eq_l2_hfov);
 }
 
-// Blended colour of world direction d; cubic for magnified sources, bilinear otherwise.
-vec4 dual_sample(vec3 d, bool cubic) {
-    vec4 a = lens1_uv(d), b = lens2_uv(d);
+// Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
+// sources, bilinear otherwise.
+vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
     float wsum = a.z + b.z;
     if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
     vec4 c = vec4(0.0);
@@ -333,13 +333,18 @@ vec4 dual_sample(vec3 d, bool cubic) {
     return vec4(c.rgb / wsum, 1.0);
 }
 
+// Blended colour of world direction d.
+vec4 dual_sample(vec3 d, bool cubic) {
+    return dual_blend(lens1_uv(d), lens2_uv(d), cubic);
+}
+
 vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
     vec3 d0 = ray(pos, aspect);
     float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
                     acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
     vec4 a = lens1_uv(d0), b = lens2_uv(d0);
     float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
-    if (s <= 1.0) return dual_sample(d0, true);
+    if (s <= 1.0) return dual_blend(a, b, true);
     int n = int(clamp(ceil(s), 2.0, 4.0));
     vec4 sum = vec4(0.0);
     for (int j = 0; j < n; j++) {
