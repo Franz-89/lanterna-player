@@ -760,14 +760,16 @@
 - Confronto fatto il 2026-12-17 su `initial-development` alla 0.4.0 (80 commit dopo l'ultimo allineamento). Su Windows sono complete: 3.E audio e altri formati, 3.F aggiornamenti automatici, 3.H dimensione della finestra, 3.I lingue, 3.J installer, 3.L trasmissione alla TV (DLNA), più il salvataggio della posizione alla fine della sessione. 3.N–3.R sono solo progetto anche su Windows: si portano quando Windows li avrà fatti.
 - Solo Windows, niente da portare: installer in Rust (3.J), aggiornamenti automatici (3.F: su Linux li fa Flatpak/Flathub, quindi niente interruttore nelle impostazioni), registro e tipi di file di Esplora risorse, SMTC (su Linux c'è MPRIS), regola del firewall di Windows.
 - Le tabelle dei testi restano una sola: Linux legge `windows-kit/i18n/*.toml` (stesse chiavi e stessi testi di Windows) e aggiunge le chiavi solo Linux da `linux/i18n/*.toml`. La crate `lanterna-kit` non si usa su Linux perché dipende da Direct2D e dal registro.
+- 3.N, 3.Q (parte Windows) e 3.R non sono ancora fatti su Windows: si portano quando lo saranno.
 - [x] Passo 24: unione di `initial-development` in `linux-development`; nucleo e app Linux compilano, test del nucleo passano nella VM.
 - [ ] Passo 25: lingue dell'interfaccia (dieci lingue, impostazione Lingua con Automatico, cambio immediato, lingua di sistema da `LANGUAGE`/`LC_ALL`/`LC_MESSAGES`/`LANG`; voci del file `.desktop` e dei metadati AppStream tradotte).
 - [ ] Passo 26: audio e nuovi formati (finestra compatta con copertina, schermo intero audio, PiP/360°/anteprime/rapporto d'aspetto/screenshot disattivati, filtri della finestra Apri, `MimeType` audio e video nuovi nel `.desktop`, MPRIS con artista, album e copertina, ripresa audio solo da 20 minuti).
 - [ ] Passo 27: dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata) con la riga nelle impostazioni.
 - [ ] Passo 28: posizione di ripresa salvata quando la sessione finisce (spegnimento, uscita dalla sessione, `SIGTERM`/`SIGHUP`/`SIGINT`).
 - [ ] Passo 29: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli in SRT; `ffmpeg` del sistema o del Flatpak, codifica VA-API o software; permessi di rete del Flatpak).
-- [ ] Passo 30: secondo allineamento: unione dei nuovi lavori di `initial-development` (3.O interfaccia con sottomenu e tasti nuovi, 3.P funzioni di uso comune) e loro parte Linux, per quanto fatto su Windows.
-- [ ] Passo 31: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
+- [ ] Passo 30: unione di Windows 0.5.0 e interfaccia 3.O su Linux (menu contestuale riordinato con i sottomenu come Windows, riquadro dei tasti F1 generato dalla tabella dei tasti, finestre di conferma scure).
+- [ ] Passo 31: funzioni di uso comune 3.P su Linux (ritardo di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, dispositivo di uscita audio, dialoghi più chiari, file recenti nella schermata vuota e nel menu con l'impostazione, più file trascinati come playlist, impostazioni divise in gruppi).
+- [ ] Passo 32: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
 
 ### 6.E In attesa dell'utente
 
