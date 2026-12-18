@@ -575,6 +575,51 @@
 - Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
 - [x] Release e sito aggiornati (0.7.0, 2026-12-18)
 
+### 3.U Traduzione automatica dei sottotitoli
+
+- Richiesta del 2026-12-18: se i sottotitoli mostrati sono in una lingua diversa da quella scelta, Lanterna propone la traduzione con IA; con l'opzione attiva la fa da sola e mostra la traccia tradotta, l'originale resta selezionabile.
+- Design approvato: `docs/superpowers/specs/2026-12-18-auto-translate-subtitles-design.md` (leggerlo prima di ogni passo; le decisioni prese dopo la revisione sono nella sezione "Calls made after the builder check").
+- Architettura: la decisione sta in funzioni pure in `windows/src/speech/auto.rs` con test; lo stato per file e il flusso in `windows/src/app/auto_translate_ui.rs`; i dialoghi bloccanti girano su un thread e rispondono con eventi, come oggi.
+- Le scelte dell'utente si segnalano esplicitamente: menu `Action::Subtitle` (`menu_ui.rs`), tasto `S` (`cycle_subtitles` in `app.rs`) e modalità sottotitoli nelle impostazioni chiamano `auto_user_chose_subtitle()`; le selezioni di Lanterna passano da `swap_track`, che non scrive `FilePrefs`.
+- Comandi di verifica: `cargo test --workspace` e `cargo clippy --all-targets` senza avvisi; le prove dell'interfaccia mandano messaggi alla finestra e la catturano, senza input globale.
+- Testi nuovi (it.toml è il riferimento; le altre nove lingue le traduce Codex): `translate_ask_text` con `{source}` e `{target}`, `translate_ask_yes`, `translate_ask_no`, `translate_ask_never`, `setting_translate_auto`, `setting_translate_auto_hint` (avverte del credito dei servizi online), `translate_working` ("Traduzione dei sottotitoli…").
+
+- [ ] Logica pura in `windows/src/speech/auto.rs`, con test
+  - `known_language(tag: Option<&str>) -> Option<&str>`: `None` per tag assente, vuoto, `und`, `mis`, `mul`, `zxx`.
+  - `needs_translation(&Need) -> bool` con `Need { selected_lang: Option<String>, selected_is_text: bool, other_langs: Vec<Option<String>>, target: String, available: bool }` (`available` = file locale e niente TV): vero solo con le quattro condizioni del design.
+  - `decide(&Inputs) -> AutoAction` con `AutoAction { Nothing, Ask, Start }` e `Inputs { needed, option_on, never_ask, engine_ready, dialog_open, file: FileState }`, `FileState { asked, declined, took_over, started }`: Ask solo a opzione spenta, mai due volte per file, mai con un dialogo aperto; Start solo a opzione accesa e motore pronto; niente dopo `took_over`.
+  - `position_covered(covered: &[(f64, f64)], position: f64) -> bool` con la tolleranza `planner::GAP_EPS`.
+  - Test: tag sconosciuti, stessa lingua con codici diversi (`eng`/`en`), traccia nella lingua di destinazione già presente, sottotitoli a immagini, "No" e "Non chiedere più", motore non pronto con opzione accesa (nessun Ask), posizione al bordo di un tratto.
+- [ ] Impostazioni nel nucleo: `translate_auto: bool` e `translate_never_ask: bool` in `core/src/settings.rs`, entrambi `false` in `for_language`; test che il file salvato e riletto li conservi e che un file vecchio senza i campi si legga con `false`
+- [ ] Finestra di conferma con casella "Non chiedere più"
+  - `confirm::show_with_check(owner, text, buttons, check: &str) -> windows::core::Result<(bool, bool)>` (risposta, casella) e `dialogs::ask_with_check(...) -> (bool, bool)` con ripiego senza casella su `MessageBoxW`; nuovo `Buttons::Translate` con etichette `translate_ask_yes` / `translate_ask_no`.
+  - La casella sta tra il testo e i pulsanti in `Layout`; il Tab passa per tre fermate; Spazio cambia la casella.
+  - Test del layout (casella sotto il testo, sopra i pulsanti, finestra più alta di `BUTTON_H` più la casella); prova visiva catturando la finestra.
+- [ ] Motore pronto senza dialoghi
+  - `engine_ready(engine, gpu: Option<Gpu>, missing_local: bool, online_usable: bool, notice_ok: bool) -> bool` in `auto.rs`, con test; la GPU si rileva una volta per sessione su un thread (`TranslateEvent::Gpu(Gpu)`), finché non è nota il motore locale non è pronto.
+  - L'avvio automatico non passa dal ramo di `translate_launch` che apre `translation_setup`.
+- [ ] Flusso domanda e avvio in `windows/src/app/auto_translate_ui.rs`
+  - `auto_check()` chiamato da `on_loaded`, da `on_state` (dopo `translate_state`) e quando la traccia generata ottiene la lingua (`SpeechEvent::Track` e `Cached`); applica `decide`.
+  - Ask: thread con `dialogs::ask_with_check`, risposta come `TranslateEvent::AutoAnswer { path, yes, never }`. No: `declined` per il file; casella spuntata: `translate_never_ask = true` salvato.
+  - Sì (e accensione dalle impostazioni): `translate_auto = true` salvato e avvio con il segno `enabling`. `Finished` con `Declined`, `Cancelled` o `Failed(Download)` di una corsa `enabling`, o `SetupDone(None)` mentre `enabling`, riportano `translate_auto = false` e salvano. Motore locale senza scheda dedicata: si apre `translation_setup` e, se completato, il motore diventa `Online`.
+  - Fermare a mano una traduzione automatica (menu Traduci) segna `took_over` per il file: nulla riparte né si riseleziona fino al prossimo caricamento.
+  - Test sulle transizioni dello stato per file che non richiedono la finestra (funzioni in `auto.rs`).
+- [ ] Nascondere l'originale durante l'attesa
+  - `Player::set_subtitle_visibility(&self, visible: bool) -> Result<()>` in `core/src/player.rs` (proprietà `sub-visibility`, nessuna scrittura in `FilePrefs`), rimessa visibile a ogni caricamento di file; test d'integrazione che legge la proprietà.
+  - All'avvio automatico: nascosta; a `TrackAdded` con id della traccia tradotta: selezionata via `swap_track` e di nuovo visibile; a `Finished` non riuscito, annullamento o `auto_user_chose_subtitle()`: visibile subito, `took_over` per il file, la traccia tradotta arriva senza selezione.
+- [ ] Traduzioni già salvate all'apertura
+  - `translate::check_cache(dirs, media, target, source_tag) -> Option<PathBuf>` su un thread, evento `TranslateEvent::Cached { path, srt, target }`; per le tracce del video il tag si ricava come in `translate_resolve_source` (`e<ff_index>` o `file_tag`), per i generati dalla chiave della voce generata quando compare.
+  - La traccia si aggiunge sempre, selezionata solo con l'opzione accesa (e poi riprende la traduzione di ciò che manca); conta come traccia nella lingua di destinazione per la domanda.
+  - Test con una cache finta in una cartella temporanea, come in `translate.rs`.
+- [ ] Indicatore "Traduzione dei sottotitoli…"
+  - Il worker manda `TranslateEvent::Covered { session, ranges }` a ogni passo; l'indicatore si vede se una traduzione automatica è in corso e `position_covered` è falso.
+  - Nuova `Glass` in `ui/scene.rs` con anello che gira e testo `translate_working`, alimentata da `Ui::set_working(Option<&str>) -> bool`; timer suo (circa 30 fps) solo mentre è visibile.
+  - Posizione: in basso al centro, sopra la zona dei sottotitoli (`bar_top_inset_px` quando i controlli sono visibili), lontano da bussola e OSD; in Picture-in-Picture solo se non sta stretto. Decidere guardandolo con catture.
+- [ ] Impostazioni: `RowId::TranslateAuto = 20`, interruttore dopo `TranslationService` con il suggerimento sul credito (verificare che le righe a interruttore disegnino il suggerimento, altrimenti aggiungerlo); accenderlo con il motore non pronto avvia lo stesso flusso del "Sì"; aggiornare le liste dei test di `rows_for`
+- [ ] Testi nelle dieci lingue (Codex, poi `cargo build` che controlla chiavi e segnaposto)
+- [ ] Verifica: test e clippy; prove reali con un video con sottotitoli inglesi incorporati, uno con sottotitoli generati in inglese e uno già in italiano (nessuna domanda); domanda, "No", "Non chiedere più", "Sì" con configurazione annullata (opzione di nuovo spenta); nessun sottotitolo originale visibile durante l'attesa; indicatore dopo un salto avanti; riapertura con traduzione già salvata
+- [ ] Documentazione: `docs/windows-app-spec.md` (traduzione automatica) e `docs/verifiche-utente.md` per le prove sui film veri
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
