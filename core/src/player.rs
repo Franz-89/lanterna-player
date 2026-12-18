@@ -1098,6 +1098,14 @@ impl Player {
         lock(&self.shared.v360).view
     }
 
+    /// The rotation that levels the current picture before the view turns, for a host that projects
+    /// it itself (`render_api`): the camera's levelling of a dual-fisheye picture that carries one
+    /// while [`Settings::level_horizon`] is on, else `None`. The shader path applies the same one.
+    pub fn level(&self) -> Option<crate::projection::Rotation> {
+        let v = lock(&self.shared.v360);
+        crate::view360::level_rotation(&v.projection, v.level)
+    }
+
     /// Looks at `yaw` (to the right, wrapped to -180..=180) and `pitch` (up, clamped to +-90) with a
     /// horizontal field of view of `fov` degrees (clamped to 30..=120). Cheap and non-blocking: it
     /// only stores the value; a worker thread pushes the latest one to mpv, so calls at 60-120 Hz

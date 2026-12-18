@@ -165,6 +165,8 @@ pub enum Action {
     /// The 360 mode of the current file: `None` follows the file's metadata.
     Projection(Option<ProjectionOverride>),
     ResetView,
+    /// Level the horizon of Insta360 videos with the camera's motion data.
+    ToggleLevelHorizon,
     OpenFile,
     OpenSettings,
     OpenAbout,
@@ -289,6 +291,10 @@ pub struct MenuState {
     pub projection: Option<ProjectionOverride>,
     /// The video is being shown as a sphere.
     pub is_360: bool,
+    /// The setting that levels the horizon of Insta360 videos.
+    pub level_horizon: bool,
+    /// The current video carries the motion data that levels it.
+    pub can_level: bool,
     /// The compact Picture-in-Picture window is on: no panels there.
     pub pip: bool,
     /// The open file is audio: no aspect ratio, 360 view or Picture-in-Picture.
@@ -769,6 +775,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|(choice, _, label)| radio(Action::Projection(choice), label, s.projection == choice))
         .collect();
     spherical.push(Entry::Separator);
+    spherical.push(toggle(
+        Action::ToggleLevelHorizon,
+        strings::text(strings::Key::LevelHorizon),
+        s.level_horizon,
+        s.is_360 && s.can_level,
+        None,
+    ));
     spherical.push(plain(
         Action::ResetView,
         strings::reset_view(),
@@ -931,6 +944,8 @@ mod tests {
             aspect: Aspect::Wide16x9,
             projection: None,
             is_360: false,
+            level_horizon: false,
+            can_level: false,
             pip: false,
             audio_file: false,
             cast: CastMenu::default(),
@@ -1206,6 +1221,7 @@ mod tests {
                 strings::projection_on(),
                 strings::projection_on_180(),
                 strings::projection_off(),
+                strings::text(strings::Key::LevelHorizon),
                 strings::reset_view(),
             ]
         );
@@ -1236,6 +1252,34 @@ mod tests {
         );
         s.is_360 = true;
         assert!(reset(&items(&build(&s)[3])[3]));
+    }
+
+    #[test]
+    fn the_level_horizon_entry_follows_the_setting_and_needs_a_levelled_360_video() {
+        let level = |s: &MenuState| {
+            items(&items(&build(s)[3])[3]).iter().find_map(|i| match i {
+                Entry::Item {
+                    action: Action::ToggleLevelHorizon,
+                    checked,
+                    enabled,
+                    label,
+                    ..
+                } => {
+                    assert_eq!(label, strings::text(strings::Key::LevelHorizon));
+                    Some((*checked, *enabled))
+                }
+                _ => None,
+            })
+        };
+        let mut s = state();
+        s.level_horizon = true;
+        assert_eq!(level(&s), Some((true, false)), "not a 360 video");
+        s.is_360 = true;
+        assert_eq!(level(&s), Some((true, false)), "no motion data");
+        s.can_level = true;
+        assert_eq!(level(&s), Some((true, true)));
+        s.level_horizon = false;
+        assert_eq!(level(&s), Some((false, true)));
     }
 
     #[test]

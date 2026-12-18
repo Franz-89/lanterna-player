@@ -7,6 +7,7 @@
 //! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
+use lanterna_core::projection::{IDENTITY, Rotation};
 use lanterna_core::{DualFisheye, Player, Projection, ProjectionKind, ViewState};
 
 use crate::gl::GlLoader;
@@ -93,15 +94,23 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 16] = [
+const UNIFORMS: [&std::ffi::CStr; 19] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
-    c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot",
+    c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot", c"uLv0", c"uLv1",
+    c"uLv2",
 ];
 
-/// The view and the projection while the video is a sphere, `None` for a flat video.
-pub fn active(player: &Player) -> Option<(ViewState, Projection)> {
+/// The view, the projection and the rotation that levels the picture (the identity when it is not
+/// levelled) while the video is a sphere, `None` for a flat video.
+pub fn active(player: &Player) -> Option<(ViewState, Projection, Rotation)> {
     let projection = player.projection();
-    projection.is_360().then(|| (player.view(), projection))
+    projection.is_360().then(|| {
+        (
+            player.view(),
+            projection,
+            player.level().unwrap_or(IDENTITY),
+        )
+    })
 }
 
 pub struct SpherePass {
@@ -205,7 +214,7 @@ impl SpherePass {
     pub fn render(
         &mut self,
         player: &Player,
-        (view, projection): (ViewState, Projection),
+        (view, projection, level): (ViewState, Projection, Rotation),
         video: (u32, u32),
         target: i32,
         (width, height): (i32, i32),
@@ -236,7 +245,7 @@ impl SpherePass {
         let new_frame = player
             .render_frame(self.fbo as i32, self.size.0, self.size.1, false)
             .map_err(|e| format!("cannot draw the video: {e}"))?;
-        self.draw(&view, &projection, target, (width, height), flip);
+        self.draw(&view, &projection, level, target, (width, height), flip);
         Ok(new_frame)
     }
 
@@ -244,6 +253,7 @@ impl SpherePass {
         &self,
         view: &ViewState,
         projection: &Projection,
+        level: Rotation,
         target: i32,
         (width, height): (i32, i32),
         flip: bool,
@@ -291,6 +301,12 @@ impl SpherePass {
                     l.half_fov as f32,
                 );
                 (f.uniform3f)(rot, l.yaw as f32, l.pitch as f32, l.roll as f32);
+            }
+            // The levelling rotation, row by row (the identity when it is off), as the core gives
+            // its shader.
+            for (i, row) in level.iter().enumerate() {
+                let [x, y, z] = row.map(|v| v.clamp(-1.0, 1.0) as f32);
+                (f.uniform3f)(u(16 + i), x, y, z);
             }
             (f.bind_vertex_array)(self.vao);
             (f.draw_arrays)(TRIANGLES, 0, 3);
@@ -487,6 +503,9 @@ uniform int uFlip;
 uniform int uMode;
 uniform vec4 uL1Geo, uL2Geo;
 uniform vec3 uL1Rot, uL2Rot;
+// Levelling: the rows of the rotation from the levelled world to the camera (from its
+// accelerometer), applied before looking up the lenses; the identity when off.
+uniform vec3 uLv0, uLv1, uLv2;
 out vec4 fragColor;
 
 const float PI = 3.14159265358979;
@@ -551,6 +570,11 @@ vec4 fetch_cubic(vec2 uv) {
 
 // ---- dual fisheye (uMode 1) ----
 
+// World direction d in the camera frame: the levelling rotation, row by row.
+vec3 level(vec3 d) {
+    return vec3(dot(uLv0, d), dot(uLv1, d), dot(uLv2, d));
+}
+
 // World direction d in the frame of a lens looking at (yaw, pitch) and turned by roll about its axis.
 vec3 to_lens(vec3 d, vec3 rot) {
     float y = radians(rot.x), cy = cos(y), sy = sin(y);
@@ -594,12 +618,12 @@ vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
 // w = source texels per radian along the ray's worst direction (for the filter choice).
 vec4 lens_uv(vec3 d, vec4 geo, vec3 rot) {
     vec3 q = to_lens(d, rot);
-    float th = acos(clamp(q.z, -1.0, 1.0));
+    float l = length(q.xy);
+    float th = atan(l, q.z);                              // angle off the axis, exact near both poles
     float hfov = geo.w;
     float hf = radians(hfov);
     if (th >= hf) return vec4(0.0);
     float rho = geo.z * th / hf * uSize.y;
-    float l = length(q.xy);
     vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
     vec2 uv = geo.xy + dir * rho / uSize;
     // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
@@ -610,9 +634,9 @@ vec4 lens_uv(vec3 d, vec4 geo, vec3 rot) {
     return vec4(uv, w, tpr);
 }
 
-// Blended colour of world direction d; cubic for magnified sources, bilinear otherwise.
-vec4 dual_sample(vec3 d, bool cubic) {
-    vec4 a = lens_uv(d, uL1Geo, uL1Rot), b = lens_uv(d, uL2Geo, uL2Rot);
+// Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
+// sources, bilinear otherwise.
+vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
     float wsum = a.z + b.z;
     if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
     vec4 c = vec4(0.0);
@@ -627,19 +651,25 @@ vec4 dual_sample(vec3 d, bool cubic) {
     return vec4(c.rgb / wsum, 1.0);
 }
 
+// Blended colour of world direction d.
+vec4 dual_sample(vec3 d, bool cubic) {
+    return dual_blend(lens_uv(d, uL1Geo, uL1Rot), lens_uv(d, uL2Geo, uL2Rot), cubic);
+}
+
 vec4 main_dual(vec2 pos, vec2 px, float aspect) {
-    vec3 d0 = ray(pos, aspect);
-    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
-                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec3 r0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec3 d0 = level(r0);
     vec4 a = lens_uv(d0, uL1Geo, uL1Rot), b = lens_uv(d0, uL2Geo, uL2Rot);
     float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
-    if (s <= 1.0) return dual_sample(d0, true);
+    if (s <= 1.0) return dual_blend(a, b, true);
     int n = int(clamp(ceil(s), 2.0, 4.0));
     vec4 sum = vec4(0.0);
     for (int j = 0; j < n; j++) {
         for (int i = 0; i < n; i++) {
             vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
-            sum += dual_sample(ray(pos + o * px, aspect), false);
+            sum += dual_sample(level(ray(pos + o * px, aspect)), false);
         }
     }
     return vec4(sum.rgb / float(n * n), 1.0);
@@ -761,7 +791,13 @@ pub(crate) mod tests {
 
     /// Plays `file` with the GL render API and draws one of its first frames as the 360 view
     /// looking at `yaw`, into `out`. Returns the picture, RGBA rows from the top.
-    fn render_one(loader: &Arc<GlLoader>, file: &Path, yaw: f64, out: &Path) -> Vec<u8> {
+    fn render_one(
+        loader: &Arc<GlLoader>,
+        file: &Path,
+        yaw: f64,
+        level: Rotation,
+        out: &Path,
+    ) -> Vec<u8> {
         let data = tempfile::tempdir().unwrap();
         let mut config = PlayerConfig::new(crate::startup::libmpv_path(), data.path().into());
         config.render_api = true;
@@ -796,7 +832,7 @@ pub(crate) mod tests {
             shown |= pass
                 .render(
                     &player,
-                    (player.view(), projection),
+                    (player.view(), projection, level),
                     video,
                     fbo as i32,
                     SIZE,
@@ -891,7 +927,7 @@ pub(crate) mod tests {
                 ("seam", 90.0, 'g', 'g'),
             ] {
                 let out = Path::new(dir).join(format!("insv-{name}-{look}.png"));
-                let pixels = render_one(&loader, &samples.join(file), yaw, &out);
+                let pixels = render_one(&loader, &samples.join(file), yaw, IDENTITY, &out);
                 // Without the second lens, what it sees is black.
                 let (left, right) = match (name, look) {
                     ("missing-twin", "back") => ('k', 'k'),
@@ -902,6 +938,34 @@ pub(crate) mod tests {
                 assert_eq!(got, (left, right), "{}", out.display());
             }
         }
+        // A camera tilted by 20 degrees about the line of sight, levelled: the same view comes out
+        // turned. What is straight ahead stays (red), the picture around it is not the unlevelled
+        // one.
+        let (s, c) = 20f64.to_radians().sin_cos();
+        let tilt = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+        let pair = samples.join(files[0].1);
+        let plain = render_one(
+            &loader,
+            &pair,
+            0.0,
+            IDENTITY,
+            &Path::new(dir).join("insv-pair-front.png"),
+        );
+        let out = Path::new(dir).join("insv-pair-front-levelled.png");
+        let levelled = render_one(&loader, &pair, 0.0, tilt, &out);
+        let centre = (SIZE.0 / 2, SIZE.1 / 2);
+        assert_eq!(
+            colour_at(&levelled, centre.0, centre.1),
+            'r',
+            "{}",
+            out.display()
+        );
+        assert_ne!(
+            plain,
+            levelled,
+            "{}: the levelling turned nothing",
+            out.display()
+        );
         gdk::GLContext::clear_current();
     }
 }
