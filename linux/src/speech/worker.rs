@@ -593,11 +593,14 @@ mod tests {
         exe
     }
 
-    /// Answers `/health` with 200 on the port the stand-in writes, once it writes one.
-    fn answer_health(dir: PathBuf) -> std::thread::JoinHandle<Option<u16>> {
+    /// Answers every `/health` with 200 on the port the stand-in writes, once it writes one, until
+    /// `done` is set (or a deadline passes, so a test that never asks does not hang). Returns the
+    /// port it served.
+    fn answer_health(dir: PathBuf, done: Arc<AtomicBool>) -> std::thread::JoinHandle<Option<u16>> {
         use std::io::{Read, Write};
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let over = || done.load(Ordering::SeqCst) || Instant::now() >= deadline;
             let port: u16 = loop {
                 if let Some(p) = std::fs::read_to_string(dir.join("port"))
                     .ok()
@@ -605,17 +608,27 @@ mod tests {
                 {
                     break p;
                 }
-                if Instant::now() >= deadline {
+                if over() {
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             };
             let listener = std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
-            let (mut stream, _) = listener.accept().ok()?;
-            let mut request = [0u8; 1024];
-            let _ = stream.read(&mut request);
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            listener.set_nonblocking(true).ok()?;
+            while !over() {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut request = [0u8; 1024];
+                        let _ = stream.read(&mut request);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        );
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
             Some(port)
         })
     }
@@ -664,8 +677,10 @@ mod tests {
             gpu: true,
         };
         let cfg = server_config(dir.path());
-        let answered = answer_health(dir.path().to_path_buf());
+        let done = Arc::new(AtomicBool::new(false));
+        let answered = answer_health(dir.path().to_path_buf(), done.clone());
         let started = start_server(&cfg, &engine, WhisperModel::Small, Gpu::Integrated);
+        done.store(true, Ordering::SeqCst);
         let served = answered.join().unwrap();
         let calls = calls(dir.path());
         assert_eq!(calls.len(), 2, "{calls:?}");
