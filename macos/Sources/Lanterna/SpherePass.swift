@@ -23,6 +23,12 @@ final class SpherePass {
 
     /// The rotation the shader applies before it looks the lenses up: the camera's own when the file has
     /// motion data and levelling is on, else the identity (`DualFisheye::level` in the core).
+    /// The five distortion coefficients of a lens (k1 ... k5), zero-filled when the core sent fewer
+    /// (a plain equidistant lens sends none).
+    static func distortion(_ lens: FisheyeLens) -> [Double] {
+        Array((lens.k + [Double](repeating: 0, count: 5)).prefix(5))
+    }
+
     static func levelRotation(_ p: Parameters) -> [Double] {
         guard p.level, let m = p.lenses?.level, m.count == 9 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }
         return m.map { min(max($0, -1), 1) }
@@ -89,6 +95,9 @@ final class SpherePass {
             for (name, lens) in [("uL1", lenses.first), ("uL2", lenses.second)] {
                 glUniform4f(uniforms[name] ?? -1, GLfloat(lens.u), GLfloat(lens.v), GLfloat(lens.radius), GLfloat(lens.halfFov))
                 glUniform3f(uniforms[name + "Turn"] ?? -1, GLfloat(lens.yaw), GLfloat(lens.pitch), GLfloat(lens.roll))
+                let k = Self.distortion(lens)
+                glUniform4f(uniforms[name + "K"] ?? -1, GLfloat(k[0]), GLfloat(k[1]), GLfloat(k[2]), GLfloat(k[3]))
+                glUniform1f(uniforms[name + "K5"] ?? -1, GLfloat(k[4]))
             }
             // Row-major rows, so the shader's `uLevel * d` is the core's `level * d`.
             glUniformMatrix3fv(uniforms["uLevel"] ?? -1, 1, GLboolean(GL_TRUE), Self.levelRotation(p).map { GLfloat($0) })
@@ -162,7 +171,7 @@ final class SpherePass {
             return false
         }
         program = prog
-        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo", "uMode", "uL1", "uL1Turn", "uL2", "uL2Turn", "uLevel"] {
+        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo", "uMode", "uL1", "uL1Turn", "uL2", "uL2Turn", "uL1K", "uL2K", "uL1K5", "uL2K5", "uLevel"] {
             uniforms[name] = glGetUniformLocation(prog, name)
         }
         glGenVertexArrays(1, &vao)
@@ -217,6 +226,8 @@ final class SpherePass {
         uniform int uMode;
         uniform vec4 uL1, uL2;          // lens centre u, v; radius (fraction of the frame height); half field of view
         uniform vec3 uL1Turn, uL2Turn;  // lens yaw, pitch, roll
+        uniform vec4 uL1K, uL2K;        // lens distortion k1..k4
+        uniform float uL1K5, uL2K5;     // lens distortion k5
         uniform mat3 uLevel;
         out vec4 fragColor;
 
@@ -322,14 +333,16 @@ final class SpherePass {
         }
 
         // xy = texture position, z = blend weight (0 = not seen), w = source texels per radian.
-        vec4 lens_uv(vec3 d, vec4 lens, vec3 turn) {
+        vec4 lens_uv(vec3 d, vec4 lens, vec3 turn, vec4 ka, float k5) {
             vec3 q = to_lens(d, turn);
             float l = length(q.xy);
             float th = atan(l, q.z);
             float hfov = lens.w;
             float hf = radians(hfov);
             if (th >= hf) return vec4(0.0);
-            float rho = lens.z * th / hf * uSize.y;
+            float t2 = th * th;
+            float td = th * (1.0 + t2 * (ka.x + t2 * (ka.y + t2 * (ka.z + t2 * (ka.w + t2 * k5)))));
+            float rho = lens.z * td / hf * uSize.y;
             vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
             vec2 uv = lens.xy + dir * rho / uSize;
             float ramp = max(2.0 * (hfov - 90.0), 1.0);
@@ -354,7 +367,7 @@ final class SpherePass {
         }
 
         vec4 dual_sample(vec3 d) {
-            return dual_blend(lens_uv(d, uL1, uL1Turn), lens_uv(d, uL2, uL2Turn), false);
+            return dual_blend(lens_uv(d, uL1, uL1Turn, uL1K, uL1K5), lens_uv(d, uL2, uL2Turn, uL2K, uL2K5), false);
         }
 
         vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
@@ -362,7 +375,7 @@ final class SpherePass {
             float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
                             acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
             vec3 d0 = level(r0);
-            vec4 a = lens_uv(d0, uL1, uL1Turn), b = lens_uv(d0, uL2, uL2Turn);
+            vec4 a = lens_uv(d0, uL1, uL1Turn, uL1K, uL1K5), b = lens_uv(d0, uL2, uL2Turn, uL2K, uL2K5);
             float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
             if (s <= 1.0) return dual_blend(a, b, true);
             int n = int(clamp(ceil(s), 2.0, 4.0));

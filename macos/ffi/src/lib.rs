@@ -242,7 +242,7 @@ pub struct Projection {
 
 /// One fisheye lens of a dual-fisheye frame (see `core/src/projection.rs`): positions are normalised
 /// over the whole side-by-side frame, angles are degrees.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FisheyeLens {
     pub u: f64,
     pub v: f64,
@@ -251,6 +251,8 @@ pub struct FisheyeLens {
     pub pitch: f64,
     pub roll: f64,
     pub half_fov: f64,
+    /// Distortion polynomial `k1 ..= k5` (all zero is the plain equidistant lens).
+    pub k: Vec<f64>,
 }
 
 /// Geometry of a dual-fisheye frame: `first` is the left half (looks forward), `second` the right half.
@@ -265,13 +267,17 @@ pub struct DualFisheye {
 
 impl From<lc::FisheyeLens> for FisheyeLens {
     fn from(l: lc::FisheyeLens) -> Self {
-        FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov }
+        FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov, k: l.k.to_vec() }
     }
 }
 
 impl From<FisheyeLens> for lc::FisheyeLens {
     fn from(l: FisheyeLens) -> Self {
-        lc::FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov }
+        let mut k = [0.0; 5];
+        for (slot, v) in k.iter_mut().zip(&l.k) {
+            *slot = *v;
+        }
+        lc::FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov, k }
     }
 }
 
@@ -1177,6 +1183,12 @@ impl Player {
     /// The projection in effect for the current file (the manual choice, else the file's metadata).
     pub fn projection(&self) -> Projection {
         self.inner.projection().into()
+    }
+
+    /// The projection to draw right now: `projection()` with the level that follows the camera's motion
+    /// frame by frame when the file has a continuous level. Read it before each frame.
+    pub fn shown_projection(&self) -> Projection {
+        self.inner.shown_projection().into()
     }
 
     /// Forces 360 on or off for the current file; `None` follows the file again. The listener's

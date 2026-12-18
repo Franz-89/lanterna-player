@@ -338,7 +338,7 @@ final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            let projection = player.projection()
+            let projection = player.shownProjection()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending
