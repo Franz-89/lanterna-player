@@ -465,4 +465,4 @@ translation_key_elsewhere = "保存したキーは、同じサービスと同じ
 translation_error_http_key = "キーは、暗号化されていない http:// で他のコンピューターに送信されることはありません。https:// のアドレスを使用してください。"
 osd_insta360_slow = "このPCでは360°動画の再生が遅くなる場合があります"
 osd_insta360_preview = "このPCではオリジナルをリアルタイムで再生できないため、低解像度のプレビューを表示しています"
-osd_insta360_missing_twin = "360°録画のもう半分（{file}）が見つからないため、画面の半分が黒く表示されます"
+osd_insta360_missing_twin = "360映像の半分が黒くなっています: {file} がないか、使用できません"

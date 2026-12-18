@@ -465,4 +465,4 @@ translation_key_elsewhere = "Una chiave salvata si usa solo con lo stesso serviz
 translation_error_http_key = "Una chiave non viene mai inviata in chiaro (http://) a un altro computer. Usa un indirizzo https://."
 osd_insta360_slow = "Questo PC potrebbe riprodurre lentamente il video a 360°"
 osd_insta360_preview = "Questo PC non riesce a riprodurre l'originale in tempo reale: viene mostrata l'anteprima a bassa risoluzione"
-osd_insta360_missing_twin = "L'altra metà della registrazione a 360° ({file}) non è stata trovata: metà della visuale è nera"
+osd_insta360_missing_twin = "Metà della vista 360 è nera: {file} manca o non è utilizzabile"
