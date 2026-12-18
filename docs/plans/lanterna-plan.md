@@ -620,6 +620,107 @@
 - [ ] Verifica: test e clippy; prove reali con un video con sottotitoli inglesi incorporati, uno con sottotitoli generati in inglese e uno già in italiano (nessuna domanda); domanda, "No", "Non chiedere più", "Sì" con configurazione annullata (opzione di nuovo spenta); nessun sottotitolo originale visibile durante l'attesa; indicatore dopo un salto avanti; riapertura con traduzione già salvata
 - [ ] Documentazione: `docs/windows-app-spec.md` (traduzione automatica) e `docs/verifiche-utente.md` per le prove sui film veri
 
+### Funzioni dal secondo confronto con VLC e gli altri lettori (3.V–3.Z)
+
+- Richiesta del 2026-12-18, dopo il confronto aggiornato (`docs/confronto-vlc.md`): le lacune rimaste rispetto a VLC che contano (sottotitoli da internet, apri un indirizzo, passthrough) e le idee consigliate dagli altri lettori (salta l'intro, prossimo episodio, riconoscimento degli episodi, timer di spegnimento, due sottotitoli, statistiche, velocità ricordata), più tre scelte dell'utente: sincronizzazione automatica dei sottotitoli e immagine più nitida, entrambe con uno studio prima, e telecomando dal telefono.
+- Valgono le regole dell'interfaccia della 3.O: nessun pulsante nuovo nella barra (tranne quelli che compaiono solo quando servono, come "Salta intro"), primo livello del menu che non cresce, al massimo 8 voci per sottomenu oltre alle tracce, stato visibile e annullabile con un'azione, impostazioni solo per le scelte che valgono per tutti i file, prova d'uso con catture a 1366×768 e al 200% alla fine di ogni sezione.
+- Dove vanno le voci nuove:
+  - Riproduzione: Timer di spegnimento ▸ e Telecomando dal telefono… (da 5 a 7 voci).
+  - Sottotitoli: oggi è già vicino al limite. Dimensione, Sfondo scuro e Mantieni lo stile passano in un sottomenu Aspetto ▸; così entrano Cerca online…, Secondo sottotitolo ▸ e Sincronizza con l'audio.
+  - Video: Immagine più nitida ▸ e Statistiche.
+  - Apri: "Apri recenti ▸" diventa "Apri ▸" con Indirizzo… in cima e poi i recenti; "Apri file…" resta al primo livello.
+  - Audio: niente di nuovo nel menu; il passthrough sta nelle impostazioni.
+- Tasti: Ctrl+L apri indirizzo e Ctrl+V incolla un indirizzo nella finestra; Ctrl+I statistiche. Il tasto di "Salta intro" si sceglie tra quelli liberi (C, E, T, U, V, X, Y) nella prova d'uso. Tutti nella tabella di `input.rs`, quindi anche nel riquadro F1.
+- Ogni sezione finisce con testi nelle dieci lingue (Codex), `docs/windows-app-spec.md` aggiornato, le prove che richiedono l'utente in `docs/verifiche-utente.md`, sito e note di rilascio.
+
+### 3.V Serie: episodi, salta l'intro, prossimo episodio, timer
+
+- Riconoscimento degli episodi nel nucleo: stagione ed episodio letti dai nomi (`S01E02`, `s1e2`, `1x02`, "Episodio 2", "Ep. 2", anche con il titolo della serie davanti), con test su nomi veri e casi ambigui (anni come 1080 o 2024, risoluzioni, `x264`). Serve all'ordine della cartella quando l'ordine naturale sbaglia, alle etichette del pannello playlist ("S01E04 · titolo") e al prossimo episodio.
+- Salta l'intro, il riassunto e i titoli di coda, prima fase: dai capitoli. Titoli riconosciuti in più lingue (intro, opening, OP, sigla, recap, previously, riassunto, "nelle puntate precedenti", credits, ending, ED, outro, titoli di coda); elenco nel nucleo con test. Dentro uno di questi capitoli compare un pulsante "Salta intro" / "Salta riassunto" / "Salta i titoli" in basso a destra, sopra la barra, anche a comandi nascosti, per tutta la durata del capitolo. Impostazione "Salta intro e titoli": Chiedi (predefinito, il pulsante) · Automatico (salta dopo 3 s con un messaggio e Annulla) · Mai.
+- Seconda fase, per i file senza capitoli: "Segna l'intro" (menu Riproduzione o tasto) su un episodio; Lanterna ricorda l'impronta dell'audio di quel tratto e lo cerca nei primi minuti degli altri episodi della cartella, come Intro Skipper di Jellyfin. Si fa solo dopo una prova che misura affidabilità e tempo, con l'audio estratto da libmpv o dall'`ffmpeg.exe` incluso e senza librerie nuove pesanti.
+- Prossimo episodio: all'inizio del capitolo dei titoli di coda, o negli ultimi 15 s se non ci sono capitoli, una scheda con miniatura, "Prossimo: S01E05" e un conto alla rovescia di 10 s, con Riproduci ora e Annulla; Annulla lascia finire il file e poi si ferma. Solo se il file successivo della playlist è un episodio successivo della stessa serie; per gli altri file la playlist va avanti come oggi. Impostazione "Prossimo episodio automatico" (accesa).
+- Timer di spegnimento (Riproduzione ▸ Timer di spegnimento ▸): Spento · 15 · 30 · 60 · 90 min · Alla fine di questo file · Alla fine della playlist; poi, scelta ricordata: Metti in pausa · Chiudi Lanterna · Sospendi il PC · Spegni il PC. Il volume scende negli ultimi 10 s. Per sospendere o spegnere, un conto alla rovescia di 30 s a schermo intero con Annulla. Il timer attivo si vede nel menu con i minuti rimasti e con un messaggio a ogni cambio; il prossimo episodio automatico rispetta il timer.
+
+- [ ] Nucleo: riconoscimento degli episodi con test; uso nell'ordine della cartella e nelle etichette della playlist
+- [ ] Nucleo: titoli dei capitoli da saltare in più lingue, con test; impostazioni "Salta intro e titoli" e "Prossimo episodio automatico"
+- [ ] Windows: pulsante "Salta …" con le tre modalità, tasto, accessibilità
+- [ ] Windows: scheda del prossimo episodio con conto alla rovescia
+- [ ] Windows: timer di spegnimento con le quattro azioni, discesa del volume e conto alla rovescia annullabile per sospensione e spegnimento
+- [ ] Prova preliminare per "Segna l'intro": impronta dell'audio su una stagione vera (intro in posizioni diverse, episodi con e senza riassunto); affidabilità e tempo misurati. Decisioni annotate qui; se il risultato non è buono, questa parte si ferma
+- [ ] Windows: "Segna l'intro" e ricerca negli altri episodi della cartella (solo se la prova è riuscita)
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente
+- [ ] Verifica: test e clippy; prova reale con una serie con capitoli e una senza; timer con pausa e chiusura (sospensione e spegnimento solo fino al conto alla rovescia, poi Annulla); prova d'uso della 3.O; avvio invariato
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.W Sottotitoli: da internet, due insieme, sincronizzazione automatica
+
+- Sottotitoli da internet con OpenSubtitles (API REST di opensubtitles.com). Ricerca per impronta del file (`moviehash`) e per nome, nelle lingue preferite; i risultati con l'impronta uguale vanno in cima perché sono già a tempo. Per scaricare serve un account dell'utente (gratuito, con un limite giornaliero): nome e password vanno in Gestione credenziali di Windows (`credential.rs`), mai nel file delle impostazioni. La chiave dell'app va richiesta a OpenSubtitles: verificare le condizioni per un'app open source, che non può tenerla segreta.
+- Uso: Sottotitoli ▸ Cerca online… apre un pannello con lingua, risultati (nome, lingua, a tempo o no, scaricamenti) e Scarica. Il file scaricato va accanto al video se la cartella è scrivibile, altrimenti nella cache di Lanterna, e diventa la traccia scelta. Se non c'è niente, il pannello propone "Genera con l'IA" (3.R). Ricerca automatica quando manca un sottotitolo nella lingua preferita: opzione spenta di base, perché manda a OpenSubtitles impronta e nome del file.
+- Due sottotitoli insieme: Sottotitoli ▸ Secondo sottotitolo ▸ (Nessuno e le tracce, comprese quelle generate e tradotte), con `secondary-sid`. Il secondo sta sopra il primo, più piccolo, e segue lo spostamento sopra la barra; ha il suo ritardo e si ricorda per file. Con una traduzione attiva, una voce "Mostra anche l'originale" mette l'originale come secondo sottotitolo: utile a chi studia le lingue.
+- Sincronizzazione automatica con l'audio, con uno studio prima. Deve correggere un ritardo fisso, una deriva (sottotitoli per 25 fps su un video a 23,976) e i tagli (versioni con pubblicità o scene diverse). Strade da confrontare:
+  - alass come libreria Rust (`alass-core`, GPL-3.0 come Lanterna), con il riconoscimento della voce che usa già;
+  - allineamento ai tratti di parlato che Lanterna sa già trovare (VAD di whisper.cpp) o al testo riconosciuto da whisper, senza dipendenze nuove;
+  - ffsubsync scartato in partenza: è Python.
+- Se lo studio va bene: Sottotitoli ▸ Sincronizza con l'audio, con avanzamento e Annulla; il file originale non si tocca, la versione sincronizzata va in cache e si ricorda per file; un messaggio dice di quanto è stato spostato, con "Annulla la sincronizzazione".
+
+- [ ] Riordino del sottomenu Sottotitoli con Aspetto ▸, con test di `menu::build`
+- [ ] Nucleo: client OpenSubtitles (ricerca, accesso, scaricamento, limiti e errori), impronta del file, con test su risposte registrate
+- [ ] Windows: pannello Cerca online, account nelle impostazioni con Gestione credenziali, ricerca automatica facoltativa, ripiego su "Genera con l'IA"
+- [ ] Nucleo e Windows: secondo sottotitolo con ritardo, posizione, memoria per file e "Mostra anche l'originale"
+- [ ] Studio della sincronizzazione automatica: alass e allineamento al parlato su campioni con ritardo fisso, deriva 25/23,976 e tagli, più due film veri; precisione, tempo, memoria e peso misurati. Decisioni annotate qui; senza un risultato buono la sincronizzazione si ferma qui
+- [ ] Windows: Sincronizza con l'audio, con cache, memoria per file e annullamento (solo se lo studio è riuscito)
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente (accesso a OpenSubtitles con il suo account)
+- [ ] Verifica: test e clippy; prova reale di ricerca e scaricamento, due sottotitoli con un file tradotto, sincronizzazione sui campioni dello studio; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.X Indirizzi, passthrough, statistiche e velocità
+
+- Apri un indirizzo: Apri ▸ Indirizzo… (Ctrl+L) con una casella; Ctrl+V nella finestra o nella schermata vuota apre subito un indirizzo copiato. Solo `http` e `https` (anche HLS e DASH); gli altri schemi si rifiutano. YouTube e yt-dlp restano esclusi. Gli indirizzi entrano nei recenti e nella ripresa (chiave = indirizzo); niente anteprime sulla barra per i flussi in diretta e per quelli senza durata. Errori di rete con un messaggio chiaro, non una finestra vuota.
+- Passthrough: impostazione "Audio all'amplificatore (passthrough)" spenta di base, con `audio-spdif` per AC3, E-AC3, DTS, DTS-HD e TrueHD. Ha senso solo con un'uscita HDMI o S/PDIF verso un amplificatore: il volume di Lanterna in quel caso non agisce, e il menu lo dice. Per la prova serve l'impianto dell'utente.
+- Statistiche tecniche (Video ▸ Statistiche, Ctrl+I): un pannello di vetro dell'app, non l'overlay di mpv (non dipende da Lua né dall'OSD di mpv), con file, contenitore, codec video e audio, risoluzione, fotogrammi al secondo, HDR e Dolby Vision, bitrate, decodifica hardware in uso, fotogrammi persi e scartati, sincronia audio-video, uscita audio. Aggiornato una volta al secondo solo mentre è aperto; un pulsante copia tutto negli appunti, per le segnalazioni.
+- Velocità ricordata: prima verificare cosa fa oggi Lanterna al cambio di file e alla riapertura. Obiettivo: nella stessa playlist il file successivo tiene la velocità; ogni file ricorda la sua velocità come i ritardi; un file nuovo aperto da fuori parte a 1×.
+
+- [ ] Verifica del comportamento attuale della velocità; decisione annotata qui
+- [ ] Nucleo: ripresa e recenti con indirizzi; velocità per file; impostazione del passthrough; con test
+- [ ] Windows: Apri ▸ Indirizzo…, Ctrl+L e Ctrl+V, errori di rete
+- [ ] Windows: passthrough nelle impostazioni e avviso sul volume
+- [ ] Windows: pannello delle statistiche con copia negli appunti
+- [ ] Windows: velocità ricordata secondo la decisione
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente (passthrough con il suo amplificatore)
+- [ ] Verifica: test e clippy; prova reale con un MP4 e una lista HLS da indirizzo, statistiche su un 4K HDR e su un file con decodifica software; prova d'uso della 3.O; avvio invariato
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.Y Telecomando dal telefono
+
+- Uso: Riproduzione ▸ Telecomando dal telefono… apre un pannello con un codice QR e l'indirizzo; il telefono lo apre nel browser, senza app. Spento finché l'utente non lo apre; si spegne chiudendo Lanterna o dal pannello, che mostra i telefoni collegati.
+- Riusa il server HTTP e la regola del firewall del cast (3.L), con la stessa richiesta prima di aprire la porta e l'avviso sulle reti pubbliche. Solo rete locale; ogni sessione ha un codice casuale nell'indirizzo (nel QR), senza il quale il server non risponde; nuovo codice a ogni apertura.
+- Pagina piccola incorporata nell'eseguibile (HTML, CSS e JavaScript, nessuna libreria esterna), con la grafica dell'app e le lingue dell'app: titolo e miniatura, play/pausa, −10/+10 s, barra di avanzamento, volume, file precedente e successivo, tracce audio e sottotitoli, velocità, schermo intero, "Salta intro" quando compare. Stato aggiornato dal PC in tempo reale (eventi dal server), comandi che rispondono in meno di 200 ms in rete locale.
+- Codice QR generato in Rust con un crate piccolo e con licenza compatibile; peso misurato.
+
+- [ ] Nucleo: comandi e stato del telecomando sopra il server HTTP esistente, codice di sessione, con test
+- [ ] Pagina del telecomando incorporata, con le lingue dell'app; prova su un telefono Android e su un iPhone (verifiche dell'utente)
+- [ ] Windows: pannello con QR, telefoni collegati, firewall e spegnimento
+- [ ] Testi nelle dieci lingue, documentazione
+- [ ] Verifica: test e clippy; prova reale dal telefono dell'utente; codice sbagliato rifiutato; nessuna porta aperta con il telecomando spento; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.Z Immagine più nitida
+
+- Obiettivo: video a bassa risoluzione (480p, 720p, 1080p) più nitidi su schermi grandi o 4K, senza artefatti e senza scatti. Si decide tutto con uno studio prima.
+- Strade da confrontare:
+  - gli scaler di alta qualità già in libplacebo (`ewa_lanczossharp`, profilo `high-quality` di `gpu-next`): peso nullo;
+  - shader di ingrandimento caricati con `glsl-shaders`: FSRCNNX, RAVU, Anime4K (animazione), FSR 1 di AMD e NIS di NVIDIA in versione shader; licenze da verificare una per una.
+- Escluso il 2026-12-18: RTX Video Super Resolution (e l'equivalente Intel), perché l'utente non ha una GPU NVIDIA per provarla.
+- Misure: qualità a confronto su catture uguali, carico della GPU, consumo, fotogrammi persi sulla RX 6700 XT e su una GPU integrata; tempo di compilazione degli shader alla prima apertura e con la cache.
+- PC di prova: il PC Windows dell'utente (RX 6700 XT) e il suo MacBook Pro. Sul Mac si provano gli stessi scaler e shader con mpv per macOS e le stesse opzioni di libplacebo, finché l'app macOS (Fase 4) non è pronta; serve anche come caso del portatile a batteria (consumo e spegnimento automatico). Le misure del Mac non sostituiscono quelle di una GPU integrata sotto Windows.
+- Se lo studio va bene: Video ▸ Immagine più nitida ▸ con pochi profili (Spenta · Naturale · Nitida · Animazione) e il predefinito nelle impostazioni; si spegne da solo con la batteria del portatile e sulle GPU troppo deboli, con un messaggio.
+
+- [ ] Studio: confronto delle strade su video 480p, 720p e 1080p su schermo 4K (film e animazione), con catture e misure; licenze degli shader verificate. Decisioni annotate qui; senza un risultato buono la sezione si ferma qui
+- [ ] Windows: profili nel menu Video e nelle impostazioni, spegnimento automatico con batteria o GPU debole (solo se lo studio è riuscito)
+- [ ] Testi nelle dieci lingue, documentazione, licenze degli shader inclusi nelle note di terze parti
+- [ ] Verifica: test e clippy; prova reale dei profili con catture; carico misurato; avvio invariato; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.
