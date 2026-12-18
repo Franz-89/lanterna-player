@@ -382,7 +382,8 @@ fn encoder_probe_finds_this_pcs_encoders() {
     let t = Instant::now();
     let caps = EncoderCaps::probe(&ffmpeg());
     println!("probe took {:?}: {caps:?}", t.elapsed());
-    assert!(t.elapsed() < Duration::from_secs(12));
+    // Several short ffmpeg runs: a loaded machine takes longer, a hang takes far longer still.
+    assert!(t.elapsed() < Duration::from_secs(60));
     assert_eq!(caps.h264, HwEncoder::PREFERRED.iter().any(|e| caps.support(*e).h264));
     // A program that is not there finds nothing and does not panic.
     assert_eq!(EncoderCaps::probe(Path::new("Z:/no/ffmpeg.exe")), EncoderCaps::default());

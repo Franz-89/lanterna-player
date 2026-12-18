@@ -112,8 +112,8 @@ pub const COMPONENTS: [Component; 5] = [WHISPER_RUNTIME, WHISPER_TURBO, WHISPER_
 
 // The Linux engines: `whisper-server` and `llama-server` built by the `whisper-runtime` workflow,
 // one `.tar.gz` per processor, the programs at the root of the archive with their libraries beside
-// them. Size and SHA-256 are those of the `whisper-runtime-3` service release (its
-// `SHA256SUMS.txt`). The Flatpak never downloads them: it builds whisper.cpp into the app.
+// them. The SHA-256 comes from the `whisper-runtime-3` service release's `SHA256SUMS.txt`, the
+// size from the release's asset metadata. The Flatpak never downloads them: it builds whisper.cpp into the app.
 
 macro_rules! linux_release_url {
     ($file:literal) => {

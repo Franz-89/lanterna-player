@@ -3,7 +3,8 @@
 //!
 //! - `LANTERNA_WHISPER_SERVER`: the `whisper-server` program; leave it unset (and have no
 //!   `whisper-server` on `PATH`) to check the published engine instead: the app downloads it for
-//!   this processor, checks its size and SHA-256 against the catalog and unpacks it, and the run uses it;
+//!   this processor, checks its size and SHA-256 against the catalog and unpacks it, and the run uses it
+//!   (a kept `LANTERNA_SPEECH_MODELS_DIR` that already holds the engine reuses it, with no download);
 //! - `LANTERNA_SPEECH_SAMPLE`: a media file with speech in it, at least a minute long (so that
 //!   it takes more than one chunk);
 //! - `LANTERNA_SPEECH_MODEL` (optional): a ggml `small-q5_1` model file to use; without it the
@@ -181,6 +182,10 @@ fn generates_cues_ahead_and_a_cancelled_run_stops_promptly() {
         }
     }
 
+    // An engine left in a kept models folder by an earlier run is reused, not downloaded again.
+    let engine_installed_before = lanterna_core::speech::catalog::whisper_runtime()
+        .is_some_and(|engine| engine.installed(&models));
+
     // Run 1: the whole file.
     let began = Instant::now();
     let mut run = Harness::start(1, &dirs, &sample, None);
@@ -217,7 +222,7 @@ fn generates_cues_ahead_and_a_cancelled_run_stops_promptly() {
         )
     });
     eprintln!("the engine was downloaded: {engine_downloaded}");
-    if !engine_from_env {
+    if !engine_from_env && !engine_installed_before {
         assert!(
             engine_downloaded,
             "no engine was found, so the pinned one must have been downloaded"

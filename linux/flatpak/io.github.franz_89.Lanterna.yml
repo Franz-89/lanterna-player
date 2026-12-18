@@ -264,8 +264,8 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
-      - -DSPIRV_HEADERS_SKIP_EXAMPLES=ON
-      - -DSPIRV_HEADERS_SKIP_INSTALL=OFF
+      - -DSPIRV_HEADERS_ENABLE_TESTS=OFF
+      - -DSPIRV_HEADERS_ENABLE_INSTALL=ON
     cleanup:
       - '*'
     sources:

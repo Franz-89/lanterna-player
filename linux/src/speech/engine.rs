@@ -80,7 +80,7 @@ pub fn resolve(src: &Sources) -> Resolution {
     {
         return Resolution::Found(Engine {
             exe: beside,
-            gpu: false,
+            gpu: true,
         });
     }
     // Inside the Flatpak only programs that came with the app run: nothing in its writable data
@@ -206,9 +206,9 @@ mod tests {
             resolve(&src),
             Resolution::Found(Engine {
                 exe: beside_exe,
-                gpu: false
+                gpu: true
             }),
-            "the Flatpak build is processor only"
+            "the Flatpak build has the Vulkan backend: the graphics card probe decides"
         );
         src.exe_dir = None;
         src.flatpak = true;
