@@ -353,6 +353,12 @@ fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 s.description = Some(row.selected_label());
                 s.focused = focused;
             }
+            Control::Action { value, .. } => {
+                // A button: its text is the label of the row, the value follows as its description.
+                s.role = Role::Button;
+                s.description = Some(value.clone());
+                s.focused = focused;
+            }
             Control::Segmented { .. } => {}
         }
         out.push(s);
@@ -1386,6 +1392,61 @@ mod tests {
         // Closed (sliding out): nothing of it is exposed.
         m.panel_open = false;
         assert!(describe(&m, 1280.0, 720.0).is_empty());
+    }
+
+    #[test]
+    fn an_action_row_is_a_button_that_says_its_value() {
+        let mut m = Model::default();
+        let row = Row {
+            id: RowId::SpeechSpace,
+            label: "Spazio",
+            hint: None,
+            control: Control::Action {
+                value: "190 MB".into(),
+                button: "Elimina",
+            },
+        };
+        let mut p = SettingsPanel::new(vec![row], 600.0);
+        p.focus = Stop::Row(0);
+        m.panel = Some(Panel::Settings(p));
+        m.panel_open = true;
+        let specs = describe(&m, 1280.0, 720.0);
+        let spec = find(&specs, Key::Row(0));
+        assert_eq!((spec.role, spec.name.as_str()), (Role::Button, "Spazio"));
+        assert_eq!(spec.description.as_deref(), Some("190 MB"));
+        assert!(spec.focusable && spec.focused);
+    }
+
+    #[test]
+    fn the_translation_rows_are_a_choice_and_a_button_with_their_values() {
+        crate::strings::set_language(crate::strings::Lang::En);
+        let all = crate::ui::settings::rows_for(&lanterna_core::Settings::default(), 0);
+        let wanted = |id: RowId| all.iter().find(|r| r.id == id).cloned().unwrap();
+        let mut m = Model::default();
+        let mut p = SettingsPanel::new(
+            vec![
+                wanted(RowId::TranslationEngine),
+                wanted(RowId::TranslationService),
+            ],
+            600.0,
+        );
+        p.focus = Stop::Row(1);
+        m.panel = Some(Panel::Settings(p));
+        m.panel_open = true;
+        let specs = describe(&m, 1280.0, 720.0);
+        // The engine: a group of two radio buttons, the chosen one checked.
+        assert_eq!(find(&specs, Key::Segment(0, 0)).name, "On this PC");
+        assert_eq!(find(&specs, Key::Segment(0, 1)).name, "Online service");
+        assert_eq!(find(&specs, Key::Segment(0, 0)).checked, Some(true));
+        assert_eq!(find(&specs, Key::Segment(0, 1)).checked, Some(false));
+        // The service: a button named like the row, with what is set up as its description.
+        let service = find(&specs, Key::Row(1));
+        assert_eq!(
+            (service.role, service.name.as_str()),
+            (Role::Button, "Online translation service")
+        );
+        assert_eq!(service.description.as_deref(), Some("Not set up"));
+        assert!(service.focusable && service.focused);
     }
 
     #[test]

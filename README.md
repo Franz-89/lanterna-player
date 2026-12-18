@@ -68,7 +68,7 @@ Common to every platform:
 
 ### Linux
 
-The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
+The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
 
 Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`linux/tools/vm/`):
 

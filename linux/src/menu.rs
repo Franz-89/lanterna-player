@@ -175,6 +175,13 @@ pub enum Action {
     CastTo(u64),
     CastStop,
     CastSearch,
+    /// Starts generating subtitles from the speech, or stops what runs.
+    SpeechToggle,
+    /// The language of the speech to recognize; `None` detects it.
+    SpokenLanguage(Option<String>),
+    /// Translates the selected subtitles into the target language, or stops the translation (or
+    /// its download) that runs.
+    TranslateToggle,
 }
 
 /// An audio output device mpv lists.
@@ -219,6 +226,55 @@ pub struct SubStyleMenu {
     pub no_encoder: bool,
 }
 
+/// Where the generated subtitles are, for the Subtitles submenu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpeechMenu {
+    pub run: SpeechRun,
+    /// ISO 639-1 code the user fixed; `None` detects it.
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeechRun {
+    /// Nothing runs; `can_generate` says whether the file allows starting.
+    #[default]
+    Idle,
+    /// The files are downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Generating; the percent of the file covered.
+    Generating(u8),
+}
+
+/// Where the translation of the subtitles is, for the Subtitles submenu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslateMenu {
+    pub run: TranslateRun,
+    /// The target language in the user's language, for the label.
+    pub language: String,
+    /// What the selected subtitle allows.
+    pub avail: crate::speech::logic::TranslateAvail,
+}
+
+impl Default for TranslateMenu {
+    fn default() -> Self {
+        TranslateMenu {
+            run: TranslateRun::Idle,
+            language: String::new(),
+            avail: crate::speech::logic::TranslateAvail::NoSubtitle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslateRun {
+    #[default]
+    Idle,
+    /// The translation model is downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Translating; the percent of the file covered.
+    Translating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -261,6 +317,10 @@ pub struct MenuState {
     pub remember_recent: bool,
     pub cast: CastMenu,
     pub sub_style: SubStyleMenu,
+    pub speech: SpeechMenu,
+    pub translate: TranslateMenu,
+    /// Subtitles can be generated for the open file (a local file with sound of its own).
+    pub can_generate: bool,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -292,6 +352,85 @@ pub fn projection_key(choice: Option<ProjectionOverride>) -> &'static str {
         .into_iter()
         .find(|(c, _, _)| *c == choice)
         .map_or("auto", |(_, key, _)| key)
+}
+
+/// The entry that generates (or stops generating) subtitles, and the language of the speech.
+fn speech_items(s: &MenuState) -> [Entry; 2] {
+    let (label, enabled) = match s.speech.run {
+        SpeechRun::Idle => (
+            strings::text(Key::MenuSpeechGenerate).to_string(),
+            s.can_generate,
+        ),
+        SpeechRun::Downloading(percent) => (
+            strings::text_with(
+                Key::MenuSpeechCancelDownload,
+                &[("percent", &percent.to_string())],
+            ),
+            true,
+        ),
+        SpeechRun::Generating(percent) => (
+            strings::text_with(Key::MenuSpeechStop, &[("percent", &percent.to_string())]),
+            true,
+        ),
+    };
+    let mut languages = vec![radio(
+        Action::SpokenLanguage(None),
+        strings::text(Key::SpeechLanguageAuto),
+        s.speech.language.is_none(),
+    )];
+    languages.extend(crate::ui::LANGUAGES.iter().map(|code| {
+        radio(
+            Action::SpokenLanguage(Some((*code).to_string())),
+            strings::language_name(code).unwrap_or(code),
+            s.speech.language.as_deref() == Some(*code),
+        )
+    }));
+    [
+        plain(Action::SpeechToggle, label, enabled, None),
+        Entry::Submenu {
+            label: strings::text(Key::MenuSpeechLanguage).into(),
+            enabled: true,
+            items: languages,
+        },
+    ]
+}
+
+/// The entry that translates the selected subtitles into the target language, or stops that. When
+/// the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate_item(s: &MenuState) -> Entry {
+    use crate::speech::logic::TranslateAvail;
+    let t = &s.translate;
+    let language = [("language", t.language.as_str())];
+    let (label, enabled) = match t.run {
+        TranslateRun::Downloading(percent) => (
+            strings::text_with(
+                Key::MenuSpeechCancelDownload,
+                &[("percent", &percent.to_string())],
+            ),
+            true,
+        ),
+        TranslateRun::Translating(percent) => (
+            strings::text_with(Key::MenuTranslateStop, &[("percent", &percent.to_string())]),
+            true,
+        ),
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready => (
+                strings::text_with(Key::MenuTranslate, &language),
+                !s.audio_file,
+            ),
+            TranslateAvail::SameLanguage => {
+                (strings::text_with(Key::MenuTranslateSame, &language), false)
+            }
+            TranslateAvail::Pictures => (
+                strings::text_with(Key::MenuTranslatePictures, &language),
+                false,
+            ),
+            TranslateAvail::NoSubtitle => {
+                (strings::text_with(Key::MenuTranslate, &language), false)
+            }
+        },
+    };
+    plain(Action::TranslateToggle, label, enabled, None)
 }
 
 /// The 360 choice of a menu key.
@@ -609,6 +748,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             )
         });
     }
+    subtitles.extend(speech_items(s));
+    subtitles.push(translate_item(s));
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -875,6 +1016,144 @@ mod tests {
     }
 
     #[test]
+    fn generating_subtitles_follows_the_file_and_the_state_of_the_run() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let entry = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| {
+                    matches!(
+                        e,
+                        Entry::Item {
+                            action: Action::SpeechToggle,
+                            ..
+                        }
+                    )
+                })
+                .cloned()
+                .unwrap()
+        };
+        // Not usable (a stream, a file without sound, casting): shown, never hidden, but disabled.
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: false, label, .. } if label == "Generate subtitles…")
+        );
+        s.can_generate = true;
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Generate subtitles…")
+        );
+        // While something runs the same entry stops it, with the progress; it stays usable even
+        // when the file would not allow starting (the user must always be able to stop).
+        s.can_generate = false;
+        s.speech.run = SpeechRun::Downloading(42);
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Cancel download (42%)")
+        );
+        s.speech.run = SpeechRun::Generating(7);
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Stop generating subtitles (7%)")
+        );
+    }
+
+    #[test]
+    fn translating_subtitles_follows_what_the_selected_subtitle_allows() {
+        use crate::speech::logic::TranslateAvail;
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.translate.language = "Italian".into();
+        let entry = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| {
+                    matches!(
+                        e,
+                        Entry::Item {
+                            action: Action::TranslateToggle,
+                            ..
+                        }
+                    )
+                })
+                .cloned()
+                .unwrap()
+        };
+        let facts = |e: Entry| match e {
+            Entry::Item { label, enabled, .. } => (label, enabled),
+            other => panic!("{other:?}"),
+        };
+        // Shown, never hidden, but greyed when it cannot work, and it says why.
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian".to_string(), false),
+            "no subtitle chosen"
+        );
+        s.translate.avail = TranslateAvail::Ready;
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian".to_string(), true)
+        );
+        s.audio_file = true;
+        assert!(
+            !facts(entry(&s)).1,
+            "an audio file has no subtitles to translate"
+        );
+        s.audio_file = false;
+        s.translate.avail = TranslateAvail::SameLanguage;
+        assert_eq!(
+            facts(entry(&s)),
+            ("Translate into Italian (same language)".to_string(), false)
+        );
+        s.translate.avail = TranslateAvail::Pictures;
+        assert_eq!(
+            facts(entry(&s)),
+            (
+                "Translate into Italian (subtitles are pictures)".to_string(),
+                false
+            )
+        );
+        // While something runs the same entry stops it, whatever the subtitle says.
+        s.translate.avail = TranslateAvail::NoSubtitle;
+        s.translate.run = TranslateRun::Downloading(42);
+        assert_eq!(
+            facts(entry(&s)),
+            ("Cancel download (42%)".to_string(), true)
+        );
+        s.translate.run = TranslateRun::Translating(7);
+        assert_eq!(
+            facts(entry(&s)),
+            ("Stop translating (7%)".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn the_spoken_language_is_automatic_or_one_of_the_ten() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let find = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| matches!(e, Entry::Submenu { label, .. } if label == strings::text(Key::MenuSpeechLanguage)))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(checked_labels(&find(&s)), ["Automatic"]);
+        let language = find(&s);
+        assert_eq!(items(&language).len(), 11);
+        assert!(items(&language).iter().all(|e| matches!(
+            e,
+            Entry::Item {
+                radio: true,
+                enabled: true,
+                ..
+            }
+        )));
+        s.speech.language = Some("de".into());
+        assert_eq!(checked_labels(&find(&s)), ["German"]);
+    }
+
+    #[test]
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
@@ -1021,12 +1300,30 @@ mod tests {
                 ..
             }
         ));
+        let tail = &sub[sub.len() - 4..];
         assert!(matches!(
-            sub.last(),
-            Some(Entry::Item {
+            &tail[0],
+            Entry::Item {
                 action: Action::ToggleSubtitleBackground,
                 ..
-            })
+            }
+        ));
+        // The generated subtitles come last: the entry that starts or stops them, then the language.
+        assert!(matches!(
+            &tail[1],
+            Entry::Item {
+                action: Action::SpeechToggle,
+                ..
+            }
+        ));
+        assert!(matches!(&tail[2], Entry::Submenu { .. }));
+        // The translation of the subtitles follows the generation.
+        assert!(matches!(
+            &tail[3],
+            Entry::Item {
+                action: Action::TranslateToggle,
+                ..
+            }
         ));
     }
 

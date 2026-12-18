@@ -793,7 +793,7 @@
 - [ ] Passo 30: unione di Windows 0.5.0 e interfaccia 3.O su Linux (menu contestuale riordinato con i sottomenu come Windows, riquadro dei tasti F1 generato dalla tabella dei tasti, finestre di conferma scure).
 - [ ] Passo 31: funzioni di uso comune 3.P su Linux (ritardo di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, dispositivo di uscita audio, dialoghi più chiari, file recenti nella schermata vuota e nel menu con l'impostazione, più file trascinati come playlist, impostazioni divise in gruppi).
 - [ ] Passo 32: unione di Windows 0.7.0 e funzioni video 3.Q su Linux (riempi lo schermo e rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale e pannello playlist)
-- [ ] Passo 33: sottotitoli generati e tradotti in locale 3.R su Linux (motore whisper.cpp per Linux, generazione avanti rispetto alla riproduzione, traccia in più, avanzamento, annullamento, traduzione, impostazioni)
+- [x] Passo 33: sottotitoli generati e tradotti in locale 3.R su Linux (motore whisper.cpp per Linux, generazione avanti rispetto alla riproduzione, traccia in più, avanzamento, annullamento, traduzione, impostazioni)
 - [ ] Passo 34: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
 
 ### 6.E In attesa dell'utente

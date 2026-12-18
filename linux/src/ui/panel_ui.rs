@@ -138,9 +138,25 @@ impl Inner {
         if crate::window::is_pip() {
             return;
         }
-        let rows = settings::rows_for(&self.controller.settings());
+        let rows = settings::rows_for(&self.controller.settings(), self.speech_space());
         self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
         self.measure_footnote();
+    }
+
+    /// Builds the rows of the open settings panel again (the space the speech models use changed).
+    pub(super) fn refresh_settings_rows(self: &Rc<Self>) {
+        let (settings, speech_bytes) = (self.controller.settings(), self.speech_space());
+        let refreshed = self.layer.with(|m| {
+            if let Some(Panel::Settings(s)) = &mut m.panel {
+                s.refresh(&settings, speech_bytes);
+                true
+            } else {
+                false
+            }
+        });
+        if refreshed {
+            self.layer.queue_draw();
+        }
     }
 
     /// Measures the wrapped settings footnote in the active language and gives its height to the
@@ -450,6 +466,16 @@ impl Inner {
         match outcome {
             settings::Outcome::None => {}
             settings::Outcome::Close => self.close_panel(),
+            // A button, not a setting: it asks, and deletes the speech models.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
+                self.speech_delete_models()
+            }
+            // A button too: it opens the dialog of the online translation service.
+            settings::Outcome::Changed(change)
+                if change.row == settings::RowId::TranslationService =>
+            {
+                self.translation_setup()
+            }
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
                 let language_before = current.ui_language.clone();
@@ -458,9 +484,10 @@ impl Inner {
                     if current.ui_language != language_before {
                         self.apply_language(current.ui_language.as_deref());
                     }
+                    let speech_bytes = self.speech_space();
                     self.layer.with(|m| {
                         if let Some(Panel::Settings(s)) = &mut m.panel {
-                            s.refresh(&current);
+                            s.refresh(&current, speech_bytes);
                         }
                     });
                     self.controller.update_settings(current);

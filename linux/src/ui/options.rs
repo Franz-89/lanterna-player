@@ -58,9 +58,10 @@ impl Inner {
     fn change_settings(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
         let mut current = self.controller.settings();
         change(&mut current);
+        let speech_bytes = self.speech_space();
         self.layer.with(|m| {
             if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.refresh(&current);
+                s.refresh(&current, speech_bytes);
             }
         });
         self.controller.update_settings(current);

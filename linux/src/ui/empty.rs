@@ -930,7 +930,7 @@ pub(super) mod tests {
         // The settings panel over a stand-in for a video.
         let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
         let at = crate::ui::layout::panel_rect(1280.0, 720.0, 47.0, theme::SETTINGS_W);
-        let panel = SettingsPanel::new(rows_for(&lanterna_core::Settings::default()), at.h);
+        let panel = SettingsPanel::new(rows_for(&lanterna_core::Settings::default(), 0), at.h);
         let snap = gtk::Snapshot::new();
         snap.append_color(
             &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),

@@ -30,7 +30,7 @@ jobs:
         id: deps
         run: |
           dnf install -y --setopt=install_weak_deps=False gcc git rustup \
-            gtk4-devel libadwaita-devel libepoxy-devel pkgconf-pkg-config
+            gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config
           rustup-init -y --profile minimal --component clippy,rustfmt
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           pkg-config --atleast-version=4.20 gtk4

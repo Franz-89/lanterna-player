@@ -7,3 +7,9 @@ seek_value = "{position}，共 {duration}"
 output_device_default = "系统默认"
 output_device_missing = "音频设备不可用。正在使用系统默认设备。"
 cast_no_ffmpeg = "安装 FFmpeg 以将此文件投放到电视"
+
+# Subtitle translation on Linux
+translation_confirm_download_link = "要在此电脑上翻译字幕，Lanterna 将下载：\n{items}\n共 {total} MB，保存在\n{folder}\n该模型由 Google 根据 Gemma Terms of Use 提供：{terms}\n字幕不会离开此电脑。"
+translation_local_unavailable = "此版本不支持在此电脑上翻译。请在“设置”的“字幕”中选择“在线服务”，或配置 Ollama 等本地服务。"
+translation_key_label_keyring = "API 密钥（保存在系统密钥环中）"
+translation_key_not_saved = "无法将密钥保存到系统密钥环中。服务设置未更改。"
