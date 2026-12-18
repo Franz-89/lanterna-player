@@ -68,6 +68,14 @@ pub(super) struct SpeechUi {
 }
 
 impl SpeechUi {
+    /// The generated track now shows the cache entry whose language is `language`: the language and
+    /// the title of the track. Each audio track (and each forced language) has its own entry, so an
+    /// entry not detected yet has no language: the one of the entry shown before is not carried over.
+    fn shown_entry(&mut self, language: Option<String>) -> String {
+        self.language = language;
+        track_title(self.language.as_deref())
+    }
+
     pub(super) fn new(dirs: Dirs) -> SpeechUi {
         SpeechUi {
             dirs,
@@ -325,9 +333,7 @@ impl App {
     /// (see [`swap_track`]); it stays selected only if it was, and subtitles that were turned off stay off.
     /// The job does nothing when another file has been loaded by the time the player gets to it.
     fn speech_show_track(&mut self, srt: PathBuf, language: Option<String>, select: bool) {
-        if language.is_some() {
-            self.speech.language = language.clone();
-        }
+        let title = self.speech.shown_entry(language);
         let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else { return };
         let mut remove: Vec<String> = Vec::new();
         // Only the first time the track goes into the player is it selected for the viewer; when it grows later,
@@ -345,7 +351,6 @@ impl App {
         } else {
             self.speech.track = Some(GenTrack { path: path.clone(), srt: srt.clone(), loaded: None, in_flight: Some(srt.clone()), id: None, adding: true, reload: false });
         }
-        let title = track_title(language.as_deref().or(self.speech.language.as_deref()));
         let (events, file_session) = (Arc::clone(&self.events), crate::speech::file_session());
         self.engine.run("add generated subtitles", move |p| {
             if crate::speech::file_session() != file_session {
@@ -502,6 +507,19 @@ mod tests {
         assert_eq!(track_title(Some("")), "Generated");
         strings::set_language(Lang::It);
         assert_eq!(track_title(Some("en")), "Generati (Inglese)");
+    }
+
+    #[test]
+    fn the_language_follows_the_entry_shown_not_the_one_before() {
+        strings::set_language(Lang::En);
+        let dir = std::env::temp_dir();
+        let mut ui = SpeechUi::new(Dirs { models: dir.clone(), subtitles: dir.clone(), data: dir });
+        // The cache of the Italian audio track is shown when the file opens.
+        assert_eq!(ui.shown_entry(Some("it".into())), "Generated (Italian)");
+        // The audio track is changed to English and generated: its new entry has no language yet.
+        assert_eq!(ui.shown_entry(None), "Generated");
+        assert_eq!(ui.language, None, "the Italian of the other entry would hide the translation into Italian");
+        assert_eq!(ui.shown_entry(Some("en".into())), "Generated (English)");
     }
 
     #[test]
