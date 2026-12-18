@@ -952,6 +952,23 @@ mod tests {
     }
 
     #[test]
+    fn keeping_the_style_of_embedded_ass_burns_it_in_with_the_files_own_fonts() {
+        let m = media(
+            video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr),
+            vec![audio(1, 1, AudioCodec::Aac, 2, true)],
+            vec![sub(1, Some(2), SubCodec::Ass, None)],
+        );
+        let prefs = CastPrefs { sub_track: Some(1), keep_sub_style: true, ..Default::default() };
+        let plan = decide(&m, &lg(), &prefs, &AMF).unwrap();
+        assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
+        // The filter opens the media file itself, so libass picks up the font attachments of the MKV.
+        let a = build(&plan, &m, 12.5, &AMF);
+        assert_eq!(after(&a, "-vf"), "scale=1920:1080,subtitles=C\\\\:/films/a b.mkv:si=0,format=nv12");
+        assert_eq!(after(&a, "-c:v"), "h264_amf");
+        assert!(pos(&a, "-ss") < pos(&a, "-i") && a.contains(&"-copyts".to_string()));
+    }
+
+    #[test]
     fn burn_in_external_file_escapes_the_windows_path() {
         let m = media(video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr), vec![], vec![sub(1, None, SubCodec::Ass, Some("D:\\Sub titles\\it's [1], 2;x.ass"))]);
         let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::None, SubAction::BurnIn { track_id: 1 });

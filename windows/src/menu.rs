@@ -105,6 +105,8 @@ pub enum Action {
     CastTo(u64),
     CastStop,
     CastSearch,
+    /// Keep the look of ASS subtitles while casting (they are printed into the video).
+    ToggleKeepSubStyle,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +131,17 @@ pub struct CastMenu {
     /// The window is a remote control for a TV.
     pub casting: bool,
     pub searching: bool,
+}
+
+/// The "keep the subtitle style" entry of the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubStyleMenu {
+    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
+    pub shown: bool,
+    /// The choice, kept for the session.
+    pub on: bool,
+    /// No video encoder exists on this PC: the entry is greyed and says so.
+    pub no_encoder: bool,
 }
 
 /// Where the generated subtitles are, for the Subtitles submenu.
@@ -194,6 +207,7 @@ pub struct MenuState {
     pub topmost: bool,
     pub pip: bool,
     pub cast: CastMenu,
+    pub sub_style: SubStyleMenu,
     pub prefs: FilePrefs,
     pub subtitle_size: SubtitleSize,
     pub subtitle_background: bool,
@@ -402,6 +416,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         }).collect(),
     });
     subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyleNoEncoder), false, false)
+        } else {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyle), s.sub_style.on, true)
+        });
+    }
     subtitles.extend(speech_items(s));
     subtitles.push(translate_item(s, video));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
@@ -1168,6 +1189,26 @@ mod tests {
         let entries = build_cast(&c);
         assert!(matches!(&entries[0], Entry::Item { action: Action::CastStop, enabled: true, .. }));
         assert!(!entries.iter().any(|e| matches!(e, Entry::Item { action: Action::CastTo(_), .. })));
+    }
+
+    fn keep_style_entry(s: &MenuState) -> Option<Entry> {
+        let Entry::Submenu { items, .. } = &build(s)[1] else { panic!("subtitles") };
+        items.iter().find(|e| matches!(e, Entry::Item { action: Action::ToggleKeepSubStyle, .. })).cloned()
+    }
+
+    #[test]
+    fn the_keep_style_entry_shows_only_for_ass_subtitles_and_follows_the_choice() {
+        let mut s = state();
+        assert_eq!(keep_style_entry(&s), None);
+        s.sub_style = SubStyleMenu { shown: true, on: false, no_encoder: false };
+        let Some(Entry::Item { label, checked: false, radio: false, enabled: true, .. }) = keep_style_entry(&s) else { panic!("{:?}", keep_style_entry(&s)) };
+        assert_eq!(label, strings::text(Key::MenuKeepSubStyle));
+        s.sub_style.on = true;
+        assert!(matches!(keep_style_entry(&s), Some(Entry::Item { checked: true, enabled: true, .. })));
+        // No encoder: greyed, unchecked, with its own reason.
+        s.sub_style.no_encoder = true;
+        let Some(Entry::Item { label, checked: false, enabled: false, .. }) = keep_style_entry(&s) else { panic!("{:?}", keep_style_entry(&s)) };
+        assert_eq!(label, strings::text(Key::MenuKeepSubStyleNoEncoder));
     }
 
     #[test]

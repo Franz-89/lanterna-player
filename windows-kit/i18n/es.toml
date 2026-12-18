@@ -183,6 +183,8 @@ lang_ro = "Rumano"
 # TV casting
 menu_cast = "Enviar a la TV"
 menu_cast_stop = "Detener transmisión"
+menu_keep_sub_style = "Mantener el estilo de los subtítulos (se incrustan en la imagen)"
+menu_keep_sub_style_no_encoder = "Mantener el estilo de los subtítulos (no hay codificador de vídeo en este PC)"
 menu_cast_search = "Buscar de nuevo"
 menu_cast_searching = "Buscando…"
 menu_cast_none = "No se encontró ninguna TV"

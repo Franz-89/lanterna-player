@@ -183,6 +183,8 @@ lang_ro = "Румынский"
 # TV casting
 menu_cast = "Транслировать на ТВ"
 menu_cast_stop = "Остановить трансляцию"
+menu_keep_sub_style = "Сохранить стиль субтитров (вшиваются в изображение)"
+menu_keep_sub_style_no_encoder = "Сохранить стиль субтитров (на этом ПК нет видеокодировщика)"
 menu_cast_search = "Искать снова"
 menu_cast_searching = "Поиск…"
 menu_cast_none = "Телевизор не найден"

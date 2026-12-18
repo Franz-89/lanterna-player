@@ -121,7 +121,7 @@ fn run_controller(args: &[String], file: &str, info: description::RendererInfo, 
         Some("2160") => Quality::P2160,
         Some(other) => panic!("--quality takes auto, 720, 1080 or 2160, not {other}"),
     };
-    let prefs = CastPrefs { quality, audio_track: id_flag("--audio").or_else(|| track("aid")), sub_track: id_flag("--sub").or_else(|| track("sid")) };
+    let prefs = CastPrefs { quality, audio_track: id_flag("--audio").or_else(|| track("aid")), sub_track: id_flag("--sub").or_else(|| track("sid")), keep_sub_style: false };
     println!("media: {media:?}");
     println!("prefs: {prefs:?}");
 

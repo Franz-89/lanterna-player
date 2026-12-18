@@ -183,6 +183,8 @@ lang_ro = "Romeno"
 # TV casting
 menu_cast = "Transmitir para a TV"
 menu_cast_stop = "Parar transmissão"
+menu_keep_sub_style = "Manter o estilo das legendas (gravadas na imagem)"
+menu_keep_sub_style_no_encoder = "Manter o estilo das legendas (este PC não tem codificador de vídeo)"
 menu_cast_search = "Buscar novamente"
 menu_cast_searching = "Buscando…"
 menu_cast_none = "Nenhuma TV encontrada"
