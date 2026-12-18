@@ -2,7 +2,7 @@
 //!
 //! `cargo run -p lanterna-core --example dlna_cast -- <file> [--srt f] [--live] [--seek secs] [--name text] [--local-ip a.b.c.d]`
 //!
-//! With `--controller` the file is opened in a headless `Player` (libmpv from `vendor/libmpv`), described to the
+//! With `--controller` the file is opened in a headless `Player` (libmpv from `vendor/libmpv`, or `LANTERNA_MPV_DLL`), described to the
 //! compatibility table and cast by `CastController`: `<file> --controller [--audio mpv-track-id] [--sub mpv-track-id]
 //! [--ffmpeg path] [--quality auto|720|1080|2160] [--seek secs] [--name text] [--local-ip a.b.c.d]`. Without
 //! `--audio`/`--sub` the tracks mpv selected are used. The encoders of this PC are probed first; the plan and the
@@ -104,7 +104,9 @@ fn run_controller(args: &[String], file: &str, info: description::RendererInfo, 
     let data = std::env::temp_dir().join("lanterna-dlna-cast-example");
     std::fs::create_dir_all(&data).expect("data dir");
     let loaded = Arc::new(LoadFlag::default());
-    let player = Player::new(PlayerConfig::new(root.join("vendor").join("libmpv").join("libmpv-2.dll"), data), loaded.clone()).expect("headless player");
+    // `LANTERNA_MPV_DLL` points at another libmpv (on Linux the distribution's `libmpv.so.2`).
+    let mpv = std::env::var_os("LANTERNA_MPV_DLL").map(PathBuf::from).unwrap_or_else(|| root.join("vendor").join("libmpv").join("libmpv-2.dll"));
+    let player = Player::new(PlayerConfig::new(mpv, data), loaded.clone()).expect("headless player");
     player.open(Path::new(file)).expect("open");
     let t = Instant::now();
     while !loaded.0.load(Ordering::SeqCst) {
@@ -150,10 +152,12 @@ fn run_controller(args: &[String], file: &str, info: description::RendererInfo, 
             std::process::exit(1);
         }
     }
+    // The seek and the end count from the cast, not from the encoder probe (seconds with a busy CPU).
+    let casted = Instant::now();
     let mut seeked = seek.is_none();
-    while started.elapsed() < Duration::from_secs(20) {
+    while casted.elapsed() < Duration::from_secs(20) {
         sleep(Duration::from_millis(100));
-        if !seeked && started.elapsed() >= Duration::from_secs(5) {
+        if !seeked && casted.elapsed() >= Duration::from_secs(5) {
             seeked = true;
             let t = seek.unwrap_or(0.0);
             println!("[{:6.2}s] seeking to {t}s", started.elapsed().as_secs_f64());
@@ -247,10 +251,12 @@ fn main() {
     let started = Instant::now();
     let session = CastSession::new(renderer, Arc::new(Printer(started)));
     session.load(&item.url, &didl::build(&item), None);
+    // The seek and the end count from the cast, not from the encoder probe (seconds with a busy CPU).
+    let casted = Instant::now();
     let mut seeked = seek.is_none();
-    while started.elapsed() < Duration::from_secs(20) {
+    while casted.elapsed() < Duration::from_secs(20) {
         sleep(Duration::from_millis(100));
-        if !seeked && started.elapsed() >= Duration::from_secs(5) {
+        if !seeked && casted.elapsed() >= Duration::from_secs(5) {
             seeked = true;
             let t = seek.unwrap_or(0.0);
             println!("[{:6.2}s] seeking to {t}s", started.elapsed().as_secs_f64());

@@ -50,6 +50,8 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// Cast to a TV: shown only while a TV is known, on the full bar.
+    Cast,
     Fullscreen,
     /// Picture-in-Picture: back to the normal window.
     Restore,
@@ -62,7 +64,14 @@ pub enum WidgetId {
 /// times.
 ///
 /// In Picture-in-Picture (`pip`) the bar only has restore, play / pause and close.
+#[cfg(test)]
 pub fn compute_layout(width: f32, pip: bool) -> Vec<(WidgetId, Rect)> {
+    compute_layout_with(width, pip, false)
+}
+
+/// Like [`compute_layout`]; `cast` adds the cast button (full bar only, never at the cost of the
+/// seek bar: it needs a button of room more than the narrow layout does).
+pub fn compute_layout_with(width: f32, pip: bool, cast: bool) -> Vec<(WidgetId, Rect)> {
     use theme::*;
     let cy = bar_height(pip) / 2.0;
     let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
@@ -107,6 +116,10 @@ pub fn compute_layout(width: f32, pip: bool) -> Vec<(WidgetId, Rect)> {
     out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
     rx -= BAR_GAP + BUTTON_SIZE;
     out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    if cast && width >= BAR_NARROW_W + BUTTON_SIZE + BAR_GAP {
+        rx -= BAR_GAP + BUTTON_SIZE;
+        out.push((WidgetId::Cast, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    }
     if show_volume {
         rx -= 8.0 + VOLUME_W;
         out.push((
@@ -502,6 +515,42 @@ mod tests {
                 assert!(rect_of(&l, id).is_some(), "{id:?} dropped at width {width}");
             }
         }
+    }
+
+    #[test]
+    fn the_cast_button_sits_left_of_subtitles_without_overlap_or_squeezing_the_seek_bar() {
+        for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
+            let width = width as f32;
+            let l = compute_layout_with(width, false, true);
+            let mut ordered: Vec<_> = l.iter().collect();
+            ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+            let mut prev_right = 0.0f32;
+            for (id, r) in &ordered {
+                assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+                assert!(
+                    r.right() <= width + 0.01,
+                    "{id:?} exceeds the bar at width {width}"
+                );
+                prev_right = r.right();
+            }
+            assert!(
+                rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0,
+                "seek bar too short at width {width}"
+            );
+            if let Some(cast) = rect_of(&l, WidgetId::Cast) {
+                let subtitles = rect_of(&l, WidgetId::Subtitles).unwrap();
+                assert!(cast.right() <= subtitles.x);
+                assert_eq!(cast.y, subtitles.y);
+            }
+        }
+        assert!(rect_of(&compute_layout_with(900.0, false, true), WidgetId::Cast).is_some());
+        assert!(rect_of(&compute_layout_with(900.0, false, false), WidgetId::Cast).is_none());
+        assert!(
+            rect_of(&compute_layout_with(300.0, false, true), WidgetId::Cast).is_none(),
+            "dropped when narrow"
+        );
+        assert!(rect_of(&compute_layout_with(184.0, true, true), WidgetId::Cast).is_none());
+        assert!(rect_of(&compute_audio_layout(500.0), WidgetId::Cast).is_none());
     }
 
     #[test]

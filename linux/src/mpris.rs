@@ -17,6 +17,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use lanterna_core::{MediaInfo, MediaKind, ThumbnailGenerator, mpv::MpvLib};
 
+use crate::cast::{self, MediaKey};
 use crate::controller::{Controller, Update};
 use crate::{startup, window};
 
@@ -748,6 +749,29 @@ impl Inner {
         let has_media = self.has_media();
         // Between the request for a file and its load, Play and Pause apply to the file being opened.
         let can_toggle = has_media || self.opening.get();
+        // While casting, the TV is the player: the keys go there.
+        let key = match (iface, method) {
+            (PLAYER_IFACE, "Play") => Some(MediaKey::Play),
+            (PLAYER_IFACE, "Pause") => Some(MediaKey::Pause),
+            (PLAYER_IFACE, "PlayPause") => Some(MediaKey::PlayPause),
+            (PLAYER_IFACE, "Stop") => Some(MediaKey::Stop),
+            (PLAYER_IFACE, "Next") => Some(MediaKey::Next),
+            (PLAYER_IFACE, "Previous") => Some(MediaKey::Previous),
+            (PLAYER_IFACE, "Seek") => params
+                .get::<(i64,)>()
+                .map(|(offset,)| MediaKey::SeekBy(from_micros(offset))),
+            (PLAYER_IFACE, "SetPosition") => params
+                .get::<(glib::variant::ObjectPath, i64)>()
+                .map(|(_, position)| MediaKey::SeekTo(from_micros(position))),
+            _ => None,
+        };
+        if let Some(key) = key
+            && has_media
+            && cast::route_media_key(key)
+        {
+            invocation.return_value(None);
+            return;
+        }
         match (iface, method) {
             (ROOT_IFACE, "Raise") => self.window.present(),
             (ROOT_IFACE, "Quit") => self.window.close(),

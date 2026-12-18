@@ -2,3 +2,4 @@
 menu_button = "Hauptmenü"
 pip_keep_on_top_hint = "Alt+Leertaste → Immer im Vordergrund"
 seek_value = "{position} von {duration}"
+cast_no_ffmpeg = "Installiere FFmpeg, um diese Datei auf den Fernseher zu übertragen"

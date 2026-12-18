@@ -83,6 +83,8 @@ pub struct Model {
     pub empty: bool,
     pub osd_text: String,
     pub osd_alpha: f32,
+    /// The permanent line while casting ("Casting to <TV> \u{b7} state"); empty otherwise.
+    pub status: String,
     /// Progress of the centre glyph, 0 just pressed, 1 gone.
     pub glyph_progress: f32,
     /// What the glyph shows (the pause icon while playing, the play icon while paused).
@@ -163,6 +165,7 @@ impl Default for Model {
             empty: true,
             osd_text: String::new(),
             osd_alpha: 0.0,
+            status: String::new(),
             glyph_progress: 1.0,
             glyph_playing: false,
             focused: None,
@@ -406,6 +409,9 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     }
     if m.glyph_progress < 1.0 {
         draw_glyph(p, m, cw, h);
+    }
+    if !m.status.is_empty() {
+        draw_status(p, m, cw, h);
     }
     if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
         draw_osd(p, m, cw, h);
@@ -653,18 +659,50 @@ fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
     }
 }
 
-fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
-    let text_w = p.measure(&m.osd_text, Font::OSD);
-    let width = layout::osd_width(text_w, w);
-    let hgt = theme::OSD_PILL_H;
-    // Below the header bar while that is on screen.
-    let top = if m.empty {
+/// Where the message pill starts: below the header bar while that is on screen.
+fn osd_top(m: &Model, h: f32) -> f32 {
+    if m.empty {
         super::empty::osd_top(h, m.header_visible)
     } else if m.header_visible {
         lerp(theme::OSD_TOP, OSD_TOP_UNDER_HEADER, m.controls_t)
     } else {
         theme::OSD_TOP
+    }
+}
+
+/// The casting status: a pill like the message one, centred over the video, and below the message
+/// line where that is taken (the compact windows).
+fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
+    let text_w = p.measure(&m.status, Font::OSD);
+    let width = layout::osd_width(text_w, w);
+    let hgt = theme::OSD_PILL_H;
+    let below_message = osd_top(m, h) + hgt + 8.0;
+    let top = if m.pip || m.audio.is_some() {
+        below_message
+    } else {
+        ((h - hgt) / 2.0).max(below_message)
     };
+    let body = Rect::new((w - width) / 2.0, top, width, hgt);
+    p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
+    p.text(
+        &m.status,
+        Rect::new(
+            body.x + theme::OSD_PAD_X,
+            body.y,
+            (width - 2.0 * theme::OSD_PAD_X).max(0.0),
+            hgt,
+        ),
+        Align::Center,
+        Font::OSD,
+        theme::TEXT,
+    );
+}
+
+fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
+    let text_w = p.measure(&m.osd_text, Font::OSD);
+    let width = layout::osd_width(text_w, w);
+    let hgt = theme::OSD_PILL_H;
+    let top = osd_top(m, h);
     let a = m.osd_alpha;
     let body = Rect::new(
         (w - width) / 2.0,

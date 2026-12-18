@@ -235,6 +235,7 @@ fn bar_name(m: &Model, w: &Widget) -> String {
         .to_string(),
         WidgetId::Volume => strings::acc_volume().to_string(),
         WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+        WidgetId::Cast => strings::acc_cast().to_string(),
         WidgetId::Fullscreen => if v.fullscreen {
             strings::acc_windowed()
         } else {
