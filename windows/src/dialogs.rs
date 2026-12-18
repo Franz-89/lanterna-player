@@ -34,6 +34,8 @@ pub enum PickKind {
 pub enum Buttons {
     OkCancel,
     YesNo,
+    /// A download and its cancellation.
+    Download,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -50,7 +52,7 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
 /// The system message box, for when the dialog of the application cannot be created.
 fn system_ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     let (text, title) = (wide(text), wide(strings::app_name()));
-    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::OkCancel { MB_OKCANCEL } else { MB_YESNO };
+    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::YesNo { MB_YESNO } else { MB_OKCANCEL };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
     let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
     answer == IDOK || answer == IDYES

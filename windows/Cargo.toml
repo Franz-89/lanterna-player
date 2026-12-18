@@ -51,6 +51,7 @@ features = [
   "Win32_System_DataExchange",
   "Win32_System_Console",
   "Win32_System_IO",
+  "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Ole",
   "Win32_System_Power",
@@ -69,6 +70,7 @@ features = [
 
 [dev-dependencies]
 lanterna-kit = { path = "../windows-kit", features = ["test-support"] }
+tempfile = "3.27.0"
 
 [build-dependencies]
 embed-resource = "3"

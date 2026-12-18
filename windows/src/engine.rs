@@ -62,6 +62,8 @@ pub enum CoreEvent {
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
     Cast(crate::cast::CastEvent),
+    /// Generated subtitles: a run of the recognizer reported something.
+    Speech(crate::speech::SpeechEvent),
 }
 
 /// Queue of events for the UI thread.

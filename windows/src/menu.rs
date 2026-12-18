@@ -74,6 +74,10 @@ pub enum Action {
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
     ToggleSubtitleBackground,
+    /// Start generating subtitles, or stop the download or the generation that is running.
+    SpeechToggle,
+    /// The language of the speech to recognize; `None` detects it.
+    SpokenLanguage(Option<String>),
     Repeat(Repeat),
     RepeatAb,
     ToggleShuffle,
@@ -125,6 +129,25 @@ pub struct CastMenu {
     pub searching: bool,
 }
 
+/// Where the generated subtitles are, for the Subtitles submenu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpeechMenu {
+    pub run: SpeechRun,
+    /// ISO 639-1 code the user fixed; `None` detects it.
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeechRun {
+    /// Nothing runs; `can_start` says whether the file allows it.
+    #[default]
+    Idle,
+    /// The files are downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Generating; the percent of the file covered.
+    Generating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -158,6 +181,9 @@ pub struct MenuState {
     pub clearer_dialogue: bool,
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
+    pub speech: SpeechMenu,
+    /// A local file with an audio stream, not being cast: subtitles can be generated for it.
+    pub can_generate: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +268,28 @@ fn output_devices(s: &MenuState) -> Vec<Entry> {
     items
 }
 
+/// The entry that generates (or stops generating) subtitles, and the language of the speech.
+fn speech_items(s: &MenuState) -> [Entry; 2] {
+    let (label, enabled) = match s.speech.run {
+        SpeechRun::Idle => (strings::text(Key::MenuSpeechGenerate).to_string(), s.can_generate),
+        SpeechRun::Downloading(percent) => {
+            (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true)
+        }
+        SpeechRun::Generating(percent) => {
+            (strings::text_with(Key::MenuSpeechStop, &[("percent", &percent.to_string())]), true)
+        }
+    };
+    let running = s.speech.run != SpeechRun::Idle;
+    let mut languages = vec![radio(Action::SpokenLanguage(None), strings::text(Key::SpeechLanguageAuto), s.speech.language.is_none())];
+    languages.extend(crate::ui::settings_panel::LANGUAGES.iter().map(|(code, key)| {
+        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::text(*key), s.speech.language.as_deref() == Some(*code))
+    }));
+    [
+        plain(Action::SpeechToggle, label, running, enabled),
+        Entry::Submenu { label: strings::text(Key::MenuSpeechLanguage).into(), enabled: true, items: languages },
+    ]
+}
+
 fn recent_menu(s: &MenuState) -> Entry {
     let enabled = s.remember_recent && !s.recent.is_empty();
     let mut items = Vec::new();
@@ -307,6 +355,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         }).collect(),
     });
     subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
+    subtitles.extend(speech_items(s));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
     let mut spherical: Vec<Entry> = projection_choices()
@@ -660,6 +709,43 @@ mod tests {
         assert!(matches!(item_with(playback, Action::ToggleShuffle), Entry::Item { enabled: true, checked: true, .. }));
         assert!(matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: false, .. }));
         assert!(matches!(item_with(playback, Action::RepeatAb), Entry::Item { enabled: false, .. }));
+    }
+
+    #[test]
+    fn generating_subtitles_follows_the_file_and_the_state_of_the_run() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let entry = |s: &MenuState| item_with(items(&build(s), 1), Action::SpeechToggle).clone();
+        // Not usable (a stream, a file without sound, casting): shown, never hidden, but disabled.
+        assert!(matches!(entry(&s), Entry::Item { enabled: false, checked: false, label, .. } if label == "Generate subtitles…"));
+        s.can_generate = true;
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: false, label, .. } if label == "Generate subtitles…"));
+        // While something runs the same entry stops it, with the progress; it stays usable even
+        // when the file would not allow starting (the user must always be able to stop).
+        s.can_generate = false;
+        s.speech.run = SpeechRun::Downloading(42);
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: true, label, .. } if label == "Cancel download (42%)"));
+        s.speech.run = SpeechRun::Generating(7);
+        assert!(matches!(entry(&s), Entry::Item { enabled: true, checked: true, label, .. } if label == "Stop generating subtitles (7%)"));
+    }
+
+    #[test]
+    fn the_spoken_language_is_automatic_or_one_of_the_ten_and_the_submenu_stays_small() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let menu = build(&s);
+        let language = submenu_with(items(&menu, 1), strings::text(Key::MenuSpeechLanguage)).clone();
+        assert_eq!(checked_labels(&language), ["Automatic"]);
+        let Entry::Submenu { items: choices, .. } = &language else { panic!("a submenu") };
+        assert_eq!(choices.len(), 11);
+        assert!(choices.iter().all(|e| matches!(e, Entry::Item { radio: true, enabled: true, .. })));
+        s.speech.language = Some("de".into());
+        let menu = build(&s);
+        assert_eq!(checked_labels(submenu_with(items(&menu, 1), strings::text(Key::MenuSpeechLanguage))), ["German"]);
+        // 3.O: at most 8 entries besides the track list; the translation of 3.R adds one more.
+        let subtitles = items(&menu, 1);
+        let besides_tracks = subtitles.iter().filter(|e| !matches!(e, Entry::Separator)).count() - 2;
+        assert!(besides_tracks <= 7, "{besides_tracks} entries leave room for the translation");
     }
 
     #[test]

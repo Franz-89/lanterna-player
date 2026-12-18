@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
 use crate::error::{CoreError, Result};
+use crate::speech::ModelChoice;
 use crate::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
@@ -113,6 +114,15 @@ pub struct Settings {
     /// Quality of the video sent to a TV when it has to be converted.
     #[serde(default)]
     pub cast_quality: Quality,
+    /// Which whisper model generates subtitles.
+    #[serde(default)]
+    pub speech_model: ModelChoice,
+    /// ISO 639-1 code of the language the speech is in; `None` lets whisper detect it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_language: Option<String>,
+    /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_turbo_rtf: Option<f64>,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -153,6 +163,9 @@ impl Settings {
             ui_language: None,
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
+            speech_model: ModelChoice::default(),
+            speech_language: None,
+            speech_turbo_rtf: None,
             cast_known_tvs: Vec::new(),
             window: None,
         }
@@ -470,5 +483,27 @@ mod tests {
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!text.contains("ui_language"));
+    }
+
+    #[test]
+    fn speech_settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!((s.speech_model, s.speech_language, s.speech_turbo_rtf), (ModelChoice::Auto, None, None));
+
+        for model in [ModelChoice::Auto, ModelChoice::Accurate, ModelChoice::Fast] {
+            let s = Settings { speech_model: model, speech_language: Some("it".into()), speech_turbo_rtf: Some(11.5), ..Settings::default() };
+            s.save(dir.path()).unwrap();
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("speech_model = \"fast\"") && text.contains("speech_language = \"it\""));
+
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("speech_language") && !text.contains("speech_turbo_rtf"));
+        std::fs::write(dir.path().join(SETTINGS_FILE), "speech_model = \"nonsense\"\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap().speech_model, ModelChoice::Auto, "an unknown value falls back");
     }
 }
