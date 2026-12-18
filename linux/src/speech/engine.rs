@@ -83,7 +83,12 @@ pub fn resolve(src: &Sources) -> Resolution {
             gpu: false,
         });
     }
-    if let Some(component) = src.component.filter(|c| c.installed(src.models)) {
+    // Inside the Flatpak only programs that came with the app run: nothing in its writable data
+    // folder.
+    if let Some(component) = src
+        .component
+        .filter(|c| !src.flatpak && c.installed(src.models))
+    {
         return Resolution::Found(Engine {
             exe: component.main_file(src.models),
             gpu: true,
@@ -206,6 +211,16 @@ mod tests {
             "the Flatpak build is processor only"
         );
         src.exe_dir = None;
+        src.flatpak = true;
+        assert_eq!(
+            resolve(&src),
+            Resolution::Found(Engine {
+                exe: path_exe.clone(),
+                gpu: true
+            }),
+            "inside the Flatpak nothing from the data folder runs"
+        );
+        src.flatpak = false;
         assert_eq!(
             resolve(&src),
             Resolution::Found(Engine {

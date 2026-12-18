@@ -523,9 +523,9 @@ impl Inner {
         let Some(info) = self.controller.media() else {
             return;
         };
-        let Some(player) = self.controller.player() else {
+        if self.controller.player().is_none() {
             return;
-        };
+        }
         let path = info.path;
         let mut remove: Vec<String> = Vec::new();
         let (title, events) = {
@@ -567,15 +567,16 @@ impl Inner {
         };
         let (events, select) = events;
         let file_session = speech::file_session();
-        let spawned = std::thread::Builder::new()
-            .name("lanterna-speech-track".into())
-            .spawn(move || {
+        // On the player's command queue, after any file load queued before it, so a swap never
+        // interleaves with an open or another track command.
+        self.controller
+            .on_player("generated subtitles", move |player| {
                 if speech::file_session() != file_session {
                     return;
                 }
                 let file = srt.to_string_lossy().into_owned();
                 remove.push(file.clone());
-                let added = swap_track(&player, &remove, &file, &title, select);
+                let added = swap_track(player, &remove, &file, &title, select);
                 let id = added.as_ref().ok().copied().flatten();
                 if let Err(e) = &added {
                     log::warn!("speech: cannot add the generated subtitles: {e}");
@@ -586,12 +587,6 @@ impl Inner {
                     id,
                 });
             });
-        if let Err(e) = spawned {
-            log::warn!("speech: cannot start the track swap: {e}");
-            if let Some(track) = self.speech.borrow_mut().track.as_mut() {
-                track.adding = false;
-            }
-        }
     }
 
     pub(super) fn on_speech_event(self: &Rc<Self>, event: SpeechEvent) {

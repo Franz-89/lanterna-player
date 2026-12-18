@@ -720,6 +720,15 @@ impl Controller {
         }
     }
 
+    /// Runs `f` on the player's command queue, in order with every other command (file loads, track
+    /// picks), for work that must not interleave with them.
+    pub fn on_player(&self, what: &'static str, f: impl FnOnce(&Player) + Send + 'static) {
+        self.run(what, None, move |player| {
+            f(player);
+            Ok(())
+        });
+    }
+
     /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
         self.open_paths(vec![path]);

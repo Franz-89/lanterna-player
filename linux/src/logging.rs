@@ -6,9 +6,18 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 
 struct StderrLogger(LevelFilter);
 
+/// The HTTP and TLS crates log requests at debug and trace level, headers included (the API key of
+/// an online translation service): those lines are never written.
+fn is_wire_log(target: &str) -> bool {
+    ["ureq", "ureq_proto", "rustls"]
+        .iter()
+        .any(|c| target == *c || target.starts_with(&format!("{c}::")))
+}
+
 impl Log for StderrLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
         metadata.level() <= self.0
+            && (metadata.level() <= Level::Info || !is_wire_log(metadata.target()))
     }
 
     fn log(&self, record: &Record) {
@@ -51,6 +60,18 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_and_tls_wire_logs_are_never_written() {
+        let logger = StderrLogger(LevelFilter::Trace);
+        let meta = |level, target| Metadata::builder().level(level).target(target).build();
+        assert!(!logger.enabled(&meta(Level::Trace, "ureq::unversioned::transport")));
+        assert!(!logger.enabled(&meta(Level::Debug, "ureq_proto::client")));
+        assert!(!logger.enabled(&meta(Level::Debug, "rustls")));
+        assert!(logger.enabled(&meta(Level::Warn, "ureq")));
+        assert!(logger.enabled(&meta(Level::Trace, "lanterna::speech")));
+        assert!(logger.enabled(&meta(Level::Trace, "ureqx")));
+    }
 
     #[test]
     fn the_level_comes_from_the_variable_and_defaults_to_warnings() {

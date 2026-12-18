@@ -28,6 +28,8 @@ pub const CANCELLED: &str = "cancelled";
 pub struct UreqTransport {
     stop: Option<Arc<AtomicBool>>,
     agent: Arc<OnceLock<ureq::Agent>>,
+    /// The agent for this computer's own services: never through a proxy.
+    direct: Arc<OnceLock<ureq::Agent>>,
 }
 
 impl std::fmt::Debug for UreqTransport {
@@ -44,6 +46,7 @@ impl UreqTransport {
         UreqTransport {
             stop: Some(stop),
             agent: Arc::default(),
+            direct: Arc::default(),
         }
     }
 
@@ -51,12 +54,19 @@ impl UreqTransport {
         self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst))
     }
 
-    fn agent(&self) -> ureq::Agent {
-        self.agent.get_or_init(build_agent).clone()
+    /// The agent for `url`. A service on this computer gets the key over plain `http://`, so it is
+    /// reached directly, never through a proxy from the environment.
+    fn agent(&self, url: &str) -> ureq::Agent {
+        let local = parse_url(url).is_some_and(|u| is_loopback_host(&u.host));
+        if local {
+            self.direct.get_or_init(|| build_agent(false)).clone()
+        } else {
+            self.agent.get_or_init(|| build_agent(true)).clone()
+        }
     }
 }
 
-fn build_agent() -> ureq::Agent {
+fn build_agent(env_proxy: bool) -> ureq::Agent {
     // `ring` has no post-quantum key exchange (rustls marks it deprecated for that); the
     // alternative, aws-lc, needs a C++ toolchain.
     #[allow(deprecated, reason = "ring is the provider that builds without CMake")]
@@ -71,6 +81,11 @@ fn build_agent() -> ureq::Agent {
         .http_status_as_error(false)
         .user_agent(format!("Lanterna/{}", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(20)))
+        .proxy(if env_proxy {
+            ureq::Proxy::try_from_env()
+        } else {
+            None
+        })
         .build()
         .into()
 }
@@ -166,7 +181,7 @@ impl HttpTransport for UreqTransport {
         }
         let (tx, rx) = channel();
         let (agent, url, headers, body) = (
-            self.agent(),
+            self.agent(url),
             url.to_string(),
             headers.to_vec(),
             body.to_vec(),
