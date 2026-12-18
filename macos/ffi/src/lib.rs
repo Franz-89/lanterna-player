@@ -24,6 +24,10 @@ use std::sync::Arc;
 
 use lanterna_core as lc;
 
+pub use cast::*;
+
+pub mod cast;
+
 uniffi::setup_scaffolding!();
 
 // ---------------------------------------------------------------- errors
@@ -582,6 +586,10 @@ pub struct Settings {
     pub window: Option<WindowGeometry>,
     /// Level the horizon of Insta360 360 videos with the camera's motion data.
     pub level_horizon: bool,
+    /// Quality of the video sent to a TV when it has to be converted.
+    pub cast_quality: CastQuality,
+    /// TVs found before, most recent first (probed directly when the TV does not answer the search).
+    pub cast_known_tvs: Vec<KnownTv>,
 }
 
 impl From<lc::Settings> for Settings {
@@ -600,6 +608,8 @@ impl From<lc::Settings> for Settings {
             window_size: s.window_size.into(),
             window: s.window.map(Into::into),
             level_horizon: s.level_horizon,
+            cast_quality: s.cast_quality.into(),
+            cast_known_tvs: s.cast_known_tvs.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -620,6 +630,8 @@ impl From<Settings> for lc::Settings {
             window_size: s.window_size.into(),
             window: s.window.map(Into::into),
             level_horizon: s.level_horizon,
+            cast_quality: s.cast_quality.into(),
+            cast_known_tvs: s.cast_known_tvs.into_iter().map(Into::into).collect(),
             // Settings the Mac app does not expose yet keep their defaults.
             ..lc::Settings::default()
         }

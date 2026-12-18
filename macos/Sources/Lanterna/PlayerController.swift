@@ -24,6 +24,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     private(set) var player: Player?
     private(set) var settings: Settings?
+    /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
+    weak var cast: CastController?
+    var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
     private let lock = NSLock()
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
@@ -56,6 +59,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func open(_ path: String) throws {
+        // Another file: the TV stops and the new file plays here.
+        cast?.leaveForNewFile()
         try player?.open(path: path)
     }
 
@@ -87,15 +92,41 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         }
     }
 
-    func togglePause() { run("toggle pause") { try $0.togglePause() } }
-    func setMuted(_ muted: Bool) { run("mute") { try $0.setMuted(muted: muted) } }
-    func setVolume(_ volume: Double) { runKeyed("volume") { try $0.setVolume(volume: volume) } }
+    func togglePause() {
+        if let casting { return casting.togglePause() }
+        run("toggle pause") { try $0.togglePause() }
+    }
+    func play() {
+        if let casting { return casting.play() }
+        run("play") { try $0.setPaused(paused: false) }
+    }
+    func pause() {
+        if let casting { return casting.pause() }
+        run("pause") { try $0.setPaused(paused: true) }
+    }
+    func setMuted(_ muted: Bool) {
+        if let casting { return casting.setMuted(muted) }
+        run("mute") { try $0.setMuted(muted: muted) }
+    }
+    func setVolume(_ volume: Double) {
+        if let casting { return casting.setVolume(volume) }
+        runKeyed("volume") { try $0.setVolume(volume: volume) }
+    }
     func seek(to seconds: Double, precision: SeekPrecision) {
+        if let casting {
+            // The TV jumps once, when the knob is released: the keyframe seeks of a drag stay on the bar.
+            if precision == .exact { casting.seek(to: seconds) }
+            return
+        }
         runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
     }
-    func selectSubtitle(_ id: Int64?) { run("subtitle track") { try $0.selectSubtitle(id: id) } }
+    func selectSubtitle(_ id: Int64?) {
+        run("subtitle track") { try $0.selectSubtitle(id: id) }
+        cast?.tracksChanged()
+    }
     /// Moves to the next or previous file of the folder.
     func stepFile(forward: Bool) {
+        cast?.leaveForNewFile()
         run("change file") { player in
             _ = forward ? try player.nextInFolder() : try player.previousInFolder()
         }

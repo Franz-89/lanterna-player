@@ -7,7 +7,7 @@ final class SettingsModelTests: XCTestCase {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
         edit(&s)
         return s
     }
@@ -49,7 +49,7 @@ final class SettingsModelTests: XCTestCase {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -76,8 +76,9 @@ final class SettingsModelTests: XCTestCase {
         _ = p.key(.tab(backwards: true)); _ = p.key(.tab(backwards: true))
         XCTAssertEqual(p.focus, .close)
         _ = p.key(.tab(backwards: true))
-        XCTAssertEqual(p.focus, .row(8))
-        XCTAssertEqual(p.key(.left), .changed(SettingsChange(row: .volumeStep, index: 0)))
+        XCTAssertEqual(p.focus, .row(9))
+        XCTAssertEqual(p.key(.right), .changed(SettingsChange(row: .castQuality, index: 1)))
+        XCTAssertEqual(p.key(.left), .changed(SettingsChange(row: .castQuality, index: 0)))
         XCTAssertEqual(p.key(.left), .none)
         p.focus = .row(4)
         XCTAssertEqual(p.key(.activate), .changed(SettingsChange(row: .rememberPosition, index: 0)))
@@ -154,7 +155,7 @@ final class SettingsGeometryTests: XCTestCase {
         let rows = SettingsRows.rows(for: Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
         panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
@@ -193,7 +194,7 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         let rows = SettingsRows.rows(for: Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
         window.contentView!.addSubview(panel)

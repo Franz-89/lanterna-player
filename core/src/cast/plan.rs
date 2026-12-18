@@ -118,11 +118,16 @@ pub enum HwEncoder {
     Nvenc,
     /// The Windows Media Foundation encoder of the GPU (`h264_mf`, `hevc_mf`).
     MediaFoundation,
+    /// The Apple VideoToolbox encoder of the GPU or media engine (`h264_videotoolbox`, `hevc_videotoolbox`):
+    /// the only one on a Mac.
+    VideoToolbox,
 }
 
 impl HwEncoder {
-    /// Order of preference: AMF, then NVENC, then Media Foundation.
-    pub const PREFERRED: [HwEncoder; 3] = [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::MediaFoundation];
+    /// Order of preference: AMF, NVENC, Media Foundation, then VideoToolbox (each build of `ffmpeg` has
+    /// the ones of its own platform only).
+    pub const PREFERRED: [HwEncoder; 4] =
+        [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::MediaFoundation, HwEncoder::VideoToolbox];
 
     /// The FFmpeg encoder name for `codec`.
     pub fn ffmpeg_name(self, codec: OutVideo) -> &'static str {
@@ -133,6 +138,8 @@ impl HwEncoder {
             (HwEncoder::Nvenc, OutVideo::Hevc) => "hevc_nvenc",
             (HwEncoder::MediaFoundation, OutVideo::H264) => "h264_mf",
             (HwEncoder::MediaFoundation, OutVideo::Hevc) => "hevc_mf",
+            (HwEncoder::VideoToolbox, OutVideo::H264) => "h264_videotoolbox",
+            (HwEncoder::VideoToolbox, OutVideo::Hevc) => "hevc_videotoolbox",
         }
     }
 }
@@ -164,18 +171,25 @@ pub struct EncoderCaps {
     pub amf: HwSupport,
     pub nvenc: HwSupport,
     pub mf: HwSupport,
+    pub vt: HwSupport,
 }
 
 impl EncoderCaps {
-    /// Caps from the per-encoder results; the union fields are worked out here.
+    /// Caps from the per-encoder results of the Windows encoders; the union fields are worked out here.
     pub const fn new(amf: HwSupport, nvenc: HwSupport, mf: HwSupport) -> EncoderCaps {
+        EncoderCaps::with_videotoolbox(amf, nvenc, mf, HwSupport::NONE)
+    }
+
+    /// Like [`EncoderCaps::new`] with the VideoToolbox result too.
+    pub const fn with_videotoolbox(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vt: HwSupport) -> EncoderCaps {
         EncoderCaps {
-            h264: amf.h264 || nvenc.h264 || mf.h264,
-            hevc: amf.hevc || nvenc.hevc || mf.hevc,
-            hevc_10bit: amf.hevc_10bit || nvenc.hevc_10bit || mf.hevc_10bit,
+            h264: amf.h264 || nvenc.h264 || mf.h264 || vt.h264,
+            hevc: amf.hevc || nvenc.hevc || mf.hevc || vt.hevc,
+            hevc_10bit: amf.hevc_10bit || nvenc.hevc_10bit || mf.hevc_10bit || vt.hevc_10bit,
             amf,
             nvenc,
             mf,
+            vt,
         }
     }
 
@@ -184,6 +198,7 @@ impl EncoderCaps {
             HwEncoder::Amf => self.amf,
             HwEncoder::Nvenc => self.nvenc,
             HwEncoder::MediaFoundation => self.mf,
+            HwEncoder::VideoToolbox => self.vt,
         }
     }
 

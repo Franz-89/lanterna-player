@@ -12,6 +12,8 @@ final class BottomBarView: NSView {
     var onMute: (() -> Void)?
     var onSubtitles: ((NSView) -> Void)?
     var onFullscreen: (() -> Void)?
+    /// The cast button, with itself as the anchor of the list that opens.
+    var onCast: ((NSView) -> Void)?
     /// The compact bar's own buttons.
     var onRestore: (() -> Void)?
     var onClose: (() -> Void)?
@@ -34,6 +36,7 @@ final class BottomBarView: NSView {
     let mute = IconButton(symbol: Theme.symbolVolumeHigh, pointSize: Theme.iconSize, label: Strings.mute)
     let volume = SliderView(
         trackHeight: Theme.volumeTrackH, trackHoverHeight: Theme.volumeTrackH + 2, label: Strings.volumeName)
+    let cast = IconButton(symbol: Theme.symbolCast, pointSize: Theme.iconSize, label: Strings.text(.accCast))
     let subtitles = IconButton(symbol: Theme.symbolSubtitles, pointSize: Theme.iconSize, label: Strings.subtitles)
     let fullscreen = IconButton(symbol: Theme.symbolFullscreen, pointSize: Theme.iconSize, label: Strings.fullscreen)
 
@@ -55,7 +58,7 @@ final class BottomBarView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.addSublayer(glass)
-        for control in [previous, playPause, next, elapsed, seek, total, mute, volume, subtitles, fullscreen] as [NSView] {
+        for control in [previous, playPause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen] as [NSView] {
             addSubview(control)
         }
         previous.onClick = { [weak self] in self?.onPrevious?() }
@@ -66,6 +69,10 @@ final class BottomBarView: NSView {
         subtitles.onClick = { [weak self] in
             guard let self else { return }
             self.onSubtitles?(self.subtitles)
+        }
+        cast.onClick = { [weak self] in
+            guard let self else { return }
+            self.onCast?(self.cast)
         }
         fullscreen.onClick = { [weak self] in self?.onFullscreen?() }
         apply(model, force: true)
@@ -116,7 +123,7 @@ final class BottomBarView: NSView {
             }
             return
         }
-        let frames = BarLayout.frames(width: bounds.width)
+        let frames = BarLayout.frames(width: bounds.width, cast: model.castAvailable)
         for (item, view) in controls {
             if let frame = frames[item] {
                 view.isHidden = false
@@ -150,7 +157,7 @@ final class BottomBarView: NSView {
 
     private var controls: [(BarItem, NSView)] {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.elapsed, elapsed), (.seek, seek),
-         (.total, total), (.mute, mute), (.volume, volume), (.subtitles, subtitles), (.fullscreen, fullscreen)]
+         (.total, total), (.mute, mute), (.volume, volume), (.cast, cast), (.subtitles, subtitles), (.fullscreen, fullscreen)]
     }
 
     /// Whether `point` (bar-local) is on the bar itself, padding included.
@@ -166,6 +173,7 @@ final class BottomBarView: NSView {
         seek.setAccessibilityLabel(Strings.seek)
         volume.setAccessibilityLabel(Strings.volumeName)
         subtitles.setAccessibilityLabel(Strings.subtitles)
+        cast.setAccessibilityLabel(Strings.text(.accCast))
         restore.setAccessibilityLabel(Strings.pipRestore)
         close.setAccessibilityLabel(Strings.pipClose)
         apply(model, force: true)
@@ -174,7 +182,14 @@ final class BottomBarView: NSView {
     /// Copies the playback view into the controls. Only what changed is touched.
     func apply(_ new: BarModel, force: Bool = false) {
         guard force || new != model else { return }
+        // The cast button comes and goes with the list of TVs: the controls are placed again.
+        let relayout = new.castAvailable != model.castAvailable
         model = new
+        if relayout {
+            laidOutWidth = -1
+            layoutControls()
+            laidOutWidth = bounds.width
+        }
         let duration = max(new.duration, 0)
         let fraction = { (t: Double) in duration > 0 ? min(max(t / duration, 0), 1) : 0 }
 
@@ -205,6 +220,7 @@ final class BottomBarView: NSView {
         subtitles.isEnabled = new.hasMedia
         subtitles.isActive = new.subtitlesOn
         subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
+        cast.isActive = new.casting
         fullscreen.setSymbol(new.fullscreen ? Theme.symbolWindowed : Theme.symbolFullscreen)
         fullscreen.setAccessibilityLabel(new.fullscreen ? Strings.windowed : Strings.fullscreen)
     }

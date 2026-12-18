@@ -13,6 +13,10 @@ struct BarModel: Equatable {
     var hasPrevious = false
     var hasNext = false
     var subtitlesOn = false
+    /// A TV is known: the cast button is shown.
+    var castAvailable = false
+    /// The window is a remote control for a TV.
+    var casting = false
     var fullscreen = false
     var showRemaining = false
     /// Chapter start times in seconds.

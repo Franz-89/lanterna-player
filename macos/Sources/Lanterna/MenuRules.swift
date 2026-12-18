@@ -11,6 +11,8 @@ enum MenuCommand: CaseIterable {
     case loadSubtitles
     /// The "Velocità" and "Rapporto d'aspetto" submenus, "Sempre in primo piano" and File > "Apri recenti".
     case speedMenu, aspectMenu, alwaysOnTop, recentMenu
+    /// The "Trasmetti alla TV" submenu: a TV needs a file to show.
+    case castMenu
     case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
@@ -53,7 +55,7 @@ enum MenuRules {
         case .alwaysOnTop: return !c.pip
         case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .speedMenu:
+             .speedMenu, .castMenu:
             return c.hasMedia
         // Picture-in-Picture, the 360 view, the aspect ratio and the screenshot need a picture.
         case .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .aspectMenu:

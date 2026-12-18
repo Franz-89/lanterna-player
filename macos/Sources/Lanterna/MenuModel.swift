@@ -48,6 +48,12 @@ enum MenuAction: Equatable {
     case openAbout
     case openRecent(URL)
     case clearRecents
+    /// Start casting to the TV with this id.
+    case castTo(UInt64)
+    case castStop
+    case castSearch
+    /// Keep the look of ASS subtitles while casting (they are printed into the video).
+    case toggleKeepSubStyle
 }
 
 struct TrackItem: Equatable {
@@ -78,6 +84,10 @@ struct MenuState {
     var settingsEnabled = false
     var aboutEnabled = false
     var recents: [RecentFile] = []
+    /// The TVs found, and whether a cast or a search is running.
+    var cast = CastMenuState()
+    /// The "keep the subtitle style" entry of the Subtitles menu.
+    var subStyle = SubStyleMenuState()
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the
@@ -131,6 +141,11 @@ enum MenuModel {
         entries += s.subtitles.map { choice(.subtitle($0.id), $0.label, checked: s.subtitleCurrent == $0.id) }
         entries.append(.separator)
         entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: s.hasMedia))
+        if s.subStyle.shown {
+            entries.append(s.subStyle.noEncoder
+                ? choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyleNoEncoder), checked: false, enabled: false)
+                : choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyle), checked: s.subStyle.on, enabled: true))
+        }
         return entries
     }
 
@@ -154,6 +169,23 @@ enum MenuModel {
         entries.append(.separator)
         entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: s.hasMedia && !s.isAudioFile && s.is360 && s.canLevel))
         entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey.of(.resetView)))
+        return entries
+    }
+
+    /// The cast list: the TVs (or the stop entry while casting), then the search.
+    static func cast(_ c: CastMenuState) -> [MenuEntry] {
+        var entries: [MenuEntry] = []
+        if c.casting {
+            entries.append(choice(.castStop, Strings.text(.menuCastStop), checked: false))
+        } else if c.devices.isEmpty {
+            entries.append(choice(.castSearch, Strings.text(.menuCastNone), checked: false, enabled: false))
+        } else {
+            entries += c.devices.map { choice(.castTo($0.id), CastModel.deviceTitle($0), checked: false) }
+        }
+        entries.append(.separator)
+        entries.append(c.searching
+            ? choice(.castSearch, Strings.text(.menuCastSearching), checked: false, enabled: false)
+            : choice(.castSearch, Strings.text(.menuCastSearch), checked: false))
         return entries
     }
 
@@ -184,6 +216,7 @@ enum MenuModel {
             .separator,
             choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
             choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: video, key: MenuKey.of(.pictureInPicture)),
+            .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia, items: cast(s.cast)),
             .separator,
             choice(.openFile, Strings.open, checked: false, key: MenuKey.of(.open)),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),

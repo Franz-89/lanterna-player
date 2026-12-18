@@ -8,7 +8,7 @@ import LanternaCore
 
 /// The settings the panel edits, in the order of the rows.
 enum SettingsRowID: CaseIterable {
-    case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep
+    case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
 }
 
 enum SettingsControl: Equatable {
@@ -175,6 +175,11 @@ enum SettingsRows {
                 id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
                 control: .segmented(
                     options: volumeSteps.map(Strings.volumeStep), selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
+            SettingsRow(
+                id: .castQuality, label: Strings.text(.settingCastQuality), hint: Strings.text(.settingCastQualityHint),
+                control: .segmented(
+                    options: CastModel.qualities.map(CastModel.qualityName),
+                    selected: CastModel.qualities.firstIndex(of: s.castQuality) ?? 0)),
         ]
     }
 
@@ -193,6 +198,7 @@ enum SettingsRows {
         case .windowSize: s.windowSize = windowSizes.indices.contains(change.index) ? windowSizes[change.index] : .original
         case .seekStep: s.seekStepSecs = seekSteps.indices.contains(change.index) ? seekSteps[change.index] : 5
         case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
+        case .castQuality: s.castQuality = CastModel.qualities.indices.contains(change.index) ? CastModel.qualities[change.index] : .auto
         }
         return s != before
     }

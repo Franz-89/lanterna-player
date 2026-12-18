@@ -11,6 +11,8 @@ final class ControlsView: NSView {
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
     let osd = OSDView()
+    /// "Casting to <TV> · state", while the window is a remote control for a TV.
+    let castStatus = CastStatusView()
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
     /// The 360 orientation sphere (hidden for flat video), top right. Named `compass` for what it replaced.
@@ -46,7 +48,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, audio, topBar, bottomBar, compass, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, topBar, bottomBar, compass, castStatus, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         audio.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
@@ -72,6 +74,7 @@ final class ControlsView: NSView {
         bottomBar.frame = barFrame()
         compass.frame.origin = OrientGeometry.origin(containerWidth: contentWidth)
         placeOSD()
+        placeCastStatus()
         glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
 
@@ -146,6 +149,19 @@ final class ControlsView: NSView {
         let pillLeft = (contentWidth - osd.pillWidth) / 2
         let collides = isShown && !isPip && !isAudio && topBar.titleEnd + 12 > pillLeft
         osd.frame.origin = CGPoint(x: x, y: isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop)
+    }
+
+    /// Sets the permanent cast line (empty hides it).
+    func setCastStatus(_ text: String) {
+        castStatus.set(text, maxWidth: min(contentWidth - 16, Theme.osdW))
+        placeCastStatus()
+    }
+
+    private func placeCastStatus() {
+        guard !castStatus.isHidden else { return }
+        castStatus.set(castStatus.text, maxWidth: min(contentWidth - 16, Theme.osdW))
+        castStatus.frame.origin = CGPoint(
+            x: ((contentWidth - Theme.osdW) / 2).rounded(), y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio))
     }
 
     /// Whether `point` (in this view's coordinates) is on the bar, which is also where the pointer

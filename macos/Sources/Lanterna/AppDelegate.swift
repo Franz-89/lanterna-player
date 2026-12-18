@@ -260,6 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func shutdownPlayer() {
         guard !shutDown else { return }
         shutDown = true
+        // A TV that is being cast to is stopped first (a few seconds at most).
+        controls?.cast.shutdown()
         remember()
         renderer?.detach()
         controller?.shutdown()

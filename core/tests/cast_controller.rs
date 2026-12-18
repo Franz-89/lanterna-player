@@ -27,8 +27,24 @@ fn sample(name: &str) -> PathBuf {
     repo_root().join("samples").join(name)
 }
 
+/// The `ffmpeg` of the tests: the one `LANTERNA_FFMPEG` names, the one the Windows build ships in
+/// `vendor/libmpv`, else the first `ffmpeg` on `PATH` (Homebrew on a Mac). A path that does not exist when
+/// there is none, so the tests that need it skip themselves.
 fn ffmpeg() -> PathBuf {
-    repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    if let Some(path) = std::env::var_os("LANTERNA_FFMPEG").map(PathBuf::from).filter(|p| p.is_file()) {
+        return path;
+    }
+    let vendored = repo_root().join("vendor").join("libmpv").join("ffmpeg.exe");
+    if vendored.is_file() {
+        return vendored;
+    }
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .unwrap_or(vendored)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +183,7 @@ fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     let body = set_uri_body(&fake);
     let url = url_with(&body, "/media/").expect("media URL in the request");
     assert!(body.contains("&lt;dc:title&gt;Test Film&lt;/dc:title&gt;"), "{body}");
-    assert!(body.contains("object.item.videoItem") && body.contains("video/mp4") && body.contains("size=&quot;24309788&quot;"), "{body}");
+    assert!(body.contains("object.item.videoItem") && body.contains("video/mp4") && body.contains(&format!("size=&quot;{}&quot;", std::fs::metadata(&file).unwrap().len())), "{body}");
     assert!(body.contains("duration=&quot;0:00:30.000&quot;"), "{body}");
     assert!(!body.contains("CaptionInfo"), "no subtitle chosen");
     // The "TV" downloads the file from the server.

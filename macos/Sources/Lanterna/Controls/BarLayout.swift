@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The controls of the bottom bar, in the order they appear.
 enum BarItem: CaseIterable {
-    case previous, playPause, next, elapsed, seek, total, mute, volume, subtitles, fullscreen
+    case previous, playPause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen
 }
 
 /// The controls of the compact bar of Picture-in-Picture, left to right.
@@ -79,11 +79,11 @@ enum BarLayout {
         ]
     }
 
-    /// Rectangle of every control in a bar `width` wide. The least important controls go first as the bar
-    /// narrows: the volume slider below `Theme.barCompactW`, then previous, next and mute below
+    /// Rectangle of every control in a bar `width` wide; `cast` adds the cast button, left of the subtitles
+    /// button. The least important controls go first as the bar narrows: the volume slider below `Theme.barCompactW`, then previous, next and mute below
     /// `Theme.barNarrowW`, then both times below `Theme.barTinyW`. The slider rectangles are the tracks
     /// (not the taller hit areas).
-    static func frames(width: CGFloat) -> [BarItem: CGRect] {
+    static func frames(width: CGFloat, cast: Bool = false) -> [BarItem: CGRect] {
         let cy = Theme.barH / 2
         func box(_ x: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: cy - h / 2, width: w, height: h) }
         let showVolume = width >= Theme.barCompactW
@@ -113,6 +113,12 @@ enum BarLayout {
         out[.fullscreen] = box(rx, Theme.buttonSize, Theme.buttonSize)
         rx -= Theme.barGap + Theme.buttonSize
         out[.subtitles] = box(rx, Theme.buttonSize, Theme.buttonSize)
+        // Room for it only once the bar is a button wider than the narrow layout needs; never at the cost of the
+        // seek bar (the same rule as Windows).
+        if cast && width >= Theme.barNarrowW + Theme.buttonSize + Theme.barGap {
+            rx -= Theme.barGap + Theme.buttonSize
+            out[.cast] = box(rx, Theme.buttonSize, Theme.buttonSize)
+        }
         if showVolume {
             rx -= Theme.barGroupGap + Theme.volumeW
             out[.volume] = CGRect(x: rx, y: cy - Theme.volumeTrackH / 2, width: Theme.volumeW, height: Theme.volumeTrackH)
