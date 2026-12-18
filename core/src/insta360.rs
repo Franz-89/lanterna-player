@@ -109,23 +109,25 @@ pub struct InsvInfo {
 
 impl Calibration {
     /// The calibration of `lens` (0 or 1) for an encoded video whose lens image is `video_side` pixels
-    /// square. In the sensor space each lens image is `eq_height` square and lens 1 sits `eq_height`
-    /// to the right of lens 0, so lens 1's `cx` has `eq_height` subtracted before everything is scaled
-    /// by `video_side / eq_height`. Angles are not scaled. A `lens` above 1 is treated as 1.
+    /// square: [`Calibration::in_own_image`] scaled by `video_side / eq_height`. Angles are not
+    /// scaled. A `lens` above 1 is treated as 1.
     pub fn scaled(&self, lens: usize, video_side: u32) -> LensCalibration {
         let l = self.in_own_image(lens);
         let s = f64::from(video_side) / f64::from(self.eq_height);
         LensCalibration { radius: l.radius * s, cx: l.cx * s, cy: l.cy * s, angles: l.angles }
     }
 
-    /// The calibration of `lens` (0 or 1; above 1 is treated as 1) in the sensor space, with lens 1's
-    /// offset of one lens side (`eq_height`) removed so the centre lies inside the lens's own image.
-    /// The one place that knows about that offset.
+    /// The calibration of `lens` (0 or 1; above 1 is treated as 1) in the coordinates of the lens's
+    /// own `eq_height` square video image. In the sensor space the lens images sit side by side,
+    /// each `eq_width / 2` wide: usually square, but 8000 x 6000 on the X4, whose video keeps the
+    /// centred square. So lens 1's `cx` loses one lens width and, when the images are wider than
+    /// high, both lose half the surplus width. The one place that knows about those offsets.
     pub fn in_own_image(&self, lens: usize) -> LensCalibration {
         let lens = lens.min(1);
         let l = self.lenses[lens];
-        let cx = if lens == 1 { l.cx - f64::from(self.eq_height) } else { l.cx };
-        LensCalibration { cx, ..l }
+        let (width, side) = (f64::from(self.eq_width) / 2.0, f64::from(self.eq_height));
+        let shift = if width > side { lens as f64 * width + (width - side) / 2.0 } else { lens as f64 * side };
+        LensCalibration { cx: l.cx - shift, ..l }
     }
 }
 
@@ -530,6 +532,28 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
     up_from_samples(&samples, !format.raw || scale.is_some())
 }
 
+/// The mean direction of the motion samples between `from` and `to` seconds of video, for tests
+/// that check a camera's axes at a tilted moment later in a real recording (microsecond clocks only).
+#[cfg(test)]
+pub(crate) fn up_between(path: &Path, from: f64, to: f64) -> Option<[f64; 3]> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let footer = read_at(&mut f, len.checked_sub(FOOTER_LEN)?, FOOTER_LEN, len)?;
+    let size = u64::from(u32::from_le_bytes(footer[32..36].try_into().ok()?));
+    let (meta_pos, meta_len) = find_record(&mut f, len, size, RECORD_METADATA)?;
+    let format = parse_imu_format(&read_at(&mut f, meta_pos, meta_len, len)?);
+    let (pos, rec_len) = find_record(&mut f, len, size, RECORD_IMU)?;
+    let item = if format.raw { 20 } else { 56 };
+    let all = parse_imu_samples(&read_at(&mut f, pos, rec_len / item * item, len)?, format.raw, format.acc_range.map(|r| r / 32768.0));
+    let first = format.first_frame? as f64;
+    let mut sum = [0.0; 3];
+    for (_, a) in all.iter().filter(|(t, _)| (from..to).contains(&((*t as f64 - first) / 1e6))) {
+        (0..3).for_each(|i| sum[i] += a[i]);
+    }
+    let n = norm(sum);
+    (n > 0.0).then(|| sum.map(|x| x / n))
+}
+
 /// Accelerometer samples `(timestamp, reading)` out of whole motion record entries (see
 /// [`read_up`]); readings that are not finite are skipped.
 fn parse_imu_samples(data: &[u8], raw: bool, scale: Option<f64>) -> Vec<(u64, [f64; 3])> {
@@ -838,6 +862,7 @@ mod tests {
     const X5: &str = "2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_113";
     const ONE_RS: &str = "2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_1629.170_4870.500_1627.020_0.150_-0.366_0.672_6528_3264_3134";
     const X3: &str = "2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_2896.550_8929.650_2980.540_-0.056_-0.187_90.277_11904_5952_2887";
+    const X4: &str = "2_2899.550_4000.090_2998.810_-0.589_0.120_89.441_2893.330_12000.570_3004.390_0.499_0.036_90.032_16000_6000_1095";
 
     fn put_varint(out: &mut Vec<u8>, mut v: usize) {
         while v >= 0x80 {
@@ -966,6 +991,8 @@ mod tests {
         assert_eq!(c.lenses[1].angles, [0.150, -0.366, 0.672]);
         let c = parse_calibration(X3).expect("x3");
         assert_eq!((c.eq_width, c.eq_height), (11904, 5952));
+        let c = parse_calibration(X4).expect("x4");
+        assert_eq!((c.eq_width, c.eq_height), (16000, 6000));
         // The trailing integer is optional.
         let short = X2.rsplit_once('_').unwrap().0;
         assert_eq!(parse_calibration(short), parse_calibration(X2));
@@ -995,6 +1022,11 @@ mod tests {
         assert!((s0.cx - 2688.390 * k).abs() < 1e-9);
         // Out-of-range lens index does not panic.
         assert_eq!(c.scaled(7, 3840), s);
+        // X4: each lens is 8000 x 6000 in the sensor space and the video keeps the centred square.
+        let c = parse_calibration(X4).unwrap();
+        assert!((c.in_own_image(0).cx - (4000.090 - 1000.0)).abs() < 1e-9);
+        assert!((c.in_own_image(1).cx - (12000.570 - 9000.0)).abs() < 1e-9);
+        assert!((c.scaled(1, 3840).cx - 3000.570 * 0.64).abs() < 1e-9);
     }
 
     #[test]
