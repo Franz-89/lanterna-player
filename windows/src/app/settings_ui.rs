@@ -71,6 +71,7 @@ impl App {
             crate::speech::gpu::available_ram(),
             self.translation_cpu_check(),
         )
+        .with_calibrating(self.translate.calibrating())
     }
 
     /// The rows of the panel for the current settings and the space the speech models use.

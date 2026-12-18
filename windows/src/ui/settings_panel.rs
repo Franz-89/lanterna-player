@@ -71,8 +71,9 @@ pub enum Control {
     /// All choices side by side (short lists).
     Segmented { options: Vec<String>, selected: usize, disabled: Vec<bool> },
     Switch { on: bool },
-    /// A value with a button next to it that does something instead of choosing.
-    Action { value: String, button: &'static str },
+    /// A value with a button next to it that does something instead of choosing. A button that is
+    /// not `enabled` is greyed, takes no click and is reported not enabled to accessibility.
+    Action { value: String, button: &'static str, enabled: bool },
     /// Read-only informative row without interactive controls.
     Info { value: String },
 }
@@ -357,6 +358,8 @@ pub struct ModelsView {
     /// True when the CPU translation path applies (no discrete GPU >= 2 GiB, and processor
     /// requirements pass), even after a failed calibration so the user can re-run it.
     pub cpu_eligible: bool,
+    /// True while a processor calibration is running.
+    pub calibrating: bool,
 }
 
 impl ModelsView {
@@ -366,7 +369,12 @@ impl ModelsView {
             cpu: CpuState::Untested,
             cpu_secs: None,
             cpu_eligible: false,
+            calibrating: false,
         }
+    }
+
+    pub fn with_calibrating(self, calibrating: bool) -> ModelsView {
+        ModelsView { calibrating, ..self }
     }
 
     pub fn from_hardware(
@@ -396,6 +404,7 @@ impl ModelsView {
             cpu,
             cpu_secs,
             cpu_eligible,
+            calibrating: false,
         }
     }
 }
@@ -623,23 +632,12 @@ pub fn rows_with(
     ];
 
     if models.cpu_eligible {
-        let value = match (models.cpu, models.cpu_secs) {
-            (CpuState::Passed, Some(secs)) => strings::text_with(
-                Key::ProcessorCheckValue,
-                &[("secs", &format_secs_localized(secs)), ("result", strings::text(Key::ProcessorCheckOk))],
-            ),
-            (CpuState::TooSlow, Some(secs)) => strings::text_with(
-                Key::ProcessorCheckValue,
-                &[("secs", &format_secs_localized(secs)), ("result", strings::text(Key::ProcessorCheckSlow))],
-            ),
-            _ => strings::text(Key::ProcessorCheckNever).to_string(),
-        };
         rows.push(Row {
             id: RowId::ProcessorCheck,
             label: strings::text(Key::SettingProcessorCheck),
             hint: None,
             detail: None,
-            control: Control::Action { value, button: strings::text(Key::ProcessorCheckRun) },
+            control: processor_check_control(models.cpu, models.cpu_secs, models.calibrating),
         });
     }
 
@@ -659,6 +657,7 @@ pub fn rows_with(
             control: Control::Action {
                 value: strings::text_with(Key::SpeechSpaceValue, &[("size", &crate::speech::logic::megabytes(speech_bytes).to_string())]),
                 button: strings::text(Key::SpeechSpaceDelete),
+                enabled: true,
             },
         },
         Row {
@@ -690,10 +689,31 @@ pub fn rows_with(
             label: strings::text(Key::SettingUpdateCheck),
             hint: None,
             detail: None,
-            control: Control::Action { value: update_check.text(), button: strings::text(Key::UpdateCheckNow) },
+            control: Control::Action { value: update_check.text(), button: strings::text(Key::UpdateCheckNow), enabled: true },
         },
     ]);
     rows
+}
+
+/// The processor check: while it measures the row says so and its button is off; afterwards it
+/// shows the result and the button runs the check again.
+fn processor_check_control(cpu: CpuState, cpu_secs: Option<f64>, calibrating: bool) -> Control {
+    let value = if calibrating {
+        strings::text(Key::ProcessorCheckRunning).to_string()
+    } else {
+        match (cpu, cpu_secs) {
+            (CpuState::Passed, Some(secs)) => strings::text_with(
+                Key::ProcessorCheckValue,
+                &[("secs", &format_secs_localized(secs)), ("result", strings::text(Key::ProcessorCheckOk))],
+            ),
+            (CpuState::TooSlow, Some(secs)) => strings::text_with(
+                Key::ProcessorCheckValue,
+                &[("secs", &format_secs_localized(secs)), ("result", strings::text(Key::ProcessorCheckSlow))],
+            ),
+            _ => strings::text(Key::ProcessorCheckNever).to_string(),
+        }
+    };
+    Control::Action { value, button: strings::text(Key::ProcessorCheckRun), enabled: !calibrating }
 }
 
 /// Writes a change into the settings. Returns false when nothing changed.
@@ -868,7 +888,8 @@ impl SettingsPanel {
             let r = self.control_rect(i);
             match &row.control {
                 Control::Switch { .. } => out.push((Part::Toggle(i), r)),
-                Control::Action { .. } => out.push((Part::Next(i), Self::action_button(r))),
+                Control::Action { enabled: true, .. } => out.push((Part::Next(i), Self::action_button(r))),
+                Control::Action { .. } => {}
                 Control::Info { .. } => {}
                 Control::Stepper { .. } => {
                     out.push((Part::Previous(i), Rect::new(r.x, r.y, Self::stepper_arrow_w(), r.h)));
@@ -934,8 +955,8 @@ impl SettingsPanel {
         if matches!(row.control, Control::Info { .. }) {
             return Outcome::None;
         }
-        if matches!(row.control, Control::Action { .. }) {
-            return Outcome::Changed(Change { row: row.id, index: 1 });
+        if let Control::Action { enabled, .. } = row.control {
+            return if enabled { Outcome::Changed(Change { row: row.id, index: 1 }) } else { Outcome::None };
         }
         let count = row.option_count();
         if count == 0 {
@@ -1164,13 +1185,13 @@ impl SettingsPanel {
                     self.highlight(Part::Previous(i)), self.highlight(Part::Next(i)),
                 ]);
             }
-            Control::Action { value, button } => {
+            Control::Action { value, button, enabled } => {
                 let b = Self::action_button(r);
                 c.label(value, Rect::new(r.x + 14.0, r.y, r.w - b.w - 14.0, r.h), Align::Left, theme::TEXT);
                 let face = b.inflate(-4.0, -4.0);
                 c.fill_rrect(face, radius - 4.0, self.highlight(Part::Next(i)).unwrap_or(theme::BUTTON_BG));
                 c.stroke_rrect(face, radius - 4.0, c.hairline(), theme::BUTTON_BORDER);
-                c.label(button, b, Align::Center, theme::TEXT);
+                c.label(button, b, Align::Center, if *enabled { theme::TEXT } else { theme::ICON_DISABLED });
             }
             Control::Segmented { options, selected, .. } => {
                 let w = r.w / options.len().max(1) as f32;
@@ -1287,7 +1308,7 @@ mod tests {
             let rows = rows_with(&s, true, 0, &status, &ModelsView::unknown());
             let row = row_for(&rows, RowId::UpdateCheck);
             assert_eq!(row.label, strings::text(Key::SettingUpdateCheck));
-            assert_eq!(row.control, Control::Action { value: expected, button: strings::text(Key::UpdateCheckNow) });
+            assert_eq!(row.control, Control::Action { value: expected, button: strings::text(Key::UpdateCheckNow), enabled: true });
         }
     }
 
@@ -1698,6 +1719,46 @@ mod tests {
     }
 
     #[test]
+    fn processor_check_row_shows_that_it_is_measuring_and_disables_its_button() {
+        strings::set_language(Lang::En);
+        let s = Settings { translate_auto: false, ..Settings::default() };
+        let checks = |secs: f64| CpuCheck {
+            cpu: "AMD Ryzen 5 3600".into(),
+            model: TranslationModel::Light.id().into(),
+            secs,
+            limit: models::CALIBRATION_MAX_SECS,
+        };
+        let passed = checks(11.3);
+        let slow = checks(25.4);
+        // The outcomes a calibration can end with: OK, too slow, and failed or cancelled (nothing saved).
+        for saved in [None, Some(&passed), Some(&slow)] {
+            let view = view_for(hw(Gpu::None, "", 0, true, 12, 16 * GIB), 8 * GIB, saved);
+            let build = |calibrating: bool| rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &view.clone().with_calibrating(calibrating));
+
+            let rows = build(true);
+            let idx = row_index(&rows, RowId::ProcessorCheck);
+            assert!(
+                matches!(&rows[idx].control, Control::Action { value, enabled: false, .. } if value == strings::text(Key::ProcessorCheckRunning)),
+                "{:?}",
+                rows[idx].control
+            );
+            let mut p = SettingsPanel::new(rows, 900.0);
+            assert_eq!(p.click(Part::Next(idx)), Outcome::None, "a disabled button starts nothing");
+            assert!(!p.parts().iter().any(|(part, _)| *part == Part::Next(idx)));
+
+            let rows = build(false);
+            let idx = row_index(&rows, RowId::ProcessorCheck);
+            assert!(
+                matches!(&rows[idx].control, Control::Action { value, enabled: true, .. } if value != strings::text(Key::ProcessorCheckRunning)),
+                "{:?}",
+                rows[idx].control
+            );
+            let mut p = SettingsPanel::new(rows, 900.0);
+            assert_eq!(p.click(Part::Next(idx)), Outcome::Changed(Change { row: RowId::ProcessorCheck, index: 1 }));
+        }
+    }
+
+    #[test]
     fn processor_check_row_survives_a_failed_calibration_and_needs_no_film() {
         strings::set_language(Lang::En);
         let s = Settings { translate_auto: false, ..Settings::default() };
@@ -1719,7 +1780,7 @@ mod tests {
         let idx = row_index(&rows, RowId::ProcessorCheck);
         let row = &rows[idx];
         assert!(
-            matches!(&row.control, Control::Action { value, button } if value.contains("25.4") && value.contains("too slow") && *button == strings::text(Key::ProcessorCheckRun)),
+            matches!(&row.control, Control::Action { value, button, .. } if value.contains("25.4") && value.contains("too slow") && *button == strings::text(Key::ProcessorCheckRun)),
             "{:?}",
             row.control
         );

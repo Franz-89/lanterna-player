@@ -65,6 +65,8 @@ struct Run {
     generated: Option<String>,
     /// True when the run only prepares the model or calibrates the processor (no subtitle track).
     setup_only: bool,
+    /// True from the moment the run starts calibrating the processor until the verdict arrives or the run ends.
+    calibrating: bool,
 }
 
 /// The translated subtitle track of the loaded file.
@@ -144,6 +146,11 @@ impl TranslateUi {
     /// A translation is using the model (see [`logic::models_busy`]).
     pub(super) fn phase(&self) -> Option<TPhase> {
         self.run.as_ref().map(|r| r.phase)
+    }
+
+    /// Whether the active run is measuring the processor right now.
+    pub(super) fn calibrating(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.calibrating)
     }
 }
 
@@ -401,7 +408,7 @@ impl App {
             SubtitleSource::Generated(key) => Some(key.clone()),
             _ => None,
         };
-        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated, setup_only });
+        self.translate.run = Some(Run { session, path, phase: TPhase::Preparing, percent: 0, handle, generated, setup_only, calibrating: false });
         match source {
             SubtitleSource::Generated(key) => self.translate_spawn(translate::Config { source: Source::Generated { key: key.clone() }, source_tag: key, ..config }),
             SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
@@ -439,6 +446,9 @@ impl App {
         self.translate.follow = None;
         let Some(run) = self.translate.run.take() else { return };
         run.handle.cancel();
+        if run.calibrating {
+            self.refresh_settings_rows();
+        }
         if notice && self.info.as_ref().is_some_and(|i| i.path == run.path) {
             self.auto_user_choice(true);
         }
@@ -583,9 +593,10 @@ impl App {
                 let automatic = self.auto_session(session);
                 let run = self.translate.run.take();
                 let run_setup = run.as_ref().is_some_and(|r| r.setup_only);
+                let was_calibrating = run.as_ref().is_some_and(|r| r.calibrating);
                 let setup_only = self.auto_finished(session, outcome, false) || run_setup;
                 let generated = run.and_then(|r| r.generated.map(|key| Follow { path: r.path, key, automatic }));
-                if run_setup {
+                if run_setup || was_calibrating {
                     self.refresh_settings_rows();
                 }
                 match outcome {
@@ -624,7 +635,18 @@ impl App {
             }
             TranslateEvent::Hardware { hardware, definitive } => self.on_hardware(hardware, definitive),
             TranslateEvent::Readiness { request, model, missing } => self.auto_readiness(request, model, missing),
+            TranslateEvent::Calibrating { session } if self.translate_run_is(session) => {
+                if let Some(run) = self.translate.run.as_mut() {
+                    run.calibrating = true;
+                }
+                self.refresh_settings_rows();
+            }
             TranslateEvent::Calibrated { session, check, persist } => {
+                if self.translate_run_is(session)
+                    && let Some(run) = self.translate.run.as_mut()
+                {
+                    run.calibrating = false;
+                }
                 let session_only = &mut self.auto.session_check;
                 if accept_calibration(self.translate.run.as_ref().map(|r| r.session), session, check, persist, &mut self.settings.translation_cpu_check, session_only) {
                     self.commit_settings(true);

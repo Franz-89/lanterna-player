@@ -701,6 +701,7 @@ fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(Info, Option
                     info.invoke = true;
                     info.value = Some(row.selected_label());
                     info.help = row.hint_text().map(str::to_string).or_else(|| info.value.clone());
+                    info.enabled = !matches!(row.control, Control::Action { enabled: false, .. });
                     info.focusable = true;
                     info.focused = focused;
                 }

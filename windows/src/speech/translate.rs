@@ -386,6 +386,7 @@ fn calibrate_cpu(
     start_server: &mut impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
     ask_delete: impl FnOnce(f64, f64, u64) -> bool,
 ) -> Result<(), TOutcome> {
+    send(cfg, TranslateEvent::Calibrating { session: cfg.session });
     let (port, _) = ensure_server(cfg, plan, backend, start_server)?;
     let lines: Vec<String> = models::CALIBRATION_LINES.iter().map(|s| (*s).to_string()).collect();
     let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);

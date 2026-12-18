@@ -103,6 +103,8 @@ pub enum TranslateEvent {
     /// Hardware facts (GPU and CPU), probed on a worker thread. `definitive` is false while the graphics
     /// card enumeration only failed in a way that is worth retrying.
     Hardware { hardware: Arc<gpu::Hardware>, definitive: bool },
+    /// The processor calibration of `session` begins.
+    Calibrating { session: u64 },
     /// Processor calibration completed for `session`; `check` is `None` when it was aborted. A debug-overridden
     /// verdict (`persist` false) is kept for the session only.
     Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck>, persist: bool },
