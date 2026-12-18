@@ -19,7 +19,6 @@ use crate::speech::translate::{self, Source};
 use crate::speech::worker::Handle;
 use crate::speech::{TFail, TOutcome, TPhase, TranslateEvent};
 use crate::strings::{self, Key};
-use crate::theme;
 use crate::translation_dialog::{self, Form};
 
 /// A translation in progress.
@@ -279,7 +278,7 @@ impl App {
         if let Err(e) = translate::spawn(config) {
             log::warn!("translate: cannot start the thread: {e}");
             self.translate.run = None;
-            self.osd_for(Key::TranslationErrorUnknown, theme::OSD_HOLD_ERROR);
+            self.osd(super::osd::Osd::error(Key::TranslationErrorUnknown));
         }
     }
 
@@ -364,7 +363,7 @@ impl App {
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         self.translate.run = None;
-                        self.osd_for(Key::TranslationErrorSource, theme::OSD_HOLD_ERROR);
+                        self.osd(super::osd::Osd::error(Key::TranslationErrorSource));
                     }
                     _ => {}
                 }
@@ -401,7 +400,7 @@ impl App {
                     TOutcome::UpTo => self.translate.follow = generated,
                     TOutcome::Failed(fail) => {
                         let message = failure_message(fail);
-                        self.osd_for(super::osd::Osd::Message(message), theme::OSD_HOLD_ERROR);
+                        self.osd(super::osd::Osd::error(super::osd::Osd::Message(message)));
                     }
                     TOutcome::Cancelled | TOutcome::Declined => {}
                 }

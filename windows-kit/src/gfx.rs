@@ -354,6 +354,38 @@ impl Canvas<'_> {
         unsafe { self.dc.DrawLine(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, self.solid(c), width, None) };
     }
 
+    /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
+    /// The shapes differ so that the severity does not depend on colour alone.
+    pub fn notice_icon(&self, severity: crate::notice::Severity, r: Rect) -> Result<()> {
+        use crate::notice::Severity;
+        let (cx, d) = (r.x + r.w / 2.0, r.w.min(r.h));
+        let cy = r.y + r.h / 2.0;
+        let (fill, mark) = match severity {
+            Severity::Info => return Ok(()),
+            Severity::Warning => (theme::NOTICE_WARNING, theme::NOTICE_WARNING_MARK),
+            Severity::Error => (theme::NOTICE_ERROR, theme::NOTICE_ERROR_MARK),
+        };
+        // The mark: a stem from `y0` and a dot below it, together `span` tall.
+        let exclaim = |y0: f32, span: f32, stem: f32| {
+            let w = (d * 0.15).max(1.4);
+            self.line((cx, y0), (cx, y0 + span * stem), w, mark);
+            self.fill_circle(cx, y0 + span * 0.88, w * 0.62, mark);
+        };
+        match severity {
+            Severity::Error => {
+                self.fill_circle(cx, cy, d / 2.0, fill);
+                exclaim(cy - d * 0.27, d * 0.54, 0.60);
+            }
+            _ => {
+                let (h, half) = (d * 0.92, d / 2.0);
+                let top = cy - h / 2.0;
+                self.fill_polygon(&[(cx, top), (cx + half, top + h), (cx - half, top + h)], fill)?;
+                exclaim(top + h * 0.34, h * 0.52, 0.60);
+            }
+        }
+        Ok(())
+    }
+
     /// Filled polygon through `points` (at least three).
     pub fn fill_polygon(&self, points: &[(f32, f32)], c: Color) -> Result<()> {
         let Some((first, rest)) = points.split_first().filter(|(_, rest)| rest.len() >= 2) else { return Ok(()) };

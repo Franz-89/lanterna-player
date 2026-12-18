@@ -9,9 +9,10 @@ use super::bottom_bar::{self, BarMode};
 use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
 use super::thumb::CoverArt;
-use super::{ThumbBitmap, Ui, compass, empty};
+use super::{ThumbBitmap, Ui, empty, orient_sphere};
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
+use lanterna_kit::notice::{self, Severity};
 use crate::util::Rect;
 
 /// The background owns the transform, the foreground owns the changing pixels.
@@ -116,10 +117,11 @@ pub(super) struct Scene {
     osd: Glass,
     message: String,
     message_width: f32,
+    message_severity: Severity,
     tooltip: Glass,
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
-    compass: Glass,
+    orient: Glass,
     audio: Option<AudioLayer>,
 }
 
@@ -146,10 +148,11 @@ impl Scene {
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
+            message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
             settings: None,
-            compass: Glass::new(&gfx)?,
+            orient: Glass::new(&gfx)?,
             audio: None,
             gfx,
         })
@@ -161,7 +164,7 @@ impl Scene {
             self.audio(ui)?;
         }
         self.controls(ui)?;
-        self.compass(ui)?;
+        self.orient(ui)?;
         self.feedback(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
@@ -302,24 +305,24 @@ impl Scene {
         Ok(())
     }
 
-    /// The 360 compass fades and slides with the controls; its content is redrawn only when the
+    /// The 360 orient fades and slides with the controls; its content is redrawn only when the
     /// view (or the hover) changed.
-    fn compass(&mut self, ui: &Ui) -> Result<()> {
-        let Some(view) = ui.compass else { return self.compass.back.set_opacity(0.0) };
+    fn orient(&mut self, ui: &Ui) -> Result<()> {
+        let Some(view) = ui.orient else { return self.orient.back.set_opacity(0.0) };
         let t = ui.controls_t;
-        self.compass.back.set_opacity(t)?;
+        self.orient.back.set_opacity(t)?;
         if t <= 0.0 {
             return Ok(());
         }
         let s = ui.scale;
-        let d = theme::COMPASS_SIZE;
-        let r = ui.compass_rect_px();
+        let d = theme::ORIENT_SIZE;
+        let r = ui.orient_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s - slide, d, d);
-        self.compass.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
-        let hot = ui.compass_hot;
-        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| compass::draw(c, d, view, hot))?;
-        ui.compass_dirty.set(false);
+        self.orient.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
+        let hot = ui.orient_hot;
+        self.orient.front.paint(&self.gfx, (d, d), s, ui.orient_dirty.get(), |c| orient_sphere::draw(c, d, view, hot))?;
+        ui.orient_dirty.set(false);
         Ok(())
     }
 
@@ -372,12 +375,13 @@ impl Scene {
         let alpha = ui.osd_alpha;
         self.osd.back.set_opacity(alpha)?;
         if alpha > 0.0 && !ui.osd_text.is_empty() {
-            let changed = self.message != ui.osd_text;
+            let severity = ui.osd_severity;
+            let changed = self.message != ui.osd_text || self.message_severity != severity;
             if changed {
                 self.message_width = self.gfx.fonts.measure(&ui.osd_text, &self.gfx.fonts.osd);
             }
             let pad = theme::OSD_PAD_X;
-            let width = (self.message_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            let width = notice::pill_width(self.message_width, severity, cw);
             let h = theme::OSD_PILL_H;
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
@@ -392,11 +396,14 @@ impl Scene {
             let body = Rect::new(x, y - 5.0 * (1.0 - settle(alpha)), width, h);
             self.osd.place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
             self.osd.front.paint(&self.gfx, (width, h), s, changed, |c| {
-                c.text(&ui.osd_text, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
-                Ok(())
+                let lead = severity.icon_extent();
+                c.text(&ui.osd_text, Rect::new(pad + lead, 0.0, notice::text_width(width, severity), h), &c.fonts.osd, theme::TEXT);
+                let icon = theme::OSD_ICON;
+                c.notice_icon(severity, Rect::new(pad, (h - icon) / 2.0, icon, icon))
             })?;
             if changed {
                 self.message.clone_from(&ui.osd_text);
+                self.message_severity = severity;
             }
         }
         Ok(())

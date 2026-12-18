@@ -18,7 +18,6 @@ use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};
 use crate::strings::{self, Key};
-use crate::theme;
 use windows::Win32::Foundation::HWND;
 
 /// A run in progress.
@@ -256,7 +255,7 @@ impl App {
         if let Err(e) = worker::spawn(config) {
             log::warn!("speech: cannot start the thread: {e}");
             self.speech.feed.ended(feed_run);
-            self.osd_for(Key::SpeechErrorUnknown, theme::OSD_HOLD_ERROR);
+            self.osd(Osd::error(Key::SpeechErrorUnknown));
             return;
         }
         self.speech.run = Some(Run { session, path, audio_index, phase: Phase::Preparing, percent: 0, handle });
@@ -398,7 +397,7 @@ impl App {
                 self.speech.run = None;
                 match outcome {
                     Outcome::Complete => self.osd(Key::OsdSpeechDone),
-                    Outcome::Failed(fail) => self.osd_for(failure_key(fail), theme::OSD_HOLD_ERROR),
+                    Outcome::Failed(fail) => self.osd(Osd::error(failure_key(fail))),
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
             }
@@ -435,7 +434,7 @@ impl App {
                 self.speech.deleting = false;
                 match result {
                     Some(true) => self.osd(Key::OsdSpeechDeleted),
-                    Some(false) => self.osd_for(Key::OsdSpeechDeleteFailed, theme::OSD_HOLD_ERROR),
+                    Some(false) => self.osd(Osd::error(Key::OsdSpeechDeleteFailed)),
                     None => {}
                 }
                 self.commit_settings(true);
@@ -453,7 +452,7 @@ impl App {
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
     pub(super) fn speech_delete_models(&mut self) {
         if logic::models_busy(self.speech.run.as_ref().map(|r| r.phase), self.translate.phase()) {
-            self.osd(Key::SpeechDeleteBusy);
+            self.osd(Osd::warning(Key::SpeechDeleteBusy));
             return;
         }
         // A run that only waits (for the playback, for the text) goes away with its server.

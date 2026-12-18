@@ -114,6 +114,8 @@ pub struct Settings {
     /// Quality of the video sent to a TV when it has to be converted.
     #[serde(default)]
     pub cast_quality: Quality,
+    /// Level the horizon of Insta360 360 videos with the camera's motion data.
+    pub level_horizon: bool,
     /// Which whisper model generates subtitles.
     #[serde(default)]
     pub speech_model: ModelChoice,
@@ -176,6 +178,7 @@ impl Settings {
             ui_language: None,
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
+            level_horizon: true,
             speech_model: ModelChoice::default(),
             speech_language: None,
             speech_turbo_rtf: None,
@@ -304,6 +307,16 @@ mod tests {
         assert!(s.remember_recent);
         assert!(!s.clearer_dialogue);
         assert_eq!(s.audio_device, None);
+        assert!(s.level_horizon, "the horizon is levelled unless the user turns it off");
+    }
+
+    #[test]
+    fn turning_off_the_horizon_levelling_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Settings { level_horizon: false, ..Settings::default() };
+        s.save(dir.path()).unwrap();
+        assert!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap().contains("level_horizon = false"));
+        assert!(!Settings::load(dir.path()).unwrap().level_horizon);
     }
 
     #[test]

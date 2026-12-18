@@ -21,6 +21,9 @@
 //   eq_lN_r            image radius at eq_lN_hfov from the axis, as a fraction of the frame height
 //   eq_lN_yaw / eq_lN_pitch / eq_lN_roll  where the lens looks and its turn about its axis
 //   eq_lN_hfov         angle from the axis to the edge of the circle (half the field of view)
+//   eq_lv_IJ           levelling: row I, column J of the rotation from the levelled world to the
+//                      camera (from its accelerometer), applied before looking up the lenses; the
+//                      identity when off. Unused in eq_mode 0.
 // Equidistant lens model. Where both lenses see a ray (the band around the seam) their pictures are
 // blended with weights that fall smoothly to 0 at each lens's edge; where neither does, black.
 
@@ -178,6 +181,69 @@
 //!MAXIMUM 150
 100.0
 
+//!PARAM eq_lv_00
+//!DESC 360: levelling rotation, row 0 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
+//!PARAM eq_lv_01
+//!DESC 360: levelling rotation, row 0 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_02
+//!DESC 360: levelling rotation, row 0 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_10
+//!DESC 360: levelling rotation, row 1 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_11
+//!DESC 360: levelling rotation, row 1 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
+//!PARAM eq_lv_12
+//!DESC 360: levelling rotation, row 1 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_20
+//!DESC 360: levelling rotation, row 2 column 0
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_21
+//!DESC 360: levelling rotation, row 2 column 1
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+0.0
+
+//!PARAM eq_lv_22
+//!DESC 360: levelling rotation, row 2 column 2
+//!TYPE DYNAMIC float
+//!MINIMUM -1
+//!MAXIMUM 1
+1.0
+
 //!HOOK MAIN
 //!BIND HOOKED
 //!WIDTH OUTPUT.w
@@ -249,6 +315,13 @@ vec4 fetch_cubic(vec2 uv) {
 
 // ---- dual fisheye (eq_mode 1) ----
 
+// World direction d in the camera frame: the levelling rotation (eq_lv_IJ, row by row).
+vec3 level(vec3 d) {
+    return vec3(dot(vec3(eq_lv_00, eq_lv_01, eq_lv_02), d),
+                dot(vec3(eq_lv_10, eq_lv_11, eq_lv_12), d),
+                dot(vec3(eq_lv_20, eq_lv_21, eq_lv_22), d));
+}
+
 // World direction d in the frame of a lens looking at (yaw, pitch) and turned by roll about its axis:
 // the inverse of the rotations ray() applies, so a lens with the view's angles sees d at its centre.
 vec3 to_lens(vec3 d, float yaw, float pitch, float roll) {
@@ -293,11 +366,11 @@ vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
 // w = source texels per radian along the ray's worst direction (for the filter choice).
 vec4 lens_uv(vec3 d, vec2 c, float r, float yaw, float pitch, float roll, float hfov) {
     vec3 q = to_lens(d, yaw, pitch, roll);
-    float th = acos(clamp(q.z, -1.0, 1.0));
+    float l = length(q.xy);
+    float th = atan(l, q.z);                              // angle off the axis, exact near both poles
     float hf = radians(hfov);
     if (th >= hf) return vec4(0.0);
     float rho = r * th / hf * HOOKED_size.y;              // pixels from the centre
-    float l = length(q.xy);
     vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
     vec2 uv = c + dir * rho / HOOKED_size;
     // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
@@ -316,9 +389,9 @@ vec4 lens2_uv(vec3 d) {
     return lens_uv(d, vec2(eq_l2_u, eq_l2_v), eq_l2_r, eq_l2_yaw, eq_l2_pitch, eq_l2_roll, eq_l2_hfov);
 }
 
-// Blended colour of world direction d; cubic for magnified sources, bilinear otherwise.
-vec4 dual_sample(vec3 d, bool cubic) {
-    vec4 a = lens1_uv(d), b = lens2_uv(d);
+// Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
+// sources, bilinear otherwise.
+vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
     float wsum = a.z + b.z;
     if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
     vec4 c = vec4(0.0);
@@ -333,19 +406,25 @@ vec4 dual_sample(vec3 d, bool cubic) {
     return vec4(c.rgb / wsum, 1.0);
 }
 
+// Blended colour of world direction d.
+vec4 dual_sample(vec3 d, bool cubic) {
+    return dual_blend(lens1_uv(d), lens2_uv(d), cubic);
+}
+
 vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
-    vec3 d0 = ray(pos, aspect);
-    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
-                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec3 r0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec3 d0 = level(r0);
     vec4 a = lens1_uv(d0), b = lens2_uv(d0);
     float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
-    if (s <= 1.0) return dual_sample(d0, true);
+    if (s <= 1.0) return dual_blend(a, b, true);
     int n = int(clamp(ceil(s), 2.0, 4.0));
     vec4 sum = vec4(0.0);
     for (int j = 0; j < n; j++) {
         for (int i = 0; i < n; i++) {
             vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
-            sum += dual_sample(ray(pos + o * px, aspect), false);
+            sum += dual_sample(level(ray(pos + o * px, aspect)), false);
         }
     }
     return vec4(sum.rgb / float(n * n), 1.0);

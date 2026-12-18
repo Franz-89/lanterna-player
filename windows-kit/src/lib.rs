@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod controls;
 pub mod gfx;
+pub mod notice;
 pub mod strings;
 pub mod theme;
 pub mod uia;

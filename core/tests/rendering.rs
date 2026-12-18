@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind, SeekPrecision};
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind, SeekPrecision, Settings};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
@@ -463,6 +463,38 @@ fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
         let (took, _) = rig.finish();
         eprintln!("shutdown+drop took {took:?}");
         assert!(took < Duration::from_secs(8), "shutdown took {took:?}");
+    });
+}
+
+/// Levelling the horizon only turns dual fisheye videos: an equirectangular video draws exactly the
+/// same pixels with the setting on and off.
+#[test]
+fn levelling_the_horizon_leaves_equirectangular_videos_untouched() {
+    run(120, |dll| {
+        let rig = start(&dll);
+        let info = rig.open("360-equirect-mono.mp4");
+        assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
+        wait_for(15, "shader options", || rig.prop("glsl-shader-opts").contains("eq_fov"));
+        wait_for(30, "playback started", || rig.rec.restarts.load(Ordering::SeqCst) > 0);
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+        let shot = rig.data.path().join("window.png");
+        rig.player.set_view(30.0, 10.0, 90.0).unwrap();
+        wait_for_centre(&rig, &shot, "yaw 30", is_red);
+        let take = |on: bool| {
+            rig.player.update_settings(Settings { level_horizon: on, ..Settings::default() }).unwrap();
+            settle(500);
+            let opts = rig.prop("glsl-shader-opts");
+            let _ = std::fs::remove_file(&shot);
+            rig.player.mpv_command(&["screenshot-to-file", shot.to_str().unwrap(), "window"]).unwrap();
+            (opts, read_png(&shot))
+        };
+        let (on_opts, on_px) = take(true);
+        let (off_opts, off_px) = take(false);
+        assert_eq!(on_opts, off_opts);
+        assert_eq!(on_px.0, WIN_W as usize);
+        assert!(on_px == off_px, "the picture changed when levelling was turned off");
+        rig.finish();
     });
 }
 
