@@ -212,6 +212,11 @@
   </provides>
 
   <releases>
+    <release version="0.7.1" date="2026-12-18">
+      <description>
+        <p>First Linux release, as a Flatpak, with the version number of the Windows app.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-17">
       <description>
         <p>First Linux release, as a Flatpak.</p>
