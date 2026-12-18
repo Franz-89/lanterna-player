@@ -208,6 +208,7 @@ Port of the Windows About panel (`docs/windows-app-spec.md`, "About panel") with
 ## Persistence
 
 - Window frame (core `WindowGeometry`, in AppKit global screen coordinates in points, rounded; `maximized` means zoomed) and volume restored on the next launch; resume, track choice and folder playlist come from the core.
+- End of session: the resume position, window frame and volume are saved on ⌘Q, on log out / shutdown / restart (`willPowerOffNotification`) and on SIGTERM, SIGHUP and SIGINT (the app saves, then exits with 128 + signal). The save is the normal-quit one and runs once.
 - The settings file lives in `~/Library/Application Support/Lanterna` and is never shared with Windows. A saved frame that is no longer at least half visible on a connected screen, or is smaller than the minimum size, is ignored and the default size is used.
 - First-run audio and subtitle languages come from the macOS language: the app passes the first of `SystemLanguage.preferred` (e.g. "it-IT") to `loadSettings(dir:language:)` (core `Settings::load_with_language`), because an app started from Finder or the Dock usually has no `LANG`. An existing `settings.toml` is never changed by it.
 - 4.A uses the settings defaults; there is no settings window until 4.B (the TOML file can be edited by hand).
