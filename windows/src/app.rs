@@ -53,6 +53,7 @@ mod pip;
 mod about_ui;
 mod settings_ui;
 mod shortcuts_ui;
+mod speech_ui;
 mod uia_bridge;
 
 use self::osd::Osd;
@@ -138,6 +139,7 @@ pub struct AppInit {
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub speech_dirs: crate::speech::Dirs,
     pub libmpv: PathBuf,
     pub engine: Engine,
     pub events: Arc<Events>,
@@ -175,6 +177,8 @@ pub struct App {
     language_updates: language::LanguageUpdates,
     /// The TVs found and the cast mode.
     cast: crate::cast::CastState,
+    /// Generated subtitles: the run in progress and the track it feeds.
+    speech: speech_ui::SpeechUi,
 
     // context menu, overlays and window modes
     pending_menu: Option<menu::Anchor>,
@@ -337,7 +341,7 @@ fn sanitize_file_name(s: &str) -> String {
 
 impl App {
     pub fn new(init: AppInit) -> App {
-        let AppInit { hwnd, container, opts, settings, config_dir, data_dir, libmpv, engine, events, win } = init;
+        let AppInit { hwnd, container, opts, settings, config_dir, data_dir, speech_dirs, libmpv, engine, events, win } = init;
         let loading = opts.starts_with_media;
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
@@ -370,6 +374,7 @@ impl App {
             integrations: integrations::Integrations::default(),
             language_updates: language::LanguageUpdates::default(),
             cast: crate::cast::CastState::new(),
+            speech: speech_ui::SpeechUi::new(speech_dirs),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -524,6 +529,7 @@ impl App {
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
+        self.speech_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media;
         if self.closing_engine {
@@ -1236,6 +1242,7 @@ impl App {
                     }
                 }
                 CoreEvent::Cast(event) => self.on_cast_event(event),
+                CoreEvent::Speech(event) => self.on_speech_event(event),
             }
         }
         self.flush();
@@ -1271,6 +1278,7 @@ impl App {
             self.show_cursor();
             self.show_controls();
         }
+        self.speech_state();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -1286,6 +1294,7 @@ impl App {
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
+        self.speech_loaded(&info);
         self.has_media = true;
         self.loading = false;
         let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
@@ -1374,6 +1383,7 @@ impl App {
     fn on_error(&mut self, msg: &str) {
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
+        self.speech_cancel(false);
         self.has_media = false;
         self.loading = false;
         self.info = None;

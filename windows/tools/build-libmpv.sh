@@ -247,13 +247,14 @@ SHADERC_OPTS=(-DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_
 # parser, bitstream filter and filter stays. Encoders and muxers only for what Lanterna needs: MJPEG and PNG (mpv
 # screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
 # (AMD AMF, NVIDIA NVENC, Windows Media Foundation; no x264, which is GPL), muxed to MPEG-TS, MP4, HLS, WebVTT, SRT
-# and ADTS. No network (only the file, pipe, subfile and data protocols; Lanterna serves files itself), no devices
+# and ADTS; and 16 kHz PCM in WAV, the chunks of audio that the speech recognizer reads.
+# No network (only the file, pipe, subfile and data protocols; Lanterna serves files itself), no devices
 # (libavdevice is off). D3D11VA, DXVA2 and D3D12VA give hardware decoding, dav1d AV1 in software, zlib compressed MKV
 # tracks, libass the subtitles filter. ffmpeg.exe is the only program built. --disable-autodetect keeps the result
 # the same whatever is installed in MSYS2. No iconv (mpv converts subtitle charsets itself), no bzip2/lzma.
 FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --disable-network
-  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts --disable-devices --disable-debug
+  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav --disable-devices --disable-debug
   --disable-protocols --enable-protocol=file,pipe,subfile,data
   --disable-pthreads --enable-w32threads --enable-zlib --disable-iconv --enable-libdav1d --enable-libass
   --enable-d3d11va --enable-dxva2 --enable-d3d12va --enable-amf --enable-ffnvcodec --enable-nvenc
@@ -576,12 +577,12 @@ done
 ffv="$("$out/ffmpeg.exe" -hide_banner -version)"
 case "$ffv" in *--enable-gpl*|*--enable-nonfree*|*--enable-version3*) fail "ffmpeg.exe is not plain LGPL: $ffv" ;; esac
 ffenc="$("$out/ffmpeg.exe" -hide_banner -encoders)"
-for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc_mf mjpeg png; do
+for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc_mf mjpeg png pcm_s16le; do
   echo "$ffenc" | grep -qE "^ [A-Z.]+ $e " || fail "ffmpeg.exe has no $e encoder"
 done
 ! echo "$ffenc" | grep -qE ' (libx264|libx265|libfdk_aac) ' || fail "ffmpeg.exe lists a GPL/nonfree encoder"
 ffmux="$("$out/ffmpeg.exe" -hide_banner -muxers)"
-for m in mpegts mp4 hls webvtt srt adts; do
+for m in mpegts mp4 hls webvtt srt adts wav; do
   echo "$ffmux" | grep -qE "^ [D ]E +$m " || fail "ffmpeg.exe has no $m muxer"
 done
 PYTHONUTF8=1 python - "$(cygpath -m "$dll")" <<'EOF'

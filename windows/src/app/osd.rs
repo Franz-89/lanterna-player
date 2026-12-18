@@ -7,6 +7,7 @@ use crate::strings::{self, Key};
 use crate::util::fmt_time;
 
 use super::AbLoop;
+use crate::speech::Part;
 
 pub(super) enum Osd {
     Text(Key),
@@ -24,6 +25,8 @@ pub(super) enum Osd {
     Repeat(Repeat),
     AbLoop(AbLoop),
     Rotation(u32),
+    /// Downloading a speech component; the percent of the whole download.
+    SpeechDownload(Part, u8),
 }
 
 impl Osd {
@@ -56,6 +59,10 @@ impl Osd {
                 strings::text_with(Key::AbRange, &[("a", &fmt_time(*a)), ("b", &fmt_time(*b))])
             }
             Self::Rotation(degrees) => strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
+            Self::SpeechDownload(part, percent) => {
+                let key = if *part == Part::Engine { Key::OsdSpeechDownloadingEngine } else { Key::OsdSpeechDownloadingModel };
+                strings::text_with(key, &[("percent", &percent.to_string())])
+            }
         }
     }
 }

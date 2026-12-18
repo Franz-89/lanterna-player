@@ -36,7 +36,7 @@ impl App {
         self.release_playlist_capture();
         self.playlist_open = false;
         self.focus_clear();
-        let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+        let rows = self.settings_rows();
         self.with_ui(|ui| ui.open_settings(rows));
         self.set_hover(None);
         self.update_tooltip();
@@ -60,6 +60,11 @@ impl App {
         self.flush();
     }
 
+    /// The rows of the panel for the current settings and the space the speech models use.
+    fn settings_rows(&self) -> Vec<settings_panel::Row> {
+        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space())
+    }
+
     pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
         self.ui.as_mut().and_then(|u| u.settings.as_mut()).map(|s| &mut s.model)
     }
@@ -69,6 +74,7 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::WindowSize {
@@ -93,7 +99,7 @@ impl App {
             let new = self.settings.clone();
             self.engine.run("update settings", move |p| p.update_settings(new));
             if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
-                let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+                let rows = self.settings_rows();
                 if let Some(panel) = self.settings_model() {
                     panel.rows = rows;
                     self.dirty_settings = true;

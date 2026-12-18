@@ -277,7 +277,7 @@ impl App {
                         info.toggle = Some(*on);
                         info.help = row.hint.map(str::to_string);
                     }
-                    Control::Stepper { .. } => {
+                    Control::Stepper { .. } | Control::Action { .. } => {
                         info.role = Role::Button;
                         info.invoke = true;
                         info.value = Some(row.selected_label());

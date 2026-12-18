@@ -4,6 +4,7 @@
 
 use lanterna_core::{Settings, SubtitleMode};
 use lanterna_core::cast::Quality;
+use lanterna_core::speech::ModelChoice;
 use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
@@ -33,6 +34,8 @@ pub enum RowId {
     SubtitleBackground = 12,
     RememberRecent = 13,
     ClearerDialogue = 14,
+    SpeechModel = 15,
+    SpeechSpace = 16,
 }
 
 impl RowId {
@@ -58,6 +61,8 @@ pub enum Control {
     /// All choices side by side (short lists).
     Segmented { options: Vec<String>, selected: usize },
     Switch { on: bool },
+    /// A value with a button next to it that does something instead of choosing.
+    Action { value: String, button: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +77,7 @@ impl Row {
     pub fn option_count(&self) -> usize {
         match &self.control {
             Control::Stepper { options, .. } | Control::Segmented { options, .. } => options.len(),
-            Control::Switch { .. } => 2,
+            Control::Switch { .. } | Control::Action { .. } => 2,
         }
     }
 
@@ -80,6 +85,7 @@ impl Row {
         match &self.control {
             Control::Stepper { selected, .. } | Control::Segmented { selected, .. } => *selected,
             Control::Switch { on } => usize::from(*on),
+            Control::Action { .. } => 0,
         }
     }
 
@@ -87,6 +93,7 @@ impl Row {
         match &self.control {
             Control::Stepper { options, selected } | Control::Segmented { options, selected } => options.get(*selected).cloned().unwrap_or_default(),
             Control::Switch { on } => strings::text(if *on { Key::SettingYes } else { Key::SettingNo }).to_string(),
+            Control::Action { value, .. } => value.clone(),
         }
     }
 
@@ -179,6 +186,13 @@ const WINDOW_SIZES: [(WindowSize, WindowSizeLabel); 4] = [
     (WindowSize::Custom, strings::window_size_custom),
 ];
 
+/// The choices of the model for generated subtitles, in display order.
+pub const SPEECH_MODELS: [(ModelChoice, Key); 3] = [
+    (ModelChoice::Auto, Key::SpeechModelAuto),
+    (ModelChoice::Accurate, Key::SpeechModelAccurate),
+    (ModelChoice::Fast, Key::SpeechModelFast),
+];
+
 const CAST_QUALITIES: [(Quality, Key); 4] = [
     (Quality::Auto, Key::CastQualityAuto),
     (Quality::P1080, Key::CastQuality1080),
@@ -221,8 +235,13 @@ pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
     out
 }
 
-/// The rows for the current settings.
+/// The rows for the current settings, with no speech models on the disk.
 pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
+    rows_with(s, auto_update, 0)
+}
+
+/// The rows for the current settings; `speech_bytes` is what the speech models use on the disk.
+pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64) -> Vec<Row> {
     let languages = std::iter::once(strings::text(Key::SettingUiLanguageAuto))
         .chain(UI_LANGUAGES.iter().map(|(_, name)| *name))
         .map(str::to_string)
@@ -284,6 +303,24 @@ pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
         },
         Row { id: RowId::SubtitleBackground, label: strings::text(Key::SubtitleBackground), hint: None, control: Control::Switch { on: s.subtitle_background } },
         Row {
+            id: RowId::SpeechModel,
+            label: strings::text(Key::SettingSpeechModel),
+            hint: Some(strings::text(Key::SettingSpeechModelHint)),
+            control: segmented(
+                SPEECH_MODELS.iter().map(|(_, key)| strings::text(*key).to_string()).collect(),
+                SPEECH_MODELS.iter().position(|(choice, _)| *choice == s.speech_model).unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::SpeechSpace,
+            label: strings::text(Key::SettingSpeechSpace),
+            hint: None,
+            control: Control::Action {
+                value: strings::text_with(Key::SpeechSpaceValue, &[("size", &crate::speech::logic::megabytes(speech_bytes).to_string())]),
+                button: strings::text(Key::SpeechSpaceDelete),
+            },
+        },
+        Row {
             id: RowId::UiLanguage,
             label: strings::text(Key::SettingUiLanguage),
             hint: None,
@@ -330,6 +367,9 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SubtitleBackground => s.subtitle_background = c.index == 1,
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
+        RowId::SpeechModel => s.speech_model = SPEECH_MODELS.get(c.index).map(|(choice, _)| *choice).unwrap_or_default(),
+        // A button, not a setting: the application deletes the models.
+        RowId::SpeechSpace => {}
     }
     *s != before
 }
@@ -395,6 +435,12 @@ impl SettingsPanel {
         }
     }
 
+    /// The button of an action row: the right part of its control.
+    fn action_button(r: Rect) -> Rect {
+        let w = (r.w * 0.38).min(150.0);
+        Rect::new(r.right() - w, r.y, w, r.h)
+    }
+
     fn stepper_arrow_w() -> f32 {
         theme::SETTINGS_CONTROL_H
     }
@@ -406,6 +452,7 @@ impl SettingsPanel {
             let r = self.control_rect(i);
             match &row.control {
                 Control::Switch { .. } => out.push((Part::Toggle(i), r)),
+                Control::Action { .. } => out.push((Part::Next(i), Self::action_button(r))),
                 Control::Stepper { .. } => {
                     out.push((Part::Previous(i), Rect::new(r.x, r.y, Self::stepper_arrow_w(), r.h)));
                     out.push((Part::Next(i), Rect::new(r.x + Self::stepper_arrow_w(), r.y, r.w - Self::stepper_arrow_w(), r.h)));
@@ -457,6 +504,9 @@ impl SettingsPanel {
     /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
     pub fn choose(&mut self, i: usize, index: usize) -> Outcome {
         let row = &mut self.rows[i];
+        if matches!(row.control, Control::Action { .. }) {
+            return Outcome::Changed(Change { row: row.id, index: 1 });
+        }
         let index = index.min(row.option_count() - 1);
         if index == row.selected() {
             return Outcome::None;
@@ -464,11 +514,16 @@ impl SettingsPanel {
         match &mut row.control {
             Control::Stepper { selected, .. } | Control::Segmented { selected, .. } => *selected = index,
             Control::Switch { on } => *on = index == 1,
+            Control::Action { .. } => {}
         }
         Outcome::Changed(Change { row: row.id, index })
     }
 
     fn step(&mut self, i: usize, delta: i32, wrap: bool) -> Outcome {
+        if matches!(self.rows[i].control, Control::Action { .. }) {
+            // Arrow keys only move through the rows; the button is pressed with Enter or Space.
+            return if delta > 0 && wrap { self.choose(i, 1) } else { Outcome::None };
+        }
         let n = self.rows[i].option_count() as i32;
         let at = self.rows[i].selected() as i32;
         let next = if wrap { (at + delta).rem_euclid(n) } else { (at + delta).clamp(0, n - 1) };
@@ -616,6 +671,14 @@ impl SettingsPanel {
                 draw_stepper(c, r, value, [
                     self.highlight(Part::Previous(i)), self.highlight(Part::Next(i)),
                 ]);
+            }
+            Control::Action { value, button } => {
+                let b = Self::action_button(r);
+                c.label(value, Rect::new(r.x + 14.0, r.y, r.w - b.w - 14.0, r.h), Align::Left, theme::TEXT);
+                let face = b.inflate(-4.0, -4.0);
+                c.fill_rrect(face, radius - 4.0, self.highlight(Part::Next(i)).unwrap_or(theme::BUTTON_BG));
+                c.stroke_rrect(face, radius - 4.0, c.hairline(), theme::BUTTON_BORDER);
+                c.label(button, b, Align::Center, theme::TEXT);
             }
             Control::Segmented { options, selected } => {
                 let w = r.w / options.len().max(1) as f32;

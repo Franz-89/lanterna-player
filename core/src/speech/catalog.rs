@@ -183,7 +183,8 @@ impl WhisperModel {
 }
 
 /// The setting: Accurate is the turbo, Fast is the small, Auto decides from a measured speed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ModelChoice {
     #[default]
     Auto,

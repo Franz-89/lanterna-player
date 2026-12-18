@@ -121,6 +121,7 @@ fn label_keys(buttons: Buttons) -> [Key; 2] {
     match buttons {
         Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
+        Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
     }
 }
 
@@ -744,6 +745,7 @@ pub fn debug_show() {
             let cases = [
                 ("firewall", strings::text(Key::CastFirewallExplain), Buttons::OkCancel),
                 ("network", strings::text(Key::CastPublicNetwork), Buttons::YesNo),
+                ("download", strings::text(Key::SpeechConfirmDownload), Buttons::Download),
                 ("long", long, Buttons::OkCancel),
             ];
             for (name, text, buttons) in cases {
@@ -820,6 +822,7 @@ mod tests {
     fn the_labels_follow_the_kind_of_question() {
         assert!(matches!(label_keys(Buttons::OkCancel), [Key::DialogOk, Key::SetupCancel]));
         assert!(matches!(label_keys(Buttons::YesNo), [Key::SettingYes, Key::SettingNo]));
+        assert!(matches!(label_keys(Buttons::Download), [Key::SpeechDownloadButton, Key::SetupCancel]));
     }
 
     #[test]
