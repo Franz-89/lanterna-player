@@ -935,13 +935,14 @@
 - Ordine: prima l'unione, poi un passo alla volta perché quasi tutti toccano menu, impostazioni e `PlayerController`; DLNA, sottotitoli generati e Insta360 si possono fare in parallelo in cartelle di lavoro separate.
 - [x] Passo 35: unione di `initial-development` in `macos-development`; nucleo, FFI e app Mac compilano, test del nucleo e Swift passano
 - Fatto il 2026-12-18 (passo 35): unione senza modifiche a `windows/`. Conflitti risolti in `core/src/player.rs` e `core/tests/integration.rs` (tenuti il rendering OpenGL e `set_mpv_property` del Mac insieme alle novità di Windows) e nel piano. Il ponte ora ha `ProjectionKind::DualFisheye` e lascia i campi nuovi di `Settings` (e `lenses`) ai valori predefiniti; `Info.plist` dichiara `.insv` e `.osv`; il menu usa il nuovo titolo «Audio». Un test di `core/src/insta360.rs` usava un percorso Windows e ora è portabile. Quattro test di integrazione e due del casting restano rossi sul Mac solo per campioni o `ffmpeg.exe` mancanti.
-- [ ] Passo 36: posizione di ripresa salvata quando la sessione finisce (uscita, spegnimento, fine sessione, `SIGTERM`/`SIGHUP`/`SIGINT`)
-- [ ] Passo 37: interfaccia 3.O (menu contestuale riordinato con i sottomenu come Windows, pannello dei tasti generato dalla tabella dei tasti, conferme più chiare)
-- [ ] Passo 38: funzioni di uso comune 3.P (ritardi di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, uscita audio, file recenti nella schermata vuota, più file trascinati come playlist, impostazioni in gruppi)
+- [x] Passo 36: posizione di ripresa salvata quando la sessione finisce (uscita, spegnimento, fine sessione, `SIGTERM`/`SIGHUP`/`SIGINT`)
+- [x] Passo 37: interfaccia 3.O (menu contestuale riordinato con i sottomenu come Windows, pannello dei tasti generato dalla tabella dei tasti, conferme più chiare)
+- [x] Passo 38: funzioni di uso comune 3.P (ritardi di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, uscita audio, file recenti nella schermata vuota, più file trascinati come playlist, impostazioni in gruppi)
 - [ ] Passo 39: funzioni video 3.Q (riempi lo schermo, rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale, pannello playlist)
 - [ ] Passo 40: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli; `ffmpeg` con VideoToolbox; permesso di rete locale)
+- [ ] Passo 40b: `ffmpeg` da riga di comando dentro `Lanterna.app` (FFmpeg LGPL con codificatori aac/ac3, muxer mpegts/adts e VideoToolbox, compilato da `macos/tools/build-deps.sh`), così anche la build release converte per la TV i file che non riproduce così come sono
 - [ ] Passo 41: sottotitoli generati e tradotti in locale 3.R (whisper.cpp e llama.cpp con Metal, generazione avanti rispetto alla riproduzione, avanzamento, annullamento, traduzione, impostazioni)
-- [ ] Passo 42: file Insta360 e DJI Osmo 360 (lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi con icone, miniature, playlist, livellamento dell'orizzonte, sfera di orientamento al posto della bussola)
+- [x] Passo 42: file Insta360 e DJI Osmo 360 (lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi con icone, miniature, playlist, livellamento dell'orizzonte, sfera di orientamento al posto della bussola)
 - [ ] Passo 43: verifica finale della 4.E sul Mac: build release universale, giro completo a schermo con le funzioni nuove, test, documentazione
 
 ## Fase 5 — Rilascio
