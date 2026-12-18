@@ -421,7 +421,7 @@ fn clearer_dialogue_follows_the_audio_track_channel_count() {
         std::fs::write(path, wave).unwrap();
     }
 
-    run(30, |dll| {
+    run(120, |dll| {
         let f = start(&dll, |c| {
             c.settings.clearer_dialogue = true;
             c.mpv_options.push(("audio-channels".into(), "stereo".into()));
@@ -434,14 +434,19 @@ fn clearer_dialogue_follows_the_audio_track_channel_count() {
         write_silent_wave(&stereo, 2);
         f.player.open(&surround).unwrap();
         let has_downmix = || f.player.mpv_property("af").unwrap().contains("pan=stereo");
-        wait_for(10, "surround audio downmix", has_downmix);
+        wait_for(30, "surround audio downmix", has_downmix);
         let surround_id = f.player.state().audio_track.unwrap();
         f.player.mpv_command(&["audio-add", stereo.to_str().unwrap(), "select"]).unwrap();
-        wait_for(10, "stereo audio compressor", || {
+        // The player is paused, so mpv only decodes (and reports the channel count of) a newly selected
+        // audio track once it has been asked to seek: without the nudge the filter has nothing to
+        // react to and the wait below depends on how fast mpv happens to get there.
+        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        wait_for(30, "stereo audio compressor", || {
             f.player.state().audio_track.is_some_and(|id| id != surround_id) && !has_downmix()
         });
         f.player.select_audio(surround_id).unwrap();
-        wait_for(10, "surround downmix restored", has_downmix);
+        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        wait_for(30, "surround downmix restored", has_downmix);
         f.player.shutdown();
     });
 }
