@@ -12,7 +12,12 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// An item built from the shared menu model (`MenuModel`): it carries what choosing it does.
     private final class ActionItem: NSMenuItem {
         var menuAction: MenuAction?
+        /// Whether the model enabled it (the validation of a menu with automatic enabling would force it on).
+        var entryEnabled = true
     }
+
+    /// Tag of the items of the Audio menu that are rebuilt each time it opens.
+    private static let dynamicTag = 4417
 
     private unowned let window: PlayerWindow
     private let controls: ControlsController
@@ -25,6 +30,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private var audioMenu = NSMenu()
     private var subtitleMenu = NSMenu()
     private var speedMenu = NSMenu()
+    private var repeatMenu = NSMenu()
+    /// The Audio menu of the menu bar: its options after the tracks are made when it opens.
+    private var audioTopMenu: NSMenu?
     private var aspectMenu = NSMenu()
     private var projectionMenu = NSMenu()
     private var recentMenu = NSMenu()
@@ -53,6 +61,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         audioMenu = NSMenu(title: Strings.audioTracks)
         subtitleMenu = NSMenu(title: Strings.subtitlesMenu)
         speedMenu = NSMenu(title: Strings.speedMenu)
+        repeatMenu = NSMenu(title: Strings.text(.menuRepeat))
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
@@ -93,8 +102,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.speedDown, #selector(speedDown(_:)), command: .speedDown)
             add(menu, Strings.speedNormal, #selector(speedReset(_:)), command: .speedReset)
             menu.addItem(lazySubmenu(Strings.speedMenu, speedMenu, command: .speedMenu))
+            menu.addItem(.separator())
+            menu.addItem(lazySubmenu(Strings.text(.menuRepeat), repeatMenu, command: .repeatMenu))
+            add(menu, Strings.text(.shortcutRepeat), #selector(cycleRepeat(_:)), command: .cycleRepeat)
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
+            audioTopMenu = menu
+            menu.delegate = self
             menu.addItem(lazySubmenu(Strings.audioTracks, audioMenu, command: .audioTracks))
             menu.addItem(.separator())
             add(menu, Strings.volumeUp, #selector(volumeUp(_:)), command: .volumeUp)
@@ -184,6 +198,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let item = item as? ActionItem { return item.entryEnabled }
         guard let item = item as? CommandItem, let command = item.command else { return true }
         let context = context
         switch command {
@@ -213,6 +228,16 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.subtitles = items(.subtitle)
         state.subtitleCurrent = controls.state.subtitleTrack
         state.speed = controls.state.speed
+        state.subtitleDelay = controls.subtitleDelay
+        state.audioDelay = controls.audioDelay
+        state.repeatMode = controls.repeatMode
+        if let settings = player()?.settings {
+            state.subtitleSize = settings.subtitleScale
+            state.subtitleBackground = settings.subtitleBackground
+            state.audioDevice = settings.audioDevice
+            state.clearerDialogue = settings.clearerDialogue
+            state.rememberRecent = settings.rememberRecent
+        }
         state.aspect = aspect
         state.projection = controls.look.choice
         state.is360 = controls.look.is360
@@ -230,8 +255,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let entries: [MenuEntry]
-        if menu === audioMenu {
-            entries = MenuModel.audio(menuState())
+        if menu === audioTopMenu {
+            refreshAudioOptions(menu)
+            return
+        } else if menu === audioMenu {
+            entries = MenuModel.audioTracks(menuState())
+        } else if menu === repeatMenu {
+            entries = MenuModel.repeatModes(menuState())
         } else if menu === subtitleMenu {
             entries = MenuModel.subtitles(menuState())
         } else if menu === speedMenu {
@@ -241,6 +271,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         } else if menu === projectionMenu {
             entries = MenuModel.projection(menuState())
         } else if menu === recentMenu {
+            recents.refresh()
             entries = MenuModel.recents(menuState(withRecents: true))
         } else if menu === castMenu {
             controls.cast.searchBeforeMenu(fromButton: false)
@@ -251,10 +282,28 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         fill(menu, entries)
     }
 
+    /// Puts the delay, output device and clearer dialogue lines after the tracks of the Audio menu.
+    private func refreshAudioOptions(_ menu: NSMenu) {
+        for item in menu.items where item.tag == Self.dynamicTag { menu.removeItem(item) }
+        var state = menuState()
+        controls.checkRememberedDevice()
+        state.audioDevices = player()?.audioDevices() ?? []
+        var items = MenuModel.audioOptions(state).map { item(for: $0) }
+        items.append(.separator())
+        for (offset, item) in items.enumerated() {
+            item.tag = Self.dynamicTag
+            menu.insertItem(item, at: 1 + offset)
+        }
+    }
+
     /// The right-click menu on the video, built from the same model as the submenus above.
     func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
-        fill(menu, MenuModel.contextMenu(menuState()))
+        recents.refresh()
+        var state = menuState(withRecents: true)
+        controls.checkRememberedDevice()
+        state.audioDevices = player()?.audioDevices() ?? []
+        fill(menu, MenuModel.contextMenu(state))
         return menu
     }
 
@@ -274,6 +323,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             item.target = self
             item.state = checked ? .on : .off
             item.isEnabled = enabled
+            item.entryEnabled = enabled
             if let key { item.keyEquivalentModifierMask = key.modifiers }
             return item
         case .submenu(let title, let enabled, let items):
@@ -304,6 +354,14 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .audio(let id): pickAudio(id)
         case .subtitle(let id): pickSubtitle(id)
         case .loadSubtitles: loadSubtitles(nil)
+        case .delayValue: break
+        case .resetSubtitleDelay: controls.changeDelay(audio: false, step: nil)
+        case .resetAudioDelay: controls.changeDelay(audio: true, step: nil)
+        case .subtitleSize(let size): controls.changeSettings { $0.subtitleScale = size }
+        case .toggleSubtitleBackground: controls.changeSettings { $0.subtitleBackground.toggle() }
+        case .repeatMode(let mode): controls.setRepeat(mode)
+        case .outputDevice(let name): controls.chooseOutputDevice(name)
+        case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .speed(let value): setSpeed(value)
         case .aspect(let choice): setAspect(choice)
         case .projection(let choice): controls.look.choose(choice)
@@ -321,6 +379,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
 
+    @objc private func cycleRepeat(_ sender: Any?) { controls.cycleRepeat() }
     @objc private func showSettings(_ sender: Any?) { controls.toggleSettings() }
     @objc private func showShortcuts(_ sender: Any?) { controls.toggleShortcuts() }
     @objc private func openDocument(_ sender: Any?) { openFile() }

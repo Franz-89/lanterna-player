@@ -33,6 +33,16 @@ enum MenuAction: Equatable {
     /// `nil` turns subtitles off.
     case subtitle(Int64?)
     case loadSubtitles
+    /// The "Ritardo: +300 ms" line: it only shows the value and is never run.
+    case delayValue
+    case resetSubtitleDelay
+    case resetAudioDelay
+    case subtitleSize(SubtitleSize)
+    case toggleSubtitleBackground
+    case repeatMode(Repeat)
+    /// `nil` follows the system's default output.
+    case outputDevice(String?)
+    case toggleClearerDialogue
     case speed(Double)
     case aspect(AspectChoice)
     /// The 360 mode of the current file; `nil` follows the file's metadata.
@@ -71,6 +81,18 @@ struct MenuState {
     var subtitles: [TrackItem] = []
     var subtitleCurrent: Int64?
     var speed = 1.0
+    /// Delays of the current file in seconds.
+    var subtitleDelay = 0.0
+    var audioDelay = 0.0
+    var subtitleSize = SubtitleSize.normal
+    var subtitleBackground = false
+    var repeatMode = Repeat.off
+    var audioDevices: [AudioDevice] = []
+    /// The saved output device; `nil` is the system default.
+    var audioDevice: String?
+    var clearerDialogue = false
+    /// The recent files are kept (the setting).
+    var rememberRecent = true
     var aspect = AspectChoice.auto
     /// The manual 360 choice for the current file (`nil`: automatic).
     var projection: ProjectionOverride?
@@ -128,7 +150,8 @@ enum MenuModel {
         .item(action: action, title: title, checked: checked, enabled: enabled, key: key)
     }
 
-    static func audio(_ s: MenuState) -> [MenuEntry] {
+    /// The audio tracks only (the Audio menu of the menu bar lists the other options itself).
+    static func audioTracks(_ s: MenuState) -> [MenuEntry] {
         guard !s.audio.isEmpty else {
             // The action is never run: the entry is disabled.
             return [choice(.audio(0), Strings.noTracks, checked: false, enabled: false)]
@@ -136,17 +159,57 @@ enum MenuModel {
         return s.audio.map { choice(.audio($0.id), $0.label, checked: s.audioCurrent == $0.id) }
     }
 
+    /// The delay value, its reset, the output device and the clearer dialogue: after the tracks in the Audio menu.
+    static func audioOptions(_ s: MenuState) -> [MenuEntry] {
+        delay(s.audioDelay, audio: true, enabled: s.hasMedia && !s.audio.isEmpty)
+            + [
+                .submenu(title: Strings.text(.menuOutputDevice), enabled: true, items: outputDevices(s)),
+                choice(.toggleClearerDialogue, Strings.text(.clearerDialogue), checked: s.clearerDialogue, enabled: true),
+            ]
+    }
+
+    static func audio(_ s: MenuState) -> [MenuEntry] {
+        audioTracks(s) + [.separator] + audioOptions(s)
+    }
+
+    private static func delay(_ seconds: Double, audio: Bool, enabled: Bool) -> [MenuEntry] {
+        [
+            choice(.delayValue, DelayFormat.menuLabel(seconds), checked: false, enabled: false),
+            choice(audio ? .resetAudioDelay : .resetSubtitleDelay, Strings.text(.resetDelay), checked: false,
+                   enabled: enabled && DelayFormat.millis(seconds) != 0),
+        ]
+    }
+
+    /// "System default", then every device mpv lists (its own "auto" entry is the first choice already).
+    static func outputDevices(_ s: MenuState) -> [MenuEntry] {
+        var entries = [choice(.outputDevice(nil), Strings.text(.windowsDefault), checked: s.audioDevice == nil)]
+        for device in s.audioDevices where device.name != "auto" {
+            entries.append(choice(.outputDevice(device.name), device.description, checked: s.audioDevice == device.name))
+        }
+        return entries
+    }
+
     static func subtitles(_ s: MenuState) -> [MenuEntry] {
-        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: s.hasMedia)]
+        let video = s.hasMedia && !s.isAudioFile
+        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: video)]
         entries += s.subtitles.map { choice(.subtitle($0.id), $0.label, checked: s.subtitleCurrent == $0.id) }
         entries.append(.separator)
-        entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: s.hasMedia))
+        entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: video))
+        entries += delay(s.subtitleDelay, audio: false, enabled: video)
+        entries.append(.submenu(title: Strings.text(.subtitleSize), enabled: true, items: SubtitleSizes.all.map {
+            choice(.subtitleSize($0.size), Strings.text($0.key), checked: s.subtitleSize == $0.size)
+        }))
+        entries.append(choice(.toggleSubtitleBackground, Strings.text(.subtitleBackground), checked: s.subtitleBackground, enabled: true))
         if s.subStyle.shown {
             entries.append(s.subStyle.noEncoder
                 ? choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyleNoEncoder), checked: false, enabled: false)
                 : choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyle), checked: s.subStyle.on, enabled: true))
         }
         return entries
+    }
+
+    static func repeatModes(_ s: MenuState) -> [MenuEntry] {
+        RepeatModes.all.map { choice(.repeatMode($0.mode), Strings.text($0.key), checked: s.repeatMode == $0.mode, enabled: s.hasMedia) }
     }
 
     static func speed(_ s: MenuState) -> [MenuEntry] {
@@ -189,11 +252,12 @@ enum MenuModel {
         return entries
     }
 
-    /// File > Apri recenti: the list, then "Cancella menu".
+        /// File > Apri recenti: the list, then "Cancella menu". Nothing is listed while the setting is off.
     static func recents(_ s: MenuState) -> [MenuEntry] {
-        var entries = s.recents.map { choice(.openRecent($0.url), $0.title, checked: false) }
+        let files = s.rememberRecent ? s.recents : []
+        var entries = files.map { choice(.openRecent($0.url), $0.title, checked: false) }
         if !entries.isEmpty { entries.append(.separator) }
-        entries.append(choice(.clearRecents, Strings.clearRecents, checked: false, enabled: !s.recents.isEmpty))
+        entries.append(choice(.clearRecents, Strings.clearRecents, checked: false, enabled: !files.isEmpty))
         return entries
     }
 
@@ -202,10 +266,11 @@ enum MenuModel {
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
         let video = s.hasMedia && !s.isAudioFile
         return [
-            .submenu(title: Strings.audioTracks, enabled: !s.audio.isEmpty, items: audio(s)),
-            .submenu(title: Strings.subtitlesMenu, enabled: s.hasMedia, items: subtitles(s)),
+            .submenu(title: Strings.audioTracks, enabled: true, items: audio(s)),
+            .submenu(title: Strings.subtitlesMenu, enabled: true, items: subtitles(s)),
             .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: [
                 .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
+                .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
             ]),
             .submenu(title: Strings.videoMenu, enabled: video, items: [
                 .submenu(title: Strings.aspectMenu, enabled: video, items: aspect(s)),
@@ -219,6 +284,7 @@ enum MenuModel {
             .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia, items: cast(s.cast)),
             .separator,
             choice(.openFile, Strings.open, checked: false, key: MenuKey.of(.open)),
+            .submenu(title: Strings.openRecent, enabled: s.rememberRecent && !s.recents.isEmpty, items: recents(s)),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),
             choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),
         ]
@@ -242,6 +308,26 @@ protocol RecentStore {
     var urls: [URL] { get }
     func note(_ url: URL)
     func clear()
+    /// Asks the store to read its list again; the next time the menu opens shows the result.
+    func refresh()
+}
+
+extension RecentStore {
+    func refresh() {}
+}
+
+/// The recent files of the core's list (`RecentTracker`): the ones the start screen and the menu share. The Dock
+/// and Finder lists of the system are cleared with it.
+struct HistoryRecentStore: RecentStore {
+    let tracker: RecentTracker
+    var urls: [URL] { RecentRules.menuFiles(tracker.entries).map { URL(fileURLWithPath: $0.path) } }
+    /// The tracker records the file itself, with its position.
+    func note(_ url: URL) {}
+    func clear() {
+        tracker.clear()
+        SystemRecentStore().clear()
+    }
+    func refresh() { tracker.refresh() }
 }
 
 struct SystemRecentStore: RecentStore {

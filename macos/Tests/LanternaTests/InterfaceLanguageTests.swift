@@ -60,13 +60,16 @@ final class InterfaceLanguageRowTests: XCTestCase {
 
     private func settings(_ language: String?) -> Settings {
         Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: language, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
     }
 
-    func testTheRowIsFirstAndOffersAutomaticThenEveryLanguageInItsOwnName() {
-        let row = SettingsRows.rows(for: settings(nil))[0]
+    private func uiRow(_ settings: Settings) -> SettingsRow { SettingsRows.rows(for: settings).first { $0.id == .uiLanguage }! }
+
+    func testTheRowOffersAutomaticThenEveryLanguageInItsOwnName() {
+        let row = uiRow(settings(nil))
         XCTAssertEqual(row.id, .uiLanguage)
         XCTAssertEqual(row.label, "Lingua")
         guard case .stepper(let options, let selected) = row.control else { return XCTFail("a stepper") }
@@ -76,10 +79,10 @@ final class InterfaceLanguageRowTests: XCTestCase {
     }
 
     func testTheSelectedOptionFollowsTheSetting() {
-        XCTAssertEqual(SettingsRows.rows(for: settings("de"))[0].selectedLabel, "Deutsch")
-        XCTAssertEqual(SettingsRows.rows(for: settings("zh-Hans"))[0].selectedLabel, "简体中文")
-        XCTAssertEqual(SettingsRows.rows(for: settings("pt-PT"))[0].selectedLabel, "Português (Brasil)")
-        XCTAssertEqual(SettingsRows.rows(for: settings("klingon"))[0].selectedLabel, "Automatica")
+        XCTAssertEqual(uiRow(settings("de")).selectedLabel, "Deutsch")
+        XCTAssertEqual(uiRow(settings("zh-Hans")).selectedLabel, "简体中文")
+        XCTAssertEqual(uiRow(settings("pt-PT")).selectedLabel, "Português (Brasil)")
+        XCTAssertEqual(uiRow(settings("klingon")).selectedLabel, "Automatica")
     }
 
     func testChoosingALanguageSavesItsCodeAndAutomaticClearsIt() {
@@ -100,8 +103,9 @@ final class InterfaceLanguageRowTests: XCTestCase {
     func testTheRowsAreRebuiltInTheNewLanguage() {
         Strings.setLanguage(.de)
         let rows = SettingsRows.rows(for: settings("de"))
-        XCTAssertEqual(rows[0].label, Strings.text(.settingUiLanguage, in: .de))
-        XCTAssertEqual(rows[1].label, Strings.text(.settingAudioLanguage, in: .de))
-        XCTAssertEqual(rows[1].selectedLabel, Strings.text(.langIt, in: .de))
+        let ui = rows.first { $0.id == .uiLanguage }!, audio = rows.first { $0.id == .audioLanguage }!
+        XCTAssertEqual(ui.label, Strings.text(.settingUiLanguage, in: .de))
+        XCTAssertEqual(audio.label, Strings.text(.settingAudioLanguage, in: .de))
+        XCTAssertEqual(audio.selectedLabel, Strings.text(.langIt, in: .de))
     }
 }

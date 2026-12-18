@@ -9,6 +9,21 @@ import LanternaCore
 /// The settings the panel edits, in the order of the rows.
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
+    case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
+
+    /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
+    var heading: Key? {
+        switch self {
+        case .rememberPosition: .menuPlayback
+        case .audioLanguage: .menuAudio
+        case .subtitleLanguage: .menuSubtitles
+        case .uiLanguage: .shortcutsWindow
+        default: nil
+        }
+    }
+
+    /// Space the group title takes above its row.
+    var headingHeight: CGFloat { heading == nil ? 0 : 30 }
 }
 
 enum SettingsControl: Equatable {
@@ -49,8 +64,11 @@ struct SettingsRow: Equatable {
 
     var height: CGFloat {
         if case .toggle = control { return Theme.settingsSwitchRowH }
-        return Theme.settingsRowH
+        return Theme.settingsRowH + hintHeight
     }
+
+    /// A hint under the label of a stepper or segmented row takes a line of its own.
+    var hintHeight: CGFloat { hint == nil ? 0 : 18 }
 }
 
 /// A clickable part of the panel.
@@ -139,15 +157,38 @@ enum SettingsRows {
         return out
     }
 
-    /// The rows for the current settings.
+    /// The rows for the current settings, in the groups of the Windows panel: Playback, Audio, Subtitles, Window.
     static func rows(for s: Settings) -> [SettingsRow] {
         let audio = languageOptions(current: s.audioLanguages.first)
         let subs = languageOptions(current: s.subtitleLanguages.first)
         return [
-            interfaceLanguageRow(setting: s.uiLanguage),
+            SettingsRow(
+                id: .rememberPosition, label: Strings.settingRemember, hint: Strings.settingRememberHint,
+                control: .toggle(on: s.rememberPosition)),
+            SettingsRow(
+                id: .rememberRecent, label: Strings.text(.rememberRecent), hint: Strings.text(.rememberRecentHint),
+                control: .toggle(on: s.rememberRecent)),
+            SettingsRow(
+                id: .hardwareDecoding, label: Strings.settingHwdec, hint: Strings.settingHwdecHint,
+                control: .toggle(on: s.hardwareDecoding)),
+            SettingsRow(
+                id: .seekStep, label: Strings.settingSeekStep, hint: nil,
+                control: .segmented(
+                    options: seekSteps.map(Strings.seekStep), selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
+            SettingsRow(
+                id: .castQuality, label: Strings.text(.settingCastQuality), hint: Strings.text(.settingCastQualityHint),
+                control: .segmented(
+                    options: CastModel.qualities.map(CastModel.qualityName),
+                    selected: CastModel.qualities.firstIndex(of: s.castQuality) ?? 0)),
             SettingsRow(
                 id: .audioLanguage, label: Strings.settingAudioLanguage, hint: nil,
                 control: .stepper(options: audio.options, selected: audio.selected)),
+            SettingsRow(
+                id: .clearerDialogue, label: Strings.text(.clearerDialogue), hint: nil, control: .toggle(on: s.clearerDialogue)),
+            SettingsRow(
+                id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
+                control: .segmented(
+                    options: volumeSteps.map(Strings.volumeStep), selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
             SettingsRow(
                 id: .subtitleLanguage, label: Strings.settingSubtitleLanguage, hint: nil,
                 control: .stepper(options: subs.options, selected: subs.selected)),
@@ -157,29 +198,18 @@ enum SettingsRows {
                     options: [Strings.modeAuto, Strings.modeAlways, Strings.modeNever],
                     selected: modes.firstIndex(of: s.subtitleMode) ?? 0)),
             SettingsRow(
-                id: .rememberPosition, label: Strings.settingRemember, hint: Strings.settingRememberHint,
-                control: .toggle(on: s.rememberPosition)),
+                id: .subtitleSize, label: Strings.text(.subtitleSize), hint: nil,
+                control: .stepper(
+                    options: SubtitleSizes.all.map { Strings.text($0.key) },
+                    selected: SubtitleSizes.all.firstIndex { $0.size == s.subtitleScale } ?? 1)),
             SettingsRow(
-                id: .hardwareDecoding, label: Strings.settingHwdec, hint: Strings.settingHwdecHint,
-                control: .toggle(on: s.hardwareDecoding)),
+                id: .subtitleBackground, label: Strings.text(.subtitleBackground), hint: nil, control: .toggle(on: s.subtitleBackground)),
+            interfaceLanguageRow(setting: s.uiLanguage),
             SettingsRow(
                 id: .windowSize, label: Strings.settingWindowSize, hint: Strings.settingWindowSizeHint,
                 control: .stepper(
                     options: [Strings.windowSizeHalf, Strings.windowSizeOriginal, Strings.windowSizeDouble, Strings.windowSizeCustom],
                     selected: windowSizes.firstIndex(of: s.windowSize) ?? 1)),
-            SettingsRow(
-                id: .seekStep, label: Strings.settingSeekStep, hint: nil,
-                control: .segmented(
-                    options: seekSteps.map(Strings.seekStep), selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
-            SettingsRow(
-                id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
-                control: .segmented(
-                    options: volumeSteps.map(Strings.volumeStep), selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
-            SettingsRow(
-                id: .castQuality, label: Strings.text(.settingCastQuality), hint: Strings.text(.settingCastQualityHint),
-                control: .segmented(
-                    options: CastModel.qualities.map(CastModel.qualityName),
-                    selected: CastModel.qualities.firstIndex(of: s.castQuality) ?? 0)),
         ]
     }
 
@@ -199,6 +229,11 @@ enum SettingsRows {
         case .seekStep: s.seekStepSecs = seekSteps.indices.contains(change.index) ? seekSteps[change.index] : 5
         case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
         case .castQuality: s.castQuality = CastModel.qualities.indices.contains(change.index) ? CastModel.qualities[change.index] : .auto
+        case .subtitleSize:
+            s.subtitleScale = SubtitleSizes.all.indices.contains(change.index) ? SubtitleSizes.all[change.index].size : .normal
+        case .subtitleBackground: s.subtitleBackground = change.index == 1
+        case .rememberRecent: s.rememberRecent = change.index == 1
+        case .clearerDialogue: s.clearerDialogue = change.index == 1
         }
         return s != before
     }
@@ -230,8 +265,10 @@ struct SettingsPanelModel {
 
     private var innerW: CGFloat { Theme.settingsW - 2 * Theme.settingsPad }
 
+    /// Top of row `i` (unscrolled), below the group title it may carry.
     func rowTop(_ i: Int) -> CGFloat {
-        Theme.settingsHeaderH + rows[..<i].reduce(0) { $0 + $1.height }
+        Theme.settingsHeaderH + rows[..<i].reduce(0) { $0 + $1.height + $1.id.headingHeight }
+            + (i < rows.count ? rows[i].id.headingHeight : 0)
     }
 
     /// Total height of the rows and the footnote.
@@ -261,7 +298,7 @@ struct SettingsPanelModel {
         if case .toggle = rows[i].control {
             return CGRect(x: Theme.settingsPad, y: top, width: innerW, height: Theme.settingsSwitchRowH - 6)
         }
-        return CGRect(x: Theme.settingsPad, y: top + 25, width: innerW, height: Theme.settingsControlH)
+        return CGRect(x: Theme.settingsPad, y: top + 25 + rows[i].hintHeight, width: innerW, height: Theme.settingsControlH)
     }
 
     var stepperArrowW: CGFloat { Theme.settingsControlH }

@@ -253,6 +253,12 @@ final class SettingsContentView: NSView {
         ctx.clip(to: CGRect(x: 0, y: Theme.settingsHeaderH, width: Theme.settingsW, height: model.viewportHeight))
         for (i, row) in model.rows.enumerated() {
             let top = model.rowTop(i) - model.scroll
+            if let heading = row.id.heading {
+                let h = row.id.headingHeight
+                drawText(
+                    Strings.text(heading), in: CGRect(x: Theme.settingsPad, y: top - h, width: Theme.settingsW - 2 * Theme.settingsPad, height: h - 4),
+                    font: body, color: Theme.warm, alignment: .left)
+            }
             if top < model.height, top + row.height > Theme.settingsHeaderH { drawRow(ctx, i, row, hairline: hairline) }
         }
         let footTop = model.rowTop(model.rows.count) - model.scroll
@@ -296,6 +302,9 @@ final class SettingsContentView: NSView {
         let radius = Theme.controlRadius
         if case .toggle = row.control {} else {
             drawText(row.label, in: CGRect(x: r.minX, y: top, width: r.width, height: 21), font: body, color: Theme.text, alignment: .left)
+            if let hint = row.hint {
+                drawText(hint, in: CGRect(x: r.minX, y: top + 21, width: r.width, height: row.hintHeight), font: small, color: Theme.textDim, alignment: .left)
+            }
             fill(ctx, r, radius: radius, Theme.buttonBg)
             stroke(ctx, r, radius: radius, width: hairline, Theme.buttonBorder)
             stroke(ctx, r.insetBy(dx: 1, dy: 1), radius: radius - 1, width: 1, NSColor.black.withAlphaComponent(0.15))

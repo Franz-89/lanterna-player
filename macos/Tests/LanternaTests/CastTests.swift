@@ -171,7 +171,8 @@ import Testing
 
     @Test func theQualityRowWritesAndReadsTheSettings() {
         var s = Settings(
-            audioLanguages: [], subtitleLanguages: [], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: [], subtitleLanguages: [], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
         func row() -> SettingsRow { SettingsRows.rows(for: s).first { $0.id == .castQuality }! }

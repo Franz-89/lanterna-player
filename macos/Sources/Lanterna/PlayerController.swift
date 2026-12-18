@@ -19,6 +19,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onError: ((String) -> Void)?
     /// The 360 mode of the current file changed after loading (see `setProjection`).
     var onProjection: ((Projection) -> Void)?
+    /// The user asked to seek (the bar, the keys, the menu, a chapter): from here on the position is real progress.
+    var onUserSeek: (() -> Void)?
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     var onSlow: (() -> Void)?
 
@@ -118,6 +120,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             if precision == .exact { casting.seek(to: seconds) }
             return
         }
+        onUserSeek?()
         runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
     }
     func selectSubtitle(_ id: Int64?) {
@@ -125,10 +128,13 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         cast?.tracksChanged()
     }
     /// Moves to the next or previous file of the folder.
-    func stepFile(forward: Bool) {
+    /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
+    /// folder) must carry on.
+    func stepFile(forward: Bool, play: Bool = false) {
         cast?.leaveForNewFile()
         run("change file") { player in
-            _ = forward ? try player.nextInFolder() : try player.previousInFolder()
+            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+            if changed, play { try player.setPaused(paused: false) }
         }
     }
     /// `(index, count)` of the current file in its folder (index from 0), if known.

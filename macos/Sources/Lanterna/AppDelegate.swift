@@ -15,7 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var nowPlaying: NowPlaying?
     private let covers = CoverArtLoader()
     private let startup: Startup
-    private var pendingFile: String?
+    private var pendingFile: MediaFiles.OpenRequest?
+    /// The recent files: the start screen's "Continue watching" and File > Open Recent.
+    private lazy var recent = RecentTracker(dataDir: defaultDirs().dataDir)
     private var shutDown = false
     private var sessionEnd: SessionEnd?
 
@@ -38,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.input = input
         menu = MainMenu(
             window: window, controls: controls, player: { [weak self] in self?.controller },
-            openFile: { [weak self] in self?.chooseFile() }, openPath: { [weak self] in self?.open($0) })
+            openFile: { [weak self] in self?.chooseFile() }, openPath: { [weak self] in self?.open(.single($0)) },
+            recents: HistoryRecentStore(tracker: recent))
         menu.install()
         input.contextMenu = { [weak menu] in menu?.makeContextMenu() ?? NSMenu() }
         if measure, initialFile == nil {
@@ -59,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
         sessionEnd?.install()
         #if DEBUG
+        // `--debug-settings`: opens the settings panel once the window is up.
+        if CommandLine.arguments.contains("--debug-settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleSettings() }
+        }
         // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
         if CommandLine.arguments.contains("--debug-shortcuts") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
@@ -78,11 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Files from Finder, `open -a Lanterna file` and drops on the Dock icon. The first one opens;
     /// a later one replaces it in the same window.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = MediaFiles.pick(from: urls) else { return }
+        guard let request = MediaFiles.request(from: urls) else { return }
         if controller == nil {
-            pendingFile = url.path
+            pendingFile = request
         } else {
-            open(url.path)
+            open(request)
         }
     }
 
@@ -101,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         empty = EmptyStateView()
         empty.frame = root.bounds
         empty.onOpen = { [weak self] in self?.chooseFile() }
+        empty.onOpenRecent = { [weak self] entry in self?.openRecent(entry) }
         root.addSubview(empty)
         showEmptyState(initialFile == nil)
         window.makeKeyAndOrderFront(nil)
@@ -117,6 +125,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
         controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
+        controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }
+        recent.isEnabled = { [weak self] in self?.controller?.settings?.rememberRecent ?? true }
+        recent.onChange = { [weak self] in
+            guard let self else { return }
+            empty.setRecents(RecentRules.continueEntries(recent.entries))
+        }
+        recent.resume = { [weak self] position in
+            self?.controller?.seekAbsolute(position)
+            self?.controls.osd(Strings.resume(position))
+        }
+    }
+
+    /// A setting of the panel changed and was saved.
+    private func settingChanged(_ row: SettingsRowID) {
+        switch row {
+        case .rememberRecent:
+            if controller?.settings?.rememberRecent == true {
+                recent.refresh()
+            } else {
+                recent.clear()
+                SystemRecentStore().clear()
+            }
+        case .clearerDialogue: controls.clearerDialogueNotice()
+        default: break
+        }
+    }
+
+    /// "Continue watching": the file starts where it was left.
+    private func openRecent(_ entry: RecentEntry) {
+        recent.continueWatching(entry)
+        open(.single(entry.path))
     }
 
     /// The user picked another interface language: it applies at once, with no restart. The menu bar is built
@@ -172,18 +211,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showEmptyState(false, audio: audio)
             controls.fileLoaded(info)
             loadCover(info)
+            empty.stopThumbnails()
+            if !measure { recent.fileLoaded(info) }
             noteRecent(info.path)
         }
         ready.controller.onEndOfFile = { [weak self] reason in
-            if case .error = reason { self?.openFailed(Strings.cannotOpen) }
+            guard let self else { return }
+            switch reason {
+            case .error: openFailed(Strings.cannotOpen)
+            case .eof:
+                // "Repeat folder": after the last file the first one starts again (the playlist wraps).
+                if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
+                    controls.stepFile(forward: true, play: true)
+                }
+            case .quit: break
+            }
         }
+        ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }
         controls.connect(player: ready.controller)
         // The controls own `onState`; Now Playing listens after them.
         let controlsHandler = ready.controller.onState
-        ready.controller.onState = { [weak nowPlaying] state in
+        ready.controller.onState = { [weak self, weak nowPlaying] state in
             controlsHandler?(state)
             nowPlaying?.stateChanged(state)
+            self?.recent.stateChanged(state)
         }
         videoView.onDraw = { [weak self] drewFrame in
             guard let self, drewFrame else { return }
@@ -196,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         videoView.show(renderer: ready.renderer)
         if let error = ready.openError { openFailed("\(Strings.cannotOpen): \(error)") }
         if let file = pendingFile { open(file) }
+        if !measure { recent.refresh() }
     }
 
     /// An audio file's cover comes after the file: the window and the system's Now Playing both show it. A video
@@ -210,9 +263,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func open(_ path: String) {
+    private func open(_ request: MediaFiles.OpenRequest) {
         do {
-            try controller?.open(path)
+            switch request {
+            case .single(let path): try controller?.open(path)
+            case .playlist(let paths): try controller?.openFiles(paths)
+            }
         } catch {
             openFailed("\(Strings.cannotOpen): \(error)")
         }
@@ -221,13 +277,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
     /// frame: start-up does not wait for it. A `--measure` run leaves the list alone.
     private func noteRecent(_ path: String) {
-        guard !measure else { return }
+        guard !measure, controller?.settings?.rememberRecent ?? true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
     private func openFailed(_ message: String) {
         Log.error(message)
+        recent.record()
+        recent.cancelManualResume()
+        recent.refresh()
         window.title = Strings.appName
         nowPlaying?.mediaCleared()
         covers.cancel()
@@ -245,8 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openDropped(_ urls: [URL]) {
-        guard let url = MediaFiles.pick(from: urls) else { return }
-        if controller == nil { pendingFile = url.path } else { open(url.path) }
+        guard let request = MediaFiles.request(from: urls) else { return }
+        if controller == nil { pendingFile = request } else { open(request) }
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -263,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.cast.shutdown()
         remember()
+        if !measure { recent.finish(with: controller?.currentState()) }
         renderer?.detach()
         controller?.shutdown()
     }
@@ -305,15 +365,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func chooseFile() {
         let panel = NSOpenPanel()
         panel.message = Strings.openPanelMessage
-        panel.allowsMultipleSelection = false
+        // Several files become one playlist, in the order of the panel.
+        panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         let chooser = FilterPopUp(panel: panel)
         panel.accessoryView = chooser.view
         panel.isAccessoryViewDisclosed = true
         panel.begin { [weak self] response in
             _ = chooser
-            guard response == .OK, let url = panel.url else { return }
-            self?.open(url.path)
+            guard response == .OK, let request = MediaFiles.request(from: panel.urls) else { return }
+            self?.open(request)
         }
     }
 }

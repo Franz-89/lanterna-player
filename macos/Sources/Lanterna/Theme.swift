@@ -260,8 +260,8 @@ enum Theme {
     static let symbolVolumeLow = "speaker.wave.1.fill"
     static let symbolMute = "speaker.slash.fill"
     static let symbolSubtitles = "captions.bubble"
-    /// The cast button (the TV glyph of Windows).
-    static let symbolCast = "tv"
+    /// The cast button: Windows draws the TV monitor glyph (U+E7F4) of Segoe Fluent Icons, a screen on a stand.
+    static let symbolCast = "display"
     static let symbolFullscreen = "arrow.up.left.and.arrow.down.right"
     static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
     static let symbolFolder = "folder"

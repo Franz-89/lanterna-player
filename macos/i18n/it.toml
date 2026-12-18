@@ -3,6 +3,8 @@
 
 # Shared texts that name a shortcut: the Mac one is Command, not Ctrl
 empty_hint = "Trascina qui un video o premi ⌘O"
+windows_default = "Predefinito del sistema"
+audio_device_missing = "Uscita non disponibile. Uso quella del sistema."
 
 # Menu bar: application menu
 mac_hide = "Nascondi Lanterna"

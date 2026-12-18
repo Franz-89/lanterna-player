@@ -3,6 +3,8 @@
 
 # Shared texts that name a shortcut: the Mac one is Command, not Ctrl
 empty_hint = "将视频拖到此处或按 ⌘O"
+windows_default = "系统默认"
+audio_device_missing = "音频输出不可用。正在使用系统默认输出。"
 
 # Menu bar: application menu
 mac_hide = "隐藏 Lanterna"

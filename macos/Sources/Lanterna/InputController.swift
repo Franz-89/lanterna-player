@@ -95,6 +95,9 @@ final class InputController {
             controls.osd(muted ? Strings.muted : Strings.unmuted)
         case .cycleSubtitles: cycleSubtitles(player)
         case .cycleAudio: cycleAudio(player)
+        case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
+        case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
+        case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
         case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break
