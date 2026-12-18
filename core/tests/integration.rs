@@ -1933,6 +1933,31 @@ fn a_slow_pc_switches_to_the_lrv_next_to_the_file_and_keeps_the_original_identit
 }
 
 #[test]
+fn the_preview_keeps_the_a_b_loop_and_the_added_subtitles() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
+        let info = open_and_wait(&f, INSTA_PAIR);
+        wait_for(10, "first frame", || f.rec.restarts.load(Ordering::SeqCst) != 0);
+        assert!(f.player.set_ab_loop(&info.path, Some((0.5, 2.5))).unwrap());
+        f.player.add_subtitle_file(&sample("subs.ass")).unwrap();
+        wait_for(10, "external subtitle selected", || f.player.state().subtitle_track.is_some());
+        f.player.simulate_slow_playback();
+        wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].insta360_preview);
+        let prop = |name| f.player.mpv_property(name).unwrap_or_default();
+        wait_for(10, "subtitle file added again", || prop("track-list").contains("subs.ass"));
+        assert!(prop("path").contains("LRV_"));
+        assert_eq!(prop("ab-loop-a").parse::<f64>().ok(), Some(0.5));
+        assert_eq!(prop("ab-loop-b").parse::<f64>().ok(), Some(2.5));
+        wait_for(10, "the subtitle is selected again", || f.player.state().subtitle_track.is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn a_slow_pc_without_an_lrv_keeps_playing_the_full_file_and_says_so() {
     if !insta_samples_present() {
         return;

@@ -251,6 +251,70 @@ struct PreviewSwitch {
     view: ViewState,
     override_: Option<ProjectionOverride>,
     missing_twin: bool,
+    /// mpv drops it with the original file; put back once the preview has loaded.
+    carried: Option<Carried>,
+}
+
+/// The A-B loop and the added subtitle files of the original, for its LRV preview.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Carried {
+    ab_loop: Option<(f64, f64)>,
+    subtitles: Vec<CarriedSubtitle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CarriedSubtitle {
+    path: String,
+    title: Option<String>,
+    selected: bool,
+}
+
+impl Carried {
+    /// Reads what mpv holds for the file that plays.
+    fn read(mpv: &Mpv) -> Self {
+        let a = mpv.get_property_f64("ab-loop-a").ok();
+        let b = mpv.get_property_f64("ab-loop-b").ok();
+        let list = mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        Carried { ab_loop: a.zip(b), subtitles: external_subtitles(&list) }
+    }
+
+    /// Applies it to the file that has just loaded.
+    fn apply(&self, mpv: &Mpv) {
+        if let Some((a, b)) = self.ab_loop {
+            for (name, value) in [("file-local-options/ab-loop-a", a), ("file-local-options/ab-loop-b", b)] {
+                if let Err(e) = mpv.set_property_f64(name, value) {
+                    log::warn!("cannot carry the A-B loop over to the preview: {e}");
+                }
+            }
+        }
+        for sub in &self.subtitles {
+            let flag = if sub.selected { "select" } else { "auto" };
+            let mut args = vec!["sub-add", sub.path.as_str(), flag];
+            args.extend(sub.title.as_deref());
+            if let Err(e) = mpv.command(&args) {
+                log::warn!("cannot carry the subtitles {} over to the preview: {e}", sub.path);
+            }
+        }
+    }
+}
+
+/// The subtitle files added to the file that plays (dropped, picked, generated or found next to it),
+/// in track order.
+fn external_subtitles(list: &MpvNode) -> Vec<CarriedSubtitle> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|t| t.get("type").and_then(MpvNode::as_str) == Some("sub"))
+        .filter(|t| t.get("external").and_then(MpvNode::as_bool) == Some(true))
+        .filter_map(|t| {
+            let path = t.get("external-filename").and_then(MpvNode::as_str).filter(|p| !p.is_empty())?;
+            Some(CarriedSubtitle {
+                path: path.to_string(),
+                title: t.get("title").and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+                selected: t.get("selected").and_then(MpvNode::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
 }
 
 impl SpeedWatch {
@@ -925,7 +989,7 @@ impl Player {
         let s = self.alive()?;
         let before = lock(&s.v360).projection;
         lock(&s.v360).override_ = choice;
-        let now = s.apply_projection(true);
+        let now = s.apply_projection(None);
         if now != before {
             *lock(&s.projection_notice) = Some(now);
             *lock(&s.wake) = true;
@@ -1132,7 +1196,9 @@ impl Shared {
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
     /// returns it. `reset_view` (always true when the projection changed) restarts the view from the
     /// metadata direction.
-    fn apply_projection(&self, reset_view: bool) -> Projection {
+    /// Applies the projection the file and the user's override call for, looking at `view` (the
+    /// projection's initial direction when `None`).
+    fn apply_projection(&self, view: Option<ViewState>) -> Projection {
         let _serial = lock(&self.v360_apply);
         let (projection, view, was_active) = {
             let mut v = lock(&self.v360);
@@ -1140,9 +1206,7 @@ impl Shared {
                 Some(o) => o.to_projection(),
                 None => v.detected.unwrap_or_else(Projection::flat),
             };
-            if reset_view || projection != v.projection {
-                v.view = ViewState::initial(&projection);
-            }
+            v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
             v.projection = projection;
             (projection, v.view, v.active)
         };
@@ -1439,11 +1503,8 @@ impl Shared {
                 v.override_ = *override_;
             }
         }
-        let projection = self.apply_projection(true);
-        if let Some((_, _, view, _)) = &preview {
-            // Same direction as in the original.
-            self.update_view(|_| *view);
-        }
+        // The preview looks the same way as the original from its first frame.
+        let projection = self.apply_projection(preview.as_ref().map(|p| p.2));
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_preview = preview.is_some();
@@ -1534,6 +1595,8 @@ impl Shared {
         let Some(mut plan) = insta_plan_for(&lrv, lock(&self.settings).hardware_decoding).filter(|p| !p.merged && p.options.is_empty()) else {
             return false;
         };
+        // Read before the file lock: no lock is held while mpv is asked.
+        let carried = Carried::read(&self.mpv);
         let mut f = lock(&self.file);
         if f.preview.is_some() || !f.loaded || f.merged_main.as_deref() != Some(main) {
             return false;
@@ -1555,7 +1618,7 @@ impl Shared {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
-        f.preview = Some(PreviewSwitch { identity, size, view, override_, missing_twin });
+        f.preview = Some(PreviewSwitch { identity, size, view, override_, missing_twin, carried: Some(carried) });
         true
     }
 
@@ -1865,9 +1928,14 @@ impl Shared {
                 st.audio_track = c.audio;
                 st.subtitle_track = c.subtitle;
             }
-            info
+            drop(st);
+            (info, f.preview.as_mut().and_then(|p| p.carried.take()))
         };
+        let (info, carried) = info;
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        if let Some(carried) = carried {
+            carried.apply(&self.mpv);
+        }
     }
 
     /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
@@ -2108,6 +2176,35 @@ mod tests {
 
     fn map(items: Vec<(&str, MpvNode)>) -> MpvNode {
         MpvNode::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    #[test]
+    fn the_preview_carries_the_added_subtitle_files_in_track_order() {
+        let sub = |id: i64, external: bool, file: &str, title: &str, selected: bool| {
+            map(vec![
+                ("type", MpvNode::String("sub".into())),
+                ("id", MpvNode::Int(id)),
+                ("external", MpvNode::Flag(external)),
+                ("external-filename", MpvNode::String(file.into())),
+                ("title", MpvNode::String(title.into())),
+                ("selected", MpvNode::Flag(selected)),
+            ])
+        };
+        let list = MpvNode::Array(vec![
+            map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(1))]),
+            sub(1, false, "", "embedded", false),
+            sub(2, true, "C:/a b/speech.srt", "Speech", false),
+            sub(3, true, "C:/x.ass", "", true),
+            sub(4, true, "", "no file", false),
+        ]);
+        assert_eq!(
+            external_subtitles(&list),
+            vec![
+                CarriedSubtitle { path: "C:/a b/speech.srt".into(), title: Some("Speech".into()), selected: false },
+                CarriedSubtitle { path: "C:/x.ass".into(), title: None, selected: true },
+            ]
+        );
+        assert!(external_subtitles(&MpvNode::None).is_empty());
     }
 
     #[test]
