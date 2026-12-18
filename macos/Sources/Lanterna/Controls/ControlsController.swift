@@ -70,7 +70,7 @@ final class ControlsController: NSObject {
         }
         monitor = NSEvent.addLocalMonitorForEvents(
             matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
-        ) { [weak self] event in self?.handle(event) ?? event }
+        ) { [weak self] event in MonitorRouting.result(owner: self, event: event) { $0.handle($1) } }
     }
 
     deinit {
