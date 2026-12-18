@@ -59,6 +59,8 @@ cp "$here/Assets/Lanterna.icns" "$app/Contents/Resources/Lanterna.icns"
 if [ "$bundle" = yes ]; then
   if [ -f "$deps_lib/libmpv.2.dylib" ]; then
     source=(--source "$deps_lib/libmpv.2.dylib")
+    # The ffmpeg command-line tool (converts files for a TV) comes from the same build.
+    [ -f "$deps_lib/../bin/ffmpeg" ] && source+=(--ffmpeg "$deps_lib/../bin/ffmpeg")
     # The licences of the bundled libraries (LGPL and permissive) travel with them.
     cp -R "$deps_lib/../licenses" "$app/Contents/Resources/Licenses"
     # The notices file the About panel offers: the component lines of the README (name, version, licence, source).
