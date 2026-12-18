@@ -94,10 +94,10 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 19] = [
+const UNIFORMS: [&std::ffi::CStr; 23] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
     c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot", c"uLv0", c"uLv1",
-    c"uLv2",
+    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5",
 ];
 
 /// The view, the projection and the rotation that levels the picture (the identity when it is not
@@ -298,6 +298,11 @@ impl SpherePass {
                     l.half_fov as f32,
                 );
                 (f.uniform3f)(rot, l.yaw as f32, l.pitch as f32, l.roll as f32);
+                // The distortion polynomial, k1..k4 then k5 (all zero: equidistant).
+                let (ka, k5) = (u(19 + 2 * i), u(20 + 2 * i));
+                let k = l.k.map(|k| k as f32);
+                (f.uniform4f)(ka, k[0], k[1], k[2], k[3]);
+                (f.uniform1f)(k5, k[4]);
             }
             // The levelling rotation, row by row (the identity when it is off), as the core gives
             // its shader.
@@ -496,10 +501,18 @@ uniform int uStereo;
 uniform int uFlip;
 // Dual fisheye (uMode 1): per lens, centre u, v over the whole frame, radius at the half field of
 // view as a fraction of the frame height, and that half field of view (degrees); then where it
-// looks: yaw, pitch and its roll about its axis.
+// looks: yaw, pitch and its roll about its axis; and its distortion polynomial k1..k4 (Ka) and k5.
+// Lens model: the image radius in pixels of a ray at angle theta from the axis is
+//   r * uSize.y / radians(hfov) * theta_d,
+//   theta_d = theta * (1 + k1 theta^2 + k2 theta^4 + ... + k5 theta^10)
+// (theta in radians; the polynomial of the DJI Osmo 360 calibration). r is a scale: with all k
+// zero the model is the plain equidistant one and r is the radius of the circle's edge (at hfov);
+// with a polynomial the edge is no longer there. The blend weight follows theta, not theta_d.
 uniform int uMode;
 uniform vec4 uL1Geo, uL2Geo;
 uniform vec3 uL1Rot, uL2Rot;
+uniform vec4 uL1Ka, uL2Ka;
+uniform float uL1K5, uL2K5;
 // Levelling: the rows of the rotation from the levelled world to the camera (from its
 // accelerometer), applied before looking up the lenses; the identity when off.
 uniform vec3 uLv0, uLv1, uLv2;
@@ -613,14 +626,16 @@ vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
 
 // What one lens sees in world direction d: xy = texture position, z = blend weight (0 = not seen),
 // w = source texels per radian along the ray's worst direction (for the filter choice).
-vec4 lens_uv(vec3 d, vec4 geo, vec3 rot) {
+vec4 lens_uv(vec3 d, vec4 geo, vec3 rot, vec4 ka, float k5) {
     vec3 q = to_lens(d, rot);
     float l = length(q.xy);
     float th = atan(l, q.z);                              // angle off the axis, exact near both poles
     float hfov = geo.w;
     float hf = radians(hfov);
     if (th >= hf) return vec4(0.0);
-    float rho = geo.z * th / hf * uSize.y;
+    float t2 = th * th;
+    float td = th * (1.0 + t2 * (ka.x + t2 * (ka.y + t2 * (ka.z + t2 * (ka.w + t2 * k5)))));
+    float rho = geo.z * td / hf * uSize.y;                // pixels from the centre
     vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
     vec2 uv = geo.xy + dir * rho / uSize;
     // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
@@ -630,6 +645,10 @@ vec4 lens_uv(vec3 d, vec4 geo, vec3 rot) {
     float tpr = geo.z * uSize.y / hf * max(1.0, th / max(sin(th), 1e-3));
     return vec4(uv, w, tpr);
 }
+
+vec4 lens1_uv(vec3 d) { return lens_uv(d, uL1Geo, uL1Rot, uL1Ka, uL1K5); }
+
+vec4 lens2_uv(vec3 d) { return lens_uv(d, uL2Geo, uL2Rot, uL2Ka, uL2K5); }
 
 // Blended colour of what the two lenses see (a, b: their lens_uv results); cubic for magnified
 // sources, bilinear otherwise.
@@ -650,7 +669,7 @@ vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
 
 // Blended colour of world direction d.
 vec4 dual_sample(vec3 d, bool cubic) {
-    return dual_blend(lens_uv(d, uL1Geo, uL1Rot), lens_uv(d, uL2Geo, uL2Rot), cubic);
+    return dual_blend(lens1_uv(d), lens2_uv(d), cubic);
 }
 
 vec4 main_dual(vec2 pos, vec2 px, float aspect) {
@@ -658,7 +677,7 @@ vec4 main_dual(vec2 pos, vec2 px, float aspect) {
     float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
                     acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
     vec3 d0 = level(r0);
-    vec4 a = lens_uv(d0, uL1Geo, uL1Rot), b = lens_uv(d0, uL2Geo, uL2Rot);
+    vec4 a = lens1_uv(d0), b = lens2_uv(d0);
     float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
     if (s <= 1.0) return dual_blend(a, b, true);
     int n = int(clamp(ceil(s), 2.0, 4.0));
@@ -787,12 +806,14 @@ pub(crate) mod tests {
     const SIZE: (i32, i32) = (960, 540);
 
     /// Plays `file` with the GL render API and draws one of its first frames as the 360 view
-    /// looking at `yaw`, into `out`. Returns the picture, RGBA rows from the top.
+    /// looking at `yaw`, into `out`, with `lenses` in place of the detected ones when given.
+    /// Returns the picture, RGBA rows from the top.
     fn render_one(
         loader: &Arc<GlLoader>,
         file: &Path,
         yaw: f64,
         level: Rotation,
+        lenses: Option<DualFisheye>,
         out: &Path,
     ) -> Vec<u8> {
         let data = tempfile::tempdir().unwrap();
@@ -815,10 +836,11 @@ pub(crate) mod tests {
                 file.display()
             );
             std::thread::sleep(Duration::from_millis(20));
-            let projection = player.projection();
+            let mut projection = player.projection();
             if projection.kind != ProjectionKind::DualFisheye {
                 continue;
             }
+            projection.lenses = lenses.or(projection.lenses);
             if frames == 0 {
                 let fov = player.view().fov;
                 player.set_view(yaw, 0.0, fov).unwrap();
@@ -889,8 +911,9 @@ pub(crate) mod tests {
 
     /// Draws the synthetic Insta360 samples (`tools/make-samples.sh`) as 360 views into PNG files
     /// in `dir`: the pair of files, the file with two video tracks, the LRV preview and the pair
-    /// whose second file is missing, each looking forward, backward and at the seam. Skipped
-    /// without the samples.
+    /// whose second file is missing, each looking forward, backward and at the seam; then the
+    /// DJI Osmo 360 style file with a real camera's lens calibration, forward and backward.
+    /// Skipped without the samples.
     pub fn render_png(dir: &str) {
         let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples/insta360");
         if !samples.is_dir() {
@@ -924,7 +947,7 @@ pub(crate) mod tests {
                 ("seam", 90.0, 'g', 'g'),
             ] {
                 let out = Path::new(dir).join(format!("insv-{name}-{look}.png"));
-                let pixels = render_one(&loader, &samples.join(file), yaw, IDENTITY, &out);
+                let pixels = render_one(&loader, &samples.join(file), yaw, IDENTITY, None, &out);
                 // Without the second lens, what it sees is black.
                 let (left, right) = match (name, look) {
                     ("missing-twin", "back") => ('k', 'k'),
@@ -946,10 +969,11 @@ pub(crate) mod tests {
             &pair,
             0.0,
             IDENTITY,
+            None,
             &Path::new(dir).join("insv-pair-front.png"),
         );
         let out = Path::new(dir).join("insv-pair-front-levelled.png");
-        let levelled = render_one(&loader, &pair, 0.0, tilt, &out);
+        let levelled = render_one(&loader, &pair, 0.0, tilt, None, &out);
         let centre = (SIZE.0 / 2, SIZE.1 / 2);
         assert_eq!(
             colour_at(&levelled, centre.0, centre.1),
@@ -972,6 +996,81 @@ pub(crate) mod tests {
             "{}: the levelling turns the view the wrong way",
             out.display()
         );
+        // A DJI Osmo 360 file drawn with its own lens calibration: the real camera's (a theta
+        // polynomial per lens, the front lens on the second track), scaled to the sample's
+        // 960 x 960 tracks. The sample's first track looks at N (red), so the calibration puts it
+        // behind and the second track (S, blue) ahead.
+        let dji = DualFisheye::from_dji(&osmo_360_calibration(960.0));
+        assert!(dji.lenses.iter().all(|l| l.k != [0.0; 5]), "{dji:?}");
+        let osv = samples.join("CAM_20990101000000_0001_D.OSV");
+        let mut front = Vec::new();
+        for (look, yaw, colour) in [("front", 0.0, 'b'), ("back", 180.0, 'r')] {
+            let out = Path::new(dir).join(format!("osv-dji-{look}.png"));
+            let pixels = render_one(&loader, &osv, yaw, IDENTITY, Some(dji), &out);
+            let got = (colour_at(&pixels, 60, 90), colour_at(&pixels, 900, 90));
+            assert_eq!(got, (colour, colour), "{}", out.display());
+            if yaw == 0.0 {
+                front = pixels;
+            }
+        }
+        // The polynomial is drawn: without it the grid towards the edges of the view moves.
+        let mut flat = dji;
+        for l in &mut flat.lenses {
+            l.k = [0.0; 5];
+        }
+        let out = Path::new(dir).join("osv-dji-front-without-polynomial.png");
+        let without = render_one(&loader, &osv, 0.0, IDENTITY, Some(flat), &out);
+        let moved = front
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(without.as_chunks::<4>().0)
+            .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 64))
+            .count();
+        let share = moved as f64 / (SIZE.0 * SIZE.1) as f64;
+        assert!(
+            share > 0.01,
+            "{}: {share:.4} of the pixels moved",
+            out.display()
+        );
         gdk::GLContext::clear_current();
+    }
+
+    /// The lens calibration of a real DJI Osmo 360 clip (3840 x 3840 per lens), for tracks of
+    /// `side` x `side` pixels.
+    fn osmo_360_calibration(side: f64) -> lanterna_core::dji::Calibration {
+        let s = side / 3840.0;
+        let lens = |fx: f64, cx: f64, cy: f64, k: [f64; 5], (yaw, pitch, roll): (f64, f64, f64)| {
+            lanterna_core::dji::LensModel {
+                fx: fx * s,
+                fy: fx * s,
+                cx: cx * s,
+                cy: cy * s,
+                k,
+                width: side,
+                height: side,
+                yaw,
+                pitch,
+                roll,
+            }
+        };
+        lanterna_core::dji::Calibration {
+            lenses: [
+                lens(
+                    1046.38,
+                    1920.85,
+                    1916.73,
+                    [0.068134, -0.013797, 0.0117944, -0.00733225, 0.00104408],
+                    (179.546, 90.6169, -1.35563),
+                ),
+                lens(
+                    1048.03,
+                    1910.77,
+                    1916.24,
+                    [0.0644356, -0.00886799, 0.00849704, -0.00639127, 0.000955506],
+                    (-0.522708, 90.5975, 0.403851),
+                ),
+            ],
+        }
     }
 }

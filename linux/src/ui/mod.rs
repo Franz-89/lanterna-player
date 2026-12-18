@@ -2262,7 +2262,7 @@ mod insta360_tests {
 #[cfg(test)]
 mod render_png_tests {
     /// Draws the start screen, the settings panel, the shortcuts panel, the playlist panel, the
-    /// bar with an A-B repeat and the Insta360 samples as 360 views into PNG files, to look at
+    /// bar with an A-B repeat and the Insta360 and DJI samples as 360 views into PNG files, to look at
     /// them: needs a display, so it only runs on request
     /// (`cargo test -- --ignored render_png`, in the GNOME session). GTK can be initialised on one
     /// thread only, so all the renders run in this one test. The files go to `LANTERNA_PANEL_PNG`

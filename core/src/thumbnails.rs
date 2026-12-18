@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
+use crate::dji;
 use crate::insta360::{self, Layout, TrailerInfo};
 use crate::insta360_open::mpv_quote;
 use crate::projection::{DualFisheye, FisheyeLens};
@@ -186,9 +187,16 @@ impl Drop for ThumbnailGenerator {
 }
 
 /// Cache-name suffix that keeps thumbnails made before the Insta360 crop (raw circles) from being served:
-/// bump the number whenever the Insta360 filter changes. Other files keep their plain names.
+/// bump the number whenever the Insta360 filter changes. Other files keep their plain names. `.osv` files
+/// (DJI) have their own number: their thumbnail used to show the back lens.
 fn thumbnail_version_tag(path: &Path) -> &'static str {
-    if insta360::is_insta360_name(path) { "-i360v1" } else { "" }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osv")) {
+        "-osvv2"
+    } else if insta360::is_insta360_name(path) {
+        "-i360v1"
+    } else {
+        ""
+    }
 }
 
 fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
@@ -220,7 +228,7 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job, filters: &mut Optio
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     let options = match job.request {
         Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
-            Some(filter) => format!("start={start},vf={}", mpv_quote(&filter)),
+            Some(filter) => format!("start={start},{filter}"),
             None => format!("start={start}"),
         },
         // mpv keeps still images on screen after rendering the frame unless their duration is set.
@@ -291,9 +299,11 @@ fn cached_filter(cache: &mut Option<(PathBuf, Option<String>)>, path: &Path) -> 
     filter
 }
 
-/// The `vf` of a thumbnail of an Insta360 file: a 16:9 piece from the middle of lens 1's circle (the left
-/// half of an LRV preview), turned upright. `None` for other files and for anything unreadable, which then
-/// keep the default `scale` only.
+/// The file-local mpv options of a thumbnail of an Insta360 file: a `vf` with a 16:9 piece from the middle
+/// of the front lens's circle (lens 1, the left half of an LRV preview), turned upright. For a file with
+/// a track per lens the front lens is the one whose yaw is nearest 0, which is lens 1 for Insta360 and
+/// the second track for the DJI Osmo 360: then `vid` selects that track too. `None` for other files and
+/// for anything unreadable, which then keep the default `scale` only.
 fn insta360_filter(path: &Path) -> Option<String> {
     if !insta360::is_insta360_name(path) {
         return None;
@@ -302,12 +312,25 @@ fn insta360_filter(path: &Path) -> Option<String> {
     let track = info.video_tracks.first()?;
     let lenses = match info.trailer {
         Some(TrailerInfo { model, calibration: Some(cal), .. }) => DualFisheye::from_calibration(model.as_deref(), &cal),
-        _ => DualFisheye::nominal(200.0),
+        _ => dji::read_calibration(path).map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_dji(&c)),
     };
-    // A `_10_` file shows lens 2 on its own; everything else starts with lens 1.
-    let second = matches!(info.layout, Layout::PairOfFiles { .. }) && insta360::is_second_lens_file(path);
+    // A `_10_` file shows lens 2 on its own; a file with a track per lens shows the front lens; everything
+    // else starts with lens 1.
+    let lens = match info.layout {
+        Layout::PairOfFiles { .. } => usize::from(insta360::is_second_lens_file(path)),
+        Layout::TwoTracks => front_lens(&lenses),
+        Layout::SideBySide => 0,
+    };
     let one_lens = info.layout != Layout::SideBySide;
-    fisheye_crop_filter(&lenses.lenses[usize::from(second)], second, one_lens, track.width, track.height)
+    let vf = fisheye_crop_filter(&lenses.lenses[lens], lens == 1, one_lens, track.width, track.height)?;
+    let vid = if info.layout == Layout::TwoTracks && lens == 1 { "vid=2," } else { "" };
+    Some(format!("{vid}vf={}", mpv_quote(&vf)))
+}
+
+/// The lens that looks forward: the one whose yaw is nearest 0 (the first on a tie).
+fn front_lens(lenses: &DualFisheye) -> usize {
+    let off = |l: &FisheyeLens| (l.yaw + 180.0).rem_euclid(360.0) - 180.0;
+    usize::from(off(&lenses.lenses[1]).abs() < off(&lenses.lenses[0]).abs())
 }
 
 /// The crop, turn and scale for the circle of `lens` in a `frame_w` x `frame_h` picture. The lens centre
@@ -439,7 +462,7 @@ mod tests {
     }
 
     fn lens(u: f64, v: f64, radius: f64, roll: f64) -> FisheyeLens {
-        FisheyeLens { u, v, radius, yaw: 0.0, pitch: 0.0, roll, half_fov: 95.0 }
+        FisheyeLens { u, v, radius, yaw: 0.0, pitch: 0.0, roll, half_fov: 95.0, k: [0.0; 5] }
     }
 
     #[test]
@@ -483,6 +506,7 @@ mod tests {
         assert_eq!(thumbnail_version_tag(Path::new("a/VID_1_00_001.insv")), "-i360v1");
         assert_eq!(thumbnail_version_tag(Path::new("a/LRV_1_11_001.LRV")), "-i360v1");
         assert_eq!(thumbnail_version_tag(Path::new("a/movie.mp4")), "");
+        assert_eq!(thumbnail_version_tag(Path::new("a/CAM_1_0003_D.OSV")), "-osvv2");
     }
 
     #[test]
@@ -492,6 +516,39 @@ mod tests {
         // Another file replaces the remembered one.
         assert_eq!(cached_filter(&mut cache, Path::new("b.mp4")), None);
         assert_eq!(cache, Some((PathBuf::from("b.mp4"), None)));
+    }
+
+    #[test]
+    fn the_front_lens_is_the_one_looking_nearest_to_yaw_0() {
+        let mut g = DualFisheye::nominal(200.0);
+        assert_eq!(front_lens(&g), 0);
+        g.lenses[0].yaw = -179.56;
+        g.lenses[1].yaw = 0.52;
+        assert_eq!(front_lens(&g), 1);
+        g.lenses[0].yaw = 181.0;
+        g.lenses[1].yaw = 3.0;
+        assert_eq!(front_lens(&g), 1);
+        g.lenses[0].yaw = 359.0;
+        assert_eq!(front_lens(&g), 0);
+    }
+
+    #[test]
+    fn a_real_osmo_360_thumbnail_crops_the_front_lens_from_its_own_track() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"));
+        let p = dir.join("dji-osmo360/CAM_20250715191201_0003_D.OSV");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        let f = insta360_filter(&p).expect("filter");
+        // Track 1 (vid 2) holds the front lens; its circle is centred near (1911, 1916) of 3840 x 3840.
+        assert!(f.starts_with("vid=2,vf="), "{f}");
+        assert!(f.contains("crop="), "{f}");
+        let sample = Path::new("../samples/insta360/CAM_20990101000000_0001_D.OSV");
+        if let Some(f) = insta360_filter(sample) {
+            // No calibration: the nominal lens 1 (track 0), as before.
+            assert!(!f.starts_with("vid="), "{f}");
+        }
     }
 
     #[test]
