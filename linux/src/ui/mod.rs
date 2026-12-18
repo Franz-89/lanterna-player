@@ -1128,9 +1128,16 @@ impl Inner {
 
     /// The open Insta360 file now plays as its low-resolution LRV preview, from the same place.
     /// The session is the same file's (A-B loop, delays, rotation, view, seek-bar thumbnails of
-    /// the original): only the projection and the track list are taken from the preview.
+    /// the original): only the projection, the chapters and the track list are taken from the
+    /// preview, which is what mpv now plays.
     fn on_preview_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        self.s.borrow_mut().projection = info.projection;
+        {
+            let mut s = self.s.borrow_mut();
+            s.projection = info.projection;
+            s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
+        }
+        self.watch_preview_size(info.path.clone());
         self.sync_compass();
         self.sync_render();
         if !self.s.borrow().popover_open {
@@ -1141,6 +1148,42 @@ impl Inner {
             || strings::text(Key::OsdInsta360Preview).to_owned(),
             theme::OSD_HOLD_NOTICE,
         );
+    }
+
+    /// The core reports the original's size for the preview, so the window keeps its shape; the
+    /// 360 pass needs the size the preview decodes at, or it would draw every frame scaled up to
+    /// the original's. mpv knows it a moment after the load: asked every 25 ms, for 1.5 s at most.
+    fn watch_preview_size(self: &Rc<Self>, path: String) {
+        let weak = Rc::downgrade(self);
+        let mut polls = 0;
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            let Some(i) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            polls += 1;
+            let still_preview = i
+                .controller
+                .media()
+                .is_some_and(|m| m.insta360_preview && m.path == path);
+            if !still_preview || polls > 60 {
+                return glib::ControlFlow::Break;
+            }
+            let read = |name: &str| {
+                i.controller
+                    .player()
+                    .and_then(|p| p.mpv_property(name).ok())
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|&n| n > 0)
+            };
+            let (Some(w), Some(h)) = (read("video-params/w"), read("video-params/h")) else {
+                return glib::ControlFlow::Continue;
+            };
+            log::debug!("the preview decodes at {w}x{h}");
+            i.s.borrow_mut().video_size = (w, h);
+            i.sync_render();
+            i.redraw();
+            glib::ControlFlow::Break
+        });
     }
 
     fn on_state(self: &Rc<Self>) {

@@ -717,6 +717,7 @@ pub(crate) mod tests {
     }
 
     type GenObjects = unsafe extern "system" fn(i32, *mut u32);
+    type DeleteObjects = unsafe extern "system" fn(i32, *const u32);
     type Bind = unsafe extern "system" fn(u32, u32);
     type TexImage =
         unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const std::ffi::c_void);
@@ -724,8 +725,9 @@ pub(crate) mod tests {
     type ReadPixels =
         unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut std::ffi::c_void);
 
-    /// A colour framebuffer of `w` x `h` pixels for the pass to draw into.
-    fn target(loader: &GlLoader, (w, h): (i32, i32)) -> u32 {
+    /// A colour framebuffer of `w` x `h` pixels for the pass to draw into: the framebuffer and its
+    /// texture.
+    fn target(loader: &GlLoader, (w, h): (i32, i32)) -> (u32, u32) {
         let gen_textures: GenObjects = loader.function("glGenTextures").unwrap();
         let bind_texture: Bind = loader.function("glBindTexture").unwrap();
         let tex_image: TexImage = loader.function("glTexImage2D").unwrap();
@@ -752,13 +754,14 @@ pub(crate) mod tests {
             bind_framebuffer(FRAMEBUFFER, fbo);
             attach(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
         }
-        fbo
+        (fbo, texture)
     }
 
-    /// Plays `file` with the GL render API and draws its frame after `settle` as the 360 view
-    /// looking at `yaw`, into `out`.
-    fn render_one(loader: &Arc<GlLoader>, file: &Path, yaw: f64, out: &Path) {
-        const SIZE: (i32, i32) = (960, 540);
+    const SIZE: (i32, i32) = (960, 540);
+
+    /// Plays `file` with the GL render API and draws one of its first frames as the 360 view
+    /// looking at `yaw`, into `out`. Returns the picture, RGBA rows from the top.
+    fn render_one(loader: &Arc<GlLoader>, file: &Path, yaw: f64, out: &Path) -> Vec<u8> {
         let data = tempfile::tempdir().unwrap();
         let mut config = PlayerConfig::new(crate::startup::libmpv_path(), data.path().into());
         config.render_api = true;
@@ -768,7 +771,7 @@ pub(crate) mod tests {
             .unwrap();
         player.open(file).unwrap();
         let mut pass = SpherePass::new(loader).expect("the GL functions of the pass");
-        let fbo = target(loader, SIZE);
+        let (fbo, target_texture) = target(loader, SIZE);
         let began = Instant::now();
         let (mut frames, mut shown) = (0, false);
         // Ten draws once a decoded frame has come, so the view change has reached the picture.
@@ -817,18 +820,38 @@ pub(crate) mod tests {
                 pixels.as_mut_ptr().cast(),
             );
         }
+        let delete_framebuffers: DeleteObjects = loader.function("glDeleteFramebuffers").unwrap();
+        let delete_textures: DeleteObjects = loader.function("glDeleteTextures").unwrap();
+        // SAFETY: the context is current and both objects are this test's.
+        unsafe {
+            delete_framebuffers(1, &fbo);
+            delete_textures(1, &target_texture);
+        }
         // Drawn flipped: the first row read back is the top of the view.
         let texture = gdk::MemoryTexture::new(
             SIZE.0,
             SIZE.1,
             gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_owned(pixels),
+            &glib::Bytes::from_owned(pixels.clone()),
             (SIZE.0 * 4) as usize,
         );
         texture.save_to_png(out).unwrap();
         pass.free();
         player.detach_renderer();
         player.shutdown();
+        pixels
+    }
+
+    /// The strongest of red, green and blue at (`x`, `y`), or `'k'` for black.
+    fn colour_at(pixels: &[u8], x: i32, y: i32) -> char {
+        let i = ((y * SIZE.0 + x) * 4) as usize;
+        let [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        match r.max(g).max(b) {
+            m if m < 24 => 'k',
+            m if m == r => 'r',
+            m if m == g => 'g',
+            _ => 'b',
+        }
     }
 
     /// Draws the synthetic Insta360 samples (`tools/make-samples.sh`) as 360 views into PNG files
@@ -858,10 +881,25 @@ pub(crate) mod tests {
             ("lrv", "LRV_20990101_000000_11_001.insv"),
             ("missing-twin", "VID_20990101_000002_00_003.insv"),
         ];
+        // The cube faces of the samples' pattern: N red ahead, S blue behind, E green on the
+        // right, where the lenses meet. A cell of the grid, clear of lines and letters, on the left
+        // and on the right of the view.
         for (name, file) in files {
-            for (look, yaw) in [("front", 0.0), ("back", 180.0), ("seam", 90.0)] {
+            for (look, yaw, left, right) in [
+                ("front", 0.0, 'r', 'r'),
+                ("back", 180.0, 'b', 'b'),
+                ("seam", 90.0, 'g', 'g'),
+            ] {
                 let out = Path::new(dir).join(format!("insv-{name}-{look}.png"));
-                render_one(&loader, &samples.join(file), yaw, &out);
+                let pixels = render_one(&loader, &samples.join(file), yaw, &out);
+                // Without the second lens, what it sees is black.
+                let (left, right) = match (name, look) {
+                    ("missing-twin", "back") => ('k', 'k'),
+                    ("missing-twin", "seam") => (left, 'k'),
+                    _ => (left, right),
+                };
+                let got = (colour_at(&pixels, 60, 90), colour_at(&pixels, 900, 90));
+                assert_eq!(got, (left, right), "{}", out.display());
             }
         }
         gdk::GLContext::clear_current();
