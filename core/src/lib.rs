@@ -8,6 +8,7 @@ pub mod cast;
 pub mod dji;
 pub mod error;
 pub mod formats;
+pub mod horizon;
 pub mod insta360;
 mod insta360_open;
 mod insta360_speed;

@@ -17,7 +17,8 @@ use crate::insta360_open;
 use crate::insta360_speed::{Sample, Verdict, Window};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::{FolderPlaylist, Repeat};
-use crate::projection::{self, Projection, ProjectionOverride};
+use crate::horizon::UpTrack;
+use crate::projection::{self, Projection, ProjectionKind, ProjectionOverride, Rotation, level_rotation};
 use crate::resume::{AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 use crate::settings::Settings;
 use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
@@ -249,6 +250,12 @@ struct FileCtx {
     /// What the failed preview held (view, projection choice, A-B loop, added subtitles), for the
     /// original that is loaded again.
     returned: Option<Returned>,
+    /// The Insta360 file whose motion data levels the current one continuously (`None` for any
+    /// other file).
+    level_source: Option<PathBuf>,
+    /// The up track of the file `(generation, path)` is to be built (taken by the event thread,
+    /// which starts the loader).
+    level_request: Option<(u64, PathBuf)>,
 }
 
 /// The state of a preview that failed to load, handed back to the original.
@@ -399,6 +406,55 @@ struct V360 {
     saved: Vec<(&'static str, String)>,
     /// Level dual-fisheye pictures with the camera's motion data ([`Settings::level_horizon`]).
     level: bool,
+    /// The continuous level of the current file ([`crate::horizon`]), tagged with the file
+    /// generation it was built for: a track of an earlier file is never applied.
+    track: Option<(u64, Arc<UpTrack>)>,
+    /// The level from the track at the playback time last followed (it replaces the fixed level of
+    /// the projection while it is set).
+    dynamic: Option<Rotation>,
+}
+
+/// The continuous level is pushed to mpv only when it turned by more than this, degrees.
+const LEVEL_PUSH_DEGREES: f64 = 0.05;
+
+impl V360 {
+    /// The projection as the shader shows it: with the level from the track when there is one.
+    fn shown(&self) -> Projection {
+        let mut p = self.projection;
+        if let (Some(level), Some(lenses)) = (self.dynamic, p.lenses.as_mut()) {
+            lenses.level = Some(level);
+        }
+        p
+    }
+
+    /// The `glsl-shader-opts` of the current view.
+    fn opts(&self) -> String {
+        shader_opts(&self.view, &self.shown(), self.level)
+    }
+
+    /// Follows the track to playback time `t` of the file `generation`: the level becomes the one
+    /// of the track's up at `t` when it turned by more than [`LEVEL_PUSH_DEGREES`]. True when that
+    /// changed what the shader shows (a levelled dual-fisheye picture on screen), so the view must
+    /// be pushed. A track of another file, or no track, changes nothing.
+    fn follow_track(&mut self, generation: u64, t: f64) -> bool {
+        let Some((built_for, track)) = &self.track else { return false };
+        if *built_for != generation || !t.is_finite() {
+            return false;
+        }
+        let Some(level) = level_rotation(track.at(t)) else { return false };
+        if self.dynamic.is_some_and(|before| turn_degrees(&before, &level) < LEVEL_PUSH_DEGREES) {
+            return false;
+        }
+        self.dynamic = Some(level);
+        self.active && self.level && self.projection.kind == ProjectionKind::DualFisheye
+    }
+}
+
+/// The angle of the turn from rotation `a` to rotation `b`, degrees.
+fn turn_degrees(a: &Rotation, b: &Rotation) -> f64 {
+    // trace(a^T b) = 1 + 2 cos(angle)
+    let trace: f64 = (0..3).map(|i| (0..3).map(|k| a[k][i] * b[k][i]).sum::<f64>()).sum();
+    ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
 struct Shared {
@@ -539,6 +595,8 @@ impl Player {
                 active: false,
                 saved: Vec::new(),
                 level,
+                track: None,
+                dynamic: None,
             }),
             v360_apply: Mutex::new(()),
             shader_path,
@@ -1272,6 +1330,8 @@ impl Shared {
         f.pending = None;
         f.chosen = None;
         f.detect = spawn_detection(target);
+        f.level_source = plan.as_ref().map(|_| target.to_path_buf());
+        f.level_request = None;
         f.seek_flag = false;
         f.eof_notified = false;
         if let Some(mut playlist) = playlist {
@@ -1285,6 +1345,8 @@ impl Shared {
         let mut v = lock(&self.v360);
         v.override_ = None;
         v.detected = None;
+        v.track = None;
+        v.dynamic = None;
         Ok(())
     }
 
@@ -1295,7 +1357,7 @@ impl Shared {
     /// projection's initial direction when `None`).
     fn apply_projection(&self, view: Option<ViewState>) -> Projection {
         let _serial = lock(&self.v360_apply);
-        let (projection, view, was_active, level) = {
+        let (projection, opts, was_active) = {
             let mut v = lock(&self.v360);
             let projection = match v.override_ {
                 Some(o) => o.to_projection(),
@@ -1303,9 +1365,8 @@ impl Shared {
             };
             v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
             v.projection = projection;
-            (projection, v.view, v.active, v.level)
+            (projection, v.opts(), v.active)
         };
-        let opts = shader_opts(&view, &projection, level);
         match (projection.is_360(), was_active) {
             (true, false) => self.activate_360(&opts),
             (true, true) => {
@@ -1398,7 +1459,7 @@ impl Shared {
             let _serial = lock(&self.v360_apply);
             let opts = {
                 let v = lock(&self.v360);
-                v.active.then(|| shader_opts(&v.view, &v.projection, v.level))
+                v.active.then(|| v.opts())
             };
             if let Some(opts) = opts
                 && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
@@ -1735,14 +1796,20 @@ impl Shared {
         let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
         preview_plan.options = format!("start={position:.3}");
         let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
-        let (view, override_) = {
+        let (view, override_, track, dynamic) = {
             let v = lock(&self.v360);
-            (v.view, v.override_)
+            (v.view, v.override_, v.track.clone().filter(|(g, _)| *g == generation).map(|(_, t)| t), v.dynamic)
         };
         let playlist = None;
         if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan)) {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
+        }
+        // The preview is the same recording on the same clock: it keeps the original's track.
+        if let Some(track) = track {
+            let mut v = lock(&self.v360);
+            v.track = Some((f.generation, track));
+            v.dynamic = dynamic;
         }
         f.preview = Some(PreviewSwitch {
             identity,
@@ -1857,6 +1924,7 @@ impl Shared {
             if dirty {
                 self.notify_state();
             }
+            self.start_level_track();
             if let Some(p) = lock(&self.projection_notice).take() {
                 self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
             }
@@ -1871,6 +1939,71 @@ impl Shared {
                     self.save_resume();
                 }
             }
+        }
+    }
+
+    /// Starts building the up track a loaded file asked for ([`FileCtx::level_request`]) on its
+    /// own thread: it reads the whole motion record, which must not hold up the events.
+    fn start_level_track(self: &Arc<Self>) {
+        let Some((generation, path)) = lock(&self.file).level_request.take() else { return };
+        let me = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new().name("lanterna-level-track".into()).spawn(move || {
+            let started = Instant::now();
+            let track = catch_unwind(|| projection::level_track(&path)).unwrap_or(None);
+            match (&track, me.upgrade()) {
+                (Some(track), Some(s)) => {
+                    log::info!("continuous level of {} built in {:?} ({:.1} s)", path.display(), started.elapsed(), track.end() - track.start());
+                    s.store_track(generation, Arc::new(track.clone()));
+                }
+                (None, _) => log::info!("no continuous level for {}", path.display()),
+                _ => {}
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the continuous level: {e}");
+        }
+    }
+
+    /// The up track of the file `generation` is ready: it replaces the fixed level from the
+    /// current position on, unless another file was loaded meanwhile. When the file had no fixed
+    /// level, the listener hears of the projection again, which now can be levelled.
+    fn store_track(&self, generation: u64, track: Arc<UpTrack>) {
+        let notice = {
+            let f = lock(&self.file);
+            if f.generation != generation {
+                return;
+            }
+            let position = lock(&self.state).position;
+            let mut guard = lock(&self.v360);
+            let v = &mut *guard;
+            v.track = Some((generation, track));
+            v.follow_track(generation, position);
+            let newly_levelled = v.detected.and_then(|p| p.lenses).is_some_and(|l| l.level.is_none()) && v.dynamic.is_some();
+            if newly_levelled {
+                let level = v.dynamic;
+                for p in [v.detected.as_mut(), Some(&mut v.projection)].into_iter().flatten() {
+                    if let Some(l) = p.lenses.as_mut() {
+                        l.level = level;
+                    }
+                }
+            }
+            newly_levelled.then_some(v.projection)
+        };
+        *lock(&self.view_dirty) = true;
+        self.view_cv.notify_one();
+        if let Some(p) = notice {
+            *lock(&self.projection_notice) = Some(p);
+            *lock(&self.wake) = true;
+            self.wake_cv.notify_one();
+        }
+    }
+
+    /// The time hook of the continuous level: follows the track to playback time `t` of the file
+    /// `generation` and wakes the view thread when the level moved.
+    fn follow_level(&self, generation: u64, t: f64) {
+        if lock(&self.v360).follow_track(generation, t) {
+            *lock(&self.view_dirty) = true;
+            self.view_cv.notify_one();
         }
     }
 
@@ -1935,9 +2068,14 @@ impl Shared {
                     let mut f = lock(&self.file);
                     (std::mem::take(&mut f.seek_flag), f.guard.is_some())
                 };
-                if !guarded && let Ok(pos) = self.mpv.get_property_f64("time-pos") {
-                    lock(&self.state).position = pos;
-                    *dirty = true;
+                if let Ok(pos) = self.mpv.get_property_f64("time-pos") {
+                    if !guarded {
+                        lock(&self.state).position = pos;
+                        *dirty = true;
+                    }
+                    // A seek lands on a new moment of the ride: level it at once.
+                    let generation = lock(&self.file).generation;
+                    self.follow_level(generation, pos);
                 }
                 if seeked {
                     self.save_resume();
@@ -1980,10 +2118,14 @@ impl Shared {
                 ("time-pos", MpvNode::Double(v)) => {
                     st.position = *v;
                     drop(st);
-                    let mut f = lock(&self.file);
-                    if f.guard.is_some_and(|(target, _)| (*v - target).abs() < 5.0) {
-                        f.guard = None;
-                    }
+                    let generation = {
+                        let mut f = lock(&self.file);
+                        if f.guard.is_some_and(|(target, _)| (*v - target).abs() < 5.0) {
+                            f.guard = None;
+                        }
+                        f.generation
+                    };
+                    self.follow_level(generation, *v);
                     return true;
                 }
                 ("duration", MpvNode::Double(v)) => st.duration = *v,
@@ -2108,6 +2250,15 @@ impl Shared {
                 st.subtitle_track = c.subtitle;
             }
             drop(st);
+            // A levelled Insta360 picture gets its continuous level built in the background,
+            // unless the preview carried the original's.
+            let wants_track = {
+                let v = lock(&self.v360);
+                v.detected.is_some_and(|p| p.kind == ProjectionKind::DualFisheye) && v.track.as_ref().is_none_or(|(g, _)| *g != f.generation)
+            };
+            if wants_track && let Some(source) = f.level_source.clone() {
+                f.level_request = Some((f.generation, source));
+            }
             let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
             (info, carried, f.generation)
         };
@@ -2346,6 +2497,70 @@ mod tests {
         let w = SpeedWatch::new(3);
         assert!(!w.started, "readings before the first frame measure loading, not playback");
         assert_eq!(w.generation, 3);
+    }
+
+    fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
+        let lenses = crate::projection::DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-1.0, 0.0, 0.0]);
+        let projection = Projection::dual_fisheye(lenses);
+        V360 {
+            override_: None,
+            detected: Some(projection),
+            projection,
+            view: ViewState::initial(&projection),
+            active: true,
+            saved: Vec::new(),
+            level: true,
+            track,
+            dynamic: None,
+        }
+    }
+
+    /// The `eq_lv_*` values of shader options.
+    fn level_in(opts: &str) -> Vec<f64> {
+        (0..9).map(|i| opts.split(',').find_map(|kv| kv.strip_prefix(&format!("eq_lv_{}{}=", i / 3, i % 3))).expect("param").parse().expect("number")).collect()
+    }
+
+    fn rows(r: &Rotation) -> Vec<f64> {
+        r.iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn the_time_hook_levels_by_the_track_of_the_file_that_plays_only() {
+        let tilt = 30f64.to_radians();
+        let track = Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"));
+        // Until the track arrives the fixed level is shown.
+        let mut v = levelled_view(None);
+        let fixed = v.projection.lenses.and_then(|l| l.level).expect("fixed level");
+        assert!(!v.follow_track(7, 0.5));
+        assert_eq!(level_in(&v.opts()), rows(&fixed));
+        // A track built for another file is never applied.
+        let mut v = levelled_view(Some((6, Arc::clone(&track))));
+        assert!(!v.follow_track(7, 0.5));
+        assert_eq!(v.dynamic, None);
+        assert_eq!(level_in(&v.opts()), rows(&fixed));
+        // The file's own track: the level of the up at that moment replaces the fixed one.
+        let mut v = levelled_view(Some((7, Arc::clone(&track))));
+        assert!(v.follow_track(7, 0.5));
+        let want = level_rotation(track.at(0.5)).expect("level");
+        assert_eq!(v.dynamic, Some(want));
+        assert!(level_in(&v.opts()).iter().zip(rows(&want)).all(|(a, b)| (a - b).abs() < 1e-6));
+        // A move of less than LEVEL_PUSH_DEGREES is not pushed; a larger one is.
+        assert!(!v.follow_track(7, 0.5 + 0.001));
+        assert_eq!(v.dynamic, Some(want));
+        assert!(v.follow_track(7, 0.6));
+        // Seeking back to the start follows the track there.
+        assert!(v.follow_track(7, 0.0));
+        assert!(turn_degrees(&v.dynamic.expect("level"), &crate::projection::IDENTITY) < 1e-6);
+        // With levelling off nothing is pushed, but the level stays current for when it comes back.
+        v.level = false;
+        assert!(!v.follow_track(7, 1.0));
+        assert!((turn_degrees(&v.dynamic.expect("level"), &crate::projection::IDENTITY) - 30.0).abs() < 1e-6);
+        assert_eq!(level_in(&v.opts()), rows(&crate::projection::IDENTITY));
+        // A projection chosen by hand (not a dual fisheye) is not levelled either.
+        v.level = true;
+        v.projection = ProjectionOverride::Equirectangular { stereo: crate::projection::StereoLayout::Mono }.to_projection();
+        assert!(!v.follow_track(7, 0.0));
+        assert_eq!(level_in(&v.opts()), rows(&crate::projection::IDENTITY));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::{dji, insta360};
+use crate::{dji, horizon, insta360};
 
 /// How the picture maps onto the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +129,10 @@ struct ImuAxes {
     model: &'static str,
     eq_size: Option<(u32, u32)>,
     axes: [[f64; 3]; 3],
+    /// The 16-bit gyroscope is proven to share the accelerometer's axes and to have the full scale
+    /// the metadata gives (`gyro_range` degrees per second): the camera gets the continuous level
+    /// ([`level_track`]). See `GYRO_FIT` below for how.
+    gyro: bool,
 }
 
 /// The 16-bit sensors of the X4, X5 and ONE RS 1-inch: up is -x, lens 1 looks along +y.
@@ -145,17 +149,88 @@ const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0,
 /// moments tilted about different axes. Cameras without such footage get no level, because a wrong
 /// sign would double the tilt; the ONE RS 360 lens module is left out for that reason (its frames
 /// may be turned otherwise than the 1-inch's).
+///
+/// GYRO_FIT, the gyroscope column (`gyro`): proven on real footage with the fit of the kinematic
+/// identity `da/dt = -w x a` between the gyroscope `w` and the direction of gravity `a`
+/// ([`crate::horizon`]'s `gyro_fit_residual`: a forward complementary filter run on each of the 48
+/// signed axis permutations of the gyroscope, at several full scales, and its weighted RMS
+/// disagreement with the smoothed accelerometer). On the X3 (motorbike clip turned onto its side
+/// by hand), the X4 (same ride) and the ONE RS 1-inch (picked up off its tripod) the gyroscope's
+/// own axes win clearly (X3 5.7 degrees against 9.8 for the runner-up, X4 5.4 against 9.9, ONE RS
+/// 1.6 against 2.3) and the best full scale is 2000 degrees per second, the metadata's
+/// `gyro_range`, within 10 %. The X5 sample (a motorbike leaning through bends, whose
+/// accelerometer follows the lean) cannot tell: every mapping fits worse than no gyroscope at all,
+/// so the X5 keeps the fixed level. The ONE X2 stores doubles in an unknown unit and there is no
+/// sample to fit: fixed level too.
 const IMU_AXES: [ImuAxes; 5] = [
-    ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2 },
-    ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_X3 },
-    ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW },
-    ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW },
-    ImuAxes { model: "insta360oners", eq_size: Some((6528, 3264)), axes: IMU_XYZ_RAW },
+    ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2, gyro: false },
+    ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_X3, gyro: true },
+    ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW, gyro: true },
+    ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW, gyro: false },
+    ImuAxes { model: "insta360oners", eq_size: Some((6528, 3264)), axes: IMU_XYZ_RAW, gyro: true },
 ];
 
-fn imu_axes(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static [[f64; 3]; 3]> {
+fn imu_entry(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static ImuAxes> {
     let wanted: String = model?.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
-    IMU_AXES.iter().find(|a| a.model == wanted && a.eq_size.is_none_or(|s| s == eq_size)).map(|a| &a.axes)
+    IMU_AXES.iter().find(|a| a.model == wanted && a.eq_size.is_none_or(|s| s == eq_size))
+}
+
+fn imu_axes(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static [[f64; 3]; 3]> {
+    imu_entry(model, eq_size).map(|a| &a.axes)
+}
+
+/// `v` (sensor axes) in the frame of the 360 view.
+fn to_view(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+fn determinant(m: &[[f64; 3]; 3]) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+/// The motion samples of a camera in the frame of the 360 view, ready for [`horizon::fuse`]:
+/// accelerometer and gyroscope turned by the camera's axis table, the gyroscope scaled from its
+/// counts to radians per second. `None` unless the camera's gyroscope is proven (`gyro` in
+/// [`IMU_AXES`]) and the record is 16-bit with a known gyroscope range.
+///
+/// The view frame (x right, y up, z forward) is left-handed while the sensors are right-handed, so
+/// every table is a reflection; a rotation rate is an axial vector and takes the reflection's
+/// determinant as an extra sign, which keeps `da/dt = -w x a` true in view components.
+pub fn motion_in_view(model: Option<&str>, eq_size: (u32, u32), record: &insta360::MotionRecord) -> Option<Vec<horizon::ImuSample>> {
+    let entry = imu_entry(model, eq_size).filter(|e| e.gyro)?;
+    let range = record.gyro_range.filter(|_| record.sixteen_bit)?;
+    Some(samples_in_view(&entry.axes, range, &record.samples, &IDENTITY))
+}
+
+/// [`motion_in_view`] with the gyroscope's sensor axes first rearranged by `gyro_axes` (the
+/// identity in use; the other signed permutations for the fit that proves it).
+fn samples_in_view(axes: &[[f64; 3]; 3], range: f64, raw: &[insta360::RawMotion], gyro_axes: &Rotation) -> Vec<horizon::ImuSample> {
+    let k = (range / 32768.0).to_radians() * determinant(axes).signum();
+    raw.iter()
+        .map(|s| horizon::ImuSample { t: s.t, acc: to_view(axes, s.acc), gyro: to_view(axes, to_view(gyro_axes, s.gyro)).map(|x| x * k) })
+        .collect()
+}
+
+/// The continuous level of the Insta360 recording at `path` ([`horizon::UpTrack`], up in the view
+/// frame by seconds of video), read from the file that holds its trailer (the `_00_` file of a
+/// pair; for an LRV preview its full-quality original when it is there, else the preview's own
+/// trailer, which carries the same samples). `None` for any other file, a camera whose gyroscope
+/// is not proven, and missing or unusable motion data. Reads the whole motion record: run it off
+/// the event and UI threads.
+pub fn level_track(path: &Path) -> Option<horizon::UpTrack> {
+    let source = insta360::lrv_original_of(path).filter(|o| o.is_file()).unwrap_or_else(|| path.to_path_buf());
+    let info = insta360::inspect(&source)?;
+    let trailer_file = match &info.layout {
+        insta360::Layout::PairOfFiles { primary, .. } => primary.clone(),
+        _ => source.clone(),
+    };
+    let trailer = info.trailer?;
+    let c = trailer.calibration?;
+    let eq_size = (c.eq_width, c.eq_height);
+    imu_entry(trailer.model.as_deref(), eq_size).filter(|e| e.gyro)?;
+    let record = insta360::read_motion(&trailer_file)?;
+    horizon::fuse(&motion_in_view(trailer.model.as_deref(), eq_size, &record)?)
 }
 
 /// The smallest turn that takes the world's up `(0, 1, 0)` to `up` (the camera's up direction in
@@ -1596,6 +1671,128 @@ mod tests {
             assert_eq!(found.level, None, "{file}");
             // The X4's 8000 x 6000 sensor images: the circles sit in the middle of each video track.
             assert!((found.lenses[0].u - 0.25).abs() < 0.001 && (found.lenses[1].u - 0.75).abs() < 0.001, "{found:?}");
+        }
+    }
+
+    /// The 48 signed permutations of three axes.
+    fn signed_permutations() -> Vec<Rotation> {
+        let mut out = Vec::new();
+        for p in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            for signs in 0..8 {
+                let mut m = [[0.0; 3]; 3];
+                for (i, row) in m.iter_mut().enumerate() {
+                    row[p[i]] = if signs >> i & 1 == 1 { -1.0 } else { 1.0 };
+                }
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// The fit of [`IMU_AXES`]'s gyroscope column (GYRO_FIT): the residual of every signed
+    /// permutation of the gyroscope's axes at its metadata range, and of its own axes at other
+    /// full scales. Printed for the record; the proven cameras must pick their own axes by a clear
+    /// margin with the best scale at the metadata's 2000 degrees per second (within 10 %), and the
+    /// X5 sample must stay unproven (no gyroscope fits better than its own at that range).
+    #[test]
+    fn real_gyroscopes_fit_their_accelerometers_with_their_own_axes_and_range() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        for (file, model, eq, proven) in [
+            ("insta360-x3-tilted/VID_20240415_213146_00_089.insv", "Insta360 X3", (11904, 5952), true),
+            ("insta360-x4/VID_20240415_213145_00_035.insv", "Insta360 X4", (16000, 6000), true),
+            ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", "Insta360 OneRS", (6528, 3264), true),
+            ("insta360-x5/VID_20250416_143628_00_005.insv", "Insta360 X5", (10752, 5376), false),
+        ] {
+            let p = dir.join(file);
+            if !p.is_file() {
+                println!("SKIPPED: {} not found", p.display());
+                continue;
+            }
+            let record = insta360::read_motion(&p).expect(file);
+            let range = record.gyro_range.expect("gyro range");
+            assert_eq!(range, 2000.0, "{file}");
+            let axes = imu_entry(Some(model), eq).expect(model).axes;
+            assert_eq!(imu_entry(Some(model), eq).expect(model).gyro, proven, "{model}");
+            let fit = |gyro_axes: &Rotation, range: f64| horizon::gyro_fit_residual(&samples_in_view(&axes, range, &record.samples, gyro_axes));
+            let mut ranked: Vec<(f64, Rotation)> = signed_permutations().iter().map(|m| (fit(m, range), *m)).collect();
+            ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let scales: Vec<(f64, f64)> = [0.0, 500.0, 1000.0, 1500.0, 1800.0, 2000.0, 2200.0, 2500.0, 3000.0].iter().map(|r| (*r, fit(&IDENTITY, *r))).collect();
+            println!("{model}: best {:.2} {:?}, next {:.2} {:?}, third {:.2} {:?}", ranked[0].0, ranked[0].1, ranked[1].0, ranked[1].1, ranked[2].0, ranked[2].1);
+            println!("{model}: own axes by full scale {scales:.2?}");
+            let best_scale = scales.iter().min_by(|a, b| a.1.total_cmp(&b.1)).expect("scales").0;
+            if proven {
+                assert_eq!(ranked[0].1, IDENTITY, "{model}: the gyroscope's own axes fit best");
+                assert!(ranked[1].0 > 1.25 * ranked[0].0, "{model}: by a clear margin");
+                assert!((best_scale - range).abs() <= 0.1 * range, "{model}: best full scale {best_scale}");
+            } else {
+                assert!(best_scale < 0.5 * range, "{model}: the sample now proves the gyroscope ({best_scale}); revisit IMU_AXES");
+            }
+        }
+    }
+
+    fn degrees_between(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let n = (a.iter().map(|x| x * x).sum::<f64>() * b.iter().map(|x| x * x).sum::<f64>()).sqrt();
+        ((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / n).clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    /// The X3 on the motorbike: a track for the whole ride whose up swings by tens of degrees (the
+    /// camera is tipped onto its side, then leans with the bike), from either file of the pair.
+    #[test]
+    fn the_real_x3_motorbike_ride_gets_a_moving_up_track() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        let p = dir.join("insta360-x3-tilted/VID_20240415_213146_00_089.insv");
+        if !p.is_file() {
+            println!("SKIPPED: {} not found", p.display());
+            return;
+        }
+        let started = std::time::Instant::now();
+        let track = level_track(&p).expect("track");
+        println!("level_track took {:?}: {:.2} .. {:.2} s", started.elapsed(), track.start(), track.end());
+        assert!(track.start() < 0.0 && track.end() > 40.0, "{} .. {}", track.start(), track.end());
+        // Upright at the start (the static level of a still camera would say the same).
+        assert!(degrees_between(track.at(0.0), [0.0, 1.0, 0.0]) < 10.0, "{:?}", track.at(0.0));
+        // On its side during the ride: lens 1 looks at the sky.
+        assert!(degrees_between(track.at(20.0), [0.0, 0.0, 1.0]) < 15.0, "{:?}", track.at(20.0));
+        // And it moves while riding: the up direction differs by more than a few degrees within
+        // the ride, not only between the hand-held start and the mount.
+        let ride: Vec<[f64; 3]> = (150..450).map(|i| track.at(f64::from(i) / 10.0)).collect();
+        let spread = ride.iter().map(|u| degrees_between(*u, ride[0])).fold(0.0, f64::max);
+        println!("spread over 15..45 s: {spread:.1} degrees");
+        assert!(spread > 5.0, "{spread}");
+        let twin = level_track(&dir.join("insta360-x3-tilted/VID_20240415_213146_10_089.insv")).expect("twin");
+        assert_eq!(twin, track);
+    }
+
+    /// Still cameras: over the first ten seconds the track agrees with the fixed level within 2
+    /// degrees (ONE RS 1-inch on its tripod, from the recording and from its LRV preview, and the
+    /// X3 on its tripod). The X5 sample has no track: its gyroscope is not proven (GYRO_FIT).
+    #[test]
+    fn real_still_recordings_get_a_track_that_agrees_with_the_fixed_level() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        for (file, model, eq) in [
+            ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", "Insta360 OneRS", (6528, 3264)),
+            ("insta360-oners-1inch/LRV_20220625_140410_11_008.insv", "Insta360 OneRS", (6528, 3264)),
+            ("zenodo/VID_20231218_150323_10_022.insv", "Insta360 X3", (11904, 5952)),
+        ] {
+            let p = dir.join(file);
+            if !p.is_file() {
+                println!("SKIPPED: {} not found", p.display());
+                continue;
+            }
+            let track = level_track(&p).expect(file);
+            let trailer_file = insta360::primary_of(&p);
+            let fixed = to_view(&imu_entry(Some(model), eq).expect(model).axes, insta360::read_up(&trailer_file).expect("still"));
+            let worst = (0..=100).map(|i| degrees_between(track.at(f64::from(i) / 10.0), fixed)).fold(0.0, f64::max);
+            println!("{file}: worst {worst:.2} degrees from the fixed level over 0..10 s");
+            assert!(worst < 2.0, "{file}: {worst}");
+        }
+        let x5 = dir.join("insta360-x5/VID_20250416_143628_00_005.insv");
+        if x5.is_file() {
+            assert!(level_track(&x5).is_none());
+        }
+        let osv = dir.join("dji-osmo360/CAM_20250715191201_0003_D.OSV");
+        if osv.is_file() {
+            assert!(level_track(&osv).is_none());
         }
     }
 
