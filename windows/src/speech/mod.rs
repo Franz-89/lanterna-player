@@ -10,6 +10,7 @@ pub mod coord;
 pub mod gpu;
 pub mod install;
 pub mod logic;
+pub mod models;
 pub mod procs;
 pub mod translate;
 pub mod worker;

@@ -43,8 +43,9 @@ pub const UNPINNED_SIZE: u64 = 0;
 /// Placeholder for the hash of an entry that is not pinned yet.
 pub const UNPINNED_SHA256: &str = "";
 
-// Hugging Face revisions: ggerganov/whisper.cpp 5359861c..., ggml-org/gemma-3-4b-it-qat-GGUF bbcac0d0...
-// (from the HF API, 2026-12-18). llama.cpp is release b13435.
+// Hugging Face revisions: ggerganov/whisper.cpp 5359861c..., ggml-org/gemma-3-4b-it-qat-GGUF bbcac0d0...,
+// tencent/Hy-MT3-1.8B-GGUF 02969629..., tencent/Hy-MT3-7B-GGUF 4447cb3f... (from the HF API, 2026-12-18).
+// llama.cpp is release b13435.
 
 pub const WHISPER_RUNTIME: Component = Component {
     id: "whisper-runtime",
@@ -106,8 +107,40 @@ pub const GEMMA_TRANSLATION: Component = Component {
     marker: None,
 };
 
+pub const HY_MT3_LIGHT: Component = Component {
+    id: "hy-mt3-1.8b-q4_k_m",
+    kind: ComponentKind::TranslationModel,
+    file_name: "Hy-MT3-1.8B-Q4_K_M.gguf",
+    url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+    size: 1_348_432_160,
+    sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+    zip: false,
+    subdir: "translation",
+    marker: None,
+};
+
+pub const HY_MT3_ACCURATE: Component = Component {
+    id: "hy-mt3-7b-q4_k_m",
+    kind: ComponentKind::TranslationModel,
+    file_name: "Hy-MT3-7B-Q4_K_M.gguf",
+    url: "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423/Hy-MT3-7B-Q4_K_M.gguf",
+    size: 5_145_531_232,
+    sha256: "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9",
+    zip: false,
+    subdir: "translation",
+    marker: None,
+};
+
 /// Every component, engines first.
-pub const COMPONENTS: [Component; 5] = [WHISPER_RUNTIME, WHISPER_TURBO, WHISPER_SMALL, LLAMA_SERVER, GEMMA_TRANSLATION];
+pub const COMPONENTS: [Component; 7] = [
+    WHISPER_RUNTIME,
+    WHISPER_TURBO,
+    WHISPER_SMALL,
+    LLAMA_SERVER,
+    GEMMA_TRANSLATION,
+    HY_MT3_LIGHT,
+    HY_MT3_ACCURATE,
+];
 
 /// The component with this id.
 pub fn find(id: &str) -> Option<&'static Component> {
@@ -213,6 +246,39 @@ impl ModelChoice {
     }
 }
 
+/// The two local Hy-MT3 translation models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslationModel {
+    /// Hy-MT3 1.8B Q4_K_M, for discrete cards with 2+ GiB or the processor.
+    Light,
+    /// Hy-MT3 7B Q4_K_M, for discrete cards with 7.5+ GiB.
+    Accurate,
+}
+
+impl TranslationModel {
+    pub fn component(self) -> &'static Component {
+        match self {
+            TranslationModel::Light => &HY_MT3_LIGHT,
+            TranslationModel::Accurate => &HY_MT3_ACCURATE,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        self.component().id
+    }
+}
+
+/// The translation model setting: Light is Hy-MT3 1.8B, Accurate is Hy-MT3 7B, Auto decides from
+/// the PC's hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationChoice {
+    #[default]
+    Auto,
+    Light,
+    Accurate,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +355,30 @@ mod tests {
     #[test]
     fn default_models_dir_ends_with_lanterna_models() {
         assert!(default_models_dir().ends_with("Lanterna/models") || default_models_dir().ends_with(".lanterna"));
+    }
+
+    #[test]
+    fn hy_mt3_models_and_translation_choice() {
+        assert_eq!(COMPONENTS.len(), 7);
+        assert_eq!(WhisperModel::Turbo.component().id, WHISPER_TURBO.id);
+        assert_eq!(WhisperModel::Small.component().id, WHISPER_SMALL.id);
+        assert_eq!(TranslationModel::Light.component(), &HY_MT3_LIGHT);
+        assert_eq!(TranslationModel::Accurate.component(), &HY_MT3_ACCURATE);
+        assert_eq!(TranslationModel::Light.id(), "hy-mt3-1.8b-q4_k_m");
+        assert_eq!(TranslationModel::Accurate.id(), "hy-mt3-7b-q4_k_m");
+        assert!(HY_MT3_LIGHT.url.contains("/resolve/02969629feae5b30a9c084179517a5de188f8862/"));
+        assert!(HY_MT3_LIGHT.url.ends_with(HY_MT3_LIGHT.file_name));
+        assert!(HY_MT3_ACCURATE.url.contains("/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423/"));
+        assert!(HY_MT3_ACCURATE.url.ends_with(HY_MT3_ACCURATE.file_name));
+        assert_eq!(TranslationChoice::default(), TranslationChoice::Auto);
+        for (choice, expected) in [
+            (TranslationChoice::Auto, "\"auto\""),
+            (TranslationChoice::Light, "\"light\""),
+            (TranslationChoice::Accurate, "\"accurate\""),
+        ] {
+            let json = serde_json::to_string(&choice).unwrap();
+            assert_eq!(json, expected);
+            assert_eq!(serde_json::from_str::<TranslationChoice>(&json).unwrap(), choice);
+        }
     }
 }

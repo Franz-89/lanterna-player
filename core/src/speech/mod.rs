@@ -52,7 +52,10 @@ pub(crate) fn boundary_seed() -> u64 {
 }
 
 pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
-pub use catalog::{Component, ComponentKind, ModelChoice, WhisperModel, auto_model, default_models_dir};
+pub use catalog::{
+    Component, ComponentKind, ModelChoice, TranslationChoice, TranslationModel, WhisperModel, auto_model,
+    default_models_dir,
+};
 pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
 pub use srt::Cue;
 
