@@ -598,7 +598,7 @@
   - Le registrazioni oltre 4 GB (fino a 5 GB) non sono divise in parti: con questa camera l'unione delle parti non serve.
   - Carico stimato per l'unione sulla CPU: due flussi 2880×2880 a 25 fps, circa 0,6 GB/s di copie, molto meno del caso 3840×3840.
 - Calibrazione negli altri modelli (stesso blocco finale, versione 3, firma scritta in ASCII alla fine del file): `Insta360 X5` `v0.8.50_build1*p2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_...`; `Insta360 OneRS` `...*o2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_..._6528_3264_...`; `Insta360 X3` `...*p2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_..._11904_5952_...`. Sei valori per lente (raggio, centro x, centro y e tre angoli) più la dimensione dello spazio di calibrazione; la lettera iniziale (`o`, `p`, `q`) non dipende dal modello: è il byte di lunghezza del campo protobuf. Seguono varianti estese `2_...` con altri coefficienti di distorsione.
-- DJI Osmo 360 `.osv`: niente blocco Insta360. Dopo il `moov` c'è un box non standard `camd` con un MP4 annidato e metadati protobuf (`dvtm_oq101.proto`, "Osmo 360"); la calibrazione, se c'è, è lì dentro in binario, da decodificare.
+- DJI Osmo 360 `.osv`: niente blocco Insta360. I metadati sono protobuf (`dvtm_oq101.proto`, "Osmo 360") nelle tracce dati `djmd`: la calibrazione delle lenti è nel primo campione, l'assetto (quaternioni a 1 kHz) in ogni campione (vedi 3.T).
 
 - [x] Analizzare i file dell'utente (ONE X2): tracce, risoluzioni, audio, blocco finale, calibrazione, anteprima
 - [x] Procurarsi un `.insv` a due tracce in un file solo (X5, in `C:\WebDev\campioni-360`) e annotarne le stesse cose
