@@ -145,6 +145,8 @@ pub enum Action {
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
     ToggleSubtitleBackground,
+    /// Burn ASS/SSA subtitles into the picture sent to a TV.
+    ToggleKeepSubStyle,
     Repeat(Repeat),
     /// Sets the next A-B point, or clears the loop.
     RepeatAb,
@@ -206,6 +208,17 @@ pub struct CastMenu {
     pub searching: bool,
 }
 
+/// The "keep the subtitle style" entry of the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubStyleMenu {
+    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
+    pub shown: bool,
+    /// The choice, kept for the session.
+    pub on: bool,
+    /// No video encoder exists on this PC: the entry is greyed and says so.
+    pub no_encoder: bool,
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -232,6 +245,8 @@ pub struct MenuState {
     pub repeat: Repeat,
     pub ab_loop: AbLoop,
     pub can_repeat_ab: bool,
+    /// Another file is being opened: what depends on the open file waits for it.
+    pub loading: bool,
     /// Files in the playlist of the open file.
     pub playlist_count: usize,
     pub shuffled: bool,
@@ -245,6 +260,7 @@ pub struct MenuState {
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
     pub cast: CastMenu,
+    pub sub_style: SubStyleMenu,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -494,7 +510,7 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let video = s.has_media && !s.audio_file;
     // Fill screen and rotation do not apply to a sphere, which has its own view.
-    let flat_video = video && !s.is_360;
+    let flat_video = video && !s.is_360 && !s.loading;
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
@@ -574,6 +590,25 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         true,
         None,
     ));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyleNoEncoder),
+                false,
+                false,
+                None,
+            )
+        } else {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyle),
+                s.sub_style.on,
+                true,
+                None,
+            )
+        });
+    }
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -626,13 +661,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Action::ToggleShuffle,
             strings::text(strings::Key::MenuShuffle),
             s.shuffled,
-            s.has_media && s.playlist_count > 1,
+            s.has_media && !s.loading && s.playlist_count > 1,
             None,
         ),
         plain(
             Action::OpenPlaylist,
             strings::text(strings::Key::PlaylistTitle),
-            s.has_media && s.playlist_count > 0 && !s.pip,
+            s.has_media && !s.loading && s.playlist_count > 0 && !s.pip,
             Some("<Control>p"),
         ),
     ];
@@ -1271,6 +1306,24 @@ mod tests {
     }
 
     #[test]
+    fn what_needs_the_open_file_waits_while_another_loads() {
+        let mut s = state();
+        s.can_repeat_ab = true;
+        s.playlist_count = 3;
+        let e = build(&s);
+        assert!(enabled(&e, &Action::ToggleFillScreen));
+        assert!(enabled(&e, &Action::Rotate(90)));
+        assert!(enabled(&e, &Action::ToggleShuffle));
+        assert!(enabled(&e, &Action::OpenPlaylist));
+        s.loading = true;
+        let e = build(&s);
+        assert!(!enabled(&e, &Action::ToggleFillScreen));
+        assert!(!enabled(&e, &Action::Rotate(90)));
+        assert!(!enabled(&e, &Action::ToggleShuffle));
+        assert!(!enabled(&e, &Action::OpenPlaylist));
+    }
+
+    #[test]
     fn playback_preferences_show_the_loop_state_and_playlist_availability() {
         strings::set_language(strings::Lang::En);
         let mut s = state();
@@ -1306,6 +1359,33 @@ mod tests {
         ));
         assert!(!enabled(&e, &Action::OpenPlaylist));
         assert!(!enabled(&e, &Action::RepeatAb));
+    }
+
+    #[test]
+    fn the_subtitle_style_entry_follows_the_selected_track_and_the_encoders() {
+        strings::set_language(strings::Lang::En);
+        let sub_style = |s: &MenuState| {
+            let e = build(s);
+            entry_for(&e, &Action::ToggleKeepSubStyle).cloned()
+        };
+        let mut s = state();
+        assert_eq!(sub_style(&s), None, "hidden unless the track is ASS");
+        s.sub_style = SubStyleMenu {
+            shown: true,
+            on: true,
+            no_encoder: false,
+        };
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: true, enabled: true, .. })
+                if label == strings::text(Key::MenuKeepSubStyle)
+        ));
+        s.sub_style.no_encoder = true;
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: false, enabled: false, .. })
+                if label == strings::text(Key::MenuKeepSubStyleNoEncoder)
+        ));
     }
 
     #[test]

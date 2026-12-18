@@ -63,6 +63,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
             Some(menu::subtitle_size_key(*size).to_variant()),
         ),
         Action::ToggleSubtitleBackground => ("player.sub-background", None),
+        Action::ToggleKeepSubStyle => ("player.keep-sub-style", None),
         Action::Repeat(mode) => ("player.repeat", Some(menu::repeat_key(*mode).to_variant())),
         Action::RepeatAb => ("player.repeat-ab", None),
         Action::ToggleShuffle => ("player.shuffle", None),
@@ -88,7 +89,8 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
 fn menu_item(label: &str, action: &Action, enabled: bool, accel: Option<&str>) -> gio::MenuItem {
     let item = gio::MenuItem::new(Some(label), None);
     // An action that is never enabled greys the item out (a placeholder or a choice that needs a file).
-    let (name, target) = if enabled {
+    // A check item keeps its own action, disabled in `refresh`, so GTK still shows its check.
+    let (name, target) = if enabled || is_check(action) {
         route(action)
     } else {
         ("player.disabled", None)
@@ -133,6 +135,34 @@ fn fill(entries: &[Entry]) -> gio::Menu {
     }
     menu.append_section(None, &section);
     menu
+}
+
+/// The items that are on or off by themselves: stateful actions of GTK.
+fn is_check(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::ToggleSubtitleBackground
+            | Action::ToggleKeepSubStyle
+            | Action::ToggleClearerDialogue
+            | Action::RepeatAb
+            | Action::ToggleShuffle
+            | Action::ToggleFillScreen
+    )
+}
+
+/// Whether each check item is available, as (name of its action, enabled).
+fn check_availability(entries: &[Entry], out: &mut Vec<(&'static str, bool)>) {
+    for entry in entries {
+        match entry {
+            Entry::Item {
+                action, enabled, ..
+            } if is_check(action) => {
+                out.push((route(action).0.trim_start_matches("player."), *enabled))
+            }
+            Entry::Submenu { items, .. } => check_availability(items, out),
+            _ => {}
+        }
+    }
 }
 
 fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
@@ -305,6 +335,7 @@ impl Inner {
                 (|i: &Rc<Inner>| i.toggle_subtitle_background()) as fn(&Rc<Inner>),
             ),
             ("clearer-dialogue", |i| i.toggle_clearer_dialogue()),
+            ("keep-sub-style", |i| i.toggle_keep_sub_style()),
             ("repeat-ab", |i| i.cycle_ab_loop()),
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
@@ -552,6 +583,7 @@ impl Inner {
                 description: description.clone(),
             })
             .collect();
+        let sub_style = self.sub_style_menu_state();
         let state = MenuState {
             has_media: wanted,
             audio: of(TrackKind::Audio),
@@ -571,6 +603,7 @@ impl Inner {
             repeat: self.controller.repeat(),
             ab_loop,
             can_repeat_ab: self.can_repeat_ab(),
+            loading: self.s.borrow().loading > 0,
             playlist_count,
             shuffled,
             fill_screen,
@@ -586,6 +619,7 @@ impl Inner {
                 .collect(),
             remember_recent: settings.remember_recent,
             cast: self.cast_menu_state(),
+            sub_style,
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -612,10 +646,25 @@ impl Inner {
         set("audio-device", NO_DEVICE.to_variant());
         set("sub-background", settings.subtitle_background.to_variant());
         set("clearer-dialogue", settings.clearer_dialogue.to_variant());
+        set(
+            "keep-sub-style",
+            (sub_style.on && !sub_style.no_encoder).to_variant(),
+        );
         set("repeat-ab", (ab_loop != AbLoop::Off).to_variant());
         set("shuffle", shuffled.to_variant());
         set("fill-screen", fill_screen.to_variant());
         set("rotate", NONE_I64.to_variant());
+        let mut available = Vec::new();
+        check_availability(&entries, &mut available);
+        for (name, enabled) in available {
+            if let Some(action) = menus
+                .actions
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(enabled);
+            }
+        }
         let mut checked = Vec::new();
         checked_targets(&entries, &mut checked);
         for action in &checked {

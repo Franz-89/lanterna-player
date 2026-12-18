@@ -196,6 +196,11 @@ thread_local! {
     static PIP: std::cell::RefCell<PipState> = std::cell::RefCell::new(PipState::default());
 }
 
+thread_local! {
+    /// The sizing of the window, for the parts that end a state of it (Picture-in-Picture).
+    static SIZING: std::cell::RefCell<std::rc::Weak<Sizing>> = const { std::cell::RefCell::new(std::rc::Weak::new()) };
+}
+
 /// The window is the compact Picture-in-Picture one.
 pub fn is_pip() -> bool {
     PIP.with(|p| p.borrow().saved.is_some())
@@ -270,6 +275,8 @@ pub fn leave_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     window.set_default_size(saved.size.0, saved.size.1);
     if saved.maximized {
         window.maximize();
+    } else if let Some(sizing) = SIZING.with(|s| s.borrow().upgrade()) {
+        sizing.pip_left(window);
     }
 }
 
@@ -686,7 +693,22 @@ impl Sizing {
     pub fn rotated(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
         self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
         self.mode.set(mode);
-        if mode != WindowSize::Custom {
+        if mode == WindowSize::Custom {
+            // The window stays as it is, and no earlier fit is left waiting for a normal window.
+            self.deferred.set(false);
+        } else {
+            self.apply(window);
+        }
+    }
+
+    /// Picture-in-Picture ended: a fit that waited for the normal window runs now (unless the
+    /// window comes back maximized, which runs it when that ends).
+    fn pip_left(&self, window: &adw::ApplicationWindow) {
+        if self.mode.get() == WindowSize::Custom {
+            // Custom leaves the window as it is; judging it now would take the compact size that
+            // GTK has not yet replaced for a resize by the user.
+            self.deferred.set(false);
+        } else if self.deferred.get() {
             self.apply(window);
         }
     }
@@ -694,7 +716,13 @@ impl Sizing {
     /// The setting changed: the open video is sized again (a file already open keeps its own size
     /// until then).
     pub fn mode_changed(&self, window: &adw::ApplicationWindow, mode: WindowSize) {
-        if self.mode.replace(mode) != mode {
+        if self.mode.replace(mode) == mode {
+            return;
+        }
+        if mode == WindowSize::Custom {
+            // Custom leaves the window as it is and drops a fit that was waiting.
+            self.deferred.set(false);
+        } else {
             self.apply(window);
         }
     }
@@ -711,7 +739,12 @@ impl Sizing {
             self.deferred.set(false);
             return;
         };
-        if is_pip() || is_audio() {
+        if is_pip() {
+            // The new shape is used when the normal window is back.
+            self.deferred.set(true);
+            return;
+        }
+        if is_audio() {
             self.deferred.set(false);
             return;
         }
@@ -766,7 +799,16 @@ impl Sizing {
     /// Asks for `target`; the video stays hidden until the window has it (or a moment has passed),
     /// so no frame shows at the old size.
     fn request(&self, window: &adw::ApplicationWindow, target: (i32, i32)) {
+        // GTK cannot give the window less than its minimum: asking for it would wait for nothing.
+        let target = (
+            target.0.max(theme::MIN_CLIENT_W),
+            target.1.max(theme::MIN_CLIENT_H),
+        );
         let current = (window.width(), window.height());
+        log_size(format_args!(
+            "asking {}x{} (window is {}x{})",
+            target.0, target.1, current.0, current.1
+        ));
         self.last_asked.set(Some(target));
         if target == current {
             return;
@@ -777,15 +819,21 @@ impl Sizing {
         self.widget.set_opacity(0.0);
         window.set_default_size(target.0, target.1);
         let (window, widget) = (window.clone(), self.widget.clone());
-        let release = move |hold_now: u32| {
-            if hold_now == hold {
-                widget.set_opacity(1.0);
+        let current_hold = self.hold.clone();
+        // Only the latest request shows the video again.
+        let release = {
+            let current_hold = current_hold.clone();
+            move |hold_now: u32| {
+                if current_hold.get() == hold_now {
+                    widget.set_opacity(1.0);
+                }
             }
         };
         let early = release.clone();
-        let current_hold = self.hold.clone();
+        let deadline = std::time::Instant::now() + HOLD_LIMIT;
         window.add_tick_callback(move |window, _| {
-            if current_hold.get() != hold {
+            // Past the moment the video is shown anyway the watch has no purpose.
+            if current_hold.get() != hold || std::time::Instant::now() >= deadline {
                 return glib::ControlFlow::Break;
             }
             if (window.width(), window.height()) == target {
@@ -898,6 +946,7 @@ pub fn build(
         widget: video.clone(),
         hold: Rc::new(Cell::new(0)),
     });
+    SIZING.with(|s| *s.borrow_mut() = Rc::downgrade(&sizing));
     // The compositor's own idea of the largest window, for the sizing.
     window.connect_realize({
         let sizing = Rc::downgrade(&sizing);

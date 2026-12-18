@@ -518,6 +518,7 @@ impl Inner {
         key: gdk::Key,
         keycode: u32,
         state: gdk::ModifierType,
+        repeat: bool,
     ) -> bool {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
@@ -538,7 +539,7 @@ impl Inner {
             .layer
             .read(|m| matches!(m.panel, Some(Panel::Playlist(_))))
         {
-            return self.playlist_key(key, shift);
+            return self.playlist_key(key, shift, repeat);
         }
         let scroll = match key {
             gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(about::Scroll::Page(-1)),
