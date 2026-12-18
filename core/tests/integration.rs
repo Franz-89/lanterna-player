@@ -94,6 +94,7 @@ struct Recorder {
     log: Mutex<Vec<(Instant, Ev)>>,
     tracks_changed: Mutex<Vec<Vec<Track>>>,
     projections: Mutex<Vec<Projection>>,
+    slow_notices: AtomicUsize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +128,9 @@ impl PlayerListener for Recorder {
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.projections.lock().unwrap().push(projection);
+    }
+    fn on_slow_playback(&self) {
+        self.slow_notices.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -1886,6 +1890,79 @@ fn a_pair_whose_second_file_is_unreadable_plays_one_lens_with_the_matching_geome
         assert_eq!(played_size(&f), (1920, 960));
         assert!(info.insta360_missing_twin);
         assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_slow_pc_switches_to_the_lrv_next_to_the_file_and_keeps_the_original_identity() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_PAIR);
+        assert_merged_and_playing(&f, &info);
+        assert!(!info.insta360_preview);
+        f.player.set_view(40.0, 10.0, 80.0).unwrap();
+        let view = f.player.view();
+        f.player.seek_absolute(1.0).unwrap();
+        wait_for(10, "seek lands", || (f.player.state().position - 1.0).abs() < 0.5);
+        f.player.simulate_slow_playback();
+        wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        let preview = f.rec.loaded.lock().unwrap()[1].clone();
+        assert!(preview.insta360_preview && !preview.insta360_missing_twin);
+        assert_eq!(preview.path, info.path, "identity of the original");
+        assert_eq!(preview.projection.kind, ProjectionKind::DualFisheye);
+        assert_eq!((preview.video_width, preview.video_height), (info.video_width, info.video_height));
+        assert_eq!(preview.resume_position, None);
+        wait_for(20, "first frame of the preview", || f.player.mpv_property("video-params/w").is_ok());
+        assert!(f.player.mpv_property("path").unwrap().contains("LRV_"), "the preview file is the one playing");
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        assert_eq!(f.player.state().path.as_deref(), Some(info.path.as_str()));
+        assert_eq!(f.player.view(), view, "same view direction");
+        wait_for(10, "playback goes on from the same position", || f.player.state().position > 0.8);
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);
+        assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
+        // Checked once: another forced decision on the preview does nothing.
+        f.player.simulate_slow_playback();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 2);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_slow_pc_without_an_lrv_keeps_playing_the_full_file_and_says_so() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
+        assert_merged_and_playing(&f, &info);
+        f.player.simulate_slow_playback();
+        wait_for(10, "notice", || f.rec.slow_notices.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1, "no reload");
+        assert_ne!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn files_that_are_not_merged_are_never_judged_slow() {
+    if !insta_samples_present() {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, INSTA_LRV);
+        assert_merged_and_playing(&f, &info);
+        f.player.simulate_slow_playback();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
         f.player.shutdown();
     });
 }

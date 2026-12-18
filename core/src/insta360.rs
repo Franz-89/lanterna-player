@@ -199,6 +199,21 @@ pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(format!("VID_{}_00_{digits}.insv", &head[4..])))
 }
 
+/// The LRV preview that sits next to the full-quality recording `original` (`VID_<date>_<time>_00_NNN.insv`):
+/// the file `LRV_<date>_<time>_11_NNN.insv` or `.lrv` of the same folder, matched with
+/// [`lrv_original_of`] and ignoring letter case. `None` when there is no such file.
+pub fn lrv_of(original: &Path) -> Option<PathBuf> {
+    let wanted = original.file_name()?.to_str()?;
+    let dir = original.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // A folder of recordings has a few hundred files; the cap only guards against absurd ones.
+    std::fs::read_dir(dir).ok()?.take(100_000).filter_map(Result::ok).map(|e| e.path()).find(|candidate| {
+        lrv_original_of(candidate)
+            .and_then(|o| o.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case(wanted)))
+            .unwrap_or(false)
+            && candidate.is_file()
+    })
+}
+
 /// `(is_primary, partner file name)` for a pair file name.
 fn pair_parts(path: &Path) -> Option<(bool, String)> {
     let name = path.file_name()?.to_str()?;
@@ -716,6 +731,24 @@ mod tests {
         assert_eq!(lrv_original_of(Path::new("LRV_x_11_.insv")), None);
         assert_eq!(lrv_original_of(Path::new("LRV_x_11_8.mp4")), None);
         assert_eq!(lrv_original_of(Path::new("")), None);
+    }
+
+    #[test]
+    fn the_lrv_next_to_a_recording_is_found_by_date_time_and_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("VID_20220625_140410_00_008.insv");
+        for name in [
+            "VID_20220625_140410_00_008.insv",
+            "VID_20220625_140410_10_008.insv",
+            "LRV_20220625_140410_11_009.insv",
+            "LRV_20220625_150000_11_008.insv",
+        ] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(lrv_of(&original), None);
+        std::fs::write(dir.path().join("LRV_20220625_140410_11_008.insv"), b"x").unwrap();
+        assert_eq!(lrv_of(&original), Some(dir.path().join("LRV_20220625_140410_11_008.insv")));
+        assert_eq!(lrv_of(&dir.path().join("missing_dir").join("VID_1_2_00_3.insv")), None);
     }
 
     #[test]

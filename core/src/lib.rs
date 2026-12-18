@@ -9,6 +9,7 @@ pub mod error;
 pub mod formats;
 pub mod insta360;
 mod insta360_open;
+mod insta360_speed;
 pub mod mpv;
 pub mod player;
 pub mod playlist;
