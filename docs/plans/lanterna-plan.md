@@ -1036,6 +1036,7 @@
 - [x] Passo 34: allineamento a Windows dopo la 0.7.0: file Insta360 (.insv) con le due lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi, miniature, playlist
 - [x] Passo 34b: seguiti Insta360 di Windows (icone negli avvisi, lente inutilizzabile, livellamento dell'orizzonte, sfera di orientamento)
 - [x] Passo 34c: seguiti dei sottotitoli generati di Windows (traccia audio cambiata, lingua per voce della cache)
+- [x] Passo 34d: calibrazione delle lenti DJI Osmo 360 di Windows anche su Linux
 - [ ] Passo 35: verifica finale della 6.D nella VM: Flatpak da zero, giro completo a schermo con le funzioni nuove (cambio lingua dal vivo compreso), test, clippy, formato, documentazione.
 
 ### 6.E In attesa dell'utente
