@@ -456,10 +456,11 @@ impl Scene {
         let s = ui.scale;
         let r = ui.settings_rect_px();
         let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
-        let height = match (&settings.about, &settings.shortcuts) {
-            (Some(a), _) => a.height,
-            (None, Some(p)) => p.height,
-            (None, None) => settings.model.height,
+        let height = match (&settings.about, &settings.shortcuts, &settings.playlist) {
+            (Some(a), _, _) => a.height,
+            (_, Some(p), _) => p.height,
+            (_, _, Some(p)) => p.height,
+            _ => settings.model.height,
         };
         let body = Rect::new(r.x / s + slide, r.y / s, ui.overlay_width(), height);
         layer.place(
@@ -475,10 +476,11 @@ impl Scene {
             (body.w, body.h),
             s,
             ui.settings_dirty.get(),
-            |c| match (&settings.about, &settings.shortcuts) {
-                (Some(about), _) => about.draw(c),
-                (None, Some(shortcuts)) => shortcuts.draw(c),
-                (None, None) => settings.model.draw(c),
+            |c| match (&settings.about, &settings.shortcuts, &settings.playlist) {
+                (Some(about), _, _) => about.draw(c),
+                (_, Some(shortcuts), _) => shortcuts.draw(c),
+                (_, _, Some(playlist)) => playlist.draw(c),
+                _ => settings.model.draw(c),
             },
         )?;
         ui.settings_dirty.set(false);

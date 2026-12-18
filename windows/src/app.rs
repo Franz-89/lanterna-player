@@ -47,6 +47,7 @@ mod cast_ui;
 mod look_ui;
 mod menu_ui;
 mod preferences;
+mod playlist_ui;
 mod recent_ui;
 mod pip;
 mod about_ui;
@@ -55,6 +56,15 @@ mod shortcuts_ui;
 mod uia_bridge;
 
 use self::osd::Osd;
+pub(crate) use self::preferences::AbLoop;
+
+fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
+    if matches!(info.video_rotation, 90 | 270) {
+        (info.video_height, info.video_width)
+    } else {
+        (info.video_width, info.video_height)
+    }
+}
 
 /// A file was chosen in the open dialog.
 pub const WM_FILE_PICKED: u32 = WM_APP + 2;
@@ -170,6 +180,9 @@ pub struct App {
     pending_menu: Option<menu::Anchor>,
     menu_open: bool,
     repeat: Repeat,
+    ab_loop: AbLoop,
+    shuffled: bool,
+    fill_screen: bool,
     devices: preferences::Devices,
     recent: recent_ui::History,
     aspect: Aspect,
@@ -179,6 +192,7 @@ pub struct App {
     about_open: bool,
     /// The keyboard shortcuts panel takes the overlay slot (F1).
     shortcuts_open: bool,
+    playlist_open: bool,
     dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
 
@@ -359,6 +373,9 @@ impl App {
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
+            ab_loop: AbLoop::Off,
+            shuffled: false,
+            fill_screen: false,
             devices: preferences::Devices::default(),
             recent: recent_ui::History::default(),
             aspect: Aspect::Auto,
@@ -366,6 +383,7 @@ impl App {
             settings_open: false,
             about_open: false,
             shortcuts_open: false,
+            playlist_open: false,
             dirty_settings: false,
             st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
             file_prefs: lanterna_core::FilePrefs::default(),
@@ -685,14 +703,23 @@ impl App {
             self.video_fit_pending = None;
             return;
         }
-        if self.win.audio || !self.can_fit_video() {
+        if self.win.audio {
             return;
         }
-        if let Some(info) = &self.info
-            && info.video_width > 0 && info.video_height > 0
-        {
+        let Some(info) = &self.info else { return };
+        if info.video_width == 0 || info.video_height == 0 {
+            return;
+        }
+        let fit = VideoFit { size: video_dimensions(info), center_on_monitor: false };
+        if self.can_fit_video() {
             self.video_fit_pending = None;
-            self.apply_video_fit(VideoFit { size: (info.video_width, info.video_height), center_on_monitor: false });
+            self.apply_video_fit(fit);
+        } else {
+            // PiP, fullscreen, maximized or minimized: the next return to a normal window uses the new shape.
+            self.video_fit_pending = Some(fit);
+            if self.win.is_pip() {
+                window::refit_pip(self.hwnd, self.display_aspect());
+            }
         }
     }
 
@@ -810,6 +837,7 @@ impl App {
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
             chapters: self.info.as_ref().map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
+            ab_loop: if tv.is_some() { AbLoop::Off } else { self.ab_loop },
         }
     }
 
@@ -1177,6 +1205,21 @@ impl App {
                         self.osd(Osd::Delay { audio, ms });
                     }
                 }
+                CoreEvent::Rotated { path, degrees, effective } => self.on_rotated(path, degrees, effective),
+                CoreEvent::AbLoopRefused { path } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.ab_loop = AbLoop::Off;
+                        self.sync_bar();
+                    }
+                }
+                CoreEvent::PlaylistChanged { merged } => {
+                    if merged && self.has_media {
+                        self.loading = false;
+                    }
+                    self.sync_playlist();
+                    self.sync_bar();
+                    self.sync_integrations();
+                }
                 CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
                 CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
@@ -1205,6 +1248,10 @@ impl App {
             s.volume = self.st.volume;
         }
         let old = std::mem::replace(&mut self.st, s);
+        if self.ab_loop != AbLoop::Off && old.path != self.st.path {
+            // A new file is starting (playlist jump, auto-advance, open): the loop belongs to the old one.
+            self.ab_loop = AbLoop::Off;
+        }
         if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
             log::debug!("selected tracks: audio {:?}, subtitle {:?}", self.st.audio_track, self.st.subtitle_track);
         }
@@ -1234,6 +1281,7 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        self.ab_loop = AbLoop::Off;
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
@@ -1242,7 +1290,7 @@ impl App {
         self.loading = false;
         let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
         self.title = info.title.clone().filter(|t| !t.is_empty()).or(name).unwrap_or_default();
-        self.folder = self.engine.folder_position();
+        self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;
         self.thumb_wanted = None;
@@ -1256,10 +1304,13 @@ impl App {
         } else if let Some(w) = &self.thumbs {
             w.cancel();
         }
-        let (vw, vh) = (info.video_width, info.video_height);
+        let (vw, vh) = video_dimensions(&info);
         let resumed = info.resume_position;
         let projection = info.projection;
         self.projection = projection;
+        if projection.is_360() {
+            self.fill_screen = false;
+        }
         self.proj_choice = None;
         self.end_look(false);
         self.cancel_view_motion();
@@ -1326,6 +1377,10 @@ impl App {
         self.has_media = false;
         self.loading = false;
         self.info = None;
+        self.ab_loop = AbLoop::Off;
+        if self.playlist_open {
+            self.close_settings();
+        }
         self.file_prefs = lanterna_core::FilePrefs::default();
         if self.win.audio {
             self.clear_cover();
@@ -1420,6 +1475,7 @@ impl App {
             self.clear_cover();
         }
         self.loading = true;
+        self.clear_ab_loop();
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));
         if external {
@@ -1899,7 +1955,7 @@ impl App {
     }
 
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
-        if self.settings_open && self.settings_key(vk, Self::mods()) {
+        if self.settings_open && self.settings_key(vk, Self::mods(), repeat) {
             self.activity();
             self.flush();
             return;
@@ -2065,6 +2121,9 @@ impl App {
             Command::AudioDelay(step) => self.change_delay(true, Some(step)),
             Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
             Command::CycleRepeat => self.cycle_repeat(),
+            Command::RepeatAb => self.cycle_ab_loop(),
+            Command::ToggleFillScreen => self.toggle_fill_screen(),
+            Command::ShowPlaylist => self.toggle_playlist(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
@@ -2137,6 +2196,7 @@ impl App {
             return;
         }
         self.cast_leave_for_new_file();
+        self.clear_ab_loop();
         if self.win.audio {
             self.clear_cover();
         }

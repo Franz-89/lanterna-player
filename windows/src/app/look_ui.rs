@@ -178,6 +178,9 @@ impl App {
         }
         let was_360 = self.projection.is_360();
         self.projection = p;
+        if p.is_360() {
+            self.fill_screen = false;
+        }
         self.end_look(false);
         self.cancel_view_motion();
         self.sync_compass();

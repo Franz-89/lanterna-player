@@ -220,6 +220,11 @@ impl FolderPlaylist {
         self.index
     }
 
+    pub(crate) fn select(&mut self, index: usize) {
+        debug_assert!(index < self.items.len());
+        self.index = index;
+    }
+
     pub fn current(&self) -> Option<&Path> {
         self.items.get(self.index).map(PathBuf::as_path)
     }

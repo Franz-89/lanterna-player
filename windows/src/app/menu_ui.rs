@@ -73,6 +73,7 @@ impl App {
     pub(super) fn menu_state(&self) -> MenuState {
         MenuState {
             has_media: self.has_media,
+            loading: self.loading,
             audio_mode: self.win.audio,
             audio: self.track_items(TrackKind::Audio),
             audio_current: self.st.audio_track,
@@ -89,6 +90,11 @@ impl App {
             subtitle_size: self.settings.subtitle_scale,
             subtitle_background: self.settings.subtitle_background,
             repeat: self.repeat,
+            ab_loop: self.ab_loop,
+            can_repeat_ab: self.can_repeat_ab(),
+            playlist_count: self.folder.map_or(0, |(_, count)| count),
+            shuffled: self.shuffled && self.folder.is_some_and(|(_, count)| count > 1),
+            fill_screen: self.fill_screen,
             audio_devices: self.audio_devices(),
             audio_device: self.settings.audio_device.clone().filter(|name| name != "auto"),
             clearer_dialogue: self.settings.clearer_dialogue,
@@ -157,6 +163,9 @@ impl App {
                 self.commit_settings(true);
             }
             Action::Repeat(mode) => self.set_repeat(mode),
+            Action::RepeatAb => self.execute(Command::RepeatAb),
+            Action::ToggleShuffle => self.toggle_shuffle(),
+            Action::OpenPlaylist => self.open_playlist(),
             Action::OutputDevice(name) => self.set_audio_device(name),
             Action::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
             Action::Speed(v) => self.set_speed(v),
@@ -170,6 +179,8 @@ impl App {
                 self.osd(Osd::Aspect(a));
             }
             Action::Aspect(_) => {}
+            Action::ToggleFillScreen => self.execute(Command::ToggleFillScreen),
+            Action::Rotate(degrees) => self.rotate_video(degrees),
             Action::Projection(choice) => self.set_projection_choice(choice),
             Action::ResetView => self.execute(Command::ResetView),
             Action::ToggleTopmost => {

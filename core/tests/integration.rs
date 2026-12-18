@@ -348,6 +348,7 @@ fn file_preferences_restore_with_position_memory_off() {
         p.open(&sample(media)).unwrap();
         wait_for(20, "file loaded", || rec.loaded.lock().unwrap().len() == 1);
         assert_eq!(rec.loaded.lock().unwrap()[0].resume_position, None);
+        assert_eq!(rec.loaded.lock().unwrap()[0].video_rotation, 90);
         assert_eq!(p.state().audio_track, Some(ita));
         assert_eq!(p.state().subtitle_track, None);
         assert_eq!(delay("sub-delay"), -0.25);
@@ -362,6 +363,22 @@ fn file_preferences_restore_with_position_memory_off() {
         assert_eq!(p.mpv_property("video-rotate").unwrap(), "0");
         assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media)).rotation, None);
         p.shutdown();
+    });
+}
+
+#[test]
+fn video_rotation_includes_the_files_own_rotation_metadata() {
+    run(30, |dll| {
+        let media = "rotated-90.mp4";
+        if !sample_or_skip(media) {
+            return;
+        }
+        let f = start(&dll, |c| c.settings.remember_position = false);
+        let info = open_and_wait(&f, media);
+        let source = f.player.source_rotation().unwrap();
+        assert!(matches!(source, 90 | 270), "source rotation {source}");
+        assert_eq!(info.video_rotation, source);
+        f.player.shutdown();
     });
 }
 
@@ -694,6 +711,73 @@ fn explicit_playlist_replaces_folder_order_and_can_repeat() {
         wait_for(20, "ep10 loaded again", || f.rec.loaded.lock().unwrap().len() == 3);
         assert!(f.rec.loaded.lock().unwrap()[2].path.ends_with("ep10.mkv"));
         f.player.shutdown();
+    });
+}
+
+#[test]
+fn playlist_jump_keeps_playback_order_and_ignores_a_stale_row() {
+    run(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::copy(sample("multi-audio-subs.mkv"), path).unwrap();
+        }
+        let f = start(&dll, |_| {});
+        f.player.open_files([&paths[2], &paths[0], &paths[1]]).unwrap();
+        wait_for(20, "first playlist file loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(!f.player.play_playlist_item(2, &paths[0]).unwrap());
+        assert!(f.player.play_playlist_item(2, &paths[1]).unwrap());
+        wait_for(20, "selected playlist file loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.rec.loaded.lock().unwrap()[1].path.ends_with("ep2.mkv"));
+        let list = f.player.playlist().unwrap();
+        assert_eq!(list.index(), 2);
+        assert_eq!(list.items(), [paths[2].clone(), paths[0].clone(), paths[1].clone()]);
+        f.player.set_shuffle(true).unwrap();
+        let shuffled = f.player.playlist().unwrap();
+        assert_eq!(shuffled.index(), 0);
+        assert_eq!(shuffled.current(), Some(paths[1].as_path()));
+    });
+}
+
+#[test]
+fn ab_loop_is_active_only_for_its_file() {
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "first frame", || f.rec.restarts.load(Ordering::SeqCst) != 0);
+        let prop = |name| f.player.mpv_property(name).unwrap();
+        f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
+        assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
+        assert_eq!(prop("ab-loop-b").parse::<f64>().unwrap(), 2.0);
+        f.player.set_ab_loop("stale path", None).unwrap();
+        assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
+        f.player.set_ab_loop(&info.path, None).unwrap();
+        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+        f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+    });
+}
+
+#[test]
+fn automatic_deinterlacing_only_activates_for_interlaced_video() {
+    let interlaced = "mpeg2-interlaced.ts";
+    let progressive = "h264-1080p.mp4";
+    if ![interlaced, progressive].into_iter().all(sample_or_skip) {
+        return;
+    }
+    run(60, move |dll| {
+        let f = start(&dll, |_| {});
+        assert_eq!(f.player.mpv_property("deinterlace").unwrap(), "auto");
+        for (sample, expected) in [(progressive, "no"), (interlaced, "yes"), (progressive, "no")] {
+            let restarts = f.rec.restarts.load(Ordering::SeqCst);
+            open_and_wait(&f, sample);
+            wait_for(10, "automatic deinterlacing", || {
+                f.rec.restarts.load(Ordering::SeqCst) > restarts
+                    && f.player.mpv_property("deinterlace-active").is_ok_and(|value| value == expected)
+            });
+            eprintln!("{sample}: deinterlace-active={expected}");
+        }
     });
 }
 
@@ -1110,6 +1194,10 @@ fn media_info_and_state_report_the_projection() {
         assert_eq!(f.player.projection(), Projection::flat());
         assert_eq!(f.player.view(), ViewState::default());
         assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        f.player.set_aspect_override(Some(4.0 / 3.0)).unwrap();
+        f.player.set_fill_screen(true).unwrap();
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 1.0);
+        assert!(f.player.mpv_property("video-aspect-override").unwrap().parse::<f64>().unwrap() > 1.3);
 
         let info = open_and_wait(&f, "360-equirect-mono.mp4");
         assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
@@ -1118,12 +1206,15 @@ fn media_info_and_state_report_the_projection() {
         // Shader on, output stretched to the window for the shader.
         assert!(f.player.mpv_property("glsl-shaders").unwrap().contains("equirect.glsl"));
         assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        f.player.set_fill_screen(true).unwrap();
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 0.0);
 
         // Back to a flat file: everything restored.
         let info = open_and_wait(&f, "h264-1080p.mp4");
         assert_eq!(info.projection, Projection::flat());
         assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
         assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
+        assert_eq!(f.player.mpv_property("panscan").unwrap().parse::<f64>().unwrap(), 0.0);
 
         // MKV, V1 (initial heading 90) and top-bottom stereo.
         assert_eq!(open_and_wait(&f, "360-equirect-mono.mkv").projection.kind, ProjectionKind::Equirectangular);
