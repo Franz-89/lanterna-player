@@ -159,6 +159,10 @@ pub struct App {
     registry_auto_update: OnceCell<Option<bool>>,
     startup_version_checked: bool,
     update_checked: bool,
+    /// State of the manual check for updates (settings panel).
+    update_check: crate::ui::settings_panel::UpdateCheckStatus,
+    /// A manual check downloaded an installer: it runs on exit even with automatic updates off.
+    manual_update_ready: bool,
     engine: Engine,
     events: Arc<Events>,
     ui: Option<Ui>,
@@ -359,6 +363,8 @@ impl App {
             registry_auto_update: OnceCell::new(),
             startup_version_checked: false,
             update_checked: false,
+            update_check: crate::ui::settings_panel::UpdateCheckStatus::Idle,
+            manual_update_ready: false,
             engine,
             events,
             ui: None,
@@ -604,7 +610,7 @@ impl App {
     }
 
     pub fn exit_update_info(&self) -> (PathBuf, bool, bool) {
-        (self.data_dir.clone(), self.auto_update_enabled(), self.opts.measure)
+        (self.data_dir.clone(), self.auto_update_enabled() || self.manual_update_ready, self.opts.measure)
     }
 
     fn registry_auto_update(&self) -> Option<bool> {
@@ -645,7 +651,7 @@ impl App {
                 events.push(CoreEvent::UpdateNotice(ver));
             }
             if need_feed {
-                crate::update::check_and_download(&data_dir);
+                crate::update::check_and_download(&data_dir, false);
             }
         });
         if let Err(e) = spawned {
@@ -1161,7 +1167,7 @@ impl App {
             }
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
-                CoreEvent::Loaded(info, audio_width) => self.on_loaded(info, audio_width),
+                CoreEvent::Loaded(info, audio_width) => self.on_loaded(*info, audio_width),
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
@@ -1203,6 +1209,7 @@ impl App {
                     self.after_media_change();
                 }
                 CoreEvent::Notice(key) => self.osd(key),
+                CoreEvent::LongNotice(key) => self.osd_for(key, theme::OSD_HOLD_NOTICE),
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -1233,6 +1240,7 @@ impl App {
                 CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
                 CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
                 CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
+                CoreEvent::UpdateCheck(outcome) => self.on_update_check(outcome),
                 CoreEvent::ShutdownDone => {
                     self.closing_engine = false;
                     if !self.closing_recent {
@@ -1295,6 +1303,13 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.projection = info.projection;
+            self.info = Some(info);
+            self.osd_for(Key::OsdInsta360Preview, theme::OSD_HOLD_NOTICE);
+            return;
+        }
         self.ab_loop = AbLoop::Off;
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.read_file_preferences(info.path.clone());
@@ -1332,6 +1347,7 @@ impl App {
         self.end_look(false);
         self.cancel_view_motion();
         let cover_path = audio.then(|| PathBuf::from(&info.path));
+        let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
         self.set_audio_mode(audio, audio_width);
         self.sync_compass();
@@ -1370,6 +1386,9 @@ impl App {
         }
         if !audio && projection.is_unsupported() {
             self.osd(Key::Osd360Unsupported);
+        }
+        if let Some(message) = insta360_notice {
+            self.osd_for(message, theme::OSD_HOLD_NOTICE);
         }
         self.after_media_change();
         self.activity();
@@ -2289,6 +2308,21 @@ impl App {
             p.screenshot(&path)
         });
     }
+}
+
+/// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview, or
+/// the other half of the recording is not on disk.
+fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
+    if info.insta360_preview {
+        return Some(Osd::Text(Key::OsdInsta360Preview));
+    }
+    if !info.insta360_missing_twin {
+        return None;
+    }
+    // The other file of the pair: missing, or there but unusable.
+    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
+    let name = twin.file_name()?.to_string_lossy().into_owned();
+    Some(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)])))
 }
 
 #[cfg(test)]

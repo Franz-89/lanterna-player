@@ -9,6 +9,8 @@
 //!   of small reads, not a scan.
 //! - Matroska/WebM: `Video` > `StereoMode` and `Projection` (type, private data, pose), found through
 //!   the first `Tracks` element (or the `SeekHead` when the clusters come first).
+//! - Insta360 `.insv` / `.lrv`: always a dual fisheye ([`ProjectionKind::DualFisheye`]), the lens
+//!   geometry built from the calibration in the trailer ([`crate::insta360`], [`DualFisheye`]).
 //!
 //! Every read is bounded and every length is checked: truncated or garbage files give `None`, never
 //! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
@@ -16,6 +18,8 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+
+use crate::insta360;
 
 /// How the picture maps onto the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +32,9 @@ pub enum ProjectionKind {
     Cubemap,
     /// Mesh projection. Detected and reported, not rendered.
     Mesh,
+    /// Two fisheye circles side by side (Insta360 cameras): lens 1 in the left half of the frame,
+    /// lens 2 in the right half, geometry in [`Projection::lenses`].
+    DualFisheye,
 }
 
 /// Where the two eyes of a stereoscopic video are in the picture.
@@ -67,6 +74,120 @@ pub struct Projection {
     /// Vertical extent of the picture on the sphere (180 for a full equirectangular picture).
     pub coverage_v: f64,
     pub source: ProjectionSource,
+    /// Lens geometry of a [`ProjectionKind::DualFisheye`] picture, `None` for every other kind.
+    pub lenses: Option<DualFisheye>,
+}
+
+/// One fisheye lens of a dual-fisheye frame. Positions are normalised over the whole side-by-side
+/// frame (`u` 0..1 across its width, `v` 0..1 down its height); angles are degrees.
+///
+/// The lens model is equidistant: a ray at angle `theta` from the lens axis lands at
+/// `radius * theta / half_fov` from the centre, in the direction of the ray around the axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FisheyeLens {
+    /// Centre of the circle.
+    pub u: f64,
+    pub v: f64,
+    /// Image radius at `half_fov` from the axis, as a fraction of the frame HEIGHT.
+    pub radius: f64,
+    /// Where the lens looks, with the conventions of the 360 view: yaw to the right (+), pitch up (+).
+    pub yaw: f64,
+    pub pitch: f64,
+    /// Rotation of the picture about the lens axis (same sense as the view's roll).
+    pub roll: f64,
+    /// Angle from the axis to the edge of the image circle (half the field of view).
+    pub half_fov: f64,
+}
+
+/// Geometry of a dual-fisheye frame: lens 1 (left half) looks forward, lens 2 (right half) backward.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DualFisheye {
+    pub lenses: [FisheyeLens; 2],
+}
+
+/// Half field of view tied to the calibration radius, by calibration space (`eq_width`, `eq_height`).
+/// Found empirically by rendering real footage and looking for the value where far objects line up
+/// across the seam: ONE X2 (6080 x 3040) 91 degrees, ONE RS 1-inch (6528 x 3264), X3 (11904 x 5952)
+/// and X5 (10752 x 5376) about 95. Other cameras use 95.
+fn calibrated_half_fov(eq_width: u32, eq_height: u32) -> f64 {
+    match (eq_width, eq_height) {
+        (6080, 3040) => 91.0,
+        _ => 95.0,
+    }
+}
+
+/// Extra turn of the whole picture about the forward axis, degrees, for cameras whose frames are stored
+/// rotated in a way the calibration angles do not say: the ONE RS 1-inch 360 (6528 x 3264, frames
+/// upside down when the camera stands upright, checked on a tripod shot and its accelerometer).
+fn calibration_quirk_roll(eq_width: u32, eq_height: u32) -> f64 {
+    match (eq_width, eq_height) {
+        (6528, 3264) => 90.0,
+        _ => 0.0,
+    }
+}
+
+impl DualFisheye {
+    /// A camera without calibration: both circles centred in their half and filling its height,
+    /// `fov` degrees across, lens 2 looking backward, nothing rotated.
+    pub fn nominal(fov: f64) -> DualFisheye {
+        let half_fov = if fov.is_finite() { (fov * 0.5).clamp(60.0, 140.0) } else { 100.0 };
+        let lens = |u: f64, yaw: f64| FisheyeLens { u, v: 0.5, radius: 0.5, yaw, pitch: 0.0, roll: 0.0, half_fov };
+        DualFisheye { lenses: [lens(0.25, 0.0), lens(0.75, 180.0)] }
+    }
+
+    /// The geometry described by an Insta360 calibration string (calibration lens 0 = lens 1, left).
+    ///
+    /// Meaning of the numbers, found on real ONE X2, ONE RS 1-inch, X3 and X5 footage (the format is not
+    /// documented):
+    /// - per lens `radius, cx, cy` in a sensor space where each lens image is `eq_height` square and lens
+    ///   1 sits `eq_height` to the right (see [`insta360::LensCalibration`]); the encoded lens images
+    ///   are these images scaled, not rotated or mirrored, so the values are just normalised here. The
+    ///   frame size does not matter: everything is a fraction of the lens side.
+    /// - the radius is the image of the ray at `calibrated_half_fov` from the axis (equidistant
+    ///   model; the distortion coefficients of the detailed lens model are not used).
+    /// - the third angle `a3` turns the picture about the lens axis: the lens roll is `a3 - 90` for
+    ///   both lenses (X3/X5 store `a3` near 90 with upright circles; the ONE X2 stores -178 / 0 and
+    ///   its circles are turned by 90 degrees, which this rule undoes: horizon level with the camera
+    ///   upright, checked against its accelerometer). The ONE RS 1-inch needs an extra turn
+    ///   (`calibration_quirk_roll`).
+    /// - the first two angles (at most about 2 degrees) are small tilt corrections whose axes could
+    ///   not be pinned down; none of the plausible readings made the seams visibly better, so they
+    ///   are not used.
+    ///
+    /// Out-of-range values (a damaged string) fall back to the nominal geometry for that lens.
+    pub fn from_calibration(cal: &insta360::Calibration) -> DualFisheye {
+        let side = f64::from(cal.eq_height.max(1));
+        let half_fov = calibrated_half_fov(cal.eq_width, cal.eq_height);
+        let quirk = calibration_quirk_roll(cal.eq_width, cal.eq_height);
+        let nominal = DualFisheye::nominal(2.0 * half_fov);
+        let mut out = nominal;
+        for (i, l) in cal.lenses.iter().enumerate() {
+            let cx = (l.cx - if i == 1 { side } else { 0.0 }) / side;
+            let cy = l.cy / side;
+            let radius = l.radius / side;
+            let roll = l.angles[2] - 90.0 + if i == 0 { quirk } else { -quirk };
+            let sane = (0.25..=0.75).contains(&cx)
+                && (0.25..=0.75).contains(&cy)
+                && (0.3..=0.7).contains(&radius)
+                && roll.is_finite();
+            if sane {
+                out.lenses[i] = FisheyeLens {
+                    u: (cx + i as f64) * 0.5,
+                    v: cy,
+                    radius,
+                    roll: wrap_degrees(roll),
+                    ..nominal.lenses[i]
+                };
+            }
+        }
+        out
+    }
+}
+
+/// Wraps an angle into (-180, 180].
+fn wrap_degrees(a: f64) -> f64 {
+    let a = a.rem_euclid(360.0);
+    if a > 180.0 { a - 360.0 } else { a }
 }
 
 impl Projection {
@@ -81,12 +202,24 @@ impl Projection {
             coverage_h: 360.0,
             coverage_v: 180.0,
             source: ProjectionSource::None,
+            lenses: None,
         }
     }
 
-    /// True when the player renders this video as a sphere (an equirectangular one).
+    /// A dual-fisheye picture with lens geometry `lenses`, read from the file's metadata, the initial
+    /// view looking out of lens 1.
+    pub fn dual_fisheye(lenses: DualFisheye) -> Projection {
+        Projection {
+            kind: ProjectionKind::DualFisheye,
+            source: ProjectionSource::Metadata,
+            lenses: Some(lenses),
+            ..Projection::flat()
+        }
+    }
+
+    /// True when the player renders this video as a sphere (equirectangular or dual fisheye).
     pub fn is_360(&self) -> bool {
-        self.kind == ProjectionKind::Equirectangular
+        matches!(self.kind, ProjectionKind::Equirectangular | ProjectionKind::DualFisheye)
     }
 
     /// True for a spherical projection the player cannot render yet (cube map, mesh).
@@ -135,7 +268,7 @@ impl ProjectionOverride {
 const MAX_SMALL_BOX: u64 = 64 * 1024;
 const MAX_TRACKS: u64 = 1024 * 1024;
 /// Header reads allowed per file: a damaged file cannot make detection loop.
-const MAX_STEPS: usize = 4096;
+pub(crate) const MAX_STEPS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Container {
@@ -154,13 +287,16 @@ fn container_for_extension(path: &Path) -> Option<Container> {
 
 /// Whether [`detect`] looks at files like `path` (by extension).
 pub(crate) fn applies_to(path: &Path) -> bool {
-    container_for_extension(path).is_some()
+    container_for_extension(path).is_some() || insta360::is_insta360_name(path)
 }
 
 /// Spherical metadata of the file at `path`, `None` for flat videos, unsupported containers and
 /// anything unreadable. A few small reads for MP4/MOV/MKV/WebM; other extensions are skipped
 /// without touching the disk.
 pub fn detect(path: &Path) -> Option<Projection> {
+    if insta360::is_insta360_name(path) {
+        return detect_insta360(path);
+    }
     container_for_extension(path)?;
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -179,8 +315,19 @@ pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> 
     }
 }
 
+/// An Insta360 file (any layout) is a dual fisheye; its geometry comes from the calibration in the
+/// trailer, else the nominal 200-degree lenses. `None` when the file is not an Insta360 file at all.
+fn detect_insta360(path: &Path) -> Option<Projection> {
+    let info = insta360::inspect(path)?;
+    let lenses = info
+        .trailer
+        .and_then(|t| t.calibration)
+        .map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_calibration(&c));
+    Some(Projection::dual_fisheye(lenses))
+}
+
 /// Reads exactly `n` bytes at `pos`, `None` when they are not all inside the file.
-fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
     if pos.checked_add(n)? > len {
         return None;
     }
@@ -190,7 +337,7 @@ fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<
     Some(buf)
 }
 
-fn be32(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
@@ -214,6 +361,7 @@ fn finish(kind: ProjectionKind, stereo: StereoLayout, pose: (f64, f64, f64), cov
         coverage_h: cov(coverage.0, 360.0),
         coverage_v: cov(coverage.1, 180.0),
         source: ProjectionSource::Metadata,
+        lenses: None,
     })
 }
 
@@ -221,25 +369,25 @@ fn finish(kind: ProjectionKind, stereo: StereoLayout, pose: (f64, f64, f64), cov
 // MP4 / MOV
 
 #[derive(Debug, Clone, Copy)]
-struct BoxHdr {
-    pos: u64,
+pub(crate) struct BoxHdr {
+    pub(crate) pos: u64,
     /// Whole box, header included.
-    size: u64,
-    kind: [u8; 4],
-    hdr: u64,
+    pub(crate) size: u64,
+    pub(crate) kind: [u8; 4],
+    pub(crate) hdr: u64,
 }
 
 impl BoxHdr {
-    fn end(&self) -> u64 {
+    pub(crate) fn end(&self) -> u64 {
         self.pos + self.size
     }
-    fn content(&self) -> u64 {
+    pub(crate) fn content(&self) -> u64 {
         self.pos + self.hdr
     }
 }
 
 /// Reads the header of the box at `pos` inside a parent ending at `end`.
-fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
+pub(crate) fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
     if pos.checked_add(8)? > end {
         return None;
     }
@@ -254,14 +402,15 @@ fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option
         }
         n => (n, 8),
     };
-    if size < hdr {
+    // `end()` is `pos + size`: a size that overflows it would panic in debug builds.
+    if size < hdr || pos.checked_add(size).is_none() {
         return None;
     }
     Some(BoxHdr { pos, size, kind, hdr })
 }
 
 /// Direct children of `parent` (a box whose content is a plain list of boxes), at most `max` of them.
-fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
+pub(crate) fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
     let mut out = Vec::new();
     let mut pos = content;
     while out.len() < max && *steps < MAX_STEPS {
@@ -767,6 +916,18 @@ mod tests {
     }
 
     #[test]
+    fn mp4_box_with_a_64_bit_size_that_overflows_is_rejected_without_panic() {
+        let mut huge = vec![0, 0, 0, 1];
+        huge.extend_from_slice(b"free");
+        huge.extend_from_slice(&u64::MAX.to_be_bytes());
+        let ftyp = bx(b"ftyp", b"isom\0\0\0\0isom");
+        let b = [ftyp.clone(), huge].concat();
+        assert!(detect_bytes(&b).is_none());
+        let n = b.len() as u64;
+        assert!(box_header(&mut Cursor::new(&b), ftyp.len() as u64, n, n).is_none());
+    }
+
+    #[test]
     fn mp4_v2_equirectangular_with_pose_and_stereo() {
         let equi = full(b"equi", &[0u8; 16]);
         let st3d = full(b"st3d", &[1]);
@@ -999,6 +1160,65 @@ mod tests {
         assert_eq!(container_for_extension(Path::new("noext")), None);
         assert_eq!(detect(Path::new("definitely-missing.avi")), None);
         assert_eq!(detect(Path::new("definitely-missing.mp4")), None);
+    }
+
+    const X2: &str = "2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_4550.000_1515.690_-0.543_-1.860_-0.179_6080_3040_3113";
+    const X3: &str = "2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_2896.550_8929.650_2980.540_-0.056_-0.187_90.277_11904_5952_2887";
+    const X5: &str = "2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_11378";
+    const ONE_RS_1INCH: &str = "2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_1629.170_4870.500_1627.020_0.150_-0.366_0.672_6528_3264_3134";
+
+    fn lenses_of(cal: &str) -> [FisheyeLens; 2] {
+        DualFisheye::from_calibration(&insta360::parse_calibration(cal).expect("calibration")).lenses
+    }
+
+    #[test]
+    fn dual_fisheye_from_the_calibration_of_four_real_cameras() {
+        for cal in [X2, X3, X5, ONE_RS_1INCH] {
+            let [a, b] = lenses_of(cal);
+            for l in [a, b] {
+                assert!((0.45..=0.55).contains(&l.v) && (0.45..=0.52).contains(&l.radius), "{cal}: {l:?}");
+                assert!((90.0..=96.0).contains(&l.half_fov) && l.pitch == 0.0, "{cal}: {l:?}");
+                assert!(l.roll.abs() <= 180.0, "{cal}: {l:?}");
+            }
+            assert!((0.2..0.3).contains(&a.u) && (0.7..0.8).contains(&b.u), "{cal}: lens 2 is in the right half");
+            assert_eq!((a.yaw, b.yaw), (0.0, 180.0));
+        }
+        // X3 / X5: a3 near 90, circles upright: rolls near 0.
+        let [a, b] = lenses_of(X3);
+        assert!((a.roll - 0.082).abs() < 1e-9 && (b.roll - 0.277).abs() < 1e-9);
+        assert!((a.u - 2971.07 / 5952.0 * 0.5).abs() < 1e-12 && (b.u - (0.5 + (8929.65 - 5952.0) / 5952.0 * 0.5)).abs() < 1e-12);
+        assert!((a.v - 3001.14 / 5952.0).abs() < 1e-12 && (a.radius - 2886.2 / 5952.0).abs() < 1e-12);
+        // ONE X2: circles turned by about 90 degrees, opposite senses for the two lenses.
+        let [a, b] = lenses_of(X2);
+        assert!((a.roll - 91.858).abs() < 1e-9 && (b.roll + 90.179).abs() < 1e-9, "{a:?} {b:?}");
+        assert_eq!(a.half_fov, 91.0);
+        // ONE RS 1-inch: frames upside down.
+        let [a, b] = lenses_of(ONE_RS_1INCH);
+        assert!((a.roll - 179.385).abs() < 1e-9 && (b.roll + 179.328).abs() < 1e-9, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn dual_fisheye_nominal_and_damaged_calibration() {
+        let n = DualFisheye::nominal(200.0);
+        assert_eq!(n.lenses[0], FisheyeLens { u: 0.25, v: 0.5, radius: 0.5, yaw: 0.0, pitch: 0.0, roll: 0.0, half_fov: 100.0 });
+        assert_eq!(n.lenses[1], FisheyeLens { u: 0.75, yaw: 180.0, ..n.lenses[0] });
+        assert_eq!(DualFisheye::nominal(f64::NAN).lenses[0].half_fov, 100.0);
+        // A lens with absurd values falls back to the nominal lens; the other keeps its calibration.
+        let mut c = insta360::parse_calibration(X3).unwrap();
+        c.lenses[1].cx = 1e9;
+        let [a, b] = DualFisheye::from_calibration(&c).lenses;
+        assert!((a.roll - 0.082).abs() < 1e-9);
+        assert_eq!(b, DualFisheye::nominal(190.0).lenses[1]);
+    }
+
+    #[test]
+    fn dual_fisheye_is_a_360_projection() {
+        let p = Projection::dual_fisheye(DualFisheye::nominal(200.0));
+        assert!(p.is_360() && !p.is_unsupported());
+        assert_eq!((p.kind, p.source, p.yaw), (ProjectionKind::DualFisheye, ProjectionSource::Metadata, 0.0));
+        assert_eq!(Projection::flat().lenses, None);
+        assert!(applies_to(Path::new("VID_1_00_001.insv")) && applies_to(Path::new("a.LRV")));
+        assert_eq!(detect(Path::new("definitely-missing.insv")), None);
     }
 
     #[test]

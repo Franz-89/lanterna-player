@@ -24,6 +24,7 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 - An event thread drains mpv events (woken by the wakeup callback, no busy loop), keeps a `PlaybackState` and calls the listener. Listener methods: `on_state_changed(PlaybackState)`, `on_file_loaded(MediaInfo)`, `on_end_of_file(EndReason)`, `on_error(String)`. Callbacks run on the event thread; the UI marshals them.
 - `PlaybackState`: path, position, duration, paused, volume, muted, speed, current audio/sub track ids, eof reached, buffering.
 - `MediaInfo`: path, duration, title, kind (`MediaKind`), artist, album, video size, list of `Track { id, kind (Video/Audio/Subtitle), title, lang, codec, default, forced, external, albumart }`, chapters `{ title, start }`.
+- Insta360 `.insv` files play as one 360 picture with both lenses. `MediaInfo.insta360_missing_twin` says a pair's other lens file is missing or cannot be used (half of the view is black); `MediaInfo.insta360_preview` says the LRV preview stands in for the original (path and resume key stay the original's). While a merged file plays, the core watches whether it keeps up in real time; when it falls behind it switches to the LRV preview next to the file (A-B loop, added subtitles and view direction carried over), or, with no preview, calls the optional listener method `on_slow_playback()` once.
 - Commands: `open(path)`, `toggle_pause()`, `set_paused(bool)`, `seek_absolute(secs)`, `seek_relative(secs)`, `set_volume(0..=130)`, `set_muted`, `set_speed(0.25..=4.0)`, `select_audio(id)`, `select_subtitle(Option<id>)`, `add_subtitle_file(path)`, `next_chapter()` / `previous_chapter()`, `screenshot(path)`, `next_in_folder()` / `previous_in_folder()`, `shutdown()`.
 - On `FileLoaded`: apply the track choice (see `tracks`), then resume (see `resume`).
 - `open` and the folder navigation keep a `FolderPlaylist` for the current file.
@@ -41,7 +42,7 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 
 ### `formats` — media kinds
 - `MediaKind { Video, Audio }`; `kind_of_path` classifies paths by extension. Unknown extensions default to video for folder playlist selection.
-- `VIDEO_EXTENSIONS`: mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv, 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro.
+- `VIDEO_EXTENSIONS`: mkv, mk3d, mp4, m4v, mov, qt, 3gp, 3g2, avi, divx, webm, wmv, asf, flv, f4v, ts, mts, m2ts, m2t, mpg, mpeg, m2v, vob, ogv, ogm, mxf, rm, rmvb, dv, 3gpp, 3gp2, m1v, mpe, m2p, tod, tp, trp, evo, wtv, dvr-ms, ivf, nut, y4m, amv, bik, mj2, dav, nsv, nuv, gxf, lrv, vro, insv.
 - `AUDIO_EXTENSIONS`: mp3, m4a, m4b, aac, flac, wav, w64, aif, aiff, aifc, caf, au, ogg, oga, opus, spx, wma, ape, wv, tta, tak, mpc, shn, mka, ac3, eac3, dts, thd, mlp, mp2, mpa, amr, awb, ra, dsf, dff, mp1, weba, 3ga, m4r, ec3, dtshd, bwf, gsm, voc, vqf, snd, mpga.
 
 ### `playlist` — folder playlist (unit-tested)

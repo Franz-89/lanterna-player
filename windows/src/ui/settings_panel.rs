@@ -38,6 +38,7 @@ pub enum RowId {
     SpeechSpace = 16,
     TranslationEngine = 17,
     TranslationService = 18,
+    UpdateCheck = 19,
 }
 
 impl RowId {
@@ -242,13 +243,39 @@ pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
     out
 }
 
-/// The rows for the current settings, with no speech models on the disk.
+/// Where the manual "check for updates now" stands. In memory only.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateCheckStatus {
+    #[default]
+    Idle,
+    Running,
+    /// The running version is the latest.
+    Latest,
+    /// A newer version (the text) is downloaded and installs when the player closes.
+    Ready(String),
+    Failed,
+}
+
+impl UpdateCheckStatus {
+    fn text(&self) -> String {
+        let running = env!("CARGO_PKG_VERSION");
+        match self {
+            Self::Idle => strings::text_with(Key::UpdateCheckIdle, &[("version", running)]),
+            Self::Running => strings::text(Key::UpdateCheckRunning).to_string(),
+            Self::Latest => strings::text_with(Key::UpdateCheckLatest, &[("version", running)]),
+            Self::Ready(version) => strings::text_with(Key::UpdateCheckReady, &[("version", version)]),
+            Self::Failed => strings::text(Key::UpdateCheckFailed).to_string(),
+        }
+    }
+}
+
+/// The rows for the current settings, with no speech models on the disk and no update check made.
 pub fn rows_for(s: &Settings, auto_update: bool) -> Vec<Row> {
-    rows_with(s, auto_update, 0)
+    rows_with(s, auto_update, 0, &UpdateCheckStatus::Idle)
 }
 
 /// The rows for the current settings; `speech_bytes` is what the speech models use on the disk.
-pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64) -> Vec<Row> {
+pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64, update_check: &UpdateCheckStatus) -> Vec<Row> {
     let languages = std::iter::once(strings::text(Key::SettingUiLanguageAuto))
         .chain(UI_LANGUAGES.iter().map(|(_, name)| *name))
         .map(str::to_string)
@@ -363,6 +390,12 @@ pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64) -> Vec<Row>
             hint: Some(strings::setting_auto_update_hint()),
             control: Control::Switch { on: auto_update },
         },
+        Row {
+            id: RowId::UpdateCheck,
+            label: strings::text(Key::SettingUpdateCheck),
+            hint: None,
+            control: Control::Action { value: update_check.text(), button: strings::text(Key::UpdateCheckNow) },
+        },
     ]
 }
 
@@ -391,8 +424,8 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::SpeechModel => s.speech_model = SPEECH_MODELS.get(c.index).map(|(choice, _)| *choice).unwrap_or_default(),
         RowId::TranslationEngine => s.translation_engine = TRANSLATION_ENGINES.get(c.index).map(|(engine, _)| *engine).unwrap_or_default(),
-        // Buttons, not settings: the application deletes the models and opens the dialog of the service.
-        RowId::SpeechSpace | RowId::TranslationService => {}
+        // Buttons, not settings: the application deletes the models, opens the dialog of the service and checks for updates.
+        RowId::SpeechSpace | RowId::TranslationService | RowId::UpdateCheck => {}
     }
     *s != before
 }
@@ -773,6 +806,37 @@ mod tests {
     }
 
     #[test]
+    fn update_check_row_follows_auto_update_and_shows_the_status() {
+        let s = Settings::default();
+        let rows = rows_for(&s, true);
+        assert_eq!(row_index(&rows, RowId::UpdateCheck), row_index(&rows, RowId::AutoUpdate) + 1);
+        let version = env!("CARGO_PKG_VERSION");
+        let cases = [
+            (UpdateCheckStatus::Idle, strings::text_with(Key::UpdateCheckIdle, &[("version", version)])),
+            (UpdateCheckStatus::Running, strings::text(Key::UpdateCheckRunning).to_string()),
+            (UpdateCheckStatus::Latest, strings::text_with(Key::UpdateCheckLatest, &[("version", version)])),
+            (UpdateCheckStatus::Ready("9.9.9".into()), strings::text_with(Key::UpdateCheckReady, &[("version", "9.9.9")])),
+            (UpdateCheckStatus::Failed, strings::text(Key::UpdateCheckFailed).to_string()),
+        ];
+        for (status, expected) in cases {
+            let rows = rows_with(&s, true, 0, &status);
+            let row = row_for(&rows, RowId::UpdateCheck);
+            assert_eq!(row.label, strings::text(Key::SettingUpdateCheck));
+            assert_eq!(row.control, Control::Action { value: expected, button: strings::text(Key::UpdateCheckNow) });
+        }
+    }
+
+    #[test]
+    fn activating_the_update_check_row_reports_a_change_that_edits_nothing() {
+        let rows = rows_for(&Settings::default(), true);
+        let index = row_index(&rows, RowId::UpdateCheck);
+        let mut p = SettingsPanel::new(rows, 700.0);
+        assert_eq!(p.click(Part::Next(index)), Outcome::Changed(Change { row: RowId::UpdateCheck, index: 1 }));
+        let mut settings = Settings::default();
+        assert!(!apply_change(&mut settings, Change { row: RowId::UpdateCheck, index: 1 }));
+    }
+
+    #[test]
     fn ui_language_has_automatic_and_ten_endonyms() {
         let rows = rows_for(&Settings::default(), true);
         let row = row_for(&rows, RowId::UiLanguage);
@@ -917,6 +981,8 @@ mod tests {
         assert_eq!(p.focus, Stop::Close, "Shift+Tab wraps through the close button");
         p.key(PanelKey::Tab { backwards: true });
         assert_eq!(p.focus, Stop::Row(p.rows.len() - 1), "and then to the last row");
+        assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::UpdateCheck, index: 1 }));
+        p.key(PanelKey::Up);
         assert_eq!(p.key(PanelKey::Activate), Outcome::Changed(Change { row: RowId::AutoUpdate, index: 0 }));
         p.key(PanelKey::Up);
         assert_eq!(p.focus, Stop::Row(row_index(&p.rows, RowId::WindowSize)));

@@ -5,7 +5,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_OEM_COMMA, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
+use std::sync::Arc;
+
 use super::App;
+use crate::engine::CoreEvent;
 use crate::input::Mods;
 use crate::theme;
 use crate::ui::anim::Target;
@@ -62,7 +65,7 @@ impl App {
 
     /// The rows of the panel for the current settings and the space the speech models use.
     fn settings_rows(&self) -> Vec<settings_panel::Row> {
-        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space())
+        settings_panel::rows_with(&self.settings, self.auto_update_enabled(), self.speech_space(), &self.update_check)
     }
 
     pub(super) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -76,6 +79,7 @@ impl App {
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
             Outcome::Changed(change) if change.row == RowId::TranslationService => self.translation_setup(),
+            Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::WindowSize {
@@ -93,6 +97,40 @@ impl App {
             }
         }
         self.dirty_settings = true;
+    }
+
+    /// The "check now" button: asks the feed regardless of the 24 h wait and of the automatic setting.
+    fn update_check_now(&mut self) {
+        use settings_panel::UpdateCheckStatus;
+        if self.update_check == UpdateCheckStatus::Running || self.opts.measure || self.shutting_down {
+            return;
+        }
+        self.update_check = UpdateCheckStatus::Running;
+        let (data_dir, events) = (self.data_dir.clone(), Arc::clone(&self.events));
+        let spawned = std::thread::Builder::new().name("lanterna-update-manual".into()).spawn(move || {
+            events.push(CoreEvent::UpdateCheck(crate::update::check_and_download(&data_dir, true)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the manual update check: {e}");
+            self.update_check = UpdateCheckStatus::Failed;
+        }
+        self.commit_settings(true);
+    }
+
+    /// The manual check finished.
+    pub(super) fn on_update_check(&mut self, outcome: crate::update::CheckOutcome) {
+        use crate::update::CheckOutcome;
+        use settings_panel::UpdateCheckStatus;
+        self.update_check = match outcome {
+            // A forced check never skips; treat it as the latest to stay total.
+            CheckOutcome::Skipped | CheckOutcome::UpToDate => UpdateCheckStatus::Latest,
+            CheckOutcome::Ready(version) => {
+                self.manual_update_ready = true;
+                UpdateCheckStatus::Ready(version)
+            }
+            CheckOutcome::Failed => UpdateCheckStatus::Failed,
+        };
+        self.commit_settings(true);
     }
 
     pub(super) fn commit_settings(&mut self, live: bool) {

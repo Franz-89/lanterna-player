@@ -577,6 +577,229 @@
 - Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
 - [x] Release e sito aggiornati (0.7.0, 2026-12-18)
 
+### 3.S Video Insta360 (.insv)
+
+- Richiesta del 2026-12-18: aprire i video `.insv` delle videocamere 360 di Insta360 e guardarli come un video a 360° normale, con trascinamento, zoom e bussola di 3.D.
+- Cos'è un `.insv`: un MP4 normale (H.265, a volte H.264, audio AAC) con un blocco proprietario in coda. Il blocco finisce con la firma `8db42d694ccc418790edff439fe026bf` e contiene modello, calibrazione delle lenti (`offset_v3`, `offset_v6`, `offset_v8`), giroscopio, esposizione e GPS. La libmpv lo apre già, ma mostra un solo obiettivo come cerchio fisheye, e `.insv` non è tra le estensioni riconosciute.
+- Disposizioni da riconoscere al caricamento:
+  - un file con due tracce video, una per obiettivo (X4, X4 Air, X5, X6);
+  - due file per registrazione, `_00_` e `_10_` (ONE X, X2, X3 a 5,7K e oltre);
+  - un file solo (X2, X3 sotto 5,7K): disposizione da verificare con un file vero;
+  - `.lrv`: anteprima a bassa risoluzione con i due cerchi affiancati nello stesso fotogramma (ordine invertito su X4).
+- Le registrazioni lunghe sono divise in parti, collegate dal riferimento alla "prima parte" nel blocco finale.
+- Proposta: unire i due obiettivi in un'immagine sola con `lavfi-complex` di mpv (`hstack` delle due tracce, oppure della traccia del file `_10_` caricato come `external-file`), poi disegnare con uno shader GLSL "doppio fisheye → prospettica" sulla GPU, accanto a quello equirettangolare di 3.D. Niente conversione intermedia in equirettangolare né filtro `v360` sulla CPU.
+- Rischio principale: `hstack` lavora sulla CPU, quindi i fotogrammi decodificati in hardware vanno copiati in memoria (`hwdec=auto-copy`). Con due flussi 3840×3840 a 30 fps sono circa 1,3 GB/s. Si misura per primo. Se è troppo lento: unione sulla GPU se la build di FFmpeg ha un filtro adatto (Vulkan), altrimenti anteprima `LRV` o avviso (vedi la decisione più sotto).
+- Calibrazione: senza, campo visivo fisso di circa 200–205° per lente e cucitura visibile. Con `offset_v3` (k1 k2 k3 p1 p2 ξ per lente) la cucitura migliora. Riferimento per leggere il blocco finale: `telemetry-parser` di AdrianEddy (autore di Gyroflow); verificarne la licenza prima di usarlo come dipendenza.
+- Fuori da questa fase: stabilizzazione FlowState e livellamento dell'orizzonte col giroscopio, esportazione in equirettangolare, foto `.insp`, cucitura durante la trasmissione alla TV (si trasmette il file così com'è). macOS riusa riconoscimento e shader del nucleo.
+- Le informazioni sui modelli diversi dalla ONE X2 vengono da ricerche sul web, non da file veri.
+- File dell'utente (`C:\Users\frazz\Desktop\360\INSV`, da non modificare né copiare nel repo): 13 registrazioni di una Insta360 ONE X2 in modalità 5,7K, tutte in coppia `_00_`/`_10_`, più le anteprime `LRV_..._11_...insv`.
+  - Ogni file: una traccia H.264 Main 2880×2880 a 25 fps (`yuvj420p`) e una traccia audio AAC 128 kb/s; anche `_10_` ha l'audio. Durate uguali a meno di 40 ms. Nessuna rotazione nei metadati.
+  - Il blocco finale (versione 3) c'è solo in `_00_` e nell'anteprima: `_10_` non ce l'ha, quindi modello e calibrazione si leggono sempre dal file `_00_`.
+  - Calibrazione testuale nel blocco finale, per esempio `2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_4550.000_1515.690_-0.543_-1.860_-0.179_6080_3040_...`: per ciascuna lente raggio, centro x, centro y e tre angoli, più la dimensione dello spazio di calibrazione (6080×3040). Il terzo angolo meno 90° è la rotazione della lente; il centro della seconda lente è spostato in x nello spazio del sensore. Il roll di circa −178° spiega l'immagine capovolta.
+  - Anteprima `LRV`: 736×368, i due cerchi affiancati nello stesso fotogramma, capovolti.
+  - Le registrazioni oltre 4 GB (fino a 5 GB) non sono divise in parti: con questa camera l'unione delle parti non serve.
+  - Carico stimato per l'unione sulla CPU: due flussi 2880×2880 a 25 fps, circa 0,6 GB/s di copie, molto meno del caso 3840×3840.
+- Calibrazione negli altri modelli (stesso blocco finale, versione 3, firma scritta in ASCII alla fine del file): `Insta360 X5` `v0.8.50_build1*p2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_...`; `Insta360 OneRS` `...*o2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_..._6528_3264_...`; `Insta360 X3` `...*p2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_..._11904_5952_...`. Sei valori per lente (raggio, centro x, centro y e tre angoli) più la dimensione dello spazio di calibrazione; la lettera iniziale (`o`, `p`, `q`) non dipende dal modello: è il byte di lunghezza del campo protobuf. Seguono varianti estese `2_...` con altri coefficienti di distorsione.
+- DJI Osmo 360 `.osv`: niente blocco Insta360. Dopo il `moov` c'è un box non standard `camd` con un MP4 annidato e metadati protobuf (`dvtm_oq101.proto`, "Osmo 360"); la calibrazione, se c'è, è lì dentro in binario, da decodificare.
+
+- [x] Analizzare i file dell'utente (ONE X2): tracce, risoluzioni, audio, blocco finale, calibrazione, anteprima
+- [x] Procurarsi un `.insv` a due tracce in un file solo (X5, in `C:\WebDev\campioni-360`) e annotarne le stesse cose
+- [ ] Procurarsi una registrazione Insta360 divisa in parti, se esiste
+- [x] Versioni brevi e piccole dei file di prova in `samples/insta360/` tramite `tools/make-samples.sh` e `tools/inject-insta360.py`, generate da zero (coppia, due tracce, anteprima affiancata, gemello mancante)
+- [x] Prova di fattibilità usa e getta a 5,7K (ONE X2, coppia di file): `external-files` col file `_10_` e `lavfi-complex=[vid1][vid2]hstack[vo];[aid1]anull[ao]` danno un fotogramma 5760×2880 fluido. Esito: unione sulla CPU con `hwdec=d3d11va-copy`
+  - Senza unione (solo `_00_`, d3d11va): primo fotogramma 0,12 s, 0 persi, CPU 1,4% di un core, 280 MB
+  - Unione con `d3d11va-copy`: primo fotogramma 0,43 s, 0 fotogrammi persi in 30 s, A/V allineati, CPU 53% di un core (4,4% della macchina), 734 MB; salti nel video in 0,2–0,4 s
+  - Unione con decodifica software: 0 persi ma 2,4 core e 1 GB; con `auto-safe` mpv ripiega da solo su `d3d11va-copy` (i fotogrammi hardware non entrano in `hstack`)
+  - Con il grafo attivo `hwdec-current`, `decoder-frame-drop-count` e `container-fps` non sono disponibili: il codice non deve contarci
+  - I cerchi escono ruotati di circa 90° e la lente `_00_` è a sinistra: lo shader deve applicare gli angoli della calibrazione
+- [x] Ripetere la prova sui campioni scaricati in `C:\WebDev\campioni-360` (fuori dal repo, fonti e licenze in `SOURCES.md`)
+  - Fluidi, 0 fotogrammi persi: ONE RS 1-inch (coppia 3072² H.264 24 fps, 51% di un core, 821 MB), X3 (coppia 2880² H.264 30 fps, 57%, 746 MB), GoPro MAX `.360` (due tracce 4096×1344 HEVC unite con `vstack`, 32%, 410 MB)
+  - Non fluidi: X5 e DJI Osmo 360 (due tracce HEVC 3840×3840 25 fps in un file solo): circa 200–270 fotogrammi persi in 24 s e audio fino a 6 s avanti, con o senza decodifica hardware. Nessun rimedio provato aiuta (ridurre a 2880, thread del decodificatore, `d3d11va` senza copia)
+  - Causa: su questo PC (Radeon RX 6700 XT) la scheda video decodifica le due tracce a circa 1,2 volte il tempo reale anche senza copiare i fotogrammi (8,2 s per 10 s di video con `ffmpeg -hwaccel_output_format d3d11`). Il margine è troppo piccolo per copia, unione e disegno
+  - Un obiettivo solo del X5 (`vid=1`) è fluido
+- Abbassare la risoluzione secondo la potenza del PC non alleggerisce la decodifica: H.265 si decodifica sempre a piena risoluzione (ridurre a 2880 dopo la decodifica non ha aiutato) e il X5 ha solo fotogrammi I e P (2 I ogni 100), quindi non si possono saltare fotogrammi senza perdere tutti quelli fino al fotogramma chiave successivo (solo i chiave: 0,5 fps)
+- Decisione dell'utente (2026-12-18): niente versione leggera preparata in sottofondo e niente vista con un obiettivo solo. Ogni `.insv` si vede sempre come panoramica a 360°, mai come due cerchi affiancati, anteprima `LRV` compresa.
+- [x] Video 8K a due tracce (X5, Osmo 360) quando la decodifica non regge: controllare per tutta la riproduzione se tiene il passo (avanzamento e ritardo A/V sugli ultimi 3 s, ignorando avvio, salti, pausa e cambi di velocità; il X5 regge per 3–16 s e poi rallenta). Se non regge e c'è l'anteprima `LRV` accanto, si passa a quella a 360° con un avviso, nello stesso punto e con la stessa vista; altrimenti il file intero resta a 360° con un avviso che sul PC può andare lento
+- [ ] Indagare l'unione sulla GPU senza copie (FFmpeg con Vulkan e filtri Vulkan, oppure seconda texture in uno shader libplacebo): utile solo se la decodifica stessa regge; provare anche su schede NVIDIA e Intel
+- [x] Confrontare con Insta360 Studio 6.1.2 sullo stesso PC: neanche Studio riproduce fluido il file X5 a 8K. Decodifica le due tracce a piena risoluzione sulla scheda video (decodificatore video all'83% di media, picchi al 100%) e va al rallentatore, circa 0,5 volte il tempo reale (~12 fps); non crea anteprime né file in cache. Il limite è la decodifica di questa scheda, non Lanterna: un avviso chiaro e una vista ridotta fluida sarebbero già meglio di Studio
+- [x] Nucleo: leggere il blocco finale Insta360 (firma, indice dei record, modello, calibrazione testuale), con test su campioni e su file troncati o danneggiati; un blocco illeggibile non impedisce mai l'apertura (`core/src/insta360.rs`)
+- [ ] Nucleo: leggere anche prima parte, `pano_record_type` e coefficienti di distorsione `offset_v3`
+- [x] Nucleo: riconoscere la disposizione (due tracce, coppia di file, anteprima affiancata), trovare il file gemello `_10_` partendo da `_00_` e viceversa, nuovo tipo di proiezione "doppio fisheye" in `projection.rs`
+- [x] Nucleo: configurare mpv per unire i due obiettivi (tracce o file gemello) e tornare alle impostazioni normali al file successivo; aprendo `_10_` si apre la coppia come `_00_`
+- [x] Nucleo: shader doppio fisheye → prospettica con campo visivo, ordine e rotazione per lente e fusione morbida nella zona di sovrapposizione, dalla calibrazione testuale (lente equidistante), altrimenti valori predefiniti
+- [ ] Nucleo: unire le parti di una registrazione lunga in un'unica linea del tempo (playlist EDL di mpv), condiviso con i capitoli GoPro e DJI di 3.T
+- [x] Formati: `insv` tra le estensioni video (`core/src/formats.rs` e test sui conteggi), finestra Apri, associazioni dell'installer, `setup/testdata/inno-registry.txt`, `docs/core-spec.md` e conteggio sul sito
+- [x] Playlist della cartella: una registrazione compare una volta sola (nascondere `_10_` quando c'è `_00_`, e l'anteprima `LRV_..._11_...insv` o `.lrv` quando c'è l'originale; l'anteprima da sola si apre comunque, a 360° come l'originale)
+- [x] Miniature della barra di avanzamento: ritaglio dritto di un obiettivo, non i due cerchi
+- [x] Windows: trascinamento, zoom, bussola e voce di menu di 3.D anche per il doppio fisheye; avviso chiaro se manca il file gemello (la panoramica mostra solo la metà dell'obiettivo presente, il resto nero)
+- [x] Verifica: test e clippy; prova nell'app con file veri (ONE X2, X3, ONE RS, X5, anteprima LRV) e video normali dopo un `.insv`; X3 e ONE X2 a piena velocità senza fotogrammi persi, X5 con avviso dopo il rallentamento
+- [ ] Livellare l'orizzonte (il X5 esce inclinato senza giroscopio): almeno un livellamento fisso dall'accelerometro
+- [ ] Release e sito aggiornati
+
+### 3.T Altri formati delle videocamere
+
+- Richiesta del 2026-12-18: valutare i formati "strani" più diffusi oltre a Insta360 (GoPro, RED e simili). Le voci sotto sono in ordine di quante persone li incontrano; quali fare e in che ordine si decide con l'utente prima di iniziare.
+- Già coperti: molte estensioni sono già riconosciute (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), e gpu-next di mpv gestisce già HDR, HLG e lo strato base Dolby Vision. Mancano `.360` (GoPro MAX), `.osv` (DJI Osmo 360), `.lrf` (anteprime DJI) e `.mod` (videocamere JVC).
+- Esclusi per un lettore gratuito per tutti: RED `.r3d`, ARRIRAW `.ari`, Canon `.crm`, Sony X-OCN. Servono SDK proprietari con licenze di ridistribuzione non chiare, e chi li usa lavora con programmi professionali. Blackmagic `.braw` solo se l'SDK gratuito si può ridistribuire. ProRes RAW è letto da FFmpeg 8: verificare la versione inclusa.
+- Le voci segnate "da verificare" vengono da ricerche rapide sul web, non da prove.
+
+- [ ] Decidere con l'utente quali voci fare e in che ordine
+- [ ] Registrazioni divise in capitoli (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): riconoscerle nella cartella e riprodurle come un unico video con una sola linea del tempo (EDL di mpv)
+- [ ] GoPro MAX `.360`: due tracce in proiezione EAC (cubo equi-angolare), shader EAC con la stessa unione delle tracce di 3.S; orientamento dalla traccia GPMF (da verificare)
+- [ ] Video in log (DJI D-Log e D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): voce per correggere i colori verso Rec.709 con una LUT; licenze delle LUT dei produttori da verificare
+- [ ] AVCHD: aprire la cartella `BDMV` e unire le clip spezzate; aggiungere `.mod`
+- [ ] Foto in movimento: Live Photo iPhone (`.mov` accanto a `.heic`) e foto Samsung e Google con video incorporato (`.jpg` con MP4 in coda): riprodurre la parte video
+- [ ] DJI Osmo 360 `.osv` e anteprime `.lrf`: prima la riproduzione delle tracce, poi la cucitura con lo shader di 3.S (da verificare con un file vero)
+- [ ] Video spaziali iPhone (MV-HEVC): almeno la vista base; vista stereo se FFmpeg la decodifica (da verificare)
+- [ ] Blackmagic `.braw`, solo se l'SDK si può ridistribuire gratuitamente
+- [ ] Avviso chiaro per i RAW non supportati (`.r3d`, `.ari`, `.crm`) al posto di un errore generico
+
+### 3.U Traduzione automatica dei sottotitoli
+
+- Richiesta del 2026-12-18: se i sottotitoli mostrati sono in una lingua diversa da quella scelta, Lanterna propone la traduzione con IA; con l'opzione attiva la fa da sola e mostra la traccia tradotta, l'originale resta selezionabile.
+- Design approvato: `docs/superpowers/specs/2026-12-18-auto-translate-subtitles-design.md` (leggerlo prima di ogni passo; le decisioni prese dopo la revisione sono nella sezione "Calls made after the builder check").
+- Architettura: la decisione sta in funzioni pure in `windows/src/speech/auto.rs` con test; lo stato per file e il flusso in `windows/src/app/auto_translate_ui.rs`; i dialoghi bloccanti girano su un thread e rispondono con eventi, come oggi.
+- Le scelte dell'utente si segnalano esplicitamente: menu `Action::Subtitle` (`menu_ui.rs`), tasto `S` (`cycle_subtitles` in `app.rs`) e modalità sottotitoli nelle impostazioni chiamano `auto_user_chose_subtitle()`; le selezioni di Lanterna passano da `swap_track`, che non scrive `FilePrefs`.
+- Comandi di verifica: `cargo test --workspace` e `cargo clippy --all-targets` senza avvisi; le prove dell'interfaccia mandano messaggi alla finestra e la catturano, senza input globale.
+- Testi nuovi (it.toml è il riferimento; le altre nove lingue le traduce Codex): `translate_ask_text` con `{source}` e `{target}`, `translate_ask_yes`, `translate_ask_no`, `translate_ask_never`, `setting_translate_auto`, `setting_translate_auto_hint` (avverte del credito dei servizi online), `translate_working` ("Traduzione dei sottotitoli…").
+
+- [ ] Logica pura in `windows/src/speech/auto.rs`, con test
+  - `known_language(tag: Option<&str>) -> Option<&str>`: `None` per tag assente, vuoto, `und`, `mis`, `mul`, `zxx`.
+  - `needs_translation(&Need) -> bool` con `Need { selected_lang: Option<String>, selected_is_text: bool, other_langs: Vec<Option<String>>, target: String, available: bool }` (`available` = file locale e niente TV): vero solo con le quattro condizioni del design.
+  - `decide(&Inputs) -> AutoAction` con `AutoAction { Nothing, Ask, Start }` e `Inputs { needed, option_on, never_ask, engine_ready, dialog_open, file: FileState }`, `FileState { asked, declined, took_over, started }`: Ask solo a opzione spenta, mai due volte per file, mai con un dialogo aperto; Start solo a opzione accesa e motore pronto; niente dopo `took_over`.
+  - `position_covered(covered: &[(f64, f64)], position: f64) -> bool` con la tolleranza `planner::GAP_EPS`.
+  - Test: tag sconosciuti, stessa lingua con codici diversi (`eng`/`en`), traccia nella lingua di destinazione già presente, sottotitoli a immagini, "No" e "Non chiedere più", motore non pronto con opzione accesa (nessun Ask), posizione al bordo di un tratto.
+- [ ] Impostazioni nel nucleo: `translate_auto: bool` e `translate_never_ask: bool` in `core/src/settings.rs`, entrambi `false` in `for_language`; test che il file salvato e riletto li conservi e che un file vecchio senza i campi si legga con `false`
+- [ ] Finestra di conferma con casella "Non chiedere più"
+  - `confirm::show_with_check(owner, text, buttons, check: &str) -> windows::core::Result<(bool, bool)>` (risposta, casella) e `dialogs::ask_with_check(...) -> (bool, bool)` con ripiego senza casella su `MessageBoxW`; nuovo `Buttons::Translate` con etichette `translate_ask_yes` / `translate_ask_no`.
+  - La casella sta tra il testo e i pulsanti in `Layout`; il Tab passa per tre fermate; Spazio cambia la casella.
+  - Test del layout (casella sotto il testo, sopra i pulsanti, finestra più alta di `BUTTON_H` più la casella); prova visiva catturando la finestra.
+- [ ] Motore pronto senza dialoghi
+  - `engine_ready(engine, gpu: Option<Gpu>, missing_local: bool, online_usable: bool, notice_ok: bool) -> bool` in `auto.rs`, con test; la GPU si rileva una volta per sessione su un thread (`TranslateEvent::Gpu(Gpu)`), finché non è nota il motore locale non è pronto.
+  - L'avvio automatico non passa dal ramo di `translate_launch` che apre `translation_setup`.
+- [ ] Flusso domanda e avvio in `windows/src/app/auto_translate_ui.rs`
+  - `auto_check()` chiamato da `on_loaded`, da `on_state` (dopo `translate_state`) e quando la traccia generata ottiene la lingua (`SpeechEvent::Track` e `Cached`); applica `decide`.
+  - Ask: thread con `dialogs::ask_with_check`, risposta come `TranslateEvent::AutoAnswer { path, yes, never }`. No: `declined` per il file; casella spuntata: `translate_never_ask = true` salvato.
+  - Sì (e accensione dalle impostazioni): `translate_auto = true` salvato e avvio con il segno `enabling`. `Finished` con `Declined`, `Cancelled` o `Failed(Download)` di una corsa `enabling`, o `SetupDone(None)` mentre `enabling`, riportano `translate_auto = false` e salvano. Motore locale senza scheda dedicata: si apre `translation_setup` e, se completato, il motore diventa `Online`.
+  - Fermare a mano una traduzione automatica (menu Traduci) segna `took_over` per il file: nulla riparte né si riseleziona fino al prossimo caricamento.
+  - Test sulle transizioni dello stato per file che non richiedono la finestra (funzioni in `auto.rs`).
+- [ ] Nascondere l'originale durante l'attesa
+  - `Player::set_subtitle_visibility(&self, visible: bool) -> Result<()>` in `core/src/player.rs` (proprietà `sub-visibility`, nessuna scrittura in `FilePrefs`), rimessa visibile a ogni caricamento di file; test d'integrazione che legge la proprietà.
+  - All'avvio automatico: nascosta; a `TrackAdded` con id della traccia tradotta: selezionata via `swap_track` e di nuovo visibile; a `Finished` non riuscito, annullamento o `auto_user_chose_subtitle()`: visibile subito, `took_over` per il file, la traccia tradotta arriva senza selezione.
+- [ ] Traduzioni già salvate all'apertura
+  - `translate::check_cache(dirs, media, target, source_tag) -> Option<PathBuf>` su un thread, evento `TranslateEvent::Cached { path, srt, target }`; per le tracce del video il tag si ricava come in `translate_resolve_source` (`e<ff_index>` o `file_tag`), per i generati dalla chiave della voce generata quando compare.
+  - La traccia si aggiunge sempre, selezionata solo con l'opzione accesa (e poi riprende la traduzione di ciò che manca); conta come traccia nella lingua di destinazione per la domanda.
+  - Test con una cache finta in una cartella temporanea, come in `translate.rs`.
+- [ ] Indicatore "Traduzione dei sottotitoli…"
+  - Il worker manda `TranslateEvent::Covered { session, ranges }` a ogni passo; l'indicatore si vede se una traduzione automatica è in corso e `position_covered` è falso.
+  - Nuova `Glass` in `ui/scene.rs` con anello che gira e testo `translate_working`, alimentata da `Ui::set_working(Option<&str>) -> bool`; timer suo (circa 30 fps) solo mentre è visibile.
+  - Posizione: in basso al centro, sopra la zona dei sottotitoli (`bar_top_inset_px` quando i controlli sono visibili), lontano da bussola e OSD; in Picture-in-Picture solo se non sta stretto. Decidere guardandolo con catture.
+- [ ] Impostazioni: `RowId::TranslateAuto = 20`, interruttore dopo `TranslationService` con il suggerimento sul credito (verificare che le righe a interruttore disegnino il suggerimento, altrimenti aggiungerlo); accenderlo con il motore non pronto avvia lo stesso flusso del "Sì"; aggiornare le liste dei test di `rows_for`
+- [ ] Testi nelle dieci lingue (Codex, poi `cargo build` che controlla chiavi e segnaposto)
+- [ ] Verifica: test e clippy; prove reali con un video con sottotitoli inglesi incorporati, uno con sottotitoli generati in inglese e uno già in italiano (nessuna domanda); domanda, "No", "Non chiedere più", "Sì" con configurazione annullata (opzione di nuovo spenta); nessun sottotitolo originale visibile durante l'attesa; indicatore dopo un salto avanti; riapertura con traduzione già salvata
+- [ ] Documentazione: `docs/windows-app-spec.md` (traduzione automatica) e `docs/verifiche-utente.md` per le prove sui film veri
+
+### Funzioni dal secondo confronto con VLC e gli altri lettori (3.V–3.Z)
+
+- Richiesta del 2026-12-18, dopo il confronto aggiornato (`docs/confronto-vlc.md`): le lacune rimaste rispetto a VLC che contano (sottotitoli da internet, apri un indirizzo, passthrough) e le idee consigliate dagli altri lettori (salta l'intro, prossimo episodio, riconoscimento degli episodi, timer di spegnimento, due sottotitoli, statistiche, velocità ricordata), più tre scelte dell'utente: sincronizzazione automatica dei sottotitoli e immagine più nitida, entrambe con uno studio prima, e telecomando dal telefono.
+- Valgono le regole dell'interfaccia della 3.O: nessun pulsante nuovo nella barra (tranne quelli che compaiono solo quando servono, come "Salta intro"), primo livello del menu che non cresce, al massimo 8 voci per sottomenu oltre alle tracce, stato visibile e annullabile con un'azione, impostazioni solo per le scelte che valgono per tutti i file, prova d'uso con catture a 1366×768 e al 200% alla fine di ogni sezione.
+- Dove vanno le voci nuove:
+  - Riproduzione: Timer di spegnimento ▸ e Telecomando dal telefono… (da 5 a 7 voci).
+  - Sottotitoli: oggi è già vicino al limite. Dimensione, Sfondo scuro e Mantieni lo stile passano in un sottomenu Aspetto ▸; così entrano Cerca online…, Secondo sottotitolo ▸ e Sincronizza con l'audio.
+  - Video: Immagine più nitida ▸ e Statistiche.
+  - Apri: "Apri recenti ▸" diventa "Apri ▸" con Indirizzo… in cima e poi i recenti; "Apri file…" resta al primo livello.
+  - Audio: niente di nuovo nel menu; il passthrough sta nelle impostazioni.
+- Tasti: Ctrl+L apri indirizzo e Ctrl+V incolla un indirizzo nella finestra; Ctrl+I statistiche. Il tasto di "Salta intro" si sceglie tra quelli liberi (C, E, T, U, V, X, Y) nella prova d'uso. Tutti nella tabella di `input.rs`, quindi anche nel riquadro F1.
+- Ogni sezione finisce con testi nelle dieci lingue (Codex), `docs/windows-app-spec.md` aggiornato, le prove che richiedono l'utente in `docs/verifiche-utente.md`, sito e note di rilascio.
+
+### 3.V Serie: episodi, salta l'intro, prossimo episodio, timer
+
+- Riconoscimento degli episodi nel nucleo: stagione ed episodio letti dai nomi (`S01E02`, `s1e2`, `1x02`, "Episodio 2", "Ep. 2", anche con il titolo della serie davanti), con test su nomi veri e casi ambigui (anni come 1080 o 2024, risoluzioni, `x264`). Serve all'ordine della cartella quando l'ordine naturale sbaglia, alle etichette del pannello playlist ("S01E04 · titolo") e al prossimo episodio.
+- Salta l'intro, il riassunto e i titoli di coda, prima fase: dai capitoli. Titoli riconosciuti in più lingue (intro, opening, OP, sigla, recap, previously, riassunto, "nelle puntate precedenti", credits, ending, ED, outro, titoli di coda); elenco nel nucleo con test. Dentro uno di questi capitoli compare un pulsante "Salta intro" / "Salta riassunto" / "Salta i titoli" in basso a destra, sopra la barra, anche a comandi nascosti, per tutta la durata del capitolo. Impostazione "Salta intro e titoli": Chiedi (predefinito, il pulsante) · Automatico (salta dopo 3 s con un messaggio e Annulla) · Mai.
+- Seconda fase, per i file senza capitoli: "Segna l'intro" (menu Riproduzione o tasto) su un episodio; Lanterna ricorda l'impronta dell'audio di quel tratto e lo cerca nei primi minuti degli altri episodi della cartella, come Intro Skipper di Jellyfin. Si fa solo dopo una prova che misura affidabilità e tempo, con l'audio estratto da libmpv o dall'`ffmpeg.exe` incluso e senza librerie nuove pesanti.
+- Prossimo episodio: all'inizio del capitolo dei titoli di coda, o negli ultimi 15 s se non ci sono capitoli, una scheda con miniatura, "Prossimo: S01E05" e un conto alla rovescia di 10 s, con Riproduci ora e Annulla; Annulla lascia finire il file e poi si ferma. Solo se il file successivo della playlist è un episodio successivo della stessa serie; per gli altri file la playlist va avanti come oggi. Impostazione "Prossimo episodio automatico" (accesa).
+- Timer di spegnimento (Riproduzione ▸ Timer di spegnimento ▸): Spento · 15 · 30 · 60 · 90 min · Alla fine di questo file · Alla fine della playlist; poi, scelta ricordata: Metti in pausa · Chiudi Lanterna · Sospendi il PC · Spegni il PC. Il volume scende negli ultimi 10 s. Per sospendere o spegnere, un conto alla rovescia di 30 s a schermo intero con Annulla. Il timer attivo si vede nel menu con i minuti rimasti e con un messaggio a ogni cambio; il prossimo episodio automatico rispetta il timer.
+
+- [ ] Nucleo: riconoscimento degli episodi con test; uso nell'ordine della cartella e nelle etichette della playlist
+- [ ] Nucleo: titoli dei capitoli da saltare in più lingue, con test; impostazioni "Salta intro e titoli" e "Prossimo episodio automatico"
+- [ ] Windows: pulsante "Salta …" con le tre modalità, tasto, accessibilità
+- [ ] Windows: scheda del prossimo episodio con conto alla rovescia
+- [ ] Windows: timer di spegnimento con le quattro azioni, discesa del volume e conto alla rovescia annullabile per sospensione e spegnimento
+- [ ] Prova preliminare per "Segna l'intro": impronta dell'audio su una stagione vera (intro in posizioni diverse, episodi con e senza riassunto); affidabilità e tempo misurati. Decisioni annotate qui; se il risultato non è buono, questa parte si ferma
+- [ ] Windows: "Segna l'intro" e ricerca negli altri episodi della cartella (solo se la prova è riuscita)
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente
+- [ ] Verifica: test e clippy; prova reale con una serie con capitoli e una senza; timer con pausa e chiusura (sospensione e spegnimento solo fino al conto alla rovescia, poi Annulla); prova d'uso della 3.O; avvio invariato
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.W Sottotitoli: da internet, due insieme, sincronizzazione automatica
+
+- Sottotitoli da internet con OpenSubtitles (API REST di opensubtitles.com). Ricerca per impronta del file (`moviehash`) e per nome, nelle lingue preferite; i risultati con l'impronta uguale vanno in cima perché sono già a tempo. Per scaricare serve un account dell'utente (gratuito, con un limite giornaliero): nome e password vanno in Gestione credenziali di Windows (`credential.rs`), mai nel file delle impostazioni. La chiave dell'app va richiesta a OpenSubtitles: verificare le condizioni per un'app open source, che non può tenerla segreta.
+- Uso: Sottotitoli ▸ Cerca online… apre un pannello con lingua, risultati (nome, lingua, a tempo o no, scaricamenti) e Scarica. Il file scaricato va accanto al video se la cartella è scrivibile, altrimenti nella cache di Lanterna, e diventa la traccia scelta. Se non c'è niente, il pannello propone "Genera con l'IA" (3.R). Ricerca automatica quando manca un sottotitolo nella lingua preferita: opzione spenta di base, perché manda a OpenSubtitles impronta e nome del file.
+- Due sottotitoli insieme: Sottotitoli ▸ Secondo sottotitolo ▸ (Nessuno e le tracce, comprese quelle generate e tradotte), con `secondary-sid`. Il secondo sta sopra il primo, più piccolo, e segue lo spostamento sopra la barra; ha il suo ritardo e si ricorda per file. Con una traduzione attiva, una voce "Mostra anche l'originale" mette l'originale come secondo sottotitolo: utile a chi studia le lingue.
+- Sincronizzazione automatica con l'audio, con uno studio prima. Deve correggere un ritardo fisso, una deriva (sottotitoli per 25 fps su un video a 23,976) e i tagli (versioni con pubblicità o scene diverse). Strade da confrontare:
+  - alass come libreria Rust (`alass-core`, GPL-3.0 come Lanterna), con il riconoscimento della voce che usa già;
+  - allineamento ai tratti di parlato che Lanterna sa già trovare (VAD di whisper.cpp) o al testo riconosciuto da whisper, senza dipendenze nuove;
+  - ffsubsync scartato in partenza: è Python.
+- Se lo studio va bene: Sottotitoli ▸ Sincronizza con l'audio, con avanzamento e Annulla; il file originale non si tocca, la versione sincronizzata va in cache e si ricorda per file; un messaggio dice di quanto è stato spostato, con "Annulla la sincronizzazione".
+
+- [ ] Riordino del sottomenu Sottotitoli con Aspetto ▸, con test di `menu::build`
+- [ ] Nucleo: client OpenSubtitles (ricerca, accesso, scaricamento, limiti e errori), impronta del file, con test su risposte registrate
+- [ ] Windows: pannello Cerca online, account nelle impostazioni con Gestione credenziali, ricerca automatica facoltativa, ripiego su "Genera con l'IA"
+- [ ] Nucleo e Windows: secondo sottotitolo con ritardo, posizione, memoria per file e "Mostra anche l'originale"
+- [ ] Studio della sincronizzazione automatica: alass e allineamento al parlato su campioni con ritardo fisso, deriva 25/23,976 e tagli, più due film veri; precisione, tempo, memoria e peso misurati. Decisioni annotate qui; senza un risultato buono la sincronizzazione si ferma qui
+- [ ] Windows: Sincronizza con l'audio, con cache, memoria per file e annullamento (solo se lo studio è riuscito)
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente (accesso a OpenSubtitles con il suo account)
+- [ ] Verifica: test e clippy; prova reale di ricerca e scaricamento, due sottotitoli con un file tradotto, sincronizzazione sui campioni dello studio; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.X Indirizzi, passthrough, statistiche e velocità
+
+- Apri un indirizzo: Apri ▸ Indirizzo… (Ctrl+L) con una casella; Ctrl+V nella finestra o nella schermata vuota apre subito un indirizzo copiato. Solo `http` e `https` (anche HLS e DASH); gli altri schemi si rifiutano. YouTube e yt-dlp restano esclusi. Gli indirizzi entrano nei recenti e nella ripresa (chiave = indirizzo); niente anteprime sulla barra per i flussi in diretta e per quelli senza durata. Errori di rete con un messaggio chiaro, non una finestra vuota.
+- Passthrough: impostazione "Audio all'amplificatore (passthrough)" spenta di base, con `audio-spdif` per AC3, E-AC3, DTS, DTS-HD e TrueHD. Ha senso solo con un'uscita HDMI o S/PDIF verso un amplificatore: il volume di Lanterna in quel caso non agisce, e il menu lo dice. Per la prova serve l'impianto dell'utente.
+- Statistiche tecniche (Video ▸ Statistiche, Ctrl+I): un pannello di vetro dell'app, non l'overlay di mpv (non dipende da Lua né dall'OSD di mpv), con file, contenitore, codec video e audio, risoluzione, fotogrammi al secondo, HDR e Dolby Vision, bitrate, decodifica hardware in uso, fotogrammi persi e scartati, sincronia audio-video, uscita audio. Aggiornato una volta al secondo solo mentre è aperto; un pulsante copia tutto negli appunti, per le segnalazioni.
+- Velocità ricordata: prima verificare cosa fa oggi Lanterna al cambio di file e alla riapertura. Obiettivo: nella stessa playlist il file successivo tiene la velocità; ogni file ricorda la sua velocità come i ritardi; un file nuovo aperto da fuori parte a 1×.
+
+- [ ] Verifica del comportamento attuale della velocità; decisione annotata qui
+- [ ] Nucleo: ripresa e recenti con indirizzi; velocità per file; impostazione del passthrough; con test
+- [ ] Windows: Apri ▸ Indirizzo…, Ctrl+L e Ctrl+V, errori di rete
+- [ ] Windows: passthrough nelle impostazioni e avviso sul volume
+- [ ] Windows: pannello delle statistiche con copia negli appunti
+- [ ] Windows: velocità ricordata secondo la decisione
+- [ ] Testi nelle dieci lingue, documentazione, verifiche dell'utente (passthrough con il suo amplificatore)
+- [ ] Verifica: test e clippy; prova reale con un MP4 e una lista HLS da indirizzo, statistiche su un 4K HDR e su un file con decodifica software; prova d'uso della 3.O; avvio invariato
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.Y Telecomando dal telefono
+
+- Uso: Riproduzione ▸ Telecomando dal telefono… apre un pannello con un codice QR e l'indirizzo; il telefono lo apre nel browser, senza app. Spento finché l'utente non lo apre; si spegne chiudendo Lanterna o dal pannello, che mostra i telefoni collegati.
+- Riusa il server HTTP e la regola del firewall del cast (3.L), con la stessa richiesta prima di aprire la porta e l'avviso sulle reti pubbliche. Solo rete locale; ogni sessione ha un codice casuale nell'indirizzo (nel QR), senza il quale il server non risponde; nuovo codice a ogni apertura.
+- Pagina piccola incorporata nell'eseguibile (HTML, CSS e JavaScript, nessuna libreria esterna), con la grafica dell'app e le lingue dell'app: titolo e miniatura, play/pausa, −10/+10 s, barra di avanzamento, volume, file precedente e successivo, tracce audio e sottotitoli, velocità, schermo intero, "Salta intro" quando compare. Stato aggiornato dal PC in tempo reale (eventi dal server), comandi che rispondono in meno di 200 ms in rete locale.
+- Codice QR generato in Rust con un crate piccolo e con licenza compatibile; peso misurato.
+
+- [ ] Nucleo: comandi e stato del telecomando sopra il server HTTP esistente, codice di sessione, con test
+- [ ] Pagina del telecomando incorporata, con le lingue dell'app; prova su un telefono Android e su un iPhone (verifiche dell'utente)
+- [ ] Windows: pannello con QR, telefoni collegati, firewall e spegnimento
+- [ ] Testi nelle dieci lingue, documentazione
+- [ ] Verifica: test e clippy; prova reale dal telefono dell'utente; codice sbagliato rifiutato; nessuna porta aperta con il telecomando spento; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
+### 3.Z Immagine più nitida
+
+- Obiettivo: video a bassa risoluzione (480p, 720p, 1080p) più nitidi su schermi grandi o 4K, senza artefatti e senza scatti. Si decide tutto con uno studio prima.
+- Strade da confrontare:
+  - gli scaler di alta qualità già in libplacebo (`ewa_lanczossharp`, profilo `high-quality` di `gpu-next`): peso nullo;
+  - shader di ingrandimento caricati con `glsl-shaders`: FSRCNNX, RAVU, Anime4K (animazione), FSR 1 di AMD e NIS di NVIDIA in versione shader; licenze da verificare una per una.
+- Escluso il 2026-12-18: RTX Video Super Resolution (e l'equivalente Intel), perché l'utente non ha una GPU NVIDIA per provarla.
+- Misure: qualità a confronto su catture uguali, carico della GPU, consumo, fotogrammi persi sulla RX 6700 XT e su una GPU integrata; tempo di compilazione degli shader alla prima apertura e con la cache.
+- PC di prova: il PC Windows dell'utente (RX 6700 XT) e il suo MacBook Pro. Sul Mac si provano gli stessi scaler e shader con mpv per macOS e le stesse opzioni di libplacebo, finché l'app macOS (Fase 4) non è pronta; serve anche come caso del portatile a batteria (consumo e spegnimento automatico). Le misure del Mac non sostituiscono quelle di una GPU integrata sotto Windows.
+- Se lo studio va bene: Video ▸ Immagine più nitida ▸ con pochi profili (Spenta · Naturale · Nitida · Animazione) e il predefinito nelle impostazioni; si spegne da solo con la batteria del portatile e sulle GPU troppo deboli, con un messaggio.
+
+- [ ] Studio: confronto delle strade su video 480p, 720p e 1080p su schermo 4K (film e animazione), con catture e misure; licenze degli shader verificate. Decisioni annotate qui; senza un risultato buono la sezione si ferma qui
+- [ ] Windows: profili nel menu Video e nelle impostazioni, spegnimento automatico con batteria o GPU debole (solo se lo studio è riuscito)
+- [ ] Testi nelle dieci lingue, documentazione, licenze degli shader inclusi nelle note di terze parti
+- [ ] Verifica: test e clippy; prova reale dei profili con catture; carico misurato; avvio invariato; prova d'uso della 3.O
+- [ ] Sito e note di rilascio aggiornati
+
 ## Fase 4 — Interfaccia macOS (`macos/`)
 
 - Richiede il Mac per compilare e provare.

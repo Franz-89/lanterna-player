@@ -113,7 +113,7 @@ pub const TOP_PAD_X: f32 = 24.0;
 pub const TOP_TITLE_Y: f32 = 13.0;
 
 // ---- OSD, glyph, tooltip, empty state
-pub const OSD_W: f32 = 520.0;
+pub const OSD_W: f32 = 760.0;
 pub const OSD_TOP: f32 = 20.0;
 pub const OSD_PILL_H: f32 = 44.0;
 pub const OSD_PAD_X: f32 = 20.0;
@@ -185,6 +185,8 @@ pub const OSD_FADE_IN: Duration = Duration::from_millis(150);
 pub const OSD_HOLD: Duration = Duration::from_millis(1000);
 /// Error messages stay long enough to be read.
 pub const OSD_HOLD_ERROR: Duration = Duration::from_millis(4000);
+/// Whole-sentence notices (slow PC, missing file of a 360 recording).
+pub const OSD_HOLD_NOTICE: Duration = Duration::from_millis(8000);
 pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
 /// Animated return of a 360 view to its initial direction.

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::formats::{MediaKind, is_media_file, kind_of_path};
+use crate::insta360::{lrv_original_of, primary_of};
 pub use crate::formats::{is_video_file, VIDEO_EXTENSIONS};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
@@ -47,6 +48,12 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
         }
     }
     s
+}
+
+/// An Insta360 file that folder playlists leave out because another entry stands for it: the `_10_`
+/// file of a pair (its `_00_` file exists) or an LRV preview (its `VID_..._00_` recording exists).
+fn is_hidden_insta360(path: &Path) -> bool {
+    primary_of(path) != path || lrv_original_of(path).is_some_and(|original| original.is_file())
 }
 
 /// How playback repeats. `File` is exposed for the caller to handle through mpv's `loop-file`.
@@ -104,14 +111,19 @@ impl FolderPlaylist {
 
     /// Builds the playlist for `path`. Unknown extensions use video siblings.
     /// An unreadable folder yields a one-item playlist.
+    ///
+    /// The `_10_` file of an Insta360 pair stands for its `_00_` file (see [`primary_of`]): the pair is one
+    /// playlist entry, and opening either file makes the `_00_` file current. An LRV preview whose
+    /// `VID_..._00_` recording is in the folder is hidden too; opening the LRV itself keeps it in the list.
     pub fn for_file(path: &Path) -> FolderPlaylist {
+        let path = &primary_of(path);
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
         let mut items: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
-                    .filter(|p| kind_of_path(p) == Some(kind) && p.is_file())
+                    .filter(|p| kind_of_path(p) == Some(kind) && p.is_file() && !is_hidden_insta360(p))
                     .collect()
             })
             .unwrap_or_default();
@@ -132,13 +144,19 @@ impl FolderPlaylist {
     /// Builds a playlist in input order, keeping only supported audio and video extensions.
     /// The first supported item becomes current.
     pub fn from_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
-        let items = paths
-            .into_iter()
-            .filter_map(|path| {
-                let path = path.as_ref();
-                is_media_file(path).then(|| path.to_path_buf())
-            })
-            .collect();
+        let mut items: Vec<PathBuf> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for path in paths {
+            let path = path.as_ref();
+            if !is_media_file(path) {
+                continue;
+            }
+            // Both files of an Insta360 pair are one entry.
+            let path = primary_of(path);
+            if !crate::insta360::is_insta360_name(&path) || seen.insert(path.clone()) {
+                items.push(path);
+            }
+        }
         Self::new(items, 0)
     }
 
@@ -268,6 +286,51 @@ mod tests {
         assert_eq!(natural_cmp("a01", "a1"), Ordering::Equal);
         assert_eq!(natural_cmp("a", "ab"), Ordering::Less);
         assert_eq!(natural_cmp("file99999999999999999999", "file100000000000000000000"), Ordering::Less);
+    }
+
+    #[test]
+    fn the_two_files_of_an_insta360_pair_are_one_playlist_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a0, a1, b0, b1, lone] = ["VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_00_002.insv", "VID_2_10_002.insv", "VID_3_10_003.insv"]
+            .map(|n| touch(dir.path(), n));
+        // Opening the second file of a pair makes the first one current.
+        let list = FolderPlaylist::for_file(&a1);
+        assert_eq!(list.items(), [a0.clone(), b0.clone(), lone.clone()]);
+        assert_eq!(list.current(), Some(a0.as_path()));
+        // A selection holding both files, in any order, has one entry per pair.
+        let sel = FolderPlaylist::from_files([&b1, &a1, &a0, &lone]);
+        assert_eq!(sel.items(), [b0, a0, lone]);
+    }
+
+    #[test]
+    fn an_lrv_preview_is_hidden_next_to_its_recording_but_stays_when_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let [v0, _v1, lrv, other] = ["VID_20250101_100000_00_001.insv", "VID_20250101_100000_10_001.insv", "LRV_20250101_100000_11_001.insv", "zz clip.mp4"]
+            .map(|n| touch(dir.path(), n));
+        touch(dir.path(), "LRV_20250101_100000_11_001.lrv");
+        // Pair, both previews and another video: two entries.
+        let list = FolderPlaylist::for_file(&v0);
+        assert_eq!(list.items(), [v0.clone(), other.clone()]);
+        // Opening a hidden file keeps it as the current entry and navigation still works.
+        let mut list = FolderPlaylist::for_file(&lrv);
+        assert_eq!(list.items(), [lrv.clone(), v0.clone(), other.clone()]);
+        assert_eq!(list.current(), Some(lrv.as_path()));
+        assert_eq!(list.next(), Some(v0.as_path()));
+        assert_eq!(list.previous(), Some(lrv.as_path()));
+        // Opening the `_10_` file makes the `_00_` file current, as the player loads it.
+        let list = FolderPlaylist::for_file(&dir.path().join("VID_20250101_100000_10_001.insv"));
+        assert_eq!(list.current(), Some(v0.as_path()));
+        assert_eq!(list.items().len(), 2);
+    }
+
+    #[test]
+    fn an_lrv_preview_without_its_recording_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let lrv = touch(dir.path(), "LRV_20250101_100000_11_001.insv");
+        let other = touch(dir.path(), "VID_20250101_100000_00_002.insv");
+        let list = FolderPlaylist::for_file(&other);
+        assert_eq!(list.items(), [lrv.clone(), other]);
+        assert_eq!(FolderPlaylist::for_file(&lrv).current(), Some(lrv.as_path()));
     }
 
     #[test]
