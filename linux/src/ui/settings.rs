@@ -4,6 +4,7 @@
 //! [`Change`]s it reports; `panel.rs` draws it.
 
 use lanterna_core::cast::Quality;
+use lanterna_core::settings::WindowSize;
 use lanterna_core::{Settings, SubtitleMode};
 
 use super::layout::Rect;
@@ -19,6 +20,7 @@ pub enum RowId {
     SubtitleMode,
     RememberPosition,
     HardwareDecoding,
+    WindowSize,
     SeekStep,
     VolumeStep,
     CastQuality,
@@ -144,6 +146,23 @@ const CAST_QUALITIES: [(Quality, strings::Key); 4] = [
     (Quality::P720, strings::Key::CastQuality720),
     (Quality::P2160, strings::Key::CastQuality2160),
 ];
+/// The window-size choices, in the order of the stepper.
+const WINDOW_SIZES: [WindowSize; 4] = [
+    WindowSize::Half,
+    WindowSize::Original,
+    WindowSize::Double,
+    WindowSize::Custom,
+];
+
+fn window_size_label(size: WindowSize) -> &'static str {
+    match size {
+        WindowSize::Half => strings::window_size_half(),
+        WindowSize::Original => strings::window_size_original(),
+        WindowSize::Double => strings::window_size_double(),
+        WindowSize::Custom => strings::window_size_custom(),
+    }
+}
+
 const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
 
 /// Choices of a language row (the languages, then "Nessuna") and the one matching `current`
@@ -274,6 +293,21 @@ pub fn rows_for(s: &Settings) -> Vec<Row> {
             },
         },
         Row {
+            id: RowId::WindowSize,
+            label: strings::setting_window_size(),
+            hint: Some(strings::setting_window_size_hint()),
+            control: Control::Stepper {
+                options: WINDOW_SIZES
+                    .iter()
+                    .map(|size| window_size_label(*size).to_string())
+                    .collect(),
+                selected: WINDOW_SIZES
+                    .iter()
+                    .position(|size| *size == s.window_size)
+                    .unwrap_or(1),
+            },
+        },
+        Row {
             id: RowId::SeekStep,
             label: strings::setting_seek_step(),
             hint: None,
@@ -336,6 +370,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SubtitleMode => s.subtitle_mode = MODES.get(c.index).copied().unwrap_or_default(),
         RowId::RememberPosition => s.remember_position = c.index == 1,
         RowId::HardwareDecoding => s.hardware_decoding = c.index == 1,
+        RowId::WindowSize => s.window_size = WINDOW_SIZES.get(c.index).copied().unwrap_or_default(),
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::CastQuality => {
@@ -636,6 +671,7 @@ mod tests {
             hardware_decoding: true,
             seek_step_secs: 10,
             volume_step: 2,
+            window_size: WindowSize::Double,
             ..Settings::default()
         };
         let rows = rows_for(&s);
@@ -649,11 +685,15 @@ mod tests {
         assert_eq!(rows[3].selected(), 1);
         assert_eq!(rows[4].selected(), 0);
         assert_eq!(rows[5].selected(), 1);
-        assert_eq!(rows[6].selected_label(), "10 s");
-        assert_eq!(rows[7].selected_label(), "2 %");
-        assert_eq!(rows[8].id, RowId::CastQuality);
+        assert_eq!(rows[6].id, RowId::WindowSize);
+        assert_eq!(rows[6].label, strings::setting_window_size());
+        assert_eq!(rows[6].hint, Some(strings::setting_window_size_hint()));
+        assert_eq!(rows[6].selected_label(), strings::window_size_double());
+        assert_eq!(rows[7].selected_label(), "10 s");
+        assert_eq!(rows[8].selected_label(), "2 %");
+        assert_eq!(rows[9].id, RowId::CastQuality);
         assert_eq!(
-            rows[8].selected_label(),
+            rows[9].selected_label(),
             strings::text(strings::Key::CastQualityAuto)
         );
     }
@@ -661,7 +701,7 @@ mod tests {
     #[test]
     fn the_cast_quality_row_saves_the_choice() {
         let mut s = Settings::default();
-        assert_eq!(rows_for(&s)[8].option_count(), 4);
+        assert_eq!(rows_for(&s)[9].option_count(), 4);
         for (index, quality) in [
             (1, Quality::P1080),
             (2, Quality::P720),
@@ -671,7 +711,26 @@ mod tests {
             let row = RowId::CastQuality;
             assert!(apply_change(&mut s, Change { row, index }));
             assert_eq!(s.cast_quality, quality);
-            assert_eq!(rows_for(&s)[8].selected(), index);
+            assert_eq!(rows_for(&s)[9].selected(), index);
+        }
+    }
+
+    #[test]
+    fn window_size_defaults_to_original_and_every_choice_is_written() {
+        let rows = rows_for(&Settings::default());
+        assert_eq!(rows[6].option_count(), 4);
+        assert_eq!(rows[6].selected_label(), strings::window_size_original());
+        for (index, size) in WINDOW_SIZES.into_iter().enumerate() {
+            let mut s = Settings::default();
+            let changed = apply_change(
+                &mut s,
+                Change {
+                    row: RowId::WindowSize,
+                    index,
+                },
+            );
+            assert_eq!(s.window_size, size);
+            assert_eq!(changed, size != WindowSize::Original);
         }
     }
 
@@ -809,9 +868,9 @@ mod tests {
             "Shift+Tab wraps through the close button"
         );
         p.key(PanelKey::Tab { backwards: true });
-        assert_eq!(p.focus, Stop::Row(8), "and then to the last row");
+        assert_eq!(p.focus, Stop::Row(9), "and then to the last row");
         p.key(PanelKey::Up);
-        assert_eq!(p.focus, Stop::Row(7));
+        assert_eq!(p.focus, Stop::Row(8));
         assert_eq!(
             p.key(PanelKey::Left),
             Outcome::Changed(Change {

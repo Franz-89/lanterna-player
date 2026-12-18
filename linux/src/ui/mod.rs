@@ -217,10 +217,10 @@ pub fn stop_previews() {
 }
 
 /// Stops the TV if one is playing the file (main thread): call when the application shuts down.
-/// Waits a few seconds at most.
-pub fn stop_cast() {
+/// Waits a few seconds at most, one when the session is ending (`session_ending`).
+pub fn stop_cast(session_ending: bool) {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
-        inner.cast_shutdown();
+        inner.cast_shutdown(session_ending);
     }
 }
 
@@ -888,7 +888,7 @@ impl Inner {
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
             Update::Tracks => {}
-            Update::Ready | Update::Error(_) => {}
+            Update::Ready | Update::Error(_) | Update::Settings => {}
         }
     }
 

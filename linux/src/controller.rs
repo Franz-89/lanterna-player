@@ -265,6 +265,8 @@ pub enum Update {
     SubtitlesLoaded(bool),
     /// The 360 projection of the open file changed (detected, or chosen from the menu).
     Projection(Projection),
+    /// The settings changed: [`Controller::settings`].
+    Settings,
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -758,6 +760,7 @@ impl Controller {
         }
         self.run("update settings", None, move |p| p.update_settings(new));
         self.schedule_save();
+        self.notify(&Update::Settings);
     }
 
     /// Keeps the subtitles above the bar: `inset_px` is the height of the strip at the bottom of the
@@ -795,6 +798,19 @@ impl Controller {
         }
         if let Err(e) = self.settings.borrow().save(&self.config_dir) {
             eprintln!("lanterna: cannot save settings: {e}");
+        }
+    }
+
+    /// Writes the settings (with the window size, if known) and the resume position now, and
+    /// changes nothing else: unlike `save_on_close` it can be followed by playback going on, for
+    /// example when a logout that was announced gets cancelled.
+    pub fn checkpoint(&self, window: Option<WindowGeometry>) {
+        if window.is_some() {
+            self.settings.borrow_mut().window = window;
+        }
+        self.write_settings();
+        if let Some(player) = self.player() {
+            player.save_resume_now();
         }
     }
 

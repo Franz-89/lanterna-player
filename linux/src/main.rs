@@ -12,6 +12,7 @@ mod menu;
 mod mime;
 mod mpris;
 mod portal;
+mod session_end;
 mod startup;
 mod strings;
 mod theme;
@@ -150,8 +151,12 @@ fn main() -> glib::ExitCode {
         move |app, files, _| show(app, &session, files.first(), measure, has_file)
     });
     app.connect_shutdown(move |_| {
-        // The TV stops before the process goes (a few seconds at most).
-        ui::stop_cast();
+        // The TV stops before the process goes. On a normal close it has its own few seconds before
+        // the cleanup deadline starts; when the session is ending that deadline already runs, so
+        // the TV gets less and the resume position is still saved in time.
+        ui::stop_cast(session_end::deadline_armed());
+        // Whatever started the exit, the cleanup below has a deadline until it is done.
+        session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
         ui::stop_previews();
         if let Some(desktop) = session.desktop.take() {
@@ -165,27 +170,23 @@ fn main() -> glib::ExitCode {
         // Before the player: the start-up thread must not create or open anything from here on.
         session.startup.quit();
         session.controller.shutdown();
+        session_end::cleanup_done();
     });
-
-    // SIGTERM and SIGINT close the window like the close button does, so size and volume are saved.
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        let app = app.clone();
-        on_unix_signal(signal, move || match app.active_window() {
-            Some(window) => window.close(),
-            None => app.quit(),
-        });
-    }
 
     // Another instance already running means this process only forwards its file and exits.
     if app.register(gio::Cancellable::NONE).is_ok() {
         startup.decide(!app.is_remote());
+        // Only the instance that stays alive persists anything: a forwarding one has stale data.
+        if !app.is_remote() {
+            session_end::install(&app, &controller);
+        }
     }
     app.run_with_args(&args)
 }
 
 /// Runs `handler` on the main loop whenever the process gets `signal`. The glib bindings do not
 /// wrap `g_unix_signal_add`, so it is called directly; the handler lives as long as the process.
-fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
+pub(crate) fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
     unsafe extern "C" fn trampoline(data: *mut std::ffi::c_void) -> std::ffi::c_int {
         // SAFETY: `data` is the leaked `Box<Box<dyn Fn()>>` made below, never freed; the source
         // is attached to the default context, so this runs on the main thread that created it.
@@ -332,11 +333,23 @@ fn show(
     });
 
     let controller = session.controller.clone();
+    let size_controller = controller.clone();
     controller.subscribe({
         let (window, quit_app) = (window.clone(), app.clone());
         move |_, update| match update {
             Update::Loaded(info) => {
-                sizing.fit_to_video(&window, (info.video_width, info.video_height));
+                let coded = (info.video_width, info.video_height);
+                let displayed = displayed_size(&size_controller);
+                sizing.load(
+                    &window,
+                    displayed.unwrap_or(coded),
+                    size_controller.settings().window_size,
+                );
+                if displayed.is_none() && coded.0 > 0 && coded.1 > 0 {
+                    // mpv knows the displayed picture only once the decoder is set up, a moment
+                    // after the file loads: size the window again then, before the first frame.
+                    watch_displayed_size(&size_controller, &window, &sizing, info.path.clone());
+                }
                 let title = window::media_title(info);
                 window.set_title(Some(&if info.kind == MediaKind::Audio {
                     strings::audio_window_title(&title, info.artist.as_deref())
@@ -353,6 +366,9 @@ fn show(
                         quit_app.quit();
                     });
                 }
+            }
+            Update::Settings => {
+                sizing.mode_changed(&window, size_controller.settings().window_size)
             }
             Update::Failed(message) | Update::Error(message) => {
                 eprintln!("lanterna: {message}");
@@ -382,5 +398,89 @@ fn open_forwarded(controller: &Rc<Controller>, file: Option<&gio::File>) {
     match file.path() {
         Some(path) => controller.open(path),
         None => controller.report_error(format!("cannot open {}: not a local file", file.uri())),
+    }
+}
+
+/// The picture the window should fit: mpv's displayed size (pixel aspect ratio applied) turned by
+/// the rotation of the file or the user. `None` while mpv does not know it yet.
+fn displayed_size(controller: &Controller) -> Option<(u32, u32)> {
+    let player = controller.player()?;
+    let read = |name: &str| player.mpv_property(name).ok();
+    parse_displayed(
+        read("video-params/dw").as_deref(),
+        read("video-params/dh").as_deref(),
+        read("video-params/rotate").as_deref(),
+    )
+}
+
+/// How often and how long to wait for mpv to know the displayed size of a new file.
+const DISPLAYED_POLL: Duration = Duration::from_millis(25);
+const DISPLAYED_POLLS: u32 = 60;
+
+/// Waits for the displayed size of the file at `path` and sizes the window again with it.
+fn watch_displayed_size(
+    controller: &Rc<Controller>,
+    window: &adw::ApplicationWindow,
+    sizing: &Rc<window::Sizing>,
+    path: String,
+) {
+    let (controller, window, sizing) = (controller.clone(), window.clone(), sizing.clone());
+    let mut polls = 0;
+    glib::timeout_add_local(DISPLAYED_POLL, move || {
+        polls += 1;
+        // Another file took over, or mpv never says.
+        if controller.media().is_none_or(|m| m.path != path) || polls > DISPLAYED_POLLS {
+            return glib::ControlFlow::Break;
+        }
+        match displayed_size(&controller) {
+            Some(size) => {
+                sizing.load(&window, size, controller.settings().window_size);
+                glib::ControlFlow::Break
+            }
+            None => glib::ControlFlow::Continue,
+        }
+    });
+}
+
+/// `dw` and `dh` of mpv's `video-params` when both are whole numbers above zero, swapped when
+/// `rotate` (degrees, clockwise; none counts as 0) is a quarter turn.
+fn parse_displayed(dw: Option<&str>, dh: Option<&str>, rotate: Option<&str>) -> Option<(u32, u32)> {
+    let number = |v: Option<&str>| v?.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    let (w, h) = (number(dw)?, number(dh)?);
+    let turns = rotate
+        .and_then(|r| r.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        .div_euclid(90);
+    Some(if turns % 2 == 1 { (h, w) } else { (w, h) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn displayed_size_needs_both_numbers() {
+        assert_eq!(
+            parse_displayed(Some("360"), Some("640"), None),
+            Some((360, 640))
+        );
+        assert_eq!(parse_displayed(Some("0"), Some("640"), None), None);
+        assert_eq!(parse_displayed(Some("x"), Some("640"), None), None);
+        assert_eq!(parse_displayed(None, Some("640"), None), None);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_displayed_size() {
+        let size = |rotate| parse_displayed(Some("640"), Some("360"), Some(rotate));
+        assert_eq!(size("0"), Some((640, 360)));
+        assert_eq!(size("90"), Some((360, 640)));
+        assert_eq!(size("180"), Some((640, 360)));
+        assert_eq!(size("270"), Some((360, 640)));
+        assert_eq!(size("junk"), Some((640, 360)));
+        // The anamorphic width mpv reports is kept.
+        assert_eq!(
+            parse_displayed(Some("1280"), Some("360"), Some("0")),
+            Some((1280, 360))
+        );
     }
 }

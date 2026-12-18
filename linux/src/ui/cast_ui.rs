@@ -39,6 +39,8 @@ const MENU_SEARCH_AGE: Duration = Duration::from_secs(60);
 const RECAST_DEBOUNCE: Duration = Duration::from_millis(400);
 /// Closing the application waits this long for the TV to be stopped.
 const EXIT_WAIT: Duration = Duration::from_millis(3200);
+/// The same wait when the session ends: the cleanup deadline (3 s) is already running.
+const SESSION_END_WAIT: Duration = Duration::from_millis(1000);
 
 /// What happens to the local playback when the cast ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -429,7 +431,12 @@ impl Inner {
     }
 
     /// Closing the application: the TV is stopped before the process goes, within a few seconds.
-    pub(super) fn cast_shutdown(&self) {
+    pub(super) fn cast_shutdown(&self, session_ending: bool) {
+        let limit = if session_ending {
+            SESSION_END_WAIT
+        } else {
+            EXIT_WAIT
+        };
         let started = Instant::now();
         let active = {
             let mut c = self.cast.borrow_mut();
@@ -445,11 +452,11 @@ impl Inner {
         if let Some(active) = active {
             active.cancel.store(true, Ordering::SeqCst);
             if let Some(controller) = cast::release_controller(&active.slot) {
-                cast::disconnect_within(controller, EXIT_WAIT);
+                cast::disconnect_within(controller, limit);
             }
         }
         // A stop the user asked for earlier may still be on its way to the TV.
-        cast::wait_for_stops(EXIT_WAIT.saturating_sub(started.elapsed()));
+        cast::wait_for_stops(limit.saturating_sub(started.elapsed()));
     }
 
     // ------------------------------------------------------------------ events
