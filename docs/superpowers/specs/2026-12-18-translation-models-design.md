@@ -137,10 +137,9 @@ Hy-MT3 7B for one more correct line in 120: not included. Only EN→IT was measu
   - Tests that pin the removed behaviour are removed or rewritten with it (settings panel row order,
     `llama_args`, catalog pinned revisions and component count, settings defaults, chat-body tests,
     `service.rs` and `translation_dialog.rs` tests).
-- Users who had the online engine and `translate_auto = true`: the migration turns `translate_auto` off
-  once, so the question is asked again and leads to the local setup instead of silently doing nothing.
-- The Credential Manager cleanup: a small function kept for it (enumerate with `CredEnumerateW` on
-  Lanterna's target-name prefix, delete each), run once; a settings flag records that it ran. The rest of
+- No migration for users who had the online engine and `translate_auto = true`: automatic translation (3.U) is unreleased (the released 0.7.1 has neither `translate_auto` nor `translate_never_ask`), so no such cohort exists.
+- The Credential Manager cleanup: a small function kept for it (enumerate with `CredEnumerateW` under
+  `Lanterna/translation/` and delete each, plus the exact legacy target `Lanterna/translation`), run once; a settings flag records that it ran. The rest of
   `credential.rs` goes.
 - Settings rows' `RowId` discriminants are stable UI Automation ids: removed ids are not reused.
 
