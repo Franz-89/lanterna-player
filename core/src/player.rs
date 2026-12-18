@@ -395,6 +395,8 @@ struct V360 {
     active: bool,
     /// mpv options replaced by the 360 mode, restored when it ends.
     saved: Vec<(&'static str, String)>,
+    /// Level dual-fisheye pictures with the camera's motion data ([`Settings::level_horizon`]).
+    level: bool,
 }
 
 struct Shared {
@@ -513,6 +515,7 @@ impl Player {
             speed: 1.0,
             ..PlaybackState::default()
         };
+        let level = config.settings.level_horizon;
         let shared = Arc::new(Shared {
             mpv,
             listener,
@@ -533,6 +536,7 @@ impl Player {
                 view: ViewState::default(),
                 active: false,
                 saved: Vec::new(),
+                level,
             }),
             v360_apply: Mutex::new(()),
             shader_path,
@@ -964,6 +968,12 @@ impl Player {
         if old.subtitle_background != new.subtitle_background {
             apply(s.sub_style.apply(&s.mpv, new.subtitle_background));
         }
+        if old.level_horizon != new.level_horizon {
+            lock(&s.v360).level = new.level_horizon;
+            // The view thread pushes the new parameters (only while the 360 mode is on).
+            *lock(&s.view_dirty) = true;
+            s.view_cv.notify_one();
+        }
         let f = lock(&s.file);
         if old.audio_device != new.audio_device {
             // Let the new device negotiate its output layout with the full source channel count.
@@ -1283,7 +1293,7 @@ impl Shared {
     /// projection's initial direction when `None`).
     fn apply_projection(&self, view: Option<ViewState>) -> Projection {
         let _serial = lock(&self.v360_apply);
-        let (projection, view, was_active) = {
+        let (projection, view, was_active, level) = {
             let mut v = lock(&self.v360);
             let projection = match v.override_ {
                 Some(o) => o.to_projection(),
@@ -1291,9 +1301,9 @@ impl Shared {
             };
             v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
             v.projection = projection;
-            (projection, v.view, v.active)
+            (projection, v.view, v.active, v.level)
         };
-        let opts = shader_opts(&view, &projection);
+        let opts = shader_opts(&view, &projection, level);
         match (projection.is_360(), was_active) {
             (true, false) => self.activate_360(&opts),
             (true, true) => {
@@ -1386,7 +1396,7 @@ impl Shared {
             let _serial = lock(&self.v360_apply);
             let opts = {
                 let v = lock(&self.v360);
-                v.active.then(|| shader_opts(&v.view, &v.projection))
+                v.active.then(|| shader_opts(&v.view, &v.projection, v.level))
             };
             if let Some(opts) = opts
                 && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
