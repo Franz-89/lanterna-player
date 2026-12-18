@@ -957,6 +957,20 @@
 - Stringhe: tutte le chiavi sono presenti nelle 10 lingue (shared e `macos/i18n`); nessun segnaposto inglese nei file non inglesi (solo parole uguali come «Audio», «Video», «Format:»)
 - Da fare dopo: nessuna TV vera provata (il pulsante di trasmissione compare solo con una TV nota); firma Developer ID ancora da fare (4.C); portare 3.U, 3.N e 3.V–3.Z quando Windows le finisce
 
+### 4.F Terzo allineamento con Windows e release automatica per macOS
+
+- Richiesta del 2026-12-18: portare il Mac in pari con Windows e unire `macos-development` in `initial-development`; la release che parte da sola con l'unione su `main` (oggi solo l'installer Windows) deve pubblicare anche l'app Mac.
+- Da portare (45 commit di `initial-development` dopo l'ultima unione): traduzione automatica dei sottotitoli 3.U, modelli Hy-MT3 con verifiche del PC e traduzione solo locale 3.V, correzioni del nucleo per Insta360 e «riproduci di nuovo a fine file». 3.N e 3.W–3.Z non sono ancora iniziate su Windows: restano fuori.
+- Release Mac senza account sviluppatore (vedi 4.C): app universale firmata ad hoc in un DMG, non notarizzata; al primo avvio va aperta da Impostazioni di Sistema > Privacy e sicurezza > «Apri comunque». La firma Developer ID si aggiunge quando c'è l'account.
+- Stessa versione per Windows e Mac: il controllo della release confronta anche `macos/Info.plist` e `macos/ffi/Cargo.toml`. Una release viene pubblicata solo se entrambe le build passano.
+- Ordine: prima l'unione, poi 3.U e 3.V una dopo l'altra (toccano gli stessi file); la release automatica in parallelo, in una cartella di lavoro separata.
+
+- [ ] Passo 45: unione di `initial-development` in `macos-development`; nucleo, FFI e app Mac compilano, test del nucleo, FFI e Swift passano
+- [ ] Passo 46: traduzione automatica dei sottotitoli 3.U sul Mac (domanda e avvio automatico, indicatore di traduzione, interruttore, sottotitoli nascosti solo durante la traduzione)
+- [ ] Passo 47: modelli Hy-MT3 e traduzione solo locale 3.V sul Mac (scelta del modello dall'hardware, verifica del processore, servizi online rimossi con pulizia delle chiavi salvate, impostazioni)
+- [ ] Passo 48: release automatica per macOS: `release.yml` costruisce, prova e impacchetta l'app universale in un DMG su un runner macOS e la allega alla stessa release dell'installer Windows
+- [ ] Passo 49: verifica finale della 4.F (build release universale, giro a schermo delle funzioni nuove, test) e PR `macos-development` → `initial-development`
+
 ## Fase 5 — Rilascio
 
 - [x] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
