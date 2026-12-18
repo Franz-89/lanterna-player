@@ -21,7 +21,7 @@ use crate::cast::{
     self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Phase, SleepGuard,
 };
 use crate::input::{self, Command};
-use crate::menu::{CastDeviceItem, CastMenu};
+use crate::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::strings::{self, Key};
 use crate::{theme, window};
 
@@ -110,7 +110,7 @@ impl Inner {
         (self.cast_available(), self.cast_active())
     }
 
-    fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
+    pub(super) fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
         self.osd(move || strings::text(key).to_owned(), hold);
     }
 
@@ -202,6 +202,39 @@ impl Inner {
         }
     }
 
+    /// The entry that keeps the look of ASS subtitles: shown when the selected track is ASS/SSA and
+    /// a TV is being cast to (or could be).
+    pub(super) fn sub_style_menu_state(&self) -> SubStyleMenu {
+        let ass = self.controller.state().subtitle_track.is_some_and(|id| {
+            self.controller.tracks().iter().any(|t| {
+                t.kind == lanterna_core::TrackKind::Subtitle
+                    && t.id == id
+                    && matches!(t.codec.as_deref(), Some("ass" | "ssa"))
+            })
+        });
+        let c = self.cast.borrow();
+        SubStyleMenu {
+            shown: ass && (c.active.is_some() || self.cast_available()),
+            on: c.keep_sub_style,
+            // Known once the first cast has probed the encoders; before that the cast itself falls back.
+            no_encoder: c.encoders.get().is_some_and(|caps| !caps.h264)
+                || c.burn_filter.get() == Some(&false),
+        }
+    }
+
+    /// The choice is kept for the session; while casting the TV plays again from where it is.
+    pub(super) fn toggle_keep_sub_style(self: &Rc<Self>) {
+        {
+            let mut c = self.cast.borrow_mut();
+            c.keep_sub_style = !c.keep_sub_style;
+            log::info!(
+                "cast: keep the subtitle style {}",
+                if c.keep_sub_style { "on" } else { "off" }
+            );
+        }
+        self.cast_tracks_changed();
+    }
+
     /// The cast button was clicked (or activated from the keyboard): the list opens at it.
     pub(super) fn cast_button_pressed(self: &Rc<Self>) {
         let bar = self.bar_rect();
@@ -268,6 +301,7 @@ impl Inner {
             device: device.clone(),
             ffmpeg: cast::find_ffmpeg(),
             encoders: Arc::clone(&self.cast.borrow().encoders),
+            burn_filter: Arc::clone(&self.cast.borrow().burn_filter),
             player: self.controller.player(),
             path,
             title,
@@ -276,6 +310,7 @@ impl Inner {
                 quality: self.controller.settings().cast_quality,
                 audio_track: st.audio_track,
                 sub_track: st.subtitle_track,
+                keep_sub_style: self.cast.borrow().keep_sub_style,
             },
             events: Arc::clone(&self.cast_events),
             slot: Arc::clone(slot),

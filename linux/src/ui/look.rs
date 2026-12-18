@@ -286,7 +286,12 @@ impl Inner {
         self.s.borrow_mut().proj_choice = None;
         self.end_look(false);
         self.cancel_view_motion();
-        self.s.borrow_mut().projection = projection;
+        {
+            let mut s = self.s.borrow_mut();
+            s.projection = projection;
+            // A sphere is never cropped: fill screen is off until the next toggle.
+            s.fill_screen &= !projection.is_360();
+        }
         self.sync_compass();
         self.sync_render();
         if projection.is_unsupported() {
@@ -316,7 +321,11 @@ impl Inner {
         if self.is_audio() {
             return;
         }
-        let was_360 = std::mem::replace(&mut self.s.borrow_mut().projection, p).is_360();
+        let was_360 = {
+            let mut s = self.s.borrow_mut();
+            s.fill_screen &= !p.is_360();
+            std::mem::replace(&mut s.projection, p).is_360()
+        };
         self.end_look(false);
         self.cancel_view_motion();
         self.sync_compass();

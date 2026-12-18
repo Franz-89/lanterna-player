@@ -64,6 +64,12 @@ pub enum Command {
     ToggleClearerDialogue,
     /// Ctrl+R: off, repeat the file, repeat the folder.
     CycleRepeat,
+    /// B: sets point A, then point B, then clears the A-B repeat.
+    RepeatAb,
+    /// Z: the picture fills the window, cropping what does not fit.
+    ToggleFillScreen,
+    /// Ctrl+P: the playlist side panel (toggles).
+    ShowPlaylist,
     OpenFile,
     Screenshot,
     Quit,
@@ -105,6 +111,7 @@ pub enum Topic {
     Volume,
     Subtitles,
     Window,
+    Video,
     View360,
     General,
     Focus,
@@ -112,12 +119,13 @@ pub enum Topic {
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 8] = [
+    pub const ALL: [Topic; 9] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
         Topic::Subtitles,
         Topic::Window,
+        Topic::Video,
         Topic::View360,
         Topic::General,
         Topic::Focus,
@@ -130,6 +138,7 @@ impl Topic {
             Topic::Volume => Text::ShortcutsVolume,
             Topic::Subtitles => Text::MenuSubtitles,
             Topic::Window => Text::ShortcutsWindow,
+            Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
@@ -280,6 +289,20 @@ pub static BINDINGS: &[Binding] = &[
         Text::AccPrevious,
     ),
     row(Ch('n'), Plain, C::NextFile, T::Playback, Text::AccNext),
+    row(
+        Ch('b'),
+        Plain,
+        C::RepeatAb,
+        T::Playback,
+        Text::ShortcutRepeatAb,
+    ),
+    row(
+        Ch('p'),
+        Ctrl,
+        C::ShowPlaylist,
+        T::Playback,
+        Text::ShortcutPlaylist,
+    ),
     // Seeking
     row(
         Key::Left,
@@ -431,6 +454,14 @@ pub static BINDINGS: &[Binding] = &[
         C::TogglePip,
         T::Window,
         Text::PictureInPicture,
+    ),
+    // Video
+    row(
+        Ch('z'),
+        Plain,
+        C::ToggleFillScreen,
+        T::Video,
+        Text::ShortcutFillScreen,
     ),
     // 360 video
     row(
@@ -883,8 +914,28 @@ mod tests {
     }
 
     #[test]
+    fn video_and_playlist_keys_map_like_windows() {
+        assert_eq!(map_key(c('b'), NONE, false), Some(Command::RepeatAb));
+        assert_eq!(map_key(c('p'), CTRL, false), Some(Command::ShowPlaylist));
+        assert_eq!(map_key(c('p'), NONE, false), Some(Command::PreviousFile));
+        assert_eq!(
+            map_key(c('z'), NONE, false),
+            Some(Command::ToggleFillScreen)
+        );
+        // They need a file: none of them is in the list of the commands that work without one.
+        for cmd in [
+            Command::RepeatAb,
+            Command::ShowPlaylist,
+            Command::ToggleFillScreen,
+        ] {
+            assert!(!works_without_media(cmd));
+            assert!(!repeats(cmd));
+        }
+    }
+
+    #[test]
     fn ignores_unmapped_and_modified_keys() {
-        assert_eq!(map_key(c('z'), NONE, false), None);
+        assert_eq!(map_key(c('y'), NONE, false), None);
         assert_eq!(map_key(c('f'), CTRL, false), None);
         assert_eq!(map_key(c('k'), CTRL, false), None);
         assert_eq!(map_key(Key::PageUp, CTRL, false), None);

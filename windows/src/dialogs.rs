@@ -34,6 +34,10 @@ pub enum PickKind {
 pub enum Buttons {
     OkCancel,
     YesNo,
+    /// A download and its cancellation.
+    Download,
+    /// Go on, or not.
+    Continue,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -47,10 +51,25 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     }
 }
 
+/// Like [`ask`], for a question that belongs to a run in a worker thread: when `stop` is set (the run was
+/// cancelled) the dialog is not opened, or is closed if it is open, and the answer is no.
+pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> bool {
+    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    match crate::confirm::show_unless(owner, text, buttons, Some(std::sync::Arc::clone(stop))) {
+        Ok(answer) => answer && !stop.load(std::sync::atomic::Ordering::SeqCst),
+        Err(e) => {
+            log::warn!("cannot show the dialog, using the system one: {e}");
+            !stop.load(std::sync::atomic::Ordering::SeqCst) && system_ask(owner, text, buttons)
+        }
+    }
+}
+
 /// The system message box, for when the dialog of the application cannot be created.
 fn system_ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     let (text, title) = (wide(text), wide(strings::app_name()));
-    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::OkCancel { MB_OKCANCEL } else { MB_YESNO };
+    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::YesNo { MB_YESNO } else { MB_OKCANCEL };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
     let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
     answer == IDOK || answer == IDYES

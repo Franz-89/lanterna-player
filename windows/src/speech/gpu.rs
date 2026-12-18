@@ -1,0 +1,128 @@
+//! Is there a Vulkan graphics card? The recognition runs on Vulkan (whisper.cpp's backend), so the
+//! answer decides the default model before anything is downloaded. Asking the loader needs no
+//! model and no engine: `vulkan-1.dll` lists the physical devices.
+
+use std::ffi::c_void;
+use std::sync::OnceLock;
+
+use super::logic::Gpu;
+
+const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
+const VK_SUCCESS: i32 = 0;
+const VK_DEVICE_TYPE_INTEGRATED_GPU: u32 = 1;
+const VK_DEVICE_TYPE_DISCRETE_GPU: u32 = 2;
+/// `VkPhysicalDeviceProperties` is 824 bytes; the device type is a `u32` at offset 16.
+const PROPERTIES_BYTES: usize = 1024;
+const DEVICE_TYPE_OFFSET: usize = 16;
+
+#[repr(C)]
+struct InstanceCreateInfo {
+    s_type: u32,
+    next: *const c_void,
+    flags: u32,
+    application_info: *const c_void,
+    layer_count: u32,
+    layers: *const *const u8,
+    extension_count: u32,
+    extensions: *const *const u8,
+}
+
+type CreateInstance = unsafe extern "system" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
+type DestroyInstance = unsafe extern "system" fn(*mut c_void, *const c_void);
+type EnumerateDevices = unsafe extern "system" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
+type GetProperties = unsafe extern "system" fn(*mut c_void, *mut u8);
+
+/// The best graphics card Vulkan lists, or [`Gpu::None`] when there is no Vulkan or only a software
+/// device. Loads the driver, so call it from a worker thread; the answer is kept.
+pub fn detect() -> Gpu {
+    static GPU: OnceLock<Gpu> = OnceLock::new();
+    *GPU.get_or_init(|| {
+        let gpu = probe().unwrap_or(Gpu::None);
+        log::info!("speech: graphics card for the recognition: {gpu:?}");
+        gpu
+    })
+}
+
+fn probe() -> Option<Gpu> {
+    // SAFETY: the entry points have the documented Vulkan 1.0 signatures; every handle is used only
+    // between creating and destroying the instance, and the library outlives them.
+    unsafe {
+        let lib = libloading::Library::new("vulkan-1.dll").ok()?;
+        let create: libloading::Symbol<CreateInstance> = lib.get(b"vkCreateInstance\0").ok()?;
+        let destroy: libloading::Symbol<DestroyInstance> = lib.get(b"vkDestroyInstance\0").ok()?;
+        let enumerate: libloading::Symbol<EnumerateDevices> = lib.get(b"vkEnumeratePhysicalDevices\0").ok()?;
+        let properties: libloading::Symbol<GetProperties> = lib.get(b"vkGetPhysicalDeviceProperties\0").ok()?;
+        let info = InstanceCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            next: std::ptr::null(),
+            flags: 0,
+            application_info: std::ptr::null(),
+            layer_count: 0,
+            layers: std::ptr::null(),
+            extension_count: 0,
+            extensions: std::ptr::null(),
+        };
+        let mut instance: *mut c_void = std::ptr::null_mut();
+        if create(&info, std::ptr::null(), &mut instance) != VK_SUCCESS || instance.is_null() {
+            return None;
+        }
+        let mut count = 0u32;
+        let mut best = Gpu::None;
+        if enumerate(instance, &mut count, std::ptr::null_mut()) == VK_SUCCESS && count > 0 {
+            let mut devices = vec![std::ptr::null_mut::<c_void>(); count as usize];
+            if enumerate(instance, &mut count, devices.as_mut_ptr()) >= VK_SUCCESS {
+                for device in devices.into_iter().take(count as usize) {
+                    let mut buffer = [0u8; PROPERTIES_BYTES];
+                    properties(device, buffer.as_mut_ptr());
+                    let kind = u32::from_ne_bytes(buffer[DEVICE_TYPE_OFFSET..DEVICE_TYPE_OFFSET + 4].try_into().ok()?);
+                    best = best.max_with(classify(kind));
+                }
+            }
+        }
+        destroy(instance, std::ptr::null());
+        Some(best)
+    }
+}
+
+/// The class of a `VkPhysicalDeviceType`: discrete and integrated cards count, the rest (virtual,
+/// software, unknown) does not.
+fn classify(device_type: u32) -> Gpu {
+    match device_type {
+        VK_DEVICE_TYPE_DISCRETE_GPU => Gpu::Discrete,
+        VK_DEVICE_TYPE_INTEGRATED_GPU => Gpu::Integrated,
+        _ => Gpu::None,
+    }
+}
+
+impl Gpu {
+    fn max_with(self, other: Gpu) -> Gpu {
+        let rank = |g: Gpu| match g {
+            Gpu::None => 0,
+            Gpu::Integrated => 1,
+            Gpu::Discrete => 2,
+        };
+        if rank(other) > rank(self) { other } else { self }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_types_map_to_classes() {
+        assert_eq!(classify(2), Gpu::Discrete);
+        assert_eq!(classify(1), Gpu::Integrated);
+        for other in [0, 3, 4, 99] {
+            assert_eq!(classify(other), Gpu::None, "type {other} is not a usable card");
+        }
+        assert_eq!(Gpu::Integrated.max_with(Gpu::Discrete), Gpu::Discrete);
+        assert_eq!(Gpu::Discrete.max_with(Gpu::Integrated), Gpu::Discrete);
+        assert_eq!(Gpu::None.max_with(Gpu::None), Gpu::None);
+    }
+
+    #[test]
+    fn detecting_never_panics_and_is_stable() {
+        assert_eq!(detect(), detect());
+    }
+}

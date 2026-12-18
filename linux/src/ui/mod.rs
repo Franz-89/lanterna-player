@@ -25,11 +25,14 @@ mod paint;
 mod panel;
 mod panel_ui;
 mod pip;
+mod playlist;
+mod playlist_ui;
 mod raster;
 mod scrub;
 mod settings;
 mod shortcuts;
 mod thumb;
+mod video_ui;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -44,6 +47,7 @@ pub use self::empty::Empty;
 pub use self::layer::Layer;
 use self::layer::Tooltip;
 use self::layout::WidgetId;
+pub use self::model::AbLoop;
 use self::model::BarView;
 use self::scrub::Throttle;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
@@ -130,6 +134,18 @@ struct State {
     popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
     aspect: crate::menu::Aspect,
+    /// The A-B repeat of the open file, as drawn on the seek bar.
+    ab_loop: AbLoop,
+    /// Another file was asked for and has not loaded: what needs the open file waits (the old media
+    /// is still there meanwhile).
+    loading: u32,
+    /// The playlist plays in shuffled order (read back from the player).
+    shuffled: bool,
+    /// "Fill screen": the picture crops the black bars (a session setting).
+    fill_screen: bool,
+    /// Effective orientation of the open video in degrees clockwise: the file's own rotation plus
+    /// the user's.
+    rotation: u32,
     /// The video showed its first frame; before that nothing of the controls is drawn.
     ready: bool,
     /// Keys that are down (lower-cased keyvals), to tell auto-repeat from a new press.
@@ -285,6 +301,11 @@ impl Controls {
                 scrub_timer: None,
                 popover_open: false,
                 aspect: crate::menu::Aspect::Auto,
+                ab_loop: AbLoop::Off,
+                loading: 0,
+                shuffled: false,
+                fill_screen: false,
+                rotation: 0,
                 ready: false,
                 held: std::collections::HashSet::new(),
                 focus: None,
@@ -503,7 +524,7 @@ impl Inner {
         });
         keys.connect_key_released({
             let weak = weak.clone();
-            move |_, key, _, _| alive(&weak, |i| i.on_key_released(key))
+            move |_, _, keycode, _| alive(&weak, |i| i.on_key_released(keycode))
         });
         self.window.add_controller(keys);
         self.window.connect_is_active_notify({
@@ -640,6 +661,13 @@ impl Inner {
 
     /// The file could not be played: back to the empty state, as when the app starts.
     fn reset_to_empty(self: &Rc<Self>) {
+        // The playlist lists the files of the media that is gone: it does not stay over the empty screen.
+        if self
+            .layer
+            .read(|m| matches!(m.panel, Some(panel::Panel::Playlist(_))))
+        {
+            self.close_panel();
+        }
         self.leave_audio();
         self.forget_projection();
         self.cancel_click();
@@ -651,6 +679,9 @@ impl Inner {
             s.anim.cancel(Target::Controls);
             s.media_path = None;
             s.folder = None;
+            s.ab_loop = AbLoop::Off;
+            s.loading = 0;
+            s.shuffled = false;
             s.chapters.clear();
             s.chapter_titles.clear();
             s.scrub = None;
@@ -696,6 +727,8 @@ impl Inner {
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
             chapters: s.chapters.clone(),
+            // The marks are the local file's: the bar shows the TV while casting.
+            ab_loop: if casting { AbLoop::Off } else { s.ab_loop },
         }
     }
 
@@ -866,6 +899,9 @@ impl Inner {
                     && self.s.borrow().wanted
                     && self.can_step_file(true)
                 {
+                    // The loop belongs to the file that ended; the next one is on its way.
+                    self.clear_ab_loop();
+                    self.begin_loading();
                     self.controller.next_in_folder_playing();
                     return;
                 }
@@ -881,15 +917,22 @@ impl Inner {
                     self.controller.set_aspect_override(None);
                 }
                 self.stop_recent_thumbs();
+                // A loop belongs to the file that is going away.
+                self.clear_ab_loop();
+                self.begin_loading();
                 self.set_empty(false)
             }
+            // One request came to nothing; another may still be on its way.
+            Update::NotOpened => self.end_loading_request(),
             Update::Failed(_) => {
+                self.s.borrow_mut().loading = 0;
                 self.osd(|| strings::error_engine().to_owned(), theme::OSD_HOLD_ERROR);
                 window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
+                self.end_loading_request();
                 self.osd(|| strings::error_open().to_owned(), theme::OSD_HOLD_ERROR);
                 if !self.s.borrow().wanted {
                     // The window may have been made the audio one for a file that did not open.
@@ -934,6 +977,9 @@ impl Inner {
                 self.osd(move || strings::resume(position), theme::OSD_HOLD);
             }
             Update::Recent => self.sync_recent_view(),
+            Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
+            Update::AbLoopRefused => self.ab_loop_refused(),
+            Update::Playlist => self.sync_playlist(),
             Update::Ready | Update::Error(_) | Update::Settings => {}
         }
     }
@@ -978,7 +1024,17 @@ impl Inner {
         if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
             self.controller.set_aspect_override(None);
         }
-        self.s.borrow_mut().video_size = (info.video_width, info.video_height);
+        {
+            // The new file starts with no loop (mpv drops the loop of the old one) and shows the
+            // rotation it has, the file's own plus the one remembered for it.
+            let mut s = self.s.borrow_mut();
+            s.video_size = (info.video_width, info.video_height);
+            s.rotation = info.video_rotation;
+            s.ab_loop = AbLoop::Off;
+            s.loading = 0;
+            // A seek target of the previous file means nothing here.
+            s.seek_shown = None;
+        }
         self.sync_media_kind(info);
         self.refit_pip();
         self.on_media_projection(info.projection);
@@ -994,8 +1050,9 @@ impl Inner {
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
             s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
-            if info.video_width > 0 && info.video_height > 0 {
-                s.thumb_aspect = info.video_width as f32 / info.video_height as f32;
+            let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
+            if shown_w > 0 && shown_h > 0 {
+                s.thumb_aspect = shown_w as f32 / shown_h as f32;
             }
             s.thumb_cache.clear();
             s.thumb_failed.clear();
@@ -1008,6 +1065,7 @@ impl Inner {
             s.last_activity = Instant::now();
             first
         };
+        self.sync_playlist();
         if first || !self.s.borrow().controls_visible {
             // The video appears now: no fade, and no flash of a header that was fully visible.
             {
@@ -2006,7 +2064,8 @@ fn track_osd(
 
 #[cfg(test)]
 mod render_png_tests {
-    /// Draws the start screen, the settings panel and the shortcuts panel into PNG files, to look at
+    /// Draws the start screen, the settings panel, the shortcuts panel, the playlist panel and the
+    /// bar with an A-B repeat into PNG files, to look at
     /// them: needs a display, so it only runs on request
     /// (`cargo test -- --ignored render_png`, in the GNOME session). GTK can be initialised on one
     /// thread only, so all the renders run in this one test. The files go to `LANTERNA_PANEL_PNG`
@@ -2018,5 +2077,6 @@ mod render_png_tests {
         let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
         super::shortcuts::tests::render_png(&dir);
         super::empty::tests::render_png(&dir);
+        super::layer::tests::render_png(&dir);
     }
 }

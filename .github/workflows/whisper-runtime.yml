@@ -1,0 +1,108 @@
+name: Whisper runtime
+
+# Service build, not a Lanterna release: builds whisper.cpp with the Vulkan
+# backend for Windows x64 and publishes it as a prerelease asset that the
+# player downloads at runtime. Runs only when a whisper-runtime-<n> tag is pushed.
+on:
+  push:
+    tags:
+      - 'whisper-runtime-*'
+
+permissions:
+  contents: write
+
+env:
+  WHISPER_TAG: v1.9.6
+  WHISPER_SHA: 96ec4d9823e9d0211944172da35f9f29134af990
+  VULKAN_SDK_VERSION: 1.4.370.0
+  VULKAN_SDK_SHA256: 05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102
+  CMAKE_FLAGS: >-
+    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    -DBUILD_SHARED_LIBS=ON
+    -DGGML_VULKAN=ON
+    -DGGML_BACKEND_DL=ON
+    -DGGML_CPU_ALL_VARIANTS=ON
+    -DGGML_NATIVE=OFF
+    -DWHISPER_BUILD_SERVER=ON
+    -DWHISPER_BUILD_EXAMPLES=ON
+    -DWHISPER_BUILD_TESTS=OFF
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch whisper.cpp and verify the pinned commit
+        shell: bash
+        run: |
+          git clone --branch "$WHISPER_TAG" --depth 1 https://github.com/ggml-org/whisper.cpp.git whisper.cpp
+          actual=$(git -C whisper.cpp rev-parse HEAD)
+          if [ "$actual" != "$WHISPER_SHA" ]; then
+            echo "whisper.cpp $WHISPER_TAG is $actual, expected $WHISPER_SHA"
+            exit 1
+          fi
+
+      - name: Install the Vulkan SDK (pinned version, SHA-256 checked)
+        shell: pwsh
+        run: |
+          $url = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          Invoke-WebRequest -Uri $url -OutFile vulkan-sdk.exe
+          $hash = (Get-FileHash vulkan-sdk.exe -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK SHA-256 mismatch: $hash" }
+          Start-Process -FilePath .\vulkan-sdk.exe -ArgumentList '--accept-licenses','--default-answer','--confirm-command','install' -Wait -NoNewWindow
+          $sdk = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          if (-not (Test-Path "$sdk\Bin\glslc.exe")) { throw "Vulkan SDK not installed at $sdk" }
+          "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$sdk\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S whisper.cpp -B build -A x64 $env:CMAKE_FLAGS.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $bin = "build\bin\Release"
+          Get-ChildItem $bin | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+          $out = "pkg"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          foreach ($f in 'whisper-server.exe','whisper-cli.exe') {
+            if (-not (Test-Path "$bin\$f")) { throw "missing $f" }
+            Copy-Item "$bin\$f" $out
+          }
+          Copy-Item "$bin\*.dll" $out
+          foreach ($f in 'whisper.dll','ggml.dll','ggml-base.dll','ggml-vulkan.dll') {
+            if (-not (Test-Path "$out\$f")) { throw "missing $f" }
+          }
+          Copy-Item whisper.cpp\LICENSE $out\LICENSE
+          @"
+          whisper.cpp tag:   $env:WHISPER_TAG
+          whisper.cpp commit: $env:WHISPER_SHA
+          Vulkan SDK:        $env:VULKAN_SDK_VERSION
+          Toolchain:         MSVC (windows-2025 runner), static runtime (/MT)
+          CMake flags:       $env:CMAKE_FLAGS
+          Built by:          $env:GITHUB_REPOSITORY @ $env:GITHUB_SHA ($env:GITHUB_REF_NAME)
+          "@ -replace '(?m)^ +','' | Set-Content -Encoding utf8 $out\BUILD.txt
+          Compress-Archive -Path "$out\*" -DestinationPath whisper-runtime-x64.zip
+          $h = (Get-FileHash whisper-runtime-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  whisper-runtime-x64.zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n="${GITHUB_REF_NAME#whisper-runtime-}"
+          gh release create "$GITHUB_REF_NAME" whisper-runtime-x64.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "Whisper runtime $n (service build, not a Lanterna release)" \
+            --notes "Service build of whisper.cpp ${WHISPER_TAG} (${WHISPER_SHA}) with the Vulkan backend (SDK ${VULKAN_SDK_VERSION}) for Windows x64, downloaded at runtime by Lanterna for local subtitle generation. Not a Lanterna release."

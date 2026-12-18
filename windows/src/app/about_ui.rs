@@ -58,6 +58,8 @@ impl App {
         self.settings_open = true;
         self.about_open = true;
         self.shortcuts_open = false;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.focus_clear();
         self.with_ui(|ui| ui.open_about(components, has_licences, has_notices));
         self.set_hover(None);

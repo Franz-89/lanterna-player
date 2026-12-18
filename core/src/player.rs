@@ -127,6 +127,8 @@ pub struct MediaInfo {
     /// 0 when the file has no video.
     pub video_width: u32,
     pub video_height: u32,
+    /// Effective orientation (file metadata plus the user's rotation), in clockwise degrees.
+    pub video_rotation: u32,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
     /// Set when playback is resuming from a stored position (seconds).
@@ -291,6 +293,7 @@ impl Player {
         let mut options = vec![
             opt("vo", "gpu-next"),
             opt("audio-display", "no"),
+            opt("deinterlace", "auto"),
             opt("hwdec", if config.settings.hardware_decoding { "auto-safe" } else { "no" }),
             opt("osc", "no"),
             opt("osd-level", "0"),
@@ -558,6 +561,37 @@ impl Player {
         lock(&self.shared.file).playlist.as_ref().map(|p| (p.index(), p.items().len()))
     }
 
+    /// Whether the current playlist is being played in shuffled order.
+    pub fn is_shuffled(&self) -> bool {
+        lock(&self.shared.file).playlist.as_ref().is_some_and(|p| p.is_shuffled())
+    }
+
+    /// A snapshot in playback order, for a shell that is displaying the playlist.
+    pub fn playlist(&self) -> Option<FolderPlaylist> {
+        lock(&self.shared.file).playlist.clone()
+    }
+
+    /// Plays the selected row without replacing its playlist. Stale rows are ignored.
+    pub fn play_playlist_item(&self, index: usize, path: &Path) -> Result<bool> {
+        let s = self.alive()?;
+        {
+            let mut f = lock(&s.file);
+            let Some(playlist) = &f.playlist else { return Ok(false) };
+            if playlist.index() == index || playlist.items().get(index).is_none_or(|item| item != path) {
+                return Ok(false);
+            }
+            if !path.is_file() {
+                return Err(CoreError::Io(format!("not a file: {}", path.display())));
+            }
+            s.load_file(&mut f, path, None)?;
+            if let Some(playlist) = &mut f.playlist {
+                playlist.select(index);
+            }
+        }
+        s.flush_resume();
+        Ok(true)
+    }
+
     pub fn seek_relative(&self, secs: f64) -> Result<()> {
         let s = self.alive()?;
         check_finite(secs)?;
@@ -649,6 +683,47 @@ impl Player {
             |mpv| apply_rotation(mpv, degrees),
             |prefs| prefs.rotation = Some(degrees),
         )
+    }
+
+    /// Source rotation before any user override.
+    pub fn source_rotation(&self) -> Result<u32> {
+        Ok(source_rotation(&self.alive()?.mpv))
+    }
+
+    /// Sets the session crop. Spherical playback always has panscan off.
+    pub fn set_fill_screen(&self, enabled: bool) -> Result<()> {
+        let s = self.alive()?;
+        let _apply = lock(&s.v360_apply);
+        let fill = enabled && !lock(&s.v360).projection.is_360();
+        s.mpv.set_property_f64("panscan", f64::from(fill))
+    }
+
+    /// Applies a loop to the loaded file only; mpv restores the options when leaving it. Returns
+    /// false, changing nothing, when `path` is not the file that is loaded.
+    pub fn set_ab_loop(&self, path: &str, range: Option<(f64, f64)>) -> Result<bool> {
+        let s = self.alive()?;
+        let file = lock(&s.file);
+        if !file.loaded || lock(&s.state).path.as_deref() != Some(path) {
+            return Ok(false);
+        }
+        let a = "file-local-options/ab-loop-a";
+        let b = "file-local-options/ab-loop-b";
+        if let Some((start, end)) = range {
+            check_finite(start)?;
+            check_finite(end)?;
+            if start < 0.0 || start >= end {
+                return Err(CoreError::InvalidArgument("invalid A-B loop range".into()));
+            }
+            s.mpv.set_property_f64(a, start)?;
+            if let Err(e) = s.mpv.set_property_f64(b, end) {
+                let _ = s.mpv.set_property_string(a, "no");
+                return Err(e);
+            }
+        } else {
+            s.mpv.set_property_string(b, "no")?;
+            s.mpv.set_property_string(a, "no")?;
+        }
+        Ok(true)
     }
 
     /// Keeps subtitles clear of an overlay (the control bar): `inset_px` is the height, in window
@@ -1016,40 +1091,48 @@ fn apply_rotation(mpv: &Mpv, degrees: u32) -> Result<()> {
     mpv.set_property_string("file-local-options/video-rotate", &degrees.to_string())
 }
 
+/// Effective clockwise rotation: the file's own metadata plus the user's override.
+pub(crate) fn combined_rotation(source: u32, user: u32) -> u32 {
+    (source + user) % 360
+}
+
+fn source_rotation(mpv: &Mpv) -> u32 {
+    mpv.get_property_i64("video-dec-params/rotate").unwrap_or(0).rem_euclid(360) as u32
+}
+
 impl Shared {
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let p = path_str(path)?;
-        let result = {
-            let mut f = lock(&self.file);
-            if self.stop.load(Ordering::SeqCst) {
-                return Err(CoreError::Shutdown);
-            }
-            self.record_resume(&f);
-            let result = self.mpv.command(&["loadfile", p, "replace"]);
-            if result.is_ok() {
-                f.generation += 1;
-                f.loaded = false;
-                f.key = None;
-                f.guard = None;
-                f.pending = None;
-                f.chosen = None;
-                f.detect = spawn_detection(path);
-                f.seek_flag = false;
-                f.eof_notified = false;
-                if let Some(mut playlist) = playlist {
-                    playlist.set_repeat(f.repeat);
-                    playlist.set_shuffle(f.shuffle);
-                    f.playlist = Some(playlist);
-                }
-                // A manual projection choice applies to one file only.
-                let mut v = lock(&self.v360);
-                v.override_ = None;
-                v.detected = None;
-            }
-            result
-        };
+        let result = self.load_file(&mut lock(&self.file), path, playlist);
         self.flush_resume();
         result
+    }
+
+    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
+        let p = path_str(path)?;
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(CoreError::Shutdown);
+        }
+        self.record_resume(f);
+        self.mpv.command(&["loadfile", p, "replace"])?;
+        f.generation += 1;
+        f.loaded = false;
+        f.key = None;
+        f.guard = None;
+        f.pending = None;
+        f.chosen = None;
+        f.detect = spawn_detection(path);
+        f.seek_flag = false;
+        f.eof_notified = false;
+        if let Some(mut playlist) = playlist {
+            playlist.set_repeat(f.repeat);
+            playlist.set_shuffle(f.shuffle);
+            f.playlist = Some(playlist);
+        }
+        // A manual projection choice applies to one file only.
+        let mut v = lock(&self.v360);
+        v.override_ = None;
+        v.detected = None;
+        Ok(())
     }
 
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
@@ -1115,6 +1198,8 @@ impl Shared {
     fn force_360_options(&self) -> Vec<(&'static str, String)> {
         let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
             .iter()
+            // Leaving 360 keeps "Fill screen" off until the next toggle.
+            .filter(|(name, _)| *name != "panscan")
             .filter_map(|(name, _)| self.mpv.get_property_string(name).ok().map(|v| (*name, v)))
             .collect();
         for (name, value) in FORCED_OPTIONS {
@@ -1377,6 +1462,8 @@ impl Shared {
         lock(&self.v360).detected = detected;
         let projection = self.apply_projection(true);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
+        info.video_rotation = combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
         info.resume_position = self.apply_resume(key.as_deref(), &info);
         f.key = key;
         f.guard = info.resume_position.map(|s| (s, Instant::now()));
@@ -1756,6 +1843,7 @@ fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, 
         album: album.map(str::to_owned),
         video_width: w,
         video_height: h,
+        video_rotation: rotation_from_tracks(list),
         tracks,
         chapters,
         resume_position: None,
@@ -1791,6 +1879,16 @@ fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
         }
     }
     (0, 0)
+}
+
+/// Clockwise rotation from the container metadata of the first real video track.
+fn rotation_from_tracks(list: &MpvNode) -> u32 {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .find(|t| t.get("type").and_then(MpvNode::as_str) == Some("video") && t.get("albumart").and_then(MpvNode::as_bool) != Some(true))
+        .and_then(|t| t.get("demux-rotation").and_then(MpvNode::as_i64))
+        .map_or(0, |degrees| degrees.rem_euclid(360) as u32)
 }
 
 /// Converts mpv's `track-list` into tracks, skipping unknown kinds and malformed entries.
@@ -1857,6 +1955,25 @@ mod tests {
 
     fn map(items: Vec<(&str, MpvNode)>) -> MpvNode {
         MpvNode::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    #[test]
+    fn rotation_adds_source_and_user_modulo_a_turn() {
+        assert_eq!(combined_rotation(0, 0), 0);
+        assert_eq!(combined_rotation(90, 0), 90);
+        assert_eq!(combined_rotation(90, 90), 180);
+        assert_eq!(combined_rotation(270, 180), 90);
+    }
+
+    #[test]
+    fn container_rotation_comes_from_the_first_real_video_track() {
+        let video = |rot: i64, cover: bool| {
+            map(vec![("type", MpvNode::String("video".into())), ("albumart", MpvNode::Flag(cover)), ("demux-rotation", MpvNode::Int(rot))])
+        };
+        assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![video(90, true), video(270, false)])), 270);
+        assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![video(-90, false)])), 270);
+        assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![map(vec![("type", MpvNode::String("video".into()))])])), 0);
+        assert_eq!(rotation_from_tracks(&MpvNode::None), 0);
     }
 
     #[test]

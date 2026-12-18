@@ -11,6 +11,7 @@ use lanterna_core::{ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 use crate::input::{self, Command};
 use crate::recent::recent_name;
 use crate::strings::{self, Key};
+use crate::ui::AbLoop;
 
 /// Display aspect ratios the menu offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +129,9 @@ pub fn subtitle_size_from_key(key: &str) -> Option<SubtitleSize> {
         .find(|size| subtitle_size_key(*size) == key)
 }
 
+/// The rotations of the Rotate submenu, in degrees clockwise.
+pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
+
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -141,7 +145,16 @@ pub enum Action {
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
     ToggleSubtitleBackground,
+    /// Burn ASS/SSA subtitles into the picture sent to a TV.
+    ToggleKeepSubStyle,
     Repeat(Repeat),
+    /// Sets the next A-B point, or clears the loop.
+    RepeatAb,
+    ToggleShuffle,
+    OpenPlaylist,
+    ToggleFillScreen,
+    /// Turns the picture to this many degrees clockwise on top of the file's own rotation.
+    Rotate(u32),
     /// `None` follows the system default output.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
@@ -195,6 +208,17 @@ pub struct CastMenu {
     pub searching: bool,
 }
 
+/// The "keep the subtitle style" entry of the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubStyleMenu {
+    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
+    pub shown: bool,
+    /// The choice, kept for the session.
+    pub on: bool,
+    /// No video encoder exists on this PC: the entry is greyed and says so.
+    pub no_encoder: bool,
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -219,6 +243,16 @@ pub struct MenuState {
     pub subtitle_size: SubtitleSize,
     pub subtitle_background: bool,
     pub repeat: Repeat,
+    pub ab_loop: AbLoop,
+    pub can_repeat_ab: bool,
+    /// Another file is being opened: what depends on the open file waits for it.
+    pub loading: bool,
+    /// Files in the playlist of the open file.
+    pub playlist_count: usize,
+    pub shuffled: bool,
+    pub fill_screen: bool,
+    /// The user's rotation of the open file, in degrees (0 when none).
+    pub rotation: u32,
     pub audio_devices: Vec<AudioDevice>,
     /// The remembered output device (`None`: the system default).
     pub audio_device: Option<String>,
@@ -226,6 +260,7 @@ pub struct MenuState {
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
     pub cast: CastMenu,
+    pub sub_style: SubStyleMenu,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -474,6 +509,8 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let video = s.has_media && !s.audio_file;
+    // Fill screen and rotation do not apply to a sphere, which has its own view.
+    let flat_video = video && !s.is_360 && !s.loading;
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
@@ -553,6 +590,25 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         true,
         None,
     ));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyleNoEncoder),
+                false,
+                false,
+                None,
+            )
+        } else {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyle),
+                s.sub_style.on,
+                true,
+                None,
+            )
+        });
+    }
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -594,12 +650,54 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 })
                 .collect(),
         },
+        toggle(
+            Action::RepeatAb,
+            strings::text(s.ab_loop.menu_key()),
+            s.ab_loop != AbLoop::Off,
+            s.can_repeat_ab,
+            Some("b"),
+        ),
+        toggle(
+            Action::ToggleShuffle,
+            strings::text(strings::Key::MenuShuffle),
+            s.shuffled,
+            s.has_media && !s.loading && s.playlist_count > 1,
+            None,
+        ),
+        plain(
+            Action::OpenPlaylist,
+            strings::text(strings::Key::PlaylistTitle),
+            s.has_media && !s.loading && s.playlist_count > 0 && !s.pip,
+            Some("<Control>p"),
+        ),
     ];
     let video_items = vec![
         Entry::Submenu {
             label: strings::menu_aspect().into(),
             enabled: video,
             items: aspects,
+        },
+        toggle(
+            Action::ToggleFillScreen,
+            strings::text(strings::Key::MenuFillScreen),
+            s.fill_screen,
+            flat_video,
+            Some("z"),
+        ),
+        Entry::Submenu {
+            label: strings::text(strings::Key::MenuRotate).into(),
+            enabled: flat_video,
+            items: ROTATIONS
+                .into_iter()
+                .map(|degrees| {
+                    radio_when(
+                        Action::Rotate(degrees),
+                        format!("{degrees}\u{b0}"),
+                        s.rotation == degrees,
+                        flat_video,
+                    )
+                })
+                .collect(),
         },
         Entry::Submenu {
             label: strings::menu_360().into(),
@@ -821,7 +919,7 @@ mod tests {
     fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
         let mut s = state();
         let e = build(&s);
-        let sphere = &items(&e[3])[1];
+        let sphere = &items(&e[3])[3];
         assert_eq!(
             labels(sphere),
             vec![
@@ -847,18 +945,18 @@ mod tests {
         assert!(!reset(sphere), "reset is disabled while the video is flat");
         s.projection = Some(ProjectionOverride::Flat);
         assert_eq!(
-            checked_labels(&items(&build(&s)[3])[1]),
+            checked_labels(&items(&build(&s)[3])[3]),
             vec![strings::projection_off()]
         );
         s.projection = Some(ProjectionOverride::Equirectangular180 {
             stereo: StereoLayout::Mono,
         });
         assert_eq!(
-            checked_labels(&items(&build(&s)[3])[1]),
+            checked_labels(&items(&build(&s)[3])[3]),
             vec![strings::projection_on_180()]
         );
         s.is_360 = true;
-        assert!(reset(&items(&build(&s)[3])[1]));
+        assert!(reset(&items(&build(&s)[3])[3]));
     }
 
     #[test]
@@ -1117,17 +1215,28 @@ mod tests {
     }
 
     #[test]
-    fn the_video_submenu_holds_aspect_360_and_the_screenshot() {
+    fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         let e = build(&state());
         let video = items(&e[3]);
-        assert_eq!(video.len(), 4);
+        assert_eq!(video.len(), 6);
         assert!(
             matches!(&video[0], Entry::Submenu { label, .. } if label == strings::menu_aspect())
         );
-        assert!(matches!(&video[1], Entry::Submenu { label, .. } if label == strings::menu_360()));
-        assert!(matches!(video[2], Entry::Separator));
         assert!(matches!(
-            &video[3],
+            &video[1],
+            Entry::Item {
+                action: Action::ToggleFillScreen,
+                accel: Some("z"),
+                ..
+            }
+        ));
+        assert!(
+            matches!(&video[2], Entry::Submenu { label, .. } if label == strings::text(Key::MenuRotate))
+        );
+        assert!(matches!(&video[3], Entry::Submenu { label, .. } if label == strings::menu_360()));
+        assert!(matches!(video[4], Entry::Separator));
+        assert!(matches!(
+            &video[5],
             Entry::Item {
                 action: Action::Screenshot,
                 enabled: true,
@@ -1136,12 +1245,27 @@ mod tests {
             }
         ));
         let playback = items(&e[2]);
-        assert_eq!(playback.len(), 2);
+        assert_eq!(playback.len(), 5);
         assert!(
             matches!(&playback[0], Entry::Submenu { label, .. } if label == strings::menu_speed())
         );
         assert!(
             matches!(&playback[1], Entry::Submenu { label, .. } if label.starts_with(strings::menu_repeat()))
+        );
+        let actions: Vec<&Action> = playback[2..]
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                &Action::RepeatAb,
+                &Action::ToggleShuffle,
+                &Action::OpenPlaylist
+            ]
         );
         let audio = build(&MenuState {
             audio_file: true,
@@ -1149,6 +1273,119 @@ mod tests {
         });
         assert!(matches!(&audio[3], Entry::Submenu { enabled: false, .. }));
         assert!(matches!(&audio[2], Entry::Submenu { enabled: true, .. }));
+    }
+
+    #[test]
+    fn video_preferences_are_checked_and_unavailable_for_non_flat_video() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.fill_screen = true;
+        s.rotation = 90;
+        let e = build(&s);
+        assert!(matches!(
+            entry_for(&e, &Action::ToggleFillScreen),
+            Some(Entry::Item {
+                enabled: true,
+                checked: true,
+                ..
+            })
+        ));
+        let rotate = items(&e[3])
+            .iter()
+            .find(|e| matches!(e, Entry::Submenu { label, .. } if label == "Rotate"))
+            .expect("rotate submenu");
+        assert_eq!(checked_labels(rotate), ["90\u{b0}"]);
+        assert_eq!(labels(rotate).len(), 4);
+        for (audio_file, is_360) in [(true, false), (false, true)] {
+            s.audio_file = audio_file;
+            s.is_360 = is_360;
+            let e = build(&s);
+            assert!(!enabled(&e, &Action::ToggleFillScreen));
+            assert!(!enabled(&e, &Action::Rotate(90)));
+        }
+    }
+
+    #[test]
+    fn what_needs_the_open_file_waits_while_another_loads() {
+        let mut s = state();
+        s.can_repeat_ab = true;
+        s.playlist_count = 3;
+        let e = build(&s);
+        assert!(enabled(&e, &Action::ToggleFillScreen));
+        assert!(enabled(&e, &Action::Rotate(90)));
+        assert!(enabled(&e, &Action::ToggleShuffle));
+        assert!(enabled(&e, &Action::OpenPlaylist));
+        s.loading = true;
+        let e = build(&s);
+        assert!(!enabled(&e, &Action::ToggleFillScreen));
+        assert!(!enabled(&e, &Action::Rotate(90)));
+        assert!(!enabled(&e, &Action::ToggleShuffle));
+        assert!(!enabled(&e, &Action::OpenPlaylist));
+    }
+
+    #[test]
+    fn playback_preferences_show_the_loop_state_and_playlist_availability() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.can_repeat_ab = true;
+        s.playlist_count = 1;
+        for (ab, expected, checked) in [
+            (AbLoop::Off, "Repeat A-B", false),
+            (AbLoop::Point(1.0), "Set point B", true),
+            (AbLoop::Range(1.0, 2.0), "Clear A-B", true),
+        ] {
+            s.ab_loop = ab;
+            let e = build(&s);
+            assert!(matches!(
+                entry_for(&e, &Action::RepeatAb),
+                Some(Entry::Item { enabled: true, checked: c, label, .. })
+                    if *c == checked && label == expected
+            ));
+            assert!(!enabled(&e, &Action::ToggleShuffle));
+            assert!(enabled(&e, &Action::OpenPlaylist));
+        }
+        s.playlist_count = 3;
+        s.shuffled = true;
+        s.pip = true;
+        s.can_repeat_ab = false;
+        let e = build(&s);
+        assert!(matches!(
+            entry_for(&e, &Action::ToggleShuffle),
+            Some(Entry::Item {
+                enabled: true,
+                checked: true,
+                ..
+            })
+        ));
+        assert!(!enabled(&e, &Action::OpenPlaylist));
+        assert!(!enabled(&e, &Action::RepeatAb));
+    }
+
+    #[test]
+    fn the_subtitle_style_entry_follows_the_selected_track_and_the_encoders() {
+        strings::set_language(strings::Lang::En);
+        let sub_style = |s: &MenuState| {
+            let e = build(s);
+            entry_for(&e, &Action::ToggleKeepSubStyle).cloned()
+        };
+        let mut s = state();
+        assert_eq!(sub_style(&s), None, "hidden unless the track is ASS");
+        s.sub_style = SubStyleMenu {
+            shown: true,
+            on: true,
+            no_encoder: false,
+        };
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: true, enabled: true, .. })
+                if label == strings::text(Key::MenuKeepSubStyle)
+        ));
+        s.sub_style.no_encoder = true;
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: false, enabled: false, .. })
+                if label == strings::text(Key::MenuKeepSubStyleNoEncoder)
+        ));
     }
 
     #[test]

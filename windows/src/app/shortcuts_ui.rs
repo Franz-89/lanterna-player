@@ -32,6 +32,8 @@ impl App {
         self.settings_open = true;
         self.about_open = false;
         self.shortcuts_open = true;
+        self.release_playlist_capture();
+        self.playlist_open = false;
         self.focus_clear();
         self.with_ui(|ui| ui.open_shortcuts());
         self.set_hover(None);

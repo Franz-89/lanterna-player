@@ -29,6 +29,7 @@ use super::layer::Model;
 use super::layout::{self, Rect, WidgetId};
 use super::model::{Kind, Widget};
 use super::panel::Panel;
+use super::playlist::{Part as PlaylistPart, PlaylistPanel};
 use super::settings::{Control, Part as SettingsPart, SettingsPanel, Stop};
 use super::shortcuts::ShortcutsPanel;
 use crate::strings;
@@ -61,6 +62,11 @@ pub enum Key {
     ShortcutsClose,
     /// Line `.0` of the shortcuts panel (a heading or a shortcut).
     ShortcutsLine(usize),
+    Playlist,
+    PlaylistClose,
+    PlaylistList,
+    /// Row `.0` of the playlist.
+    PlaylistItem(usize),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -78,6 +84,10 @@ pub enum Role {
     Radio,
     /// Group and Pane.
     Group,
+    /// List.
+    List,
+    /// ListItem (SelectionItem).
+    ListItem,
 }
 
 impl Role {
@@ -89,6 +99,8 @@ impl Role {
             Role::CheckBox => gtk::AccessibleRole::Checkbox,
             Role::Radio => gtk::AccessibleRole::Radio,
             Role::Group => gtk::AccessibleRole::Group,
+            Role::List => gtk::AccessibleRole::List,
+            Role::ListItem => gtk::AccessibleRole::ListItem,
         }
     }
 }
@@ -115,6 +127,8 @@ pub struct Spec {
     pub range: Option<Range>,
     /// Check boxes and radio buttons.
     pub checked: Option<bool>,
+    /// List items: the one that is selected (the file that plays).
+    pub selected: Option<bool>,
     pub enabled: bool,
     pub focusable: bool,
     pub focused: bool,
@@ -140,6 +154,7 @@ impl Spec {
             description: None,
             range: None,
             checked: None,
+            selected: None,
             enabled: true,
             focusable: false,
             focused: false,
@@ -204,6 +219,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         Some(Panel::Settings(s)) => settings_specs(s, at, &mut out),
         Some(Panel::About(a)) => about_specs(a, at, &mut out),
         Some(Panel::Shortcuts(s)) => shortcuts_specs(s, at, &mut out),
+        Some(Panel::Playlist(l)) => playlist_specs(l, at, &mut out),
         None => {}
     }
     out
@@ -444,6 +460,47 @@ fn shortcuts_specs(s: &ShortcutsPanel, at: Rect, out: &mut Vec<Spec>) {
             item.name,
             item.rect,
         ));
+    }
+}
+
+fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
+    let title = strings::text(strings::Key::PlaylistTitle);
+    out.push(Spec::new(Key::Playlist, None, Role::Group, title, at));
+    let parent = Some(Key::Playlist);
+    let mut close = Spec::new(
+        Key::PlaylistClose,
+        parent,
+        Role::Button,
+        strings::text(strings::Key::PlaylistClose),
+        l.close_rect(),
+    );
+    close.focusable = true;
+    close.focused = l.focus_visible && l.focus == PlaylistPart::Close;
+    out.push(close);
+    out.push(Spec::new(
+        Key::PlaylistList,
+        parent,
+        Role::List,
+        title,
+        l.list_rect(),
+    ));
+    let list = l.list_rect();
+    for (index, name) in l.names().iter().enumerate() {
+        // Relative to the list. A row scrolled out of it has no place on screen: it keeps an empty one.
+        let bounds = l.visible_row_rect(index).map_or_else(Rect::default, |r| {
+            Rect::new(r.x - list.x, r.y - list.y, r.w, r.h)
+        });
+        let mut item = Spec::new(
+            Key::PlaylistItem(index),
+            Some(Key::PlaylistList),
+            Role::ListItem,
+            name.as_str(),
+            bounds,
+        );
+        item.focusable = true;
+        item.focused = l.focus_visible && l.focus == PlaylistPart::File(index);
+        item.selected = Some(index == l.current);
+        out.push(item);
     }
 }
 
@@ -883,6 +940,11 @@ fn push(
             gtk::AccessibleTristate::False
         };
         obj.update_state(&[State::Checked(value)]);
+    }
+    if let Some(selected) = s.selected
+        && last.is_none_or(|l| l.selected != s.selected)
+    {
+        obj.update_state(&[State::Selected(Some(selected))]);
     }
     if last.is_none_or(|l| l.enabled != s.enabled) {
         obj.update_state(&[State::Disabled(!s.enabled)]);
@@ -1386,5 +1448,64 @@ mod tests {
         assert_eq!(specs[2].name, "Playback");
         assert_eq!(specs[3].name, "Space or K: Play / pause");
         assert!(specs[2..].iter().all(|s| s.role == Role::Label));
+    }
+
+    #[test]
+    fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
+        strings::set_language(strings::Lang::En);
+        let mut m = Model::default();
+        let paths = (0..3)
+            .map(|i| std::path::PathBuf::from(format!("/media/clip {i}.mp4")))
+            .collect();
+        let mut panel = PlaylistPanel::new(360.0, 400.0, paths, 1);
+        panel.focus_part(PlaylistPart::File(2));
+        m.panel = Some(Panel::Playlist(panel));
+        m.panel_open = true;
+        let specs = describe(&m, 1280.0, 720.0);
+        let shape: Vec<_> = specs
+            .iter()
+            .map(|s| (s.key, s.role, s.name.as_str(), s.parent))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (Key::Playlist, Role::Group, "Playlist", None),
+                (
+                    Key::PlaylistClose,
+                    Role::Button,
+                    "Close playlist",
+                    Some(Key::Playlist)
+                ),
+                (
+                    Key::PlaylistList,
+                    Role::List,
+                    "Playlist",
+                    Some(Key::Playlist)
+                ),
+                (
+                    Key::PlaylistItem(0),
+                    Role::ListItem,
+                    "clip 0.mp4",
+                    Some(Key::PlaylistList)
+                ),
+                (
+                    Key::PlaylistItem(1),
+                    Role::ListItem,
+                    "clip 1.mp4",
+                    Some(Key::PlaylistList)
+                ),
+                (
+                    Key::PlaylistItem(2),
+                    Role::ListItem,
+                    "clip 2.mp4",
+                    Some(Key::PlaylistList)
+                ),
+            ]
+        );
+        let selected: Vec<_> = specs.iter().map(|s| s.selected).collect();
+        assert_eq!(selected[3..], [Some(false), Some(true), Some(false)]);
+        let focused: Vec<_> = specs.iter().filter(|s| s.focused).map(|s| s.key).collect();
+        assert_eq!(focused, [Key::PlaylistItem(2)]);
+        assert!(specs[3..].iter().all(|s| s.focusable));
     }
 }

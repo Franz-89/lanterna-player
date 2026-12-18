@@ -342,7 +342,9 @@ fn show(
         let (window, quit_app) = (window.clone(), app.clone());
         move |_, update| match update {
             Update::Loaded(info) => {
-                let coded = (info.video_width, info.video_height);
+                // Turned by the file's own rotation and the one remembered for it.
+                let coded =
+                    util::rotated_size((info.video_width, info.video_height), info.video_rotation);
                 let displayed = displayed_size(&size_controller);
                 sizing.load(
                     &window,
@@ -373,6 +375,15 @@ fn show(
             }
             Update::Settings => {
                 sizing.mode_changed(&window, size_controller.settings().window_size)
+            }
+            Update::Rotated { effective, .. } => {
+                // The picture changed shape: the window follows, from the size mpv reports for it
+                // or, while it does not, from the size of the file turned by the new rotation.
+                let coded = size_controller.media().map_or((0, 0), |info| {
+                    util::rotated_size((info.video_width, info.video_height), *effective)
+                });
+                let shown = displayed_size(&size_controller).unwrap_or(coded);
+                sizing.rotated(&window, shown, size_controller.settings().window_size);
             }
             Update::Failed(message) | Update::Error(message) => {
                 eprintln!("lanterna: {message}");
@@ -412,14 +423,15 @@ fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
 }
 
 /// The picture the window should fit: mpv's displayed size (pixel aspect ratio applied) turned by
-/// the rotation of the file or the user. `None` while mpv does not know it yet.
+/// the rotation of the file plus the user's. `None` while mpv does not know it yet.
 fn displayed_size(controller: &Controller) -> Option<(u32, u32)> {
     let player = controller.player()?;
     let read = |name: &str| player.mpv_property(name).ok();
+    let rotation = controller.media().map_or(0, |info| info.video_rotation);
     parse_displayed(
         read("video-params/dw").as_deref(),
         read("video-params/dh").as_deref(),
-        read("video-params/rotate").as_deref(),
+        Some(&rotation.to_string()),
     )
 }
 

@@ -252,13 +252,55 @@ pub(crate) fn subtitle_source(media: &CastMedia, action: &SubAction) -> std::res
     }
 }
 
-/// SRT bytes as UTF-8: a UTF-8 byte order mark is dropped; text that is not valid UTF-8 is taken
-/// as Latin-1 (every byte is the character with that code).
+/// SRT bytes as UTF-8. A UTF-8 byte order mark is dropped and valid UTF-8 is kept as it is. Text with a
+/// UTF-16 byte order mark is decoded as UTF-16. Anything else is an old code page: Windows-1251 when it
+/// is mostly Cyrillic letters (see [`looks_cyrillic_ansi`]), else Windows-1252 (Latin-1 with the
+/// punctuation of 0x80-0x9F).
 pub(crate) fn decode_srt(bytes: &[u8]) -> Vec<u8> {
+    if let Some(units) = bytes.strip_prefix(&[0xFF, 0xFE]).map(|b| (b, false)).or_else(|| bytes.strip_prefix(&[0xFE, 0xFF]).map(|b| (b, true))) {
+        let (body, big_endian) = units;
+        let words = body.as_chunks::<2>().0.iter().map(|p| if big_endian { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) });
+        return char::decode_utf16(words).map(|c| c.unwrap_or('\u{FFFD}')).collect::<String>().into_bytes();
+    }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
         Ok(_) => bytes.to_vec(),
-        Err(_) => bytes.iter().map(|&b| b as char).collect::<String>().into_bytes(),
+        Err(_) => {
+            let cyrillic = looks_cyrillic_ansi(bytes);
+            bytes.iter().map(|&b| ansi_char(b, cyrillic)).collect::<String>().into_bytes()
+        }
+    }
+}
+
+/// Text in Windows-1251 has most of its letters above 0x7F, whereas text in a Latin language has a few
+/// accented letters among many ASCII ones. Short or mixed text is taken as Latin.
+fn looks_cyrillic_ansi(bytes: &[u8]) -> bool {
+    let high = bytes.iter().filter(|b| (0xC0..=0xFF).contains(*b)).count();
+    let ascii_letters = bytes.iter().filter(|b| b.is_ascii_alphabetic()).count();
+    high >= 8 && high * 10 >= (high + ascii_letters) * 4
+}
+
+/// The character of one byte of Windows-1252, or of Windows-1251 when `cyrillic`.
+fn ansi_char(b: u8, cyrillic: bool) -> char {
+    const CP1252_HIGH: [char; 32] = [
+        '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{2C6}', '\u{2030}', '\u{160}',
+        '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}', '\u{8F}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}',
+        '\u{2013}', '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
+    ];
+    match b {
+        0x80..=0x9F => CP1252_HIGH[usize::from(b - 0x80)],
+        0xC0..=0xFF if cyrillic => char::from_u32(0x0410 + u32::from(b - 0xC0)).unwrap_or('?'),
+        0xA8 if cyrillic => '\u{401}',
+        0xB8 if cyrillic => '\u{451}',
+        0xAA if cyrillic => '\u{404}',
+        0xBA if cyrillic => '\u{454}',
+        0xAF if cyrillic => '\u{407}',
+        0xBF if cyrillic => '\u{457}',
+        0xB2 if cyrillic => '\u{406}',
+        0xB3 if cyrillic => '\u{456}',
+        0xA5 if cyrillic => '\u{490}',
+        0xB4 if cyrillic => '\u{491}',
+        _ => b as char,
     }
 }
 
@@ -287,6 +329,14 @@ pub(crate) fn watch_for_request(
 /// Runs a program to the end, collecting stdout, within `timeout`; the process is killed when it
 /// runs out. The error is a short text for the user's log.
 pub(crate) fn run_capture(program: &Path, args: &[OsString], timeout: Duration) -> std::result::Result<Vec<u8>, String> {
+    run_capture_cancellable(program, args, timeout, &AtomicBool::new(false))
+}
+
+/// What [`run_capture_cancellable`] says when `cancel` ended the run.
+pub(crate) const CANCELLED: &str = "cancelled";
+
+/// Like [`run_capture`], and the process is killed as soon as `cancel` is set: the error is then [`CANCELLED`].
+pub(crate) fn run_capture_cancellable(program: &Path, args: &[OsString], timeout: Duration, cancel: &AtomicBool) -> std::result::Result<Vec<u8>, String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -313,6 +363,11 @@ pub(crate) fn run_capture(program: &Path, args: &[OsString], timeout: Duration) 
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
+            Ok(None) if cancel.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(CANCELLED.to_string());
+            }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -755,6 +810,26 @@ mod tests {
     }
 
     #[test]
+    fn srt_decoding_of_utf16_and_old_code_pages() {
+        let utf16 = |text: &str, big: bool| -> Vec<u8> {
+            let mut out = if big { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+            for u in text.encode_utf16() {
+                out.extend(if big { u.to_be_bytes() } else { u.to_le_bytes() });
+            }
+            out
+        };
+        assert_eq!(decode_srt(&utf16("1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n", false)), "1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n".as_bytes());
+        assert_eq!(decode_srt(&utf16("caff\u{e8}", true)), "caff\u{e8}".as_bytes());
+        // Windows-1251: "Привет, мир!" and the 0x93/0x94 quotes shared with Windows-1252.
+        let russian = b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \x93\xE4\xE0\x94";
+        assert_eq!(String::from_utf8(decode_srt(russian)).unwrap(), "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43c}\u{438}\u{440}! \u{201c}\u{434}\u{430}\u{201d}");
+        // Windows-1252 keeps its punctuation, and an Italian sentence with accents stays Latin.
+        assert_eq!(String::from_utf8(decode_srt(b"E' cos\xEC, perch\xE9 \x93s\xEC\x94 \x96 \xE0 \xF2")).unwrap(), "E' cos\u{ec}, perch\u{e9} \u{201c}s\u{ec}\u{201d} \u{2013} \u{e0} \u{f2}");
+        // Valid UTF-8 is never touched.
+        assert_eq!(decode_srt("\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes()), "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes());
+    }
+
+    #[test]
     fn plan_for_direct_files_maps_to_actions() {
         use super::super::device::DeviceProfile;
         let profile = DeviceProfile::from_protocol_info("http-get:*:video/mp4:*,http-get:*:audio/mp4:*");
@@ -820,6 +895,25 @@ mod tests {
         assert!(missing.unwrap_err().contains("cannot run"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn run_capture_cancellable_stops_a_running_process_when_the_flag_is_set() {
+        let ping = Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into())).join("System32").join("PING.EXE");
+        let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(OsString::from).to_vec();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&cancel);
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let t = Instant::now();
+        assert_eq!(run_capture_cancellable(&ping, &args, Duration::from_secs(60), &cancel), Err(CANCELLED.to_string()));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        stopper.join().unwrap();
+        // A flag that is already set kills it before it can finish.
+        assert_eq!(run_capture_cancellable(&ping, &args, Duration::from_secs(60), &AtomicBool::new(true)), Err(CANCELLED.to_string()));
+    }
+
     #[test]
     fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -852,5 +946,16 @@ mod tests {
         // At full speed it finishes well within the timeout and the bytes come back.
         let out = run_capture(&ffmpeg, &args(false), Duration::from_secs(20)).unwrap();
         assert!(out.len() > 1000 && out[0] == 0x47, "MPEG-TS starts with the sync byte");
+        // Setting the flag ends the run at once instead of waiting for the timeout.
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&cancel);
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let t = Instant::now();
+        assert_eq!(run_capture_cancellable(&ffmpeg, &args(true), Duration::from_secs(30), &cancel), Err(CANCELLED.to_string()));
+        assert!(t.elapsed() < Duration::from_secs(3));
+        stopper.join().unwrap();
     }
 }

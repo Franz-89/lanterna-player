@@ -4,6 +4,10 @@ use lanterna_core::{Repeat, Track};
 
 use crate::menu::Aspect;
 use crate::strings::{self, Key};
+use crate::util::fmt_time;
+
+use super::AbLoop;
+use crate::speech::Part;
 
 pub(super) enum Osd {
     Text(Key),
@@ -19,6 +23,14 @@ pub(super) enum Osd {
     SubtitleTrack(Option<Track>),
     Delay { audio: bool, ms: i64 },
     Repeat(Repeat),
+    AbLoop(AbLoop),
+    Rotation(u32),
+    /// Downloading a speech component; the percent of the whole download.
+    SpeechDownload(Part, u8),
+    /// Downloading the translation model; the percent of the whole download.
+    TranslateDownload(u8),
+    /// A message already in words (a failure with its reason).
+    Message(String),
 }
 
 impl Osd {
@@ -45,6 +57,18 @@ impl Osd {
                 strings::text_with(key, &[("value", &strings::delay_ms(*ms))])
             }
             Self::Repeat(mode) => strings::text_with(Key::OsdRepeat, &[("value", crate::menu::repeat_label(*mode))]),
+            Self::AbLoop(AbLoop::Off) => strings::text(Key::AbCleared).into(),
+            Self::AbLoop(AbLoop::Point(a)) => strings::text_with(Key::AbPoint, &[("a", &fmt_time(*a))]),
+            Self::AbLoop(AbLoop::Range(a, b)) => {
+                strings::text_with(Key::AbRange, &[("a", &fmt_time(*a)), ("b", &fmt_time(*b))])
+            }
+            Self::Rotation(degrees) => strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
+            Self::TranslateDownload(percent) => strings::text_with(Key::OsdTranslateDownloading, &[("percent", &percent.to_string())]),
+            Self::Message(text) => text.clone(),
+            Self::SpeechDownload(part, percent) => {
+                let key = if *part == Part::Engine { Key::OsdSpeechDownloadingEngine } else { Key::OsdSpeechDownloadingModel };
+                strings::text_with(key, &[("percent", &percent.to_string())])
+            }
         }
     }
 }

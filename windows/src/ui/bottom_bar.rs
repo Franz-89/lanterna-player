@@ -2,6 +2,7 @@
 
 use super::gfx::{Align, Canvas, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph, hit_test, track_segments};
+use crate::app::AbLoop;
 use crate::strings;
 use crate::theme;
 use crate::util::{Rect, fmt_time};
@@ -27,6 +28,7 @@ pub struct BarView {
     pub show_remaining: bool,
     /// Chapter start times in seconds.
     pub chapters: Vec<f64>,
+    pub ab_loop: AbLoop,
 }
 
 /// Which set of controls the bar shows.
@@ -165,7 +167,9 @@ pub struct BottomBar {
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
-    Kind::Slider(Slider { value: 0.0, buffered: 0.0, ticks: Vec::new(), track_h, track_hover_h: hover_h })
+    Kind::Slider(Slider {
+        value: 0.0, buffered: 0.0, loop_points: None, ticks: Vec::new(), track_h, track_hover_h: hover_h,
+    })
 }
 
 impl BottomBar {
@@ -271,6 +275,11 @@ impl BottomBar {
                     s.buffered = buffered.max(s.value);
                 }
                 s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+                s.loop_points = match v.ab_loop {
+                    AbLoop::Off => None,
+                    AbLoop::Point(a) => Some((frac(a), None)),
+                    AbLoop::Range(a, b) => Some((frac(a), Some(frac(b)))),
+                };
             }
         });
         let silent = v.muted || v.volume <= 0.5;
@@ -412,6 +421,15 @@ fn draw_slider(c: &Canvas, rect: Rect, s: &Slider, enabled: bool, expanded: bool
         c.pop_clip();
     }
     if enabled {
+        if let Some((a, b)) = s.loop_points {
+            let ax = track.x + track.w * a;
+            if let Some(b) = b {
+                let width = track.w * (b - a);
+                c.fill_rrect(Rect::new(ax, track.y, width.max(1.0), th), (width / 2.0).clamp(0.0, th / 2.0), theme::WARM);
+            } else {
+                c.fill_rrect(Rect::new(ax - 1.0, track.y - 4.0, 2.0, th + 8.0), 1.0, theme::WARM);
+            }
+        }
         let knob = if expanded { theme::KNOB_R } else { 3.5 };
         c.fill_circle(played_x, cy + 0.75, knob + 1.0, theme::Color::black(0.28));
         c.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
@@ -421,6 +439,21 @@ fn draw_slider(c: &Canvas, rect: Rect, s: &Slider, enabled: bool, expanded: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seek_track_shows_the_pending_marker_and_the_completed_range() {
+        let mut bar = BottomBar::new();
+        let mut view = BarView { duration: 100.0, has_media: true, ab_loop: AbLoop::Point(25.0), ..BarView::default() };
+        let points = |b: &BottomBar| b.widget(WidgetId::Seek).unwrap().slider().unwrap().loop_points;
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), Some((0.25, None)));
+        view.ab_loop = AbLoop::Range(25.0, 75.0);
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), Some((0.25, Some(0.75))));
+        view.ab_loop = AbLoop::Off;
+        assert!(bar.apply_view(&view));
+        assert_eq!(points(&bar), None);
+    }
 
     fn rect_of(l: &[(WidgetId, Rect)], id: WidgetId) -> Option<Rect> {
         l.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)

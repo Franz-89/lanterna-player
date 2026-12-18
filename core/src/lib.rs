@@ -14,6 +14,7 @@ pub mod projection;
 pub mod recent;
 pub mod resume;
 pub mod settings;
+pub mod speech;
 pub mod thumbnails;
 pub mod tracks;
 pub mod view360;

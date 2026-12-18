@@ -1,0 +1,69 @@
+//! Generated and translated subtitles, the pure and std-only parts: the component catalog, the
+//! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of an
+//! OpenAI-compatible chat server. Starting processes, downloading and TLS belong to the app.
+
+pub mod cache;
+pub mod catalog;
+pub mod http;
+pub mod lang;
+pub mod planner;
+pub mod service;
+pub mod source;
+pub mod srt;
+pub mod translate;
+pub mod whisper;
+
+use thiserror::Error;
+
+/// Every failure of the speech clients. Plain data only.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SpeechError {
+    #[error("i/o error: {0}")]
+    Io(String),
+    #[error("timed out")]
+    Timeout,
+    #[error("http error: {0}")]
+    Http(String),
+    /// The body is kept for the caller's eyes only: it can echo what was sent, so it is not in the text
+    /// of the error, which ends up in logs.
+    #[error("server answered {code}")]
+    Status { code: u16, body: String },
+    #[error("cannot understand the answer: {0}")]
+    Parse(String),
+    /// The model's answer did not map back to the batch; the caller retries line by line.
+    #[error("translation batch does not match: {0}")]
+    BadBatch(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+}
+
+impl From<std::io::Error> for SpeechError {
+    fn from(e: std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => SpeechError::Timeout,
+            _ => SpeechError::Io(e.to_string()),
+        }
+    }
+}
+
+/// Seed of the multipart boundary: unique enough per request.
+pub(crate) fn boundary_seed() -> u64 {
+    crate::util::fnv1a64(format!("{:?}", std::time::SystemTime::now()).as_bytes())
+}
+
+pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
+pub use catalog::{Component, ComponentKind, ModelChoice, WhisperModel, auto_model, default_models_dir};
+pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
+pub use srt::Cue;
+
+/// Where the translation runs: a model on this PC, or an online service with the user's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationEngine {
+    #[default]
+    Local,
+    Online,
+}
+
+pub use translate::{ChatClient, HttpTransport, LocalHttp, Translated};
+pub use whisper::Transcript;

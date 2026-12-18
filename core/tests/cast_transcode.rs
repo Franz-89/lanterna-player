@@ -319,6 +319,30 @@ fn burn_in_text_subtitles_embedded_and_external_with_a_difficult_path() {
 }
 
 #[test]
+fn keeping_the_subtitle_style_burns_embedded_ass_in_for_a_tv_that_would_get_srt() {
+    let Some(file) = needs("multi-audio-subs.mkv") else { return };
+    let Some(caps) = caps_or_skip() else { return };
+    let media = CastMedia {
+        container: Container::Matroska,
+        duration: Some(20.0),
+        video: Some(VideoStream { ff_index: Some(0), codec: VideoCodec::H264, profile: None, bit_depth: 8, width: 1280, height: 720, fps: Some(25.0), hdr: Hdr::Sdr }),
+        audio: vec![AudioStream { id: 1, ff_index: Some(1), codec: AudioCodec::Aac, channels: 1, default: true }],
+        subtitles: vec![SubtitleStream { id: 1, ff_index: Some(3), codec: SubCodec::Ass, external: false, external_path: None, default: true }],
+    };
+    // A TV that takes an SRT sidecar: without the choice the subtitles are extracted, with it they are burnt in.
+    let device = DeviceProfile::from_protocol_info("http-get:*:video/mp4:*,http-get:*:audio/mp4:*");
+    let plain = decide(&media, &device, &CastPrefs { sub_track: Some(1), ..Default::default() }, &caps).unwrap();
+    assert!(matches!(plain.subtitles, SubAction::Sidecar { .. }), "{:?}", plain.subtitles);
+    let plan = decide(&media, &device, &CastPrefs { sub_track: Some(1), keep_sub_style: true, ..Default::default() }, &caps).unwrap();
+    assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
+    assert!(plan.reasons.contains(&Reason::SubtitleStyleKept));
+    let src = source(&plan, &media, &file, caps);
+    let r = run(&src, 2.0, 2_000_000);
+    assert_ts(&r.data);
+    println!("keep-style: {} bytes, first PTS {:?}", r.data.len(), first_video_pts(&r.data));
+}
+
+#[test]
 fn audio_only_remux_is_adts() {
     let file = sample("audio/no-cover.opus");
     if !ffmpeg().is_file() || !file.is_file() {
@@ -362,4 +386,55 @@ fn encoder_probe_finds_this_pcs_encoders() {
     assert_eq!(caps.h264, HwEncoder::PREFERRED.iter().any(|e| caps.support(*e).h264));
     // A program that is not there finds nothing and does not panic.
     assert_eq!(EncoderCaps::probe(Path::new("Z:/no/ffmpeg.exe")), EncoderCaps::default());
+}
+
+/// The headers of the first video access unit of `file`, as the bundled ffmpeg traces them (the SEI and VUI
+/// as they are in the bitstream; no `ffprobe` ships with the app).
+fn first_frame_headers(file: &Path, scratch: &Path) -> String {
+    let out = std::process::Command::new(ffmpeg())
+        .args(["-hide_banner", "-v", "trace", "-i"])
+        .arg(file)
+        .args(["-frames:v", "1", "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "mpegts", "-y"])
+        .arg(scratch)
+        .output()
+        .expect("ffmpeg");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Kept HDR10 must reach the TV with its mastering display and content light level (SEI) and the BT.2020 / PQ
+/// tags, on both pipelines. Needs a 10-bit HEVC hardware encoder.
+#[test]
+fn kept_hdr10_carries_mastering_metadata_and_colour_tags_on_both_pipelines() {
+    let Some(file) = needs("hevc10-hdr10-2160p.mp4") else { return };
+    let caps = EncoderCaps::probe(&ffmpeg());
+    if !caps.hevc_10bit {
+        eprintln!("SKIPPED: no 10-bit HEVC hardware encoder on this PC ({caps:?})");
+        return;
+    }
+    let media = hevc_media();
+    let plan = CastPlan {
+        mode: CastMode::Convert,
+        video: VideoAction::Encode { codec: lanterna_core::cast::OutVideo::Hevc, width: 1920, height: 1080, bit_depth: 10, hdr_out: Hdr::Hdr10, tonemap: false },
+        audio: AudioAction::None,
+        subtitles: SubAction::None,
+        container: Container::MpegTs,
+        reasons: vec![],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for pipeline in [lanterna_core::cast::Pipeline::Gpu, lanterna_core::cast::Pipeline::Safe] {
+        let mut args = lanterna_core::cast::FfmpegArgs::build_with(&plan, &media, &file, 0.0, &caps, pipeline).unwrap();
+        let out = dir.path().join(format!("{pipeline:?}.ts"));
+        args.pop(); // "pipe:1"
+        args.extend(["-t", "2", "-y"].map(String::from));
+        args.push(out.to_string_lossy().into_owned());
+        let status = std::process::Command::new(ffmpeg()).args(&args).status().expect("ffmpeg");
+        assert!(status.success(), "{pipeline:?}: {args:?}");
+        let info = first_frame_headers(&out, &dir.path().join("probe.ts"));
+        assert!(info.contains("Mastering Display Colour Volume"), "{pipeline:?}: no mastering display SEI");
+        assert!(info.contains("Content Light Level Information"), "{pipeline:?}: no content light level SEI");
+        for tag in ["colour_primaries", "transfer_characteristics", "matrix_coefficients"] {
+            let want = if tag == "transfer_characteristics" { "= 16" } else { "= 9" }; // BT.2020, PQ, BT.2020 non-constant
+            assert!(info.lines().any(|l| l.contains(tag) && l.trim_end().ends_with(want)), "{pipeline:?}: {tag} is not {want}");
+        }
+    }
 }

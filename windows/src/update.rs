@@ -3,25 +3,12 @@
 
 use std::ffi::c_void;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
-use windows::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
-    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts,
-};
-use windows::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OBJECT_LENGTH, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-    BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
-    BCryptFinishHash, BCryptGetProperty, BCryptHashData, BCryptOpenAlgorithmProvider,
-};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
@@ -30,14 +17,13 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, PWSTR, w};
 
+use crate::download::{decode_hex_32, encode_hex, http_get, sha256_file};
 use crate::util::wide;
 
 const DEFAULT_FEED_URL: &str = "https://api.github.com/repos/Franz-89/lanterna-player/releases/latest";
 const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
-const HTTP_TIMEOUT_MS: i32 = 15_000;
-const MAX_FEED_BYTES: usize = 1024 * 1024;
-const MAX_INSTALLER_BYTES: usize = 200 * 1024 * 1024;
-const HASH_BUF_BYTES: usize = 1024 * 1024;
+const MAX_FEED_BYTES: u64 = 1024 * 1024;
+const MAX_INSTALLER_BYTES: u64 = 200 * 1024 * 1024;
 const STATE_FILE: &str = "state.toml";
 
 /// Serializes reads/writes of `updates/state.toml` across background tasks.
@@ -133,151 +119,11 @@ fn parse_sha256_digest(digest: &str) -> Option<[u8; 32]> {
     decode_hex_32(hex)
 }
 
-fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    let bytes = hex.as_bytes();
-    if bytes.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, &[hi_b, lo_b]) in bytes.as_chunks::<2>().0.iter().enumerate() {
-        let hi = hex_nibble(hi_b)?;
-        let lo = hex_nibble(lo_b)?;
-        out[i] = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn encode_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
 /// True when at least 24 hours have passed since `last_check` (or no check has run yet).
 pub fn check_due(now: u64, last_check: Option<u64>) -> bool {
     match last_check {
         None => true,
         Some(prev) => now.saturating_sub(prev) >= CHECK_INTERVAL_SECS,
-    }
-}
-
-/// Computes the SHA-256 digest of a file using Windows BCrypt (streaming with a 1 MiB buffer).
-pub fn sha256_file(path: &Path) -> io::Result<[u8; 32]> {
-    let mut file = File::open(path)?;
-    let alg = BcryptAlg::open_sha256()?;
-    let obj_len = alg.object_length()? as usize;
-    let mut hash_obj = vec![0u8; obj_len];
-    let hash = BcryptHash::create(&alg, &mut hash_obj)?;
-
-    let mut buf = vec![0u8; HASH_BUF_BYTES];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n])?;
-    }
-    hash.finish()
-}
-
-struct BcryptAlg(BCRYPT_ALG_HANDLE);
-
-impl BcryptAlg {
-    fn open_sha256() -> io::Result<Self> {
-        let mut handle = BCRYPT_ALG_HANDLE::default();
-        // SAFETY: valid out-pointer and static algorithm identifier.
-        let status = unsafe {
-            BCryptOpenAlgorithmProvider(
-                &mut handle,
-                BCRYPT_SHA256_ALGORITHM,
-                None,
-                BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
-            )
-        };
-        status_to_io(status, "BCryptOpenAlgorithmProvider")?;
-        Ok(Self(handle))
-    }
-
-    fn object_length(&self) -> io::Result<u32> {
-        let mut len_bytes = [0u8; 4];
-        let mut result_len = 0u32;
-        // SAFETY: valid algorithm handle and output buffer for DWORD property.
-        let status = unsafe {
-            BCryptGetProperty(
-                self.0.into(),
-                BCRYPT_OBJECT_LENGTH,
-                Some(&mut len_bytes),
-                &mut result_len,
-                0,
-            )
-        };
-        status_to_io(status, "BCryptGetProperty")?;
-        Ok(u32::from_ne_bytes(len_bytes))
-    }
-}
-
-impl Drop for BcryptAlg {
-    fn drop(&mut self) {
-        // SAFETY: closing a handle opened by `BCryptOpenAlgorithmProvider`.
-        unsafe {
-            let _ = BCryptCloseAlgorithmProvider(self.0, 0);
-        }
-    }
-}
-
-struct BcryptHash(BCRYPT_HASH_HANDLE);
-
-impl BcryptHash {
-    fn create(alg: &BcryptAlg, obj_buf: &mut [u8]) -> io::Result<Self> {
-        let mut handle = BCRYPT_HASH_HANDLE::default();
-        // SAFETY: valid algorithm handle and hash-object buffer outliving `BcryptHash`.
-        let status = unsafe { BCryptCreateHash(alg.0, &mut handle, Some(obj_buf), None, 0) };
-        status_to_io(status, "BCryptCreateHash")?;
-        Ok(Self(handle))
-    }
-
-    fn update(&self, data: &[u8]) -> io::Result<()> {
-        // SAFETY: valid hash handle and input slice.
-        let status = unsafe { BCryptHashData(self.0, data, 0) };
-        status_to_io(status, "BCryptHashData")
-    }
-
-    fn finish(self) -> io::Result<[u8; 32]> {
-        let mut digest = [0u8; 32];
-        // SAFETY: valid hash handle and 32-byte digest buffer.
-        let status = unsafe { BCryptFinishHash(self.0, &mut digest, 0) };
-        status_to_io(status, "BCryptFinishHash")?;
-        Ok(digest)
-    }
-}
-
-impl Drop for BcryptHash {
-    fn drop(&mut self) {
-        // SAFETY: destroying a handle created by `BCryptCreateHash`.
-        unsafe {
-            let _ = BCryptDestroyHash(self.0);
-        }
-    }
-}
-
-fn status_to_io(status: windows::Win32::Foundation::NTSTATUS, what: &str) -> io::Result<()> {
-    if status.is_ok() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("{what} failed: 0x{:08x}", status.0 as u32)))
     }
 }
 
@@ -518,7 +364,7 @@ fn fetch_and_stage(
     already_pending: Option<&str>,
 ) -> Result<Option<(String, String)>, String> {
     let mut body = Vec::new();
-    http_get(feed_url, running_str, Some("application/vnd.github+json"), MAX_FEED_BYTES, &mut body)?;
+    http_get(feed_url, running_str, Some("application/vnd.github+json"), MAX_FEED_BYTES, &mut body, &mut |_, _| true)?;
     let json = std::str::from_utf8(&body).map_err(|e| format!("invalid UTF-8 in feed: {e}"))?;
     let Some(release) = parse_release(json) else {
         log::info!("no applicable release in feed");
@@ -546,7 +392,7 @@ fn fetch_and_stage(
     let part_path = updates.join(format!("{}.part", release.name));
     let download_res = (|| -> Result<(), String> {
         let mut part = File::create(&part_path).map_err(|e| format!("cannot create part file: {e}"))?;
-        http_get(&release.url, running_str, None, MAX_INSTALLER_BYTES, &mut part)?;
+        http_get(&release.url, running_str, None, MAX_INSTALLER_BYTES, &mut part, &mut |_, _| true)?;
         part.flush().map_err(|e| format!("cannot flush part file: {e}"))?;
         drop(part);
 
@@ -699,188 +545,6 @@ fn launch_installer_detached(installer: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------- WinHTTP
-
-#[derive(Debug, PartialEq, Eq)]
-struct ParsedUrl {
-    https: bool,
-    host: String,
-    port: u16,
-    path_and_query: String,
-}
-
-fn parse_url(url: &str) -> Option<ParsedUrl> {
-    let (https, rest, default_port) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r, 443u16)
-    } else {
-        let r = url.strip_prefix("http://")?;
-        (false, r, 80u16)
-    };
-    let rest = rest.split('#').next().unwrap_or(rest);
-    let (authority, path_and_query) = match rest.find(['/', '?']) {
-        Some(idx) if rest.as_bytes()[idx] == b'/' => (&rest[..idx], rest[idx..].to_string()),
-        Some(idx) => (&rest[..idx], format!("/{}", &rest[idx..])),
-        None => (rest, "/".to_string()),
-    };
-    if authority.is_empty() {
-        return None;
-    }
-    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
-        let close = after_open.find(']')?;
-        let host = &after_open[..close];
-        let rem = &after_open[close + 1..];
-        let port = if let Some(p) = rem.strip_prefix(':') { p.parse::<u16>().ok()? } else if rem.is_empty() { default_port } else { return None };
-        (host, port)
-    } else if let Some((h, p)) = authority.split_once(':') {
-        (h, p.parse::<u16>().ok()?)
-    } else {
-        (authority, default_port)
-    };
-    if host.is_empty() {
-        return None;
-    }
-    Some(ParsedUrl {
-        https,
-        host: host.to_string(),
-        port,
-        path_and_query,
-    })
-}
-
-struct WinHttpHandle(*mut c_void);
-
-impl Drop for WinHttpHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: closing a handle returned by WinHttpOpen/Connect/OpenRequest.
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
-        }
-    }
-}
-
-fn http_get(
-    url: &str,
-    version: &str,
-    accept: Option<&str>,
-    max_bytes: usize,
-    sink: &mut impl Write,
-) -> Result<(), String> {
-    let parsed = parse_url(url).ok_or_else(|| format!("invalid URL: {url}"))?;
-    let user_agent = wide(&format!("Lanterna/{version}"));
-    // SAFETY: WinHTTP calls with NUL-terminated UTF-16 strings and handles guarded by RAII Drop.
-    unsafe {
-        let session = WinHttpOpen(
-            PCWSTR(user_agent.as_ptr()),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if session.is_null() {
-            return Err(format!("WinHttpOpen failed: {}", windows::core::Error::from_thread()));
-        }
-        let session = WinHttpHandle(session);
-        WinHttpSetTimeouts(session.0, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS)
-            .map_err(|e| format!("WinHttpSetTimeouts failed: {e}"))?;
-
-        let host_w = wide(&parsed.host);
-        let connect = WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), parsed.port, 0);
-        if connect.is_null() {
-            return Err(format!("WinHttpConnect failed: {}", windows::core::Error::from_thread()));
-        }
-        let connect = WinHttpHandle(connect);
-
-        let path_w = wide(&parsed.path_and_query);
-        let flags = if parsed.https { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let req = WinHttpOpenRequest(
-            connect.0,
-            w!("GET"),
-            PCWSTR(path_w.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            flags,
-        );
-        if req.is_null() {
-            return Err(format!("WinHttpOpenRequest failed: {}", windows::core::Error::from_thread()));
-        }
-        let req = WinHttpHandle(req);
-
-        if let Some(accept_val) = accept {
-            let hdr_w = wide(&format!("Accept: {accept_val}\r\n"));
-            WinHttpAddRequestHeaders(req.0, &hdr_w[..hdr_w.len() - 1], WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)
-                .map_err(|e| format!("WinHttpAddRequestHeaders failed: {e}"))?;
-        }
-
-        WinHttpSendRequest(req.0, None, None, 0, 0, 0)
-            .map_err(|e| format!("WinHttpSendRequest failed: {e}"))?;
-        WinHttpReceiveResponse(req.0, std::ptr::null_mut())
-            .map_err(|e| format!("WinHttpReceiveResponse failed: {e}"))?;
-
-        let mut status = 0u32;
-        let mut status_len = std::mem::size_of::<u32>() as u32;
-        WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast::<c_void>()),
-            &mut status_len,
-            std::ptr::null_mut(),
-        )
-        .map_err(|e| format!("WinHttpQueryHeaders(status) failed: {e}"))?;
-        if !(200..300).contains(&status) {
-            return Err(format!("HTTP status {status}"));
-        }
-
-        let mut content_len = 0u32;
-        let mut content_len_size = std::mem::size_of::<u32>() as u32;
-        if WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut content_len).cast::<c_void>()),
-            &mut content_len_size,
-            std::ptr::null_mut(),
-        )
-        .is_ok()
-            && content_len as usize > max_bytes
-        {
-            return Err(format!("response too large ({content_len} bytes > {max_bytes})"));
-        }
-
-        let mut total = 0usize;
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let mut avail = 0u32;
-            WinHttpQueryDataAvailable(req.0, &mut avail)
-                .map_err(|e| format!("WinHttpQueryDataAvailable failed: {e}"))?;
-            if avail == 0 {
-                break;
-            }
-            let mut remaining = avail as usize;
-            while remaining > 0 {
-                let to_read = remaining.min(buf.len());
-                let mut read = 0u32;
-                WinHttpReadData(req.0, buf.as_mut_ptr().cast::<c_void>(), to_read as u32, &mut read)
-                    .map_err(|e| format!("WinHttpReadData failed: {e}"))?;
-                if read == 0 {
-                    break;
-                }
-                let n = read as usize;
-                total = total.saturating_add(n);
-                if total > max_bytes {
-                    return Err(format!("response exceeded {max_bytes} bytes"));
-                }
-                sink.write_all(&buf[..n]).map_err(|e| format!("write failed: {e}"))?;
-                remaining -= n;
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,20 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_known_vectors() {
-        let dir = std::env::temp_dir().join(format!("lanterna-sha-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let abc = dir.join("abc.bin");
-        std::fs::write(&abc, b"abc").unwrap();
-        let digest = sha256_file(&abc).unwrap();
-        assert_eq!(
-            encode_hex(&digest),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn check_due_respects_24_hours() {
         assert!(check_due(1_000_000, None));
         assert!(!check_due(1_000_000, Some(1_000_000)));
@@ -968,29 +618,6 @@ mod tests {
         assert_eq!(State::parse(&text), st);
         let with_extra = format!("# comment\nfuture = 123\n{text}");
         assert_eq!(State::parse(&with_extra), st);
-    }
-
-    #[test]
-    fn parses_urls_for_winhttp() {
-        assert_eq!(
-            parse_url("https://api.github.com/repos/Franz-89/lanterna-player/releases/latest"),
-            Some(ParsedUrl {
-                https: true,
-                host: "api.github.com".into(),
-                port: 443,
-                path_and_query: "/repos/Franz-89/lanterna-player/releases/latest".into(),
-            })
-        );
-        assert_eq!(
-            parse_url("http://127.0.0.1:8080/feed.json?x=1"),
-            Some(ParsedUrl {
-                https: false,
-                host: "127.0.0.1".into(),
-                port: 8080,
-                path_and_query: "/feed.json?x=1".into(),
-            })
-        );
-        assert_eq!(parse_url("ftp://example.com/a"), None);
     }
 
     #[test]

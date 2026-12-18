@@ -9,6 +9,46 @@ use crate::engine::CoreEvent;
 use crate::menu::{AudioDevice, delay_millis};
 use crate::strings::Key;
 
+/// A pending first point or an active range, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum AbLoop {
+    #[default]
+    Off,
+    Point(f64),
+    Range(f64, f64),
+}
+
+impl AbLoop {
+    pub(crate) fn menu_key(self) -> Key {
+        match self {
+            Self::Off => Key::MenuRepeatAb,
+            Self::Point(_) => Key::MenuSetPointB,
+            Self::Range(_, _) => Key::MenuClearAb,
+        }
+    }
+
+    fn advance(self, position: f64) -> Self {
+        if matches!(self, Self::Range(_, _)) {
+            return Self::Off;
+        }
+        if !position.is_finite() || position < 0.0 {
+            return self;
+        }
+        match self {
+            Self::Off => Self::Point(position),
+            Self::Point(a) if (position - a).abs() >= 0.001 => Self::Range(a.min(position), a.max(position)),
+            _ => self,
+        }
+    }
+
+    fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Range(a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+}
+
 /// Audio-device bookkeeping. The list itself is read from the player's own mpv when needed.
 #[derive(Default)]
 pub(super) struct Devices {
@@ -17,6 +57,98 @@ pub(super) struct Devices {
 }
 
 impl App {
+    pub(super) fn can_repeat_ab(&self) -> bool {
+        self.has_media && !self.loading && !self.cast_active() && self.view_duration() > 0.0
+    }
+
+    /// Forgets the loop (and its marks on the bar) as soon as another file is about to start.
+    pub(super) fn clear_ab_loop(&mut self) {
+        if self.ab_loop != AbLoop::Off {
+            self.ab_loop = AbLoop::Off;
+            self.sync_bar();
+        }
+    }
+
+    pub(super) fn cycle_ab_loop(&mut self) {
+        if !self.can_repeat_ab() {
+            return;
+        }
+        let Some(info) = &self.info else { return };
+        let path = info.path.clone();
+        let pos = self.seek_shown.map_or(self.st.position, |(target, _)| target).clamp(0.0, self.view_duration());
+        let old = self.ab_loop;
+        self.ab_loop = old.advance(pos);
+        let range = self.ab_loop.range();
+        if range != old.range() {
+            let events = Arc::clone(&self.events);
+            self.engine.run("A-B repeat", move |p| {
+                if !p.set_ab_loop(&path, range)? && range.is_some() {
+                    events.push(CoreEvent::AbLoopRefused { path });
+                }
+                Ok(())
+            });
+        }
+        self.sync_bar();
+        self.osd(super::Osd::AbLoop(self.ab_loop));
+    }
+
+    pub(super) fn toggle_fill_screen(&mut self) {
+        if self.win.audio || self.is_360() || self.loading {
+            return;
+        }
+        self.fill_screen = !self.fill_screen;
+        let enabled = self.fill_screen;
+        self.engine.run("fill screen", move |p| p.set_fill_screen(enabled));
+        self.osd(if enabled { Key::FillScreenOn } else { Key::FillScreenOff });
+    }
+
+    pub(super) fn rotate_video(&self, degrees: u32) {
+        if self.win.audio || self.is_360() || self.loading {
+            return;
+        }
+        let Some(info) = &self.info else { return };
+        let path = info.path.clone();
+        let events = Arc::clone(&self.events);
+        self.engine.run("video rotation", move |p| {
+            if p.state().path.as_deref() == Some(&path) && !p.projection().is_360()
+                && p.file_preferences().rotation.unwrap_or_default() != degrees
+            {
+                p.set_rotation(degrees)?;
+                let effective = (p.source_rotation()? + degrees) % 360;
+                events.push(CoreEvent::Rotated { path, degrees, effective });
+            }
+            Ok(())
+        });
+    }
+
+    pub(super) fn on_rotated(&mut self, path: String, degrees: u32, effective: u32) {
+        let Some(info) = self.info.as_mut().filter(|info| info.path == path) else { return };
+        info.video_rotation = effective;
+        let size = super::video_dimensions(info);
+        self.file_prefs.rotation = (degrees != 0).then_some(degrees);
+        self.refit_current_video();
+        self.with_ui(|ui| {
+            ui.set_thumb_aspect(size.0, size.1);
+            Ok(())
+        });
+        self.osd(super::Osd::Rotation(degrees));
+    }
+
+    pub(super) fn toggle_shuffle(&mut self) {
+        if !self.has_media || self.loading || self.folder.is_none_or(|(_, count)| count < 2) {
+            return;
+        }
+        // The check mark follows the core's state, read back when the playlist changes.
+        let enabled = !self.shuffled;
+        let events = Arc::clone(&self.events);
+        self.engine.run("shuffle", move |p| {
+            p.set_shuffle(enabled)?;
+            events.push(CoreEvent::PlaylistChanged { merged: false });
+            Ok(())
+        });
+        self.osd(if enabled { Key::ShuffleOn } else { Key::ShuffleOff });
+    }
+
     pub(super) fn read_file_preferences(&self, path: String) {
         let events = Arc::clone(&self.events);
         self.engine.run("read file preferences", move |p| {
@@ -131,5 +263,31 @@ impl App {
             self.devices.fallback = false;
             self.engine.run("audio device back", move |p| p.mpv_command(&["set", "audio-device", &name]));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ab_repeat_sets_points_then_clears() {
+        let a = AbLoop::Off.advance(83.0);
+        assert_eq!(a, AbLoop::Point(83.0));
+        assert_eq!(a.range(), None);
+        assert_eq!(a.menu_key(), Key::MenuSetPointB);
+        let active = a.advance(130.0);
+        assert_eq!(active.range(), Some((83.0, 130.0)));
+        assert_eq!(active.menu_key(), Key::MenuClearAb);
+        assert_eq!(active.advance(90.0), AbLoop::Off);
+    }
+
+    #[test]
+    fn ab_repeat_accepts_reverse_points_and_ignores_empty_ranges() {
+        let a = AbLoop::Point(9.0);
+        assert_eq!(a.advance(4.0), AbLoop::Range(4.0, 9.0));
+        assert_eq!(a.advance(9.0), a);
+        assert_eq!(a.advance(f64::NAN), a);
+        assert_eq!(AbLoop::Off.advance(-1.0), AbLoop::Off);
     }
 }
