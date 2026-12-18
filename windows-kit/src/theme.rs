@@ -113,7 +113,7 @@ pub const TOP_PAD_X: f32 = 24.0;
 pub const TOP_TITLE_Y: f32 = 13.0;
 
 // ---- OSD, glyph, tooltip, empty state
-pub const OSD_W: f32 = 520.0;
+pub const OSD_W: f32 = 760.0;
 pub const OSD_TOP: f32 = 20.0;
 pub const OSD_PILL_H: f32 = 44.0;
 pub const OSD_PAD_X: f32 = 20.0;

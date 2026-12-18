@@ -2319,7 +2319,8 @@ fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
     if !info.insta360_missing_twin {
         return None;
     }
-    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path)).filter(|t| !t.exists())?;
+    // The other file of the pair: missing, or there but unusable.
+    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
     Some(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)])))
 }

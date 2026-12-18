@@ -133,8 +133,9 @@ pub struct MediaInfo {
     /// How the video is drawn: [`Projection::flat`] for ordinary videos, the spherical metadata of
     /// the file for 360 ones (`kind` tells the shell whether the player renders it).
     pub projection: Projection,
-    /// An Insta360 file whose second lens file (`_10_` next to the `_00_` one) is not on disk:
-    /// the 360 view shows one lens and black for the other, so a shell can say why.
+    /// An Insta360 pair whose other lens file (`_10_` next to the `_00_` one, or the reverse) is not
+    /// on disk or cannot be used: the 360 view shows one lens and black for the other, so a shell
+    /// can name the file.
     pub insta360_missing_twin: bool,
     /// The file is playing as its low-resolution LRV preview because this PC could not play the
     /// original in real time. `path` (and everything keyed by it) stays the original's.

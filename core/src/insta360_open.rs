@@ -35,7 +35,8 @@ pub(crate) struct OpenPlan {
     pub main: PathBuf,
     /// The `loadfile` options string (empty for none).
     pub options: String,
-    /// A pair whose other file is not on disk: only one lens is shown.
+    /// A pair whose other file is not on disk or cannot be used: only one lens is shown. False for
+    /// a single file, which has no other file to name.
     pub missing_twin: bool,
     /// Size of the picture mpv plays after the graph, when the graph changes it.
     pub merged_size: Option<(u32, u32)>,
@@ -70,12 +71,12 @@ fn build(
     let first = info.video_tracks.first()?;
     // One lens image and a black half: also the picture for a pair whose other file cannot be
     // used, so the lens geometry of the 360 view still matches the frame.
-    let one_lens = |main: &Path, has_audio: bool| {
+    let one_lens = |main: &Path, has_audio: bool, missing_twin: bool| {
         let audio = if has_audio { GRAPH_AUDIO } else { "" };
         OpenPlan {
             main: main.to_path_buf(),
             options: format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))),
-            missing_twin: true,
+            missing_twin,
             merged_size: Some((first.width * 2, first.height)),
             merged: true,
         }
@@ -95,7 +96,8 @@ fn build(
             Some(second) if (first.width, first.height) == (second.width, second.height) => {
                 Some(two_lenses(opened, None, info.has_audio))
             }
-            _ => Some(one_lens(opened, info.has_audio)),
+            // The second track is in the same file: there is no other file to name.
+            _ => Some(one_lens(opened, info.has_audio, false)),
         },
         Layout::PairOfFiles { primary, twin: Some(twin) } => {
             // The graph reads the audio of the `_00_` file (the main one), which is not the opened file
@@ -113,10 +115,14 @@ fn build(
             } else {
                 // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
                 // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
-                if other.as_ref().is_some_and(|o| !o.video_tracks.is_empty()) { Some(one_lens(primary, main_audio)) } else { Some(one_lens(opened, info.has_audio)) }
+                if other.as_ref().is_some_and(|o| !o.video_tracks.is_empty()) {
+                    Some(one_lens(primary, main_audio, true))
+                } else {
+                    Some(one_lens(opened, info.has_audio, true))
+                }
             }
         }
-        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio)),
+        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio, true)),
     }
 }
 
@@ -233,7 +239,7 @@ mod tests {
         }
         let two = info(Layout::TwoTracks, vec![track(3840, 3840), track(1920, 1920)], true);
         let p = build(Path::new("D:/cam/x.insv"), &two, true, same_size).unwrap();
-        assert_eq!((p.missing_twin, p.merged_size), (true, Some((7680, 3840))));
+        assert_eq!((p.missing_twin, p.merged_size), (false, Some((7680, 3840))), "one file: no twin to name");
         let none = info(Layout::TwoTracks, vec![], true);
         assert_eq!(build(Path::new("D:/cam/x.insv"), &none, true, same_size), None);
     }
