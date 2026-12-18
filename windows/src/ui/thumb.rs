@@ -24,6 +24,7 @@ use windows::core::PCWSTR;
 pub enum ThumbRequest {
     Frame { path: PathBuf, secs: f64 },
     Cover(PathBuf),
+    Recent(Vec<(PathBuf, f64)>),
 }
 
 /// Premultiplied BGRA, ready for Direct2D.
@@ -41,6 +42,8 @@ pub struct CoverArt {
 pub enum ThumbResult {
     Frame { secs: f64, image: Image },
     Cover(CoverArt),
+    /// Images by file and the position they show, produced one at a time.
+    Recent(Vec<(PathBuf, f64, Image)>),
 }
 
 struct Slot {
@@ -145,24 +148,52 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
             }
         }
         let Some(g) = generator.as_ref() else { continue };
-        let result = match produce(g, req) {
-            Ok(Some(result)) => result,
-            Ok(None) => continue,
-            Err(e) => {
-                log::debug!("thumbnail or cover request failed: {e}");
-                continue;
+        let post = |result: ThumbResult| {
+            let mut slot = lock(&shared.slot);
+            if slot.stop || gen_id != slot.generation {
+                return false;
             }
-        };
-        let mut slot = lock(&shared.slot);
-        if !slot.stop && gen_id == slot.generation {
-            slot.result = Some(result);
+            match (&mut slot.result, result) {
+                // Rows arrive one by one: keep what the UI has not taken yet.
+                (Some(ThumbResult::Recent(old)), ThumbResult::Recent(new)) => old.extend(new),
+                (slot_result, result) => *slot_result = Some(result),
+            }
             drop(slot);
             // SAFETY: posting to a window handle; a stale handle only makes the call fail.
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), message, WPARAM(0), LPARAM(0));
             }
+            true
+        };
+        if let ThumbRequest::Recent(files) = req {
+            // One file at a time, so a cancelled request stops after the frame in progress.
+            for (path, position) in files {
+                {
+                    let slot = lock(&shared.slot);
+                    if slot.stop || gen_id != slot.generation {
+                        break;
+                    }
+                }
+                if let Some(image) = recent_image(g, &path, position) {
+                    post(ThumbResult::Recent(vec![(path, position, image)]));
+                }
+            }
+            continue;
+        }
+        match produce(g, req) {
+            Ok(Some(result)) => {
+                post(result);
+            }
+            Ok(None) => {}
+            Err(e) => log::debug!("thumbnail or cover request failed: {e}"),
         }
     }
+}
+
+fn recent_image(generator: &ThumbnailGenerator, path: &Path, position: f64) -> Option<Image> {
+    let audio = lanterna_core::formats::kind_of_path(path) == Some(lanterna_core::MediaKind::Audio);
+    let thumbnail = if audio { generator.cover_art(path).ok().flatten() } else { generator.thumbnail_at(path, position).ok() }?;
+    decode(&thumbnail, audio).ok()
 }
 
 fn produce(generator: &ThumbnailGenerator, req: ThumbRequest) -> Result<Option<ThumbResult>, String> {
@@ -178,6 +209,7 @@ fn produce(generator: &ThumbnailGenerator, req: ThumbRequest) -> Result<Option<T
             let image = decode(&path, true).map_err(|e| e.to_string())?;
             ThumbResult::Cover(CoverArt { path, image })
         }
+        ThumbRequest::Recent(_) => return Ok(None),
     };
     Ok(Some(result))
 }

@@ -19,10 +19,17 @@ pub enum WidgetId {
     Cast,
     Fullscreen,
     OpenFile,
+    Recent(u8),
     /// Picture-in-Picture only: back to the normal window.
     Restore,
     /// Picture-in-Picture only: close the player.
     Close,
+}
+
+impl WidgetId {
+    pub fn is_empty_state(self) -> bool {
+        matches!(self, Self::OpenFile | Self::Recent(_))
+    }
 }
 
 /// Icon-font code points (Segoe Fluent Icons / Segoe MDL2 Assets share them).

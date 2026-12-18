@@ -12,11 +12,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use lanterna_core::formats::MediaKind;
+use lanterna_core::playlist::natural_cmp;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -44,6 +46,12 @@ pub enum CoreEvent {
     Failed(String),
     /// String key for the on-screen display, from a worker thread.
     Notice(Key),
+    FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
+    DelayChanged { path: String, audio: bool, ms: i64 },
+    /// The remembered audio device was looked up in a non-empty device list.
+    AudioDevice { name: String, present: bool },
+    Recent { generation: u64, entries: Vec<lanterna_core::RecentEntry> },
+    RecentStopped,
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
     /// The worker finished shutting the player down.
@@ -157,7 +165,7 @@ pub struct BootParams {
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
-    pub file: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
     pub mpv_options: Vec<(String, String)>,
 }
 
@@ -177,6 +185,59 @@ struct Shared {
     queue: Mutex<Queue>,
     cv: Condvar,
     player: Mutex<Option<Arc<Player>>>,
+    burst: Mutex<OpenBurst>,
+}
+
+/// Open requests closer together than this belong to one Explorer multi-selection: Explorer starts
+/// one `lanterna.exe` per selected file (up to 15) almost at once, and each forwards its file to the
+/// running window. A request inside the window is added to the selection instead of replacing it.
+pub const OPEN_BURST_WINDOW: Duration = Duration::from_millis(1500);
+
+/// The explicit selection the current playlist was built from and when it last grew.
+#[derive(Default)]
+struct OpenBurst {
+    last: Option<Instant>,
+    selection: Vec<PathBuf>,
+}
+
+/// What to do with an open request.
+#[derive(Debug, PartialEq, Eq)]
+enum OpenPlan {
+    /// Play the paths as a new playlist.
+    Replace(Vec<PathBuf>),
+    /// Keep playing; the playlist becomes this (the earlier selection plus the new paths, in order).
+    Merge(Vec<PathBuf>),
+}
+
+/// Decides between replacing the playlist and growing the selection. `at` is when the request
+/// arrived; `None` (the user opened something by hand) always replaces and starts no burst.
+fn plan_open(burst: &mut OpenBurst, at: Option<Instant>, window: Duration, incoming: Vec<PathBuf>) -> OpenPlan {
+    let joins = match (at, burst.last) {
+        (Some(at), Some(last)) => at.saturating_duration_since(last) <= window && !burst.selection.is_empty(),
+        _ => false,
+    };
+    burst.last = at;
+    if joins {
+        burst.selection = merge_selection(&burst.selection, &incoming);
+        OpenPlan::Merge(burst.selection.clone())
+    } else {
+        burst.selection.clone_from(&incoming);
+        OpenPlan::Replace(incoming)
+    }
+}
+
+/// Both lists together in natural filename order, without duplicates.
+fn merge_selection(current: &[PathBuf], incoming: &[PathBuf]) -> Vec<PathBuf> {
+    let key = |p: &PathBuf| p.to_string_lossy().to_lowercase();
+    let mut all: Vec<PathBuf> = Vec::with_capacity(current.len() + incoming.len());
+    for path in current.iter().chain(incoming) {
+        if !all.iter().any(|known| key(known) == key(path)) {
+            all.push(path.clone());
+        }
+    }
+    let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    all.sort_by(|a, b| natural_cmp(&name(a), &name(b)).then_with(|| key(a).cmp(&key(b))));
+    all
 }
 
 /// Handle used by the UI thread.
@@ -196,6 +257,7 @@ pub fn start(libmpv: PathBuf, events: Arc<Events>) -> (Engine, Sender<BootParams
         queue: Mutex::new(Queue { jobs: VecDeque::new(), closed: false }),
         cv: Condvar::new(),
         player: Mutex::new(None),
+        burst: Mutex::new(OpenBurst::default()),
     });
     let (tx, rx) = channel();
     let engine = Engine { shared: Arc::clone(&shared), events: Arc::clone(&events) };
@@ -224,7 +286,8 @@ fn worker_main(shared: &Shared, events: &Arc<Events>, libmpv: &PathBuf, boot: &R
     let mut config = PlayerConfig::new(libmpv.clone(), params.data_dir);
     config.wid = Some(params.wid);
     config.settings = params.settings;
-    config.mpv_options = vec![("gpu-api".to_string(), "d3d11".to_string())];
+    // Keep an audio chain available for reloading if the selected device is unplugged.
+    config.mpv_options = vec![("gpu-api".into(), "d3d11".into()), ("audio-fallback-to-null".into(), "yes".into())];
     config.mpv_options.extend(params.mpv_options);
     let listener = UiListener { events: Arc::clone(events), config_dir: params.config_dir, audio_width: OnceLock::new() };
     let player = match Player::new(config, Arc::new(listener)) {
@@ -236,8 +299,8 @@ fn worker_main(shared: &Shared, events: &Arc<Events>, libmpv: &PathBuf, boot: &R
         }
     };
     log::debug!("player created");
-    if let Some(file) = params.file
-        && let Err(e) = player.open(&file)
+    if !params.files.is_empty()
+        && let Err(e) = open_selection(&player, &shared.burst, Some(Instant::now()), params.files)
     {
         events.push(CoreEvent::Error(e.to_string()));
     }
@@ -332,13 +395,25 @@ impl Engine {
         );
     }
 
-    /// Opens a file; a failure to even start loading is reported as a core error event.
-    pub fn open(&self, path: PathBuf) {
+    /// Opens a file or selection, replacing the playlist; a failure to load is reported as a core
+    /// error event.
+    pub fn open(&self, paths: Vec<PathBuf>) {
+        self.open_at(paths, None);
+    }
+
+    /// Opens what another process asked for. A request within [`OPEN_BURST_WINDOW`] of the previous
+    /// one is added to its selection (see there).
+    pub fn open_external(&self, paths: Vec<PathBuf>) {
+        self.open_at(paths, Some(Instant::now()));
+    }
+
+    fn open_at(&self, paths: Vec<PathBuf>, at: Option<Instant>) {
         let events = Arc::clone(&self.events);
+        let shared = Arc::clone(&self.shared);
         self.enqueue(
             None,
             Box::new(move |p| {
-                if let Err(e) = p.open(&path) {
+                if let Err(e) = open_selection(p, &shared.burst, at, paths) {
                     events.push(CoreEvent::Error(e.to_string()));
                 }
             }),
@@ -360,5 +435,62 @@ impl Engine {
     pub fn shutdown(&self) {
         lock(&self.shared.queue).closed = true;
         self.shared.cv.notify_all();
+    }
+}
+
+/// A selection plays its first playable file: missing files and unsupported ones are skipped.
+/// A request that joins a burst (see [`plan_open`]) only extends the playlist.
+fn open_selection(player: &Player, burst: &Mutex<OpenBurst>, at: Option<Instant>, paths: Vec<PathBuf>) -> CoreResult<()> {
+    let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+    let usable = if existing.is_empty() { paths } else { existing };
+    match plan_open(&mut lock(burst), at, OPEN_BURST_WINDOW, usable) {
+        OpenPlan::Merge(selection) => player.set_selection(&selection),
+        OpenPlan::Replace(paths) => match paths.as_slice() {
+            [path] => player.open(path),
+            _ => player.open_files(&paths),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn requests_inside_the_window_grow_the_selection_in_natural_order() {
+        let t0 = Instant::now();
+        let mut burst = OpenBurst::default();
+        let w = OPEN_BURST_WINDOW;
+        assert_eq!(plan_open(&mut burst, Some(t0), w, paths(&["v/ep10.mkv"])), OpenPlan::Replace(paths(&["v/ep10.mkv"])));
+        let plan = plan_open(&mut burst, Some(t0 + Duration::from_millis(300)), w, paths(&["v/ep2.mkv"]));
+        assert_eq!(plan, OpenPlan::Merge(paths(&["v/ep2.mkv", "v/ep10.mkv"])));
+        // The window restarts at every request: a slow chain of arrivals is still one burst.
+        let plan = plan_open(&mut burst, Some(t0 + Duration::from_millis(1700)), w, paths(&["v/ep1.mkv", "V/EP2.MKV"]));
+        assert_eq!(plan, OpenPlan::Merge(paths(&["v/ep1.mkv", "v/ep2.mkv", "v/ep10.mkv"])));
+    }
+
+    #[test]
+    fn a_late_or_manual_request_replaces_the_playlist() {
+        let t0 = Instant::now();
+        let mut burst = OpenBurst::default();
+        let w = OPEN_BURST_WINDOW;
+        plan_open(&mut burst, Some(t0), w, paths(&["a.mkv"]));
+        assert_eq!(plan_open(&mut burst, Some(t0 + w + Duration::from_millis(1)), w, paths(&["b.mkv"])), OpenPlan::Replace(paths(&["b.mkv"])));
+        assert_eq!(plan_open(&mut burst, Some(t0 + w), w, paths(&["c.mkv"])), OpenPlan::Merge(paths(&["b.mkv", "c.mkv"])), "inside the window of the last one");
+        assert_eq!(plan_open(&mut burst, None, w, paths(&["d.mkv"])), OpenPlan::Replace(paths(&["d.mkv"])));
+        assert_eq!(plan_open(&mut burst, Some(t0 + w), w, paths(&["e.mkv"])), OpenPlan::Replace(paths(&["e.mkv"])), "a manual open ends the burst");
+    }
+
+    #[test]
+    fn a_request_stamped_before_the_previous_one_still_joins() {
+        let t0 = Instant::now();
+        let mut burst = OpenBurst::default();
+        plan_open(&mut burst, Some(t0 + Duration::from_millis(400)), OPEN_BURST_WINDOW, paths(&["a.mkv"]));
+        let plan = plan_open(&mut burst, Some(t0), OPEN_BURST_WINDOW, paths(&["b.mkv"]));
+        assert_eq!(plan, OpenPlan::Merge(paths(&["a.mkv", "b.mkv"])));
     }
 }

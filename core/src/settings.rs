@@ -36,6 +36,29 @@ pub enum SubtitleMode {
     Off,
 }
 
+/// Text subtitle size relative to mpv's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl SubtitleSize {
+    /// The corresponding mpv `sub-scale` value.
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Small => 0.75,
+            Self::Normal => 1.0,
+            Self::Large => 1.25,
+            Self::ExtraLarge => 1.5,
+        }
+    }
+}
+
 /// How the window is sized when opening a video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,8 +89,15 @@ pub struct Settings {
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
     pub subtitle_mode: SubtitleMode,
+    pub subtitle_scale: SubtitleSize,
+    pub subtitle_background: bool,
     pub volume: u32,
     pub remember_position: bool,
+    pub remember_recent: bool,
+    pub clearer_dialogue: bool,
+    /// mpv device name. `None` lets mpv follow the system default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_device: Option<String>,
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
@@ -109,8 +139,13 @@ impl Settings {
             audio_languages: langs.clone(),
             subtitle_languages: langs,
             subtitle_mode: SubtitleMode::Auto,
+            subtitle_scale: SubtitleSize::default(),
+            subtitle_background: false,
             volume: 100,
             remember_position: true,
+            remember_recent: true,
+            clearer_dialogue: false,
+            audio_device: None,
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
@@ -233,6 +268,39 @@ mod tests {
         assert_eq!(s.window_size, WindowSize::Original);
         assert_eq!(s.seek_step_secs, 5);
         assert!(s.remember_position);
+        assert_eq!(s.subtitle_scale, SubtitleSize::Normal);
+        assert!(!s.subtitle_background);
+        assert!(s.remember_recent);
+        assert!(!s.clearer_dialogue);
+        assert_eq!(s.audio_device, None);
+    }
+
+    #[test]
+    fn playback_preferences_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        for (subtitle_scale, name, scale) in [
+            (SubtitleSize::Small, "small", 0.75),
+            (SubtitleSize::Normal, "normal", 1.0),
+            (SubtitleSize::Large, "large", 1.25),
+            (SubtitleSize::ExtraLarge, "extralarge", 1.5),
+        ] {
+            let s = Settings {
+                subtitle_scale,
+                subtitle_background: true,
+                remember_recent: false,
+                clearer_dialogue: true,
+                audio_device: Some("wasapi/Device name".into()),
+                ..Settings::default()
+            };
+            assert_eq!(subtitle_scale.scale(), scale);
+            s.save(dir.path()).unwrap();
+            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+            assert!(text.contains(&format!("subtitle_scale = \"{name}\"")));
+            assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        }
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("audio_device"));
     }
 
     #[test]
@@ -308,8 +376,8 @@ mod tests {
     }
 
     #[test]
-    fn unknown_window_size_uses_the_same_recovery_as_subtitle_mode() {
-        for key in ["window_size", "subtitle_mode"] {
+    fn unknown_setting_enum_uses_default_recovery() {
+        for key in ["window_size", "subtitle_mode", "subtitle_scale"] {
             let dir = tempfile::tempdir().unwrap();
             let text = format!("volume = 80\n{key} = \"unknown\"\n");
             std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();

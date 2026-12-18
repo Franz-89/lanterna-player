@@ -12,6 +12,7 @@ use crate::theme;
 use crate::uia::{self, ElemId, Info, Range, Role};
 use crate::ui::about_panel;
 use crate::ui::settings_panel::{Control, Part, Stop};
+use crate::ui::shortcuts_panel;
 use crate::ui::widgets::{Kind, Widget, WidgetId};
 use crate::util::Rect;
 
@@ -42,11 +43,17 @@ impl App {
                 if self.compass_state().is_some() {
                     out.push(ElemId::Compass);
                 }
-                if self.empty_visible() {
-                    out.push(ElemId::Bar(WidgetId::OpenFile));
+                if self.empty_visible() && let Some(ui) = &self.ui {
+                    out.extend(ui.empty_widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
                 }
                 if self.settings_open {
-                    out.push(if self.about_open { ElemId::AboutPane } else { ElemId::SettingsPane });
+                    out.push(if self.about_open {
+                        ElemId::AboutPane
+                    } else if self.shortcuts_open {
+                        ElemId::ShortcutsPane
+                    } else {
+                        ElemId::SettingsPane
+                    });
                 }
                 out
             }
@@ -57,6 +64,14 @@ impl App {
                 out.extend(a.has_notices.then_some(ElemId::AboutNotices));
                 out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
                 out
+            }
+            ElemId::ShortcutsPane => {
+                let Some(p) = self.shortcuts_ref() else {
+                    return Vec::new();
+                };
+                std::iter::once(ElemId::ShortcutsClose)
+                    .chain((0..p.items().len()).map(ElemId::ShortcutsItem))
+                    .collect()
             }
             ElemId::SettingsPane => {
                 let rows = self.ui.as_ref().and_then(|u| u.settings.as_ref()).map_or(0, |s| s.model.rows.len());
@@ -99,22 +114,26 @@ impl App {
             ElemId::Root => None,
             ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
             ElemId::Segment(i, _) => Some(ElemId::Row(i)),
-            ElemId::AboutClose | ElemId::AboutVersion | ElemId::AboutLicences | ElemId::AboutNotices | ElemId::AboutItem(_) => {
-                Some(ElemId::AboutPane)
-            }
-            ElemId::Bar(_) | ElemId::Compass | ElemId::AudioTitle | ElemId::AudioDetails | ElemId::SettingsPane | ElemId::AboutPane => Some(ElemId::Root),
+            ElemId::AboutClose
+            | ElemId::AboutVersion
+            | ElemId::AboutLicences
+            | ElemId::AboutNotices
+            | ElemId::AboutItem(_) => Some(ElemId::AboutPane),
+            ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
+            ElemId::Bar(_)
+            | ElemId::Compass
+            | ElemId::AudioTitle
+            | ElemId::AudioDetails
+            | ElemId::SettingsPane
+            | ElemId::AboutPane
+            | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
 
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
         let Some(ui) = self.ui.as_ref() else { return w.rect };
         let s = self.scale;
-        if w.id == WidgetId::OpenFile {
-            let (cw, ch) = self.client();
-            let (ox, oy) = ((cw as f32 - theme::EMPTY_W * s) / 2.0, (ch as f32 - theme::EMPTY_H * s) / 2.0);
-            return Rect::new(ox + w.rect.x * s, oy + w.rect.y * s, w.rect.w * s, w.rect.h * s);
-        }
-        let bar = ui.bar_rect_px();
+        let bar = if w.id.is_empty_state() { ui.empty_rect_px() } else { ui.bar_rect_px() };
         Rect::new(bar.x + w.rect.x * s, bar.y + w.rect.y * s, w.rect.w * s, w.rect.h * s)
     }
 
@@ -138,6 +157,10 @@ impl App {
             WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
             WidgetId::Fullscreen => if self.win.fullscreen { strings::acc_windowed() } else { strings::acc_fullscreen() }.to_string(),
             WidgetId::OpenFile => strings::open_file().to_string(),
+            WidgetId::Recent(_) => match &w.kind {
+                Kind::Label { text, .. } => text.clone(),
+                _ => String::new(),
+            },
             WidgetId::Restore => strings::pip_restore().to_string(),
             WidgetId::Close => strings::pip_close().to_string(),
         }
@@ -145,7 +168,14 @@ impl App {
 
     fn bar_info(&self, id: WidgetId) -> Option<Info> {
         let ui = self.ui.as_ref()?;
-        let w = if id == WidgetId::OpenFile { ui.empty_widgets.iter().find(|w| w.id == id)? } else { ui.bar.widget(id)? };
+        let w = if id.is_empty_state() {
+            if !self.empty_visible() {
+                return None;
+            }
+            ui.empty_widgets.iter().find(|w| w.id == id)?
+        } else {
+            ui.bar.widget(id)?
+        };
         if !w.visible {
             return None;
         }
@@ -159,7 +189,7 @@ impl App {
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = id != WidgetId::OpenFile && !self.controls_visible;
+        info.offscreen = !id.is_empty_state() && !self.controls_visible;
         info.invoke = role == Role::Button;
         info.range = match id {
             WidgetId::Seek => Some(Range {
@@ -317,6 +347,46 @@ impl App {
         Some(i)
     }
 
+    /// The line of the shortcuts panel under a client-pixel point.
+    fn shortcuts_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
+        let p = self.shortcuts_ref()?;
+        let r = self.ui.as_ref()?.settings_rect_px();
+        let (lx, ly) = ((x as f32 - r.x) / self.scale, (y as f32 - r.y) / self.scale);
+        p.items()
+            .iter()
+            .position(|i| i.rect.contains(lx, ly) && p.is_visible(i.rect))
+            .map(ElemId::ShortcutsItem)
+    }
+
+    fn shortcuts_info(&mut self, id: ElemId) -> Option<Info> {
+        let ui = self.ui.as_ref()?;
+        let p = ui.shortcuts_ref()?;
+        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let mut i = match id {
+            ElemId::ShortcutsPane => {
+                let mut i = Info::new(strings::shortcuts_title(), Role::Pane, "ShortcutsPanel");
+                i.rect = self.screen_rect(ui.settings_rect_px());
+                return Some(i);
+            }
+            ElemId::ShortcutsItem(n) => {
+                let item = p.items().into_iter().nth(n)?;
+                let mut i = Info::new(item.name, Role::Text, format!("ShortcutsItem{n}"));
+                i.rect = to_screen(item.rect);
+                i.offscreen = !p.is_visible(item.rect);
+                return Some(i);
+            }
+            ElemId::ShortcutsClose => {
+                Info::new(strings::shortcuts_close(), Role::Button, "ShortcutsClose")
+            }
+            _ => return None,
+        };
+        i.rect = to_screen(p.part_rect(shortcuts_panel::Part::Close));
+        i.invoke = true;
+        i.focusable = true;
+        i.focused = p.focus_visible;
+        Some(i)
+    }
+
     pub fn uia_info(&mut self, id: ElemId) -> Option<Info> {
         match id {
             ElemId::Root => None,
@@ -330,6 +400,7 @@ impl App {
                 Some(info)
             }
             _ if self.settings_open && self.about_open => self.about_info(id),
+            _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -354,7 +425,19 @@ impl App {
             });
         }
         if self.settings_open
+            && self.shortcuts_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.shortcuts_hit(p.x, p.y))
+        {
+            return Some(match hit {
+                Some(shortcuts_panel::Part::Close) => ElemId::ShortcutsClose,
+                None => self
+                    .shortcuts_item_at(p.x, p.y)
+                    .unwrap_or(ElemId::ShortcutsPane),
+            });
+        }
+        if self.settings_open
             && !self.about_open
+            && !self.shortcuts_open
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -384,6 +467,9 @@ impl App {
                 about_panel::Part::Licences => ElemId::AboutLicences,
                 about_panel::Part::Notices => ElemId::AboutNotices,
             });
+        }
+        if self.settings_open && self.shortcuts_open {
+            return Some(ElemId::ShortcutsClose);
         }
         if self.settings_open {
             return self.ui.as_ref().and_then(|u| u.settings.as_ref()).map(|s| match s.model.focus {
@@ -422,6 +508,7 @@ impl App {
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
             ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
+            ElemId::ShortcutsClose => self.shortcuts_click(shortcuts_panel::Part::Close),
             _ => false,
         };
         self.flush();

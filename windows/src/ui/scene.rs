@@ -60,6 +60,11 @@ impl Widgets {
     }
 
     fn sync(&mut self, gfx: &Gfx, parent: &Panel, scale: f32, widgets: &[Widget]) -> Result<()> {
+        for hover in &mut self.highlights {
+            if !widgets.iter().any(|w| w.id == hover.id) {
+                hover.layer.set_opacity(0.0)?;
+            }
+        }
         for w in widgets {
             let opacity = if w.visible && w.enabled && !w.pressed { w.hover_t } else { 0.0 };
             let hover = match self.highlights.iter_mut().find(|h| h.id == w.id) {
@@ -97,6 +102,7 @@ pub(super) struct Scene {
     empty: Panel,
     empty_widgets: Widgets,
     empty_language: Option<Lang>,
+    recent_version: u64,
     top: Panel,
     title: String,
     title_width: f32,
@@ -126,6 +132,7 @@ impl Scene {
             empty: Panel::new(&gfx, &gfx.root)?,
             empty_widgets: Widgets::default(),
             empty_language: None,
+            recent_version: 0,
             top: Panel::new(&gfx, &gfx.root)?,
             title: String::new(),
             title_width: 0.0,
@@ -215,26 +222,36 @@ impl Scene {
         let s = ui.scale;
         let opacity = if ui.empty_visible { 1.0 - 0.5 * ui.settings_t() } else { 0.0 };
         self.empty.set_opacity(opacity)?;
-        self.lantern.set_opacity(opacity)?;
+        self.lantern.set_opacity(if ui.shown_recent().is_empty() { opacity } else { 0.0 })?;
         if ui.empty_visible && ui.empty_dirty.get() {
-            let (w, h) = (theme::EMPTY_W, theme::EMPTY_H);
-            let y = (ui.client_dip().1 - h) / 2.0;
-            self.empty.set_offset((ui.client_px.0 as f32 - w * s) / 2.0, y * s)?;
+            let r = ui.empty_rect_px();
+            let (w, h, y) = (r.w / s, r.h / s, r.y / s);
+            self.empty.set_offset(r.x, r.y)?;
             // Keep the lens above the wordmark, leaving room for error feedback
             // even in a minimum-height window. The button never moves independently.
-            let g = theme::LANTERN_SIZE;
-            let base = theme::LANTERN_BASE;
-            let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP)).clamp(0.55, 1.0);
-            self.lantern.paint(&self.gfx, (g, g), s, false, empty::lantern)?;
-            self.lantern.set_scale_about_center(k, g * s, g * s)?;
-            self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
+            if ui.shown_recent().is_empty() {
+                let g = theme::LANTERN_SIZE;
+                let base = theme::LANTERN_BASE;
+                let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP)).clamp(0.55, 1.0);
+                self.lantern.paint(&self.gfx, (g, g), s, false, empty::lantern)?;
+                self.lantern.set_scale_about_center(k, g * s, g * s)?;
+                self.lantern.set_offset((ui.client_px.0 as f32 - g * s) / 2.0, (y + (base - g / 2.0) * (1.0 - k)) * s)?;
+            }
             let widgets = &ui.empty_widgets;
             let language = strings::language();
-            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language);
-            self.empty.paint(&self.gfx, (w, h), s, changed, |c| empty::draw(c, widgets))?;
+            let changed = self.empty_widgets.changed(widgets) || self.empty_language != Some(language)
+                || self.recent_version != ui.recent_version;
+            self.empty.paint(&self.gfx, (w, h), s, changed, |c| {
+                if ui.shown_recent().is_empty() {
+                    empty::draw(c, widgets)
+                } else {
+                    empty::draw_recent(c, &self.gfx, w, widgets, ui.shown_recent(), &ui.recent_images)
+                }
+            })?;
             if changed {
                 self.empty_widgets.painted.clone_from(widgets);
                 self.empty_language = Some(language);
+                self.recent_version = ui.recent_version;
             }
             self.empty_widgets.sync(&self.gfx, &self.empty, s, widgets)?;
             ui.empty_dirty.set(false);
@@ -439,14 +456,31 @@ impl Scene {
         let s = ui.scale;
         let r = ui.settings_rect_px();
         let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
-        let height = settings.about.as_ref().map_or(settings.model.height, |a| a.height);
-        let body = Rect::new(r.x / s + slide, r.y / s, theme::SETTINGS_W, height);
-        layer.place(&self.gfx, s, body, theme::SETTINGS_RADIUS, theme::SETTINGS_BG)?;
+        let height = match (&settings.about, &settings.shortcuts) {
+            (Some(a), _) => a.height,
+            (None, Some(p)) => p.height,
+            (None, None) => settings.model.height,
+        };
+        let body = Rect::new(r.x / s + slide, r.y / s, ui.overlay_width(), height);
+        layer.place(
+            &self.gfx,
+            s,
+            body,
+            theme::SETTINGS_RADIUS,
+            theme::SETTINGS_BG,
+        )?;
         layer.back.set_opacity(settings.t)?;
-        layer.front.paint(&self.gfx, (body.w, body.h), s, ui.settings_dirty.get(), |c| match &settings.about {
-            Some(about) => about.draw(c),
-            None => settings.model.draw(c),
-        })?;
+        layer.front.paint(
+            &self.gfx,
+            (body.w, body.h),
+            s,
+            ui.settings_dirty.get(),
+            |c| match (&settings.about, &settings.shortcuts) {
+                (Some(about), _) => about.draw(c),
+                (None, Some(shortcuts)) => shortcuts.draw(c),
+                (None, None) => settings.model.draw(c),
+            },
+        )?;
         ui.settings_dirty.set(false);
         Ok(())
     }

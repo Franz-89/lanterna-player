@@ -57,6 +57,10 @@ pub enum ElemId {
     AboutNotices,
     /// Line `.0` of the About panel's list of components.
     AboutItem(usize),
+    ShortcutsPane,
+    ShortcutsClose,
+    /// Line `.0` of the shortcuts panel: a topic title or a shortcut, in reading order.
+    ShortcutsItem(usize),
 }
 
 impl ElemId {
@@ -64,7 +68,23 @@ impl ElemId {
     fn code(self) -> i32 {
         match self {
             ElemId::Root => 0,
-            ElemId::Bar(w) => 100 + w as i32,
+            ElemId::Bar(w) => match w {
+                WidgetId::Previous => 100,
+                WidgetId::PlayPause => 101,
+                WidgetId::Next => 102,
+                WidgetId::Elapsed => 103,
+                WidgetId::Seek => 104,
+                WidgetId::Total => 105,
+                WidgetId::Mute => 106,
+                WidgetId::Volume => 107,
+                WidgetId::Subtitles => 108,
+                WidgetId::Cast => 109,
+                WidgetId::Fullscreen => 110,
+                WidgetId::OpenFile => 111,
+                WidgetId::Restore => 112,
+                WidgetId::Close => 113,
+                WidgetId::Recent(i) => 8000 + i32::from(i),
+            },
             ElemId::Compass => 150,
             ElemId::AudioTitle => 151,
             ElemId::AudioDetails => 152,
@@ -78,6 +98,9 @@ impl ElemId {
             ElemId::AboutLicences => 213,
             ElemId::AboutNotices => 214,
             ElemId::AboutItem(i) => 5000 + i as i32,
+            ElemId::ShortcutsPane => 220,
+            ElemId::ShortcutsClose => 221,
+            ElemId::ShortcutsItem(i) => 7000 + i as i32,
         }
     }
 }
@@ -584,6 +607,10 @@ mod tests {
             ElemId::AboutNotices,
             ElemId::AboutItem(0),
             ElemId::AboutItem(40),
+            ElemId::ShortcutsPane,
+            ElemId::ShortcutsClose,
+            ElemId::ShortcutsItem(0),
+            ElemId::ShortcutsItem(60),
         ];
         let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
         codes.sort_unstable();

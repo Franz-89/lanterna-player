@@ -16,7 +16,7 @@ pub(super) const WHEEL_STEP: f32 = 48.0;
 
 impl App {
     pub(super) fn toggle_settings(&mut self) {
-        if self.settings_open && !self.about_open {
+        if self.settings_open && !self.about_open && !self.shortcuts_open {
             self.close_settings();
         } else {
             self.open_settings();
@@ -24,11 +24,15 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
-        if (self.settings_open && !self.about_open) || self.win.is_pip() || self.ui.is_none() {
+        if (self.settings_open && !self.about_open && !self.shortcuts_open)
+            || self.win.is_pip()
+            || self.ui.is_none()
+        {
             return;
         }
         self.settings_open = true;
         self.about_open = false;
+        self.shortcuts_open = false;
         self.focus_clear();
         let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
         self.with_ui(|ui| ui.open_settings(rows));
@@ -46,6 +50,7 @@ impl App {
         }
         self.settings_open = false;
         self.about_open = false;
+        self.shortcuts_open = false;
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.flush();
@@ -65,18 +70,13 @@ impl App {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row != RowId::UiLanguage {
-                        // Live: the core re-applies what it can to the current file and the next ones.
-                        let new = self.settings.clone();
-                        self.engine.run("update settings", move |p| p.update_settings(new));
-                    }
-                    if !self.opts.measure
-                        && let Err(e) = self.settings.save(&self.config_dir)
-                    {
-                        log::warn!("cannot save settings: {e}");
-                    }
-                    if change.row == RowId::UiLanguage {
-                        self.change_ui_language();
+                    self.commit_settings(change.row != RowId::UiLanguage);
+                    match change.row {
+                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::RememberRecent if !self.settings.remember_recent => self.clear_recent(),
+                        RowId::RememberRecent => self.refresh_recent(),
+                        RowId::ClearerDialogue => self.clearer_dialogue_notice(),
+                        _ => {}
                     }
                 }
             }
@@ -84,11 +84,35 @@ impl App {
         self.dirty_settings = true;
     }
 
+    pub(super) fn commit_settings(&mut self, live: bool) {
+        if live {
+            let new = self.settings.clone();
+            self.engine.run("update settings", move |p| p.update_settings(new));
+            if self.settings_open && !self.about_open && !self.shortcuts_open {
+                let rows = settings_panel::rows_for(&self.settings, self.auto_update_enabled());
+                if let Some(panel) = self.settings_model() {
+                    panel.rows = rows;
+                    self.dirty_settings = true;
+                }
+            }
+        }
+        if !self.opts.measure && let Err(e) = self.settings.save(&self.config_dir) {
+            log::warn!("cannot save settings: {e}");
+        }
+    }
+
     pub(super) fn settings_hover(&mut self, x: i32, y: i32) {
         if self.about_open {
             return self.about_hover(x, y);
         }
-        let hit = self.ui.as_ref().and_then(|u| u.settings_hit(x, y)).flatten();
+        if self.shortcuts_open {
+            return self.shortcuts_hover(x, y);
+        }
+        let hit = self
+            .ui
+            .as_ref()
+            .and_then(|u| u.settings_hit(x, y))
+            .flatten();
         let pressed = self.settings_model().is_some_and(|m| m.pressed.is_some());
         if let Some(m) = self.settings_model()
             && m.hot != hit
@@ -103,6 +127,9 @@ impl App {
     pub(super) fn settings_button_down(&mut self, x: i32, y: i32) -> bool {
         if self.about_open {
             return self.about_button_down(x, y);
+        }
+        if self.shortcuts_open {
+            return self.shortcuts_button_down(x, y);
         }
         match self.ui.as_ref().and_then(|u| u.settings_hit(x, y)) {
             None => {
@@ -130,7 +157,12 @@ impl App {
         if self.about_open {
             return self.about_button_up(x, y);
         }
-        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else { return false };
+        if self.shortcuts_open {
+            return self.shortcuts_button_up(x, y);
+        }
+        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else {
+            return false;
+        };
         // SAFETY: releasing our own capture.
         unsafe {
             let _ = ReleaseCapture();
@@ -147,6 +179,9 @@ impl App {
         if self.about_open {
             return self.about_capture_lost();
         }
+        if self.shortcuts_open {
+            return self.shortcuts_capture_lost();
+        }
         if let Some(m) = self.settings_model() {
             m.pressed = None;
             self.dirty_settings = true;
@@ -157,7 +192,13 @@ impl App {
         if self.about_open {
             return self.about_wheel(delta);
         }
-        let over = self.ui.as_ref().is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
+        if self.shortcuts_open {
+            return self.shortcuts_wheel(delta);
+        }
+        let over = self
+            .ui
+            .as_ref()
+            .is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
         if over && let Some(m) = self.settings_model() {
             m.scroll_by(-(delta.signum() as f32) * WHEEL_STEP);
             self.dirty_settings = true;
@@ -169,6 +210,9 @@ impl App {
     pub(super) fn settings_key(&mut self, vk: u16, mods: Mods) -> bool {
         if self.about_open {
             return self.about_key(vk, mods);
+        }
+        if self.shortcuts_open {
+            return self.shortcuts_key(vk, mods);
         }
         let key = match vk {
             v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },

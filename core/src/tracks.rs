@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::resume::{FilePrefs, SubtitleTrackChoice};
 pub use crate::settings::SubtitleMode;
 
 /// Kind of a media track.
@@ -111,14 +112,31 @@ fn best_by_language<'a>(tracks: &[&'a Track], langs: &[String]) -> Option<&'a Tr
 
 /// Chooses the audio and subtitle track for a file.
 pub fn choose_tracks(tracks: &[Track], prefs: &TrackPrefs) -> TrackChoice {
+    choose_tracks_with_file_prefs(tracks, prefs, FilePrefs::default())
+}
+
+/// Manual choices win when their tracks are available. Automatic subtitles follow the actual
+/// audio choice, and a remembered subtitle choice of Off suppresses even forced subtitles.
+pub(crate) fn choose_tracks_with_file_prefs(tracks: &[Track], prefs: &TrackPrefs, file: FilePrefs) -> TrackChoice {
     let audio_tracks: Vec<&Track> = tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
     let sub_tracks: Vec<&Track> = tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
 
-    let audio = best_by_language(&audio_tracks, &prefs.audio_languages);
-    let subtitle = match prefs.subtitle_mode {
+    let audio = audio_tracks
+        .iter()
+        .copied()
+        .find(|t| Some(t.id) == file.audio_track)
+        .or_else(|| best_by_language(&audio_tracks, &prefs.audio_languages));
+    let automatic_subtitle = || match prefs.subtitle_mode {
         SubtitleMode::Off => None,
         SubtitleMode::Always => best_by_language(&sub_tracks, &prefs.subtitle_languages),
         SubtitleMode::Auto => choose_auto_subtitle(&sub_tracks, audio, prefs),
+    };
+    let subtitle = match file.subtitle_track {
+        Some(SubtitleTrackChoice::Off) => None,
+        Some(SubtitleTrackChoice::Track(id)) => {
+            sub_tracks.iter().copied().find(|t| t.id == id).or_else(automatic_subtitle)
+        }
+        None => automatic_subtitle(),
     };
     TrackChoice { audio: audio.map(|t| t.id), subtitle: subtitle.map(|t| t.id) }
 }
@@ -273,5 +291,31 @@ mod tests {
     fn no_tracks_no_panic() {
         let c = choose_tracks(&[], &prefs(&[], &[], SubtitleMode::Auto));
         assert_eq!(c, TrackChoice { audio: None, subtitle: None });
+    }
+
+    #[test]
+    fn remembered_tracks_override_languages_and_missing_ids_fall_back() {
+        let tracks = [
+            t(1, TrackKind::Audio, "eng", true, false),
+            t(2, TrackKind::Audio, "ita", false, false),
+            t(3, TrackKind::Subtitle, "eng", false, false),
+            t(4, TrackKind::Subtitle, "ita", false, false),
+        ];
+        let prefs = prefs(&["en"], &["en"], SubtitleMode::Auto);
+        let manual = FilePrefs { audio_track: Some(2), ..FilePrefs::default() };
+        assert_eq!(
+            choose_tracks_with_file_prefs(&tracks, &prefs, manual),
+            TrackChoice { audio: Some(2), subtitle: Some(3) },
+        );
+        for (remembered, expected) in [
+            (SubtitleTrackChoice::Track(4), Some(4)),
+            (SubtitleTrackChoice::Track(99), Some(3)),
+            (SubtitleTrackChoice::Off, None),
+        ] {
+            let file = FilePrefs { subtitle_track: Some(remembered), ..manual };
+            assert_eq!(choose_tracks_with_file_prefs(&tracks, &prefs, file).subtitle, expected);
+        }
+        let unavailable = FilePrefs { audio_track: Some(99), ..FilePrefs::default() };
+        assert_eq!(choose_tracks_with_file_prefs(&tracks, &prefs, unavailable), choose_tracks(&tracks, &prefs));
     }
 }
