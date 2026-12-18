@@ -46,6 +46,8 @@ enum Resume {
     /// Go back to the local state from before the cast: paused or playing as it was, where it is
     /// (the cast never started, or another file is being opened).
     Restore,
+    /// Restore playback, but defer automatic translation until the next file loads.
+    NewFile,
 }
 
 impl App {
@@ -266,7 +268,7 @@ impl App {
                     p.set_paused(!play)
                 });
             }
-            Resume::Restore => {
+            Resume::Restore | Resume::NewFile => {
                 let paused = active.was_paused;
                 self.engine.run("resume after casting", move |p| p.set_paused(paused));
             }
@@ -278,12 +280,15 @@ impl App {
             self.osd_for(notice, hold);
         }
         self.sync_bar();
+        if resume != Resume::NewFile {
+            self.auto_check();
+        }
     }
 
     /// Another file is being opened: the TV stops, the new file plays here.
     pub(super) fn cast_leave_for_new_file(&mut self) {
         if self.cast_active() {
-            self.end_cast(Resume::Restore, None, true);
+            self.end_cast(Resume::NewFile, None, true);
         }
     }
 

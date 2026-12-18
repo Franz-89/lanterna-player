@@ -94,13 +94,25 @@ pub fn free_port() -> io::Result<u16> {
 }
 
 impl Server {
-    /// Starts `exe` with `args` hidden, inside a kill-on-close job. Its output goes to `log` (or
-    /// nowhere): an unread pipe would stall it.
-    pub fn start(exe: &Path, args: &[OsString], log: Option<File>) -> io::Result<Server> {
+    /// Starts `exe` with `args` and `envs` hidden, inside a kill-on-close job. Each entry in `envs`
+    /// sets the variable when `Some` and removes it from the child's environment when `None`. Its
+    /// output goes to `log` (or nowhere): an unread pipe would stall it.
+    pub fn start(
+        exe: &Path,
+        args: &[OsString],
+        envs: &[(OsString, Option<OsString>)],
+        log: Option<File>,
+    ) -> io::Result<Server> {
         let job = Job::new_kill_on_close()?;
         let mut cmd = Command::new(exe);
         // Suspended until it is in the job, so that it never runs outside it.
         cmd.args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
+        for (key, value) in envs {
+            match value {
+                Some(val) => cmd.env(key, val),
+                None => cmd.env_remove(key),
+            };
+        }
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
@@ -117,6 +129,25 @@ impl Server {
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
+
+    /// Terminates the process (and everything in its job) and waits for the child to exit so any
+    /// open handles (such as a memory-mapped model file) are released before returning.
+    pub fn stop_and_wait(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Server {
+    /// Dropping always waits for the exit, so that a slot that has been emptied (by a cancellation
+    /// on another thread) never still has a child holding the model file.
+    fn drop(&mut self) {
+        // SAFETY: terminating the job this value owns; the job's own `Drop` closes the handle afterwards.
+        unsafe {
+            let _ = TerminateJobObject(self._job.0, 1);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Where the running server of a session lives, so that another thread can kill it: killing it
@@ -129,8 +160,19 @@ impl ServerSlot {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
     }
 
+    /// Kills the server and returns once its process has exited. The slot stays locked until then,
+    /// so another thread that finds it empty knows the child is gone.
     pub fn kill(&self) {
-        drop(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        drop(slot.take());
+    }
+
+    /// Stops the running server and waits until its process has exited.
+    pub fn stop_and_wait(&self) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(server) = slot.take() {
+            server.stop_and_wait();
+        }
     }
 
     #[cfg(test)]
@@ -248,19 +290,91 @@ mod tests {
         let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(Into::into).to_vec();
         let slot = ServerSlot::default();
         assert!(slot.exited(), "an empty slot counts as gone");
-        slot.set(Server::start(&ping, &args, None).unwrap());
+        slot.set(Server::start(&ping, &args, &[], None).unwrap());
         assert!(slot.is_running() && !slot.exited());
         slot.kill();
         assert!(!slot.is_running());
 
         // A process that ends by itself is seen as exited.
         let quick: Vec<OsString> = ["-n", "1", "127.0.0.1"].map(Into::into).to_vec();
-        slot.set(Server::start(&ping, &quick, None).unwrap());
+        slot.set(Server::start(&ping, &quick, &[], None).unwrap());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !slot.exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(slot.exited());
         slot.kill();
+    }
+
+    /// A cancellation that empties the slot must not return before the child has let go of its files.
+    #[test]
+    fn killing_the_slot_returns_only_when_the_child_released_its_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.gguf");
+        std::fs::write(&model, b"model").unwrap();
+        let held = std::fs::OpenOptions::new().write(true).share_mode(0).open(&model).unwrap();
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(Into::into).to_vec();
+        let slot = ServerSlot::default();
+        slot.set(Server::start(&system.join("System32").join("PING.EXE"), &args, &[], Some(held)).unwrap());
+        assert!(std::fs::remove_file(&model).is_err(), "the child holds the file");
+        slot.kill();
+        assert!(std::fs::remove_file(&model).is_ok(), "the slot is empty and the child is gone");
+    }
+
+    #[test]
+    fn a_started_server_sees_the_given_environment_and_not_the_parents() {
+        struct EnvGuard {
+            key: &'static str,
+            prev: Option<OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: restoring a test-only env override after the child processes have exited.
+                unsafe {
+                    match &self.prev {
+                        Some(v) => std::env::set_var(self.key, v),
+                        None => std::env::remove_var(self.key),
+                    }
+                }
+            }
+        }
+
+        let key = "GGML_VK_VISIBLE_DEVICES";
+        let _guard = EnvGuard { key, prev: std::env::var_os(key) };
+        // SAFETY: isolated to this test; no other test reads `GGML_VK_VISIBLE_DEVICES`.
+        unsafe { std::env::set_var(key, "9") };
+
+        let dir = tempfile::tempdir().unwrap();
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let cmd = system.join("System32").join("cmd.exe");
+        let args: Vec<OsString> = ["/C", "set"].map(Into::into).to_vec();
+
+        let run_and_find = |name: &str, envs: &[(OsString, Option<OsString>)]| -> Option<String> {
+            let log_path = dir.path().join(name);
+            let log = File::create(&log_path).unwrap();
+            let mut server = Server::start(&cmd, &args, envs, Some(log)).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !server.exited() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(server.exited(), "cmd.exe did not finish in time");
+            drop(server);
+            let output = std::fs::read_to_string(&log_path).unwrap();
+            output.lines().find_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                k.eq_ignore_ascii_case(key).then(|| v.trim_end().to_string())
+            })
+        };
+
+        // Explicit value overrides the parent's "9".
+        let pinned = run_and_find("pinned.log", &[(OsString::from(key), Some(OsString::from("1")))]);
+        assert_eq!(pinned.as_deref(), Some("1"));
+
+        // `None` removes the variable so the parent's "9" is not inherited.
+        let removed = run_and_find("removed.log", &[(OsString::from(key), None)]);
+        assert_eq!(removed, None);
     }
 }

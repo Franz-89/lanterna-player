@@ -979,6 +979,11 @@ impl Player {
         )
     }
 
+    /// Hides the original subtitles while their translation is on its way, or shows them again.
+    pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
+        self.alive()?.mpv.set_property_string("sub-visibility", if visible { "yes" } else { "no" })
+    }
+
     /// The current file's remembered preferences, independent of the resume position setting.
     pub fn file_preferences(&self) -> FilePrefs {
         let f = lock(&self.shared.file);
@@ -1623,9 +1628,8 @@ impl Shared {
     }
 
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
-    /// returns it. `keep_view`: the view stays
-    /// where it is now (read under the same lock, so a turn made just before is not lost), else it
-    /// restarts from the projection's initial direction.
+    /// returns it. `keep_view`: the view stays where it is now (read under the same lock, so a turn
+    /// made just before is not lost), else it restarts from the projection's initial direction.
     fn apply_projection(&self, keep_view: bool) -> Projection {
         let _serial = lock(&self.v360_apply);
         let (projection, opts, was_active) = {
@@ -1951,6 +1955,9 @@ impl Shared {
         };
         let key = file_key(Path::new(&path)).ok();
         let prefs = self.file_preferences(key.as_deref());
+        if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+            log::warn!("cannot restore subtitle visibility: {e}");
+        }
         self.apply_file_preferences(prefs);
         let choice = self.apply_choice(&tracks, prefs);
         // Allow the audio output to negotiate its layout before selecting a downmix.

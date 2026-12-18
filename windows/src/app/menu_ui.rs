@@ -149,6 +149,7 @@ impl App {
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
             Action::Subtitle(id) => {
+                self.auto_user_chose_subtitle();
                 self.st.subtitle_track = id;
                 self.engine.run("subtitle track", move |p| p.select_subtitle(id));
                 self.sync_bar();
