@@ -830,8 +830,11 @@ pub fn show_unless(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<
 
 /// Like [`show`], with an initially unticked check box. Returns whether the primary button was
 /// chosen and whether the box was ticked when the dialog closed.
-pub fn show_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str) -> windows::core::Result<(bool, bool)> {
-    show_modal(owner, text, buttons, Some(check), None)
+/// Like [`show_unless`], `withdrawn` closes it (as if dismissed) when it is set.
+pub fn show_with_check(
+    owner: HWND, text: &str, buttons: Buttons, check: &str, withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<(bool, bool)> {
+    show_modal(owner, text, buttons, Some(check), withdrawn)
 }
 
 fn show_modal(
@@ -896,7 +899,7 @@ pub fn debug_show() {
             let source = strings::language_name("en").unwrap_or("English");
             let target = strings::language_name("it").unwrap_or("Italian");
             let text = strings::text_with(Key::TranslateAskText, &[("source", source), ("target", target)]);
-            crate::dialogs::ask_with_check(owner, &text, Buttons::Translate, strings::text(Key::TranslateAskNever));
+            crate::dialogs::ask_with_check(owner, &text, Buttons::Translate, strings::text(Key::TranslateAskNever), None);
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
         });
         let mut msg = MSG::default();

@@ -99,6 +99,8 @@ pub(super) struct AutoUi {
     pub(super) file_gen: u64,
     /// The file load and subtitle the open question was asked about.
     question: Option<(u64, Option<SubtitleSource>)>,
+    /// Closes the open question when set; the question is on screen until it is answered or this is set.
+    question_stop: Option<Arc<AtomicBool>>,
     /// Counts the starts and ends of an opt-in, so that a run can tell whether its opt-in is still the current one.
     opt_in: u64,
     /// The opt-in the running automatic run was started under, if it was started under one.
@@ -162,19 +164,36 @@ impl AutoUi {
         owned
     }
 
-    fn question_asked(&mut self, source: Option<SubtitleSource>) {
+    /// Returns the flag that withdraws the question.
+    fn question_asked(&mut self, source: Option<SubtitleSource>) -> Arc<AtomicBool> {
         self.asking = true;
         self.question = Some((self.file_gen, source));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.question_stop = Some(Arc::clone(&stop));
+        stop
+    }
+
+    /// The open question no longer applies: its dialog closes within a fraction of a second, and the answer
+    /// that follows counts for nothing. `ask_again`: the subtitles it was about are not the ones shown, so the
+    /// question may come again for those. Without an open question it does nothing.
+    pub(super) fn question_withdrawn(&mut self, ask_again: bool) {
+        let Some(stop) = &self.question_stop else { return };
+        stop.store(true, Ordering::SeqCst);
+        if ask_again {
+            self.file.asked = false;
+        }
     }
 
     /// The answer closes the question; true when it was asked about this file load and this subtitle.
     fn question_answered(&mut self, source: Option<SubtitleSource>) -> bool {
         self.asking = false;
+        self.question_stop = None;
         self.question.take() == Some((self.file_gen, source))
     }
 
     /// A new file starts loading: what was asked, queued or being resolved for the old one is stale.
     pub(super) fn file_load_begins(&mut self) {
+        self.question_withdrawn(false);
         self.file_gen += 1;
     }
 }
@@ -525,20 +544,35 @@ impl App {
         let (path, events, owner) = (info.path.clone(), Arc::clone(&self.events), self.hwnd.0 as isize);
         self.auto.file.asked = true;
         let source = self.subtitle_source();
-        self.auto.question_asked(source);
+        let stop = self.auto.question_asked(source);
         std::thread::spawn(move || {
-            let (yes, never) = dialogs::ask_with_check(HWND(owner as *mut _), &text, Buttons::Translate, never_label);
-            events.push(CoreEvent::Translate(TranslateEvent::AutoAnswer { path, yes, never }));
+            let (yes, never) = dialogs::ask_with_check(HWND(owner as *mut _), &text, Buttons::Translate, never_label, Some(&stop));
+            let withdrawn = stop.load(Ordering::SeqCst);
+            events.push(CoreEvent::Translate(TranslateEvent::AutoAnswer { path, yes, never, withdrawn }));
         });
     }
 
-    pub(super) fn auto_answer(&mut self, path: String, yes: bool, never: bool) {
+    /// The user starts translating the shown subtitles by hand: the question is moot, and not asked again for this file.
+    pub(super) fn auto_manual_start(&mut self) {
+        self.auto.question_withdrawn(false);
+    }
+
+    /// The question is withdrawn when the shown subtitles are no longer the ones it was about.
+    fn auto_withdraw_if_changed(&mut self) {
+        if self.auto.question.as_ref().is_some_and(|(_, asked)| *asked != self.subtitle_source()) {
+            self.auto.question_withdrawn(true);
+        }
+    }
+
+    pub(super) fn auto_answer(&mut self, path: String, yes: bool, never: bool, withdrawn: bool) {
         let source = self.subtitle_source();
         let current = self.auto.question_answered(source);
         if self.shutting_down {
             return;
         }
-        match auto::answer(yes, never, current) {
+        match auto::answer(yes, never, current, withdrawn) {
+            // Not an answer: nothing is declined, enabled or remembered; what is shown now may be asked about.
+            auto::Answer::Withdrawn => self.auto_check(),
             auto::Answer::Enable => self.auto_enable_from_settings(),
             auto::Answer::Stale { never_ask } => {
                 if never_ask {
@@ -566,6 +600,7 @@ impl App {
     }
 
     pub(super) fn auto_enable_from_settings(&mut self) {
+        self.auto.question_withdrawn(false);
         self.settings.translate_auto = true;
         self.commit_settings(true);
         self.auto.opt_in_begins();
@@ -630,6 +665,7 @@ impl App {
     }
 
     pub(super) fn auto_track_added(&mut self, id: Option<i64>) {
+        self.auto_withdraw_if_changed();
         if id.is_some() || self.auto.session.is_none() {
             self.auto_show_subtitles();
         }
@@ -642,6 +678,8 @@ impl App {
     }
 
     pub(super) fn auto_user_chose_subtitle(&mut self) {
+        // Called before the choice is stored, so the shown subtitles cannot be compared yet.
+        self.auto.question_withdrawn(true);
         self.auto_user_choice(false);
     }
 
@@ -788,6 +826,37 @@ mod tests {
 
         // An answer with no question open is never current.
         assert!(!ui.question_answered(track(3)));
+    }
+
+    #[test]
+    fn withdrawing_the_open_question_sets_its_flag_and_without_one_does_nothing() {
+        let track = |id| Some(SubtitleSource::Track(id));
+        let mut ui = AutoUi::default();
+        ui.question_withdrawn(true);
+        assert!(!ui.file.asked, "nothing open: nothing changes");
+
+        let stop = ui.question_asked(track(2));
+        ui.file.asked = true;
+        ui.question_withdrawn(false);
+        assert!(stop.load(Ordering::SeqCst));
+        assert!(ui.file.asked, "the user decided for this file: it is not asked again");
+
+        let stop = ui.question_asked(track(2));
+        assert!(!stop.load(Ordering::SeqCst), "a new question has its own flag");
+        ui.question_withdrawn(true);
+        assert!(stop.load(Ordering::SeqCst));
+        assert!(!ui.file.asked, "other subtitles are shown: the question may come again");
+
+        // Once answered there is nothing to withdraw.
+        let stop = ui.question_asked(track(2));
+        assert!(ui.question_answered(track(2)));
+        ui.question_withdrawn(true);
+        assert!(!stop.load(Ordering::SeqCst));
+
+        // A file load withdraws the question too.
+        let stop = ui.question_asked(track(2));
+        ui.file_load_begins();
+        assert!(stop.load(Ordering::SeqCst));
     }
 
     #[test]

@@ -116,7 +116,7 @@ pub enum TranslateEvent {
     /// Model installation check runs off the window thread.
     Readiness { request: u64, model: lanterna_core::speech::TranslationModel, missing: bool },
     /// The answer to the automatic translation question for this file.
-    AutoAnswer { path: String, yes: bool, never: bool },
+    AutoAnswer { path: String, yes: bool, never: bool, withdrawn: bool },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track { session: u64, srt: PathBuf },
     /// `sub-add` ran for the translated SRT of the file at `path`, loaded as number `file`.

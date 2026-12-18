@@ -317,6 +317,7 @@ impl App {
     }
 
     fn translate_launch(&mut self, target: String, source: SubtitleSource) {
+        self.auto_manual_start();
         self.hardware_probe();
         self.translate_begin(target, source, false, true, false);
     }
@@ -638,13 +639,14 @@ impl App {
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
             TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),
             TranslateEvent::Cached { request, path, target, srt, complete } => self.auto_cached(request, path, target, srt, complete),
-            TranslateEvent::AutoAnswer { path, yes, never } => self.auto_answer(path, yes, never),
+            TranslateEvent::AutoAnswer { path, yes, never, withdrawn } => self.auto_answer(path, yes, never, withdrawn),
             // Events of a run that is over.
             _ => {}
         }
     }
 
     pub(super) fn translation_shutdown(&mut self) {
+        self.auto.question_withdrawn(false);
         self.auto_option_turned_off();
         self.translate_cancel(false);
     }

@@ -60,13 +60,23 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
 }
 
 /// Like [`ask`], with an initially unticked check box. Returns the answer and the state of the box.
-#[allow(dead_code, reason = "called by the automatic translation flow")]
-pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str) -> (bool, bool) {
-    match crate::confirm::show_with_check(owner, text, buttons, check) {
+/// Given `stop`, the question can be withdrawn like that of [`ask_unless_stopped`]: it is not opened when
+/// the flag is already set, it closes when the flag is set, and then the answer is no with the box unticked.
+pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str, stop: Option<&Arc<AtomicBool>>) -> (bool, bool) {
+    let stopped = || stop.is_some_and(|stop| stop.load(Ordering::SeqCst));
+    if stopped() {
+        return (false, false);
+    }
+    match crate::confirm::show_with_check(owner, text, buttons, check, stop.map(Arc::clone)) {
+        Ok(_) if stopped() => (false, false),
         Ok(answer) => answer,
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
-            (system_ask(owner, text, buttons, None), false)
+            if stopped() {
+                return (false, false);
+            }
+            let answer = system_ask(owner, text, buttons, stop);
+            (answer && !stopped(), false)
         }
     }
 }

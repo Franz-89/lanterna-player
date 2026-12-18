@@ -172,11 +172,16 @@ pub enum Answer {
     /// The question was about another file or subtitle than the current one: only a ticked "never
     /// ask again" survives; the choice itself is not applied to what is open now.
     Stale { never_ask: bool },
+    /// The question was taken back because it no longer applies: nothing is declined, enabled or remembered.
+    Withdrawn,
 }
 
 /// `current`: the question was asked for the file load and the subtitle that are selected now.
-pub fn answer(yes: bool, never: bool, current: bool) -> Answer {
-    if !current {
+/// `withdrawn`: the question was closed by the application, not answered by the user.
+pub fn answer(yes: bool, never: bool, current: bool, withdrawn: bool) -> Answer {
+    if withdrawn {
+        Answer::Withdrawn
+    } else if !current {
         Answer::Stale { never_ask: !yes && never }
     } else if yes {
         Answer::Enable
@@ -385,13 +390,20 @@ mod tests {
 
     #[test]
     fn an_answer_applies_only_to_the_question_that_is_still_open() {
-        assert_eq!(answer(true, true, true), Answer::Enable);
-        assert_eq!(answer(false, true, true), Answer::No { decline_file: true, never_ask: true });
-        assert_eq!(answer(false, false, true), Answer::No { decline_file: true, never_ask: false });
+        assert_eq!(answer(true, true, true, false), Answer::Enable);
+        assert_eq!(answer(false, true, true, false), Answer::No { decline_file: true, never_ask: true });
+        assert_eq!(answer(false, false, true, false), Answer::No { decline_file: true, never_ask: false });
         // A late answer enables nothing and declines nothing; only the ticked box is kept.
-        assert_eq!(answer(true, true, false), Answer::Stale { never_ask: false });
-        assert_eq!(answer(false, true, false), Answer::Stale { never_ask: true });
-        assert_eq!(answer(false, false, false), Answer::Stale { never_ask: false });
+        assert_eq!(answer(true, true, false, false), Answer::Stale { never_ask: false });
+        assert_eq!(answer(false, true, false, false), Answer::Stale { never_ask: true });
+        assert_eq!(answer(false, false, false, false), Answer::Stale { never_ask: false });
+    }
+
+    #[test]
+    fn a_withdrawn_question_declines_nothing_and_remembers_nothing() {
+        for (yes, never, current) in [(true, true, true), (false, true, true), (false, true, false), (false, false, true)] {
+            assert_eq!(answer(yes, never, current, true), Answer::Withdrawn, "yes={yes} never={never} current={current}");
+        }
     }
 
     #[test]
