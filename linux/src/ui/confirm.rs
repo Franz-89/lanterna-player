@@ -5,8 +5,14 @@
 //! Linux has no firewall prompt; the questions are the download of the speech components, the
 //! deletion of the speech models and the notices of the subtitle translation.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
 
 use crate::strings::{self, Key};
 
@@ -19,6 +25,8 @@ pub enum Buttons {
     Download,
     /// "Yes" and "No".
     YesNo,
+    /// "Yes, translate" and "No": the question of the automatic translation.
+    Translate,
 }
 
 impl Buttons {
@@ -28,6 +36,7 @@ impl Buttons {
             Buttons::OkCancel => (Key::DialogOk, Key::SetupCancel),
             Buttons::YesNo => (Key::SettingYes, Key::SettingNo),
             Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
+            Buttons::Translate => (Key::TranslateAskYes, Key::TranslateAskNo),
         };
         (strings::text(accept), strings::text(refuse))
     }
@@ -61,6 +70,49 @@ pub fn ask_linked(
     dialog.set_body_use_markup(true);
     dialog.set_body(&linked_markup(text, link));
     present(parent, dialog, buttons, answer);
+}
+
+/// How often a question that the application may take back looks at the flag that says so.
+const WITHDRAW_POLL: Duration = Duration::from_millis(150);
+
+/// Like [`ask`], with a check box labelled `check` under the text; `answer` gets the answer and
+/// whether the box was ticked. The dialog closes by itself (as a refusal) soon after `withdraw` is
+/// set: the caller reads the flag to tell that from a refusal of the user.
+pub fn ask_with_check(
+    parent: &impl IsA<gtk::Widget>,
+    text: &str,
+    check: &str,
+    buttons: Buttons,
+    withdraw: Arc<AtomicBool>,
+    answer: impl FnOnce(bool, bool) + 'static,
+) {
+    let dialog = adw::AlertDialog::new(None, Some(text));
+    let tick = gtk::CheckButton::with_label(check);
+    tick.set_halign(gtk::Align::Center);
+    dialog.set_extra_child(Some(&tick));
+    let (accept, refuse) = buttons.labels();
+    dialog.add_responses(&[("refuse", refuse), ("accept", accept)]);
+    dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("accept"));
+    dialog.set_close_response("refuse");
+    let open = Rc::new(Cell::new(true));
+    {
+        let (dialog, open) = (dialog.clone(), Rc::clone(&open));
+        glib::timeout_add_local(WITHDRAW_POLL, move || {
+            if !open.get() {
+                return glib::ControlFlow::Break;
+            }
+            if withdraw.load(Ordering::SeqCst) {
+                dialog.force_close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    dialog.choose(Some(parent), gio::Cancellable::NONE, move |response| {
+        open.set(false);
+        answer(response == "accept", tick.is_active());
+    });
 }
 
 /// `text` as Pango markup, with every occurrence of `link` turned into a link to it. All the rest is
@@ -101,6 +153,12 @@ mod tests {
     }
 
     #[test]
+    fn the_translation_question_offers_translate_and_no() {
+        strings::set_language(strings::Lang::En);
+        assert_eq!(Buttons::Translate.labels(), ("Yes, translate", "No"));
+    }
+
+    #[test]
     fn a_link_in_the_text_becomes_a_link_and_the_rest_is_escaped() {
         let url = "https://ai.google.dev/gemma/terms";
         let markup = linked_markup(&format!("Saved in /home/a&b/<m>\nTerms: {url}\nDone"), url);
@@ -121,7 +179,12 @@ mod tests {
     fn both_answers_have_a_text_in_every_language() {
         for lang in strings::Lang::ALL {
             strings::set_language(*lang);
-            for buttons in [Buttons::OkCancel, Buttons::YesNo, Buttons::Download] {
+            for buttons in [
+                Buttons::OkCancel,
+                Buttons::YesNo,
+                Buttons::Download,
+                Buttons::Translate,
+            ] {
                 let (accept, refuse) = buttons.labels();
                 assert!(!accept.is_empty() && !refuse.is_empty(), "{lang:?}");
                 assert_ne!(accept, refuse, "{lang:?}");

@@ -24,6 +24,17 @@ use crate::speech::{
 use crate::strings::{self, Key};
 use crate::theme;
 
+/// What a translation reads its lines from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SubtitleSource {
+    /// A subtitle track of the player (embedded or external), by its id.
+    Track(i64),
+    /// The generated subtitles of this cache entry.
+    Generated(String),
+    /// No subtitles: the run only gets the engine and the model ready.
+    Setup,
+}
+
 /// A translation in progress.
 struct Run {
     session: u64,
@@ -33,6 +44,8 @@ struct Run {
     handle: Handle,
     /// The cache entry of the generated text this run follows, if it follows one.
     generated: Option<String>,
+    /// The run only gets the engine and the model ready.
+    setup_only: bool,
 }
 
 /// The translated subtitle track of the loaded file.
@@ -55,6 +68,8 @@ struct Follow {
     path: String,
     /// The cache entry of the generated text.
     key: String,
+    /// The run was an automatic one: it goes on only while the option is on.
+    automatic: bool,
 }
 
 pub(super) struct TranslateUi {
@@ -148,14 +163,14 @@ pub(super) fn show_question(parent: &impl gtk::prelude::IsA<gtk::Widget>, questi
 
 impl Inner {
     /// The language subtitles are translated into: the preferred subtitle language, else the interface's.
-    fn translation_target(&self) -> String {
+    pub(super) fn translation_target(&self) -> String {
         logic::translation_target(
             &self.controller.settings().subtitle_languages,
             strings::language().code(),
         )
     }
 
-    fn selected_subtitle(&self) -> Option<Track> {
+    pub(super) fn selected_subtitle(&self) -> Option<Track> {
         let id = self.controller.state().subtitle_track?;
         self.controller
             .tracks()
@@ -163,7 +178,7 @@ impl Inner {
             .find(|t| t.kind == TrackKind::Subtitle && t.id == id)
     }
 
-    fn selected_is_generated(&self) -> bool {
+    pub(super) fn selected_is_generated(&self) -> bool {
         self.speech_track_id().is_some()
             && self.speech_track_id() == self.controller.state().subtitle_track
     }
@@ -229,13 +244,41 @@ impl Inner {
         // The generated track is followed as it grows; any other is read once. The tag that tells the
         // translations of a file apart is the cache key of the generated entry itself, so that another
         // spoken language or audio track makes another translation.
-        let source = if self.selected_is_generated() {
-            self.speech_track_key()
-                .map(|key| (Source::Generated { key: key.clone() }, key))
-        } else {
-            None
+        let Some(source) = self.subtitle_source() else {
+            return;
         };
-        self.translate_launch(target, source);
+        self.auto_manual_start();
+        self.translate_launch(target, source, true);
+    }
+
+    /// The subtitles shown, as a translation reads them: the generated ones by their cache entry,
+    /// any other track by its id.
+    pub(super) fn subtitle_source(&self) -> Option<SubtitleSource> {
+        if self.selected_is_generated() {
+            self.speech_track_key().map(SubtitleSource::Generated)
+        } else {
+            self.controller
+                .state()
+                .subtitle_track
+                .map(SubtitleSource::Track)
+        }
+    }
+
+    /// The translated track is in the player, or on its way there.
+    pub(super) fn translation_present(&self) -> bool {
+        self.translate
+            .borrow()
+            .track
+            .as_ref()
+            .is_some_and(|t| t.adding || t.id.is_some())
+    }
+
+    pub(super) fn translated_id(&self) -> Option<i64> {
+        self.translate.borrow().track.as_ref()?.id
+    }
+
+    pub(super) fn translate_session(&self) -> Option<u64> {
+        self.translate.borrow().run.as_ref().map(|r| r.session)
     }
 
     /// Starts again on the generated text of `follow`, after the generation made more of it.
@@ -253,15 +296,18 @@ impl Inner {
             .target
             .clone()
             .unwrap_or_else(|| self.translation_target());
-        self.translate_launch(
-            target,
-            Some((
-                Source::Generated {
-                    key: follow.key.clone(),
-                },
-                follow.key,
-            )),
-        );
+        if follow.automatic {
+            match self.auto_follow() {
+                FollowAction::Retry => self.translate.borrow_mut().follow = Some(follow),
+                FollowAction::Start => {
+                    self.auto_start(target, SubtitleSource::Generated(follow.key))
+                }
+                FollowAction::Drop => {}
+            }
+        } else {
+            self.auto_manual_start();
+            self.translate_launch(target, SubtitleSource::Generated(follow.key), true);
+        }
     }
 
     /// The generation added text: a translation that had caught up with it goes on.
@@ -462,7 +508,7 @@ impl Inner {
     }
 
     /// Adds the translated subtitles as a track, or replaces it after it grew (as the generated track does).
-    fn translate_show_track(self: &Rc<Self>, srt: PathBuf, select: bool) {
+    pub(super) fn translate_show_track(self: &Rc<Self>, srt: PathBuf, select: bool) {
         let Some(info) = self.controller.media() else {
             return;
         };
@@ -531,7 +577,7 @@ impl Inner {
             });
     }
 
-    fn translate_run_is(&self, session: u64) -> bool {
+    pub(super) fn translate_run_is(&self, session: u64) -> bool {
         self.translate
             .borrow()
             .run
@@ -661,7 +707,7 @@ impl Inner {
 }
 
 /// The stream and cache tag of the subtitle track `id` of the loaded file.
-fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
+pub(super) fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
     let media = player.cast_media().map_err(|e| e.to_string())?;
     let stream = media
         .subtitles

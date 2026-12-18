@@ -9,6 +9,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+pub mod auto;
 pub mod coord;
 pub mod download;
 #[cfg(test)]
@@ -259,6 +260,39 @@ pub enum TranslateEvent {
         path: String,
         file: u64,
         id: Option<i64>,
+    },
+    /// The stretches of the file the run has translated so far (and those it needs no translation
+    /// for): the indicator shows while the position is outside them.
+    Covered {
+        session: u64,
+        ranges: Vec<(f64, f64)>,
+    },
+    /// The saved translation of a subtitle was looked up for the automatic translation:
+    /// `request` numbers the lookup, `srt` is the saved track (if there is one), `complete` says
+    /// whether it covers the whole file.
+    Cached {
+        request: u64,
+        path: String,
+        target: String,
+        srt: Option<PathBuf>,
+        complete: bool,
+    },
+    /// The player dropped the command that was to resolve the subtitle of lookup `request`.
+    LookupAbandoned {
+        request: u64,
+    },
+    /// What is known about the local engine on this computer; `request` numbers the check.
+    Local {
+        request: u64,
+        local: auto::Local,
+    },
+    /// The question about automatic translation was answered (`yes`, and `never`: the "don't ask
+    /// again" box) or taken back by the application (`withdrawn`).
+    AutoAnswer {
+        path: String,
+        yes: bool,
+        never: bool,
+        withdrawn: bool,
     },
     /// The player says which stream the subtitle to translate is.
     Source {
