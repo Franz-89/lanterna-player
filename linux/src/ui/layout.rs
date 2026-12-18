@@ -714,7 +714,7 @@ mod tests {
     #[test]
     fn osd_pill_hugs_the_text_within_limits() {
         assert_eq!(osd_width(100.2, 1280.0), 101.0 + 44.0);
-        assert_eq!(osd_width(900.0, 1280.0), 520.0);
+        assert_eq!(osd_width(900.0, 1280.0), 760.0);
         assert_eq!(osd_width(900.0, 300.0), 284.0);
     }
 

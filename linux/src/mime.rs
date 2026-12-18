@@ -17,6 +17,9 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("m4v", &["video/mp4", "video/x-m4v"]),
     ("f4v", &["video/mp4"]),
     ("lrv", &["video/mp4"]),
+    // Insta360 recordings: shared-mime-info has no pattern for them, but they are MP4 files and
+    // GIO identifies them by content as video/mp4.
+    ("insv", &["video/mp4"]),
     ("mov", &["video/quicktime"]),
     ("qt", &["video/quicktime"]),
     ("3gp", &["video/3gpp"]),

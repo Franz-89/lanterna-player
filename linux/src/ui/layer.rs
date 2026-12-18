@@ -778,6 +778,7 @@ pub(super) mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::strings::{Key, Lang};
     use crate::ui::model::{AbLoop, BarView};
     use crate::ui::playlist::PlaylistPanel;
 
@@ -830,6 +831,21 @@ pub(super) mod tests {
         };
         frame("ab-point", &model(AbLoop::Point(120.0)));
         frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
+        // The longest notices, the Insta360 ones, in the languages where they are longest.
+        for lang in [Lang::En, Lang::De, Lang::Ru] {
+            crate::strings::set_language(lang);
+            for (name, key) in [
+                ("preview", Key::OsdInsta360Preview),
+                ("missing-twin", Key::OsdInsta360MissingTwin),
+            ] {
+                let mut m = model(AbLoop::Off);
+                m.osd_text =
+                    crate::strings::text_with(key, &[("file", "VID_20250901_103740_10_015.insv")]);
+                m.osd_alpha = 1.0;
+                frame(&format!("osd-insta360-{name}-{}", lang.code()), &m);
+            }
+        }
+        crate::strings::set_language(Lang::En);
         let mut m = model(AbLoop::Range(120.0, 300.0));
         let names = [
             "Holiday in Lisbon.mp4",

@@ -3,10 +3,11 @@
 //! offscreen texture at the video's size, and this pass draws it into the target framebuffer through
 //! a GLSL port of `core/shaders/equirect.glsl` (same ray construction, coverage, stereo and
 //! filtering: Catmull-Rom when magnified, an n x n ray grid when minified; only the first eye of a
-//! stereo file is shown). Both video paths (GtkGLArea and offload) use it while the projection is
+//! stereo file is shown; a dual-fisheye picture, two lens circles side by side as Insta360 cameras
+//! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
-use lanterna_core::{Player, Projection, ViewState};
+use lanterna_core::{DualFisheye, Player, Projection, ProjectionKind, ViewState};
 
 use crate::gl::GlLoader;
 
@@ -73,6 +74,8 @@ gl_functions! {
     uniform1f = "glUniform1f": fn(i32, f32);
     uniform1i = "glUniform1i": fn(i32, i32);
     uniform2f = "glUniform2f": fn(i32, f32, f32);
+    uniform3f = "glUniform3f": fn(i32, f32, f32, f32);
+    uniform4f = "glUniform4f": fn(i32, f32, f32, f32, f32);
     gen_textures = "glGenTextures": fn(i32, *mut u32);
     delete_textures = "glDeleteTextures": fn(i32, *const u32);
     bind_texture = "glBindTexture": fn(u32, u32);
@@ -90,9 +93,9 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 11] = [
+const UNIFORMS: [&std::ffi::CStr; 16] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
-    c"uStereo", c"uFlip",
+    c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot",
 ];
 
 /// The view and the projection while the video is a sphere, `None` for a flat video.
@@ -249,6 +252,13 @@ impl SpherePass {
         let u = |i: usize| self.uniforms[i];
         // A stereo file is cropped to its first eye by mpv, so the picture is already one eye.
         let stereo = 0;
+        // The lenses are always set (the nominal ones for an equirectangular picture), as the core
+        // does for its shader.
+        let dual = projection.kind == ProjectionKind::DualFisheye;
+        let lenses = projection
+            .lenses
+            .filter(|_| dual)
+            .unwrap_or_else(|| DualFisheye::nominal(200.0));
         // SAFETY: the context is current; every object is ours and every pointer valid.
         unsafe {
             (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
@@ -270,6 +280,18 @@ impl SpherePass {
             (f.uniform1f)(u(8), projection.coverage_v as f32);
             (f.uniform1i)(u(9), stereo);
             (f.uniform1i)(u(10), i32::from(flip));
+            (f.uniform1i)(u(11), i32::from(dual));
+            for (i, l) in lenses.lenses.iter().enumerate() {
+                let (geo, rot) = (u(12 + 2 * i), u(13 + 2 * i));
+                (f.uniform4f)(
+                    geo,
+                    l.u as f32,
+                    l.v as f32,
+                    l.radius as f32,
+                    l.half_fov as f32,
+                );
+                (f.uniform3f)(rot, l.yaw as f32, l.pitch as f32, l.roll as f32);
+            }
             (f.bind_vertex_array)(self.vao);
             (f.draw_arrays)(TRIANGLES, 0, 3);
             (f.bind_vertex_array)(0);
@@ -459,6 +481,12 @@ uniform vec2 uTarget;
 uniform float uYaw, uPitch, uRoll, uFov, uCovH, uCovV;
 uniform int uStereo;
 uniform int uFlip;
+// Dual fisheye (uMode 1): per lens, centre u, v over the whole frame, radius at the half field of
+// view as a fraction of the frame height, and that half field of view (degrees); then where it
+// looks: yaw, pitch and its roll about its axis.
+uniform int uMode;
+uniform vec4 uL1Geo, uL2Geo;
+uniform vec3 uL1Rot, uL2Rot;
 out vec4 fragColor;
 
 const float PI = 3.14159265358979;
@@ -521,12 +549,109 @@ vec4 fetch_cubic(vec2 uv) {
     return max(c / wsum, 0.0);
 }
 
+// ---- dual fisheye (uMode 1) ----
+
+// World direction d in the frame of a lens looking at (yaw, pitch) and turned by roll about its axis.
+vec3 to_lens(vec3 d, vec3 rot) {
+    float y = radians(rot.x), cy = cos(y), sy = sin(y);
+    d.xz = vec2(cy * d.x - sy * d.z, sy * d.x + cy * d.z);
+    float p = radians(rot.y), cp = cos(p), sp = sin(p);
+    d.yz = vec2(cp * d.y - sp * d.z, sp * d.y + cp * d.z);
+    float r = radians(rot.z), cr = cos(r), sr = sin(r);
+    d.xy = vec2(cr * d.x - sr * d.y, sr * d.x + cr * d.y);
+    return d;
+}
+
+// Bilinear fetch kept half a texel inside the rectangle lo..hi (one lens's half of the frame).
+vec4 fetch_rect(vec2 uv, vec2 lo, vec2 hi) {
+    vec2 m = 0.5 / uSize;
+    return tex(clamp(uv, lo + m, hi - m));
+}
+
+// Catmull-Rom with five bilinear taps inside lo..hi (as fetch_cubic).
+vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
+    vec2 size = uSize;
+    vec2 sp = uv * size;
+    vec2 t1 = floor(sp - 0.5) + 0.5;
+    vec2 f = sp - t1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t12 = (t1 + w2 / w12) / size;
+    vec2 t0 = (t1 - 1.0) / size, t3 = (t1 + 2.0) / size;
+    vec4 c = fetch_rect(vec2(t12.x, t0.y), lo, hi) * (w12.x * w0.y)
+           + fetch_rect(vec2(t0.x, t12.y), lo, hi) * (w0.x * w12.y)
+           + fetch_rect(vec2(t12.x, t12.y), lo, hi) * (w12.x * w12.y)
+           + fetch_rect(vec2(t3.x, t12.y), lo, hi) * (w3.x * w12.y)
+           + fetch_rect(vec2(t12.x, t3.y), lo, hi) * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(c / wsum, 0.0);
+}
+
+// What one lens sees in world direction d: xy = texture position, z = blend weight (0 = not seen),
+// w = source texels per radian along the ray's worst direction (for the filter choice).
+vec4 lens_uv(vec3 d, vec4 geo, vec3 rot) {
+    vec3 q = to_lens(d, rot);
+    float th = acos(clamp(q.z, -1.0, 1.0));
+    float hfov = geo.w;
+    float hf = radians(hfov);
+    if (th >= hf) return vec4(0.0);
+    float rho = geo.z * th / hf * uSize.y;
+    float l = length(q.xy);
+    vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
+    vec2 uv = geo.xy + dir * rho / uSize;
+    // Weight: 1 inside, falling to 0 at the edge over twice the overlap with the other lens.
+    float ramp = max(2.0 * (hfov - 90.0), 1.0);
+    float w = smoothstep(0.0, ramp, hfov - degrees(th));
+    // Radial texels per radian, stretched around the axis by theta / sin(theta).
+    float tpr = geo.z * uSize.y / hf * max(1.0, th / max(sin(th), 1e-3));
+    return vec4(uv, w, tpr);
+}
+
+// Blended colour of world direction d; cubic for magnified sources, bilinear otherwise.
+vec4 dual_sample(vec3 d, bool cubic) {
+    vec4 a = lens_uv(d, uL1Geo, uL1Rot), b = lens_uv(d, uL2Geo, uL2Rot);
+    float wsum = a.z + b.z;
+    if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 c = vec4(0.0);
+    if (a.z > 0.0) {
+        vec2 lo = vec2(0.0), hi = vec2(0.5, 1.0);
+        c += (cubic ? fetch_cubic_rect(a.xy, lo, hi) : fetch_rect(a.xy, lo, hi)) * a.z;
+    }
+    if (b.z > 0.0) {
+        vec2 lo = vec2(0.5, 0.0), hi = vec2(1.0);
+        c += (cubic ? fetch_cubic_rect(b.xy, lo, hi) : fetch_rect(b.xy, lo, hi)) * b.z;
+    }
+    return vec4(c.rgb / wsum, 1.0);
+}
+
+vec4 main_dual(vec2 pos, vec2 px, float aspect) {
+    vec3 d0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    vec4 a = lens_uv(d0, uL1Geo, uL1Rot), b = lens_uv(d0, uL2Geo, uL2Rot);
+    float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
+    if (s <= 1.0) return dual_sample(d0, true);
+    int n = int(clamp(ceil(s), 2.0, 4.0));
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            sum += dual_sample(ray(pos + o * px, aspect), false);
+        }
+    }
+    return vec4(sum.rgb / float(n * n), 1.0);
+}
+
 void main() {
     vec2 ts = uTarget;
     float aspect = ts.x / ts.y;
     float py = uFlip == 1 ? gl_FragCoord.y / ts.y : 1.0 - gl_FragCoord.y / ts.y;
     vec2 pos = vec2(gl_FragCoord.x / ts.x, py);
     vec2 px = 1.0 / ts;
+    if (uMode == 1) { fragColor = main_dual(pos, px, aspect); return; }
 
     vec3 d0 = ray(pos, aspect);
     float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
@@ -557,3 +682,188 @@ void main() {
     fragColor = vec4(sum.rgb / cnt, 1.0);
 }
 ";
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gtk::prelude::*;
+    use gtk::{gdk, glib};
+    use lanterna_core::{
+        EndReason, MediaInfo, PlaybackState, PlayerConfig, PlayerListener, ProjectionKind,
+        RenderHost,
+    };
+
+    use super::*;
+
+    struct Quiet;
+
+    impl PlayerListener for Quiet {
+        fn on_state_changed(&self, _: PlaybackState) {}
+        fn on_file_loaded(&self, _: MediaInfo) {}
+        fn on_end_of_file(&self, _: EndReason) {}
+        fn on_error(&self, _: String) {}
+    }
+
+    struct Host(Arc<GlLoader>);
+
+    impl RenderHost for Host {
+        fn get_proc_address(&self, name: String) -> u64 {
+            self.0.address(&name) as u64
+        }
+        fn on_frame_ready(&self) {}
+    }
+
+    type GenObjects = unsafe extern "system" fn(i32, *mut u32);
+    type Bind = unsafe extern "system" fn(u32, u32);
+    type TexImage =
+        unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const std::ffi::c_void);
+    type Attach = unsafe extern "system" fn(u32, u32, u32, u32, i32);
+    type ReadPixels =
+        unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut std::ffi::c_void);
+
+    /// A colour framebuffer of `w` x `h` pixels for the pass to draw into.
+    fn target(loader: &GlLoader, (w, h): (i32, i32)) -> u32 {
+        let gen_textures: GenObjects = loader.function("glGenTextures").unwrap();
+        let bind_texture: Bind = loader.function("glBindTexture").unwrap();
+        let tex_image: TexImage = loader.function("glTexImage2D").unwrap();
+        let gen_framebuffers: GenObjects = loader.function("glGenFramebuffers").unwrap();
+        let bind_framebuffer: Bind = loader.function("glBindFramebuffer").unwrap();
+        let attach: Attach = loader.function("glFramebufferTexture2D").unwrap();
+        let (mut texture, mut fbo) = (0, 0);
+        // SAFETY: the context is current and every pointer is valid.
+        unsafe {
+            gen_textures(1, &mut texture);
+            bind_texture(TEXTURE_2D, texture);
+            tex_image(
+                TEXTURE_2D,
+                0,
+                RGBA8,
+                w,
+                h,
+                0,
+                RGBA,
+                UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            gen_framebuffers(1, &mut fbo);
+            bind_framebuffer(FRAMEBUFFER, fbo);
+            attach(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
+        }
+        fbo
+    }
+
+    /// Plays `file` with the GL render API and draws its frame after `settle` as the 360 view
+    /// looking at `yaw`, into `out`.
+    fn render_one(loader: &Arc<GlLoader>, file: &Path, yaw: f64, out: &Path) {
+        const SIZE: (i32, i32) = (960, 540);
+        let data = tempfile::tempdir().unwrap();
+        let mut config = PlayerConfig::new(crate::startup::libmpv_path(), data.path().into());
+        config.render_api = true;
+        let player = Player::new(config, Arc::new(Quiet)).expect("libmpv");
+        player
+            .attach_gl_renderer(Arc::new(Host(loader.clone())))
+            .unwrap();
+        player.open(file).unwrap();
+        let mut pass = SpherePass::new(loader).expect("the GL functions of the pass");
+        let fbo = target(loader, SIZE);
+        let began = Instant::now();
+        let (mut frames, mut shown) = (0, false);
+        // Ten draws once a decoded frame has come, so the view change has reached the picture.
+        while !(shown && frames >= 10) {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{}: no 360 picture",
+                file.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+            let projection = player.projection();
+            if projection.kind != ProjectionKind::DualFisheye {
+                continue;
+            }
+            if frames == 0 {
+                let fov = player.view().fov;
+                player.set_view(yaw, 0.0, fov).unwrap();
+            }
+            // Every sample plays as one 1920 x 960 picture (the pair merged, the missing half
+            // padded with black).
+            let video = (1920, 960);
+            shown |= pass
+                .render(
+                    &player,
+                    (player.view(), projection),
+                    video,
+                    fbo as i32,
+                    SIZE,
+                    true,
+                )
+                .unwrap();
+            frames += 1;
+        }
+        let read: ReadPixels = loader.function("glReadPixels").unwrap();
+        let mut pixels = vec![0u8; (SIZE.0 * SIZE.1 * 4) as usize];
+        // SAFETY: the context is current, `fbo` is bound by the pass's draw and `pixels` holds
+        // the whole picture.
+        unsafe {
+            read(
+                0,
+                0,
+                SIZE.0,
+                SIZE.1,
+                RGBA,
+                UNSIGNED_BYTE,
+                pixels.as_mut_ptr().cast(),
+            );
+        }
+        // Drawn flipped: the first row read back is the top of the view.
+        let texture = gdk::MemoryTexture::new(
+            SIZE.0,
+            SIZE.1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(pixels),
+            (SIZE.0 * 4) as usize,
+        );
+        texture.save_to_png(out).unwrap();
+        pass.free();
+        player.detach_renderer();
+        player.shutdown();
+    }
+
+    /// Draws the synthetic Insta360 samples (`tools/make-samples.sh`) as 360 views into PNG files
+    /// in `dir`: the pair of files, the file with two video tracks, the LRV preview and the pair
+    /// whose second file is missing, each looking forward, backward and at the seam. Skipped
+    /// without the samples.
+    pub fn render_png(dir: &str) {
+        let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples/insta360");
+        if !samples.is_dir() {
+            eprintln!("SKIPPED: no samples/insta360 (run tools/make-samples.sh)");
+            return;
+        }
+        // libmpv refuses to start with a locale whose decimal separator is not a dot, and
+        // `gtk::init` took the system's (the app sets it before GTK starts, see `main`).
+        // SAFETY: called on the test's only GTK thread while no other thread reads the locale.
+        unsafe {
+            libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+        }
+        let display = gdk::Display::default().expect("a display");
+        let context = display.create_gl_context().expect("a GL context");
+        context.realize().expect("a GL context");
+        context.make_current();
+        let loader = Arc::new(GlLoader::for_current_context());
+        let files = [
+            ("pair", "VID_20990101_000000_00_001.insv"),
+            ("two-tracks", "VID_20990101_000001_00_002.insv"),
+            ("lrv", "LRV_20990101_000000_11_001.insv"),
+            ("missing-twin", "VID_20990101_000002_00_003.insv"),
+        ];
+        for (name, file) in files {
+            for (look, yaw) in [("front", 0.0), ("back", 180.0), ("seam", 90.0)] {
+                let out = Path::new(dir).join(format!("insv-{name}-{look}.png"));
+                render_one(&loader, &samples.join(file), yaw, &out);
+            }
+        }
+        gdk::GLContext::clear_current();
+    }
+}

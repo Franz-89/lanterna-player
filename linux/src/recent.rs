@@ -316,6 +316,8 @@ mod tests {
             chapters: Vec::new(),
             resume_position: resume,
             projection: lanterna_core::Projection::flat(),
+            insta360_missing_twin: false,
+            insta360_preview: false,
             loaded_at: Instant::now(),
         }
     }

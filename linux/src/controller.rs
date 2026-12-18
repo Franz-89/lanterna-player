@@ -94,6 +94,8 @@ enum Raw {
     },
     /// The playlist or its order changed.
     Playlist,
+    /// An Insta360 file plays slowly and has no LRV preview to fall back to.
+    SlowPlayback,
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -181,6 +183,10 @@ impl PlayerListener for BridgeListener {
 
     fn on_error(&self, message: String) {
         self.0.push(Raw::Error(message));
+    }
+
+    fn on_slow_playback(&self) {
+        self.0.push(Raw::SlowPlayback);
     }
 }
 
@@ -329,6 +335,12 @@ pub enum Update {
     AbLoopRefused,
     /// The playlist order (shuffle) changed: read the player.
     Playlist,
+    /// The open Insta360 file now plays as its low-resolution LRV preview, from the same position:
+    /// [`Controller::media`] and [`Controller::tracks`] changed, the rest of the session (path,
+    /// remembered delays and tracks, A-B loop, recent-files progress) is the same file's.
+    PreviewLoaded(MediaInfo),
+    /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
+    SlowPlayback,
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -483,6 +495,10 @@ impl Controller {
         self.state.borrow().clone()
     }
 
+    fn is_preview_switch(&self, info: &MediaInfo) -> bool {
+        is_preview_switch(self.media.borrow().as_ref(), info)
+    }
+
     pub fn media(&self) -> Option<MediaInfo> {
         self.media.borrow().clone()
     }
@@ -572,6 +588,12 @@ impl Controller {
                     *self.state.borrow_mut() = state;
                     self.notify(&Update::State);
                 }
+                Raw::Loaded(info) if self.is_preview_switch(&info) => {
+                    log::info!("the LRV preview now stands in for {}", info.path);
+                    *self.tracks.borrow_mut() = info.tracks.clone();
+                    *self.media.borrow_mut() = Some(info.clone());
+                    self.notify(&Update::PreviewLoaded(info));
+                }
                 Raw::Loaded(info) => {
                     self.recent_loaded(&info);
                     *self.tracks.borrow_mut() = info.tracks.clone();
@@ -652,6 +674,7 @@ impl Controller {
                     }
                 }
                 Raw::Playlist => self.notify(&Update::Playlist),
+                Raw::SlowPlayback => self.notify(&Update::SlowPlayback),
                 Raw::Recent {
                     generation,
                     entries,
@@ -1407,5 +1430,53 @@ fn switched(bridge: &Arc<Bridge>, moved: CoreResult<bool>) -> CoreResult<()> {
             bridge.push(Raw::NotOpened);
             Err(e)
         }
+    }
+}
+
+/// `info` is the LRV preview of the open Insta360 file taking its place: the core reports it
+/// under the original's path, so the session goes on.
+fn is_preview_switch(open: Option<&MediaInfo>, info: &MediaInfo) -> bool {
+    info.insta360_preview && open.is_some_and(|m| m.path == info.path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn info(path: &str, preview: bool) -> MediaInfo {
+        MediaInfo {
+            path: path.into(),
+            duration: 3.0,
+            title: None,
+            kind: lanterna_core::MediaKind::Video,
+            artist: None,
+            album: None,
+            video_width: 1920,
+            video_height: 960,
+            video_rotation: 0,
+            tracks: Vec::new(),
+            chapters: Vec::new(),
+            resume_position: None,
+            projection: Projection::flat(),
+            insta360_missing_twin: false,
+            insta360_preview: preview,
+            loaded_at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn only_the_preview_of_the_open_file_keeps_the_session() {
+        let original = info("/clips/VID_1_00_001.insv", false);
+        let preview = info("/clips/VID_1_00_001.insv", true);
+        assert!(is_preview_switch(Some(&original), &preview));
+        // Another file, nothing open, or the original itself: a new file.
+        assert!(!is_preview_switch(
+            Some(&info("/clips/other.mp4", false)),
+            &preview
+        ));
+        assert!(!is_preview_switch(None, &preview));
+        assert!(!is_preview_switch(Some(&original), &original));
     }
 }
