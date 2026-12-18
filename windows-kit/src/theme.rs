@@ -144,9 +144,9 @@ pub const EMPTY_H: f32 = 320.0;
 pub const EMPTY_BUTTON_W: f32 = 154.0;
 pub const EMPTY_BUTTON_H: f32 = 44.0;
 
-// ---- 360 compass
-pub const COMPASS_SIZE: f32 = 56.0;
-pub const COMPASS_MARGIN: f32 = 16.0;
+// ---- 360 orientation sphere
+pub const ORIENT_SIZE: f32 = 64.0;
+pub const ORIENT_MARGIN: f32 = 16.0;
 
 // ---- Picture-in-Picture
 pub const PIP_W: f32 = 400.0;

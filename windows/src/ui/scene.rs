@@ -9,7 +9,7 @@ use super::bottom_bar::{self, BarMode};
 use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
 use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
 use super::thumb::CoverArt;
-use super::{ThumbBitmap, Ui, compass, empty};
+use super::{ThumbBitmap, Ui, empty, orient_sphere};
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use lanterna_kit::notice::{self, Severity};
@@ -315,13 +315,13 @@ impl Scene {
             return Ok(());
         }
         let s = ui.scale;
-        let d = theme::COMPASS_SIZE;
+        let d = theme::ORIENT_SIZE;
         let r = ui.compass_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s - slide, d, d);
         self.compass.place(&self.gfx, s, body, d / 2.0, theme::GLASS)?;
         let hot = ui.compass_hot;
-        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| compass::draw(c, d, view, hot))?;
+        self.compass.front.paint(&self.gfx, (d, d), s, ui.compass_dirty.get(), |c| orient_sphere::draw(c, d, view, hot))?;
         ui.compass_dirty.set(false);
         Ok(())
     }

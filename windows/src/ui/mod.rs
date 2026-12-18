@@ -6,7 +6,7 @@
 
 mod audio;
 pub mod bottom_bar;
-pub mod compass;
+pub mod orient_sphere;
 pub mod empty;
 mod scene;
 pub mod settings_panel;
@@ -27,7 +27,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
-use self::compass::CompassView;
+use self::orient_sphere::OrientView;
 use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::about_panel::AboutPanel;
@@ -111,7 +111,7 @@ pub struct Ui {
     tooltip_view: Option<TooltipView>,
     pub settings: Option<SettingsUi>,
     /// The 360 compass while the video is a sphere (and not in Picture-in-Picture).
-    compass: Option<CompassView>,
+    compass: Option<OrientView>,
     compass_hot: bool,
     // App::flush holds a shared reference while it batches these invalidations.
     bar_dirty: Cell<bool>,
@@ -298,7 +298,7 @@ impl Ui {
     }
 
     /// Shows the compass at this view, or hides it (`None`). True when the picture changed.
-    pub fn set_compass(&mut self, view: Option<CompassView>) -> bool {
+    pub fn set_compass(&mut self, view: Option<OrientView>) -> bool {
         if self.compass == view {
             return false;
         }
@@ -310,7 +310,7 @@ impl Ui {
         true
     }
 
-    pub fn compass_view(&self) -> Option<CompassView> {
+    pub fn compass_view(&self) -> Option<OrientView> {
         self.compass
     }
 
@@ -324,16 +324,14 @@ impl Ui {
         true
     }
 
-    /// Where the compass sits, in client pixels: the top right of the video area.
+    /// Where the orientation sphere sits, in client pixels: the top right of the video area.
     pub fn compass_rect_px(&self) -> Rect {
-        let s = self.scale;
-        let d = theme::COMPASS_SIZE * s;
-        Rect::new((self.content_width_px() - d - theme::COMPASS_MARGIN * s).round(), (theme::COMPASS_MARGIN * s).round(), d, d)
+        orient_sphere::rect_px(self.content_width_px(), self.scale)
     }
 
-    /// True when the pixel lies on the compass (which exists only while a 360 video is shown).
+    /// True when the pixel lies on the sphere (which exists only while a 360 video is shown).
     pub fn over_compass(&self, x_px: i32, y_px: i32) -> bool {
-        self.compass.is_some() && self.compass_rect_px().contains(x_px as f32, y_px as f32)
+        self.compass.is_some() && orient_sphere::hit(self.compass_rect_px(), x_px, y_px)
     }
 
     pub fn set_controls(&mut self, t: f32) -> Result<()> {

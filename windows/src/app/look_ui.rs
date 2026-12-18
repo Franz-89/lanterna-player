@@ -12,7 +12,7 @@ use crate::look360::{self, Inertia, Sample};
 use crate::strings::Key;
 use crate::theme;
 use crate::ui::anim::Target;
-use crate::ui::compass::CompassView;
+use crate::ui::orient_sphere::OrientView;
 use crate::util::Rect;
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
@@ -48,7 +48,7 @@ impl App {
     /// on screen and the view really changed.
     pub(super) fn sync_compass(&mut self) {
         let view = if self.compass_shown() {
-            self.player().map(|p| p.view()).map(|v| CompassView { yaw: v.yaw as f32, fov: v.fov as f32 })
+            self.player().map(|p| p.view()).map(|v| OrientView { yaw: v.yaw as f32, pitch: v.pitch as f32, roll: v.roll as f32, fov: v.fov as f32 })
         } else {
             None
         };
