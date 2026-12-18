@@ -42,6 +42,28 @@ Dark, minimal, quiet. The video is the interface; controls appear only when need
 - **Window title**: "<title> — Lanterna"; "Lanterna" when empty.
 - All interface text in Italian for now, centralised in one `strings.rs` module (an i18n step will come later).
 
+## Subtitles
+
+### Automatic translation
+
+When a selected embedded, external or generated text track has a known language and no track is available in the preferred subtitle language (or interface language by default), Lanterna offers to translate it. **No** dismisses the question for that file in the current session. **Don't ask again** suppresses future questions. **Yes, translate** enables **Translate subtitles automatically** in Settings. Turning it on from either place runs any required setup. Cancelling setup turns the option off again. Translation is done on this PC only.
+
+Automatic translation hides the original subtitles until the first translated lines arrive, then selects the translated track. A spinner above the subtitle area shows when the current position is still being translated, including after a seek. The original remains available in the subtitle menu. A manual track selection or stopping the translation restores subtitle visibility and leaves further track choices to the user for that playback.
+
+Saved translations are added when the source track becomes available. With the option on, Lanterna selects the saved translation and translates any missing parts. With it off, the saved track is available in the subtitle menu.
+
+### Translation models
+
+Translation is local only: the online services (and their API keys and credit) no longer exist. Subtitle text never leaves the PC; for translation Lanterna contacts only `127.0.0.1` (its own `llama-server`). The internet is used only to download the models and the engine, after asking. Keys saved by earlier versions are deleted from Windows Credential Manager once, at the first start of this version (logged, no dialog; retried at the next start if the deletion fails).
+
+- **Hardware reading**: once per session, on a background thread, Lanterna reads the graphics card through Vulkan (name, kind, largest device-local memory heap; with several cards, the discrete one with the most memory) and the processor (logical processors, total and available RAM, AVX2). Integrated GPUs count as "no graphics card" for translation; speech recognition keeps its own rule. The card Lanterna chose is the one `llama-server` uses (`GGML_VK_VISIBLE_DEVICES`); on the processor path every GPU is hidden (`-ngl 0 --device none`).
+- **Models**, downloaded after a confirmation that lists the sizes and where they are saved: **Hy-MT3 1.8B** ("Light", 1.35 GB) and **Hy-MT3 7B** ("Accurate", 5.15 GB), both Apache 2.0. A Gemma model left by an earlier version is deleted only after the new model has been downloaded and verified (the confirmation says so).
+- **Translation model** (Settings ▸ Subtitles): Automatic / Light / Accurate. Light runs on a discrete card with at least 2 GiB, otherwise on the processor when the processor checks pass. Accurate needs a discrete card with at least 7.5 GiB (an "8 GB" card reports slightly less than 8 GiB); below 10 GiB it shows the note that it may slow down while subtitles are being generated. Automatic picks Accurate on a discrete card with at least 10 GiB (room for the speech model and the player), else Light on the card, else Light on the processor, else local translation is unavailable. A choice that does not fit is greyed out, cannot be selected (also through UI Automation) and the row's hint gives the reason (for example "needs a dedicated graphics card with 7.5 GB"); a saved choice that no longer fits acts as Automatic without rewriting the setting.
+- **Graphics card** row: information only ("name · size GB", or "No graphics card for AI: translation runs on the processor", or "Checking PC…" while it reads).
+- **Processor path**: before any download, it needs AVX2, at least 4 logical processors, at least 4 GiB of RAM and at least 2 GiB available; otherwise nothing is downloaded and the message names the missing requirement (low free RAM is temporary and is not saved). After the download, before the first use, a calibration translates a fixed batch of 10 lines; it passes in 20 s or less. The result (seconds, CPU name, model) is saved and shown in the **Processor check** row ("N s per 10 lines: OK / too slow", with "Run again"; shown whenever the processor path applies, with no film open too). It runs again only if the processor or the model changes or the user asks. A failure turns automatic translation off and asks "Delete the model" (default) or "Keep it"; the file is deleted only after the server has stopped. An interrupted or otherwise failed calibration saves nothing. The graphics card paths are not calibrated.
+- **Generated subtitles model**: Automatic keeps its rule; Accurate can be chosen only with a graphics card with at least 2 GiB (the reason is the hint); a saved Accurate that no longer fits acts as Automatic.
+- A complete saved translation is served from the cache before any hardware, model or calibration check. The cache does not depend on the model that made it.
+
 ## Audio mode
 
 When the file has no real video track (embedded cover art does not count), switch to a compact client area of 440 × 160 DIP. Its width is resizable (minimum 360 DIP), its height is fixed, and changing mode changes only the size, keeping the window position. Remember audio width separately from video geometry. Opening a video again returns to the size fitted to the video.

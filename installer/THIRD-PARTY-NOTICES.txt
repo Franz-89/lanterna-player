@@ -100,12 +100,17 @@ llama.cpp (llama-server.exe)   MIT   Copyright (c) 2023-2026 The ggml authors
   https://github.com/ggml-org/llama.cpp/releases/tag/b13435
   Lanterna saves the MIT licence as LICENSE next to it; the LLVM OpenMP runtime in the
   archive has its own licence in LICENSE-LLVM-OpenMP (Apache-2.0 with LLVM exceptions).
-Gemma 3 4B (gemma-3-4b-it-qat-Q4_0.gguf)   Gemma Terms of Use
-  Google's Gemma model, quantized, from https://huggingface.co/ggml-org/gemma-3-4b-it-qat-GGUF
-  Gemma is provided under and subject to the Gemma Terms of Use:
-  https://ai.google.dev/gemma/terms
-  Use of the model is subject to the Gemma Prohibited Use Policy:
-  https://ai.google.dev/gemma/prohibited_use_policy
+Hy-MT3 1.8B (Hy-MT3-1.8B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your PC; Lanterna does not redistribute it.
+Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
   The model is downloaded by you onto your PC; Lanterna does not redistribute it.
 
 Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
