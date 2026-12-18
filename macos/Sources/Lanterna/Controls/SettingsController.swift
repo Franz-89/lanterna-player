@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Opens and closes the settings panel and connects it to the player: builds the rows from the current
 /// settings, applies each change at once (the core re-applies what it can to the playing file and keeps the
@@ -34,6 +35,10 @@ final class SettingsController: NSObject {
     var onLanguageChanged: (() -> Void)?
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// The summary of the online translation service and the bytes the speech models use, for their rows.
+    var speechRows: (() -> (summary: String, bytes: UInt64))?
+    /// A button of an action row was pressed.
+    var onAction: ((SettingsRowID) -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
     var onPlayPlaylistItem: ((Int, String) -> Void)?
 
@@ -82,7 +87,7 @@ final class SettingsController: NSObject {
         let wasOpen = isOpen
         isOpen = true
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
-        let model = SettingsPanelModel(rows: SettingsRows.rows(for: settings), height: height)
+        let model = SettingsPanelModel(rows: rows(for: settings), height: height)
         let view: SettingsPanelView
         if let panel {
             view = panel
@@ -228,7 +233,7 @@ final class SettingsController: NSObject {
 
     /// The interface language changed: the panels that exist are redrawn in the new language.
     func languageChanged() {
-        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: SettingsRows.rows(for: settings)) }
+        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: rows(for: settings)) }
         aboutPanel?.refreshLanguage()
         playlistPanel?.refreshLanguage()
         // The shortcuts are worded again in the new language.
@@ -372,10 +377,23 @@ final class SettingsController: NSObject {
         }
     }
 
+    private func rows(for settings: Settings) -> [SettingsRow] {
+        let extras = speechRows?()
+        return SettingsRows.rows(for: settings, serviceSummary: extras?.summary ?? "", speechBytes: extras?.bytes ?? 0)
+    }
+
+    /// Draws the rows again with the current summary and space (the service was set up, the models were deleted).
+    func refreshSpeechRows() {
+        guard let panel, let settings = player()?.settings else { return }
+        panel.refreshLanguage(rows: rows(for: settings))
+    }
+
     private func apply(_ outcome: SettingsOutcome) {
         switch outcome {
         case .none: break
         case .close: close()
+        case .changed(let change) where change.row == .translationService || change.row == .speechSpace:
+            onAction?(change.row)
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }
             if SettingsRows.apply(change, to: &settings) {

@@ -10,6 +10,7 @@ import LanternaCore
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
+    case speechModel, translationEngine, translationService, speechSpace
 
     /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
     var heading: Key? {
@@ -32,6 +33,8 @@ enum SettingsControl: Equatable {
     /// All choices side by side (short lists).
     case segmented(options: [String], selected: Int)
     case toggle(on: Bool)
+    /// A value shown as text, with a button that does something (opens the service dialog, deletes the models).
+    case action(value: String, button: String)
 }
 
 struct SettingsRow: Equatable {
@@ -43,7 +46,7 @@ struct SettingsRow: Equatable {
     var optionCount: Int {
         switch control {
         case .stepper(let options, _), .segmented(let options, _): options.count
-        case .toggle: 2
+        case .toggle, .action: 2
         }
     }
 
@@ -51,6 +54,7 @@ struct SettingsRow: Equatable {
         switch control {
         case .stepper(_, let selected), .segmented(_, let selected): selected
         case .toggle(let on): on ? 1 : 0
+        case .action: 0
         }
     }
 
@@ -59,6 +63,7 @@ struct SettingsRow: Equatable {
         case .stepper(let options, let selected), .segmented(let options, let selected):
             options.indices.contains(selected) ? options[selected] : ""
         case .toggle(let on): on ? Strings.settingOn : Strings.settingOff
+        case .action(let value, _): value
         }
     }
 
@@ -79,6 +84,8 @@ enum SettingsPart: Equatable, Hashable {
     case previous(Int)
     case next(Int)
     case toggle(Int)
+    /// The button of an action row.
+    case action(Int)
 }
 
 /// A stop of the keyboard focus.
@@ -119,6 +126,12 @@ enum SettingsRows {
     static let volumeSteps: [UInt32] = [2, 5, 10]
     static let modes: [SubtitleMode] = [.auto, .always, .off]
     static let windowSizes: [WindowSize] = [.half, .original, .double, .custom]
+    static let speechModels: [(model: SpeechModel, key: Key)] = [
+        (.auto, .speechModelAuto), (.accurate, .speechModelAccurate), (.fast, .speechModelFast),
+    ]
+    static let translationEngines: [(mode: TranslationMode, key: Key)] = [
+        (.local, .translationEngineLocal), (.online, .translationEngineOnline),
+    ]
 
     /// The interface language row: "Automatica", then every language in its own name. The selected option is the
     /// language the setting stands for (none, or one that matches nothing, is "Automatica").
@@ -158,7 +171,7 @@ enum SettingsRows {
     }
 
     /// The rows for the current settings, in the groups of the Windows panel: Playback, Audio, Subtitles, Window.
-    static func rows(for s: Settings) -> [SettingsRow] {
+    static func rows(for s: Settings, serviceSummary: String = "", speechBytes: UInt64 = 0) -> [SettingsRow] {
         let audio = languageOptions(current: s.audioLanguages.first)
         let subs = languageOptions(current: s.subtitleLanguages.first)
         return [
@@ -204,6 +217,22 @@ enum SettingsRows {
                     selected: SubtitleSizes.all.firstIndex { $0.size == s.subtitleScale } ?? 1)),
             SettingsRow(
                 id: .subtitleBackground, label: Strings.text(.subtitleBackground), hint: nil, control: .toggle(on: s.subtitleBackground)),
+            SettingsRow(
+                id: .speechModel, label: Strings.text(.settingSpeechModel), hint: Strings.text(.settingSpeechModelHint),
+                control: .segmented(options: speechModels.map { Strings.text($0.key) }, selected: speechModels.firstIndex { $0.model == s.speechModel } ?? 0)),
+            SettingsRow(
+                id: .translationEngine, label: Strings.text(.settingTranslationEngine), hint: Strings.text(.settingTranslationEngineHint),
+                control: .segmented(
+                    options: translationEngines.map { Strings.text($0.key) },
+                    selected: translationEngines.firstIndex { $0.mode == s.translationEngine } ?? 0)),
+            SettingsRow(
+                id: .translationService, label: Strings.text(.settingTranslationService), hint: nil,
+                control: .action(value: serviceSummary, button: Strings.text(.translationServiceSetup))),
+            SettingsRow(
+                id: .speechSpace, label: Strings.text(.settingSpeechSpace), hint: nil,
+                control: .action(
+                    value: Strings.format(.speechSpaceValue, ["size": "\((speechBytes + 500_000) / 1_000_000)"]),
+                    button: Strings.text(.speechSpaceDelete))),
             interfaceLanguageRow(setting: s.uiLanguage),
             SettingsRow(
                 id: .windowSize, label: Strings.settingWindowSize, hint: Strings.settingWindowSizeHint,
@@ -234,6 +263,11 @@ enum SettingsRows {
         case .subtitleBackground: s.subtitleBackground = change.index == 1
         case .rememberRecent: s.rememberRecent = change.index == 1
         case .clearerDialogue: s.clearerDialogue = change.index == 1
+        case .speechModel: s.speechModel = speechModels.indices.contains(change.index) ? speechModels[change.index].model : .auto
+        case .translationEngine:
+            s.translationEngine = translationEngines.indices.contains(change.index) ? translationEngines[change.index].mode : .local
+        // The buttons act (open the dialog, delete the models); they change no setting.
+        case .translationService, .speechSpace: break
         }
         return s != before
     }
@@ -303,6 +337,12 @@ struct SettingsPanelModel {
 
     var stepperArrowW: CGFloat { Theme.settingsControlH }
 
+    /// The button at the right end of an action row: 38% of the control, at most 150 points.
+    static func actionButton(_ r: CGRect) -> CGRect {
+        let w = min(r.width * 0.38, 150)
+        return CGRect(x: r.maxX - w, y: r.minY, width: w, height: r.height)
+    }
+
     /// Every clickable part with its rectangle, scrolled; the close button is fixed.
     func parts() -> [(part: SettingsPart, rect: CGRect)] {
         var out: [(SettingsPart, CGRect)] = [(.close, Self.closeRect)]
@@ -311,6 +351,8 @@ struct SettingsPanelModel {
             switch row.control {
             case .toggle:
                 out.append((.toggle(i), r))
+            case .action:
+                out.append((.action(i), Self.actionButton(r)))
             case .stepper:
                 out.append((.previous(i), CGRect(x: r.minX, y: r.minY, width: stepperArrowW, height: r.height)))
                 out.append((.next(i), CGRect(x: r.minX + stepperArrowW, y: r.minY, width: r.width - stepperArrowW, height: r.height)))
@@ -354,17 +396,23 @@ struct SettingsPanelModel {
 
     /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
     mutating func choose(_ i: Int, _ index: Int) -> SettingsOutcome {
+        if case .action = rows[i].control { return .changed(SettingsChange(row: rows[i].id, index: 1)) }
         let clamped = min(max(index, 0), rows[i].optionCount - 1)
         guard clamped != rows[i].selected else { return .none }
         switch rows[i].control {
         case .stepper(let options, _): rows[i].control = .stepper(options: options, selected: clamped)
         case .segmented(let options, _): rows[i].control = .segmented(options: options, selected: clamped)
         case .toggle: rows[i].control = .toggle(on: clamped == 1)
+        case .action: break
         }
         return .changed(SettingsChange(row: rows[i].id, index: clamped))
     }
 
     private mutating func step(_ i: Int, _ delta: Int, wrap: Bool) -> SettingsOutcome {
+        if case .action = rows[i].control {
+            // The arrow keys only move through the rows; the button is pressed with Return or Space.
+            return delta > 0 && wrap ? choose(i, 1) : .none
+        }
         let n = rows[i].optionCount, at = rows[i].selected
         let next = wrap ? ((at + delta) % n + n) % n : min(max(at + delta, 0), n - 1)
         return choose(i, next)
@@ -381,7 +429,7 @@ struct SettingsPanelModel {
         case .previous(let i):
             focus = .row(i)
             return step(i, -1, wrap: true)
-        case .next(let i), .toggle(let i):
+        case .next(let i), .toggle(let i), .action(let i):
             focus = .row(i)
             return step(i, 1, wrap: true)
         }
@@ -401,6 +449,7 @@ struct SettingsPanelModel {
             guard case .row(let i) = focus else { return .none }
             var wrap = false
             if case .stepper = rows[i].control { wrap = true }
+            if case .action = rows[i].control { return .none }
             return step(i, key == .left ? -1 : 1, wrap: wrap)
         case .activate:
             focusVisible = true

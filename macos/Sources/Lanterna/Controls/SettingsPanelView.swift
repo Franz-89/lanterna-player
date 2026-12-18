@@ -230,6 +230,8 @@ final class SettingsContentView: NSView {
         case .previous(let i): "\(model.rows[i].label), \(Strings.previousValue)"
         case .next(let i): "\(model.rows[i].label), \(Strings.nextValue)"
         case .toggle(let i): model.rows[i].label
+        case .action(let i):
+            if case .action(_, let button) = model.rows[i].control { "\(model.rows[i].label), \(button)" } else { model.rows[i].label }
         }
     }
 
@@ -237,7 +239,7 @@ final class SettingsContentView: NSView {
         switch part {
         case .segment(let i, let j): model.rows[i].selected == j ? 1 : 0
         case .toggle(let i): model.rows[i].selected
-        case .previous(let i), .next(let i): model.rows[i].selectedLabel
+        case .previous(let i), .next(let i), .action(let i): model.rows[i].selectedLabel
         case .close: nil
         }
     }
@@ -312,6 +314,13 @@ final class SettingsContentView: NSView {
         }
         switch row.control {
         case .toggle(let on): drawToggle(ctx, i, row, on: on, rect: r, top: top, focused: focused, hairline: hairline)
+        case .action(let value, let label):
+            let b = SettingsPanelModel.actionButton(r)
+            drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - b.width - 14, height: r.height), font: button, color: Theme.text, alignment: .left)
+            let face = b.insetBy(dx: 4, dy: 4)
+            fill(ctx, face, radius: radius - 4, highlight(.action(i)) ?? Theme.buttonBg)
+            stroke(ctx, face, radius: radius - 4, width: hairline, Theme.buttonBorder)
+            drawText(label, in: b, font: button, color: Theme.text, alignment: .center)
         case .stepper(let options, let selected):
             let arrow = model.stepperArrowW
             for (part, x, symbol) in [

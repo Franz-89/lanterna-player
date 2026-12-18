@@ -57,3 +57,5 @@ mac_seek_value = "{position} of {duration}"
 mac_percent_spoken = "{value} percent"
 mac_video_area = "Video"
 mac_video_area_titled = "Video: {title}"
+# The key of the online translation service lives in the Keychain, not in the Windows Credential Manager
+translation_key_label = "API key (kept in the Keychain)"

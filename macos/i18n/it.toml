@@ -57,3 +57,6 @@ mac_seek_value = "{position} di {duration}"
 mac_percent_spoken = "{value} per cento"
 mac_video_area = "Video"
 mac_video_area_titled = "Video: {title}"
+
+# La chiave del servizio di traduzione online sta nel Portachiavi, non in Gestione credenziali di Windows
+translation_key_label = "Chiave API (conservata nel Portachiavi)"

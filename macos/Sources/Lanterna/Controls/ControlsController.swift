@@ -24,6 +24,13 @@ final class ControlsController: NSObject {
         cast.onChange = { [weak self] in self?.castChanged() }
         return cast
     }()
+    /// Generated and translated subtitles (the core's controller is made when the player is connected).
+    private(set) lazy var speech: SpeechUI = {
+        let speech = SpeechUI(controls: self)
+        speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
+        speech.onSetupOnline = { [weak self] in self?.showTranslationSetup() }
+        return speech
+    }()
     private(set) var info: MediaInfo?
     private(set) var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
@@ -114,6 +121,9 @@ final class ControlsController: NSObject {
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.cast = cast
+        player.speech = speech
+        if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
+        player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
         cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
             // An audio file has no picture to look around in.
@@ -142,6 +152,12 @@ final class ControlsController: NSObject {
             return
         }
         info = loaded
+        speech.loaded(loaded)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.speech.toggleGeneration() }
+        }
+        #endif
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
         hasMedia = true
@@ -179,6 +195,19 @@ final class ControlsController: NSObject {
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
         syncBar()
         activity()
+    }
+
+    /// The tracks of the loaded file changed (a generated, translated or loaded subtitle was added): the menus list them.
+    func tracksChanged(_ tracks: [Track]) {
+        guard info != nil else { return }
+        info?.tracks = tracks
+        speech.tracksChanged(tracks)
+    }
+
+    /// Settings the speech features changed in the core (the measured speed, the accepted notice, the service).
+    func applySpeechSettings(_ settings: Settings) {
+        player?.updateSettings(settings)
+        settingsPanel?.refreshSpeechRows()
     }
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
@@ -229,6 +258,7 @@ final class ControlsController: NSObject {
         if volumeDragging { new.volume = localState.volume }
         let old = localState
         localState = new
+        speech.stateChanged()
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
@@ -547,6 +577,26 @@ final class ControlsController: NSObject {
         if settings != before { player.updateSettings(settings) }
     }
 
+    /// The dialog of the online translation service. Until it is drawn the service cannot be set up here.
+    func showTranslationSetup() {
+        let speech = speech
+        // The saved key is read from the Keychain, which can wait for the user: not on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let initial = speech.savedForm()
+            let services = speech.services
+            DispatchQueue.main.async {
+                guard let self, let initial else { speech.dialogClosed(); return }
+                let dialog = TranslationDialogController(speech: speech, services: services, initial: initial)
+                self.translationDialog = dialog
+                dialog.run(over: self.view.window)
+                self.translationDialog = nil
+            }
+        }
+    }
+
+    /// The open dialog of the online service, kept alive while it runs.
+    var translationDialog: TranslationDialogController?
+
     // MARK: TV casting
 
     /// The player the cast commands and the resume go through.
@@ -565,6 +615,7 @@ final class ControlsController: NSObject {
 
     /// The list of TVs or the cast mode changed: the bar and the status line are redrawn.
     private func castChanged() {
+        speech.castChanged(active: cast.isActive)
         // Repeat A-B is off while casting and cannot be cleared then: the loop ends when the cast starts.
         if cast.isActive, abLoop != .off, let path = info?.path {
             abLoop = .off
@@ -663,6 +714,14 @@ final class ControlsController: NSObject {
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
+        created.speechRows = { [weak self] in
+            guard let speech = self?.speech else { return ("", 0) }
+            return (speech.serviceSummary, speech.spaceUsed)
+        }
+        created.onAction = { [weak self] row in
+            guard let self else { return }
+            if row == .speechSpace { speech.deleteModels() } else { showTranslationSetup() }
+        }
         settingsPanel = created
         return created
     }
@@ -671,6 +730,7 @@ final class ControlsController: NSObject {
     /// (the bar names, the compass, the empty state's neighbours, the open panels, the audio details).
     func refreshLanguage() {
         view.refreshLanguage()
+        speech.languageChanged()
         settingsPanel?.languageChanged()
         if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }
