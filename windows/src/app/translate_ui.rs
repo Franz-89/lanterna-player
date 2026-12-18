@@ -432,6 +432,9 @@ impl App {
                     self.translation_save(form);
                 }
             }
+            TranslateEvent::Gpu(_) | TranslateEvent::Covered { .. } | TranslateEvent::Cached { .. } | TranslateEvent::AutoAnswer { .. } => {
+                // Wired by the automatic translation flow.
+            }
             // Events of a run that is over.
             _ => {}
         }

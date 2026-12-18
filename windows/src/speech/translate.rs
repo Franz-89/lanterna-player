@@ -4,7 +4,7 @@
 //! Like the generation it never touches mpv; it only sends [`TranslateEvent`]s.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -74,6 +74,14 @@ const MAX_LINE_TRIES: u32 = 2;
 /// source is the key of their own entry, so another spoken language or audio track is another translation.
 pub fn cache_tag(target: &str, source_tag: &str) -> String {
     format!("tr-{}-{source_tag}", target.to_ascii_lowercase())
+}
+
+/// Finds the saved SRT for this translation when its cache entry has cues. Reads the disk on a worker thread.
+#[allow(dead_code, reason = "called by the automatic translation flow")]
+pub fn check_cache(dirs: &Dirs, media: &Path, target: &str, source_tag: &str) -> Option<PathBuf> {
+    let key = cache_key_for_file(media, 0, &cache_tag(target, source_tag)).ok()?;
+    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
+    (!cache.cues().is_empty()).then(|| cache.srt_path().to_path_buf())
 }
 
 /// A tag for an external subtitle file: its path, size and modification time, so that a file that was
@@ -277,8 +285,15 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
     let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
     let duration = cfg.duration;
     let show = |cache: &SubtitleCache| send(cfg, TranslateEvent::Track { session: cfg.session, srt: cache.srt_path().to_path_buf() });
+    let covered = |cache: &SubtitleCache| {
+        send(cfg, TranslateEvent::Covered { session: cfg.session, ranges: cache.covered().to_vec() });
+    };
+    let progress = |cache: &SubtitleCache, percent| {
+        send(cfg, TranslateEvent::Progress { session: cfg.session, percent });
+        covered(cache);
+    };
     let mut last_percent = logic::coverage_percent(cache.covered(), duration);
-    send(cfg, TranslateEvent::Progress { session: cfg.session, percent: last_percent });
+    progress(&cache, last_percent);
     if !cache.cues().is_empty() {
         show(&cache);
     }
@@ -322,14 +337,14 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                         if let Err(e) = result {
                             log::warn!("translate: cannot mark the translation complete: {e}");
                         }
-                        send(cfg, TranslateEvent::Progress { session: cfg.session, percent: 100 });
+                        progress(&cache, 100);
                         TOutcome::Complete
                     }
                 };
             }
             // Something is left that the model could not do: this run is done with it.
             if text.finished || generated_key.is_none() {
-                send(cfg, TranslateEvent::Progress { session: cfg.session, percent: last_percent });
+                progress(&cache, last_percent);
                 return TOutcome::UpTo;
             }
             // The generated text is ahead of the translation. While the generation goes on, wait for
@@ -444,7 +459,10 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let percent = logic::coverage_percent(cache.covered(), duration);
         if percent != last_percent {
             last_percent = percent;
-            send(cfg, TranslateEvent::Progress { session: cfg.session, percent });
+            progress(&cache, percent);
+        } else {
+            // A small range can change coverage without changing the rounded percentage.
+            covered(&cache);
         }
         show(&cache);
         if let Some(t) = began_translating {
@@ -584,9 +602,41 @@ mod tests {
         let texts: Vec<_> = cache.cues().iter().map(|c| (c.start, c.text.as_str())).collect();
         assert_eq!(texts, [(1.0, "Ciao"), (40.0, "Addio")]);
         assert!(cache.is_complete(60.0));
+        let reported = events.drain();
+        for (i, event) in reported.iter().enumerate() {
+            if let CoreEvent::Translate(TranslateEvent::Progress { session, .. }) = event {
+                assert!(matches!(reported.get(i + 1), Some(CoreEvent::Translate(TranslateEvent::Covered { session: s, .. })) if s == session));
+            }
+        }
         // A second run finds everything done and asks nothing.
         cfg.online = Some(Form { address: "http://127.0.0.1:1/v1".into(), ..cfg.online.clone().unwrap() });
         assert_eq!(run(&cfg), TOutcome::Complete);
+        let reported = events.drain();
+        let ranges = reported.iter().find_map(|event| match event {
+            CoreEvent::Translate(TranslateEvent::Covered { session, ranges }) if *session == cfg.session => Some(ranges.as_slice()),
+            _ => None,
+        });
+        assert_eq!(ranges, Some(cache.covered()));
+    }
+
+    #[test]
+    fn cache_lookup_finds_only_the_requested_translation_with_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::new();
+        let cfg = config(dir.path(), &events, Source::Generated { key: "gen0".into() }, 60.0);
+        let lookup = |target, source_tag| check_cache(&cfg.dirs, &cfg.media, target, source_tag);
+        assert_eq!(lookup("it", "t"), None);
+
+        std::fs::create_dir_all(&cfg.dirs.subtitles).unwrap();
+        let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
+        let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
+        cache.add_chunk((0.0, 10.0), Vec::new()).unwrap();
+        assert_eq!(lookup("it", "t"), None);
+
+        cache.add_chunk((10.0, 20.0), vec![Cue::new(11.0, 12.0, "Ciao")]).unwrap();
+        assert_eq!(lookup("IT", "t").as_deref(), Some(cache.srt_path()));
+        assert_eq!(lookup("en", "t"), None);
+        assert_eq!(lookup("it", "e3"), None);
     }
 
     #[test]

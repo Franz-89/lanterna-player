@@ -136,6 +136,10 @@ pub struct Settings {
     /// Online services whose "only the text is sent" notice the user accepted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub translation_notice: Vec<String>,
+    /// Translate subtitles automatically when the selected track needs it.
+    pub translate_auto: bool,
+    /// The user chose not to be asked about automatic subtitle translation again.
+    pub translate_never_ask: bool,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,6 +188,8 @@ impl Settings {
             translation_address: None,
             translation_model: None,
             translation_notice: Vec::new(),
+            translate_auto: false,
+            translate_never_ask: false,
             cast_known_tvs: Vec::new(),
             window: None,
         }
@@ -524,6 +530,20 @@ mod tests {
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!text.contains("translation_service") && !text.contains("translation_notice"));
+    }
+
+    #[test]
+    fn automatic_translation_settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let mut s = Settings::load(dir.path()).unwrap();
+        assert!(!s.translate_auto);
+        assert!(!s.translate_never_ask);
+
+        s.translate_auto = true;
+        s.translate_never_ask = true;
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), s);
     }
 
     #[test]

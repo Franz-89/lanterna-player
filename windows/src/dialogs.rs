@@ -38,6 +38,9 @@ pub enum Buttons {
     Download,
     /// Go on, or not.
     Continue,
+    /// Translate the subtitles, or decline the offer.
+    #[allow(dead_code, reason = "used by the automatic translation flow")]
+    Translate,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -47,6 +50,18 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
             system_ask(owner, text, buttons)
+        }
+    }
+}
+
+/// Like [`ask`], with an initially unticked check box. Returns the answer and the state of the box.
+#[allow(dead_code, reason = "called by the automatic translation flow")]
+pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str) -> (bool, bool) {
+    match crate::confirm::show_with_check(owner, text, buttons, check) {
+        Ok(answer) => answer,
+        Err(e) => {
+            log::warn!("cannot show the dialog, using the system one: {e}");
+            (system_ask(owner, text, buttons), false)
         }
     }
 }
@@ -69,7 +84,8 @@ pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &std:
 /// The system message box, for when the dialog of the application cannot be created.
 fn system_ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
     let (text, title) = (wide(text), wide(strings::app_name()));
-    let style = MB_ICONINFORMATION | MB_SETFOREGROUND | if buttons == Buttons::YesNo { MB_YESNO } else { MB_OKCANCEL };
+    let style = MB_ICONINFORMATION | MB_SETFOREGROUND
+        | if matches!(buttons, Buttons::YesNo | Buttons::Translate) { MB_YESNO } else { MB_OKCANCEL };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
     let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
     answer == IDOK || answer == IDYES
