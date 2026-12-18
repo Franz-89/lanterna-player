@@ -396,11 +396,11 @@ enum SettingsLayout {
     static func emptyDim(progress: CGFloat) -> CGFloat { 1 - 0.5 * progress }
 
     /// Where the panel sits when fully shown, top-left origin, in a window `client` large.
-    static func panelFrame(client: CGSize) -> CGRect {
+    static func panelFrame(client: CGSize, width: CGFloat = Theme.settingsW) -> CGRect {
         let inset = Theme.settingsInset
         return CGRect(
-            x: (client.width - Theme.settingsW - inset).rounded(), y: inset,
-            width: Theme.settingsW, height: max(client.height - 2 * inset, 0))
+            x: (client.width - width - inset).rounded(), y: inset,
+            width: width, height: max(client.height - 2 * inset, 0))
     }
 
     /// How far right of its place the panel is while `progress` shown (it slides in from the right).

@@ -1,0 +1,228 @@
+import AppKit
+
+/// A key of a shortcut, as the keyboard shortcuts panel names it and as AppKit needs it for a menu item.
+enum KeyName: Equatable, Sendable {
+    case char(String)
+    case left, right, up, down
+    case space, returnKey, escape, delete, pageUp, pageDown
+    case function(Int)
+
+    /// The `keyCode` of the physical key (`KeyMap` matches keys by code for the special ones).
+    var keyCode: UInt16? {
+        switch self {
+        case .left: KeyMap.left
+        case .right: KeyMap.right
+        case .up: KeyMap.up
+        case .down: KeyMap.down
+        case .returnKey: KeyMap.returnKey
+        case .escape: KeyMap.escape
+        default: nil
+        }
+    }
+
+    /// The `keyEquivalent` of a menu item.
+    var menuKey: String {
+        func scalar(_ key: Int) -> String { String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ") }
+        switch self {
+        case .char(let c): return c.lowercased()
+        case .left: return scalar(NSLeftArrowFunctionKey)
+        case .right: return scalar(NSRightArrowFunctionKey)
+        case .up: return scalar(NSUpArrowFunctionKey)
+        case .down: return scalar(NSDownArrowFunctionKey)
+        case .space: return " "
+        case .returnKey: return "\r"
+        case .escape: return "\u{1B}"
+        case .delete: return "\u{8}"
+        case .pageUp: return scalar(NSPageUpFunctionKey)
+        case .pageDown: return scalar(NSPageDownFunctionKey)
+        case .function(let n): return scalar(NSF1FunctionKey + n - 1)
+        }
+    }
+}
+
+/// A key with its modifiers: `⌘O`, `⇧←`, `F1`.
+struct KeyChord: Equatable, Sendable {
+    var modifiers: NSEvent.ModifierFlags = []
+    var key: KeyName
+
+    static func plain(_ key: KeyName) -> KeyChord { KeyChord(key: key) }
+    static func char(_ c: String, _ modifiers: NSEvent.ModifierFlags = []) -> KeyChord { KeyChord(modifiers: modifiers, key: .char(c)) }
+
+    /// The modifier symbols in the order the Mac writes them (⌃ ⌥ ⇧ ⌘), then the key.
+    func caps(spoken: Bool) -> [String] {
+        var out: [String] = []
+        if modifiers.contains(.control) { out.append("⌃") }
+        if modifiers.contains(.option) { out.append("⌥") }
+        if modifiers.contains(.shift) { out.append("⇧") }
+        if modifiers.contains(.command) { out.append("⌘") }
+        out.append(name(spoken: spoken))
+        return out
+    }
+
+    private func name(spoken: Bool) -> String {
+        func arrow(_ symbol: String, _ word: Key) -> String { spoken ? Strings.text(word) : symbol }
+        switch key {
+        case .char(let c): return c.uppercased()
+        case .left: return arrow("←", .keyLeft)
+        case .right: return arrow("→", .keyRight)
+        case .up: return arrow("↑", .keyUp)
+        case .down: return arrow("↓", .keyDown)
+        case .space: return Strings.text(.keySpace)
+        case .returnKey: return spoken ? Strings.text(.keyEnter) : "↩"
+        case .escape: return Strings.text(.keyEsc)
+        case .delete: return spoken ? Strings.text(.keyBackspace) : "⌫"
+        case .pageUp: return Strings.text(.keyPageUp)
+        case .pageDown: return Strings.text(.keyPageDown)
+        case .function(let n): return "F\(n)"
+        }
+    }
+}
+
+/// The heading a binding is listed under in the shortcuts panel.
+enum KeyTopic: CaseIterable, Sendable {
+    case playback, seeking, volume, subtitles, window, view360, general
+
+    /// Display order of the panel is the declaration order.
+    var title: String {
+        switch self {
+        case .playback: Strings.text(.menuPlayback)
+        case .seeking: Strings.text(.shortcutsSeeking)
+        case .volume: Strings.text(.shortcutsVolume)
+        case .subtitles: Strings.text(.menuSubtitles)
+        case .window: Strings.text(.shortcutsWindow)
+        case .view360: Strings.text(.menu360)
+        case .general: Strings.text(.shortcutsGeneral)
+        }
+    }
+}
+
+/// One row of the keyboard table.
+struct KeyBinding: Sendable {
+    /// Who handles the key: `KeyMap` (keys of the player window), the menu bar (its key equivalent comes
+    /// from this row), or the system (Quit, Hide).
+    enum Handler: Sendable {
+        case keyMap(KeyAction)
+        case menu(MenuCommand)
+        case system
+    }
+
+    var chord: KeyChord
+    var handler: Handler
+    var topic: KeyTopic
+    /// What the shortcut does. Bindings of a topic with the same text share a line of the panel.
+    var text: Key
+}
+
+/// The keyboard table: the single source of the shortcuts panel and of the key equivalents of the menu bar;
+/// the keys `KeyMap` reads are checked against it by a test, so the panel cannot go stale.
+enum KeyBindings {
+    private static func row(_ chord: KeyChord, _ handler: KeyBinding.Handler, _ topic: KeyTopic, _ text: Key) -> KeyBinding {
+        KeyBinding(chord: chord, handler: handler, topic: topic, text: text)
+    }
+
+    static let all: [KeyBinding] = [
+        // Playback
+        row(.plain(.space), .menu(.playPause), .playback, .shortcutPlayPause),
+        row(.char("k"), .keyMap(.togglePause), .playback, .shortcutPlayPause),
+        row(.char("["), .menu(.speedDown), .playback, .shortcutSpeedDown),
+        row(.char("]"), .menu(.speedUp), .playback, .shortcutSpeedUp),
+        row(.plain(.delete), .menu(.speedReset), .playback, .shortcutSpeedReset),
+        row(.plain(.pageUp), .menu(.previousChapter), .playback, .shortcutPreviousChapter),
+        row(.plain(.pageDown), .menu(.nextChapter), .playback, .shortcutNextChapter),
+        row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),
+        row(.char("n"), .keyMap(.nextFile), .playback, .accNext),
+        // Seeking
+        row(.plain(.left), .menu(.seekBack), .seeking, .shortcutSeekBack),
+        row(.plain(.left), .keyMap(.seekStep(direction: -1)), .seeking, .shortcutSeekBack),
+        row(.plain(.right), .menu(.seekForward), .seeking, .shortcutSeekForward),
+        row(.plain(.right), .keyMap(.seekStep(direction: 1)), .seeking, .shortcutSeekForward),
+        row(.char("j"), .keyMap(.seekSeconds(-10)), .seeking, .shortcutBack10),
+        row(.char("l"), .keyMap(.seekSeconds(10)), .seeking, .shortcutForward10),
+        row(KeyChord(modifiers: .shift, key: .left), .keyMap(.frameOrMinute(forward: false)), .seeking, .shortcutFrameBack),
+        row(KeyChord(modifiers: .shift, key: .right), .keyMap(.frameOrMinute(forward: true)), .seeking, .shortcutFrameForward),
+        // Volume and audio
+        row(.plain(.up), .menu(.volumeUp), .volume, .shortcutVolumeUp),
+        row(.plain(.up), .keyMap(.volumeStep(direction: 1)), .volume, .shortcutVolumeUp),
+        row(.plain(.down), .menu(.volumeDown), .volume, .shortcutVolumeDown),
+        row(.plain(.down), .keyMap(.volumeStep(direction: -1)), .volume, .shortcutVolumeDown),
+        row(.char("m"), .keyMap(.toggleMute), .volume, .shortcutMute),
+        row(.char("a"), .keyMap(.cycleAudio), .volume, .shortcutCycleAudio),
+        // Subtitles
+        row(.char("s"), .keyMap(.cycleSubtitles), .subtitles, .shortcutCycleSubtitles),
+        // Window
+        row(.plain(.returnKey), .keyMap(.toggleFullscreen), .window, .accFullscreen),
+        row(.char("f", [.command, .control]), .menu(.fullscreen), .window, .accFullscreen),
+        row(.char("f"), .keyMap(.toggleFullscreen), .window, .accFullscreen),
+        row(.plain(.escape), .keyMap(.leaveFullscreen), .window, .accWindowed),
+        row(.char("i"), .menu(.pictureInPicture), .window, .pictureInPicture),
+        row(.char("i"), .keyMap(.togglePip), .window, .pictureInPicture),
+        // 360 video
+        row(KeyChord(modifiers: .option, key: .left), .keyMap(.look(yaw: -1, pitch: 0)), .view360, .shortcutLook),
+        row(KeyChord(modifiers: .option, key: .right), .keyMap(.look(yaw: 1, pitch: 0)), .view360, .shortcutLook),
+        row(KeyChord(modifiers: .option, key: .up), .keyMap(.look(yaw: 0, pitch: 1)), .view360, .shortcutLook),
+        row(KeyChord(modifiers: .option, key: .down), .keyMap(.look(yaw: 0, pitch: -1)), .view360, .shortcutLook),
+        row(.char("+", .command), .keyMap(.zoomView(steps: 1)), .view360, .shortcutZoomIn),
+        row(.char("-", .command), .keyMap(.zoomView(steps: -1)), .view360, .shortcutZoomOut),
+        row(.char("r"), .menu(.resetView), .view360, .resetView),
+        row(.char("r"), .keyMap(.resetView), .view360, .resetView),
+        // General
+        row(.char("o", .command), .menu(.open), .general, .openFile),
+        row(.char("s", [.command, .shift]), .menu(.screenshot), .general, .menuScreenshot),
+        row(.char(",", .command), .menu(.settings), .general, .settingsTitle),
+        row(.plain(.function(1)), .menu(.shortcuts), .general, .shortcutsTitle),
+        row(.char("w", .command), .menu(.close), .general, .macClose),
+        row(.char("q", .command), .system, .general, .shortcutQuit),
+    ]
+
+    /// The chord of a menu command, for its key equivalent.
+    static func chord(of command: MenuCommand) -> KeyChord? {
+        for binding in all {
+            if case .menu(let c) = binding.handler, c == command { return binding.chord }
+        }
+        return nil
+    }
+}
+
+/// A line of the shortcuts panel: the key caps of every binding that does the same thing, and what they do.
+struct ShortcutEntry: Equatable {
+    /// Each alternative is one chord: `["⌘", "O"]`.
+    var alternatives: [[String]]
+    var description: String
+    /// "⌘+O: Open file", for assistive technology.
+    var spoken: String
+}
+
+struct ShortcutGroup: Equatable {
+    var title: String
+    var entries: [ShortcutEntry]
+}
+
+enum ShortcutGroups {
+    /// The table by topic, in display order. Bindings of a topic that do the same thing (same text) share
+    /// one entry: "Space / K". Chords that look the same (the menu and `KeyMap` both know the arrows) are listed once.
+    static func from(_ bindings: [KeyBinding]) -> [ShortcutGroup] {
+        var groups: [ShortcutGroup] = []
+        for topic in KeyTopic.allCases {
+            var order: [Key] = []
+            var shown: [Key: [[String]]] = [:]
+            var spoken: [Key: [String]] = [:]
+            for b in bindings where b.topic == topic {
+                if shown[b.text] == nil { order.append(b.text) }
+                let display = b.chord.caps(spoken: false)
+                if shown[b.text, default: []].contains(display) { continue }
+                shown[b.text, default: []].append(display)
+                spoken[b.text, default: []].append(b.chord.caps(spoken: true).joined(separator: "+"))
+            }
+            guard !order.isEmpty else { continue }
+            let entries = order.map { text -> ShortcutEntry in
+                let description = Strings.text(text)
+                let keys = (spoken[text] ?? []).joined(separator: Strings.text(.shortcutsSpokenOr))
+                return ShortcutEntry(
+                    alternatives: shown[text] ?? [], description: description,
+                    spoken: Strings.format(.shortcutsSpoken, ["keys": keys, "description": description]))
+            }
+            groups.append(ShortcutGroup(title: topic.title, entries: entries))
+        }
+        return groups
+    }
+}

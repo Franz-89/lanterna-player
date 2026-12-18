@@ -40,6 +40,7 @@ enum MenuAction: Equatable {
     case resetView
     /// Level the horizon of Insta360 videos with the camera's motion data.
     case toggleLevelHorizon
+    case screenshot
     case toggleTopmost
     case togglePip
     case openFile
@@ -79,10 +80,19 @@ struct MenuState {
     var recents: [RecentFile] = []
 }
 
-/// A key shown on a menu item. `bare` items have no modifier (AppKit defaults to ⌘).
+/// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the
+/// shortcuts panel say the same thing. A bare key has no modifier (AppKit would default to ⌘).
 struct MenuKey: Equatable {
     var key: String
-    var bare = false
+    var modifiers: NSEvent.ModifierFlags
+
+    init(_ chord: KeyChord) {
+        key = chord.key.menuKey
+        modifiers = chord.modifiers
+    }
+
+    /// The key of a menu command, `nil` when the table has none.
+    static func of(_ command: MenuCommand) -> MenuKey? { KeyBindings.chord(of: command).map(MenuKey.init) }
 }
 
 /// One line of a menu, as plain data: both the menu bar and the right-click menu are built from it, so
@@ -143,7 +153,7 @@ enum MenuModel {
         var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: s.hasMedia && !s.isAudioFile) }
         entries.append(.separator)
         entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: s.hasMedia && !s.isAudioFile && s.is360 && s.canLevel))
-        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey(key: "r", bare: true)))
+        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey.of(.resetView)))
         return entries
     }
 
@@ -155,20 +165,28 @@ enum MenuModel {
         return entries
     }
 
-    /// The right-click menu, in the order of the Windows one.
+    /// The right-click menu, in the order of the Windows one: Playback holds the
+    /// speed, Video the aspect ratio, the 360 view and the screenshot.
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
-        [
+        let video = s.hasMedia && !s.isAudioFile
+        return [
             .submenu(title: Strings.audioTracks, enabled: !s.audio.isEmpty, items: audio(s)),
             .submenu(title: Strings.subtitlesMenu, enabled: s.hasMedia, items: subtitles(s)),
-            .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
-            .submenu(title: Strings.aspectMenu, enabled: s.hasMedia && !s.isAudioFile, items: aspect(s)),
-            .submenu(title: Strings.menu360, enabled: s.hasMedia && !s.isAudioFile, items: projection(s)),
+            .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: [
+                .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
+            ]),
+            .submenu(title: Strings.videoMenu, enabled: video, items: [
+                .submenu(title: Strings.aspectMenu, enabled: video, items: aspect(s)),
+                .submenu(title: Strings.menu360, enabled: video, items: projection(s)),
+                .separator,
+                choice(.screenshot, Strings.screenshot, checked: false, enabled: video, key: MenuKey.of(.screenshot)),
+            ]),
             .separator,
             choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
-            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: s.hasMedia && !s.isAudioFile, key: MenuKey(key: "i", bare: true)),
+            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: video, key: MenuKey.of(.pictureInPicture)),
             .separator,
-            choice(.openFile, Strings.open, checked: false, key: MenuKey(key: "o")),
-            choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey(key: ",")),
+            choice(.openFile, Strings.open, checked: false, key: MenuKey.of(.open)),
+            choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),
             choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),
         ]
     }

@@ -59,7 +59,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
             menu.addItem(.separator())
-            add(menu, Strings.settings, #selector(showSettings(_:)), ",", command: .settings)
+            add(menu, Strings.settings, #selector(showSettings(_:)), command: .settings)
             menu.addItem(.separator())
             menu.addItem(withTitle: Strings.hide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
             let others = menu.addItem(
@@ -70,33 +70,33 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         })
         main.addItem(submenu(Strings.fileMenu) { menu in
-            add(menu, Strings.open, #selector(openDocument(_:)), "o", command: .open)
+            add(menu, Strings.open, #selector(openDocument(_:)), command: .open)
             menu.addItem(lazySubmenu(Strings.openRecent, recentMenu, command: .recentMenu))
             menu.addItem(.separator())
-            add(menu, Strings.close, #selector(closeWindow(_:)), "w", command: .close)
+            add(menu, Strings.close, #selector(closeWindow(_:)), command: .close)
         })
         main.addItem(submenu(Strings.playbackMenu) { menu in
-            add(menu, Strings.play, #selector(playPause(_:)), " ", command: .playPause, bare: true)
+            add(menu, Strings.play, #selector(playPause(_:)), command: .playPause)
             menu.addItem(.separator())
-            add(menu, Strings.seekForward(5), #selector(seekForward(_:)), arrow(NSRightArrowFunctionKey), command: .seekForward, bare: true)
-            add(menu, Strings.seekBack(5), #selector(seekBack(_:)), arrow(NSLeftArrowFunctionKey), command: .seekBack, bare: true)
+            add(menu, Strings.seekForward(5), #selector(seekForward(_:)), command: .seekForward)
+            add(menu, Strings.seekBack(5), #selector(seekBack(_:)), command: .seekBack)
             menu.addItem(.separator())
             add(menu, Strings.nextFile, #selector(nextFile(_:)), command: .nextFile)
             add(menu, Strings.previousFile, #selector(previousFile(_:)), command: .previousFile)
             menu.addItem(.separator())
-            add(menu, Strings.nextChapter, #selector(nextChapter(_:)), arrow(NSPageDownFunctionKey), command: .nextChapter, bare: true)
-            add(menu, Strings.previousChapter, #selector(previousChapter(_:)), arrow(NSPageUpFunctionKey), command: .previousChapter, bare: true)
+            add(menu, Strings.nextChapter, #selector(nextChapter(_:)), command: .nextChapter)
+            add(menu, Strings.previousChapter, #selector(previousChapter(_:)), command: .previousChapter)
             menu.addItem(.separator())
-            add(menu, Strings.speedUp, #selector(speedUp(_:)), "]", command: .speedUp, bare: true)
-            add(menu, Strings.speedDown, #selector(speedDown(_:)), "[", command: .speedDown, bare: true)
-            add(menu, Strings.speedNormal, #selector(speedReset(_:)), "\u{8}", command: .speedReset, bare: true)
+            add(menu, Strings.speedUp, #selector(speedUp(_:)), command: .speedUp)
+            add(menu, Strings.speedDown, #selector(speedDown(_:)), command: .speedDown)
+            add(menu, Strings.speedNormal, #selector(speedReset(_:)), command: .speedReset)
             menu.addItem(lazySubmenu(Strings.speedMenu, speedMenu, command: .speedMenu))
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
             menu.addItem(lazySubmenu(Strings.audioTracks, audioMenu, command: .audioTracks))
             menu.addItem(.separator())
-            add(menu, Strings.volumeUp, #selector(volumeUp(_:)), arrow(NSUpArrowFunctionKey), command: .volumeUp, bare: true)
-            add(menu, Strings.volumeDown, #selector(volumeDown(_:)), arrow(NSDownArrowFunctionKey), command: .volumeDown, bare: true)
+            add(menu, Strings.volumeUp, #selector(volumeUp(_:)), command: .volumeUp)
+            add(menu, Strings.volumeDown, #selector(volumeDown(_:)), command: .volumeDown)
             add(menu, Strings.muteItem, #selector(toggleMute(_:)), command: .mute)
         })
         let subtitles = NSMenuItem(title: Strings.subtitlesMenu, action: nil, keyEquivalent: "")
@@ -105,11 +105,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         subtitles.submenu = subtitleMenu
         main.addItem(subtitles)
         main.addItem(submenu(Strings.videoMenu) { menu in
-            let full = add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), "f", command: .fullscreen)
-            full.keyEquivalentModifierMask = [.command, .control]
-            let shot = add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), "s", command: .screenshot)
-            shot.keyEquivalentModifierMask = [.command, .shift]
-            add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), "i", command: .pictureInPicture, bare: true)
+            add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), command: .fullscreen)
+            add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), command: .screenshot)
+            add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), command: .pictureInPicture)
             menu.addItem(.separator())
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
@@ -123,7 +121,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.alwaysOnTop, #selector(toggleTopmost(_:)), command: .alwaysOnTop)
         }
         main.addItem(windowMenu)
-        let help = submenu(Strings.helpMenu) { _ in }
+        let help = submenu(Strings.helpMenu) { menu in
+            add(menu, Strings.text(.shortcutsTitle), #selector(showShortcuts(_:)), command: .shortcuts)
+        }
         main.addItem(help)
         NSApp.mainMenu = main
         NSApp.windowsMenu = windowMenu.submenu
@@ -151,20 +151,18 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return item
     }
 
+    /// Adds a command. Its key comes from the keyboard table (`KeyBindings`), the one the shortcuts panel lists.
     @discardableResult
-    private func add(
-        _ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "", command: MenuCommand, bare: Bool = false
-    ) -> NSMenuItem {
-        let item = CommandItem(title: title, action: action, keyEquivalent: key)
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector, command: MenuCommand) -> NSMenuItem {
+        let key = MenuKey.of(command)
+        let item = CommandItem(title: title, action: action, keyEquivalent: key?.key ?? "")
         item.command = command
         item.target = self
         // A bare key (arrows, Space, brackets) has no modifier; AppKit defaults to ⌘.
-        if bare { item.keyEquivalentModifierMask = [] }
+        if let key { item.keyEquivalentModifierMask = key.modifiers }
         menu.addItem(item)
         return item
     }
-
-    private func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ") }
 
     // MARK: State
 
@@ -268,7 +266,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             item.target = self
             item.state = checked ? .on : .off
             item.isEnabled = enabled
-            if key?.bare == true { item.keyEquivalentModifierMask = [] }
+            if let key { item.keyEquivalentModifierMask = key.modifiers }
             return item
         case .submenu(let title, let enabled, let items):
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -303,6 +301,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .projection(let choice): controls.look.choose(choice)
         case .resetView: controls.look.resetView()
         case .toggleLevelHorizon: toggleLevelHorizon()
+        case .screenshot: takeScreenshot(nil)
         case .toggleTopmost: toggleTopmost(nil)
         case .togglePip: togglePip(nil)
         case .openFile: openFile()
@@ -314,6 +313,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func showSettings(_ sender: Any?) { controls.toggleSettings() }
+    @objc private func showShortcuts(_ sender: Any?) { controls.toggleShortcuts() }
     @objc private func openDocument(_ sender: Any?) { openFile() }
     @objc private func closeWindow(_ sender: Any?) { window.performClose(nil) }
 

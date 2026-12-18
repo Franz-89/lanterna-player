@@ -359,6 +359,12 @@ final class ControlsController: NSObject {
         overlay().toggle()
     }
 
+    /// F1 and the Help item: opens the keyboard shortcuts panel, or closes it when it is open.
+    func toggleShortcuts() {
+        guard !window.isPip else { return }
+        overlay().toggleShortcuts()
+    }
+
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
@@ -370,7 +376,7 @@ final class ControlsController: NSObject {
         if let settingsPanel { return settingsPanel }
         let created = SettingsController(window: window, player: { [weak self] in self?.player })
         created.onProgress = { [weak self] progress in
-            self?.view.setSettingsProgress(progress)
+            self?.view.setSettingsProgress(progress, reservesSpace: created.reservesSpace)
             self?.onSettingsProgress?(progress)
         }
         created.onOpenChanged = { [weak self] open in
