@@ -83,6 +83,11 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::CastTo(id) => ("player.cast-to", Some((*id as i64).to_variant())),
         Action::CastStop => ("player.cast-stop", None),
         Action::CastSearch => ("player.cast-search", None),
+        Action::SpeechToggle => ("player.speech-toggle", None),
+        Action::SpokenLanguage(code) => (
+            "player.spoken-language",
+            Some(code.clone().unwrap_or_default().to_variant()),
+        ),
     }
 }
 
@@ -327,6 +332,18 @@ impl Inner {
                 true
             }),
         );
+        stateful(
+            "spoken-language",
+            glib::VariantTy::STRING,
+            NO_DEVICE.to_variant(),
+            Box::new(|i, p| {
+                let Some(code) = p.get::<String>() else {
+                    return false;
+                };
+                i.speech_set_language((!code.is_empty()).then_some(code));
+                true
+            }),
+        );
         // Check items: the menu is rebuilt from the settings before it opens, so the state only
         // has to follow the click until then.
         for (name, run) in [
@@ -384,6 +401,7 @@ impl Inner {
         plain("clear-recent", true, |i| i.clear_recent());
         plain("cast-stop", true, |i| i.stop_cast());
         plain("cast-search", true, |i| i.search_again());
+        plain("speech-toggle", true, |i| i.speech_toggle());
         let cast_to = gio::SimpleAction::new("cast-to", Some(glib::VariantTy::INT64));
         cast_to.connect_activate({
             let weak = weak.clone();
@@ -584,6 +602,7 @@ impl Inner {
             })
             .collect();
         let sub_style = self.sub_style_menu_state();
+        let (speech, can_generate) = self.speech_menu_state();
         let state = MenuState {
             has_media: wanted,
             audio: of(TrackKind::Audio),
@@ -620,6 +639,8 @@ impl Inner {
             remember_recent: settings.remember_recent,
             cast: self.cast_menu_state(),
             sub_style,
+            speech,
+            can_generate,
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -644,6 +665,7 @@ impl Inner {
         set("sub-size", String::new().to_variant());
         set("repeat", String::new().to_variant());
         set("audio-device", NO_DEVICE.to_variant());
+        set("spoken-language", NO_DEVICE.to_variant());
         set("sub-background", settings.subtitle_background.to_variant());
         set("clearer-dialogue", settings.clearer_dialogue.to_variant());
         set(

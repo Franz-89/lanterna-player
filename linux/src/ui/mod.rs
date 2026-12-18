@@ -31,6 +31,7 @@ mod raster;
 mod scrub;
 mod settings;
 mod shortcuts;
+mod speech_ui;
 mod thumb;
 mod video_ui;
 
@@ -50,6 +51,7 @@ use self::layout::WidgetId;
 pub use self::model::AbLoop;
 use self::model::BarView;
 use self::scrub::Throttle;
+pub use self::settings::LANGUAGES;
 use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
 use crate::controller::{Controller, Update};
 use crate::input::{Command, SMOOTH_PIXELS_PER_STEP, WheelSteps};
@@ -219,6 +221,8 @@ struct Inner {
     cast: RefCell<crate::cast::CastState>,
     /// What the cast worker threads report, for the main loop.
     cast_events: std::sync::Arc<crate::cast::Events>,
+    /// The generated subtitles: the run, the track and what the worker threads report.
+    speech: RefCell<speech_ui::SpeechUi>,
 }
 
 pub struct Controls {
@@ -248,6 +252,14 @@ pub fn stop_cast(session_ending: bool) {
     }
 }
 
+/// Stops the generation of subtitles and its recognizer (main thread): call when the application
+/// shuts down.
+pub fn stop_speech() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.speech_shutdown();
+    }
+}
+
 impl Controls {
     /// Wires the layer, the pointer and key controllers and the controller updates together.
     pub fn attach(
@@ -267,6 +279,7 @@ impl Controls {
             menus: std::cell::OnceCell::new(),
             cast: RefCell::new(crate::cast::CastState::new()),
             cast_events: crate::cast::Events::new(),
+            speech: RefCell::new(speech_ui::SpeechUi::new(crate::speech::Dirs::resolve())),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -345,6 +358,7 @@ impl Controls {
         inner.connect();
         inner.install_menus();
         inner.install_cast();
+        inner.install_speech();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
             alive(&weak, |i| {
@@ -888,6 +902,7 @@ impl Inner {
         match update {
             Update::Loaded(info) => {
                 self.on_loaded(info);
+                self.speech_loaded(info);
                 self.menus_file_changed();
             }
             Update::Projection(p) => self.on_projection(*p),
@@ -909,6 +924,7 @@ impl Inner {
                 self.show_controls();
             }
             Update::Opening => {
+                self.speech_opening();
                 // A TV playing the old file stops; the new one plays here.
                 self.cast_leave_for_new_file();
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
@@ -1113,6 +1129,7 @@ impl Inner {
             self.show_cursor();
             self.show_controls();
         }
+        self.speech_state();
         self.sync_bar();
     }
 

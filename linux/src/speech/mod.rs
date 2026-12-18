@@ -1,0 +1,368 @@
+//! Generated subtitles: the worker threads (download, recognition) and the plain data they report
+//! to the window. The window side lives in `ui/speech_ui.rs`; everything that needs no process or
+//! disk is in [`logic`].
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+pub mod coord;
+pub mod download;
+#[cfg(test)]
+mod e2e;
+pub mod engine;
+pub mod gpu;
+pub mod install;
+pub mod logic;
+pub mod procs;
+pub mod worker;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Counts the loads of files. A job that was started for one file must do nothing when another
+/// file has been loaded since: it compares the number it was started with.
+static FILE_SESSION: AtomicU64 = AtomicU64::new(0);
+
+/// The number of the file load that is current.
+pub fn file_session() -> u64 {
+    FILE_SESSION.load(Ordering::SeqCst)
+}
+
+/// A file is being loaded, or finished loading: everything started for the one before is stale.
+pub fn file_changed() -> u64 {
+    FILE_SESSION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// What is being downloaded now (for the on-screen message).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Engine,
+    Model,
+}
+
+/// Where a run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Choosing the model, asking, starting the server.
+    Preparing,
+    Downloading(Part),
+    Generating,
+    /// The part ahead of the playback is done; the run waits for the position to move.
+    Waiting,
+}
+
+/// Where a translation is.
+#[allow(
+    dead_code,
+    reason = "used by the translation of subtitles, which plugs in here"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TPhase {
+    /// Reading the subtitles, asking, checking what is installed.
+    Preparing,
+    Downloading,
+    /// Starting the local model.
+    Starting,
+    Translating,
+    /// Nothing to translate yet: waiting for the playback or for the generated text.
+    Waiting,
+}
+
+/// Why a run failed, in the words the user gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fail {
+    Network,
+    Corrupt,
+    Disk,
+    Extract,
+    /// A component is not pinned in this version, or there is no engine for this system.
+    Unavailable,
+    /// The recognizer did not start or kept failing.
+    Engine,
+    /// `ffmpeg` is missing: the audio cannot be read.
+    MissingFfmpeg,
+    Unknown,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The whole file is covered.
+    Complete,
+    /// Stopped by the user, or the file changed.
+    Cancelled,
+    /// The user said no to the download.
+    Declined,
+    Failed(Fail),
+}
+
+/// A yes/no question a worker thread asks the window. The window shows it and calls
+/// [`Question::answer`]; a question that is dropped unanswered counts as "no".
+#[derive(Clone)]
+pub struct Question {
+    pub text: String,
+    reply: Arc<Mutex<Option<Sender<bool>>>>,
+}
+
+impl Question {
+    /// Gives the answer to the thread that waits for it. Only the first answer counts.
+    pub fn answer(&self, yes: bool) {
+        if let Some(reply) = lock(&self.reply).take() {
+            let _ = reply.send(yes);
+        }
+    }
+}
+
+impl std::fmt::Debug for Question {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Question")
+            .field("text", &self.text)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Question {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.reply, &other.reply)
+    }
+}
+
+/// What the threads tell the window. `session` identifies a run; events of an old one are ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpeechEvent {
+    Phase {
+        session: u64,
+        phase: Phase,
+    },
+    Progress {
+        session: u64,
+        percent: u8,
+    },
+    /// The SRT has (new) lines: add it as a track, or replace it.
+    Track {
+        session: u64,
+        srt: PathBuf,
+        language: Option<String>,
+    },
+    /// Speed of the turbo model on this computer, in times real time.
+    Measured {
+        session: u64,
+        rtf: f64,
+    },
+    Finished {
+        session: u64,
+        outcome: Outcome,
+    },
+    /// A file that was opened has generated subtitles from before.
+    Cached {
+        path: String,
+        srt: PathBuf,
+        language: Option<String>,
+    },
+    /// The track swap for the SRT of the file at `path` ran, while file load number `file` was
+    /// current; `id` is the track it got.
+    TrackAdded {
+        path: String,
+        file: u64,
+        id: Option<i64>,
+    },
+    /// A thread of the run `session` asks the user something.
+    Ask {
+        session: u64,
+        question: Question,
+    },
+    /// The delete dialog closed: `None` the user said no, else whether the models are gone.
+    ModelsDeleted(Option<bool>),
+}
+
+/// The queue between the worker threads and the window: events keep their order, and the window
+/// is woken once for a burst. `ui/speech_ui.rs` sets the waker; tests read the queue directly.
+#[derive(Default)]
+pub struct Events {
+    queue: Mutex<VecDeque<SpeechEvent>>,
+    /// A wake-up is already on its way.
+    pending: AtomicBool,
+    waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl Events {
+    pub fn new() -> Arc<Events> {
+        Arc::new(Events::default())
+    }
+
+    /// What to do when events are waiting (it must not run them inside the call: see
+    /// [`Events::take`]). Events queued before are announced at once.
+    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        let announce = !lock(&self.queue).is_empty();
+        *lock(&self.waker) = Some(Box::new(waker));
+        if announce {
+            self.wake();
+        }
+    }
+
+    /// Queues an event from any thread.
+    pub fn push(&self, event: SpeechEvent) {
+        lock(&self.queue).push_back(event);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        // Without a waker nothing is announced: `set_waker` announces what is queued by then.
+        if let Some(waker) = lock(&self.waker).as_ref()
+            && !self.pending.swap(true, Ordering::SeqCst)
+        {
+            waker();
+        }
+    }
+
+    /// Everything queued so far, oldest first.
+    pub fn take(&self) -> Vec<SpeechEvent> {
+        self.pending.store(false, Ordering::SeqCst);
+        lock(&self.queue).drain(..).collect()
+    }
+}
+
+/// Asks the window `text` and waits for the answer, giving up (with "no") as soon as `stop` is set
+/// or the window drops the question.
+pub fn ask_unless_stopped(events: &Events, session: u64, text: String, stop: &AtomicBool) -> bool {
+    let (tx, rx) = channel();
+    let question = Question {
+        text,
+        reply: Arc::new(Mutex::new(Some(tx))),
+    };
+    events.push(SpeechEvent::Ask { session, question });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(answer) => return answer && !stop.load(Ordering::SeqCst),
+            Err(RecvTimeoutError::Timeout) if stop.load(Ordering::SeqCst) => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+/// The folders of the feature.
+#[derive(Debug, Clone)]
+pub struct Dirs {
+    pub models: PathBuf,
+    pub subtitles: PathBuf,
+    /// Where the log of the recognizer goes.
+    pub data: PathBuf,
+}
+
+impl Dirs {
+    /// `$XDG_DATA_HOME/Lanterna/models` and `.../subtitles` (inside the app's own data folder in
+    /// the Flatpak). `LANTERNA_MODELS_DIR` moves the models, for tests with a model that is
+    /// already on the disk.
+    pub fn resolve() -> Dirs {
+        let models = std::env::var_os("LANTERNA_MODELS_DIR")
+            .filter(|d| !d.is_empty())
+            .map_or_else(lanterna_core::speech::default_models_dir, PathBuf::from);
+        Dirs {
+            models,
+            subtitles: lanterna_core::speech::default_subtitles_dir(),
+            data: lanterna_core::default_dirs().data_dir,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_keep_their_order_and_wake_once_per_burst() {
+        let events = Events::new();
+        events.push(SpeechEvent::ModelsDeleted(Some(true)));
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let w = Arc::clone(&woken);
+        events.set_waker(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(
+            woken.load(Ordering::SeqCst),
+            1,
+            "what was queued before is announced"
+        );
+        events.push(SpeechEvent::ModelsDeleted(Some(false)));
+        assert_eq!(
+            woken.load(Ordering::SeqCst),
+            1,
+            "the burst has been announced already"
+        );
+        assert_eq!(
+            events.take(),
+            [
+                SpeechEvent::ModelsDeleted(Some(true)),
+                SpeechEvent::ModelsDeleted(Some(false))
+            ]
+        );
+        events.push(SpeechEvent::ModelsDeleted(Some(true)));
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_question_is_answered_once_and_stopping_or_dropping_means_no() {
+        let events = Events::new();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (e, s) = (Arc::clone(&events), Arc::clone(&stop));
+        let asker = std::thread::spawn(move || ask_unless_stopped(&e, 7, "Download?".into(), &s));
+        let question = loop {
+            if let Some(SpeechEvent::Ask {
+                session: 7,
+                question,
+            }) = events.take().pop()
+            {
+                break question;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(question.text, "Download?");
+        question.answer(true);
+        question.answer(false);
+        assert!(asker.join().unwrap());
+
+        // The window stops caring: the asker ends with no.
+        let (e, s) = (Arc::clone(&events), Arc::clone(&stop));
+        let asker = std::thread::spawn(move || ask_unless_stopped(&e, 8, "again".into(), &s));
+        loop {
+            if !events.take().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::SeqCst);
+        let began = std::time::Instant::now();
+        assert!(!asker.join().unwrap());
+        assert!(began.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_dropped_question_is_a_no() {
+        let events = Events::new();
+        let stop = AtomicBool::new(false);
+        let e = Arc::clone(&events);
+        let dropper = std::thread::spawn(move || {
+            loop {
+                if !e.take().is_empty() {
+                    return; // the event, and the question in it, is dropped
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        assert!(!ask_unless_stopped(&events, 1, "x".into(), &stop));
+        dropper.join().unwrap();
+    }
+
+    #[test]
+    fn the_file_session_only_goes_up() {
+        let before = file_session();
+        let now = file_changed();
+        assert!(now > before && file_session() == now);
+    }
+}

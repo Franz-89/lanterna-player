@@ -253,6 +253,24 @@ fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 p.focus(pill, rad);
             }
         }
+        Control::Action { value, button } => {
+            let b = SettingsPanel::action_button(r);
+            p.text(
+                value,
+                Rect::new(r.x + 14.0, r.y, r.w - b.w - 14.0, r.h),
+                Align::Left,
+                Font::BUTTON,
+                theme::TEXT,
+            );
+            let face = b.inflate(-4.0, -4.0);
+            p.fill_rrect(
+                face,
+                radius - 4.0,
+                hl(Part::Next(i)).unwrap_or(theme::BUTTON_BG),
+            );
+            p.stroke_rrect(face, radius - 4.0, p.hairline, theme::BUTTON_BORDER);
+            p.text(button, b, Align::Center, Font::BUTTON, theme::TEXT);
+        }
         Control::Stepper { options, selected } => {
             let arrow = SettingsPanel::stepper_arrow_w();
             for (part, x, icon) in [

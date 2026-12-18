@@ -2,12 +2,8 @@
 //! runs with the dark style forced, so an `AdwAlertDialog` is dark like the panels; the system's
 //! light message box is never used). The Windows counterpart is `windows/src/confirm.rs`.
 //!
-//! Linux has no firewall prompt, and nothing asks for a confirmation yet: the dialog is here for
-//! the questions that come with the TV casting, so that they look like the rest of the app.
-#![allow(
-    dead_code,
-    reason = "No Linux feature asks a confirmation yet; TV casting will"
-)]
+//! Linux has no firewall prompt; the questions are the download of the speech components and the
+//! deletion of the speech models.
 
 use adw::prelude::*;
 use gtk::gio;
@@ -18,7 +14,10 @@ use crate::strings::{self, Key};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buttons {
     /// "OK" and "Cancel": the first is the main action.
+    #[allow(dead_code, reason = "The questions of TV casting will use it")]
     OkCancel,
+    /// "Download" and "Cancel".
+    Download,
     /// "Yes" and "No".
     YesNo,
 }
@@ -29,6 +28,7 @@ impl Buttons {
         let (accept, refuse) = match self {
             Buttons::OkCancel => (Key::DialogOk, Key::SetupCancel),
             Buttons::YesNo => (Key::SettingYes, Key::SettingNo),
+            Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
         };
         (strings::text(accept), strings::text(refuse))
     }
@@ -58,10 +58,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_download_question_offers_download_and_cancel() {
+        strings::set_language(strings::Lang::En);
+        assert_eq!(Buttons::Download.labels(), ("Download", "Cancel"));
+    }
+
+    #[test]
     fn both_answers_have_a_text_in_every_language() {
         for lang in strings::Lang::ALL {
             strings::set_language(*lang);
-            for buttons in [Buttons::OkCancel, Buttons::YesNo] {
+            for buttons in [Buttons::OkCancel, Buttons::YesNo, Buttons::Download] {
                 let (accept, refuse) = buttons.labels();
                 assert!(!accept.is_empty() && !refuse.is_empty(), "{lang:?}");
                 assert_ne!(accept, refuse, "{lang:?}");

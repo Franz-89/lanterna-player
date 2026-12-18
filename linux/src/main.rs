@@ -14,6 +14,7 @@ mod mpris;
 mod portal;
 mod recent;
 mod session_end;
+mod speech;
 mod startup;
 mod strings;
 mod theme;
@@ -158,6 +159,8 @@ fn main() -> glib::ExitCode {
         // the cleanup deadline starts; when the session is ending that deadline already runs, so
         // the TV gets less and the resume position is still saved in time.
         ui::stop_cast(session_end::deadline_armed());
+        // The recognizer of generated subtitles goes with the window.
+        ui::stop_speech();
         // Whatever started the exit, the cleanup below has a deadline until it is done.
         session_end::arm_deadline();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.

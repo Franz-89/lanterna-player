@@ -175,6 +175,10 @@ pub enum Action {
     CastTo(u64),
     CastStop,
     CastSearch,
+    /// Starts generating subtitles from the speech, or stops what runs.
+    SpeechToggle,
+    /// The language of the speech to recognize; `None` detects it.
+    SpokenLanguage(Option<String>),
 }
 
 /// An audio output device mpv lists.
@@ -219,6 +223,25 @@ pub struct SubStyleMenu {
     pub no_encoder: bool,
 }
 
+/// Where the generated subtitles are, for the Subtitles submenu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpeechMenu {
+    pub run: SpeechRun,
+    /// ISO 639-1 code the user fixed; `None` detects it.
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeechRun {
+    /// Nothing runs; `can_generate` says whether the file allows starting.
+    #[default]
+    Idle,
+    /// The files are downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Generating; the percent of the file covered.
+    Generating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -261,6 +284,9 @@ pub struct MenuState {
     pub remember_recent: bool,
     pub cast: CastMenu,
     pub sub_style: SubStyleMenu,
+    pub speech: SpeechMenu,
+    /// Subtitles can be generated for the open file (a local file with sound of its own).
+    pub can_generate: bool,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -292,6 +318,47 @@ pub fn projection_key(choice: Option<ProjectionOverride>) -> &'static str {
         .into_iter()
         .find(|(c, _, _)| *c == choice)
         .map_or("auto", |(_, key, _)| key)
+}
+
+/// The entry that generates (or stops generating) subtitles, and the language of the speech.
+fn speech_items(s: &MenuState) -> [Entry; 2] {
+    let (label, enabled) = match s.speech.run {
+        SpeechRun::Idle => (
+            strings::text(Key::MenuSpeechGenerate).to_string(),
+            s.can_generate,
+        ),
+        SpeechRun::Downloading(percent) => (
+            strings::text_with(
+                Key::MenuSpeechCancelDownload,
+                &[("percent", &percent.to_string())],
+            ),
+            true,
+        ),
+        SpeechRun::Generating(percent) => (
+            strings::text_with(Key::MenuSpeechStop, &[("percent", &percent.to_string())]),
+            true,
+        ),
+    };
+    let mut languages = vec![radio(
+        Action::SpokenLanguage(None),
+        strings::text(Key::SpeechLanguageAuto),
+        s.speech.language.is_none(),
+    )];
+    languages.extend(crate::ui::LANGUAGES.iter().map(|code| {
+        radio(
+            Action::SpokenLanguage(Some((*code).to_string())),
+            strings::language_name(code).unwrap_or(code),
+            s.speech.language.as_deref() == Some(*code),
+        )
+    }));
+    [
+        plain(Action::SpeechToggle, label, enabled, None),
+        Entry::Submenu {
+            label: strings::text(Key::MenuSpeechLanguage).into(),
+            enabled: true,
+            items: languages,
+        },
+    ]
 }
 
 /// The 360 choice of a menu key.
@@ -609,6 +676,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             )
         });
     }
+    subtitles.extend(speech_items(s));
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -875,6 +943,74 @@ mod tests {
     }
 
     #[test]
+    fn generating_subtitles_follows_the_file_and_the_state_of_the_run() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let entry = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| {
+                    matches!(
+                        e,
+                        Entry::Item {
+                            action: Action::SpeechToggle,
+                            ..
+                        }
+                    )
+                })
+                .cloned()
+                .unwrap()
+        };
+        // Not usable (a stream, a file without sound, casting): shown, never hidden, but disabled.
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: false, label, .. } if label == "Generate subtitles…")
+        );
+        s.can_generate = true;
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Generate subtitles…")
+        );
+        // While something runs the same entry stops it, with the progress; it stays usable even
+        // when the file would not allow starting (the user must always be able to stop).
+        s.can_generate = false;
+        s.speech.run = SpeechRun::Downloading(42);
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Cancel download (42%)")
+        );
+        s.speech.run = SpeechRun::Generating(7);
+        assert!(
+            matches!(entry(&s), Entry::Item { enabled: true, label, .. } if label == "Stop generating subtitles (7%)")
+        );
+    }
+
+    #[test]
+    fn the_spoken_language_is_automatic_or_one_of_the_ten() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let find = |s: &MenuState| {
+            let menu = build(s);
+            items(&menu[1])
+                .iter()
+                .find(|e| matches!(e, Entry::Submenu { label, .. } if label == strings::text(Key::MenuSpeechLanguage)))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(checked_labels(&find(&s)), ["Automatic"]);
+        let language = find(&s);
+        assert_eq!(items(&language).len(), 11);
+        assert!(items(&language).iter().all(|e| matches!(
+            e,
+            Entry::Item {
+                radio: true,
+                enabled: true,
+                ..
+            }
+        )));
+        s.speech.language = Some("de".into());
+        assert_eq!(checked_labels(&find(&s)), ["German"]);
+    }
+
+    #[test]
     fn current_choices_are_checked() {
         let entries = build(&state());
         assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);
@@ -1021,13 +1157,23 @@ mod tests {
                 ..
             }
         ));
+        let tail = &sub[sub.len() - 3..];
         assert!(matches!(
-            sub.last(),
-            Some(Entry::Item {
+            &tail[0],
+            Entry::Item {
                 action: Action::ToggleSubtitleBackground,
                 ..
-            })
+            }
         ));
+        // The generated subtitles come last: the entry that starts or stops them, then the language.
+        assert!(matches!(
+            &tail[1],
+            Entry::Item {
+                action: Action::SpeechToggle,
+                ..
+            }
+        ));
+        assert!(matches!(&tail[2], Entry::Submenu { .. }));
     }
 
     #[test]
