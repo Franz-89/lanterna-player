@@ -1,13 +1,12 @@
 //! Generated and translated subtitles, the pure and std-only parts: the component catalog, the
-//! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of an
-//! OpenAI-compatible chat server. Starting processes, downloading and TLS belong to the app.
+//! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
+//! local chat server (`llama-server`). Starting processes and downloading belong to the app.
 
 pub mod cache;
 pub mod catalog;
 pub mod http;
 pub mod lang;
 pub mod planner;
-pub mod service;
 pub mod source;
 pub mod srt;
 pub mod translate;
@@ -52,18 +51,12 @@ pub(crate) fn boundary_seed() -> u64 {
 }
 
 pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
-pub use catalog::{Component, ComponentKind, ModelChoice, WhisperModel, auto_model, default_models_dir};
+pub use catalog::{
+    Component, ComponentKind, CpuCheck, ModelChoice, TranslationChoice, TranslationModel, WhisperModel, auto_model,
+    default_models_dir,
+};
 pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
 pub use srt::Cue;
-
-/// Where the translation runs: a model on this PC, or an online service with the user's key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TranslationEngine {
-    #[default]
-    Local,
-    Online,
-}
 
 pub use translate::{ChatClient, HttpTransport, LocalHttp, Translated};
 pub use whisper::Transcript;

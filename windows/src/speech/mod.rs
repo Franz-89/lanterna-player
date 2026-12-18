@@ -3,12 +3,15 @@
 //! no process or disk is in [`logic`].
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod auto;
 pub mod coord;
 pub mod gpu;
 pub mod install;
 pub mod logic;
+pub mod models;
 pub mod procs;
 pub mod translate;
 pub mod worker;
@@ -69,8 +72,6 @@ pub enum TFail {
     Service(logic::TranslateFail),
     /// The subtitles cannot be read.
     Source,
-    /// No online service is set up.
-    Setup,
     /// `ffmpeg.exe` is missing: an embedded subtitle cannot be read.
     MissingFfmpeg,
     Unknown,
@@ -86,6 +87,11 @@ pub enum TOutcome {
     Cancelled,
     /// The user said no to a question, or the PC cannot translate locally.
     Declined,
+    /// What the window found ready a moment ago was not (little free memory right now, a component gone
+    /// between its check and the start): nothing is wrong with the opt-in and nothing is saved.
+    NotReady,
+    /// Processor calibration was too slow for real-time local translation.
+    TooSlow,
     Failed(TFail),
 }
 
@@ -94,17 +100,32 @@ pub enum TOutcome {
 pub enum TranslateEvent {
     Phase { session: u64, phase: TPhase },
     Progress { session: u64, percent: u8 },
+    /// Hardware facts (GPU and CPU), probed on a worker thread. `definitive` is false while the graphics
+    /// card enumeration only failed in a way that is worth retrying.
+    Hardware { hardware: Arc<gpu::Hardware>, definitive: bool },
+    /// The processor calibration of `session` begins.
+    Calibrating { session: u64 },
+    /// Processor calibration completed for `session`; `check` is `None` when it was aborted. A debug-overridden
+    /// verdict (`persist` false) is kept for the session only.
+    Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck>, persist: bool },
+    /// Translation model files changed on disk (legacy cleanup or slow model deletion).
+    ModelsChanged,
+    /// The ranges the translation cache entry covers now.
+    Covered { session: u64, ranges: Vec<(f64, f64)> },
+    LookupAbandoned { request: u64 },
+    /// A miss also releases the question waiting on this lookup.
+    Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
+    /// Model installation check runs off the window thread.
+    Readiness { request: u64, model: lanterna_core::speech::TranslationModel, missing: bool },
+    /// The answer to the automatic translation question for this file.
+    AutoAnswer { path: String, yes: bool, never: bool, withdrawn: bool },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track { session: u64, srt: PathBuf },
     /// `sub-add` ran for the translated SRT of the file at `path`, loaded as number `file`.
     TrackAdded { path: String, file: u64, id: Option<i64> },
-    /// The user accepted that the text goes to this online service.
-    NoticeAccepted { session: u64, notice: String },
     Finished { session: u64, outcome: TOutcome },
     /// The player says which stream the subtitle to translate is.
     Source { session: u64, source: Result<(lanterna_core::speech::source::TrackSource, String), String> },
-    /// The service dialog closed: `None` when cancelled, else what was saved (the key included).
-    SetupDone(Option<crate::translation_dialog::Form>),
 }
 
 /// Why a run failed, in the words the user gets.

@@ -21,6 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use lanterna_core::RecentEntry;
 use windows::Win32::Foundation::HWND;
@@ -83,6 +84,27 @@ pub struct SettingsUi {
     t: f32,
 }
 
+struct Working {
+    text: String,
+    shown_at: Instant,
+    frame_at: Instant,
+    fade_in_at: Instant,
+    fade_out_at: Option<Instant>,
+}
+
+impl Working {
+    fn opacity(&self) -> f32 {
+        let progress = |start| {
+            (self.frame_at.saturating_duration_since(start).as_secs_f32() / theme::WORKING_FADE.as_secs_f32()).min(1.0)
+        };
+        self.fade_out_at.map_or(1.0, |at| 1.0 - progress(at)).min(progress(self.fade_in_at))
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        self.fade_out_at.is_some_and(|at| now >= at + theme::WORKING_FADE)
+    }
+}
+
 /// Layout and input work immediately. The device and all surfaces are created
 /// on the UI thread, at the first commit that actually needs pixels.
 pub struct Ui {
@@ -104,6 +126,7 @@ pub struct Ui {
     osd_alpha: f32,
     /// Permanent line over the video while casting to a TV; empty otherwise.
     status: String,
+    working: Option<Working>,
     playing: bool,
     glyph_progress: f32,
     thumb: Option<ThumbBitmap>,
@@ -128,7 +151,7 @@ impl Ui {
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
             recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
-            osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
+            osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), working: None, playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
             orient: None, orient_hot: false, orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
@@ -403,7 +426,7 @@ impl Ui {
             *label = crate::strings::open_file();
         }
         if let Some(settings) = &mut self.settings {
-            settings.model.rows = rows;
+            settings.model.set_rows(rows);
         }
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
@@ -437,6 +460,70 @@ impl Ui {
         }
         text.clone_into(&mut self.status);
         true
+    }
+
+    /// Sets the translation indicator, allowing a brief hold and fade when cleared.
+    pub fn set_working(&mut self, text: Option<&str>) -> bool {
+        let now = Instant::now();
+        if self.working.as_ref().is_some_and(|w| w.expired(now)) {
+            self.working = None;
+            if text.is_none() {
+                return true;
+            }
+        }
+        match (&mut self.working, text) {
+            (None, None) => false,
+            (None, Some(text)) => {
+                self.working = Some(Working { text: text.into(), shown_at: now, frame_at: now, fade_in_at: now, fade_out_at: None });
+                true
+            }
+            (Some(w), Some(text)) => {
+                let changed = w.text != text || w.fade_out_at.is_some();
+                if w.fade_out_at.is_some_and(|at| w.frame_at >= at) {
+                    w.fade_in_at = w.frame_at - theme::WORKING_FADE.mul_f32(w.opacity());
+                }
+                w.fade_out_at = None;
+                if w.text != text {
+                    text.clone_into(&mut w.text);
+                }
+                changed
+            }
+            (Some(w), None) => {
+                if w.fade_out_at.is_some() {
+                    return false;
+                }
+                w.fade_out_at = Some(now.max(w.fade_in_at + theme::WORKING_MIN_SHOW));
+                true
+            }
+        }
+    }
+
+    pub fn working_visible(&self) -> bool {
+        self.working.is_some() && self.working_area().is_some()
+    }
+
+    pub fn tick_working(&mut self) {
+        if let Some(w) = &mut self.working {
+            w.frame_at = Instant::now();
+        }
+    }
+
+    fn working_area(&self) -> Option<Rect> {
+        if self.empty_visible || self.audio.is_some() || self.bar.mode != BarMode::Full {
+            return None;
+        }
+        let width = self.content_width_dip() - 2.0 * theme::SUBTITLE_BAR_GAP;
+        let height = self.client_dip().1;
+        let inset = if self.controls_t > 0.0 {
+            self.bar_top_inset_px() as f32 / self.scale
+        } else {
+            theme::SUBTITLE_BAR_GAP
+        };
+        let y = height - inset - theme::WORKING_SUBTITLE_CLEARANCE - theme::WORKING_H;
+        // Even with a lowered OSD over a long title, this strip stays below the OSD and compass.
+        let top = theme::OSD_BELOW_TITLE_TOP + theme::OSD_PILL_H + theme::SUBTITLE_BAR_GAP;
+        (width >= theme::WORKING_MIN_W && y >= top)
+            .then(|| Rect::new(theme::SUBTITLE_BAR_GAP, y, width, theme::WORKING_H))
     }
 
     pub fn set_osd_opacity(&mut self, v: f32) -> Result<()> {
@@ -731,6 +818,7 @@ impl Ui {
     }
 
     /// Panel-local rectangle of a part, converted to client pixels.
+    #[cfg(test)]
     pub fn settings_part_rect_px(&self, part: Part) -> Option<Rect> {
         let s = self.settings.as_ref()?;
         let origin = self.settings_rect_px();

@@ -121,8 +121,15 @@ pub const TOP_TITLE_Y: f32 = 13.0;
 // ---- OSD, glyph, tooltip, empty state
 pub const OSD_W: f32 = 760.0;
 pub const OSD_TOP: f32 = 20.0;
+pub const OSD_BELOW_TITLE_TOP: f32 = 54.0;
 pub const OSD_PILL_H: f32 = 44.0;
 pub const OSD_PAD_X: f32 = 20.0;
+pub const WORKING_H: f32 = 34.0;
+pub const WORKING_PAD_X: f32 = 12.0;
+pub const WORKING_SPINNER: f32 = 16.0;
+pub const WORKING_SPINNER_GAP: f32 = 8.0;
+pub const WORKING_SUBTITLE_CLEARANCE: f32 = 26.0;
+pub const WORKING_MIN_W: f32 = 200.0;
 /// Severity icon of a notice: about 1.2 times the cap height of `FONT_OSD`, and the gap before the text.
 pub const OSD_ICON: f32 = 14.0;
 pub const OSD_ICON_GAP: f32 = 10.0;
@@ -198,6 +205,8 @@ pub const OSD_HOLD_LONG: Duration = Duration::from_millis(4000);
 pub const OSD_HOLD_NOTICE: Duration = Duration::from_millis(8000);
 pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);
 pub const OSD_FADE_OUT: Duration = Duration::from_millis(250);
+pub const WORKING_FADE: Duration = Duration::from_millis(120);
+pub const WORKING_MIN_SHOW: Duration = Duration::from_millis(400);
 /// Animated return of a 360 view to its initial direction.
 pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 pub const GLYPH_ANIM: Duration = Duration::from_millis(260);

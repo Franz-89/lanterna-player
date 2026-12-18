@@ -488,6 +488,28 @@ fn subtitle_bottom_inset_sets_and_restores_the_position() {
 }
 
 #[test]
+fn subtitle_visibility_leaves_the_track_selected_and_resets_on_load() {
+    run(20, |dll| {
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Always);
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        let track = f.player.mpv_property("sid").unwrap();
+        assert_ne!(track, "no");
+        let prefs = f.player.file_preferences();
+        let visibility = || f.player.mpv_property("sub-visibility").unwrap();
+        f.player.set_subtitle_visibility(false).unwrap();
+        assert_eq!(visibility(), "no");
+        assert_eq!(f.player.mpv_property("sid").unwrap(), track);
+        f.player.set_subtitle_visibility(true).unwrap();
+        assert_eq!(visibility(), "yes");
+        assert_eq!(f.player.file_preferences(), prefs);
+
+        f.player.set_subtitle_visibility(false).unwrap();
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(visibility(), "yes");
+    });
+}
+
+#[test]
 fn external_subtitle_can_be_added() {
     run(60, |dll| {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);

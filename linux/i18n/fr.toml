@@ -9,7 +9,5 @@ output_device_missing = "Périphérique audio indisponible. Utilisation du péri
 cast_no_ffmpeg = "Installez FFmpeg pour diffuser ce fichier sur le téléviseur"
 
 # Subtitle translation on Linux
-translation_confirm_download_link = "Pour traduire les sous-titres sur ce PC, Lanterna télécharge :\n{items}\nTotal : {total} Mo, enregistré dans\n{folder}\nLe modèle est fourni par Google selon les Gemma Terms of Use : {terms}\nLes sous-titres ne quittent jamais ce PC."
-translation_local_unavailable = "La traduction sur ce PC n'est pas disponible dans cette version. Choisissez « Service en ligne » dans Paramètres, sous Sous-titres, ou configurez un service local tel qu'Ollama."
-translation_key_label_keyring = "Clé API (enregistrée dans le trousseau de clés du système)"
-translation_key_not_saved = "Impossible d’enregistrer la clé dans le trousseau de clés du système. Les paramètres du service n’ont pas changé."
+translation_local_unavailable = "La traduction sur cet ordinateur n’est pas disponible dans cette version."
+translation_no_gpu = "La traduction sur cet ordinateur nécessite une carte graphique : sans elle, quelques lignes prennent plusieurs minutes."

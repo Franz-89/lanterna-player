@@ -16,10 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use lanterna_core::speech::source::TrackSource;
-use lanterna_core::speech::{Cue, SubtitleCache, TranslationEngine, cache_key_for_file};
+use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
 use super::coord::Feed;
-use super::form::Form;
 use super::procs::ServerSlot;
 use super::translate::{self, Config, Source};
 use super::{Dirs, Events, SpeechEvent, TOutcome, TranslateEvent};
@@ -133,15 +132,7 @@ fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, port: u16
             subtitles: dir.join("subtitles"),
             data: dir.to_path_buf(),
         },
-        engine: TranslationEngine::Online,
-        online: Some(Form {
-            service: "other".into(),
-            address: format!("http://127.0.0.1:{port}/v1"),
-            model: "m".into(),
-            key: "test-key".into(),
-        }),
-        key_from_keyring: false,
-        ask_about: None,
+        test_server: Some(port),
         source,
         source_tag: "e2e".into(),
         target: "it".into(),
@@ -223,25 +214,15 @@ fn translates_an_srt_over_http_asks_once_and_reports_the_track() {
     let (done, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(Seen::default()));
     let (port, server) = mock_service(Arc::clone(&done), Arc::clone(&seen));
     let events = Events::new();
-    let mut cfg = config(
+    let cfg = config(
         dir.path(),
         &events,
         Source::Track(TrackSource::Srt(path)),
         port,
     );
-    // A service that is not on this computer is asked about first; this one is on loopback by
-    // address, so the notice is forced here to see the whole flow.
-    cfg.ask_about = Some("Mock".into());
     let (subtitles, media) = (cfg.dirs.subtitles.clone(), cfg.media.clone());
     let (got, took) = run_to_end(cfg, &events, Duration::from_secs(60));
     assert_eq!(finished(&got), TOutcome::Complete);
-    assert!(
-        got.iter().any(|e| matches!(
-            e,
-            TranslateEvent::NoticeAccepted { notice, .. } if *notice == format!("other@http://127.0.0.1:{port}/v1")
-        )),
-        "{got:?}"
-    );
     assert!(
         got.iter()
             .any(|e| matches!(e, TranslateEvent::Track { .. })),

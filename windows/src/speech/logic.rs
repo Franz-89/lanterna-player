@@ -3,10 +3,13 @@
 //! of whisper-server.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use lanterna_core::speech::catalog::{self, Component, ModelChoice, WhisperModel};
+use lanterna_core::speech::catalog::{self, Component, ModelChoice, TranslationModel, WhisperModel};
 use lanterna_core::{Track, TrackKind};
+
+use super::gpu::GpuInfo;
+use super::models::Placement;
 
 /// What the PC offers for the recognition, from the Vulkan devices it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,22 +124,11 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
     (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
 }
 
-/// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
-/// message both name the reason.
+/// Why a translation request failed, in the terms the user needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateFail {
-    /// 401: the key was refused.
-    KeyRefused,
-    /// 403
-    Forbidden,
-    /// 404: the model or the address does not exist.
-    NoModel,
-    /// 402 or 429: no credit, or too many requests.
-    Limit,
     Network,
     Timeout,
-    /// The address cannot be used.
-    Address,
     Server(u16),
     Other,
 }
@@ -144,21 +136,21 @@ pub enum TranslateFail {
 pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
     use lanterna_core::speech::SpeechError as E;
     match e {
-        E::Status { code: 401, .. } => TranslateFail::KeyRefused,
-        E::Status { code: 403, .. } => TranslateFail::Forbidden,
-        E::Status { code: 404, .. } => TranslateFail::NoModel,
-        E::Status { code: 402 | 429, .. } => TranslateFail::Limit,
         E::Status { code, .. } => TranslateFail::Server(*code),
         E::Timeout => TranslateFail::Timeout,
         E::Io(_) | E::Http(_) => TranslateFail::Network,
-        E::Unsupported(_) => TranslateFail::Address,
-        E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+        E::Parse(_) | E::BadBatch(_) | E::Unsupported(_) => TranslateFail::Other,
     }
 }
 
-/// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
+/// A failure that retrying cannot fix. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    !matches!(fail, TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_))
+    match fail {
+        TranslateFail::Network | TranslateFail::Timeout => false,
+        TranslateFail::Server(401 | 403 | 404) => true,
+        TranslateFail::Server(_) => false,
+        TranslateFail::Other => true,
+    }
 }
 
 /// The language the translation goes into: the first preferred subtitle language when it is one the
@@ -209,10 +201,6 @@ pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
     match e {
         E::Status { code, .. } => {
             let reason = match code {
-                401 => "key refused",
-                403 => "forbidden",
-                404 => "model or address not found",
-                402 | 429 => "no credit or too many requests",
                 300..=399 => "redirect not followed",
                 500..=599 => "server error",
                 _ => "request refused",
@@ -268,17 +256,91 @@ pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::
         || matches!(translating, Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating))
 }
 
-/// Arguments of `llama-server.exe` for the translation model on `127.0.0.1:<port>`: every layer on
-/// the graphics card, a context for a batch of ten lines, no web page.
-pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec!["-m".into(), model.as_os_str().to_owned(), "--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string().into()];
-    args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from));
+/// Arguments of `llama-server.exe` for the translation model on `127.0.0.1:<port>`: on the GPU,
+/// every layer offloaded; on the processor, no GPU offloading (`-ngl 0 --device none`) and the
+/// given thread count; always a context for a batch of ten lines and no web page.
+pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "-m".into(),
+        model.as_os_str().to_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string().into(),
+    ];
+    match placement {
+        Placement::Gpu => args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from)),
+        Placement::Cpu => args.extend([
+            OsString::from("-ngl"),
+            OsString::from("0"),
+            OsString::from("--device"),
+            OsString::from("none"),
+            OsString::from("-t"),
+            OsString::from(threads.to_string()),
+            OsString::from("-c"),
+            OsString::from("4096"),
+            OsString::from("--no-webui"),
+        ]),
+    }
     args
 }
 
+/// Environment overrides for `whisper-server` and `llama-server`: pins `GGML_VK_VISIBLE_DEVICES`
+/// to the Vulkan device chosen by hardware detection on the GPU path, and removes it on the
+/// processor path so the child cannot inherit a parent setting.
+pub fn server_env(gpu: &GpuInfo, placement: Placement) -> Vec<(OsString, Option<OsString>)> {
+    let value = match placement {
+        Placement::Gpu if gpu.kind != Gpu::None => Some(OsString::from(gpu.index.to_string())),
+        _ => None,
+    };
+    vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), value)]
+}
+
 /// The components a local translation needs that are not installed, the engine first.
-pub fn missing_translation_components(root: &Path) -> Vec<&'static Component> {
-    [&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION].into_iter().filter(|c| !c.installed(root)).collect()
+pub fn missing_translation_components(root: &Path, model: TranslationModel) -> Vec<&'static Component> {
+    [&catalog::LLAMA_SERVER, model.component()].into_iter().filter(|c| !c.installed(root)).collect()
+}
+
+/// Existing legacy translation model files (such as Gemma 3 4B) under `root/translation/`.
+pub fn legacy_translation_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("translation");
+    catalog::LEGACY_TRANSLATION_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Total size in bytes of any legacy translation model files still on disk.
+pub fn legacy_translation_bytes(root: &Path) -> u64 {
+    legacy_translation_files(root)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Deletes legacy translation model files only after a replacement model has been verified by
+/// SHA-256. Returns the total bytes removed; a missing or locked file is logged and skipped, never
+/// an error.
+pub fn cleanup_legacy(root: &Path, verified: bool) -> u64 {
+    if !verified {
+        return 0;
+    }
+    let mut freed = 0u64;
+    for path in legacy_translation_files(root) {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!("translate: removed legacy model {} ({size} bytes)", path.display());
+                freed = freed.saturating_add(size);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                log::warn!("translate: could not remove legacy model {}: {e}", path.display());
+            }
+        }
+    }
+    freed
 }
 
 #[cfg(test)]
@@ -302,10 +364,11 @@ mod tests {
     #[test]
     fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
         use lanterna_core::speech::SpeechError as E;
-        let text = describe_failure(&E::Status { code: 401, body: "invalid key sk-secret-123".into() });
-        assert_eq!(text, "status 401 (key refused)");
-        assert!(!describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() }).contains("prompt"));
         assert_eq!(describe_failure(&E::Status { code: 307, body: String::new() }), "status 307 (redirect not followed)");
+        let bad = describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() });
+        assert_eq!(bad, "status 400 (request refused)");
+        assert!(!bad.contains("prompt"));
+        assert_eq!(describe_failure(&E::Status { code: 500, body: "secret".into() }), "status 500 (server error)");
         assert_eq!(describe_failure(&E::Timeout), "timed out");
         // The error itself no longer carries the body either.
         assert!(!E::Status { code: 500, body: "secret".into() }.to_string().contains("secret"));
@@ -444,14 +507,18 @@ mod tests {
     fn failures_are_named_by_what_the_user_can_do() {
         use lanterna_core::speech::SpeechError as E;
         let status = |code| E::Status { code, body: String::new() };
-        assert_eq!(translate_failure(&status(401)), TranslateFail::KeyRefused);
-        assert_eq!(translate_failure(&status(404)), TranslateFail::NoModel);
-        assert_eq!(translate_failure(&status(429)), TranslateFail::Limit);
+        assert_eq!(translate_failure(&status(400)), TranslateFail::Server(400));
         assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
         assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
         assert_eq!(translate_failure(&E::Http("x".into())), TranslateFail::Network);
-        assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Address);
-        assert!(is_final(TranslateFail::KeyRefused) && is_final(TranslateFail::NoModel) && !is_final(TranslateFail::Network));
+        assert_eq!(translate_failure(&E::Io("x".into())), TranslateFail::Network);
+        assert_eq!(translate_failure(&E::Parse("x".into())), TranslateFail::Other);
+        assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Other);
+        assert!(is_final(TranslateFail::Other));
+        assert!(is_final(TranslateFail::Server(401)));
+        assert!(is_final(TranslateFail::Server(403)));
+        assert!(is_final(TranslateFail::Server(404)));
+        assert!(!is_final(TranslateFail::Network) && !is_final(TranslateFail::Timeout) && !is_final(TranslateFail::Server(500)));
     }
 
     #[test]
@@ -496,9 +563,107 @@ mod tests {
 
     #[test]
     fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
-        let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200, Placement::Gpu, 6).iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(line.join(" "), "-m C:/m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(missing_translation_components(dir.path()).iter().map(|c| c.id).collect::<Vec<_>>(), ["llama-server", "gemma-3-4b-it-qat-q4_0"]);
+        assert_eq!(
+            missing_translation_components(dir.path(), TranslationModel::Light).iter().map(|c| c.id).collect::<Vec<_>>(),
+            ["llama-server", "hy-mt3-1.8b-q4_k_m"]
+        );
+        assert_eq!(
+            missing_translation_components(dir.path(), TranslationModel::Accurate).iter().map(|c| c.id).collect::<Vec<_>>(),
+            ["llama-server", "hy-mt3-7b-q4_k_m"]
+        );
+    }
+
+    #[test]
+    fn llama_args_for_the_gpu_keep_ngl_99() {
+        let args = llama_args(Path::new("C:/m/hy-mt3.gguf"), 8200, Placement::Gpu, 6);
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(line.join(" "), "-m C:/m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
+        assert!(!line.iter().any(|a| a == "--device" || a == "-t"));
+    }
+
+    #[test]
+    fn llama_args_for_the_processor_have_ngl_0_device_none_and_threads() {
+        let args = llama_args(Path::new("C:/m/hy-mt3.gguf"), 8201, Placement::Cpu, thread_count(12));
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            line.join(" "),
+            "-m C:/m/hy-mt3.gguf --host 127.0.0.1 --port 8201 -ngl 0 --device none -t 6 -c 4096 --no-webui"
+        );
+    }
+
+    #[test]
+    fn server_env_pins_the_chosen_index() {
+        let discrete = GpuInfo { kind: Gpu::Discrete, name: "AMD Radeon RX 6700 XT".into(), vram: 12 * super::super::gpu::GIB, index: 2 };
+        assert_eq!(
+            server_env(&discrete, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("2")))]
+        );
+        let integrated = GpuInfo { kind: Gpu::Integrated, name: "Intel Iris Xe".into(), vram: 4 * super::super::gpu::GIB, index: 0 };
+        assert_eq!(
+            server_env(&integrated, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("0")))]
+        );
+    }
+
+    #[test]
+    fn server_env_removes_the_variable_on_the_processor_path() {
+        let discrete = GpuInfo { kind: Gpu::Discrete, name: "RTX".into(), vram: 8 * super::super::gpu::GIB, index: 1 };
+        assert_eq!(
+            server_env(&discrete, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        let none = GpuInfo { kind: Gpu::None, name: String::new(), vram: 0, index: 0 };
+        assert_eq!(
+            server_env(&none, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        assert_eq!(
+            server_env(&none, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+    }
+
+    #[test]
+    fn whisper_args_are_unchanged_for_the_gpu() {
+        let args = server_args(Path::new("C:/m/ggml-turbo.bin"), 8123, 6, false);
+        let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(line.join(" "), "-m C:/m/ggml-turbo.bin --host 127.0.0.1 --port 8123 -t 6");
+        assert!(!line.iter().any(|a| a == "-ng"));
+    }
+
+    #[test]
+    fn hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu() {
+        // Integrated GPU at Vulkan index 0, discrete GPU chosen at index 1.
+        let gpu = GpuInfo { kind: Gpu::Discrete, name: "NVIDIA RTX 4060".into(), vram: 8 * super::super::gpu::GIB, index: 1 };
+
+        // GPU path pins the discrete card's Vulkan index.
+        assert_eq!(
+            server_env(&gpu, Placement::Gpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("1")))]
+        );
+        let gpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Gpu, 6)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(gpu_llama.windows(2).any(|w| w == ["-ngl", "99"]));
+        assert!(!gpu_llama.iter().any(|a| a == "--device"));
+
+        // CPU path clears the env override and explicitly disables GPU offloading so the iGPU is never picked up.
+        assert_eq!(
+            server_env(&gpu, Placement::Cpu),
+            vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+        );
+        let cpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Cpu, 6)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(cpu_llama.windows(2).any(|w| w == ["-ngl", "0"]));
+        assert!(cpu_llama.windows(2).any(|w| w == ["--device", "none"]));
+        assert!(cpu_llama.windows(2).any(|w| w == ["-t", "6"]));
+        let cpu_whisper = server_args(Path::new("w.bin"), 8123, 6, true);
+        assert!(cpu_whisper.iter().any(|a| a == "-ng"));
     }
 }

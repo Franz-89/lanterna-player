@@ -35,7 +35,6 @@ mod shortcuts;
 mod speech_ui;
 mod thumb;
 mod translate_ui;
-mod translation_dialog;
 mod video_ui;
 
 use std::cell::RefCell;

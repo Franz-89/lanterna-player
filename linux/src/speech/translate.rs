@@ -1,5 +1,5 @@
-//! One translation on its own thread: read the subtitles to translate, make sure the engine is there
-//! (a model on this computer, or the online service the user set up), then translate from the
+//! One translation on its own thread: read the subtitles to translate, make sure the engine and
+//! the model are there (both on this computer), then translate from the
 //! playback position onwards, ten lines at a time, into a second cache entry that the window shows
 //! as a track. Like the generation it never touches the player; it only sends [`TranslateEvent`]s.
 
@@ -15,25 +15,18 @@ use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellabl
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, TranslationEngine, cache_key,
-    cache_key_for_file,
+    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
 };
 
 use super::coord::{Claim, Feed};
 use super::engine::{self, Resolution};
-use super::form::{self, Form};
-use super::keyring;
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::procs::{Server, ServerSlot, free_port};
-use super::transport::UreqTransport;
 use super::{
     AskKind, Dirs, Events, Fail, Outcome, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
     ask_with, gpu, install,
 };
 use crate::strings::{self, Key};
-
-/// The terms of use of the translation model, shown before it is downloaded.
-pub const GEMMA_TERMS_URL: &str = "https://ai.google.dev/gemma/terms";
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -53,15 +46,9 @@ pub struct Config {
     pub duration: f64,
     pub ffmpeg: PathBuf,
     pub dirs: Dirs,
-    pub engine: TranslationEngine,
-    /// The online service; for [`TranslationEngine::Online`]. Its key is read from the system
-    /// keyring by the thread of the run when `key_from_keyring` is set (the keyring can be slow:
-    /// it may ask for a password), else it is the one in the form.
-    pub online: Option<Form>,
-    pub key_from_keyring: bool,
-    /// Name of the online service to ask about before the first request, `None` when it was
-    /// accepted before (or the service runs on this computer).
-    pub ask_about: Option<String>,
+    /// Tests only: the loopback port of a fake chat server, used instead of starting `llama-server`.
+    #[cfg(test)]
+    pub test_server: Option<u16>,
     pub source: Source,
     /// Tells translations of different subtitle tracks of one file apart.
     pub source_tag: String,
@@ -156,7 +143,7 @@ fn ask(cfg: &Config, text: String, kind: AskKind, link: Option<String>) -> bool 
     )
 }
 
-/// What the confirmation of the local model says: the parts, the total, the folder and the terms.
+/// What the confirmation of the local model says: the parts, the total and the folder.
 pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
     let items: Vec<String> = components
         .iter()
@@ -164,7 +151,7 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
             let name = if c.kind == catalog::ComponentKind::TranslationEngine {
                 Key::TranslationComponentEngine
             } else {
-                Key::TranslationComponentModel
+                Key::TranslationComponentModelLight
             };
             strings::text_with(
                 Key::SpeechDownloadItem,
@@ -177,12 +164,11 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
         .collect();
     let total = logic::megabytes(logic::total_bytes(components)).to_string();
     strings::text_with(
-        Key::TranslationConfirmDownloadLink,
+        Key::TranslationConfirmDownload,
         &[
             ("items", &items.join("\n")),
             ("total", &total),
             ("folder", &folder.to_string_lossy()),
-            ("terms", GEMMA_TERMS_URL),
         ],
     )
 }
@@ -190,11 +176,10 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
 /// How the translation reaches its model.
 enum Backend {
     /// `llama-server` on this computer, started when needed.
-    Local {
-        exe: PathBuf,
-        port: Option<u16>,
-    },
-    Online(ChatClient),
+    Local { exe: PathBuf, port: Option<u16> },
+    /// A chat server that is already running (tests only).
+    #[cfg(test)]
+    Fixed(ChatClient),
 }
 
 /// What the local engine needs before it can start.
@@ -225,103 +210,71 @@ fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
 
 fn run(cfg: &Config) -> TOutcome {
     phase(cfg, TPhase::Preparing);
-    let mut backend = match cfg.engine {
-        TranslationEngine::Local => {
-            let LocalPlan::Ready { exe, download } = local_plan(
-                engine::resolve_llama_here(&cfg.dirs.models),
-                &cfg.dirs.models,
-            ) else {
-                ask(
-                    cfg,
-                    strings::text(Key::TranslationLocalUnavailable).to_string(),
-                    AskKind::Ok,
-                    None,
-                );
-                return TOutcome::Declined;
-            };
-            if gpu::detect() != Gpu::Discrete {
-                ask(
-                    cfg,
-                    strings::text(Key::TranslationNoGpu).to_string(),
-                    AskKind::Ok,
-                    None,
-                );
-                return TOutcome::Declined;
-            }
-            let missing = logic::missing_translation_components(&cfg.dirs.models, download);
-            if !missing.is_empty() {
-                if missing.iter().any(|c| !c.is_pinned()) {
-                    return TOutcome::Failed(TFail::Download(Fail::Unavailable));
-                }
-                let text = confirm_text(&missing, &cfg.dirs.models);
-                let agreed = ask(
-                    cfg,
-                    text,
-                    AskKind::Download,
-                    Some(GEMMA_TERMS_URL.to_string()),
-                );
-                if stopped(cfg) {
-                    return TOutcome::Cancelled;
-                }
-                if !agreed {
-                    return TOutcome::Declined;
-                }
-                phase(cfg, TPhase::Downloading);
-                let downloaded =
-                    install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
-                        send(
-                            cfg,
-                            TranslateEvent::Progress {
-                                session: cfg.session,
-                                percent,
-                            },
-                        );
-                    });
-                if let Err(outcome) = downloaded {
-                    return match outcome {
-                        Outcome::Cancelled => TOutcome::Cancelled,
-                        Outcome::Failed(fail) => TOutcome::Failed(TFail::Download(fail)),
-                        _ => TOutcome::Failed(TFail::Unknown),
-                    };
-                }
-            }
-            Backend::Local { exe, port: None }
-        }
-        TranslationEngine::Online => {
-            let form = cfg.online.clone().map(|mut form| {
-                if cfg.key_from_keyring {
-                    form.key = keyring::load(&form.service, &form.address).unwrap_or_default();
-                }
-                form
-            });
-            let Some(form) = form.filter(Form::is_usable) else {
-                return TOutcome::Failed(TFail::Setup);
-            };
-            let form = &form;
-            if let Some(service) = cfg.ask_about.as_deref() {
-                let text =
-                    strings::text_with(Key::TranslationNoticeOnline, &[("service", service)]);
-                if !ask(cfg, text, AskKind::Continue, None) || stopped(cfg) {
-                    return TOutcome::Declined;
-                }
-                send(
-                    cfg,
-                    TranslateEvent::NoticeAccepted {
-                        session: cfg.session,
-                        notice: form::notice_id(form),
-                    },
-                );
-            }
-            log::info!(
-                "translate: online service {} at {}",
-                form.service,
-                lanterna_core::speech::http::safe_url(&form.address)
+    #[cfg(test)]
+    if let Some(port) = cfg.test_server {
+        let client = ChatClient::new(
+            Arc::new(LocalHttp),
+            &format!("http://127.0.0.1:{port}"),
+            "m",
+        );
+        let mut backend = Backend::Fixed(client);
+        return translate(cfg, &mut backend);
+    }
+    let mut backend = {
+        let LocalPlan::Ready { exe, download } = local_plan(
+            engine::resolve_llama_here(&cfg.dirs.models),
+            &cfg.dirs.models,
+        ) else {
+            ask(
+                cfg,
+                strings::text(Key::TranslationLocalUnavailable).to_string(),
+                AskKind::Ok,
+                None,
             );
-            Backend::Online(form::client_for(
-                Arc::new(UreqTransport::cancellable(Arc::clone(&cfg.stop))),
-                form,
-            ))
+            return TOutcome::Declined;
+        };
+        if gpu::detect() != Gpu::Discrete {
+            ask(
+                cfg,
+                strings::text(Key::TranslationNoGpu).to_string(),
+                AskKind::Ok,
+                None,
+            );
+            return TOutcome::Declined;
         }
+        let missing = logic::missing_translation_components(&cfg.dirs.models, download);
+        if !missing.is_empty() {
+            if missing.iter().any(|c| !c.is_pinned()) {
+                return TOutcome::Failed(TFail::Download(Fail::Unavailable));
+            }
+            let text = confirm_text(&missing, &cfg.dirs.models);
+            let agreed = ask(cfg, text, AskKind::Download, None);
+            if stopped(cfg) {
+                return TOutcome::Cancelled;
+            }
+            if !agreed {
+                return TOutcome::Declined;
+            }
+            phase(cfg, TPhase::Downloading);
+            let downloaded =
+                install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
+                    send(
+                        cfg,
+                        TranslateEvent::Progress {
+                            session: cfg.session,
+                            percent,
+                        },
+                    );
+                });
+            if let Err(outcome) = downloaded {
+                return match outcome {
+                    Outcome::Cancelled => TOutcome::Cancelled,
+                    Outcome::Failed(fail) => TOutcome::Failed(TFail::Download(fail)),
+                    _ => TOutcome::Failed(TFail::Unknown),
+                };
+            }
+        }
+        Backend::Local { exe, port: None }
     };
     if stopped(cfg) {
         return TOutcome::Cancelled;
@@ -362,7 +315,7 @@ fn read_source(cfg: &Config, fixed: Option<&Vec<Cue>>) -> Text {
 
 fn start_llama(cfg: &Config, exe: &Path) -> Result<u16, TOutcome> {
     phase(cfg, TPhase::Starting);
-    let model = catalog::GEMMA_TRANSLATION.main_file(&cfg.dirs.models);
+    let model = catalog::HY_MT3_LIGHT.main_file(&cfg.dirs.models);
     let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
     let server = Server::start(exe, &logic::llama_args(&model, port), log).map_err(|e| {
@@ -553,6 +506,8 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                     since.elapsed().as_secs()
                 );
                 cfg.slot.kill();
+                // In tests there is a second kind of backend, so the pattern can fail.
+                #[allow(irrefutable_let_patterns)]
                 if let Backend::Local { port, .. } = backend {
                     *port = None;
                 }
@@ -593,7 +548,8 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                 .collect()
         };
         let client = match backend {
-            Backend::Online(client) => client.clone(),
+            #[cfg(test)]
+            Backend::Fixed(client) => client.clone(),
             Backend::Local { exe, port } => {
                 let port = match *port {
                     Some(p) if !cfg.slot.exited() => p,
@@ -608,7 +564,7 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
                 };
                 let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
                 let mut client =
-                    ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), "gemma");
+                    ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), "hy-mt3");
                 client.timeout = Duration::from_secs(180);
                 client
             }
@@ -741,20 +697,17 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmation_names_the_parts_the_size_the_folder_and_the_terms_link() {
+    fn the_confirmation_names_the_parts_the_size_and_the_folder() {
         strings::set_language(Lang::En);
         let text = confirm_text(
-            &[&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION],
+            &[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT],
             Path::new("/models"),
         );
         assert!(
-            text.contains("31 MB") && text.contains("2526 MB") && text.contains("2557 MB"),
+            text.contains("31 MB") && text.contains("1348 MB") && text.contains("1379 MB"),
             "{text}"
         );
-        assert!(
-            text.contains("/models") && text.contains(GEMMA_TERMS_URL) && text.contains("Gemma"),
-            "{text}"
-        );
+        assert!(text.contains("/models") && !text.contains("http"), "{text}");
     }
 
     fn config(
@@ -776,10 +729,7 @@ mod tests {
                 subtitles: dir.join("subtitles"),
                 data: dir.to_path_buf(),
             },
-            engine: TranslationEngine::Online,
-            online: None,
-            key_from_keyring: false,
-            ask_about: None,
+            test_server: None,
             source,
             source_tag: "t".into(),
             target: "it".into(),
@@ -789,15 +739,6 @@ mod tests {
             slot: Arc::new(ServerSlot::default()),
             feed: Arc::new(Feed::default()),
         }
-    }
-
-    fn online(port: u16, key: &str) -> Option<Form> {
-        Some(Form {
-            service: "other".into(),
-            address: format!("http://127.0.0.1:{port}/v1"),
-            model: "m".into(),
-            key: key.into(),
-        })
     }
 
     fn json_string(text: &str) -> String {
@@ -870,19 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn without_a_set_up_service_an_online_translation_fails_at_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let events = Events::new();
-        let cfg = config(
-            dir.path(),
-            &events,
-            Source::Generated { key: "k".into() },
-            100.0,
-        );
-        assert_eq!(run(&cfg), TOutcome::Failed(TFail::Setup));
-    }
-
-    #[test]
     fn a_whole_translation_runs_against_a_local_service_and_resumes_complete() {
         let dir = tempfile::tempdir().unwrap();
         let srt = dir.path().join("a.srt");
@@ -905,7 +833,7 @@ mod tests {
                 "1. Addio".into()
             }
         });
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         assert_eq!(run(&cfg), TOutcome::Complete);
         assert_eq!(served.join().unwrap(), 2);
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
@@ -918,32 +846,8 @@ mod tests {
         assert_eq!(texts, [(1.0, "Ciao"), (40.0, "Addio")]);
         assert!(cache.is_complete(60.0));
         // A second run finds everything done and asks nothing.
-        cfg.online = Some(Form {
-            address: "http://127.0.0.1:1/v1".into(),
-            ..cfg.online.clone().unwrap()
-        });
+        cfg.test_server = Some(1);
         assert_eq!(run(&cfg), TOutcome::Complete);
-    }
-
-    #[test]
-    fn a_refused_key_stops_the_translation_without_retrying() {
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("a.srt");
-        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
-        let events = Events::new();
-        let mut cfg = config(
-            dir.path(),
-            &events,
-            Source::Track(TrackSource::Srt(srt)),
-            60.0,
-        );
-        let (port, served) = chat_server(1, |_| r#"401 {"error":{"message":"bad key"}}"#.into());
-        cfg.online = online(port, "k");
-        assert_eq!(
-            run(&cfg),
-            TOutcome::Failed(TFail::Service(logic::TranslateFail::KeyRefused))
-        );
-        assert_eq!(served.join().unwrap(), 1);
     }
 
     /// A generated entry with the lines of `0..60` s of a 100 s file; the generation is not running.
@@ -977,7 +881,7 @@ mod tests {
                 "1. Addio".into()
             }
         });
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         let began = Instant::now();
         assert_eq!(
             run(&cfg),
@@ -1025,7 +929,7 @@ mod tests {
                 "1. Ancora".into()
             }
         });
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         let (feed, subtitles, media) = (
             Arc::clone(&cfg.feed),
             cfg.dirs.subtitles.clone(),
@@ -1064,7 +968,7 @@ mod tests {
             stop.store(true, Ordering::SeqCst);
             "1. Ciao".into()
         });
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         assert_eq!(run(&cfg), TOutcome::Cancelled);
         served.join().unwrap();
         let key = cache_key_for_file(&cfg.media, 0, &cache_tag("it", "t")).unwrap();
@@ -1090,7 +994,7 @@ mod tests {
         );
         // Every answer is nonsense: batch and single line both fail, in each of the two tries.
         let (port, served) = chat_server(4, |_| "5. wrong number".into());
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         assert_eq!(run(&cfg), TOutcome::UpTo);
         assert_eq!(
             served.join().unwrap(),
@@ -1112,7 +1016,7 @@ mod tests {
         assert_eq!(cache.covered(), [(0.0, 1.0), (3.0, 30.0)]);
         // A later run gets it right and completes the entry, replacing the original text.
         let (port, served) = chat_server(1, |_| "1. Ciao".into());
-        cfg.online = online(port, "");
+        cfg.test_server = Some(port);
         assert_eq!(run(&cfg), TOutcome::Complete);
         served.join().unwrap();
         let cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
@@ -1166,13 +1070,12 @@ mod tests {
     fn a_local_run_without_an_engine_says_so_and_declines() {
         let dir = tempfile::tempdir().unwrap();
         let events = Events::new();
-        let mut cfg = config(
+        let cfg = config(
             dir.path(),
             &events,
             Source::Generated { key: "k".into() },
             100.0,
         );
-        cfg.engine = TranslationEngine::Local;
         // Nobody answers: the question ends with "no" as soon as the run is stopped.
         let stop = Arc::clone(&cfg.stop);
         std::thread::spawn(move || {

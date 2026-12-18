@@ -180,22 +180,11 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
     (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
 }
 
-/// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
-/// message both name the reason.
+/// Why a translation request failed, in the terms the user needs: the on-screen message names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateFail {
-    /// 401: the key was refused.
-    KeyRefused,
-    /// 403
-    Forbidden,
-    /// 404: the model or the address does not exist.
-    NoModel,
-    /// 402 or 429: no credit, or too many requests.
-    Limit,
     Network,
     Timeout,
-    /// The address cannot be used.
-    Address,
     Server(u16),
     Other,
 }
@@ -203,21 +192,14 @@ pub enum TranslateFail {
 pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
     use lanterna_core::speech::SpeechError as E;
     match e {
-        E::Status { code: 401, .. } => TranslateFail::KeyRefused,
-        E::Status { code: 403, .. } => TranslateFail::Forbidden,
-        E::Status { code: 404, .. } => TranslateFail::NoModel,
-        E::Status {
-            code: 402 | 429, ..
-        } => TranslateFail::Limit,
         E::Status { code, .. } => TranslateFail::Server(*code),
         E::Timeout => TranslateFail::Timeout,
         E::Io(_) | E::Http(_) => TranslateFail::Network,
-        E::Unsupported(_) => TranslateFail::Address,
-        E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+        E::Unsupported(_) | E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
     }
 }
 
-/// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
+/// A failure that retrying cannot fix: an answer that cannot be understood. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
     !matches!(
         fail,
@@ -376,7 +358,7 @@ pub fn missing_translation_components(
 ) -> Vec<&'static Component> {
     engine
         .into_iter()
-        .chain([&catalog::GEMMA_TRANSLATION])
+        .chain([&catalog::HY_MT3_LIGHT])
         .filter(|c| !c.installed(root))
         .collect()
 }
@@ -694,9 +676,6 @@ mod tests {
             code,
             body: String::new(),
         };
-        assert_eq!(translate_failure(&status(401)), TranslateFail::KeyRefused);
-        assert_eq!(translate_failure(&status(404)), TranslateFail::NoModel);
-        assert_eq!(translate_failure(&status(429)), TranslateFail::Limit);
         assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
         assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
         assert_eq!(
@@ -705,13 +684,9 @@ mod tests {
         );
         assert_eq!(
             translate_failure(&E::Unsupported("x".into())),
-            TranslateFail::Address
+            TranslateFail::Other
         );
-        assert!(
-            is_final(TranslateFail::KeyRefused)
-                && is_final(TranslateFail::NoModel)
-                && !is_final(TranslateFail::Network)
-        );
+        assert!(is_final(TranslateFail::Other) && !is_final(TranslateFail::Network));
     }
 
     #[test]
@@ -820,7 +795,7 @@ mod tests {
                 .iter()
                 .map(|c| c.id)
                 .collect::<Vec<_>>(),
-            ["llama-server", "gemma-3-4b-it-qat-q4_0"]
+            ["llama-server", "hy-mt3-1.8b-q4_k_m"]
         );
     }
 }

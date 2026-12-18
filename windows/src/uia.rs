@@ -32,6 +32,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::core::{BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement};
 
 use crate::app::{App, Unavailable, with_app};
+use crate::ui::settings_panel::RowId;
 use crate::ui::widgets::WidgetId;
 
 /// An element of the tree.
@@ -47,10 +48,10 @@ pub enum ElemId {
     AudioDetails,
     SettingsPane,
     SettingsClose,
-    /// The control of settings row `.0`.
-    Row(usize),
-    /// Choice `.1` of the segmented row `.0`.
-    Segment(usize, usize),
+    /// The control of settings row `.0`, resolved by stable [`RowId`].
+    SettingRow(RowId),
+    /// Choice `.1` of the segmented settings row `.0`.
+    SettingSegment(RowId, u8),
     AboutPane,
     AboutClose,
     AboutVersion,
@@ -70,7 +71,7 @@ pub enum ElemId {
 
 impl ElemId {
     /// Unique number inside the window, for the runtime id.
-    fn code(self) -> i32 {
+    pub(crate) fn code(self) -> i32 {
         match self {
             ElemId::Root => 0,
             ElemId::Bar(w) => match w {
@@ -95,8 +96,8 @@ impl ElemId {
             ElemId::AudioDetails => 152,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
-            ElemId::Row(i) => 300 + i as i32,
-            ElemId::Segment(i, j) => 1000 + i as i32 * 100 + j as i32,
+            ElemId::SettingRow(row) => 300 + row as i32,
+            ElemId::SettingSegment(row, j) => 1000 + (row as i32) * 100 + i32::from(j),
             ElemId::AboutPane => 210,
             ElemId::AboutClose => 211,
             ElemId::AboutVersion => 212,
@@ -595,7 +596,7 @@ mod tests {
     fn tree(e: ElemId) -> Vec<ElemId> {
         match e {
             ElemId::Root => vec![ElemId::Bar(WidgetId::PlayPause), ElemId::Bar(WidgetId::Seek), ElemId::SettingsPane],
-            ElemId::SettingsPane => vec![ElemId::SettingsClose, ElemId::Row(0)],
+            ElemId::SettingsPane => vec![ElemId::SettingsClose, ElemId::SettingRow(RowId::RememberPosition)],
             _ => Vec::new(),
         }
     }
@@ -603,7 +604,7 @@ mod tests {
     fn parent(e: ElemId) -> Option<ElemId> {
         match e {
             ElemId::Root => None,
-            ElemId::SettingsClose | ElemId::Row(_) => Some(ElemId::SettingsPane),
+            ElemId::SettingsClose | ElemId::SettingRow(_) => Some(ElemId::SettingsPane),
             _ => Some(ElemId::Root),
         }
     }
@@ -615,8 +616,8 @@ mod tests {
         assert_eq!(go(ElemId::Root, NavigateDirection_LastChild), Some(ElemId::SettingsPane));
         assert_eq!(go(ElemId::Bar(WidgetId::PlayPause), NavigateDirection_NextSibling), Some(ElemId::Bar(WidgetId::Seek)));
         assert_eq!(go(ElemId::Bar(WidgetId::PlayPause), NavigateDirection_PreviousSibling), None);
-        assert_eq!(go(ElemId::Row(0), NavigateDirection_Parent), Some(ElemId::SettingsPane));
-        assert_eq!(go(ElemId::Row(0), NavigateDirection_NextSibling), None);
+        assert_eq!(go(ElemId::SettingRow(RowId::RememberPosition), NavigateDirection_Parent), Some(ElemId::SettingsPane));
+        assert_eq!(go(ElemId::SettingRow(RowId::RememberPosition), NavigateDirection_NextSibling), None);
         assert_eq!(go(ElemId::Root, NavigateDirection_Parent), None);
         assert_eq!(go(ElemId::Bar(WidgetId::Seek), NavigateDirection_FirstChild), None);
     }
@@ -629,10 +630,13 @@ mod tests {
             ElemId::Bar(WidgetId::Close),
             ElemId::SettingsPane,
             ElemId::SettingsClose,
-            ElemId::Row(0),
-            ElemId::Row(6),
-            ElemId::Segment(2, 1),
-            ElemId::Segment(6, 2),
+            ElemId::SettingRow(RowId::AudioLanguage),
+            ElemId::SettingRow(RowId::SeekStep),
+            ElemId::SettingRow(RowId::TranslationModel),
+            ElemId::SettingRow(RowId::GraphicsCard),
+            ElemId::SettingRow(RowId::ProcessorCheck),
+            ElemId::SettingSegment(RowId::SubtitleMode, 1),
+            ElemId::SettingSegment(RowId::TranslationModel, 2),
             ElemId::AboutPane,
             ElemId::AboutClose,
             ElemId::AboutVersion,

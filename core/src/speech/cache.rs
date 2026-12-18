@@ -37,20 +37,94 @@ pub fn cache_key_for_file(media: &Path, audio_track: i64, language: &str) -> Res
     Ok(cache_key(&abs, meta.len(), mtime, audio_track, language))
 }
 
+/// Chunks that must agree on a language before it is fixed for the rest of the file.
+pub const LANGUAGE_VOTES: usize = 3;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Sidecar {
     version: u32,
     source: String,
+    /// The settled language or, until then, the one most chunks were heard in.
     language: Option<String>,
+    /// `language` is settled: every chunk is transcribed in it.
+    #[serde(default)]
+    language_locked: bool,
+    /// Chunks transcribed before the language was settled, each in the language whisper heard.
+    #[serde(default)]
+    heard: Vec<Heard>,
     model: String,
     covered: Vec<(f64, f64)>,
     complete: bool,
 }
 
+/// A chunk whisper transcribed in the language it detected; `language` is set only when it was sure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Heard {
+    start: f64,
+    end: f64,
+    language: Option<String>,
+    lines: bool,
+}
+
 impl Sidecar {
     fn new(source: &Path) -> Self {
-        Self { version: SIDECAR_VERSION, source: source.to_string_lossy().into_owned(), language: None, model: String::new(), covered: Vec::new(), complete: false }
+        Self {
+            version: SIDECAR_VERSION,
+            source: source.to_string_lossy().into_owned(),
+            language: None,
+            language_locked: false,
+            heard: Vec::new(),
+            model: String::new(),
+            covered: Vec::new(),
+            complete: false,
+        }
     }
+}
+
+/// Languages heard with confidence, the most frequent first (ties in the order first heard).
+fn tally(heard: &[Heard]) -> Vec<(&str, usize)> {
+    let mut votes: Vec<(&str, usize)> = Vec::new();
+    for language in heard.iter().filter_map(|h| h.language.as_deref()) {
+        match votes.iter_mut().find(|(l, _)| *l == language) {
+            Some((_, n)) => *n += 1,
+            None => votes.push((language, 1)),
+        }
+    }
+    votes.sort_by_key(|v| std::cmp::Reverse(v.1));
+    votes
+}
+
+/// The language the chunks agree on, if any: at least [`LANGUAGE_VOTES`] of them and three quarters
+/// of all the confident ones. One chunk of a name, music and a few words must not decide a film.
+fn agreed(votes: &[(&str, usize)]) -> Option<String> {
+    let total: usize = votes.iter().map(|v| v.1).sum();
+    let &(language, n) = votes.first()?;
+    (n >= LANGUAGE_VOTES && n * 4 >= total * 3).then(|| language.to_string())
+}
+
+/// The language most chunks were heard in so far, shown until one is settled: it needs two chunks
+/// and no other language as frequent.
+fn leading(votes: &[(&str, usize)]) -> Option<String> {
+    let &(language, n) = votes.first()?;
+    (n >= 2 && votes.get(1).is_none_or(|v| v.1 < n)).then(|| language.to_string())
+}
+
+/// `ranges` without `cut`.
+fn subtract(ranges: &[(f64, f64)], cut: (f64, f64)) -> Vec<(f64, f64)> {
+    let mut out = Vec::with_capacity(ranges.len() + 1);
+    for &(s, e) in ranges {
+        if e <= cut.0 || s >= cut.1 {
+            out.push((s, e));
+            continue;
+        }
+        if s < cut.0 {
+            out.push((s, cut.0));
+        }
+        if e > cut.1 {
+            out.push((cut.1, e));
+        }
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -95,21 +169,59 @@ impl SubtitleCache {
         &self.sidecar.covered
     }
 
-    /// Language detected by whisper (ISO 639-1), once known.
+    /// Spoken language (ISO 639-1): the settled one or, until then, the one most chunks were heard in.
     pub fn language(&self) -> Option<&str> {
         self.sidecar.language.as_deref()
+    }
+
+    /// The language every further chunk is transcribed in: chosen by the user or agreed by enough chunks.
+    /// `None` while whisper should still detect it.
+    pub fn locked_language(&self) -> Option<&str> {
+        self.sidecar.language.as_deref().filter(|_| self.sidecar.language_locked)
     }
 
     pub fn model(&self) -> &str {
         &self.sidecar.model
     }
 
-    /// Records the detected language and the model; written with the next chunk.
-    pub fn set_info(&mut self, language: Option<&str>, model: &str) {
-        if let Some(language) = language {
-            self.sidecar.language = Some(language.to_string());
-        }
+    /// Records the model; written with the next chunk.
+    pub fn set_model(&mut self, model: &str) {
         self.sidecar.model = model.to_string();
+    }
+
+    /// The user chose the spoken language: it is settled from the start. Written with the next chunk.
+    pub fn lock_language(&mut self, language: &str) {
+        self.sidecar.language = Some(language.to_string());
+        self.sidecar.language_locked = true;
+        self.sidecar.heard.clear();
+    }
+
+    /// Counts the chunk `range` that whisper transcribed in the language it detected: `language` when
+    /// it was sure (see [`crate::speech::Transcript::confident_language`]), `lines` when it wrote any.
+    /// Once enough chunks agree the language is settled, and the chunks with lines that were heard in
+    /// another language (or with no sure language) are forgotten, so that they are transcribed again
+    /// in it; those ranges are returned. Call before adding the chunk; written with it.
+    pub fn note_heard(&mut self, range: (f64, f64), language: Option<&str>, lines: bool) -> Vec<(f64, f64)> {
+        if self.sidecar.language_locked {
+            return Vec::new();
+        }
+        self.sidecar.heard.push(Heard { start: range.0, end: range.1, language: language.map(str::to_string), lines });
+        let votes = tally(&self.sidecar.heard);
+        let Some(settled) = agreed(&votes) else {
+            if let Some(lead) = leading(&votes) {
+                self.sidecar.language = Some(lead);
+            }
+            return Vec::new();
+        };
+        let heard = std::mem::take(&mut self.sidecar.heard);
+        let redo: Vec<(f64, f64)> = heard.iter().filter(|h| h.lines && h.language.as_deref() != Some(settled.as_str())).map(|h| (h.start, h.end)).collect();
+        for &r in &redo {
+            self.remove_cues_in(r);
+            self.sidecar.covered = subtract(&self.sidecar.covered, r);
+        }
+        self.sidecar.language = Some(settled);
+        self.sidecar.language_locked = true;
+        redo
     }
 
     /// Adds the cues of a finished chunk and its range, then writes the SRT and the sidecar, each
@@ -238,7 +350,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cache = open(dir.path());
         assert!(cache.covered().is_empty() && cache.cues().is_empty());
-        cache.set_info(Some("en"), "small");
+        cache.lock_language("en");
+        cache.set_model("small");
         cache.add_chunk((30.0, 60.0), vec![Cue::new(31.0, 33.0, "Second")]).unwrap();
         cache.add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "First")]).unwrap();
         cache.add_chunk((70.0, 90.0), vec![]).unwrap();
@@ -248,7 +361,7 @@ mod tests {
         let again = open(dir.path());
         assert_eq!(again.covered(), [(0.0, 60.0), (70.0, 90.0)]);
         assert_eq!(again.cues().iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
-        assert_eq!((again.language(), again.model()), (Some("en"), "small"));
+        assert_eq!((again.language(), again.locked_language(), again.model()), (Some("en"), Some("en"), "small"));
         assert!(std::fs::read_to_string(again.srt_path()).unwrap().contains("00:00:31,000 --> 00:00:33,000"));
     }
 
@@ -316,5 +429,93 @@ mod tests {
         SubtitleCache::remove_all(&sub).unwrap();
         assert!(!sub.exists());
         SubtitleCache::remove_all(&sub).unwrap();
+    }
+
+    /// Adds a chunk of `secs` seconds starting at `start`, heard in `language`, with one line when `text` is set.
+    fn heard(cache: &mut SubtitleCache, start: f64, language: Option<&str>, text: Option<&str>) -> Vec<(f64, f64)> {
+        let range = (start, start + 30.0);
+        let cues: Vec<Cue> = text.map(|t| Cue::new(start + 1.0, start + 2.0, t)).into_iter().collect();
+        let redo = cache.note_heard(range, language, !cues.is_empty());
+        cache.add_chunk(range, cues).unwrap();
+        redo
+    }
+
+    #[test]
+    fn one_early_chunk_does_not_fix_the_language_and_the_chunks_heard_wrong_are_done_again() {
+        // 1917, Italian audio: a chunk of a shouted name and noise is heard as English first.
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(dir.path());
+        assert!(heard(&mut c, 0.0, None, None).is_empty());
+        assert!(heard(&mut c, 30.0, None, Some(".")).is_empty());
+        assert!(heard(&mut c, 60.0, Some("en"), Some("Blake. Blake. - Excuse me.")).is_empty());
+        // One chunk is not enough to show a language, let alone to fix it.
+        assert_eq!((c.language(), c.locked_language()), (None, None));
+        assert!(heard(&mut c, 90.0, Some("it"), Some("Scelga un uomo.")).is_empty());
+        assert!(heard(&mut c, 120.0, Some("it"), Some("Non perdete tempo!")).is_empty());
+        assert_eq!((c.language(), c.locked_language()), (Some("it"), None));
+        assert!(heard(&mut c, 150.0, None, None).is_empty());
+        // The third Italian chunk settles it; the English one and the unsure one with a line are done again.
+        assert_eq!(heard(&mut c, 180.0, Some("it"), Some("Sì, sergente.")), [(30.0, 60.0), (60.0, 90.0)]);
+        assert_eq!((c.language(), c.locked_language()), (Some("it"), Some("it")));
+        assert_eq!(c.covered(), [(0.0, 30.0), (90.0, 210.0)]);
+        let texts: Vec<_> = c.cues().iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Scelga un uomo.", "Non perdete tempo!", "Sì, sergente."]);
+        // Settled for good, also after reopening: later chunks no longer vote.
+        assert!(heard(&mut c, 210.0, Some("en"), Some("Okay.")).is_empty());
+        let again = open(dir.path());
+        assert_eq!((again.language(), again.locked_language()), (Some("it"), Some("it")));
+        assert_eq!(again.covered(), [(0.0, 30.0), (90.0, 240.0)]);
+    }
+
+    #[test]
+    fn the_language_is_settled_only_when_three_quarters_of_the_chunks_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(dir.path());
+        for (i, l) in ["it", "en", "it", "en", "it"].into_iter().enumerate() {
+            heard(&mut c, i as f64 * 30.0, Some(l), Some("words"));
+        }
+        // 3 of 5 is not enough; the leader is shown.
+        assert_eq!((c.language(), c.locked_language()), (Some("it"), None));
+        heard(&mut c, 150.0, Some("it"), Some("words"));
+        assert_eq!(c.locked_language(), None);
+        // 5 of 7 is not either; 6 of 8 is.
+        heard(&mut c, 180.0, Some("it"), Some("words"));
+        assert_eq!(c.locked_language(), None);
+        let redo = heard(&mut c, 210.0, Some("it"), Some("words"));
+        assert_eq!(c.locked_language(), Some("it"));
+        assert_eq!(redo, [(30.0, 60.0), (90.0, 120.0)]);
+    }
+
+    #[test]
+    fn a_tie_shows_no_language_and_a_chosen_language_is_settled_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(dir.path());
+        for (i, l) in ["en", "en", "it", "it"].into_iter().enumerate() {
+            heard(&mut c, i as f64 * 30.0, Some(l), Some("words"));
+        }
+        // After en, en the leader is shown; the tie keeps it until one leads again.
+        assert_eq!((c.language(), c.locked_language()), (Some("en"), None));
+        c.lock_language("de");
+        assert_eq!(c.locked_language(), Some("de"));
+        assert!(c.note_heard((120.0, 150.0), Some("it"), true).is_empty());
+        assert_eq!(c.locked_language(), Some("de"));
+    }
+
+    #[test]
+    fn an_entry_saved_before_the_vote_detects_again() {
+        let dir = tempfile::tempdir().unwrap();
+        open(dir.path()).add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "Hi")]).unwrap();
+        let json = dir.path().join("abc.json");
+        std::fs::write(&json, br#"{"version":1,"source":"","language":"en","model":"m","covered":[[0,30]],"complete":false}"#).unwrap();
+        let c = open(dir.path());
+        assert_eq!((c.language(), c.locked_language(), c.covered()), (Some("en"), None, &[(0.0, 30.0)][..]));
+    }
+
+    #[test]
+    fn subtracting_a_range() {
+        assert_eq!(subtract(&[(0.0, 100.0)], (30.0, 60.0)), [(0.0, 30.0), (60.0, 100.0)]);
+        assert_eq!(subtract(&[(0.0, 30.0), (60.0, 90.0)], (30.0, 60.0)), [(0.0, 30.0), (60.0, 90.0)]);
+        assert_eq!(subtract(&[(0.0, 30.0)], (0.0, 30.0)), []);
+        assert_eq!(subtract(&[(10.0, 50.0)], (0.0, 20.0)), [(20.0, 50.0)]);
     }
 }
