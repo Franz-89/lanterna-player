@@ -12,12 +12,13 @@ final class SettingsController: NSObject {
     private let player: () -> PlayerController?
     private var panel: SettingsPanelView?
     private var aboutPanel: AboutPanelView?
+    private var shortcutsPanel: ShortcutsPanelView?
     /// The app's resources folder, where `Licenses` lives.
     private let resources: URL?
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about }
+    enum Content { case settings, about, shortcuts }
 
     private(set) var isOpen = false
     /// What the open (or closing) panel shows.
@@ -46,13 +47,28 @@ final class SettingsController: NSObject {
     }
 
     /// The panel the user sees now.
-    private var activeView: NSView? { content == .settings ? panel : aboutPanel }
+    private var activeView: NSView? {
+        switch content {
+        case .settings: panel
+        case .about: aboutPanel
+        case .shortcuts: shortcutsPanel
+        }
+    }
+
+    /// Whether the shown panel takes its width from the video area. The wide shortcuts panel covers the video instead.
+    var reservesSpace: Bool { content != .shortcuts }
+
+    /// F1 and the Help item: shows the keyboard shortcuts, or closes them when they are shown.
+    func toggleShortcuts() {
+        if isOpen, content == .shortcuts { close() } else { openShortcuts() }
+    }
 
     func open() {
         guard let host, let settings = player()?.settings else { return }
         if isOpen, content == .settings { return }
         content = .settings
         aboutPanel?.isHidden = true
+        shortcutsPanel?.isHidden = true
         let wasOpen = isOpen
         isOpen = true
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
@@ -72,6 +88,8 @@ final class SettingsController: NSObject {
         if !wasOpen {
             onOpenChanged?(true)
             animate(to: 1)
+        } else {
+            onProgress?(CGFloat(progress))
         }
         window.makeFirstResponder(nil)
     }
@@ -81,6 +99,7 @@ final class SettingsController: NSObject {
         guard let host else { return }
         if isOpen, content == .about { return }
         panel?.isHidden = true
+        shortcutsPanel?.isHidden = true
         let wasOpen = isOpen
         content = .about
         isOpen = true
@@ -102,6 +121,42 @@ final class SettingsController: NSObject {
         if !wasOpen {
             onOpenChanged?(true)
             animate(to: 1)
+        } else {
+            onProgress?(CGFloat(progress))
+        }
+        window.makeFirstResponder(nil)
+    }
+
+    /// The "Scorciatoie da tastiera" entries: shows the shortcuts panel (over the settings or the About panel when open).
+    func openShortcuts() {
+        guard let host else { return }
+        if isOpen, content == .shortcuts { return }
+        panel?.isHidden = true
+        aboutPanel?.isHidden = true
+        let wasOpen = isOpen
+        content = .shortcuts
+        isOpen = true
+        let client = host.bounds.size
+        let model = ShortcutsPanelModel(
+            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            height: SettingsLayout.panelFrame(client: client).height, measure: ShortcutsPanelView.measure)
+        let view: ShortcutsPanelView
+        if let shortcutsPanel {
+            view = shortcutsPanel
+            view.reset(model: model)
+        } else {
+            view = ShortcutsPanelView(model: model)
+            view.onOutcome = { [weak self] in self?.apply($0) }
+            host.addSubview(view)
+            shortcutsPanel = view
+        }
+        view.isHidden = false
+        place(view)
+        if !wasOpen {
+            onOpenChanged?(true)
+            animate(to: 1)
+        } else {
+            onProgress?(CGFloat(progress))
         }
         window.makeFirstResponder(nil)
     }
@@ -117,6 +172,18 @@ final class SettingsController: NSObject {
     func languageChanged() {
         if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: SettingsRows.rows(for: settings)) }
         aboutPanel?.refreshLanguage()
+        // The shortcuts are worded again in the new language.
+        if shortcutsPanel != nil { rebuildShortcuts() }
+    }
+
+    /// The panel's lines depend on the language: make the model again for the open panel.
+    private func rebuildShortcuts() {
+        guard let host, let view = shortcutsPanel else { return }
+        let client = host.bounds.size
+        view.reset(model: ShortcutsPanelModel(
+            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            height: SettingsLayout.panelFrame(client: client).height, measure: ShortcutsPanelView.measure))
+        place(view)
     }
 
     /// The window changed size: the panel keeps its inset from the right and fills the height.
@@ -130,6 +197,10 @@ final class SettingsController: NSObject {
             aboutPanel.setHeight(height)
             place(aboutPanel)
         }
+        if let shortcutsPanel {
+            shortcutsPanel.setSize(width: ShortcutsPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
+            place(shortcutsPanel)
+        }
     }
 
     // MARK: Events
@@ -140,6 +211,7 @@ final class SettingsController: NSObject {
         guard isOpen else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if content == .about { return handleAboutKey(event) }
+        if content == .shortcuts { return handleShortcutsKey(event) }
         guard let panel else { return false }
         switch event.keyCode {
         case 53: close()
@@ -149,6 +221,25 @@ final class SettingsController: NSObject {
         case 125: panel.handle(key: .down)
         case 126: panel.handle(key: .up)
         case 49, 36, 76: panel.handle(key: .activate)
+        default: return false
+        }
+        return true
+    }
+
+    private func handleShortcutsKey(_ event: NSEvent) -> Bool {
+        guard let shortcuts = shortcutsPanel else { return false }
+        switch event.keyCode {
+        case 53, 122: close()
+        case 48: shortcuts.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
+        case 123: shortcuts.handle(key: .left)
+        case 124: shortcuts.handle(key: .right)
+        case 125: shortcuts.handle(key: .down)
+        case 126: shortcuts.handle(key: .up)
+        case 49, 36, 76: shortcuts.handle(key: .activate)
+        case 116: shortcuts.handle(scroll: .page(-1))
+        case 121: shortcuts.handle(scroll: .page(1))
+        case 115: shortcuts.handle(scroll: .home)
+        case 119: shortcuts.handle(scroll: .end)
         default: return false
         }
         return true
@@ -203,6 +294,10 @@ final class SettingsController: NSObject {
         }
     }
 
+    private func apply(_ outcome: ShortcutsOutcome) {
+        if outcome == .close { close() }
+    }
+
     private func apply(_ outcome: AboutOutcome) {
         switch outcome {
         case .none: break
@@ -223,7 +318,7 @@ final class SettingsController: NSObject {
     /// Puts the panel where it belongs for the current progress.
     private func place(_ view: NSView) {
         guard let host else { return }
-        var frame = SettingsLayout.panelFrame(client: host.bounds.size)
+        var frame = SettingsLayout.panelFrame(client: host.bounds.size, width: (view as? ShortcutsPanelView)?.model.width ?? Theme.settingsW)
         frame.origin.x += SettingsLayout.slide(progress: progress)
         if !host.isFlipped { frame.origin.y = host.bounds.height - frame.maxY }
         view.frame = frame
@@ -255,6 +350,7 @@ final class SettingsController: NSObject {
         if target == 0 {
             panel?.isHidden = true
             aboutPanel?.isHidden = true
+            shortcutsPanel?.isHidden = true
         }
     }
 
