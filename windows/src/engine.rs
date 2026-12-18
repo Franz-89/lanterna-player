@@ -67,6 +67,8 @@ pub enum CoreEvent {
     /// Generated subtitles: a run of the recognizer reported something.
     Speech(crate::speech::SpeechEvent),
     Translate(crate::speech::TranslateEvent),
+    /// Legacy online translation keys in Windows Credential Manager were removed.
+    CredentialsCleaned,
 }
 
 /// Queue of events for the UI thread.

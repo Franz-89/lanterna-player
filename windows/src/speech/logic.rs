@@ -114,22 +114,11 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
     (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
 }
 
-/// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
-/// message both name the reason.
+/// Why a translation request failed, in the terms the user needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateFail {
-    /// 401: the key was refused.
-    KeyRefused,
-    /// 403
-    Forbidden,
-    /// 404: the model or the address does not exist.
-    NoModel,
-    /// 402 or 429: no credit, or too many requests.
-    Limit,
     Network,
     Timeout,
-    /// The address cannot be used.
-    Address,
     Server(u16),
     Other,
 }
@@ -137,19 +126,14 @@ pub enum TranslateFail {
 pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
     use lanterna_core::speech::SpeechError as E;
     match e {
-        E::Status { code: 401, .. } => TranslateFail::KeyRefused,
-        E::Status { code: 403, .. } => TranslateFail::Forbidden,
-        E::Status { code: 404, .. } => TranslateFail::NoModel,
-        E::Status { code: 402 | 429, .. } => TranslateFail::Limit,
         E::Status { code, .. } => TranslateFail::Server(*code),
         E::Timeout => TranslateFail::Timeout,
         E::Io(_) | E::Http(_) => TranslateFail::Network,
-        E::Unsupported(_) => TranslateFail::Address,
-        E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+        E::Parse(_) | E::BadBatch(_) | E::Unsupported(_) => TranslateFail::Other,
     }
 }
 
-/// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
+/// A failure that retrying cannot fix. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
     !matches!(fail, TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_))
 }
@@ -202,10 +186,6 @@ pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
     match e {
         E::Status { code, .. } => {
             let reason = match code {
-                401 => "key refused",
-                403 => "forbidden",
-                404 => "model or address not found",
-                402 | 429 => "no credit or too many requests",
                 300..=399 => "redirect not followed",
                 500..=599 => "server error",
                 _ => "request refused",
@@ -327,10 +307,11 @@ mod tests {
     #[test]
     fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
         use lanterna_core::speech::SpeechError as E;
-        let text = describe_failure(&E::Status { code: 401, body: "invalid key sk-secret-123".into() });
-        assert_eq!(text, "status 401 (key refused)");
-        assert!(!describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() }).contains("prompt"));
         assert_eq!(describe_failure(&E::Status { code: 307, body: String::new() }), "status 307 (redirect not followed)");
+        let bad = describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() });
+        assert_eq!(bad, "status 400 (request refused)");
+        assert!(!bad.contains("prompt"));
+        assert_eq!(describe_failure(&E::Status { code: 500, body: "secret".into() }), "status 500 (server error)");
         assert_eq!(describe_failure(&E::Timeout), "timed out");
         // The error itself no longer carries the body either.
         assert!(!E::Status { code: 500, body: "secret".into() }.to_string().contains("secret"));
@@ -454,14 +435,14 @@ mod tests {
     fn failures_are_named_by_what_the_user_can_do() {
         use lanterna_core::speech::SpeechError as E;
         let status = |code| E::Status { code, body: String::new() };
-        assert_eq!(translate_failure(&status(401)), TranslateFail::KeyRefused);
-        assert_eq!(translate_failure(&status(404)), TranslateFail::NoModel);
-        assert_eq!(translate_failure(&status(429)), TranslateFail::Limit);
+        assert_eq!(translate_failure(&status(400)), TranslateFail::Server(400));
         assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
         assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
         assert_eq!(translate_failure(&E::Http("x".into())), TranslateFail::Network);
-        assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Address);
-        assert!(is_final(TranslateFail::KeyRefused) && is_final(TranslateFail::NoModel) && !is_final(TranslateFail::Network));
+        assert_eq!(translate_failure(&E::Io("x".into())), TranslateFail::Network);
+        assert_eq!(translate_failure(&E::Parse("x".into())), TranslateFail::Other);
+        assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Other);
+        assert!(is_final(TranslateFail::Other) && !is_final(TranslateFail::Network) && !is_final(TranslateFail::Timeout) && !is_final(TranslateFail::Server(500)));
     }
 
     #[test]

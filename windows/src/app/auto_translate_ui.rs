@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lanterna_core::speech::{TranslationEngine, service};
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::HWND;
 
@@ -18,7 +17,6 @@ use crate::speech::auto::{self, AutoAction, CacheLookup, EnableAction, FileState
 use crate::speech::logic::{self, Gpu};
 use crate::speech::{TOutcome, TPhase, TranslateEvent, gpu, translate};
 use crate::strings::{self, Key};
-use crate::translation_dialog::{self, Form};
 
 #[derive(Default)]
 pub(super) struct AutoUi {
@@ -38,7 +36,6 @@ pub(super) struct AutoUi {
     probe: u64,
     probing: bool,
     missing: Option<bool>,
-    online: Option<Form>,
     request: u64,
     lookup: CacheLookup<(Option<SubtitleSource>, String)>,
     // Preserve the original source while mpv switches to a partial translation.
@@ -100,7 +97,6 @@ impl App {
         self.auto.probe += 1;
         self.auto.probing = false;
         self.auto.missing = None;
-        self.auto.online = None;
     }
 
     pub(super) fn auto_downloaded(&mut self) {
@@ -109,7 +105,7 @@ impl App {
     }
 
     fn auto_probe(&mut self) {
-        if self.settings.translation_engine == TranslationEngine::Local && self.auto.gpu.is_none() && !self.auto.detecting {
+        if self.auto.gpu.is_none() && !self.auto.detecting {
             self.auto.detecting = true;
             let events = Arc::clone(&self.events);
             std::thread::spawn(move || events.push(CoreEvent::Translate(TranslateEvent::Gpu(gpu::detect()))));
@@ -118,11 +114,10 @@ impl App {
             return;
         }
         self.auto.probing = true;
-        let (events, models, settings, request) = (Arc::clone(&self.events), self.speech.dirs.models.clone(), self.settings.clone(), self.auto.probe);
+        let (events, models, request) = (Arc::clone(&self.events), self.speech.dirs.models.clone(), self.auto.probe);
         std::thread::spawn(move || {
             let missing = !logic::missing_translation_components(&models).is_empty();
-            let online = if settings.translation_engine == TranslationEngine::Online { Self::online_form(&settings) } else { None };
-            events.push(CoreEvent::Translate(TranslateEvent::Readiness { request, missing, online }));
+            events.push(CoreEvent::Translate(TranslateEvent::Readiness { request, missing }));
         });
     }
 
@@ -132,20 +127,16 @@ impl App {
         self.auto_check();
     }
 
-    pub(super) fn auto_readiness(&mut self, request: u64, missing: bool, online: Option<Form>) {
+    pub(super) fn auto_readiness(&mut self, request: u64, missing: bool) {
         if request == self.auto.probe {
             self.auto.probing = false;
             self.auto.missing = Some(missing);
-            self.auto.online = online;
             self.auto_check();
         }
     }
 
     fn auto_ready(&self) -> bool {
-        let notice = self.auto.online.as_ref().is_some_and(|f| {
-            service::is_local_address(&f.address) || self.settings.translation_notice.contains(&translation_dialog::notice_id(f))
-        });
-        auto::engine_ready(self.settings.translation_engine, self.auto.gpu, self.auto.missing.unwrap_or(true), self.auto.online.is_some(), notice)
+        auto::engine_ready(self.auto.gpu, self.auto.missing.unwrap_or(true))
     }
 
     fn subtitle_language(&self, track: &Track) -> Option<String> {
@@ -176,7 +167,7 @@ impl App {
     }
 
     pub(super) fn auto_check(&mut self) {
-        if self.shutting_down || self.loading || self.opts.measure || self.translate.setting_up || self.translate_session().is_some() {
+        if self.shutting_down || self.loading || self.opts.measure || self.translate_session().is_some() {
             return;
         }
         // mpv can publish the new sid before TrackAdded identifies it as generated.
@@ -226,9 +217,16 @@ impl App {
             if self.auto.missing.is_none() {
                 return;
             }
-            match auto::enable_action(self.settings.translation_engine, self.auto.gpu, self.auto.online.is_some()) {
+            match auto::enable_action(self.auto.gpu) {
                 EnableAction::Wait => return,
-                EnableAction::Setup => return self.translation_setup(),
+                EnableAction::Unavailable => {
+                    self.auto_disable();
+                    let (owner, text) = (self.hwnd.0 as isize, strings::text(Key::TranslationNoGpu).to_string());
+                    std::thread::spawn(move || {
+                        dialogs::ask(HWND(owner as *mut _), &text, Buttons::OkCancel);
+                    });
+                    return;
+                }
                 EnableAction::Start => {
                     if needed && !self.auto.file.took_over {
                         if let Some(source) = source {
@@ -248,7 +246,7 @@ impl App {
             option_on: self.settings.translate_auto,
             never_ask: self.settings.translate_never_ask,
             engine_ready: self.auto_ready(),
-            dialog_open: self.auto.asking || self.translate.setting_up || self.settings_open || self.speech_may_be_asking(),
+            dialog_open: self.auto.asking || self.settings_open || self.speech_may_be_asking(),
             running: self.translate_session().is_some(),
             file: self.auto.file,
         };
@@ -386,21 +384,6 @@ impl App {
         self.commit_settings(true);
     }
 
-    pub(super) fn auto_setup_done(&mut self, form: Option<Form>) {
-        if let Some(form) = form {
-            self.auto.probe += 1;
-            self.auto.probing = false;
-            self.auto.online = Some(form);
-            // A remote service may still need the user's consent to send text.
-            if self.auto_ready() {
-                self.auto.enabling = false;
-            }
-            self.auto_check();
-        } else if self.auto.enabling {
-            self.auto_disable();
-        }
-    }
-
     pub(super) fn auto_follow(&mut self) -> auto::FollowAction {
         let action = auto::follow_action(self.settings.translate_auto, self.auto.file.took_over, self.auto_ready());
         if action == auto::FollowAction::Retry {
@@ -415,7 +398,7 @@ impl App {
         if self.loading || !allowed {
             return;
         }
-        self.translate_begin(target, source, self.auto.online.clone(), !self.auto.enabling || self.auto_ready(), false);
+        self.translate_begin(target, source, !self.auto.enabling || self.auto_ready(), false);
         let Some(session) = self.translate_session() else {
             self.auto.enabling = false;
             return;

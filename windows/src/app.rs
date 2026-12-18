@@ -1293,6 +1293,12 @@ impl App {
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
+                CoreEvent::CredentialsCleaned => {
+                    if !self.settings.credentials_cleaned {
+                        self.settings.credentials_cleaned = true;
+                        self.commit_settings(false);
+                    }
+                }
             }
         }
         self.flush();

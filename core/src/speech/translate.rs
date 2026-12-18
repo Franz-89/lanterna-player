@@ -1,6 +1,5 @@
-//! Subtitle translation through an OpenAI-compatible chat server (`llama-server`, Ollama, LM Studio,
-//! or a cloud endpoint with the user's key). The transport is a trait: core only has the plain-HTTP
-//! one for this PC; the app plugs in WinHTTP for `https://`.
+//! Subtitle translation through a local chat server (`llama-server` on loopback). The transport is
+//! a trait: core provides plain HTTP to loopback (`LocalHttp`), and tests can plug in scripted fakes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,8 +38,7 @@ impl HttpTransport for LocalHttp {
 /// `<base>/v1/chat/completions`; a base that already ends in `/v1` is not doubled.
 pub fn chat_url(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
-    // `/v1` (OpenAI, Anthropic, Ollama, LM Studio) and `/v1beta/openai` (Gemini) already name the API version.
-    if base.ends_with("/v1") || base.ends_with("/openai") { format!("{base}/chat/completions") } else { format!("{base}/v1/chat/completions") }
+    if base.ends_with("/v1") { format!("{base}/chat/completions") } else { format!("{base}/v1/chat/completions") }
 }
 
 fn flatten(text: &str) -> String {
@@ -113,23 +111,17 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
     Ok(out.into_iter().map(|l| l.replace(" / ", "\n")).collect())
 }
 
-/// The request body of one chat completion.
+/// The request body of one chat completion for the local server, with a token cap and low temperature.
 pub fn chat_body(model: &str, prompt: &str, max_tokens: u32) -> Vec<u8> {
-    chat_body_with(model, prompt, Some(max_tokens), Some(0.1))
-}
-
-/// Like [`chat_body`], leaving out the limit and the temperature when `None`: cloud models differ in
-/// what they accept (`max_tokens` against `max_completion_tokens`, a fixed temperature), and every
-/// one of them has sensible defaults.
-pub fn chat_body_with(model: &str, prompt: &str, max_tokens: Option<u32>, temperature: Option<f64>) -> Vec<u8> {
-    let mut body = json!({"model": model, "messages": [{"role": "user", "content": prompt}], "stream": false});
-    if let Some(t) = temperature {
-        body["temperature"] = json!(t);
-    }
-    if let Some(m) = max_tokens {
-        body["max_tokens"] = json!(m);
-    }
-    body.to_string().into_bytes()
+    json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": false,
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+    })
+    .to_string()
+    .into_bytes()
 }
 
 /// `choices[0].message.content` of a chat completion answer.
@@ -146,33 +138,25 @@ fn max_tokens_for(lines: &[String]) -> u32 {
     (chars + 32 * lines.len()).clamp(256, 4096) as u32
 }
 
-/// A chat server to translate with.
+/// A local chat server to translate with.
 #[derive(Clone)]
 pub struct ChatClient {
     pub transport: Arc<dyn HttpTransport>,
-    /// For example `http://127.0.0.1:8081` or `https://api.openai.com/v1`.
+    /// For example `http://127.0.0.1:8081`.
     pub base_url: String,
-    /// Sent as `Authorization: Bearer`; `None` for a local server.
-    pub api_key: Option<String>,
     pub model: String,
     pub timeout: Duration,
-    /// Send `max_tokens` and a low temperature (right for a local server); a cloud service gets neither.
-    pub tuned: bool,
 }
 
 impl ChatClient {
     pub fn new(transport: Arc<dyn HttpTransport>, base_url: &str, model: &str) -> Self {
-        Self { transport, base_url: base_url.to_string(), api_key: None, model: model.to_string(), timeout: Duration::from_secs(120), tuned: true }
+        Self { transport, base_url: base_url.to_string(), model: model.to_string(), timeout: Duration::from_secs(120) }
     }
 
     /// One user message in, the answer text out.
     pub fn complete(&self, prompt: &str, max_tokens: u32) -> Result<String, SpeechError> {
-        let mut headers = Vec::new();
-        if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
-            headers.push(("Authorization".to_string(), format!("Bearer {key}")));
-        }
-        let body = if self.tuned { chat_body(&self.model, prompt, max_tokens) } else { chat_body_with(&self.model, prompt, None, None) };
-        let response = self.transport.post_json(&chat_url(&self.base_url), &headers, &body, self.timeout)?.error_for_status()?;
+        let body = chat_body(&self.model, prompt, max_tokens);
+        let response = self.transport.post_json(&chat_url(&self.base_url), &[], &body, self.timeout)?.error_for_status()?;
         parse_chat_content(&response.body)
     }
 
@@ -257,8 +241,7 @@ mod tests {
     #[test]
     fn urls() {
         assert_eq!(chat_url("http://127.0.0.1:8081"), "http://127.0.0.1:8081/v1/chat/completions");
-        assert_eq!(chat_url("https://api.openai.com/v1/"), "https://api.openai.com/v1/chat/completions");
-        assert_eq!(chat_url("https://generativelanguage.googleapis.com/v1beta/openai"), "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+        assert_eq!(chat_url("http://127.0.0.1:8081/v1/"), "http://127.0.0.1:8081/v1/chat/completions");
     }
 
     #[test]
@@ -315,16 +298,15 @@ mod tests {
     }
 
     #[test]
-    fn chat_client_over_a_real_local_socket_sends_the_key() {
+    fn chat_client_over_a_real_local_socket() {
         let reply = json!({"choices": [{"message": {"content": "1. Ciao\n2. Addio"}}]}).to_string();
         let (port, server) = serve_once(ok_json(&reply));
-        let mut client = ChatClient::new(Arc::new(LocalHttp), &format!("http://127.0.0.1:{port}"), "gemma");
-        client.api_key = Some("sk-test".into());
+        let client = ChatClient::new(Arc::new(LocalHttp), &format!("http://127.0.0.1:{port}"), "gemma");
         let got = client.translate_batch(&s(&["ctx"]), &s(&["Hello", "Bye"]), "Italian").unwrap();
         assert_eq!(got, ["Ciao", "Addio"]);
         let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
         assert!(req.starts_with("POST /v1/chat/completions HTTP/1.1"));
-        assert!(req.contains("Authorization: Bearer sk-test\r\n") && req.contains("> ctx"));
+        assert!(!req.to_lowercase().contains("authorization:") && req.contains("> ctx"));
     }
 
     struct Scripted(Mutex<Vec<Result<String, SpeechError>>>, Mutex<Vec<String>>);
@@ -360,9 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_body_has_no_limit_and_no_temperature_and_earlier_lines_are_context() {
-        let body: Value = serde_json::from_slice(&chat_body_with("m", "hi", None, None)).unwrap();
-        assert!(body.get("temperature").is_none() && body.get("max_tokens").is_none());
+    fn earlier_lines_are_sent_as_context() {
         let (client, t) = scripted(vec![Ok("1. uno".into())]);
         let before = cues(2);
         let out = client.translate_cues_after(&before, &[Cue::new(9.0, 9.5, "next")], "Italian", |_| {}).unwrap();

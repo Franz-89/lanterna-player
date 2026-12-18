@@ -1,6 +1,6 @@
 //! Decisions for automatic subtitle translation that need no window, process or disk.
 
-use lanterna_core::speech::{TranslationEngine, lang::is_same_language, planner::GAP_EPS};
+use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
 use super::logic::{Gpu, is_local_file};
 use super::{TFail, TOutcome, TPhase};
@@ -94,12 +94,9 @@ pub fn position_covered(covered: &[(f64, f64)], position: f64) -> bool {
     covered.iter().any(|&(start, end)| position >= start - GAP_EPS && position <= end + GAP_EPS)
 }
 
-/// Whether the translation engine can start without setup or a prompt.
-pub fn engine_ready(engine: TranslationEngine, gpu: Option<Gpu>, missing_local: bool, online_usable: bool, notice_ok: bool) -> bool {
-    match engine {
-        TranslationEngine::Local => gpu == Some(Gpu::Discrete) && !missing_local,
-        TranslationEngine::Online => online_usable && notice_ok,
-    }
+/// Whether the local translation engine can start without a download prompt.
+pub fn engine_ready(gpu: Option<Gpu>, missing_local: bool) -> bool {
+    gpu == Some(Gpu::Discrete) && !missing_local
 }
 
 /// A cached track suppresses the question even before mpv reports the new track list.
@@ -112,20 +109,19 @@ pub fn need_with_cache(need: &Need, cached: bool, resume: bool, option_on: bool)
     }
 }
 
-/// Only an explicit opt-in can authorize a setup or a download.
+/// Only an explicit opt-in can authorize a download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnableAction {
     Wait,
-    Setup,
+    Unavailable,
     Start,
 }
 
-pub fn enable_action(engine: TranslationEngine, gpu: Option<Gpu>, online_usable: bool) -> EnableAction {
-    match engine {
-        TranslationEngine::Local if gpu.is_none() => EnableAction::Wait,
-        TranslationEngine::Local if gpu != Some(Gpu::Discrete) => EnableAction::Setup,
-        TranslationEngine::Online if !online_usable => EnableAction::Setup,
-        _ => EnableAction::Start,
+pub fn enable_action(gpu: Option<Gpu>) -> EnableAction {
+    match gpu {
+        None => EnableAction::Wait,
+        Some(Gpu::Discrete) => EnableAction::Start,
+        Some(_) => EnableAction::Unavailable,
     }
 }
 
@@ -270,7 +266,6 @@ pub fn select_cached(option_on: bool, file: FileState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lanterna_core::speech::TranslationEngine::{Local, Online};
 
     #[test]
     fn a_partial_cache_resumes_only_with_the_option_on_and_local_playback() {
@@ -289,13 +284,11 @@ mod tests {
     }
 
     #[test]
-    fn explicit_opt_in_waits_for_the_gpu_and_offers_online_setup_when_needed() {
-        assert_eq!(enable_action(Local, None, false), EnableAction::Wait);
-        assert_eq!(enable_action(Local, Some(Gpu::Integrated), true), EnableAction::Setup);
-        assert_eq!(enable_action(Local, Some(Gpu::None), false), EnableAction::Setup);
-        assert_eq!(enable_action(Local, Some(Gpu::Discrete), false), EnableAction::Start);
-        assert_eq!(enable_action(Online, None, false), EnableAction::Setup);
-        assert_eq!(enable_action(Online, None, true), EnableAction::Start);
+    fn explicit_opt_in_waits_for_the_gpu_and_reports_unavailable_without_a_discrete_card() {
+        assert_eq!(enable_action(None), EnableAction::Wait);
+        assert_eq!(enable_action(Some(Gpu::Integrated)), EnableAction::Unavailable);
+        assert_eq!(enable_action(Some(Gpu::None)), EnableAction::Unavailable);
+        assert_eq!(enable_action(Some(Gpu::Discrete)), EnableAction::Start);
     }
 
     #[test]
@@ -505,14 +498,11 @@ mod tests {
     }
 
     #[test]
-    fn local_needs_a_discrete_gpu_and_online_needs_an_accepted_service() {
+    fn engine_ready_needs_a_discrete_gpu_and_installed_model() {
         for gpu in [None, Some(Gpu::None), Some(Gpu::Integrated)] {
-            assert!(!engine_ready(Local, gpu, false, true, true));
+            assert!(!engine_ready(gpu, false));
         }
-        assert!(!engine_ready(Local, Some(Gpu::Discrete), true, true, true));
-        assert!(engine_ready(Local, Some(Gpu::Discrete), false, false, false));
-        assert!(!engine_ready(Online, None, false, true, false));
-        assert!(!engine_ready(Online, None, false, false, true));
-        assert!(engine_ready(Online, None, true, true, true));
+        assert!(!engine_ready(Some(Gpu::Discrete), true));
+        assert!(engine_ready(Some(Gpu::Discrete), false));
     }
 }

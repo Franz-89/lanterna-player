@@ -26,7 +26,6 @@ mod smtc;
 mod speech;
 mod taskbar;
 mod timing;
-mod translation_dialog;
 mod ui;
 mod uia;
 mod update;
@@ -50,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 
 use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
-use crate::engine::{BootParams, Engine, Events};
+use crate::engine::{BootParams, CoreEvent, Engine, Events};
 
 #[derive(Default)]
 struct Args {
@@ -155,6 +154,18 @@ fn main() {
     }
 }
 
+fn run_credential_cleanup(events: &Events, cleanup: impl FnOnce() -> Result<usize, u32>) {
+    match cleanup() {
+        Ok(count) => {
+            log::info!("credentials cleanup: removed {count} legacy key(s)");
+            events.push(CoreEvent::CredentialsCleaned);
+        }
+        Err(code) => {
+            log::warn!("credentials cleanup failed (win32 error {code}); will retry on next start");
+        }
+    }
+}
+
 fn run(
     args: Args,
     dirs: Dirs,
@@ -186,6 +197,16 @@ fn run(
         });
 
         let measure = args.measure;
+        if !settings.credentials_cleaned && !measure {
+            let cleanup_events = Arc::clone(&events);
+            let spawned = std::thread::Builder::new().name("lanterna-cred-cleanup".into()).spawn(move || {
+                let prefix = credential::legacy_prefix();
+                run_credential_cleanup(&cleanup_events, || credential::delete_legacy_credentials(&prefix));
+            });
+            if let Err(e) = spawned {
+                log::warn!("cannot start credentials cleanup thread: {e}");
+            }
+        }
         #[cfg(debug_assertions)]
         let models_override = args.models_dir.clone();
         #[cfg(not(debug_assertions))]
@@ -245,5 +266,15 @@ mod tests {
         let args = Args::parse(["z.mp4", "--dpi", "192", "a file.mkv", "b.flac"].map(Into::into).into_iter());
         assert_eq!(args.files, ["z.mp4", "a file.mkv", "b.flac"].map(PathBuf::from));
         assert_eq!(args.dpi, Some(192));
+    }
+
+    #[test]
+    fn credential_cleanup_sends_event_only_on_success() {
+        let events = Events::new();
+        run_credential_cleanup(&events, || Err(5));
+        assert!(events.drain().is_empty());
+
+        run_credential_cleanup(&events, || Ok(2));
+        assert!(matches!(events.drain().as_slice(), [CoreEvent::CredentialsCleaned]));
     }
 }

@@ -36,8 +36,6 @@ pub enum Buttons {
     YesNo,
     /// A download and its cancellation.
     Download,
-    /// Go on, or not.
-    Continue,
     /// Translate the subtitles, or decline the offer.
     #[allow(dead_code, reason = "used by the automatic translation flow")]
     Translate,

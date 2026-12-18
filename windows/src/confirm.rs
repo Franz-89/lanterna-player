@@ -136,7 +136,6 @@ fn label_keys(buttons: Buttons) -> [Key; 2] {
         Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
         Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
-        Buttons::Continue => [Key::TranslationContinue, Key::SetupCancel],
         Buttons::Translate => [Key::TranslateAskYes, Key::TranslateAskNo],
     }
 }

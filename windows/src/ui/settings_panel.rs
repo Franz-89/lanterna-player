@@ -4,7 +4,7 @@
 
 use lanterna_core::{Settings, SubtitleMode};
 use lanterna_core::cast::Quality;
-use lanterna_core::speech::{ModelChoice, TranslationEngine};
+use lanterna_core::speech::ModelChoice;
 use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
@@ -36,8 +36,6 @@ pub enum RowId {
     ClearerDialogue = 14,
     SpeechModel = 15,
     SpeechSpace = 16,
-    TranslationEngine = 17,
-    TranslationService = 18,
     UpdateCheck = 19,
     TranslateAuto = 20,
 }
@@ -191,11 +189,6 @@ const WINDOW_SIZES: [(WindowSize, WindowSizeLabel); 4] = [
 ];
 
 /// The choices of the model for generated subtitles, in display order.
-pub const TRANSLATION_ENGINES: [(TranslationEngine, Key); 2] = [
-    (TranslationEngine::Local, Key::TranslationEngineLocal),
-    (TranslationEngine::Online, Key::TranslationEngineOnline),
-];
-
 pub const SPEECH_MODELS: [(ModelChoice, Key); 3] = [
     (ModelChoice::Auto, Key::SpeechModelAuto),
     (ModelChoice::Accurate, Key::SpeechModelAccurate),
@@ -347,21 +340,6 @@ pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64, update_chec
             ),
         },
         Row {
-            id: RowId::TranslationEngine,
-            label: strings::text(Key::SettingTranslationEngine),
-            hint: Some(strings::text(Key::SettingTranslationEngineHint)),
-            control: segmented(
-                TRANSLATION_ENGINES.iter().map(|(_, key)| strings::text(*key).to_string()).collect(),
-                TRANSLATION_ENGINES.iter().position(|(engine, _)| *engine == s.translation_engine).unwrap_or(0),
-            ),
-        },
-        Row {
-            id: RowId::TranslationService,
-            label: strings::text(Key::SettingTranslationService),
-            hint: None,
-            control: Control::Action { value: crate::translation_dialog::service_summary(s), button: strings::text(Key::TranslationServiceSetup) },
-        },
-        Row {
             id: RowId::TranslateAuto,
             label: strings::text(Key::SettingTranslateAuto),
             hint: Some(strings::text(Key::SettingTranslateAutoHint)),
@@ -430,10 +408,9 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::SpeechModel => s.speech_model = SPEECH_MODELS.get(c.index).map(|(choice, _)| *choice).unwrap_or_default(),
-        RowId::TranslationEngine => s.translation_engine = TRANSLATION_ENGINES.get(c.index).map(|(engine, _)| *engine).unwrap_or_default(),
         RowId::TranslateAuto => s.translate_auto = c.index == 1,
-        // Buttons, not settings: the application deletes the models, opens the dialog of the service and checks for updates.
-        RowId::SpeechSpace | RowId::TranslationService | RowId::UpdateCheck => {}
+        // Buttons, not settings: the application deletes the models and checks for updates.
+        RowId::SpeechSpace | RowId::UpdateCheck => {}
     }
     *s != before
 }
@@ -819,11 +796,11 @@ mod tests {
     }
 
     #[test]
-    fn automatic_translation_switch_follows_the_service_and_maps_both_values() {
+    fn automatic_translation_switch_follows_speech_model_and_maps_both_values() {
         let mut settings = Settings::default();
         let rows = rows_for(&settings, true);
         let i = row_index(&rows, RowId::TranslateAuto);
-        assert_eq!(i, row_index(&rows, RowId::TranslationService) + 1);
+        assert_eq!(i, row_index(&rows, RowId::SpeechModel) + 1);
         assert_eq!(rows[i].control, Control::Switch { on: false });
         let mut panel = SettingsPanel::new(rows, 700.0);
         for on in [true, false] {

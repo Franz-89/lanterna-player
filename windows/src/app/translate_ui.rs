@@ -1,27 +1,25 @@
 //! Translating subtitles on the application side: the menu entry, the run (its thread lives in
-//! `speech/translate.rs`), the translated track in mpv and the online service dialog. Like the
-//! generation, everything here is quick; the work runs on its own threads and only sends events.
+//! `speech/translate.rs`) and the translated track in mpv. Like the generation, everything here
+//! is quick; the work runs on its own threads and only sends events.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use lanterna_core::speech::lang;
 use lanterna_core::speech::source::{TrackSource, track_source};
-use lanterna_core::speech::{TranslationEngine, lang, service};
 use lanterna_core::{MediaInfo, Player, TrackKind};
-use windows::Win32::Foundation::HWND;
 
 use super::App;
 use crate::engine::CoreEvent;
 use crate::menu::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
-use crate::speech::logic::{self, TranslateAvail};
+use crate::speech::logic::{self, TranslateAvail, TranslateFail};
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::Handle;
 use crate::speech::{TFail, TOutcome, TPhase, TranslateEvent};
 use crate::strings::{self, Key};
 use crate::theme;
-use crate::translation_dialog::{self, Form};
 
 /// The source survives selection of a partially translated track.
 #[derive(Clone, PartialEq, Eq)]
@@ -83,8 +81,6 @@ pub(super) struct TranslateUi {
     track: Option<TrackState>,
     /// The target of the translated track, for its title.
     pub(super) target: Option<String>,
-    /// The service dialog is open.
-    pub(super) setting_up: bool,
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<translate::Config>,
     follow: Option<Follow>,
@@ -92,7 +88,7 @@ pub(super) struct TranslateUi {
 
 impl TranslateUi {
     pub(super) fn new() -> TranslateUi {
-        TranslateUi { run: None, next_session: 1, position: Arc::new(AtomicU64::new(0f64.to_bits())), track: None, target: None, setting_up: false, pending: None, follow: None }
+        TranslateUi { run: None, next_session: 1, position: Arc::new(AtomicU64::new(0f64.to_bits())), track: None, target: None, pending: None, follow: None }
     }
 
     /// A translation is using the model (see [`logic::models_busy`]).
@@ -107,15 +103,27 @@ pub(super) fn track_title(target: &str) -> String {
     strings::text_with(Key::TranslationTrackTitle, &[("language", &name)])
 }
 
+/// The reason a request to the local translation server failed, in the user's language.
+fn failure_text(fail: TranslateFail) -> String {
+    let key = match fail {
+        TranslateFail::Network => Key::TranslationReasonNetwork,
+        TranslateFail::Timeout => Key::TranslationReasonTimeout,
+        TranslateFail::Server(code) => {
+            return strings::text_with(Key::TranslationReasonServer, &[("code", &code.to_string())]);
+        }
+        TranslateFail::Other => Key::TranslationReasonOther,
+    };
+    strings::text(key).to_string()
+}
+
 /// The message for a failed translation.
 fn failure_message(fail: TFail) -> String {
     let reason = |key: Key| strings::text(key).to_string();
     match fail {
-        TFail::Service(f) => strings::text_with(Key::TranslationFailed, &[("reason", &translation_dialog::failure_text(f))]),
+        TFail::Service(f) => strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))]),
         TFail::Download(_) => reason(Key::SpeechErrorNetwork),
         TFail::Engine => reason(Key::TranslationErrorEngine),
         TFail::Source => reason(Key::TranslationErrorSource),
-        TFail::Setup => reason(Key::TranslationErrorSetup),
         TFail::MissingFfmpeg => reason(Key::SpeechErrorFfmpeg),
         TFail::Unknown => reason(Key::TranslationErrorUnknown),
     }
@@ -183,22 +191,6 @@ impl App {
         }
     }
 
-    /// The online service as set up, with its key.
-    pub(super) fn online_form(s: &lanterna_core::Settings) -> Option<Form> {
-        let id = s.translation_service.clone()?;
-        let preset = service::find(&id)?;
-        let address = s.translation_address.clone().unwrap_or_else(|| preset.address.to_string());
-        // The key of the first version moves to the entry of the service that is set up.
-        crate::credential::migrate_legacy(&id, &address);
-        let form = Form {
-            key: crate::credential::load(&id, &address).unwrap_or_default(),
-            service: id,
-            address,
-            model: s.translation_model.clone().unwrap_or_else(|| preset.model.to_string()),
-        };
-        form.is_usable().then_some(form)
-    }
-
     fn translate_start(&mut self) {
         if self.shutting_down || self.cast_active() || self.translate.run.is_some() {
             return;
@@ -250,19 +242,11 @@ impl App {
     }
 
     fn translate_launch(&mut self, target: String, source: SubtitleSource) {
-        let engine = self.settings.translation_engine;
-        let online = if engine == TranslationEngine::Online { Self::online_form(&self.settings) } else { None };
-        if engine == TranslationEngine::Online && online.is_none() {
-            self.translation_setup();
-            return;
-        }
-        self.translate_begin(target, source, online, false, true);
+        self.translate_begin(target, source, false, true);
     }
 
-    /// The caller has already checked the engine. Only explicit requests may ask for setup.
     /// `announce` shows the starting message; the automatic translation has its own indicator instead.
-    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, online: Option<Form>, silent: bool, announce: bool) {
-        let engine = self.settings.translation_engine;
+    pub(super) fn translate_begin(&mut self, target: String, source: SubtitleSource, silent: bool, announce: bool) {
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match &self.info {
             Some(info) => (info.path.clone(), info.duration),
@@ -271,11 +255,6 @@ impl App {
         };
         let Some(ffmpeg) = std::env::current_exe().ok().map(|exe| exe.with_file_name("ffmpeg.exe")) else { return };
         let Some(target_name) = lang::english_name(&target) else { return };
-        // The notice that the text goes online is asked once for each service and address.
-        let ask_about = online
-            .as_ref()
-            .filter(|f| !service::is_local_address(&f.address) && !self.settings.translation_notice.contains(&translation_dialog::notice_id(f)))
-            .map(|f| translation_dialog::service_name(&f.service));
         let session = self.translate.next_session;
         self.translate.next_session += 1;
         let handle = Handle::new();
@@ -291,9 +270,6 @@ impl App {
             duration,
             ffmpeg,
             dirs: self.speech.dirs.clone(),
-            engine,
-            online,
-            ask_about,
             source: Source::Generated { key: String::new() },
             source_tag: String::new(),
             target: target.clone(),
@@ -465,12 +441,6 @@ impl App {
                 let select = self.auto.track_produced(session, self.loading);
                 self.translate_show_track(srt, select);
             }
-            TranslateEvent::NoticeAccepted { session, notice } if self.translate_run_is(session) => {
-                if !self.settings.translation_notice.contains(&notice) {
-                    self.settings.translation_notice.push(notice);
-                    self.commit_settings(false);
-                }
-            }
             TranslateEvent::Finished { session, outcome } if self.translate_run_is(session) => {
                 let automatic = self.auto_session(session);
                 let setup_only = self.auto_finished(session, outcome, false);
@@ -509,16 +479,8 @@ impl App {
                 }
                 self.auto_check();
             }
-            TranslateEvent::SetupDone(form) => {
-                self.translate.setting_up = false;
-                let form = form.filter(Form::is_usable);
-                if let Some(form) = form.as_ref() {
-                    self.translation_save(form.clone());
-                }
-                self.auto_setup_done(form);
-            }
             TranslateEvent::Gpu(gpu) => self.auto_gpu(gpu),
-            TranslateEvent::Readiness { request, missing, online } => self.auto_readiness(request, missing, online),
+            TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
             TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),
             TranslateEvent::Cached { request, path, target, srt, complete } => self.auto_cached(request, path, target, srt, complete),
@@ -526,68 +488,6 @@ impl App {
             // Events of a run that is over.
             _ => {}
         }
-    }
-
-    /// Opens the dialog of the online service on its own thread.
-    pub(super) fn translation_setup(&mut self) {
-        if self.translate.setting_up {
-            return;
-        }
-        self.translate.setting_up = true;
-        let s = &self.settings;
-        let id = s.translation_service.clone().unwrap_or_else(|| service::SERVICES[0].id.to_string());
-        let preset = service::find(&id).copied().unwrap_or(service::SERVICES[0]);
-        let initial = Form {
-            address: s.translation_address.clone().unwrap_or_else(|| preset.address.to_string()),
-            model: s.translation_model.clone().unwrap_or_else(|| preset.model.to_string()),
-            key: String::new(),
-            service: id,
-        };
-        // Only a service that was saved has a key; the first version's one moves to it.
-        let saved = s.translation_service.is_some();
-        let (events, owner) = (Arc::clone(&self.events), self.hwnd.0 as isize);
-        let spawned = std::thread::Builder::new().name("lanterna-translation-setup".into()).spawn(move || {
-            let mut initial = initial;
-            if saved {
-                crate::credential::migrate_legacy(&initial.service, &initial.address);
-                initial.key = crate::credential::load(&initial.service, &initial.address).unwrap_or_default();
-            }
-            let saved = translation_dialog::show(HWND(owner as *mut _), &initial);
-            events.push(CoreEvent::Translate(TranslateEvent::SetupDone(saved)));
-        });
-        if let Err(e) = spawned {
-            log::warn!("translate: cannot open the service dialog: {e}");
-            self.translate.setting_up = false;
-            self.auto_setup_done(None);
-        }
-    }
-
-    /// The dialog was saved: the service goes into the settings, the key into the Credential Manager.
-    fn translation_save(&mut self, form: Form) {
-        if !form.is_usable() {
-            return;
-        }
-        let key = form.key.trim();
-        // The key belongs to this service and address; the one of the pair that was set up before goes.
-        let old = self.settings.translation_service.clone().map(|id| {
-            let preset = service::find(&id).map(|p| p.address.to_string()).unwrap_or_default();
-            (id, self.settings.translation_address.clone().unwrap_or(preset))
-        });
-        let old = old.filter(|(id, address)| Form { service: id.clone(), address: address.clone(), ..Form::default() }.pair() != form.pair());
-        if let Some(Err(e)) = old.map(|(old_service, old_address)| crate::credential::delete(&old_service, &old_address)) {
-            log::warn!("translate: {e}");
-        }
-        let stored = if key.is_empty() { crate::credential::delete(&form.service, &form.address) } else { crate::credential::save(&form.service, &form.address, key) };
-        if let Err(e) = stored {
-            log::warn!("translate: {e}");
-        }
-        let s = &mut self.settings;
-        s.translation_service = Some(form.service.clone());
-        s.translation_address = Some(form.address.trim().to_string());
-        s.translation_model = Some(form.model.trim().to_string());
-        // A service was just set up: it is the one to use.
-        s.translation_engine = TranslationEngine::Online;
-        self.commit_settings(true);
     }
 
     pub(super) fn translation_shutdown(&mut self) {
@@ -611,8 +511,8 @@ mod tests {
     #[test]
     fn the_failure_messages_name_the_reason() {
         strings::set_language(Lang::En);
-        let key = failure_message(TFail::Service(logic::TranslateFail::KeyRefused));
-        assert!(key.contains("401"), "{key}");
+        let server = failure_message(TFail::Service(logic::TranslateFail::Server(502)));
+        assert!(server.contains("502"), "{server}");
         assert_ne!(failure_message(TFail::Engine), failure_message(TFail::Source));
     }
 }

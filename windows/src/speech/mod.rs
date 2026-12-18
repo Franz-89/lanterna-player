@@ -71,8 +71,6 @@ pub enum TFail {
     Service(logic::TranslateFail),
     /// The subtitles cannot be read.
     Source,
-    /// No online service is set up.
-    Setup,
     /// `ffmpeg.exe` is missing: an embedded subtitle cannot be read.
     MissingFfmpeg,
     Unknown,
@@ -103,21 +101,17 @@ pub enum TranslateEvent {
     LookupAbandoned { request: u64 },
     /// A miss also releases the question waiting on this lookup.
     Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
-    /// Model and credential checks run off the window thread.
-    Readiness { request: u64, missing: bool, online: Option<crate::translation_dialog::Form> },
+    /// Model installation check runs off the window thread.
+    Readiness { request: u64, missing: bool },
     /// The answer to the automatic translation question for this file.
     AutoAnswer { path: String, yes: bool, never: bool },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track { session: u64, srt: PathBuf },
     /// `sub-add` ran for the translated SRT of the file at `path`, loaded as number `file`.
     TrackAdded { path: String, file: u64, id: Option<i64> },
-    /// The user accepted that the text goes to this online service.
-    NoticeAccepted { session: u64, notice: String },
     Finished { session: u64, outcome: TOutcome },
     /// The player says which stream the subtitle to translate is.
     Source { session: u64, source: Result<(lanterna_core::speech::source::TrackSource, String), String> },
-    /// The service dialog closed: `None` when cancelled, else what was saved (the key included).
-    SetupDone(Option<crate::translation_dialog::Form>),
 }
 
 /// Why a run failed, in the words the user gets.
