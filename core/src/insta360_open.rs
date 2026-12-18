@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::insta360::{self, InsvInfo, Layout};
+use crate::insta360::{self, InsvInfo, Layout, VideoTrack};
 
 /// hwdec value for a file whose frames go through a filter graph and the user wants hardware decoding.
 const HWDEC_COPY: &str = "auto-copy-safe";
@@ -71,13 +71,14 @@ fn build(
     let first = info.video_tracks.first()?;
     // One lens image and a black half: also the picture for a pair whose other file cannot be
     // used, so the lens geometry of the 360 view still matches the frame.
-    let one_lens = |main: &Path, has_audio: bool, missing_twin: bool| {
+    // `lens` is the size of the lens image of the file that plays.
+    let one_lens = |main: &Path, lens: &VideoTrack, has_audio: bool, missing_twin: bool| {
         let audio = if has_audio { GRAPH_AUDIO } else { "" };
         OpenPlan {
             main: main.to_path_buf(),
             options: format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))),
             missing_twin,
-            merged_size: Some((first.width * 2, first.height)),
+            merged_size: Some((lens.width * 2, lens.height)),
             merged: true,
         }
     };
@@ -97,7 +98,7 @@ fn build(
                 Some(two_lenses(opened, None, info.has_audio))
             }
             // The second track is in the same file: there is no other file to name.
-            _ => Some(one_lens(opened, info.has_audio, false)),
+            _ => Some(one_lens(opened, first, info.has_audio, false)),
         },
         Layout::PairOfFiles { primary, twin: Some(twin) } => {
             // The graph reads the audio of the `_00_` file (the main one), which is not the opened file
@@ -115,21 +116,20 @@ fn build(
             } else {
                 // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
                 // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
-                if other.as_ref().is_some_and(|o| !o.video_tracks.is_empty()) {
-                    Some(one_lens(primary, main_audio, true))
-                } else {
-                    Some(one_lens(opened, info.has_audio, true))
+                let primary_lens = if opened_is_main { Some(first) } else { other.as_ref().and_then(|o| o.video_tracks.first()) };
+                match primary_lens {
+                    Some(lens) => Some(one_lens(primary, lens, main_audio, true)),
+                    None => Some(one_lens(opened, first, info.has_audio, true)),
                 }
             }
         }
-        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio, true)),
+        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, first, info.has_audio, true)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::insta360::VideoTrack;
 
     fn track(w: u32, h: u32) -> VideoTrack {
         VideoTrack { width: w, height: h }
@@ -253,6 +253,7 @@ mod tests {
         .unwrap();
         assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
         assert!(p.options.contains("[aid1]anull[ao]") && p.missing_twin);
+        assert_eq!(p.merged_size, Some((6144, 3072)), "the size of the file that plays");
         let q = build(Path::new("D:/cam/VID_1_10_001.insv"), &opened_info, true, |_| None).unwrap();
         assert_eq!(q.main, PathBuf::from("D:/cam/VID_1_10_001.insv"));
         assert!(!q.options.contains("aid1"));
