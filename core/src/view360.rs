@@ -92,6 +92,9 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
             ",eq_l{n}_u={:.6},eq_l{n}_v={:.6},eq_l{n}_r={:.6},eq_l{n}_yaw={:.4},eq_l{n}_pitch={:.4},eq_l{n}_roll={:.4},eq_l{n}_hfov={:.4}",
             l.u, l.v, l.radius, l.yaw, l.pitch, l.roll, l.half_fov
         ));
+        for (j, k) in l.k.iter().enumerate() {
+            opts.push_str(&format!(",eq_l{n}_k{}={k:.10}", j + 1));
+        }
     }
     let rotation = lenses.level.filter(|_| dual && level).unwrap_or(IDENTITY);
     for (i, row) in rotation.iter().enumerate() {
@@ -177,6 +180,8 @@ mod tests {
         assert!(o.contains("eq_mode=1") && o.contains("eq_yaw=0.0000"), "{o}");
         assert!(o.contains("eq_l1_u=0.250000") && o.contains("eq_l2_u=0.750000") && o.contains("eq_l2_yaw=180.0000"), "{o}");
         assert!(o.contains("eq_l1_hfov=95.0000") && o.contains("eq_l2_roll=-12.5000"), "{o}");
+        // Lenses without a polynomial are equidistant.
+        assert!(o.contains("eq_l1_k1=0.0000000000") && o.contains("eq_l2_k5=0.0000000000"), "{o}");
         for line in SHADER_SOURCE.lines().filter_map(|l| l.strip_prefix("//!PARAM ")) {
             assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
         }

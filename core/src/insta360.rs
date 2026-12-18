@@ -23,7 +23,8 @@
 //!
 //! [`read_up`] also reads the start of the motion sensor record (id 3) to find which way is up when
 //! the recording started; it is separate from [`inspect`] because it reads more (about 1 MiB at
-//! most) and only the projection detection, off the UI thread, needs it.
+//! most) and only the projection detection, off the UI thread, needs it. [`read_motion`] reads the
+//! whole record, gyroscope included, for the continuous levelling ([`crate::horizon`]).
 
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -131,11 +132,16 @@ impl Calibration {
     }
 }
 
-/// Whether the extension is `insv` or `lrv` (case-insensitive).
+/// Whether the extension is `insv`, `lrv` or `osv` (case-insensitive). `osv` is the DJI Osmo 360
+/// dual-fisheye file: it has no Insta360 trailer but is played the same way as a two-track `.insv`.
 pub fn is_insta360_name(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("insv") || e.eq_ignore_ascii_case("lrv"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("insv") || e.eq_ignore_ascii_case("lrv") || e.eq_ignore_ascii_case("osv"))
+}
+
+fn is_osv_name(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osv"))
 }
 
 /// Parses a calibration string such as
@@ -445,6 +451,9 @@ struct ImuFormat {
     raw: bool,
     /// Full scale of the 16-bit accelerometer in g (`gyro_cfg_info.acc_range`, field 65.1).
     acc_range: Option<f64>,
+    /// Full scale of the 16-bit gyroscope in degrees per second (`gyro_cfg_info.gyro_range`,
+    /// field 65.2).
+    gyro_range: Option<f64>,
     /// Time of the first video frame on the sample clock (`first_frame_timestamp`, field 24).
     first_frame: Option<u64>,
 }
@@ -580,16 +589,10 @@ fn parse_imu_samples(data: &[u8], raw: bool, scale: Option<f64>) -> Vec<(u64, [f
 /// `in_g` false the readings are in unknown units and 1 g is taken as the median block magnitude.
 /// `None` when too few blocks are left or they disagree (a camera turning all the time).
 ///
-/// The timestamp unit is read from the spacing: a median step of 50 or more is microseconds (the
-/// sensors run at 200 Hz to 2 kHz), else milliseconds.
+/// The timestamp unit is read from the spacing ([`ticks_per_second`]).
 pub(crate) fn up_from_samples(samples: &[(u64, [f64; 3])], in_g: bool) -> Option<[f64; 3]> {
-    let mut steps: Vec<u64> = samples.windows(2).take(64).filter_map(|w| w[1].0.checked_sub(w[0].0)).filter(|d| *d > 0).collect();
-    if steps.is_empty() {
-        return None;
-    }
-    steps.sort_unstable();
-    let step = steps[steps.len() / 2] as f64;
-    let per_sec = if step >= 50.0 { 1e6 } else { 1e3 };
+    let step = median_step(samples.iter().map(|s| s.0))? as f64;
+    let per_sec = ticks_per_second(step);
     let t0 = samples[0].0 as f64;
     let window: Vec<[f64; 3]> =
         samples.iter().take_while(|(t, _)| (*t as f64) - t0 < LEVEL_WINDOW_SECS * per_sec).map(|(_, a)| *a).collect();
@@ -627,6 +630,169 @@ pub(crate) fn up_from_samples(samples: &[(u64, [f64; 3])], in_g: bool) -> Option
     let sum = [0, 1, 2].map(|k| good.iter().map(|m| m[k]).sum::<f64>());
     let n = norm(sum);
     (n.is_finite() && n > 0.0).then(|| sum.map(|x| x / n))
+}
+
+/// Largest motion record [`read_motion`] reads: 64 MiB is about 3.4 million 16-bit samples of 20
+/// bytes, 56 minutes at 1 kHz (the rate of every sample camera: X3, X4, X5, ONE RS 1-inch). The
+/// continuous level holds about 120 bytes per sample at its peak (56 for the sample in the view
+/// frame, 40 for its smoothed accelerometer direction and 24 for the running sums of
+/// [`crate::horizon`]), so the largest record peaks near 400 MB, well under 1 GB; a longer
+/// recording keeps the fixed level.
+const MAX_MOTION_RECORD: u64 = 64 * 1024 * 1024;
+/// Bytes of the motion record read at a time; cancellation is checked between reads.
+const MOTION_CHUNK: u64 = 4 * 1024 * 1024;
+/// The first motion sample may come at most this long (seconds) after the first video frame: the
+/// cameras start the sensors before the video (0.2 to 2 s on the samples), so a later start means
+/// the two clocks do not match.
+const MAX_MOTION_LATE: f64 = 3.0;
+
+/// One motion sample as the file stores it, in the axes of the camera's sensor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawMotion {
+    /// Seconds from the first video frame (negative before it; from the first sample when the file
+    /// does not say when the video starts).
+    pub t: f64,
+    /// Accelerometer, g.
+    pub acc: [f64; 3],
+    /// Gyroscope in the file's own units: counts from -32768 to 32767 for 16-bit samples (full
+    /// scale [`MotionFormat::gyro_range`]), the stored doubles otherwise (radians per second, measured on the ONE X2: see `GYRO_FIT` in
+    /// `projection`).
+    pub gyro: [f64; 3],
+}
+
+/// How a file's motion record stores its samples ([`read_motion`]), known before they are read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionFormat {
+    /// The samples are 16-bit (`is_raw_gyro`), not doubles.
+    pub sixteen_bit: bool,
+    /// Full scale of the 16-bit gyroscope in degrees per second, from the metadata.
+    pub gyro_range: Option<f64>,
+}
+
+/// Every motion sample of the recording (record 3, see [`read_up`] for its layout): time,
+/// accelerometer and gyroscope, for the continuous levelling ([`crate::horizon`]). Unlike
+/// [`read_up`] it reads the whole record, at most [`MAX_MOTION_RECORD`] bytes in reads of
+/// [`MOTION_CHUNK`], so it belongs on a background thread.
+///
+/// `convert` sees the record's format first and returns the conversion applied to each sample as
+/// it is read (`None` stops before any sample is read), so only the converted samples are held.
+/// `cancelled` is asked before every read: once it says yes the reading stops with `None`.
+///
+/// `None` without usable motion data: no record, fewer than two samples, 16-bit samples without
+/// the accelerometer range (unknown units), a record larger than the cap, a first sample more than
+/// [`MAX_MOTION_LATE`] seconds after the first frame or a first frame after the last sample (the
+/// clocks do not match). Readings that are not finite are skipped.
+pub fn read_motion<T, F: FnMut(RawMotion) -> T>(path: &Path, cancelled: &dyn Fn() -> bool, convert: impl FnOnce(MotionFormat) -> Option<F>) -> Option<Vec<T>> {
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    read_motion_reader(&mut f, len, cancelled, convert)
+}
+
+/// [`read_motion`] on any seekable source of `len` bytes.
+pub fn read_motion_reader<R: Read + Seek, T, F: FnMut(RawMotion) -> T>(
+    r: &mut R,
+    len: u64,
+    cancelled: &dyn Fn() -> bool,
+    convert: impl FnOnce(MotionFormat) -> Option<F>,
+) -> Option<Vec<T>> {
+    let footer = read_at(r, len.checked_sub(FOOTER_LEN)?, FOOTER_LEN, len)?;
+    if &footer[40..72] != MAGIC {
+        return None;
+    }
+    let size = u64::from(u32::from_le_bytes(footer[32..36].try_into().ok()?));
+    if size < FOOTER_LEN || size > len || size > MAX_TRAILER {
+        return None;
+    }
+    let (meta_pos, meta_len) = find_record(r, len, size, RECORD_METADATA)?;
+    if meta_len == 0 || meta_len > MAX_METADATA {
+        return None;
+    }
+    let format = parse_imu_format(&read_at(r, meta_pos, meta_len, len)?);
+    let (pos, rec_len) = find_record(r, len, size, RECORD_IMU)?;
+    if rec_len > MAX_MOTION_RECORD {
+        return None;
+    }
+    let item: u64 = if format.raw { 20 } else { 56 };
+    let acc_scale = if format.raw { format.acc_range? / 32768.0 } else { 1.0 };
+    let count = rec_len / item;
+    if count < 2 {
+        return None;
+    }
+    let mut convert = convert(MotionFormat { sixteen_bit: format.raw, gyro_range: format.gyro_range })?;
+    let per_chunk = (MOTION_CHUNK / item).max(1);
+    // The count comes from the file: the output grows with what was actually read (at most
+    // doubling), never by the count up front.
+    let mut out: Vec<T> = Vec::new();
+    // (origin tick, ticks per second), from the first samples read.
+    let mut clock: Option<(f64, f64)> = None;
+    let mut last_tick = None;
+    let mut at = 0u64;
+    while at < count {
+        if cancelled() {
+            return None;
+        }
+        let n = per_chunk.min(count - at);
+        let data = read_at(r, pos + at * item, n * item, len)?;
+        let parsed = || data.chunks_exact(item as usize).filter_map(|s| parse_motion_sample(s, format.raw, acc_scale));
+        if clock.is_none()
+            && let Some((t_first, ..)) = parsed().next()
+        {
+            let per_sec = ticks_per_second(median_step(parsed().map(|s| s.0))? as f64);
+            let origin = format.first_frame.unwrap_or(t_first);
+            if (t_first as f64 - origin as f64) / per_sec > MAX_MOTION_LATE {
+                return None;
+            }
+            clock = Some((origin as f64, per_sec));
+        }
+        if let Some((origin, per_sec)) = clock {
+            let wanted = usize::try_from(n).ok()?;
+            if out.capacity() - out.len() < wanted {
+                out.reserve_exact(out.len().max(wanted).min(usize::try_from(count - at).ok()?));
+            }
+            for (t, acc, gyro) in parsed() {
+                out.push(convert(RawMotion { t: (t as f64 - origin) / per_sec, acc, gyro }));
+                last_tick = Some(t);
+            }
+        }
+        at += n;
+    }
+    if out.len() < 2 || format.first_frame.is_some_and(|first| last_tick.is_none_or(|last| first > last)) || cancelled() {
+        return None;
+    }
+    out.shrink_to_fit();
+    Some(out)
+}
+
+/// `(timestamp, accelerometer in g, gyroscope in file units)` of one record entry; `None` when a
+/// value is not finite.
+fn parse_motion_sample(s: &[u8], raw: bool, acc_scale: f64) -> Option<(u64, [f64; 3], [f64; 3])> {
+    let t = u64::from_le_bytes(s.get(0..8)?.try_into().ok()?);
+    let v: [f64; 6] = if raw {
+        let v = |i: usize| -> Option<f64> { Some(f64::from(u16::from_le_bytes([*s.get(i)?, *s.get(i + 1)?])) - 32768.0) };
+        [v(8)?, v(10)?, v(12)?, v(14)?, v(16)?, v(18)?]
+    } else {
+        let v = |i: usize| -> Option<f64> { Some(f64::from_le_bytes(s.get(i..i + 8)?.try_into().ok()?)) };
+        [v(8)?, v(16)?, v(24)?, v(32)?, v(40)?, v(48)?]
+    };
+    v.iter().all(|x| x.is_finite()).then(|| (t, [v[0] * acc_scale, v[1] * acc_scale, v[2] * acc_scale], [v[3], v[4], v[5]]))
+}
+
+/// The median of the first 64 positive steps between motion timestamps; `None` when they are all
+/// zero or go back.
+fn median_step(times: impl Iterator<Item = u64>) -> Option<u64> {
+    let times: Vec<u64> = times.take(65).collect();
+    let mut steps: Vec<u64> = times.windows(2).filter_map(|w| w[1].checked_sub(w[0])).filter(|d| *d > 0).collect();
+    if steps.is_empty() {
+        return None;
+    }
+    steps.sort_unstable();
+    Some(steps[steps.len() / 2])
+}
+
+/// Clock ticks per second of the motion timestamps, from their median step: 50 or more is
+/// microseconds (the sensors run at 200 Hz to 2 kHz), else milliseconds.
+fn ticks_per_second(median_step: f64) -> f64 {
+    if median_step >= 50.0 { 1e6 } else { 1e3 }
 }
 
 fn norm(v: [f64; 3]) -> f64 {
@@ -694,7 +860,7 @@ fn parse_imu_format(data: &[u8]) -> ImuFormat {
                 let Some(bytes) = data.get(pos..end) else { break };
                 pos = end;
                 if field == 65 {
-                    out.acc_range = acc_range(bytes);
+                    (out.acc_range, out.gyro_range) = gyro_cfg(bytes);
                 }
             }
             _ => break,
@@ -703,22 +869,26 @@ fn parse_imu_format(data: &[u8]) -> ImuFormat {
     out
 }
 
-/// Field 1 (the accelerometer range in g) of the gyroscope configuration message.
-fn acc_range(data: &[u8]) -> Option<f64> {
+/// Fields 1 (the accelerometer range in g) and 2 (the gyroscope range in degrees per second) of
+/// the gyroscope configuration message; the walk stops at the first field that is not a number.
+fn gyro_cfg(data: &[u8]) -> (Option<f64>, Option<f64>) {
+    let (mut acc, mut gyro) = (None, None);
     let mut pos = 0usize;
     while pos < data.len() {
-        let (tag, n) = varint(data, pos)?;
+        let Some((tag, n)) = varint(data, pos) else { break };
         pos += n;
         if tag & 7 != 0 {
-            return None;
+            break;
         }
-        let (v, n) = varint(data, pos)?;
+        let Some((v, n)) = varint(data, pos) else { break };
         pos += n;
-        if tag >> 3 == 1 {
-            return (1..=256).contains(&v).then_some(v as f64);
+        match tag >> 3 {
+            1 if acc.is_none() => acc = (1..=256).contains(&v).then_some(v as f64),
+            2 if gyro.is_none() => gyro = (1..=10_000).contains(&v).then_some(v as f64),
+            _ => {}
         }
     }
-    None
+    (acc, gyro)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -730,28 +900,32 @@ struct Mp4Tracks {
     audio: bool,
 }
 
-/// Reads the track list of an MP4 without touching `mdat`: top-level boxes are skipped by size until `moov`.
-fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
-    let mut steps = 0usize;
+/// The `moov` box of an MP4, found without touching `mdat`: top-level boxes are skipped by size.
+/// `None` when there is none or it does not fit in the file.
+pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
     let mut pos = 0u64;
-    while steps < MAX_STEPS {
-        steps += 1;
+    while *steps < MAX_STEPS {
+        *steps += 1;
         let h = box_header(r, pos, len, len)?;
         if &h.kind == b"moov" {
-            if h.end() > len {
-                return None;
-            }
-            let mut out = Mp4Tracks::default();
-            for k in children(r, h.content(), h.end(), len, &mut steps, 64) {
-                if &k.kind == b"trak" {
-                    read_trak(r, &k, len, &mut steps, &mut out);
-                }
-            }
-            return Some(out);
+            return (h.end() <= len).then_some(h);
         }
         pos = h.end();
     }
     None
+}
+
+/// Reads the track list of an MP4 without touching `mdat`.
+fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
+    let mut steps = 0usize;
+    let h = find_moov(r, len, &mut steps)?;
+    let mut out = Mp4Tracks::default();
+    for k in children(r, h.content(), h.end(), len, &mut steps, 64) {
+        if &k.kind == b"trak" {
+            read_trak(r, &k, len, &mut steps, &mut out);
+        }
+    }
+    Some(out)
 }
 
 fn read_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize, out: &mut Mp4Tracks) {
@@ -805,6 +979,16 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let tracks = read_tracks(&mut f, len)?;
+    if is_osv_name(path) {
+        // DJI Osmo 360: one MP4 with a fisheye video track per lens and no Insta360 trailer.
+        let same_size = tracks.video.len() >= 2 && tracks.video.iter().all(|t| *t == tracks.video[0]);
+        return same_size.then_some(InsvInfo {
+            layout: Layout::TwoTracks,
+            trailer: None,
+            video_tracks: tracks.video,
+            has_audio: tracks.audio,
+        });
+    }
     // A `_00_` name with two video tracks is a one-file camera (X4/X5 name their files the same way).
     let pair = pair_parts(path).filter(|_| tracks.video.len() < 2);
 
@@ -1196,6 +1380,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn name_check_accepts_osv_in_any_case_and_osv_is_never_a_pair_or_preview() {
+        assert!(is_insta360_name(Path::new("CAM_20250715191201_0003_D.OSV")));
+        assert!(is_insta360_name(Path::new("a.osv")));
+        for n in ["CAM_1_00_001.osv", "CAM_1_10_001.OSV", "LRV_1_11_001.osv"] {
+            assert_eq!(twin_of(Path::new(n)), None);
+            assert_eq!(lrv_original_of(Path::new(n)), None);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("CAM_1_10_001.osv");
+        std::fs::write(&p, b"x").unwrap();
+        std::fs::write(dir.path().join("CAM_1_00_001.osv"), b"x").unwrap();
+        assert_eq!(primary_of(&p), p);
+        assert!(!is_second_lens_file(&p));
+        assert_eq!(lrv_of(&p), None);
+    }
+
+    #[test]
+    fn osv_with_two_equal_tracks_is_two_tracks_without_a_trailer() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, data: Vec<u8>| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, data).unwrap();
+            p
+        };
+        let two = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 3840, 3840), trak(b"soun", b"mp4a", 0, 0)]);
+        let i = inspect(&write("CAM_20250715191201_0003_D.OSV", two)).expect("osv");
+        assert_eq!(i.layout, Layout::TwoTracks);
+        assert!(i.trailer.is_none() && i.has_audio);
+        assert_eq!(i.video_tracks, vec![VideoTrack { width: 3840, height: 3840 }; 2]);
+        // One track, or lenses of different sizes: not a dual fisheye.
+        assert!(inspect(&write("one.osv", mp4(&[trak(b"vide", b"hvc1", 3840, 3840)]))).is_none());
+        let odd = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 1920, 1920)]);
+        assert!(inspect(&write("odd.osv", odd)).is_none());
+    }
+
     // --- motion data -------------------------------------------------------------------------
 
     fn put_varint64(out: &mut Vec<u8>, mut v: u64) {
@@ -1399,6 +1619,130 @@ mod tests {
         assert!(up_from_samples(&steady(0, 1000, 5000, [0.0, 0.0, 0.0]), false).is_none());
         assert!(up_from_samples(&[], true).is_none());
         assert!(up_from_samples(&steady(7, 0, 100, [0.0, 1.0, 0.0]), true).is_none());
+    }
+
+    /// 16-bit samples `(timestamp, accelerometer counts, gyroscope counts)`, both offset by 32768.
+    fn raw_motion(samples: &[(u64, [i32; 3], [i32; 3])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (t, a, g) in samples {
+            out.extend_from_slice(&t.to_le_bytes());
+            for v in a.iter().chain(g) {
+                out.extend_from_slice(&((v + 32768) as u16).to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// The record's format and its samples as stored.
+    struct Motion {
+        format: MotionFormat,
+        samples: Vec<RawMotion>,
+    }
+
+    fn motion_of(b: &[u8]) -> Option<Motion> {
+        let mut format = None;
+        let samples = read_motion_reader(&mut Cursor::new(b), b.len() as u64, &|| false, |f| {
+            format = Some(f);
+            Some(|s| s)
+        })?;
+        Some(Motion { format: format?, samples })
+    }
+
+    #[test]
+    fn the_whole_motion_record_gives_times_accelerations_and_rotations() {
+        // 16-bit at 1 kHz in microseconds, 32 g and 2000 degrees per second full scale; the video
+        // starts 1 ms after the second sample.
+        let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..5).map(|i| (7_000_000 + i * 1000, [-1024, 512, 0], [i as i32 * 100, -32768, 32767])).collect();
+        let recs = [record(1, 1, &imu_metadata("Insta360 X3", Some(7_002_000), true, Some(32))), record(3, 0, &raw_motion(&s))];
+        let m = motion_of(&with_trailer(&[0u8; 100], &recs, 3)).expect("motion");
+        assert!(m.format.sixteen_bit);
+        assert_eq!(m.format.gyro_range, Some(2000.0));
+        assert_eq!(m.samples.len(), 5);
+        let times: Vec<f64> = m.samples.iter().map(|x| x.t).collect();
+        assert!(times.iter().zip([-0.002, -0.001, 0.0, 0.001, 0.002]).all(|(a, b)| (a - b).abs() < 1e-9), "{times:?}");
+        assert_eq!(m.samples[3].acc, [-1.0, 0.5, 0.0]);
+        assert_eq!(m.samples[3].gyro, [300.0, -32768.0, 32767.0]);
+        // Doubles in milliseconds (ONE X2): as stored; without a first frame the clock starts at
+        // the first sample.
+        let mut d = Vec::new();
+        for i in 0..4u64 {
+            d.extend_from_slice(&(2808 + 2 * i).to_le_bytes());
+            for v in [0.1, -0.9, 0.2, 0.5 * i as f64, -1.25, 3.0] {
+                d.extend_from_slice(&f64::to_le_bytes(v));
+            }
+        }
+        let recs = [record(1, 1, &imu_metadata("Insta360 ONE X2", None, false, None)), record(3, 0, &d)];
+        let m = motion_of(&with_trailer(&[1u8; 10], &recs, 3)).expect("motion");
+        assert!(!m.format.sixteen_bit);
+        assert_eq!(m.format.gyro_range, None);
+        assert_eq!(m.samples.iter().map(|x| x.t).collect::<Vec<_>>(), vec![0.0, 0.002, 0.004, 0.006]);
+        assert_eq!(m.samples[2].acc, [0.1, -0.9, 0.2]);
+        assert_eq!(m.samples[2].gyro, [1.0, -1.25, 3.0]);
+    }
+
+    #[test]
+    fn missing_truncated_or_garbage_motion_records_give_none_and_never_panic() {
+        let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..3000).map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0])).collect();
+        let meta = record(1, 1, &imu_metadata("Insta360 X5", None, true, Some(32)));
+        let good = with_trailer(&[0u8; 32], &[meta.clone(), record(3, 0, &raw_motion(&s))], 3);
+        assert_eq!(motion_of(&good).expect("motion").samples.len(), 3000);
+        // No motion record, one sample, no accelerometer range for 16-bit samples, a first frame
+        // after the last sample, a first sample more than MAX_MOTION_LATE after the first frame.
+        assert!(motion_of(&with_trailer(&[], std::slice::from_ref(&meta), 3)).is_none());
+        assert!(motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &raw_motion(&s[..1]))], 3)).is_none());
+        let no_range = record(1, 1, &imu_metadata("Insta360 X5", None, true, None));
+        assert!(motion_of(&with_trailer(&[], &[no_range, record(3, 0, &raw_motion(&s))], 3)).is_none());
+        let late = record(1, 1, &imu_metadata("Insta360 X5", Some(10_000_000), true, Some(32)));
+        assert!(motion_of(&with_trailer(&[], &[late.clone(), record(3, 0, &raw_motion(&s))], 3)).is_none());
+        let shifted: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 13_500_000, *a, *g)).collect();
+        assert!(motion_of(&with_trailer(&[], &[late.clone(), record(3, 0, &raw_motion(&shifted))], 3)).is_none(), "3.5 s late: mismatched clocks");
+        let in_time: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 12_500_000, *a, *g)).collect();
+        assert_eq!(motion_of(&with_trailer(&[], &[late, record(3, 0, &raw_motion(&in_time))], 3)).expect("2.5 s late").samples[0].t, 2.5);
+        // Every truncation, and noise.
+        for cut in (0..good.len()).step_by(499) {
+            let _ = motion_of(&good[..cut]);
+            let _ = motion_of(&good[cut..]);
+        }
+        let mut x = 0x9e37_79b9u32;
+        let noise: Vec<u8> = (0..40_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        let _ = motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
+        let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
+        assert!(motion_of(&with_trailer(&[], &[doubles.clone(), record(3, 0, &noise)], 3)).is_none_or(|m| m.samples.iter().all(|s| s.t.is_finite() && s.acc.iter().chain(&s.gyro).all(|v| v.is_finite()))));
+        assert!(motion_of(&noise).is_none());
+    }
+
+    #[test]
+    fn a_cancelled_motion_read_stops_between_chunks_and_a_refused_format_reads_nothing() {
+        // More than one MOTION_CHUNK of 16-bit samples.
+        let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..220_000).map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0])).collect();
+        assert!(s.len() as u64 * 20 > MOTION_CHUNK);
+        let file = with_trailer(&[0u8; 32], &[record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))), record(3, 0, &raw_motion(&s))], 3);
+        let read = |cancel_after: Option<usize>| {
+            let seen = std::cell::Cell::new(0usize);
+            let out = read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64, &|| cancel_after.is_some_and(|n| seen.get() >= n), |_| {
+                Some(|m: RawMotion| {
+                    seen.set(seen.get() + 1);
+                    m.t
+                })
+            });
+            (out.map(|v| v.len()), seen.get())
+        };
+        assert_eq!(read(None), (Some(220_000), 220_000));
+        // Cancelled after the first sample: the first chunk is converted, the second never read.
+        let per_chunk = (MOTION_CHUNK / 20) as usize;
+        assert_eq!(read(Some(1)), (None, per_chunk));
+        // Cancelled before anything was read.
+        assert_eq!(read(Some(0)), (None, 0));
+        // A caller that does not want this format stops the read before any sample.
+        let refused = read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64, &|| false, |f| f.gyro_range.is_none().then_some(|m: RawMotion| m.t));
+        assert_eq!(refused, None);
     }
 
     // --- real files (skipped when the sample folder is missing) --------------------------------

@@ -281,9 +281,10 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Outcome {
                 continue;
             }
         };
-        let language = cfg.language.as_deref().or(cache.language());
+        // Whisper detects the language until the user chose one or enough chunks agreed on it.
+        let language = cfg.language.as_deref().or(cache.locked_language()).map(str::to_string);
         let began = Instant::now();
-        let transcript = match transcribe(server_port, &wav, language, Duration::from_secs(300)) {
+        let transcript = match transcribe(server_port, &wav, language.as_deref(), Duration::from_secs(300)) {
             Ok(t) => t,
             Err(_) if stopped(cfg) => return Outcome::Cancelled,
             Err(e) => {
@@ -304,14 +305,28 @@ fn generate(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Outcome {
         if chunks == 2 && model == WhisperModel::Turbo && let Some(rtf) = logic::realtime_factor(end - start, took) {
             send(cfg, SpeechEvent::Measured { session: cfg.session, rtf });
         }
-        log::debug!("speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines", transcript.segments.len());
-        // A language is kept only when whisper was sure and there was speech to judge it by: a first
-        // chunk of music or silence must not fix the language of the whole film.
+        log::debug!(
+            "speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines, language {} (p {})",
+            transcript.segments.len(),
+            transcript.language.as_deref().unwrap_or("-"),
+            transcript.language_probability.map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
+        );
+        // A language counts only when whisper was sure and there was speech to judge it by, and it is fixed
+        // only when several chunks agree: one chunk of a name and noise must not decide the whole film.
         let detected = transcript.confident_language().map(str::to_string);
         let cues = planner::clip_to_chunk(transcript.segments, start, end);
         let had_lines = !cues.is_empty();
-        let spoken = cfg.language.as_deref().or(detected.as_deref());
-        cache.set_info(spoken, model_name);
+        cache.set_model(model_name);
+        match (cfg.language.as_deref(), language) {
+            (Some(chosen), _) => cache.lock_language(chosen),
+            (None, None) => {
+                let redo = cache.note_heard((start, end), detected.as_deref(), had_lines);
+                if let Some(settled) = cache.locked_language() {
+                    log::info!("speech: language settled as {settled}; {} chunk(s) heard otherwise are done again", redo.len());
+                }
+            }
+            (None, Some(_)) => {}
+        }
         match claim.write(&cfg.stop, || cache.add_chunk((start, end), cues)) {
             None => return Outcome::Cancelled,
             Some(Err(e)) => {
@@ -394,7 +409,8 @@ mod tests {
         let key = cache_key_for_file(&media, 0, "auto").unwrap();
         std::fs::create_dir_all(&dirs.subtitles).unwrap();
         let mut cache = SubtitleCache::open(&dirs.subtitles, &key, &media);
-        cache.set_info(Some("it"), "m");
+        cache.lock_language("it");
+        cache.set_model("m");
         cache.add_chunk((0.0, 30.0), vec![lanterna_core::speech::Cue::new(1.0, 2.0, "Ciao")]).unwrap();
         check_cache(&events, &dirs, &media, "film.mkv", 0, None);
         let found = events.drain();

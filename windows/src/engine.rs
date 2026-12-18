@@ -42,7 +42,8 @@ pub enum CoreEvent {
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
-    Projection(Projection),
+    /// Boxed: a dual-fisheye projection carries the lens geometry.
+    Projection(Box<Projection>),
     /// The player exists and has been given the first file.
     Ready,
     /// The player could not be created.
@@ -162,7 +163,7 @@ impl PlayerListener for UiListener {
         self.events.push(CoreEvent::Error(message));
     }
     fn on_projection_changed(&self, projection: Projection) {
-        self.events.push(CoreEvent::Projection(projection));
+        self.events.push(CoreEvent::Projection(Box::new(projection)));
     }
     fn on_slow_playback(&self) {
         self.events.push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
