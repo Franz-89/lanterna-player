@@ -145,6 +145,8 @@ pub enum Action {
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
     ToggleSubtitleBackground,
+    /// Burn ASS/SSA subtitles into the picture sent to a TV.
+    ToggleKeepSubStyle,
     Repeat(Repeat),
     /// Sets the next A-B point, or clears the loop.
     RepeatAb,
@@ -206,6 +208,17 @@ pub struct CastMenu {
     pub searching: bool,
 }
 
+/// The "keep the subtitle style" entry of the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubStyleMenu {
+    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
+    pub shown: bool,
+    /// The choice, kept for the session.
+    pub on: bool,
+    /// No video encoder exists on this PC: the entry is greyed and says so.
+    pub no_encoder: bool,
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -245,6 +258,7 @@ pub struct MenuState {
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
     pub cast: CastMenu,
+    pub sub_style: SubStyleMenu,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -574,6 +588,25 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         true,
         None,
     ));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyleNoEncoder),
+                false,
+                false,
+                None,
+            )
+        } else {
+            toggle(
+                Action::ToggleKeepSubStyle,
+                strings::text(Key::MenuKeepSubStyle),
+                s.sub_style.on,
+                true,
+                None,
+            )
+        });
+    }
     let speeds = SPEEDS
         .iter()
         .map(|v| {
@@ -1306,6 +1339,33 @@ mod tests {
         ));
         assert!(!enabled(&e, &Action::OpenPlaylist));
         assert!(!enabled(&e, &Action::RepeatAb));
+    }
+
+    #[test]
+    fn the_subtitle_style_entry_follows_the_selected_track_and_the_encoders() {
+        strings::set_language(strings::Lang::En);
+        let sub_style = |s: &MenuState| {
+            let e = build(s);
+            entry_for(&e, &Action::ToggleKeepSubStyle).cloned()
+        };
+        let mut s = state();
+        assert_eq!(sub_style(&s), None, "hidden unless the track is ASS");
+        s.sub_style = SubStyleMenu {
+            shown: true,
+            on: true,
+            no_encoder: false,
+        };
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: true, enabled: true, .. })
+                if label == strings::text(Key::MenuKeepSubStyle)
+        ));
+        s.sub_style.no_encoder = true;
+        assert!(matches!(
+            sub_style(&s),
+            Some(Entry::Item { label, checked: false, enabled: false, .. })
+                if label == strings::text(Key::MenuKeepSubStyleNoEncoder)
+        ));
     }
 
     #[test]

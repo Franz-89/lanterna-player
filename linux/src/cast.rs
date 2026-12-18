@@ -1249,6 +1249,8 @@ pub struct CastState {
     pub next_session: u64,
     pub searching: Arc<AtomicBool>,
     pub encoders: Arc<OnceLock<EncoderCaps>>,
+    /// Keep the look of ASS subtitles by burning them in (a menu choice, kept for the session).
+    pub keep_sub_style: bool,
     pub active: Option<Active>,
     /// When the last search started.
     pub last_search: Option<Instant>,
@@ -1267,6 +1269,7 @@ impl CastState {
             next_session: 1,
             searching: Arc::new(AtomicBool::new(false)),
             encoders: Arc::new(OnceLock::new()),
+            keep_sub_style: false,
             active: None,
             last_search: None,
             closed: false,
