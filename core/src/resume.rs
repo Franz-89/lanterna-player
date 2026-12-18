@@ -152,7 +152,7 @@ mod tests {
         assert!(r.is_near_end(34200.0, 36000.0) && !r.is_near_end(34100.0, 36000.0));
         assert!(!r.is_near_end(100.0, 0.0) && !r.is_near_end(100.0, f64::NAN), "unknown duration");
         // should_resume is the same limit seen from the other side.
-        assert!(r.should_resume(3569.0, 3600.0) && !r.should_resume(3570.0, 3600.0));
+        assert!(r.should_resume(3419.0, 3600.0) && !r.should_resume(3420.0, 3600.0));
     }
 
     use super::*;
