@@ -501,29 +501,33 @@ pub fn check_cache(
     dirs: &Dirs,
     media: &Path,
     path: &str,
+    file: u64,
     audio_index: u32,
     language: Option<&str>,
 ) {
     // The folder only exists once the feature was used; this runs on a thread of its own, not on the window's.
-    if !dirs.subtitles.is_dir() {
-        return;
-    }
-    let tag = logic::spoken_tag(language);
-    let Ok(key) = cache_key_for_file(media, i64::from(audio_index), &tag) else {
-        return;
-    };
-    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
-    if cache.cues().is_empty() {
-        return;
-    }
-    let event = SpeechEvent::Cached {
+    let found = dirs
+        .subtitles
+        .is_dir()
+        .then(|| cache_key_for_file(media, i64::from(audio_index), &logic::spoken_tag(language)))
+        .and_then(Result::ok)
+        .map(|key| SubtitleCache::open(&dirs.subtitles, &key, media))
+        .filter(|cache| !cache.cues().is_empty())
+        .map(|cache| {
+            (
+                cache.srt_path().to_path_buf(),
+                cache.language().map(str::to_string),
+            )
+        });
+    let (srt, cached_language) = found.unzip();
+    events.push(SpeechEvent::Cached {
         path: path.to_string(),
-        srt: cache.srt_path().to_path_buf(),
-        language: cache.language().map(str::to_string),
+        srt,
+        language: cached_language.flatten(),
+        file,
         audio_index,
         spoken: language.map(str::to_string),
-    };
-    events.push(event);
+    });
 }
 
 #[cfg(test)]
@@ -565,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_cache_reports_nothing_and_a_filled_one_is_found() {
+    fn every_lookup_answers_and_only_a_filled_cache_is_found() {
         let dir = tempfile::tempdir().unwrap();
         let media = dir.path().join("film.mkv");
         std::fs::write(&media, b"x").unwrap();
@@ -575,8 +579,21 @@ mod tests {
             data: dir.path().to_path_buf(),
         };
         let events = Events::new();
-        check_cache(&events, &dirs, &media, "film.mkv", 0, None);
-        assert!(events.take().is_empty());
+        let missed = |found: &[SpeechEvent]| {
+            matches!(
+                found,
+                [SpeechEvent::Cached {
+                    srt: None,
+                    language: None,
+                    file: 7,
+                    ..
+                }]
+            )
+        };
+        // No folder yet: the answer says there is nothing.
+        check_cache(&events, &dirs, &media, "film.mkv", 7, 0, None);
+        let found = events.take();
+        assert!(missed(&found), "{found:?}");
 
         let key = cache_key_for_file(&media, 0, "auto").unwrap();
         std::fs::create_dir_all(&dirs.subtitles).unwrap();
@@ -588,15 +605,18 @@ mod tests {
                 vec![lanterna_core::speech::Cue::new(1.0, 2.0, "Ciao")],
             )
             .unwrap();
-        check_cache(&events, &dirs, &media, "film.mkv", 0, None);
+        check_cache(&events, &dirs, &media, "film.mkv", 7, 0, None);
         let found = events.take();
         assert!(
-            matches!(found.as_slice(), [SpeechEvent::Cached { language: Some(l), .. }] if l == "it"),
+            matches!(found.as_slice(), [SpeechEvent::Cached { srt: Some(_), language: Some(l), file: 7, .. }] if l == "it"),
             "{found:?}"
         );
         // Another audio track or a forced language is another entry.
-        check_cache(&events, &dirs, &media, "film.mkv", 1, None);
-        check_cache(&events, &dirs, &media, "film.mkv", 0, Some("en"));
-        assert!(events.take().is_empty());
+        check_cache(&events, &dirs, &media, "film.mkv", 7, 1, None);
+        let found = events.take();
+        assert!(missed(&found), "{found:?}");
+        check_cache(&events, &dirs, &media, "film.mkv", 7, 0, Some("en"));
+        let found = events.take();
+        assert!(missed(&found), "{found:?}");
     }
 }
