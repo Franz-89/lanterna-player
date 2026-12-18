@@ -147,6 +147,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             let audio = info.kind == .audio
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            // The low-resolution preview takes over from the original: only the picture changes.
+            if info.insta360Preview, controls.info?.path == info.path {
+                controls.fileLoaded(info)
+                return
+            }
             self.nowPlaying?.fileLoaded(info)
             // Audio and video switch in the same window: the compact size and the old video size each come back.
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)

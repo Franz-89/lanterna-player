@@ -7,7 +7,7 @@ final class SettingsModelTests: XCTestCase {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
         edit(&s)
         return s
     }
@@ -49,7 +49,7 @@ final class SettingsModelTests: XCTestCase {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -154,7 +154,7 @@ final class SettingsGeometryTests: XCTestCase {
         let rows = SettingsRows.rows(for: Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
         panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
@@ -193,7 +193,7 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         let rows = SettingsRows.rows(for: Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
         window.contentView!.addSubview(panel)

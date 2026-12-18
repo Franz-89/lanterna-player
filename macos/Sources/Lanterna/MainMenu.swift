@@ -215,6 +215,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         state.aspect = aspect
         state.projection = controls.look.choice
         state.is360 = controls.look.is360
+        state.canLevel = controls.look.canLevel
+        state.levelHorizon = player()?.settings?.levelHorizon ?? true
         state.topmost = isTopmost
         state.pip = window.isPip
         state.settingsEnabled = MenuRules.isEnabled(.settings, context)
@@ -300,6 +302,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .aspect(let choice): setAspect(choice)
         case .projection(let choice): controls.look.choose(choice)
         case .resetView: controls.look.resetView()
+        case .toggleLevelHorizon: toggleLevelHorizon()
         case .toggleTopmost: toggleTopmost(nil)
         case .togglePip: togglePip(nil)
         case .openFile: openFile()
@@ -401,6 +404,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private func seek(_ seconds: Double) {
         player()?.seekRelative(seconds)
         controls.osd(Strings.seekOffset(seconds))
+    }
+
+    /// "Level horizon": flips the setting (the core levels the picture again at once and the choice is saved).
+    private func toggleLevelHorizon() {
+        guard let player = player(), var settings = player.settings else { return }
+        settings.levelHorizon.toggle()
+        player.updateSettings(settings)
     }
 
     private func setSpeed(_ speed: Double) {

@@ -6,6 +6,7 @@ import AppKit
 final class OSDView: NSView {
     private let glass = GlassLayer(tint: Theme.floatingGlass)
     private let field = NSTextField(labelWithString: "")
+    private let icon = NoticeIconView()
     private var hideWork: DispatchWorkItem?
     /// Width of the capsule for the current text.
     private(set) var pillWidth: CGFloat = 0
@@ -22,6 +23,8 @@ final class OSDView: NSView {
         field.alignment = .center
         field.lineBreakMode = .byTruncatingTail
         addSubview(field)
+        icon.isHidden = true
+        addSubview(icon)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -41,17 +44,22 @@ final class OSDView: NSView {
 
     /// Shows `text`, holds it for `hold` seconds after the fade-in, then fades out. A new message
     /// replaces the current one and restarts the hold. The capsule is at most `maxWidth` wide.
-    func show(_ text: String, hold: TimeInterval = Theme.osdHold, maxWidth: CGFloat = Theme.osdW) {
+    func show(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, maxWidth: CGFloat = Theme.osdW) {
+        let hold = hold ?? severity.hold
         field.stringValue = text
         let textWidth = ceil(field.attributedStringValue.size().width)
-        let width = max(min(textWidth + 2 * Theme.osdPadX + 12, Theme.osdW, maxWidth), 1)
+        let width = severity.pillWidth(text: textWidth, maxWidth: maxWidth)
         pillWidth = width
+        icon.severity = severity
         let h = ceil(field.intrinsicContentSize.height)
         withoutActions {
             glass.frame = CGRect(x: (Theme.osdW - width) / 2, y: (Theme.osdH - Theme.osdPillH) / 2, width: width, height: Theme.osdPillH)
             field.frame = CGRect(
-                x: glass.frame.minX + Theme.osdPadX, y: glass.frame.minY + (Theme.osdPillH - h) / 2,
-                width: max(width - 2 * Theme.osdPadX, 0), height: h)
+                x: glass.frame.minX + Theme.osdPadX + severity.iconExtent, y: glass.frame.minY + (Theme.osdPillH - h) / 2,
+                width: severity.textWidth(pill: width), height: h)
+            icon.frame = CGRect(
+                x: glass.frame.minX + Theme.osdPadX, y: glass.frame.minY + (Theme.osdPillH - Theme.osdIcon) / 2,
+                width: Theme.osdIcon, height: Theme.osdIcon)
         }
         if !isActive || alphaValue < 1 { fade(to: 1, duration: Theme.osdFadeIn) }
         isActive = true
@@ -79,5 +87,48 @@ final class OSDView: NSView {
             return -Double(Theme.osdSlide) * (1 - Motion.settle(a))
         }
         layer?.add(slide, forKey: "slide")
+    }
+}
+
+/// The severity icon of a notice: an amber triangle for a warning, a red disc for an error. The shapes differ
+/// so that the severity does not depend on colour alone (`Canvas::notice_icon` in `windows-kit/src/gfx.rs`).
+private final class NoticeIconView: NSView {
+    var severity = NoticeSeverity.info {
+        didSet { if oldValue != severity { needsDisplay = true; isHidden = !severity.hasIcon } }
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard severity.hasIcon, let context = NSGraphicsContext.current?.cgContext else { return }
+        let r = bounds, d = min(r.width, r.height)
+        let cx = r.midX, cy = r.midY
+        let mark = severity == .error ? Theme.noticeErrorMark : Theme.ink
+        // The mark: a stem from `y0` and a dot below it, together `span` tall.
+        func exclaim(_ y0: CGFloat, _ span: CGFloat, _ stem: CGFloat) {
+            let w = max(d * 0.15, 1.4)
+            context.setStrokeColor(mark.cgColor)
+            context.setLineWidth(w)
+            context.move(to: CGPoint(x: cx, y: y0))
+            context.addLine(to: CGPoint(x: cx, y: y0 + span * stem))
+            context.strokePath()
+            let dot = w * 0.62
+            context.setFillColor(mark.cgColor)
+            context.fillEllipse(in: CGRect(x: cx - dot, y: y0 + span * 0.88 - dot, width: 2 * dot, height: 2 * dot))
+        }
+        if severity == .error {
+            context.setFillColor(Theme.noticeError.cgColor)
+            context.fillEllipse(in: CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d))
+            exclaim(cy - d * 0.27, d * 0.54, 0.60)
+        } else {
+            let h = d * 0.92, half = d / 2
+            let top = cy - h / 2
+            context.setFillColor(Theme.noticeWarning.cgColor)
+            context.addLines(between: [CGPoint(x: cx, y: top), CGPoint(x: cx + half, y: top + h), CGPoint(x: cx - half, y: top + h)])
+            context.closePath()
+            context.fillPath()
+            exclaim(top + h * 0.34, h * 0.52, 0.60)
+        }
     }
 }

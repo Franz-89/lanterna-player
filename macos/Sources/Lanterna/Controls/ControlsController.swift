@@ -83,6 +83,8 @@ final class ControlsController: NSObject {
         self.player = player
         if let current = player.currentState() { state = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
+        look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
+        player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.onProjection = { [weak self] projection in
             // An audio file has no picture to look around in.
             guard let self, !isAudio else { return }
@@ -94,6 +96,13 @@ final class ControlsController: NSObject {
     // MARK: Player events (main thread)
 
     func fileLoaded(_ loaded: MediaInfo) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if loaded.insta360Preview, info?.path == loaded.path {
+            info = loaded
+            look.previewReplaced(loaded)
+            osd(Strings.insta360Preview, severity: .warning)
+            return
+        }
         info = loaded
         hasMedia = true
         isAudio = loaded.kind == .audio
@@ -114,6 +123,7 @@ final class ControlsController: NSObject {
         NSAccessibility.post(element: view, notification: .layoutChanged)
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
+        if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
         syncBar()
         activity()
     }
@@ -143,13 +153,14 @@ final class ControlsController: NSObject {
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).
-    func osd(_ text: String, hold: TimeInterval = Theme.osdHold, announce: Bool = true) {
-        view.showOSD(text, hold: hold)
+    func osd(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, announce: Bool = true) {
+        view.showOSD(text, severity: severity, hold: hold)
         if announce { Announcer.say(text, from: view) }
     }
 
+    /// An action failed: the message carries the error icon and stays long enough to be read.
     func showError(_ text: String) {
-        osd(text, hold: Theme.osdHoldError)
+        osd(text, severity: .error)
         showControls()
     }
 

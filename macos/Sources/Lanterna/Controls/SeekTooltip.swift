@@ -54,6 +54,7 @@ final class SeekTooltipView: NSView {
     private let label = NSTextField(labelWithString: "")
     private var withThumb = false
     private var videoAspect: CGFloat = 16.0 / 9.0
+    private var lastShow: (text: String, withThumb: Bool, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat)?
     private var thumbSize = CGSize.zero
 
     override var isFlipped: Bool { true }
@@ -96,6 +97,7 @@ final class SeekTooltipView: NSView {
     /// Sets what the tooltip says and shows. `anchorX` and `barTop` are in the superview's coordinates;
     /// `aspect` is the video's width / height.
     func show(text: String, withThumb: Bool, aspect: CGFloat, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
+        lastShow = (text, withThumb, anchorX, barTop, containerWidth)
         videoAspect = aspect
         label.stringValue = text
         let textWidth = ceil(label.attributedStringValue.size().width)
@@ -115,6 +117,14 @@ final class SeekTooltipView: NSView {
 
     /// Shows `image` in the thumbnail area (kept until replaced), or the placeholder when `nil`.
     func setImage(_ image: CGImage?) {
+        // The area takes the picture's own shape: an Insta360 thumbnail is a 16:9 piece of a 2:1 video and
+        // must not be stretched to the video's shape.
+        if let image, image.height > 0, let last = lastShow, isShown {
+            let shape = CGFloat(image.width) / CGFloat(image.height)
+            if abs(shape - videoAspect) > 0.01 {
+                show(text: last.text, withThumb: last.withThumb, aspect: shape, anchorX: last.anchorX, barTop: last.barTop, containerWidth: last.containerWidth)
+            }
+        }
         withoutActions {
             thumbLayer.contents = image
             thumbLayer.backgroundColor = (image == nil ? Theme.thumbPlaceholder : NSColor.clear).cgColor

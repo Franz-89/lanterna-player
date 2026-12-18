@@ -15,6 +15,17 @@ final class SpherePass {
         var stereo: StereoLayout
         var coverageH: Double
         var coverageV: Double
+        /// The two lenses of a dual-fisheye picture (an Insta360 or DJI file), `nil` for an equirectangular one.
+        var lenses: DualFisheye?
+        /// Whether the horizon is levelled with the camera's motion data (the "Level horizon" setting).
+        var level = true
+    }
+
+    /// The rotation the shader applies before it looks the lenses up: the camera's own when the file has
+    /// motion data and levelling is on, else the identity (`DualFisheye::level` in the core).
+    static func levelRotation(_ p: Parameters) -> [Double] {
+        guard p.level, let m = p.lenses?.level, m.count == 9 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }
+        return m.map { min(max($0, -1), 1) }
     }
 
     private(set) var framebuffer: GLuint = 0
@@ -73,6 +84,15 @@ final class SpherePass {
         set1("uCovV", p.coverageV)
         let stereo: GLint = p.stereo == .topBottom ? 1 : p.stereo == .leftRight ? 2 : 0
         glUniform1i(uniforms["uStereo"] ?? -1, stereo)
+        glUniform1i(uniforms["uMode"] ?? -1, p.lenses == nil ? 0 : 1)
+        if let lenses = p.lenses {
+            for (name, lens) in [("uL1", lenses.first), ("uL2", lenses.second)] {
+                glUniform4f(uniforms[name] ?? -1, GLfloat(lens.u), GLfloat(lens.v), GLfloat(lens.radius), GLfloat(lens.halfFov))
+                glUniform3f(uniforms[name + "Turn"] ?? -1, GLfloat(lens.yaw), GLfloat(lens.pitch), GLfloat(lens.roll))
+            }
+            // Row-major rows, so the shader's `uLevel * d` is the core's `level * d`.
+            glUniformMatrix3fv(uniforms["uLevel"] ?? -1, 1, GLboolean(GL_TRUE), Self.levelRotation(p).map { GLfloat($0) })
+        }
         glBindVertexArray(vao)
         glDrawArrays(GLenum(GL_TRIANGLES), 0, 3)
         glBindVertexArray(0)
@@ -142,7 +162,7 @@ final class SpherePass {
             return false
         }
         program = prog
-        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo"] {
+        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo", "uMode", "uL1", "uL1Turn", "uL2", "uL2Turn", "uLevel"] {
             uniforms[name] = glGetUniformLocation(prog, name)
         }
         glGenVertexArrays(1, &vao)
@@ -194,6 +214,10 @@ final class SpherePass {
         uniform vec2 uTarget;
         uniform float uYaw, uPitch, uRoll, uFov, uCovH, uCovV;
         uniform int uStereo;
+        uniform int uMode;
+        uniform vec4 uL1, uL2;          // lens centre u, v; radius (fraction of the frame height); half field of view
+        uniform vec3 uL1Turn, uL2Turn;  // lens yaw, pitch, roll
+        uniform mat3 uLevel;
         out vec4 fragColor;
 
         const float PI = 3.14159265358979;
@@ -256,11 +280,108 @@ final class SpherePass {
             return max(c / wsum, 0.0);
         }
 
+
+        // ---- dual fisheye (uMode 1): the port of eq_mode 1 of core/shaders/equirect.glsl ----
+
+        vec3 level(vec3 d) { return uLevel * d; }
+
+        vec3 to_lens(vec3 d, vec3 turn) {
+            float y = radians(turn.x), cy = cos(y), sy = sin(y);
+            d.xz = vec2(cy * d.x - sy * d.z, sy * d.x + cy * d.z);
+            float p = radians(turn.y), cp = cos(p), sp = sin(p);
+            d.yz = vec2(cp * d.y - sp * d.z, sp * d.y + cp * d.z);
+            float r = radians(turn.z), cr = cos(r), sr = sin(r);
+            d.xy = vec2(cr * d.x - sr * d.y, sr * d.x + cr * d.y);
+            return d;
+        }
+
+        vec4 fetch_rect(vec2 uv, vec2 lo, vec2 hi) {
+            vec2 m = 0.5 / uSize;
+            return tex(clamp(uv, lo + m, hi - m));
+        }
+
+        vec4 fetch_cubic_rect(vec2 uv, vec2 lo, vec2 hi) {
+            vec2 size = uSize;
+            vec2 sp = uv * size;
+            vec2 t1 = floor(sp - 0.5) + 0.5;
+            vec2 f = sp - t1;
+            vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+            vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+            vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+            vec2 w3 = f * f * (-0.5 + 0.5 * f);
+            vec2 w12 = w1 + w2;
+            vec2 t12 = (t1 + w2 / w12) / size;
+            vec2 t0 = (t1 - 1.0) / size, t3 = (t1 + 2.0) / size;
+            vec4 c = fetch_rect(vec2(t12.x, t0.y), lo, hi) * (w12.x * w0.y)
+                   + fetch_rect(vec2(t0.x, t12.y), lo, hi) * (w0.x * w12.y)
+                   + fetch_rect(vec2(t12.x, t12.y), lo, hi) * (w12.x * w12.y)
+                   + fetch_rect(vec2(t3.x, t12.y), lo, hi) * (w3.x * w12.y)
+                   + fetch_rect(vec2(t12.x, t3.y), lo, hi) * (w12.x * w3.y);
+            float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+            return max(c / wsum, 0.0);
+        }
+
+        // xy = texture position, z = blend weight (0 = not seen), w = source texels per radian.
+        vec4 lens_uv(vec3 d, vec4 lens, vec3 turn) {
+            vec3 q = to_lens(d, turn);
+            float l = length(q.xy);
+            float th = atan(l, q.z);
+            float hfov = lens.w;
+            float hf = radians(hfov);
+            if (th >= hf) return vec4(0.0);
+            float rho = lens.z * th / hf * uSize.y;
+            vec2 dir = l > 1e-7 ? vec2(q.x, -q.y) / l : vec2(0.0);
+            vec2 uv = lens.xy + dir * rho / uSize;
+            float ramp = max(2.0 * (hfov - 90.0), 1.0);
+            float w = smoothstep(0.0, ramp, hfov - degrees(th));
+            float tpr = lens.z * uSize.y / hf * max(1.0, th / max(sin(th), 1e-3));
+            return vec4(uv, w, tpr);
+        }
+
+        vec4 dual_blend(vec4 a, vec4 b, bool cubic) {
+            float wsum = a.z + b.z;
+            if (wsum <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+            vec4 c = vec4(0.0);
+            if (a.z > 0.0) {
+                vec2 lo = vec2(0.0), hi = vec2(0.5, 1.0);
+                c += (cubic ? fetch_cubic_rect(a.xy, lo, hi) : fetch_rect(a.xy, lo, hi)) * a.z;
+            }
+            if (b.z > 0.0) {
+                vec2 lo = vec2(0.5, 0.0), hi = vec2(1.0);
+                c += (cubic ? fetch_cubic_rect(b.xy, lo, hi) : fetch_rect(b.xy, lo, hi)) * b.z;
+            }
+            return vec4(c.rgb / wsum, 1.0);
+        }
+
+        vec4 dual_sample(vec3 d) {
+            return dual_blend(lens_uv(d, uL1, uL1Turn), lens_uv(d, uL2, uL2Turn), false);
+        }
+
+        vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
+            vec3 r0 = ray(pos, aspect);
+            float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                            acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+            vec3 d0 = level(r0);
+            vec4 a = lens_uv(d0, uL1, uL1Turn), b = lens_uv(d0, uL2, uL2Turn);
+            float s = ang * max(a.z > 0.0 ? a.w : 0.0, b.z > 0.0 ? b.w : 0.0);
+            if (s <= 1.0) return dual_blend(a, b, true);
+            int n = int(clamp(ceil(s), 2.0, 4.0));
+            vec4 sum = vec4(0.0);
+            for (int j = 0; j < n; j++) {
+                for (int i = 0; i < n; i++) {
+                    vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+                    sum += dual_sample(level(ray(pos + o * px, aspect)));
+                }
+            }
+            return vec4(sum.rgb / float(n * n), 1.0);
+        }
+
         void main() {
             vec2 ts = uTarget;
             float aspect = ts.x / ts.y;
             vec2 pos = vec2(gl_FragCoord.x / ts.x, 1.0 - gl_FragCoord.y / ts.y);
             vec2 px = 1.0 / ts;
+            if (uMode == 1) { fragColor = vec4(hook_dual(pos, px, aspect).rgb, 1.0); return; }
 
             vec3 d0 = ray(pos, aspect);
             float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
