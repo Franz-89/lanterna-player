@@ -125,6 +125,9 @@ pub struct CastSnapshot {
     pub devices: Vec<CastDeviceItem>,
     pub searching: bool,
     pub session: Option<CastSessionInfo>,
+    /// Taken under the lock: the observer is told from several threads, so a snapshot (or a leave) with a
+    /// smaller number than one already seen is stale and must be dropped.
+    pub seq: u64,
 }
 
 /// A message for the user.
@@ -165,6 +168,8 @@ pub struct CastLeft {
     /// The local playback was paused when the cast began (for `Restore`).
     pub was_paused: bool,
     pub notice: Option<CastNotice>,
+    /// Same counter as `CastSnapshot::seq`: snapshots numbered below it describe the cast that just ended.
+    pub seq: u64,
 }
 
 /// What the player wants cast.
@@ -973,6 +978,8 @@ pub(crate) struct Shared {
     state: Mutex<State>,
     observer: Arc<dyn CastObserver>,
     searching: Arc<AtomicBool>,
+    /// The last number given to a snapshot or a leave (always taken with the state lock held).
+    seq: std::sync::atomic::AtomicU64,
     encoders: Arc<OnceLock<EncoderCaps>>,
     ffmpeg: PathBuf,
     /// The addresses to search from (the interfaces of this Mac; replaced in tests).
@@ -986,6 +993,7 @@ impl Shared {
             state: Mutex::new(State { next_device_id: 1, next_session: 1, ..State::default() }),
             observer,
             searching: Arc::new(AtomicBool::new(false)),
+            seq: std::sync::atomic::AtomicU64::new(0),
             encoders: Arc::new(OnceLock::new()),
             ffmpeg,
             adapters,
@@ -1013,7 +1021,7 @@ impl Shared {
             muted: a.muted_from.is_some(),
             leaving: a.leaving,
         });
-        CastSnapshot { devices, searching: self.searching.load(Ordering::SeqCst), session }
+        CastSnapshot { devices, searching: self.searching.load(Ordering::SeqCst), session, seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1 }
     }
 
     pub(crate) fn snapshot(&self) -> CastSnapshot {
@@ -1177,7 +1185,7 @@ impl Shared {
             self.stop_in_background(take_controller(&active.slot), active.id, false);
         }
         log::info!("cast: left the cast mode ({resume:?} at {position:.1} s)");
-        Some(CastLeft { resume, position, was_paused: active.was_paused, notice })
+        Some(CastLeft { resume, position, was_paused: active.was_paused, notice, seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1 })
     }
 
     /// Stops the TV and closes the controller on a worker thread. With `report`, tells the window
@@ -1578,6 +1586,33 @@ impl CastCoordinator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snapshots_are_numbered_under_the_lock_so_the_observer_can_drop_stale_ones() {
+        struct Quiet;
+        impl CastObserver for Quiet {
+            fn on_snapshot(&self, _: CastSnapshot) {}
+            fn on_notice(&self, _: CastNotice) {}
+            fn on_left(&self, _: CastLeft) {}
+            fn on_known_tvs(&self, _: Vec<KnownTv>) {}
+        }
+        let shared = Shared::new(Arc::new(Quiet), PathBuf::from("/nonexistent"), Box::new(Vec::new));
+        let runs: Vec<Vec<u64>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..6).map(|_| scope.spawn(|| (0..200).map(|_| shared.snapshot().seq).collect::<Vec<u64>>())).collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        // Each thread sees its own snapshots in increasing order, and no number is given twice.
+        assert!(runs.iter().all(|r| r.windows(2).all(|w| w[0] < w[1])));
+        let mut all: Vec<u64> = runs.into_iter().flatten().collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 1200);
+        // A leave is numbered from the same counter, so it orders against the snapshots around it.
+        let mut state = shared.lock();
+        assert!(shared.end_cast(&mut state, CastResume::Restore, 0.0, None, false).is_none(), "nothing to leave");
+        drop(state);
+        assert_eq!(shared.snapshot().seq, 1201);
+    }
+
     use super::*;
 
     fn adapter(name: &str, flags: &[&str], addresses: &[&str]) -> AdapterInfo {
