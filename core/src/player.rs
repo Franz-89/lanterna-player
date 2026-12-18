@@ -715,7 +715,7 @@ impl Player {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
             let played = plan.as_ref().map_or_else(|| path.to_path_buf(), |p| p.main.clone());
-            s.load_file(&mut f, path, None, plan)?;
+            s.load_file(&mut f, path, None, plan, false)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
                 // The entry names the file that plays (the `_10_` file when its pair cannot be used).
@@ -1025,7 +1025,7 @@ impl Player {
         let s = self.alive()?;
         let before = lock(&s.v360).projection;
         lock(&s.v360).override_ = choice;
-        let now = s.apply_projection(None);
+        let now = s.apply_projection(false);
         if now != before {
             *lock(&s.projection_notice) = Some(now);
             *lock(&s.wake) = true;
@@ -1220,7 +1220,7 @@ impl Shared {
 
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let plan = self.insta_plan(path);
-        let result = self.load_file(&mut lock(&self.file), path, playlist, plan);
+        let result = self.load_file(&mut lock(&self.file), path, playlist, plan, false);
         self.flush_resume();
         result
     }
@@ -1231,7 +1231,16 @@ impl Shared {
         insta360_open::plan(path, hardware)
     }
 
-    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>, plan: Option<insta360_open::OpenPlan>) -> Result<()> {
+    /// `same_recording`: the file stands in for the one that plays (the LRV preview, or the original
+    /// loaded again after it), so the manual projection choice stays.
+    fn load_file(
+        &self,
+        f: &mut FileCtx,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
+        plan: Option<insta360_open::OpenPlan>,
+        same_recording: bool,
+    ) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
@@ -1275,19 +1284,19 @@ impl Shared {
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
         }
-        // A manual projection choice applies to one file only.
+        // A manual projection choice applies to one recording only.
         let mut v = lock(&self.v360);
-        v.override_ = None;
+        if !same_recording {
+            v.override_ = None;
+        }
         v.detected = None;
         Ok(())
     }
 
     /// Brings mpv in line with the effective projection (override, else metadata, else flat) and
-    /// returns it. `reset_view` (always true when the projection changed) restarts the view from the
-    /// metadata direction.
-    /// Applies the projection the file and the user's override call for, looking at `view` (the
-    /// projection's initial direction when `None`).
-    fn apply_projection(&self, view: Option<ViewState>) -> Projection {
+    /// returns it. `keep_view`: the view stays where it is now (read under the same lock, so a turn
+    /// made just before is not lost), else it restarts from the projection's initial direction.
+    fn apply_projection(&self, keep_view: bool) -> Projection {
         let _serial = lock(&self.v360_apply);
         let (projection, view, was_active, level) = {
             let mut v = lock(&self.v360);
@@ -1295,7 +1304,7 @@ impl Shared {
                 Some(o) => o.to_projection(),
                 None => v.detected.unwrap_or_else(Projection::flat),
             };
-            v.view = view.map_or_else(|| ViewState::initial(&projection), ViewState::clamped);
+            v.view = if keep_view { v.view.clamped() } else { ViewState::initial(&projection) };
             v.projection = projection;
             (projection, v.view, v.active, v.level)
         };
@@ -1591,12 +1600,8 @@ impl Shared {
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.
-        let view = {
-            let mut v = lock(&self.v360);
-            v.detected = detected;
-            keeps_view.then_some(v.view)
-        };
-        let projection = self.apply_projection(view);
+        lock(&self.v360).detected = detected;
+        let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
@@ -1709,12 +1714,14 @@ impl Shared {
             preview: None,
         };
         // Read before the file lock: no lock is held while mpv is asked.
-        let carried = Carried::read(&self.mpv);
         let cast = self.read_cast_media().ok();
         let mut f = lock(&self.file);
         if f.generation != generation || f.preview.is_some() || f.preview_failed || !f.loaded {
             return false;
         }
+        // Read under the file lock, which `set_ab_loop` holds while it changes the loop, so the two
+        // ends read belong to one loop.
+        let carried = Carried::read(&self.mpv);
         // The path as mpv reports it for the loaded file, which is what the listener was told.
         let (position, reported) = {
             let st = lock(&self.state);
@@ -1723,16 +1730,13 @@ impl Shared {
         let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
         preview_plan.options = format!("start={position:.3}");
         let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
-        let override_ = lock(&self.v360).override_;
         let playlist = None;
-        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan)) {
+        // The manual projection choice belongs to the recording, not to the file mpv plays: it
+        // stays, and so does a choice made while the preview loads.
+        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan), true) {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
-        // Loading forgets a manual projection choice, which belongs to the recording, not to the
-        // file mpv plays: it is put back before the preview's load hook can read it (that hook
-        // takes the file lock first), so a choice made while the preview loads still wins.
-        lock(&self.v360).override_ = override_;
         f.preview = Some(PreviewSwitch {
             identity,
             size,
@@ -1759,13 +1763,11 @@ impl Shared {
         let main = plan.main.clone();
         plan.options = format!("{},start={position:.3}", plan.options);
         log::warn!("the LRV preview cannot play: loading {} again at {position:.1} s", main.display());
-        let override_ = lock(&self.v360).override_;
-        if let Err(e) = self.load_file(&mut f, &main, None, Some(plan)) {
+        // As for the preview: the projection choice made on the recording stays with it.
+        if let Err(e) = self.load_file(&mut f, &main, None, Some(plan), true) {
             log::warn!("cannot load the original again: {e}");
             return false;
         }
-        // As for the preview: the projection choice made on the recording stays with it.
-        lock(&self.v360).override_ = override_;
         // The slow verdict was acted on: no second one, no second preview.
         f.watch = None;
         f.preview_failed = true;
@@ -2098,20 +2100,18 @@ impl Shared {
                 st.subtitle_track = c.subtitle;
             }
             drop(st);
+            // Put back under the lock that marked the file loaded, so neither another load nor a
+            // loop the user sets meanwhile meets it half done, and before the listener hears of the
+            // file, so no command it sends meets the preview (or the original loaded again) without
+            // the loop and subtitles it had. The subtitles reach the listener as a track change
+            // after this event.
             let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
-            (info, carried, f.generation)
-        };
-        let (info, carried, generation) = info;
-        // Put back before the listener hears of the file, so no command it sends meets the preview
-        // (or the original loaded again) without the loop and subtitles it had. The subtitles reach
-        // the listener as a track change after this event.
-        if let Some(carried) = carried {
-            // Only onto the file it was taken for; the lock keeps another load from slipping in.
-            let f = lock(&self.file);
-            if f.generation == generation {
+            if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-        }
+            (info, f.generation)
+        };
+        let (info, generation) = info;
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         let notice = {
             let mut f = lock(&self.file);
