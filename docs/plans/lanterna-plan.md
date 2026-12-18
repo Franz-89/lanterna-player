@@ -938,12 +938,16 @@
 - [x] Passo 36: posizione di ripresa salvata quando la sessione finisce (uscita, spegnimento, fine sessione, `SIGTERM`/`SIGHUP`/`SIGINT`)
 - [x] Passo 37: interfaccia 3.O (menu contestuale riordinato con i sottomenu come Windows, pannello dei tasti generato dalla tabella dei tasti, conferme più chiare)
 - [x] Passo 38: funzioni di uso comune 3.P (ritardi di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, uscita audio, file recenti nella schermata vuota, più file trascinati come playlist, impostazioni in gruppi)
-- [ ] Passo 39: funzioni video 3.Q (riempi lo schermo, rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale, pannello playlist)
-- [ ] Passo 40: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli; `ffmpeg` con VideoToolbox; permesso di rete locale)
-- [ ] Passo 40b: `ffmpeg` da riga di comando dentro `Lanterna.app` (FFmpeg LGPL con codificatori aac/ac3, muxer mpegts/adts e VideoToolbox, compilato da `macos/tools/build-deps.sh`), così anche la build release converte per la TV i file che non riproduce così come sono
-- [ ] Passo 41: sottotitoli generati e tradotti in locale 3.R (whisper.cpp e llama.cpp con Metal, generazione avanti rispetto alla riproduzione, avanzamento, annullamento, traduzione, impostazioni)
+- [x] Passo 39: funzioni video 3.Q (riempi lo schermo, rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale, pannello playlist)
+- [x] Passo 40: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli; `ffmpeg` con VideoToolbox; permesso di rete locale)
+- [x] Passo 40b: `ffmpeg` da riga di comando dentro `Lanterna.app` (FFmpeg LGPL con codificatori aac/ac3, muxer mpegts/adts e VideoToolbox, compilato da `macos/tools/build-deps.sh`), così anche la build release converte per la TV i file che non riproduce così come sono
+- [x] Passo 41: sottotitoli generati e tradotti in locale 3.R (whisper.cpp e llama.cpp con Metal, generazione avanti rispetto alla riproduzione, avanzamento, annullamento, traduzione, impostazioni)
+- [ ] Passo 41b: pubblicare il runtime whisper per macOS (tag `whisper-runtime-4`, lavoro `build-macos` di `whisper-runtime.yml`) e fissarne dimensione e SHA-256 in `WHISPER_RUNTIME_MACOS_ARM64` di `core/src/speech/catalog.rs`
 - [x] Passo 42: file Insta360 e DJI Osmo 360 (lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi con icone, miniature, playlist, livellamento dell'orizzonte, sfera di orientamento al posto della bussola)
-- [ ] Passo 43: verifica finale della 4.E sul Mac: build release universale, giro completo a schermo con le funzioni nuove, test, documentazione
+- [x] Passo 43: verifica finale della 4.E sul Mac: build release universale, giro completo a schermo con le funzioni nuove, test, documentazione
+- Verifica finale (passo 43): `cargo test -p lanterna-core` passa tranne i 3 test noti sui campioni 360 (`integration.rs`); clippy nucleo e FFI senza avvisi; test FFI (110 + 2 + 16), `test_gen_strings.py` (8) e `swift test` (101) passano; `build.sh release` universale (eseguibile e `ffmpeg` incluso `x86_64 arm64`), l'app release riproduce un campione; giro a schermo con catture della sola finestra (schermata vuota con «Continua a guardare», pannello impostazioni, scorciatoie, playlist, tratto A-B, traduzione online, campione Insta360, tedesco senza troncature), nessuna differenza da correggere
+- Stringhe: tutte le chiavi sono presenti nelle 10 lingue (shared e `macos/i18n`); nessun segnaposto inglese nei file non inglesi (solo parole uguali come «Audio», «Video», «Format:»)
+- Da fare dopo: nessuna TV vera provata (il pulsante di trasmissione compare solo con una TV nota); firma Developer ID ancora da fare (4.C); portare 3.U, 3.N e 3.V–3.Z quando Windows le finisce
 
 ## Fase 5 — Rilascio
 
