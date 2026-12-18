@@ -124,7 +124,7 @@ impl Model {
                 let r = layout::audio_bar_rect(w, (h - a.top).max(0.0));
                 Rect::new(r.x, r.y + a.top, r.w, r.h)
             }
-            None => layout::bar_rect(w, h, self.panel_t, self.pip),
+            None => layout::bar_rect(w, h, self.reserve_t(), self.pip),
         }
     }
 
@@ -134,8 +134,25 @@ impl Model {
         if self.audio_compact() {
             w
         } else {
-            layout::content_width(w, self.panel_t)
+            layout::content_width(w, self.reserve_t())
         }
+    }
+
+    /// How far the side panel has pushed the video area aside: the wide shortcuts panel covers
+    /// the picture instead of squeezing it.
+    pub fn reserve_t(&self) -> f32 {
+        if matches!(self.panel, Some(Panel::Shortcuts(_))) {
+            0.0
+        } else {
+            self.panel_t
+        }
+    }
+
+    /// Width of the side panel in the current window.
+    pub fn panel_width(&self, w: f32) -> f32 {
+        self.panel
+            .as_ref()
+            .map_or(theme::SETTINGS_W, |p| p.width_for(w))
     }
 
     /// Brings what depends on the layer's size and on the side panel back in line: the width of
@@ -143,14 +160,14 @@ impl Model {
     pub fn sync_geometry(&mut self, w: f32, h: f32) {
         let bar_w = match self.audio.as_ref().filter(|a| a.compact) {
             Some(a) => layout::audio_bar_width(w, (h - a.top).max(0.0)),
-            None => layout::bar_width_with_panel(w, self.panel_t, self.pip),
+            None => layout::bar_width_with_panel(w, self.reserve_t(), self.pip),
         };
         if self.bar.width != bar_w {
             self.bar.set_width(bar_w);
         }
-        let height = layout::panel_rect(w, h, self.panel_top).h;
-        if let Some(panel) = self.panel.as_mut().filter(|p| p.height() != height) {
-            panel.set_height(height);
+        let height = layout::panel_rect(w, h, self.panel_top, self.panel_width(w)).h;
+        if let Some(panel) = self.panel.as_mut() {
+            panel.set_size(w, height);
         }
     }
 }
@@ -414,7 +431,12 @@ fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         draw_osd(p, m, cw, h);
     }
     if let Some(panel) = m.panel.as_ref().filter(|_| m.panel_t > 0.0) {
-        draw_panel(p, panel, m.panel_t, layout::panel_rect(w, h, m.panel_top));
+        draw_panel(
+            p,
+            panel,
+            m.panel_t,
+            layout::panel_rect(w, h, m.panel_top, m.panel_width(w)),
+        );
     }
 }
 

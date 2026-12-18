@@ -94,7 +94,9 @@ impl Inner {
     /// Where the panel sits when fully shown, in layer coordinates.
     fn panel_at(&self) -> Rect {
         let top = self.layer.read(|m| m.panel_top);
-        layout::panel_rect(self.layer.width() as f32, self.layer.height() as f32, top)
+        let w = self.layer.width() as f32;
+        let panel_w = self.layer.read(|m| m.panel_width(w));
+        layout::panel_rect(w, self.layer.height() as f32, top, panel_w)
     }
 
     /// Top of the panel: below the header bar while that is on screen.
@@ -172,7 +174,14 @@ impl Inner {
         if crate::window::is_pip() {
             return;
         }
-        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(height)));
+        // The widths come from Pango, once, so the long texts of other languages fit.
+        let widget = self.layer.upcast_ref::<gtk::Widget>().clone();
+        let measure = |text: &str, face: shortcuts::Face| match face {
+            shortcuts::Face::Cap => paint::text_width(&widget, text, Font::BUTTON),
+            shortcuts::Face::Desc => paint::text_width(&widget, text, Font::NOTE),
+        };
+        let width = ShortcutsPanel::width_for(self.layer.width() as f32);
+        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure)));
     }
 
     pub(super) fn open_about(self: &Rc<Self>) {
@@ -203,7 +212,7 @@ impl Inner {
         self.s.borrow_mut().panel_pressed = None;
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let top = self.panel_top();
-        let height = layout::panel_rect(w, h, top).h;
+        let height = layout::panel_rect(w, h, top, theme::SETTINGS_W).h;
         self.layer.start_a11y();
         self.layer.with(|m| {
             m.panel_top = top;

@@ -441,6 +441,12 @@ fn wrapped_layout(widget: &gtk::Widget, text: &str, font: Font, width: f32) -> p
     layout
 }
 
+/// Width of `text` in logical pixels, measured on `widget` (the layout is made for its screen).
+pub fn text_width(widget: &gtk::Widget, text: &str, font: Font) -> f32 {
+    let (w, _) = make_layout(widget, text, font).pixel_size();
+    w as f32
+}
+
 /// Height in logical pixels of `text` wrapped to `width`.
 pub fn wrapped_height(widget: &gtk::Widget, text: &str, font: Font, width: f32) -> f32 {
     let (_, h) = wrapped_layout(widget, text, font, width).pixel_size();

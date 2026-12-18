@@ -184,7 +184,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             out.push(bar_spec(m, widget, bar, panel.is_some()));
         }
         if let Some(view) = m.compass {
-            let r = compass::rect(layout::content_width(w, m.panel_t), m.panel_top);
+            let r = compass::rect(layout::content_width(w, m.reserve_t()), m.panel_top);
             let heading = crate::look360::heading_degrees(f64::from(view.yaw));
             let fov = crate::look360::fov_degrees(f64::from(view.fov));
             let mut s = Spec::new(Key::Compass, None, Role::Button, strings::reset_view(), r);
@@ -199,7 +199,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             out.push(s);
         }
     }
-    let at = layout::panel_rect(w, h, m.panel_top);
+    let at = layout::panel_rect(w, h, m.panel_top, m.panel_width(w));
     match panel {
         Some(Panel::Settings(s)) => settings_specs(s, at, &mut out),
         Some(Panel::About(a)) => about_specs(a, at, &mut out),
@@ -430,19 +430,18 @@ fn shortcuts_specs(s: &ShortcutsPanel, at: Rect, out: &mut Vec<Spec>) {
         parent,
         Role::Button,
         strings::shortcuts_close(),
-        ShortcutsPanel::close_rect(),
+        s.close_rect(),
     );
     close.focusable = true;
     close.focused = s.focus_visible;
     out.push(close);
-    let spoken = s.spoken_lines();
-    for (n, ((_, top, h), text)) in s.lines().into_iter().zip(spoken).enumerate() {
+    for (n, item) in s.items().into_iter().enumerate() {
         out.push(Spec::new(
             Key::ShortcutsLine(n),
             parent,
             Role::Label,
-            text,
-            s.line_rect(top, h),
+            item.name,
+            item.rect,
         ));
     }
 }
@@ -1365,8 +1364,8 @@ mod tests {
     fn shortcuts_panel_lists_the_close_button_then_headings_and_shortcuts() {
         strings::set_language(strings::Lang::En);
         let mut m = Model::default();
-        let panel = ShortcutsPanel::new(600.0);
-        let spoken = panel.spoken_lines();
+        let panel = ShortcutsPanel::new(700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
+        let spoken = panel.items();
         m.panel = Some(Panel::Shortcuts(panel));
         m.panel_open = true;
         let specs = describe(&m, 1280.0, 720.0);

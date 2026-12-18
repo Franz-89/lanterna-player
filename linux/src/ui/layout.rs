@@ -191,12 +191,12 @@ pub fn sub_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
 
 /// Where the side panel sits when fully shown: on the right edge, `top` below the window top (the
 /// header bar, when it is on screen), `SETTINGS_INSET` from the edges.
-pub fn panel_rect(client_w: f32, client_h: f32, top: f32) -> Rect {
+pub fn panel_rect(client_w: f32, client_h: f32, top: f32, panel_w: f32) -> Rect {
     let inset = theme::SETTINGS_INSET;
     Rect::new(
-        client_w - theme::SETTINGS_W - inset,
+        client_w - panel_w - inset,
         top + inset,
-        theme::SETTINGS_W,
+        panel_w,
         (client_h - top - 2.0 * inset).max(0.0),
     )
 }
