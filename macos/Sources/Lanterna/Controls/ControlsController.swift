@@ -12,9 +12,18 @@ final class ControlsController: NSObject {
     private unowned let window: PlayerWindow
     private var player: PlayerController?
 
-    private(set) var state = PlaybackState(
+    /// What the local player reports. While a TV is cast to, the player is paused behind the window.
+    private(set) var localState = PlaybackState(
         path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
         audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+    /// What the window shows and every command works from: the player's state, or the TV's while casting.
+    var state: PlaybackState { CastModel.overlay(localState, session: cast.session) }
+    /// TV casting: the list of TVs and the mode in which the window is a remote control.
+    private(set) lazy var cast: CastController = {
+        let cast = CastController(controls: self)
+        cast.onChange = { [weak self] in self?.castChanged() }
+        return cast
+    }()
     private(set) var info: MediaInfo?
     private(set) var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
@@ -90,10 +99,12 @@ final class ControlsController: NSObject {
     /// Starts following the player. State that arrived before the controls existed is picked up here.
     func connect(player: PlayerController) {
         self.player = player
-        if let current = player.currentState() { state = current }
+        if let current = player.currentState() { localState = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.cast = cast
+        cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
             // An audio file has no picture to look around in.
             guard let self, !isAudio else { return }
@@ -121,6 +132,8 @@ final class ControlsController: NSObject {
             return
         }
         info = loaded
+        // Another file than the one being cast: the TV stops and the new file plays here.
+        cast.fileLoaded(path: loaded.path)
         hasMedia = true
         isAudio = loaded.kind == .audio
         folder = player?.folderPosition()
@@ -195,14 +208,15 @@ final class ControlsController: NSObject {
     private func stateChanged(_ new: PlaybackState) {
         var new = new
         // While the volume slider is dragged it shows the pointer, not the player.
-        if volumeDragging { new.volume = state.volume }
-        let old = state
-        state = new
-        if hasMedia, old.paused != new.paused {
+        if volumeDragging { new.volume = localState.volume }
+        let old = localState
+        localState = new
+        // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
+        if hasMedia, old.paused != new.paused, !cast.isActive {
             if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
         }
-        if new.eofReached, !old.eofReached { showControls() }
+        if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
         syncBar()
         reschedule()
@@ -213,6 +227,7 @@ final class ControlsController: NSObject {
     private var bar: BottomBarView { view.bottomBar }
 
     private func syncBar() {
+        view.setCastStatus(CastModel.statusText(cast.session))
         bar.apply(BarModel(
             hasMedia: hasMedia,
             position: scrub ?? settling?.target ?? state.position,
@@ -224,6 +239,8 @@ final class ControlsController: NSObject {
             hasPrevious: canStep(forward: false),
             hasNext: canStep(forward: true),
             subtitlesOn: state.subtitleTrack != nil,
+            castAvailable: cast.isAvailable,
+            casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             chapters: info?.chapters.map(\.start) ?? []))
@@ -240,6 +257,7 @@ final class ControlsController: NSObject {
         }
         bar.onMute = { [weak self] in self?.toggleMute() }
         bar.onSubtitles = { [weak self] anchor in self?.showSubtitleMenu(from: anchor) }
+        bar.onCast = { [weak self] anchor in self?.showCastMenu(from: anchor) }
         bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
         bar.onRestore = { [weak self] in self?.window.leavePip() }
         bar.onClose = { [weak self] in self?.window.performClose(nil) }
@@ -275,7 +293,7 @@ final class ControlsController: NSObject {
 
     private func toggleMute() {
         let muted = !state.muted
-        state.muted = muted
+        localState.muted = muted
         player?.setMuted(muted)
         syncBar()
         osd(muted ? Strings.muted : Strings.unmuted)
@@ -283,7 +301,7 @@ final class ControlsController: NSObject {
 
     private func setVolume(_ fraction: Double) {
         let volume = (fraction * 100).rounded()
-        state.volume = volume
+        localState.volume = volume
         player?.setVolume(volume)
         syncBar()
         osd(Strings.volume(volume), announce: !volumeDragging)
@@ -418,6 +436,38 @@ final class ControlsController: NSObject {
         let before = settings
         change(&settings)
         if settings != before { player.updateSettings(settings) }
+    }
+
+    // MARK: TV casting
+
+    /// The player the cast commands and the resume go through.
+    var castPlayer: PlayerController? { player }
+    /// The title the TV shows: the file's title, and for audio the artist too.
+    var castTitle: String { view.videoArea.title.isEmpty ? URL(fileURLWithPath: info?.path ?? "").lastPathComponent : view.videoArea.title }
+    var castQuality: CastQuality { player?.settings?.castQuality ?? .auto }
+    var rememberedTvs: [KnownTv] { player?.settings?.castKnownTvs ?? [] }
+
+    /// A search finished: the list of remembered TVs goes into the settings, once, when it changed.
+    func rememberTvs(_ tvs: [KnownTv]) {
+        guard var settings = player?.settings, settings.castKnownTvs != tvs else { return }
+        settings.castKnownTvs = tvs
+        player?.updateSettings(settings)
+    }
+
+    /// The list of TVs or the cast mode changed: the bar and the status line are redrawn.
+    private func castChanged() {
+        syncBar()
+        reschedule()
+    }
+
+    func showControlsForCast() { showControls() }
+
+    private func showCastMenu(from anchor: NSView) {
+        menuOpen = true
+        reschedule()
+        cast.showMenu(from: anchor)
+        menuOpen = false
+        activity()
     }
 
     // MARK: Subtitles menu

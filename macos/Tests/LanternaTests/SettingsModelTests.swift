@@ -8,7 +8,7 @@ final class SettingsModelTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
         edit(&s)
         return s
     }
@@ -40,7 +40,7 @@ final class SettingsModelTests: XCTestCase {
     func testRowsAreInTheGroupsOfTheWindowsPanel() {
         let rows = SettingsRows.rows(for: settings())
         XCTAssertEqual(rows.map(\.id), [
-            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep,
+            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .castQuality,
             .audioLanguage, .clearerDialogue, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
             .uiLanguage, .windowSize,
@@ -51,8 +51,9 @@ final class SettingsModelTests: XCTestCase {
         let playback = index(.rememberPosition, in: rows), recent = index(.rememberRecent, in: rows)
         XCTAssertEqual(p.rowTop(playback), Theme.settingsHeaderH + 30)
         XCTAssertEqual(p.rowTop(recent) - p.rowTop(playback), Theme.settingsSwitchRowH)
-        let audio = index(.audioLanguage, in: rows), seek = index(.seekStep, in: rows)
-        XCTAssertEqual(p.rowTop(audio) - p.rowTop(seek), Theme.settingsRowH + 30)
+        let audio = index(.audioLanguage, in: rows), cast = index(.castQuality, in: rows), seek = index(.seekStep, in: rows)
+        XCTAssertEqual(p.rowTop(cast) - p.rowTop(seek), Theme.settingsRowH)
+        XCTAssertEqual(p.rowTop(audio) - p.rowTop(cast), rows[cast].height + 30)
         let window = index(.windowSize, in: rows)
         XCTAssertEqual(rows[window].height, Theme.settingsRowH + 18, "the hint of the window size takes a line")
         XCTAssertEqual(p.controlRect(window).minY - (p.rowTop(window) - p.scroll), 25 + 18)
@@ -94,7 +95,7 @@ final class SettingsModelTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true)
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [])
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -205,7 +206,7 @@ final class SettingsGeometryTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
         panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
@@ -249,7 +250,7 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true))
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: []))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
         window.contentView!.addSubview(panel)

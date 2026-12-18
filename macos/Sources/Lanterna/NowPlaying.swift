@@ -119,7 +119,8 @@ final class NowPlaying: NSObject {
 
     private func setPaused(_ paused: Bool) -> MPRemoteCommandHandlerStatus {
         guard snapshot.hasMedia else { return .noActionableNowPlayingItem }
-        controller?.run("media key") { try $0.setPaused(paused: paused) }
+        // While a TV is cast to, the play and pause keys act on the TV (see `PlayerController`).
+        if paused { controller?.pause() } else { controller?.play() }
         return .success
     }
 

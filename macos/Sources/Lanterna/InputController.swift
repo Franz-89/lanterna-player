@@ -82,7 +82,7 @@ final class InputController {
         case .seekSeconds(let seconds): seek(seconds)
         case .frameOrMinute(let forward):
             // Audio has no frames: a minute either way, paused or not (as on Windows).
-            if controls.state.paused, !controls.isAudio {
+            if controls.state.paused, !controls.isAudio, !controls.cast.isActive {
                 player.frameStep(forward: forward)
                 controls.osd(forward ? Strings.frameForward : Strings.frameBack)
             } else {
