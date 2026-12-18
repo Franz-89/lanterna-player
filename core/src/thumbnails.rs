@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
-use crate::insta360::{self, Layout};
+use crate::insta360::{self, Layout, TrailerInfo};
 use crate::insta360_open::mpv_quote;
 use crate::projection::{DualFisheye, FisheyeLens};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
@@ -301,9 +301,9 @@ fn insta360_filter(path: &Path) -> Option<String> {
     }
     let info = insta360::inspect(path)?;
     let track = info.video_tracks.first()?;
-    let lenses = match info.trailer.and_then(|t| t.calibration) {
-        Some(cal) => DualFisheye::from_calibration(&cal),
-        None => DualFisheye::nominal(200.0),
+    let lenses = match info.trailer {
+        Some(TrailerInfo { model, calibration: Some(cal), .. }) => DualFisheye::from_calibration(model.as_deref(), &cal),
+        _ => DualFisheye::nominal(200.0),
     };
     // A `_10_` file shows lens 2 on its own; everything else starts with lens 1.
     let second = matches!(info.layout, Layout::PairOfFiles { .. }) && insta360::is_second_lens_file(path);

@@ -109,12 +109,19 @@ impl Calibration {
     /// to the right of lens 0, so lens 1's `cx` has `eq_height` subtracted before everything is scaled
     /// by `video_side / eq_height`. Angles are not scaled. A `lens` above 1 is treated as 1.
     pub fn scaled(&self, lens: usize, video_side: u32) -> LensCalibration {
+        let l = self.in_own_image(lens);
+        let s = f64::from(video_side) / f64::from(self.eq_height);
+        LensCalibration { radius: l.radius * s, cx: l.cx * s, cy: l.cy * s, angles: l.angles }
+    }
+
+    /// The calibration of `lens` (0 or 1; above 1 is treated as 1) in the sensor space, with lens 1's
+    /// offset of one lens side (`eq_height`) removed so the centre lies inside the lens's own image.
+    /// The one place that knows about that offset.
+    pub fn in_own_image(&self, lens: usize) -> LensCalibration {
         let lens = lens.min(1);
         let l = self.lenses[lens];
-        let h = f64::from(self.eq_height);
-        let s = f64::from(video_side) / h;
-        let cx = if lens == 1 { l.cx - h } else { l.cx };
-        LensCalibration { radius: l.radius * s, cx: cx * s, cy: l.cy * s, angles: l.angles }
+        let cx = if lens == 1 { l.cx - f64::from(self.eq_height) } else { l.cx };
+        LensCalibration { cx, ..l }
     }
 }
 
