@@ -67,13 +67,13 @@ impl Inner {
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
         }
+        // Held keys repeat the press: remember which are down to tell the repeats from presses.
+        let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
         // An open panel takes its keys first; the others keep their meaning.
-        if self.panel_open() && self.panel_key(key, keycode, state) {
+        if self.panel_open() && self.panel_key(key, keycode, state, repeat) {
             self.activity();
             return glib::Propagation::Stop;
         }
-        // Held keys repeat the press: remember which are down to tell the repeats from presses.
-        let repeat = !self.s.borrow_mut().held.insert(key.to_lower().into_glib());
         self.activity();
         if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
             return glib::Propagation::Proceed;
@@ -344,10 +344,12 @@ impl Inner {
         } else if forward {
             self.cast_leave_for_new_file();
             self.clear_ab_loop();
+            self.s.borrow_mut().loading = true;
             self.controller.next_in_folder();
         } else {
             self.cast_leave_for_new_file();
             self.clear_ab_loop();
+            self.s.borrow_mut().loading = true;
             self.controller.previous_in_folder();
         }
     }

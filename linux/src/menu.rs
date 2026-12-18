@@ -245,6 +245,8 @@ pub struct MenuState {
     pub repeat: Repeat,
     pub ab_loop: AbLoop,
     pub can_repeat_ab: bool,
+    /// Another file is being opened: what depends on the open file waits for it.
+    pub loading: bool,
     /// Files in the playlist of the open file.
     pub playlist_count: usize,
     pub shuffled: bool,
@@ -508,7 +510,7 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 pub fn build(s: &MenuState) -> Vec<Entry> {
     let video = s.has_media && !s.audio_file;
     // Fill screen and rotation do not apply to a sphere, which has its own view.
-    let flat_video = video && !s.is_360;
+    let flat_video = video && !s.is_360 && !s.loading;
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
@@ -659,13 +661,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Action::ToggleShuffle,
             strings::text(strings::Key::MenuShuffle),
             s.shuffled,
-            s.has_media && s.playlist_count > 1,
+            s.has_media && !s.loading && s.playlist_count > 1,
             None,
         ),
         plain(
             Action::OpenPlaylist,
             strings::text(strings::Key::PlaylistTitle),
-            s.has_media && s.playlist_count > 0 && !s.pip,
+            s.has_media && !s.loading && s.playlist_count > 0 && !s.pip,
             Some("<Control>p"),
         ),
     ];
@@ -1301,6 +1303,24 @@ mod tests {
             assert!(!enabled(&e, &Action::ToggleFillScreen));
             assert!(!enabled(&e, &Action::Rotate(90)));
         }
+    }
+
+    #[test]
+    fn what_needs_the_open_file_waits_while_another_loads() {
+        let mut s = state();
+        s.can_repeat_ab = true;
+        s.playlist_count = 3;
+        let e = build(&s);
+        assert!(enabled(&e, &Action::ToggleFillScreen));
+        assert!(enabled(&e, &Action::Rotate(90)));
+        assert!(enabled(&e, &Action::ToggleShuffle));
+        assert!(enabled(&e, &Action::OpenPlaylist));
+        s.loading = true;
+        let e = build(&s);
+        assert!(!enabled(&e, &Action::ToggleFillScreen));
+        assert!(!enabled(&e, &Action::Rotate(90)));
+        assert!(!enabled(&e, &Action::ToggleShuffle));
+        assert!(!enabled(&e, &Action::OpenPlaylist));
     }
 
     #[test]

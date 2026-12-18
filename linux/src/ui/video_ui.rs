@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+use lanterna_core::settings::WindowSize;
+
 use super::Inner;
 use super::model::AbLoop;
 use crate::strings::{self, Key};
@@ -25,7 +27,11 @@ pub(super) fn ab_text(ab: AbLoop) -> String {
 impl Inner {
     /// A-B repeat needs a file with a length, and is not offered while a TV plays it.
     pub(super) fn can_repeat_ab(&self) -> bool {
-        self.s.borrow().wanted && !self.cast_active() && self.controller.state().duration > 0.0
+        let ready = {
+            let s = self.s.borrow();
+            s.wanted && !s.loading
+        };
+        ready && !self.cast_active() && self.controller.state().duration > 0.0
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.
@@ -45,7 +51,14 @@ impl Inner {
             return;
         };
         let st = self.controller.state();
-        let position = self.shown_position(&st).clamp(0.0, st.duration);
+        // As on Windows: the last committed seek target while the player catches up, never the
+        // pointer of a drag in progress.
+        let position = self
+            .s
+            .borrow()
+            .seek_shown
+            .map_or(st.position, |(target, _)| target)
+            .clamp(0.0, st.duration);
         let old = self.s.borrow().ab_loop;
         let new = old.advance(position);
         self.s.borrow_mut().ab_loop = new;
@@ -63,7 +76,7 @@ impl Inner {
 
     /// Z: the picture fills the window, cropping what does not fit.
     pub(super) fn toggle_fill_screen(self: &Rc<Self>) {
-        if self.is_audio() || self.is_360() {
+        if self.is_audio() || self.is_360() || self.s.borrow().loading {
             return;
         }
         let enabled = {
@@ -84,7 +97,7 @@ impl Inner {
 
     /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
     pub(super) fn rotate_video(&self, degrees: u32) {
-        if self.is_audio() || self.is_360() {
+        if self.is_audio() || self.is_360() || self.s.borrow().loading {
             return;
         }
         self.controller.rotate(degrees);
@@ -101,7 +114,10 @@ impl Inner {
                 s.thumb_aspect = w as f32 / h as f32;
             }
         }
-        self.refit_pip();
+        // Under Custom the window is the user's: the compact window keeps its size too.
+        if self.controller.settings().window_size != WindowSize::Custom {
+            self.refit_pip();
+        }
         self.osd(
             move || strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
             theme::OSD_HOLD,
@@ -110,11 +126,16 @@ impl Inner {
 
     /// The menu entry: shuffle on or off for the playlist; the state is read back from the player.
     pub(super) fn toggle_shuffle(self: &Rc<Self>) {
-        let (wanted, count, shuffled) = {
+        let (wanted, loading, count, shuffled) = {
             let s = self.s.borrow();
-            (s.wanted, s.folder.map_or(0, |(_, count)| count), s.shuffled)
+            (
+                s.wanted,
+                s.loading,
+                s.folder.map_or(0, |(_, count)| count),
+                s.shuffled,
+            )
         };
-        if !wanted || count < 2 {
+        if !wanted || loading || count < 2 {
             return;
         }
         let enabled = !shuffled;

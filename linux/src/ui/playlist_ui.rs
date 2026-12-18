@@ -9,7 +9,6 @@ use gtk::prelude::WidgetExt;
 use super::Inner;
 use super::panel::Panel;
 use super::playlist::{Outcome, PanelKey, PlaylistPanel};
-use crate::theme;
 
 impl Inner {
     /// Ctrl+P and the menu: opens the playlist, or closes it when it is the panel showing.
@@ -26,8 +25,11 @@ impl Inner {
     }
 
     pub(super) fn open_playlist(self: &Rc<Self>) {
-        if crate::window::is_pip() || !self.s.borrow().wanted {
-            return;
+        {
+            let s = self.s.borrow();
+            if crate::window::is_pip() || !s.wanted || s.loading {
+                return;
+            }
         }
         let Some(list) = self
             .controller
@@ -38,9 +40,10 @@ impl Inner {
             return;
         };
         let (paths, current) = (list.items().to_vec(), list.index());
+        let width = self.layer.width() as f32;
         self.show_panel(|height| {
             Panel::Playlist(PlaylistPanel::new(
-                theme::SETTINGS_W,
+                PlaylistPanel::width_for(width),
                 height,
                 paths,
                 current,
@@ -65,6 +68,18 @@ impl Inner {
                 _ => false,
             });
             if changed {
+                // A press that began on a row of the old order must not play another file when the
+                // button goes up (the row highlight was already dropped by the panel).
+                let mut s = self.s.borrow_mut();
+                if matches!(
+                    s.panel_pressed,
+                    Some(super::panel_ui::PanelPart::Playlist(
+                        super::playlist::Part::File(_)
+                    ))
+                ) {
+                    s.panel_pressed = None;
+                }
+                drop(s);
                 self.layer.queue_draw();
             }
         }
@@ -89,13 +104,14 @@ impl Inner {
         let Some(path) = path else { return };
         self.cast_leave_for_new_file();
         self.clear_ab_loop();
+        self.s.borrow_mut().loading = true;
         let at_end = self.controller.state().eof_reached;
         self.controller.play_playlist_item(index, path, at_end);
     }
 
     /// A key while the playlist panel is open. Only the keys of a list are taken; Space and Enter
     /// act on a row only once the keyboard ring is showing (otherwise Space keeps pausing).
-    pub(super) fn playlist_key(self: &Rc<Self>, key: gdk::Key, shift: bool) -> bool {
+    pub(super) fn playlist_key(self: &Rc<Self>, key: gdk::Key, shift: bool, repeat: bool) -> bool {
         let key = match key {
             gdk::Key::Up | gdk::Key::KP_Up => PanelKey::Line(-1),
             gdk::Key::Down | gdk::Key::KP_Down => PanelKey::Line(1),
@@ -116,6 +132,10 @@ impl Inner {
             }
             _ => return false,
         };
+        // Tab and the activation keys act once per press; holding them does not repeat.
+        if repeat && matches!(key, PanelKey::Tab { .. } | PanelKey::Activate) {
+            return true;
+        }
         let outcome = self.layer.with(|m| match &mut m.panel {
             Some(Panel::Playlist(panel)) => panel.key(key),
             _ => Outcome::None,

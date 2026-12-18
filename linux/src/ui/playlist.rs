@@ -108,8 +108,16 @@ impl PlaylistPanel {
         true
     }
 
-    pub fn set_height(&mut self, height: f32) {
-        if height != self.height {
+    /// Width of the panel in a window `client_w` wide: the usual side panel width, less the room
+    /// the insets take when the window is narrower (the compact audio window).
+    pub fn width_for(client_w: f32) -> f32 {
+        theme::SETTINGS_W.min((client_w - 2.0 * theme::SETTINGS_INSET).max(0.0))
+    }
+
+    /// The window changed size: the rows follow the new width and height.
+    pub fn set_size(&mut self, width: f32, height: f32) {
+        if width != self.width || height != self.height {
+            self.width = width;
             self.height = height;
             self.reveal_selection();
         }
@@ -333,6 +341,20 @@ pub(super) mod tests {
         (0..len)
             .map(|i| PathBuf::from(format!("folder/file {i}.mp4")))
             .collect()
+    }
+
+    #[test]
+    fn the_panel_is_never_wider_than_the_window_less_its_insets() {
+        assert_eq!(PlaylistPanel::width_for(1280.0), theme::SETTINGS_W);
+        assert_eq!(
+            PlaylistPanel::width_for(theme::AUDIO_MIN_W as f32),
+            theme::AUDIO_MIN_W as f32 - 2.0 * theme::SETTINGS_INSET
+        );
+        assert_eq!(PlaylistPanel::width_for(10.0), 0.0);
+        let mut p = PlaylistPanel::new(theme::SETTINGS_W, 400.0, paths(3), 0);
+        p.set_size(336.0, 400.0);
+        assert!(p.close_rect().right() <= 336.0);
+        assert!(p.list_rect().right() <= 336.0);
     }
 
     #[test]

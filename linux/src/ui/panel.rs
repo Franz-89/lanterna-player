@@ -29,7 +29,7 @@ impl Panel {
             Panel::Settings(p) => p.set_height(height),
             Panel::About(p) => p.set_height(height),
             Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
-            Panel::Playlist(p) => p.set_height(height),
+            Panel::Playlist(p) => p.set_size(PlaylistPanel::width_for(client_w), height),
         }
     }
 
@@ -38,6 +38,7 @@ impl Panel {
     pub fn width_for(&self, client_w: f32) -> f32 {
         match self {
             Panel::Shortcuts(_) => ShortcutsPanel::width_for(client_w),
+            Panel::Playlist(_) => PlaylistPanel::width_for(client_w),
             _ => theme::SETTINGS_W,
         }
     }

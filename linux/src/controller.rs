@@ -50,6 +50,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What the core reported, waiting for the main loop.
 enum Raw {
+    /// A request to play another file of the folder or list came to nothing (no file loads).
+    NotOpened,
     State(PlaybackState),
     Loaded(MediaInfo),
     Tracks(Vec<Track>),
@@ -288,6 +290,8 @@ pub enum Update {
     State,
     /// A file is being opened: the empty state gives way to the video.
     Opening,
+    /// A request to switch to another file of the folder or list came to nothing: no file loads.
+    NotOpened,
     /// A file was loaded: [`Controller::media`] and [`Controller::tracks`].
     Loaded(MediaInfo),
     /// The track list changed: [`Controller::tracks`].
@@ -620,6 +624,7 @@ impl Controller {
                     }
                 }
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
+                Raw::NotOpened => self.notify(&Update::NotOpened),
                 Raw::Rotated {
                     path,
                     degrees,
@@ -980,7 +985,11 @@ impl Controller {
         self.run("jump to playlist item", None, move |p| {
             match p.play_playlist_item(index, &path) {
                 Ok(true) if at_end => p.set_paused(false),
-                Ok(_) => Ok(()),
+                Ok(true) => Ok(()),
+                Ok(false) => {
+                    bridge.push(Raw::NotOpened);
+                    Ok(())
+                }
                 Err(e) => {
                     bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
                     Err(e)
@@ -990,23 +999,29 @@ impl Controller {
     }
 
     pub fn next_in_folder(&self) {
-        self.run("next file", None, |p| p.next_in_folder().map(|_| ()));
+        let bridge = self.bridge.clone();
+        self.run("next file", None, move |p| {
+            switched(&bridge, p.next_in_folder())
+        });
     }
 
     /// Next file of the folder, playing at once (mpv pauses at the end of a file, also when the
     /// shell moves on): what repeating the folder does at the end of the last file.
     pub fn next_in_folder_playing(&self) {
-        self.run("next file", None, |p| {
-            if p.next_in_folder()? {
+        let bridge = self.bridge.clone();
+        self.run("next file", None, move |p| {
+            let moved = p.next_in_folder();
+            if matches!(moved, Ok(true)) {
                 p.set_paused(false)?;
             }
-            Ok(())
+            switched(&bridge, moved)
         });
     }
 
     pub fn previous_in_folder(&self) {
-        self.run("previous file", None, |p| {
-            p.previous_in_folder().map(|_| ())
+        let bridge = self.bridge.clone();
+        self.run("previous file", None, move |p| {
+            switched(&bridge, p.previous_in_folder())
         });
     }
 
@@ -1367,5 +1382,21 @@ impl Controller {
             }
         }
         self.write_settings();
+    }
+}
+
+/// The result of asking the player for another file: when none was started the interface is told,
+/// as it expects a file to load.
+fn switched(bridge: &Arc<Bridge>, moved: CoreResult<bool>) -> CoreResult<()> {
+    match moved {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            bridge.push(Raw::NotOpened);
+            Ok(())
+        }
+        Err(e) => {
+            bridge.push(Raw::NotOpened);
+            Err(e)
+        }
     }
 }
