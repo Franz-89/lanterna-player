@@ -380,6 +380,9 @@ fn video_rotation_includes_the_files_own_rotation_metadata() {
         }
         let f = start(&dll, |c| c.settings.remember_position = false);
         let info = open_and_wait(&f, media);
+        // The decoder reports the rotation from its first frame on, which can come after the load
+        // event on a busy machine.
+        wait_for(20, "first decoded frame", || f.player.mpv_property("video-dec-params/rotate").is_ok());
         let source = f.player.source_rotation().unwrap();
         assert!(matches!(source, 90 | 270), "source rotation {source}");
         assert_eq!(info.video_rotation, source);
