@@ -631,7 +631,10 @@
 - [x] Miniature della barra di avanzamento: ritaglio dritto di un obiettivo, non i due cerchi
 - [x] Windows: trascinamento, zoom, bussola e voce di menu di 3.D anche per il doppio fisheye; avviso chiaro se manca il file gemello (la panoramica mostra solo la metà dell'obiettivo presente, il resto nero)
 - [x] Verifica: test e clippy; prova nell'app con file veri (ONE X2, X3, ONE RS, X5, anteprima LRV) e video normali dopo un `.insv`; X3 e ONE X2 a piena velocità senza fotogrammi persi, X5 con avviso dopo il rallentamento
+- [ ] Sistemare i punti minori rimasti dalla revisione finale (anteprima LRV che non si apre, avviso in ritardo sul file successivo, letture di file sul thread degli eventi, trasmissione durante l'anteprima, file a due tracce con una lente inutilizzabile, calcoli doppi nello shader, aggiustamenti per camera legati anche al modello, campioni deterministici, lettura anticipata del X5)
+- [ ] Avvisi con icona: triangolo giallo per gli avvisi, simbolo rosso per gli errori (file che non si apre, ecc.), testo e icona leggibili anche col contrasto elevato
 - [ ] Livellare l'orizzonte (il X5 esce inclinato senza giroscopio): almeno un livellamento fisso dall'accelerometro
+- [ ] Al posto della bussola, nei video a 360° una piccola sfera con i tre assi che mostra dove si guarda
 - [ ] Release e sito aggiornati
 
 ### 3.T Altri formati delle videocamere
