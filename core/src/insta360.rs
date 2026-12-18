@@ -19,7 +19,7 @@
 //! 3 = firmware and 5 = the calibration string (see [`parse_calibration`]).
 //!
 //! Nothing here can fail loudly: every reader returns `None` on garbage, truncated or oversized
-//! input, and the amount read is bounded (the whole trailer scan reads at most 8 MiB).
+//! input, and the amount read is bounded (a trailer read takes at most 8 MiB: a 1 MiB metadata record plus two 3 MiB scan windows).
 
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -38,7 +38,7 @@ const MAX_METADATA: u64 = 1024 * 1024;
 /// Records walked at most (one per record type).
 const MAX_RECORDS: usize = 256;
 /// Bytes read from each end of the trailer by the fallback scan.
-const SCAN_WINDOW: u64 = 4 * 1024 * 1024;
+const SCAN_WINDOW: u64 = 3 * 1024 * 1024;
 /// Record id of the metadata protobuf.
 const RECORD_METADATA: u8 = 1;
 
@@ -335,11 +335,14 @@ fn scan_calibration(buf: &[u8]) -> Option<Calibration> {
 
 fn scan_model(buf: &[u8]) -> Option<String> {
     const KEY: &[u8] = b"Insta360 ";
-    let at = buf.windows(KEY.len()).position(|w| w == KEY)?;
-    let rest = &buf[at..];
-    let n = rest.iter().take(64).take_while(|b| (0x20..0x7f).contains(*b)).count();
-    let s = std::str::from_utf8(&rest[..n]).ok()?.trim();
-    (s.len() > KEY.len() - 1).then(|| s.to_owned())
+    // "Insta360 " followed by 2..=32 printable ASCII characters, then a non-printable byte (the next
+    // protobuf tag) or the end of the buffer.
+    buf.windows(KEY.len()).enumerate().filter(|(_, w)| *w == KEY).find_map(|(at, _)| {
+        let tail = &buf[at + KEY.len()..];
+        let n = tail.iter().take_while(|b| (0x20..0x7f).contains(*b)).count();
+        let name = std::str::from_utf8(&tail[..n]).ok()?.trim_end();
+        (2..=32).contains(&name.len()).then(|| format!("Insta360 {name}"))
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -727,7 +730,6 @@ mod tests {
 
         // Pair: primary has the trailer.
         let p00 = write("VID_20231218_150323_00_022.insv", with_trailer(&with_audio, std::slice::from_ref(&meta), 3));
-        let p10_missing = dir.join("VID_20231218_150323_10_022.insv");
         let i = inspect(&p00).expect("pair");
         assert_eq!(i.layout, Layout::PairOfFiles { primary: p00.clone(), twin: None });
         assert!(i.has_audio && i.trailer.is_some());
@@ -743,9 +745,11 @@ mod tests {
         let i = inspect(&p10).unwrap();
         assert_eq!(i.layout, Layout::PairOfFiles { primary: p10.clone(), twin: None });
         assert!(i.trailer.is_none());
-        let _ = p10_missing;
 
         // Two tracks in one file.
+        // An X5-style name (`_00_`) holding two tracks is one file, not a pair.
+        let x5 = write("VID_20250416_143628_00_005.insv", with_trailer(&video(2), std::slice::from_ref(&meta), 3));
+        assert_eq!(inspect(&x5).unwrap().layout, Layout::TwoTracks);
         let two = write("VID_20250416_143628_00_005b.insv", with_trailer(&video(2), std::slice::from_ref(&meta), 3));
         assert_eq!(inspect(&two).unwrap().layout, Layout::TwoTracks);
         // Side-by-side preview.

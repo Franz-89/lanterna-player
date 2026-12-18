@@ -254,7 +254,8 @@ pub(crate) fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64
         }
         n => (n, 8),
     };
-    if size < hdr {
+    // `end()` is `pos + size`: a size that overflows it would panic in debug builds.
+    if size < hdr || pos.checked_add(size).is_none() {
         return None;
     }
     Some(BoxHdr { pos, size, kind, hdr })
@@ -764,6 +765,18 @@ mod tests {
 
     fn detect_bytes(b: &[u8]) -> Option<Projection> {
         detect_reader(&mut Cursor::new(b), b.len() as u64)
+    }
+
+    #[test]
+    fn mp4_box_with_a_64_bit_size_that_overflows_is_rejected_without_panic() {
+        let mut huge = vec![0, 0, 0, 1];
+        huge.extend_from_slice(b"free");
+        huge.extend_from_slice(&u64::MAX.to_be_bytes());
+        let ftyp = bx(b"ftyp", b"isom\0\0\0\0isom");
+        let b = [ftyp.clone(), huge].concat();
+        assert!(detect_bytes(&b).is_none());
+        let n = b.len() as u64;
+        assert!(box_header(&mut Cursor::new(&b), ftyp.len() as u64, n, n).is_none());
     }
 
     #[test]
