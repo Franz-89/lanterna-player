@@ -230,6 +230,12 @@ struct InstaFile {
     size: Option<(u32, u32)>,
 }
 
+impl InstaFile {
+    fn from_plan(plan: Option<&insta360_open::OpenPlan>) -> InstaFile {
+        plan.map_or_else(InstaFile::default, |p| InstaFile { merged: p.merged, missing_twin: p.missing_twin, size: p.merged_size })
+    }
+}
+
 /// State of the 360 degree mode (see [`crate::view360`]).
 struct V360 {
     /// Manual choice for the current file (cleared when another file is loaded).
@@ -541,6 +547,7 @@ impl Player {
     /// Plays the selected row without replacing its playlist. Stale rows are ignored.
     pub fn play_playlist_item(&self, index: usize, path: &Path) -> Result<bool> {
         let s = self.alive()?;
+        let plan = s.insta_plan(path);
         {
             let mut f = lock(&s.file);
             let Some(playlist) = &f.playlist else { return Ok(false) };
@@ -550,7 +557,7 @@ impl Player {
             if !path.is_file() {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
-            s.load_file(&mut f, path, None)?;
+            s.load_file(&mut f, path, None, plan)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
             }
@@ -998,29 +1005,36 @@ fn source_rotation(mpv: &Mpv) -> u32 {
 
 impl Shared {
     fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let result = self.load_file(&mut lock(&self.file), path, playlist);
+        let plan = self.insta_plan(path);
+        let result = self.load_file(&mut lock(&self.file), path, playlist, plan);
         self.flush_resume();
         result
     }
 
-    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
+    /// How to open `path` if it is an Insta360 file. Reads the files, so it runs before `file` is locked.
+    fn insta_plan(&self, path: &Path) -> Option<insta360_open::OpenPlan> {
+        let hardware = lock(&self.settings).hardware_decoding;
+        insta360_open::plan(path, hardware)
+    }
+
+    fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>, plan: Option<insta360_open::OpenPlan>) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
-        self.record_resume(f);
         // Insta360 files load as one picture with both lenses; any other file loads with no options.
-        let plan = insta360_open::plan(path, lock(&self.settings).hardware_decoding);
         let target = plan.as_ref().map_or(path, |p| p.main.as_path());
-        match plan.as_ref().filter(|p| !p.options.is_empty()) {
-            Some(plan) => self.mpv.command(&["loadfile", path_str(&plan.main)?, "replace", "-1", &plan.options])?,
-            None => self.mpv.command(&["loadfile", path_str(target)?, "replace"])?,
+        let target_str = path_str(target)?;
+        self.record_resume(f);
+        f.insta = InstaFile::from_plan(plan.as_ref());
+        let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
+            Some(plan) => self.mpv.command(&["loadfile", target_str, "replace", "-1", &plan.options]),
+            None => self.mpv.command(&["loadfile", target_str, "replace"]),
+        };
+        if let Err(e) = loaded {
+            // Nothing of the plan applies to a file that did not load.
+            f.insta = InstaFile::default();
+            return Err(e);
         }
-        f.insta = plan.as_ref().map_or_else(InstaFile::default, |p| InstaFile {
-            merged: p.merged,
-            missing_twin: p.missing_twin,
-            size: p.merged_size,
-        });
-        f.generation += 1;
         f.loaded = false;
         f.key = None;
         f.guard = None;
@@ -1851,6 +1865,12 @@ fn subtitle_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_without_an_insta360_plan_has_no_merged_state() {
+        let none = InstaFile::from_plan(None);
+        assert!(!none.merged && !none.missing_twin && none.size.is_none());
+    }
 
     fn map(items: Vec<(&str, MpvNode)>) -> MpvNode {
         MpvNode::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())

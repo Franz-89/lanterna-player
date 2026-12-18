@@ -56,57 +56,66 @@ pub(crate) fn plan(path: &Path, hardware_decoding: bool) -> Option<OpenPlan> {
         return None;
     }
     let info = insta360::inspect(path)?;
-    build(path, &info, hardware_decoding, |twin| insta360::inspect(twin).map(|i| i.video_tracks))
+    build(path, &info, hardware_decoding, insta360::inspect)
 }
 
-/// [`plan`] on an already inspected file; `twin_tracks` reads the video tracks of the other file of a pair.
+/// [`plan`] on an already inspected file; `inspect_other` reads the other file of a pair.
 fn build(
     opened: &Path,
     info: &InsvInfo,
     hardware_decoding: bool,
-    twin_tracks: impl FnOnce(&Path) -> Option<Vec<insta360::VideoTrack>>,
+    inspect_other: impl FnOnce(&Path) -> Option<InsvInfo>,
 ) -> Option<OpenPlan> {
     let hwdec = if hardware_decoding { HWDEC_COPY } else { "no" };
-    let audio = if info.has_audio { GRAPH_AUDIO } else { "" };
-    let graph = |video: &str| format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{video}{audio}")));
     let first = info.video_tracks.first()?;
-    match &info.layout {
-        Layout::SideBySide => Some(OpenPlan { main: opened.to_path_buf(), options: String::new(), missing_twin: false, merged_size: None, merged: false }),
-        Layout::TwoTracks => {
-            let second = info.video_tracks.get(1)?;
-            if (first.width, first.height) != (second.width, second.height) {
-                return None;
-            }
-            Some(OpenPlan {
-                main: opened.to_path_buf(),
-                options: graph(GRAPH_TWO_VIDEOS),
-                missing_twin: false,
-                merged_size: Some((first.width * 2, first.height)),
-                merged: true,
-            })
-        }
-        Layout::PairOfFiles { primary, twin: Some(twin) } => {
-            // The lens images must have the same size or the graph cannot join them.
-            let other = twin_tracks(if twin == opened { primary } else { twin })?;
-            let (a, b) = (first, other.first()?);
-            if (a.width, a.height) != (b.width, b.height) {
-                return None;
-            }
-            Some(OpenPlan {
-                main: primary.clone(),
-                options: format!("external-files-append={},{}", mpv_quote(&twin.to_string_lossy()), graph(GRAPH_TWO_VIDEOS)),
-                missing_twin: false,
-                merged_size: Some((first.width * 2, first.height)),
-                merged: true,
-            })
-        }
-        Layout::PairOfFiles { primary, twin: None } => Some(OpenPlan {
-            main: primary.clone(),
-            options: graph(GRAPH_ONE_VIDEO),
+    // One lens image and a black half: also the picture for a pair whose other file cannot be
+    // used, so the lens geometry of the 360 view still matches the frame.
+    let one_lens = |main: &Path, has_audio: bool| {
+        let audio = if has_audio { GRAPH_AUDIO } else { "" };
+        OpenPlan {
+            main: main.to_path_buf(),
+            options: format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))),
             missing_twin: true,
             merged_size: Some((first.width * 2, first.height)),
             merged: true,
-        }),
+        }
+    };
+    let two_lenses = |main: &Path, external: Option<&Path>, has_audio: bool| {
+        let audio = if has_audio { GRAPH_AUDIO } else { "" };
+        let graph = format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_TWO_VIDEOS}{audio}")));
+        let options = match external {
+            Some(e) => format!("external-files-append={},{graph}", mpv_quote(&e.to_string_lossy())),
+            None => graph,
+        };
+        OpenPlan { main: main.to_path_buf(), options, missing_twin: false, merged_size: Some((first.width * 2, first.height)), merged: true }
+    };
+    match &info.layout {
+        Layout::SideBySide => Some(OpenPlan { main: opened.to_path_buf(), options: String::new(), missing_twin: false, merged_size: None, merged: false }),
+        Layout::TwoTracks => match info.video_tracks.get(1) {
+            Some(second) if (first.width, first.height) == (second.width, second.height) => {
+                Some(two_lenses(opened, None, info.has_audio))
+            }
+            _ => Some(one_lens(opened, info.has_audio)),
+        },
+        Layout::PairOfFiles { primary, twin: Some(twin) } => {
+            // The graph reads the audio of the `_00_` file (the main one), which is not the opened file
+            // when the user opened the `_10_` file.
+            let opened_is_main = primary == opened;
+            let other_path = if opened_is_main { twin } else { primary };
+            let other = inspect_other(other_path);
+            let main_audio = if opened_is_main { info.has_audio } else { other.as_ref().is_some_and(|o| o.has_audio) };
+            let same_size = other
+                .as_ref()
+                .and_then(|o| o.video_tracks.first())
+                .is_some_and(|b| (b.width, b.height) == (first.width, first.height));
+            if same_size {
+                Some(two_lenses(primary, Some(twin), main_audio))
+            } else {
+                // Unreadable twin or lens images of different sizes: show the lens that can be played.
+                Some(one_lens(opened, info.has_audio))
+            }
+        }
+        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, info.has_audio)),
     }
 }
 
@@ -130,8 +139,8 @@ mod tests {
         }
     }
 
-    fn same_size(_: &Path) -> Option<Vec<VideoTrack>> {
-        Some(vec![track(2880, 2880)])
+    fn same_size(_: &Path) -> Option<InsvInfo> {
+        Some(info(pair(true), vec![track(2880, 2880)], true))
     }
 
     #[test]
@@ -157,20 +166,18 @@ mod tests {
 
     #[test]
     fn opening_the_second_file_of_a_pair_loads_the_first_with_the_opened_one_as_twin() {
-        let i = info(
-            Layout::PairOfFiles { primary: PathBuf::from("D:/cam/VID_1_00_001.insv"), twin: Some(PathBuf::from("D:/cam/VID_1_10_001.insv")) },
-            vec![track(2880, 2880)],
-            true,
-        );
+        // The `_10_` file has no audio, the `_00_` file (read as the other file) has: the graph uses the latter.
+        let i = info(pair(true), vec![track(2880, 2880)], false);
         let mut read = Vec::new();
         let p = build(Path::new("D:/cam/VID_1_10_001.insv"), &i, true, |t| {
             read.push(t.to_path_buf());
-            Some(vec![track(2880, 2880)])
+            Some(info(pair(true), vec![track(2880, 2880)], true))
         })
         .unwrap();
         assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
         assert!(p.options.starts_with("external-files-append=%24%D:/cam/VID_1_10_001.insv,"));
-        // The size of the file that was not opened is the one checked.
+        assert!(p.options.contains("[aid1]anull[ao]"), "{}", p.options);
+        // Only the file that was not opened is read again.
         assert_eq!(read, vec![PathBuf::from("D:/cam/VID_1_00_001.insv")]);
     }
 
@@ -216,12 +223,16 @@ mod tests {
     }
 
     #[test]
-    fn lens_images_of_different_sizes_are_not_merged() {
+    fn a_pair_whose_other_file_cannot_be_used_falls_back_to_one_lens_and_a_black_half() {
+        let pad = "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=auto-copy-safe";
         let i = info(pair(true), vec![track(2880, 2880)], true);
-        assert_eq!(build(Path::new("D:/cam/VID_1_00_001.insv"), &i, true, |_| Some(vec![track(3072, 3072)])), None);
-        assert_eq!(build(Path::new("D:/cam/VID_1_00_001.insv"), &i, true, |_| None), None);
+        for other in [Some(info(pair(true), vec![track(3072, 3072)], true)), Some(info(pair(true), vec![], true)), None] {
+            let p = build(Path::new("D:/cam/VID_1_00_001.insv"), &i, true, |_| other).unwrap();
+            assert_eq!((p.options.as_str(), p.missing_twin, p.merged, p.merged_size), (pad, true, true, Some((5760, 2880))));
+        }
         let two = info(Layout::TwoTracks, vec![track(3840, 3840), track(1920, 1920)], true);
-        assert_eq!(build(Path::new("D:/cam/x.insv"), &two, true, same_size), None);
+        let p = build(Path::new("D:/cam/x.insv"), &two, true, same_size).unwrap();
+        assert_eq!((p.missing_twin, p.merged_size), (true, Some((7680, 3840))));
         let none = info(Layout::TwoTracks, vec![], true);
         assert_eq!(build(Path::new("D:/cam/x.insv"), &none, true, same_size), None);
     }
