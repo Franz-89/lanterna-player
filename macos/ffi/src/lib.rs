@@ -27,6 +27,8 @@ use lanterna_core as lc;
 pub use cast::*;
 
 pub mod cast;
+mod speech;
+mod strings;
 
 uniffi::setup_scaffolding!();
 
