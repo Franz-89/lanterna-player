@@ -13,13 +13,24 @@
 //!
 //! Hardware frames cannot enter a lavfi graph, so these files use mpv's copy-back hardware
 //! decoding when the user has hardware decoding on, and software decoding when it is off.
+//!
+//! The copy-back API matters on Windows. Measured on the development PC (Radeon RX 6700 XT, libmpv
+//! 0.42, X5 file with two HEVC 3840² tracks at 25 fps, `hstack` of both): with `d3d11va-copy`
+//! (what `auto-copy-safe` picks) playback holds 1.0x for 3 to 16 s and then settles at about 0.4x,
+//! even with `vo=null`; with `d3d12va-copy` it holds 1.00x over the whole file with no dropped
+//! frames (`dxva2-copy` too). FFmpeg on its own decodes, copies and stacks the same file at 1.37x
+//! with either API, so the slowdown is in libmpv's `d3d11va-copy` path, not in the copy itself.
+//! Smaller pairs (X3, ONE RS, ONE X2) play at 1.00x with both. A system without D3D12 video
+//! decoding (and macOS, which has no such API) falls through to `auto-copy-safe`.
 
 use std::path::{Path, PathBuf};
 
 use crate::insta360::{self, InsvInfo, Layout, VideoTrack};
 
-/// hwdec value for a file whose frames go through a filter graph and the user wants hardware decoding.
-const HWDEC_COPY: &str = "auto-copy-safe";
+/// hwdec value for a file whose frames go through a filter graph and the user wants hardware decoding:
+/// D3D12 copy-back first (see the module notes), then mpv's own choice. mpv skips names it does not
+/// know or cannot open and tries the next one.
+const HWDEC_COPY: &str = "d3d12va-copy,auto-copy-safe";
 
 /// The two lens images side by side: the audio of the first file is the only audio.
 const GRAPH_TWO_VIDEOS: &str = "[vid1][vid2]hstack[vo]";
@@ -84,7 +95,8 @@ fn build(
     hardware_decoding: bool,
     inspect_other: impl FnOnce(&Path) -> Option<InsvInfo>,
 ) -> Option<OpenPlan> {
-    let hwdec = if hardware_decoding { HWDEC_COPY } else { "no" };
+    // Quoted: the list has a comma, which would end the option in the `loadfile` options string.
+    let hwdec = mpv_quote(if hardware_decoding { HWDEC_COPY } else { "no" });
     let first = info.video_tracks.first()?;
     // One lens image and a black half: also the picture for a pair whose other file cannot be
     // used, so the lens geometry of the 360 view still matches the frame.
@@ -201,7 +213,7 @@ mod tests {
         assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
         assert_eq!(
             p.options,
-            "external-files-append=%24%D:/cam/VID_1_10_001.insv,lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=auto-copy-safe"
+            "external-files-append=%24%D:/cam/VID_1_10_001.insv,lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe"
         );
         assert_eq!((p.missing_twin, p.merged, p.merged_size), (false, true, Some((5760, 2880))));
     }
@@ -227,7 +239,7 @@ mod tests {
     fn hardware_decoding_off_keeps_software_decoding_for_merged_files() {
         let i = info(pair(true), vec![track(2880, 2880)], true);
         let p = build(Path::new("D:/cam/VID_1_00_001.insv"), &i, false, same_size).unwrap();
-        assert!(p.options.ends_with(",hwdec=no"), "{}", p.options);
+        assert!(p.options.ends_with(",hwdec=%2%no"), "{}", p.options);
     }
 
     #[test]
@@ -243,7 +255,7 @@ mod tests {
         let i = info(Layout::TwoTracks, vec![track(3840, 3840), track(3840, 3840)], true);
         let p = build(Path::new("D:/cam/VID_2_00_005.insv"), &i, true, same_size).unwrap();
         assert_eq!(p.main, PathBuf::from("D:/cam/VID_2_00_005.insv"));
-        assert_eq!(p.options, "lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=auto-copy-safe");
+        assert_eq!(p.options, "lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe");
         assert_eq!(p.merged_size, Some((7680, 3840)));
     }
 
@@ -251,7 +263,7 @@ mod tests {
     fn a_missing_twin_pads_the_picture_so_the_second_lens_area_is_black() {
         let i = info(pair(false), vec![track(2880, 2880)], true);
         let p = build(Path::new("D:/cam/VID_1_00_001.insv"), &i, true, same_size).unwrap();
-        assert_eq!(p.options, "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=auto-copy-safe");
+        assert_eq!(p.options, "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe");
         assert!(p.missing_twin && p.merged);
         assert_eq!(p.merged_size, Some((5760, 2880)));
     }
@@ -266,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_pair_whose_other_file_cannot_be_used_falls_back_to_one_lens_and_a_black_half() {
-        let pad = "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=auto-copy-safe";
+        let pad = "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe";
         let i = info(pair(true), vec![track(2880, 2880)], true);
         for other in [Some(info(pair(true), vec![track(3072, 3072)], true)), Some(info(pair(true), vec![], true)), None] {
             let p = build(Path::new("D:/cam/VID_1_00_001.insv"), &i, true, |_| other).unwrap();

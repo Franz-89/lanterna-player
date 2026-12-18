@@ -336,7 +336,7 @@ pub fn check_cache(events: &Arc<Events>, dirs: &Dirs, media: &Path, path: &str, 
     if cache.cues().is_empty() {
         return;
     }
-    let event = SpeechEvent::Cached { path: path.to_string(), srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) };
+    let event = SpeechEvent::Cached { path: path.to_string(), srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string), audio_index };
     events.push(CoreEvent::Speech(event));
 }
 

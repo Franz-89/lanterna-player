@@ -1583,6 +1583,19 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
 }
 
 #[test]
+fn a_dji_osv_sample_is_detected_as_dual_fisheye_with_nominal_lenses_and_no_level() {
+    if !sample_or_skip(OSV_SAMPLE) {
+        return;
+    }
+    let p = lanterna_core::projection::detect(&sample(OSV_SAMPLE)).expect("osv detected");
+    assert_eq!((p.kind, p.source), (ProjectionKind::DualFisheye, ProjectionSource::Metadata));
+    assert!(p.is_360());
+    let d = p.lenses.expect("lens geometry");
+    assert_eq!(d.level, None);
+    assert_eq!(d, lanterna_core::projection::DualFisheye::nominal(200.0));
+}
+
+#[test]
 fn synthetic_insta360_samples_are_detected_as_dual_fisheye_with_their_lens_geometry() {
     let names = [
         "insta360/VID_20990101_000000_00_001.insv",
@@ -1615,6 +1628,8 @@ const INSTA_PAIR_SECOND: &str = "insta360/VID_20990101_000000_10_001.insv";
 const INSTA_TWO_TRACKS: &str = "insta360/VID_20990101_000001_00_002.insv";
 const INSTA_LRV: &str = "insta360/LRV_20990101_000000_11_001.insv";
 const INSTA_LONE: &str = "insta360/VID_20990101_000002_00_003.insv";
+/// A DJI Osmo 360 style file: two video tracks, no Insta360 trailer.
+const OSV_SAMPLE: &str = "insta360/CAM_20990101000000_0001_D.OSV";
 
 fn insta_samples_present() -> bool {
     [INSTA_PAIR, INSTA_PAIR_SECOND, INSTA_TWO_TRACKS, INSTA_LRV, INSTA_LONE].iter().all(|n| sample_or_skip(n))
@@ -1650,7 +1665,7 @@ fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
         assert_merged_and_playing(&f, &info);
         assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
         assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
-        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "auto-copy-safe");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
         assert_eq!(f.player.mpv_property("current-tracks/audio/id").unwrap(), "1");
         f.player.shutdown();
     });
@@ -1684,6 +1699,23 @@ fn a_file_with_two_video_tracks_opens_merged() {
         let info = open_and_wait(&f, INSTA_TWO_TRACKS);
         assert_merged_and_playing(&f, &info);
         assert_eq!(f.player.mpv_property("external-files").unwrap_or_default(), "");
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_dji_osv_file_opens_merged_with_audio_and_seeking() {
+    if !sample_or_skip(OSV_SAMPLE) {
+        return;
+    }
+    run(60, |dll| {
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, OSV_SAMPLE);
+        assert_merged_and_playing(&f, &info);
+        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
+        assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
+        assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
+        assert_eq!(info.projection.lenses.map(|d| d.level), Some(None));
         f.player.shutdown();
     });
 }
