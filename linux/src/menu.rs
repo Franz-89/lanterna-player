@@ -4,9 +4,13 @@
 //! on top" (Wayland has no such request; the window menu of GNOME has it, and the app says so when
 //! Picture-in-Picture starts).
 
-use lanterna_core::{ProjectionOverride, StereoLayout};
+use std::path::PathBuf;
 
-use crate::strings;
+use lanterna_core::{ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
+
+use crate::input::{self, Command};
+use crate::recent::recent_name;
+use crate::strings::{self, Key};
 
 /// Display aspect ratios the menu offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,13 +72,81 @@ impl Aspect {
 /// Speeds offered by the menu.
 pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
+/// The sizes of the subtitle text the menu and the settings offer.
+pub const SUBTITLE_SIZES: [(SubtitleSize, Key); 4] = [
+    (SubtitleSize::Small, Key::SubtitleSmall),
+    (SubtitleSize::Normal, Key::SubtitleNormal),
+    (SubtitleSize::Large, Key::SubtitleLarge),
+    (SubtitleSize::ExtraLarge, Key::SubtitleExtraLarge),
+];
+
+/// The repeat modes of the Playback submenu, in display order.
+pub const REPEAT_MODES: [(Repeat, Key); 3] = [
+    (Repeat::Off, Key::RepeatOff),
+    (Repeat::File, Key::RepeatFile),
+    (Repeat::Folder, Key::RepeatFolder),
+];
+
+pub fn repeat_label(repeat: Repeat) -> &'static str {
+    strings::text(match repeat {
+        Repeat::Off => Key::RepeatOff,
+        Repeat::File => Key::RepeatFile,
+        Repeat::Folder => Key::RepeatFolder,
+    })
+}
+
+/// Stable name of a repeat mode, the target of the repeat action.
+pub fn repeat_key(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "off",
+        Repeat::File => "file",
+        Repeat::Folder => "folder",
+    }
+}
+
+pub fn repeat_from_key(key: &str) -> Option<Repeat> {
+    REPEAT_MODES
+        .iter()
+        .map(|(mode, _)| *mode)
+        .find(|mode| repeat_key(*mode) == key)
+}
+
+/// Stable name of a subtitle size, the target of the size action.
+pub fn subtitle_size_key(size: SubtitleSize) -> &'static str {
+    match size {
+        SubtitleSize::Small => "small",
+        SubtitleSize::Normal => "normal",
+        SubtitleSize::Large => "large",
+        SubtitleSize::ExtraLarge => "extra-large",
+    }
+}
+
+pub fn subtitle_size_from_key(key: &str) -> Option<SubtitleSize> {
+    SUBTITLE_SIZES
+        .iter()
+        .map(|(size, _)| *size)
+        .find(|size| subtitle_size_key(*size) == key)
+}
+
 /// What choosing an entry does.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Audio(i64),
     /// `None` turns subtitles off.
     Subtitle(Option<i64>),
     LoadSubtitles,
+    /// The line that shows a delay: it only informs.
+    DelayValue,
+    ResetSubtitleDelay,
+    ResetAudioDelay,
+    SubtitleSize(SubtitleSize),
+    ToggleSubtitleBackground,
+    Repeat(Repeat),
+    /// `None` follows the system default output.
+    OutputDevice(Option<String>),
+    ToggleClearerDialogue,
+    OpenRecent(PathBuf),
+    ClearRecent,
     Speed(f64),
     Aspect(Aspect),
     /// The 360 mode of the current file: `None` follows the file's metadata.
@@ -86,6 +158,13 @@ pub enum Action {
     TogglePip,
     /// Saves the current frame (Video submenu).
     Screenshot,
+}
+
+/// An audio output device mpv lists.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +191,18 @@ pub struct MenuState {
     pub pip: bool,
     /// The open file is audio: no aspect ratio, 360 view or Picture-in-Picture.
     pub audio_file: bool,
+    /// Delays of the open file, in seconds.
+    pub sub_delay: f64,
+    pub audio_delay: f64,
+    pub subtitle_size: SubtitleSize,
+    pub subtitle_background: bool,
+    pub repeat: Repeat,
+    pub audio_devices: Vec<AudioDevice>,
+    /// The remembered output device (`None`: the system default).
+    pub audio_device: Option<String>,
+    pub clearer_dialogue: bool,
+    pub recent: Vec<PathBuf>,
+    pub remember_recent: bool,
 }
 
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
@@ -184,6 +275,117 @@ fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
     }
 }
 
+/// A radio entry that can be greyed out.
+fn radio_when(action: Action, label: impl Into<String>, checked: bool, enabled: bool) -> Entry {
+    Entry::Item {
+        action,
+        label: label.into(),
+        checked,
+        radio: true,
+        enabled,
+        accel: None,
+    }
+}
+
+/// A check entry.
+fn toggle(
+    action: Action,
+    label: impl Into<String>,
+    checked: bool,
+    enabled: bool,
+    accel: Option<&'static str>,
+) -> Entry {
+    Entry::Item {
+        action,
+        label: label.into(),
+        checked,
+        radio: false,
+        enabled,
+        accel,
+    }
+}
+
+/// Milliseconds of a delay in seconds.
+pub fn delay_millis(seconds: f64) -> i64 {
+    (seconds * 1000.0).round() as i64
+}
+
+/// A label followed by the keys of `commands`, taken from the keyboard table the F1 panel shows.
+fn menu_keys(label: &str, commands: &[Command]) -> String {
+    let keys: Vec<String> = commands
+        .iter()
+        .filter_map(|cmd| input::BINDINGS.iter().find(|b| b.command == *cmd))
+        .map(|b| input::caps(b, false).join("+"))
+        .collect();
+    strings::menu_keys(label, &keys.join(" / "))
+}
+
+/// The delay line and its reset, for the subtitles (`audio` false) or the audio track.
+fn delay_items(delay: f64, audio: bool, enabled: bool) -> [Entry; 2] {
+    let value = strings::text_with(
+        Key::MenuDelay,
+        &[("value", &strings::delay_ms(delay_millis(delay)))],
+    );
+    let (keys, reset) = if audio {
+        (
+            [Command::AudioDelay(-50), Command::AudioDelay(50)],
+            Action::ResetAudioDelay,
+        )
+    } else {
+        (
+            [Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+            Action::ResetSubtitleDelay,
+        )
+    };
+    [
+        plain(Action::DelayValue, menu_keys(&value, &keys), false, None),
+        plain(reset, strings::reset_delay(), enabled && delay != 0.0, None),
+    ]
+}
+
+fn output_devices(s: &MenuState) -> Vec<Entry> {
+    let mut items = vec![radio(
+        Action::OutputDevice(None),
+        strings::output_device_default(),
+        s.audio_device.is_none(),
+    )];
+    for device in s.audio_devices.iter().filter(|d| d.name != "auto") {
+        items.push(radio(
+            Action::OutputDevice(Some(device.name.clone())),
+            device.description.clone(),
+            s.audio_device.as_ref() == Some(&device.name),
+        ));
+    }
+    items
+}
+
+fn recent_menu(s: &MenuState) -> Entry {
+    let enabled = s.remember_recent && !s.recent.is_empty();
+    let mut items = Vec::new();
+    if enabled {
+        items.extend(s.recent.iter().take(10).map(|path| {
+            plain(
+                Action::OpenRecent(path.clone()),
+                recent_name(path),
+                true,
+                None,
+            )
+        }));
+        items.push(Entry::Separator);
+    }
+    items.push(plain(
+        Action::ClearRecent,
+        strings::clear_recent(),
+        enabled,
+        None,
+    ));
+    Entry::Submenu {
+        label: strings::menu_open_recent().into(),
+        enabled,
+        items,
+    }
+}
+
 fn plain(
     action: Action,
     label: impl Into<String>,
@@ -202,7 +404,8 @@ fn plain(
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
-    let audio: Vec<Entry> = if s.audio.is_empty() {
+    let video = s.has_media && !s.audio_file;
+    let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
             strings::menu_no_tracks(),
@@ -221,10 +424,29 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             })
             .collect()
     };
-    let mut subtitles = vec![radio(
+    audio.push(Entry::Separator);
+    audio.extend(delay_items(
+        s.audio_delay,
+        true,
+        s.has_media && !s.audio.is_empty(),
+    ));
+    audio.push(Entry::Submenu {
+        label: strings::menu_output_device().into(),
+        enabled: true,
+        items: output_devices(s),
+    });
+    audio.push(toggle(
+        Action::ToggleClearerDialogue,
+        strings::clearer_dialogue(),
+        s.clearer_dialogue,
+        true,
+        Some("d"),
+    ));
+    let mut subtitles = vec![radio_when(
         Action::Subtitle(None),
         strings::subtitles_none(),
         s.subtitle_current.is_none(),
+        video,
     )];
     subtitles.extend(s.subtitles.iter().map(|t| {
         radio(
@@ -237,7 +459,29 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     subtitles.push(plain(
         Action::LoadSubtitles,
         strings::load_subtitles(),
-        s.has_media,
+        video,
+        None,
+    ));
+    subtitles.extend(delay_items(s.sub_delay, false, video));
+    subtitles.push(Entry::Submenu {
+        label: strings::subtitle_size().into(),
+        enabled: true,
+        items: SUBTITLE_SIZES
+            .into_iter()
+            .map(|(size, key)| {
+                radio(
+                    Action::SubtitleSize(size),
+                    strings::text(key),
+                    size == s.subtitle_size,
+                )
+            })
+            .collect(),
+    });
+    subtitles.push(toggle(
+        Action::ToggleSubtitleBackground,
+        strings::subtitle_background(),
+        s.subtitle_background,
+        true,
         None,
     ));
     let speeds = SPEEDS
@@ -265,12 +509,23 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         s.is_360,
         Some("r"),
     ));
-    let video = s.has_media && !s.audio_file;
-    let playback = vec![Entry::Submenu {
-        label: strings::menu_speed().into(),
-        enabled: s.has_media,
-        items: speeds,
-    }];
+    let playback = vec![
+        Entry::Submenu {
+            label: strings::menu_speed().into(),
+            enabled: s.has_media,
+            items: speeds,
+        },
+        Entry::Submenu {
+            label: menu_keys(strings::menu_repeat(), &[Command::CycleRepeat]),
+            enabled: s.has_media,
+            items: REPEAT_MODES
+                .into_iter()
+                .map(|(mode, key)| {
+                    radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)
+                })
+                .collect(),
+        },
+    ];
     let video_items = vec![
         Entry::Submenu {
             label: strings::menu_aspect().into(),
@@ -293,12 +548,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     vec![
         Entry::Submenu {
             label: strings::menu_audio().into(),
-            enabled: !s.audio.is_empty(),
+            enabled: true,
             items: audio,
         },
         Entry::Submenu {
             label: strings::menu_subtitles().into(),
-            enabled: s.has_media,
+            enabled: true,
             items: subtitles,
         },
         Entry::Submenu {
@@ -325,6 +580,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             true,
             Some("<Control>o"),
         ),
+        recent_menu(s),
         plain(
             Action::OpenSettings,
             strings::menu_settings(),
@@ -364,6 +620,7 @@ mod tests {
             is_360: false,
             pip: false,
             audio_file: false,
+            ..MenuState::default()
         }
     }
 
@@ -436,6 +693,7 @@ mod tests {
                 "pip",
                 "-",
                 "open",
+                strings::menu_open_recent(),
                 "settings",
                 "about"
             ]
@@ -567,14 +825,34 @@ mod tests {
     fn subtitles_submenu_ends_with_load_after_a_separator() {
         let e = build(&state());
         let sub = items(&e[1]);
-        assert!(matches!(sub[sub.len() - 2], Entry::Separator));
+        let load = sub
+            .iter()
+            .position(|i| {
+                matches!(
+                    i,
+                    Entry::Item {
+                        action: Action::LoadSubtitles,
+                        enabled: true,
+                        ..
+                    }
+                )
+            })
+            .expect("load subtitles");
+        assert!(matches!(sub[load - 1], Entry::Separator));
+        // The delay, size and background settings follow it.
         assert!(matches!(
-            &sub[sub.len() - 1],
+            &sub[load + 1],
             Entry::Item {
-                action: Action::LoadSubtitles,
-                enabled: true,
+                action: Action::DelayValue,
                 ..
             }
+        ));
+        assert!(matches!(
+            sub.last(),
+            Some(Entry::Item {
+                action: Action::ToggleSubtitleBackground,
+                ..
+            })
         ));
     }
 
@@ -608,8 +886,12 @@ mod tests {
             speed: 1.0,
             ..MenuState::default()
         });
-        for e in &entries[..4] {
+        for e in &entries[2..4] {
             assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
+        }
+        // Audio and subtitles keep their settings reachable without a file, as on Windows.
+        for e in &entries[..2] {
+            assert!(matches!(e, Entry::Submenu { enabled: true, .. }));
         }
         assert!(matches!(
             &entries[5],
@@ -665,9 +947,12 @@ mod tests {
             }
         ));
         let playback = items(&e[2]);
-        assert_eq!(playback.len(), 1);
+        assert_eq!(playback.len(), 2);
         assert!(
             matches!(&playback[0], Entry::Submenu { label, .. } if label == strings::menu_speed())
+        );
+        assert!(
+            matches!(&playback[1], Entry::Submenu { label, .. } if label.starts_with(strings::menu_repeat()))
         );
         let audio = build(&MenuState {
             audio_file: true,
@@ -688,5 +973,178 @@ mod tests {
         for a in Aspect::ALL {
             assert_eq!(Aspect::from_key(a.key()), Some(a));
         }
+    }
+
+    fn entry_for<'a>(entries: &'a [Entry], action: &Action) -> Option<&'a Entry> {
+        entries.iter().find_map(|e| match e {
+            Entry::Item { action: a, .. } if a == action => Some(e),
+            Entry::Submenu { items, .. } => entry_for(items, action),
+            _ => None,
+        })
+    }
+
+    fn enabled(entries: &[Entry], action: &Action) -> bool {
+        match entry_for(entries, action) {
+            Some(Entry::Item { enabled, .. }) => *enabled,
+            other => panic!("{action:?} is not an item: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn delays_show_their_value_and_reset_only_when_set() {
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        let e = build(&s);
+        let label = |e: &[Entry], action: &Action| match entry_for(e, action) {
+            Some(Entry::Item { label, .. }) => label.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(label(&e, &Action::DelayValue).starts_with("Delay: 0 ms"));
+        assert!(!enabled(&e, &Action::ResetSubtitleDelay));
+        assert!(!enabled(&e, &Action::ResetAudioDelay));
+        s.sub_delay = 0.3;
+        s.audio_delay = -0.05;
+        let e = build(&s);
+        assert!(enabled(&e, &Action::ResetSubtitleDelay));
+        assert!(enabled(&e, &Action::ResetAudioDelay));
+        let audio = items(&e[0]);
+        let line = label(audio, &Action::DelayValue);
+        assert_eq!(line, "Delay: \u{2212}50 ms  (Shift+G / Shift+H)");
+        let line = label(items(&e[1]), &Action::DelayValue);
+        assert_eq!(line, "Delay: +300 ms  (G / H)");
+        assert_eq!(delay_millis(0.1 + 0.2), 300);
+    }
+
+    #[test]
+    fn subtitle_size_background_and_repeat_show_the_current_choice() {
+        let mut s = state();
+        s.subtitle_size = SubtitleSize::Large;
+        s.subtitle_background = true;
+        s.repeat = Repeat::Folder;
+        let e = build(&s);
+        let size = items(&e[1])
+            .iter()
+            .find(
+                |i| matches!(i, Entry::Submenu { label, .. } if label == strings::subtitle_size()),
+            )
+            .expect("size submenu");
+        assert_eq!(
+            checked_labels(size),
+            vec![strings::text(Key::SubtitleLarge)]
+        );
+        assert_eq!(items(size).len(), 4);
+        assert!(matches!(
+            entry_for(&e, &Action::ToggleSubtitleBackground),
+            Some(Entry::Item {
+                checked: true,
+                radio: false,
+                enabled: true,
+                ..
+            })
+        ));
+        let repeat = &items(&e[2])[1];
+        assert_eq!(
+            checked_labels(repeat),
+            vec![strings::text(Key::RepeatFolder)]
+        );
+        assert_eq!(items(repeat).len(), 3);
+    }
+
+    #[test]
+    fn repeat_and_size_keys_round_trip() {
+        for (mode, _) in REPEAT_MODES {
+            assert_eq!(repeat_from_key(repeat_key(mode)), Some(mode));
+        }
+        for (size, _) in SUBTITLE_SIZES {
+            assert_eq!(subtitle_size_from_key(subtitle_size_key(size)), Some(size));
+        }
+        assert_eq!(repeat_from_key("sideways"), None);
+        assert_eq!(subtitle_size_from_key("huge"), None);
+    }
+
+    #[test]
+    fn the_output_device_list_starts_with_the_default_and_checks_the_chosen_one() {
+        let device = |name: &str, description: &str| AudioDevice {
+            name: name.into(),
+            description: description.into(),
+        };
+        let mut s = state();
+        s.audio_devices = vec![
+            device("auto", "Autoselect device"),
+            device("pipewire/alsa_output.hdmi", "HDMI"),
+            device("pulse/alsa_output.usb", "USB headset"),
+        ];
+        let sub = |s: &MenuState| {
+            let e = build(s);
+            items(&e[0])
+                .iter()
+                .find(|i| matches!(i, Entry::Submenu { label, .. } if label == strings::menu_output_device()))
+                .cloned()
+                .expect("device submenu")
+        };
+        let list = sub(&s);
+        assert_eq!(
+            labels(&list),
+            vec![strings::output_device_default(), "HDMI", "USB headset"]
+        );
+        assert_eq!(
+            checked_labels(&list),
+            vec![strings::output_device_default()]
+        );
+        s.audio_device = Some("pulse/alsa_output.usb".into());
+        assert_eq!(checked_labels(&sub(&s)), vec!["USB headset"]);
+        // A remembered device that is not listed any more leaves nothing checked.
+        s.audio_device = Some("pulse/gone".into());
+        assert!(checked_labels(&sub(&s)).is_empty());
+    }
+
+    #[test]
+    fn open_recent_lists_ten_names_and_clears() {
+        let mut s = state();
+        s.remember_recent = true;
+        s.recent = (0..12)
+            .map(|i| PathBuf::from(format!("/media/film {i}.mkv")))
+            .collect();
+        let e = build(&s);
+        let recent = e
+            .iter()
+            .find(|e| matches!(e, Entry::Submenu { label, .. } if label == strings::menu_open_recent()))
+            .expect("open recent");
+        assert!(matches!(recent, Entry::Submenu { enabled: true, .. }));
+        let names = labels(recent);
+        assert_eq!(names.len(), 11, "ten files and Clear list");
+        assert_eq!(names[0], "film 0.mkv");
+        assert_eq!(names[9], "film 9.mkv");
+        assert_eq!(names[10], strings::clear_recent());
+        assert!(enabled(&e, &Action::ClearRecent));
+        s.remember_recent = false;
+        let e = build(&s);
+        assert!(!enabled(&e, &Action::ClearRecent));
+        let recent = e
+            .iter()
+            .find(|e| matches!(e, Entry::Submenu { label, .. } if label == strings::menu_open_recent()))
+            .unwrap();
+        assert!(matches!(recent, Entry::Submenu { enabled: false, .. }));
+        assert_eq!(labels(recent), vec![strings::clear_recent()]);
+    }
+
+    #[test]
+    fn audio_mode_disables_the_video_only_entries_like_windows() {
+        let mut s = state();
+        s.sub_delay = 0.1;
+        s.audio_delay = 0.1;
+        let video = build(&s);
+        assert!(enabled(&video, &Action::LoadSubtitles));
+        assert!(enabled(&video, &Action::ResetSubtitleDelay));
+        assert!(enabled(&video, &Action::Subtitle(None)));
+        s.audio_file = true;
+        let audio = build(&s);
+        assert!(!enabled(&audio, &Action::LoadSubtitles));
+        assert!(!enabled(&audio, &Action::ResetSubtitleDelay));
+        assert!(!enabled(&audio, &Action::Subtitle(None)));
+        // The audio delay and the output device still make sense for a song.
+        assert!(enabled(&audio, &Action::ResetAudioDelay));
+        assert!(enabled(&audio, &Action::OutputDevice(None)));
+        assert!(enabled(&audio, &Action::ToggleClearerDialogue));
     }
 }

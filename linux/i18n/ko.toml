@@ -2,3 +2,7 @@
 menu_button = "기본 메뉴"
 pip_keep_on_top_hint = "Alt+스페이스 → 항상 위에"
 seek_value = "{duration} 중 {position}"
+
+# Audio output device (English until translated)
+output_device_default = "System default"
+output_device_missing = "Audio device unavailable. Using the system default."

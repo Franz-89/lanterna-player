@@ -24,10 +24,12 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerListener, Projection, ProjectionOverride,
-    Result as CoreResult, SeekPrecision, Settings, Track, WindowGeometry, default_dirs,
+    EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
+    ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
+    WindowGeometry, default_dirs,
 };
 
+use crate::recent::{self, Request};
 use crate::timing;
 
 /// Quiet time after the last volume change before the settings file is written.
@@ -56,6 +58,21 @@ enum Raw {
     Screenshot(bool),
     SubtitlesLoaded(bool),
     Projection(Projection),
+    /// A delay was changed: the new value in milliseconds.
+    Delay {
+        audio: bool,
+        ms: i64,
+    },
+    /// The remembered audio device was looked up in a non-empty device list.
+    AudioDevice {
+        name: String,
+        present: bool,
+    },
+    /// The recent-files list changed.
+    Recent {
+        generation: u64,
+        entries: Vec<RecentEntry>,
+    },
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -267,6 +284,19 @@ pub enum Update {
     Projection(Projection),
     /// The settings changed: [`Controller::settings`].
     Settings,
+    /// A delay was changed with the keys or the menu (milliseconds, signed).
+    Delay {
+        audio: bool,
+        ms: i64,
+    },
+    /// The remembered output device is not there: playback uses the system default.
+    AudioDeviceMissing,
+    /// The recent files changed: [`Controller::recent_entries`].
+    Recent,
+    /// The repeat mode changed.
+    Repeat(Repeat),
+    /// A file of "Continue watching" was resumed from this position (seconds).
+    Resumed(f64),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -275,7 +305,7 @@ pub struct Controller {
     me: Weak<Controller>,
     bridge: Arc<Bridge>,
     /// Records a request to open a file; gives the path back once the renderer is attached.
-    request_open: Box<dyn Fn(PathBuf) -> Option<PathBuf>>,
+    request_open: Box<dyn Fn(Vec<PathBuf>) -> Option<Vec<PathBuf>>>,
     player: RefCell<Option<Arc<Player>>>,
     worker: RefCell<Option<Worker>>,
     state: RefCell<PlaybackState>,
@@ -302,6 +332,19 @@ pub struct Controller {
     closing: Cell<bool>,
     subscribers: RefCell<Vec<Subscriber>>,
     save_timer: RefCell<Option<glib::SourceId>>,
+    repeat: Cell<Repeat>,
+    /// The remembered output device is missing and playback runs on the default one.
+    device_fallback: Cell<bool>,
+    recent: RefCell<RecentState>,
+}
+
+/// The recent files: the list as the worker last reported it, the open file's progress, the worker.
+#[derive(Default)]
+struct RecentState {
+    entries: Vec<RecentEntry>,
+    generation: u64,
+    tracker: recent::Tracker,
+    worker: Option<recent::Worker>,
 }
 
 /// Two-letter-ish language of the session for first-run defaults, from the usual locale variables.
@@ -350,7 +393,7 @@ impl Controller {
     /// `--measure` runs, which must not touch the user's settings.
     pub fn new(
         bridge: Arc<Bridge>,
-        request_open: impl Fn(PathBuf) -> Option<PathBuf> + 'static,
+        request_open: impl Fn(Vec<PathBuf>) -> Option<Vec<PathBuf>> + 'static,
         settings: Settings,
         config_dir: PathBuf,
         invalid_file: bool,
@@ -383,6 +426,9 @@ impl Controller {
             closing: Cell::new(false),
             subscribers: RefCell::new(Vec::new()),
             save_timer: RefCell::new(None),
+            repeat: Cell::new(Repeat::Off),
+            device_fallback: Cell::new(false),
+            recent: RefCell::new(RecentState::default()),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&controller));
         // The core may have spoken before this existed.
@@ -437,6 +483,8 @@ impl Controller {
         *self.worker.borrow_mut() = Worker::start(player.clone());
         *self.player.borrow_mut() = Some(player);
         self.notify(&Update::Ready);
+        self.check_audio_device();
+        self.refresh_recent();
     }
 
     /// The player could not be created.
@@ -454,6 +502,7 @@ impl Controller {
         if let Some(source) = self.save_timer.borrow_mut().take() {
             source.remove();
         }
+        self.stop_recent();
         // Locals first: no RefCell borrow is held while mpv shuts down. The worker is told to stop,
         // then the player shuts down (which makes a command still waiting on mpv return), and only
         // then is the worker joined, so a blocked command cannot freeze the exit.
@@ -475,10 +524,12 @@ impl Controller {
             match raw {
                 Raw::State(mut state) => {
                     self.keep_user_values(&mut state);
+                    self.track_recent(&state);
                     *self.state.borrow_mut() = state;
                     self.notify(&Update::State);
                 }
                 Raw::Loaded(info) => {
+                    self.recent_loaded(&info);
                     *self.tracks.borrow_mut() = info.tracks.clone();
                     *self.media.borrow_mut() = Some(info.clone());
                     self.notify(&Update::Loaded(info));
@@ -494,6 +545,12 @@ impl Controller {
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(p)),
+                Raw::Delay { audio, ms } => self.notify(&Update::Delay { audio, ms }),
+                Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
+                Raw::Recent {
+                    generation,
+                    entries,
+                } => self.on_recent(generation, entries),
             }
         }
     }
@@ -558,26 +615,53 @@ impl Controller {
         }
     }
 
-    /// Opens a file. Before the video renderer is attached only the latest request is remembered
-    /// (it opens at that moment); after, it is queued with every other command, so a seek or a
-    /// next-file right after it cannot reach the previous file.
-    /// A document portal path (Flatpak) becomes the file's real path, so its folder can be listed.
+    /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
-        let path = crate::portal::host_path(path);
+        self.open_paths(vec![path]);
+    }
+
+    /// Opens a file, or several as one playlist in the order given. Before the video renderer is
+    /// attached only the latest request is remembered (it opens at that moment); after, it is queued
+    /// with every other command, so a seek or a next-file right after it cannot reach the previous
+    /// file. A document portal path (Flatpak) becomes the file's real path, so its folder can be
+    /// listed.
+    pub fn open_paths(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let paths = paths.into_iter().map(crate::portal::host_path).collect();
+        self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
-        if let Some(path) = (self.request_open)(path) {
-            self.open_now(path);
+        if let Some(paths) = (self.request_open)(paths) {
+            self.open_now(paths);
         }
     }
 
-    /// Queues the opening of `path` (the renderer is attached).
-    pub fn open_now(&self, path: PathBuf) {
+    /// Queues the opening of `paths` (the renderer is attached). Files that do not exist are left
+    /// out, unless that leaves nothing: the failure is then reported for the first one.
+    pub fn open_now(&self, paths: Vec<PathBuf>) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
-            p.open(&path).inspect_err(|e| {
-                bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())))
+            let existing: Vec<PathBuf> = paths.iter().filter(|f| f.is_file()).cloned().collect();
+            let usable = if existing.is_empty() { paths } else { existing };
+            let result = match usable.as_slice() {
+                [path] => p.open(path),
+                _ => p.open_files(&usable),
+            };
+            result.inspect_err(|e| {
+                let first = usable.first().map(|f| f.display().to_string());
+                bridge.push(Raw::Error(format!(
+                    "cannot open {}: {e}",
+                    first.unwrap_or_default()
+                )))
             })
         });
+    }
+
+    /// Opens a row of "Continue watching": from `resume` when the file has progress to continue.
+    pub fn open_recent(&self, path: PathBuf, resume: Option<f64>) {
+        self.open(path.clone());
+        self.recent.borrow_mut().tracker.continue_from(path, resume);
     }
 
     pub fn toggle_pause(&self) {
@@ -591,11 +675,13 @@ impl Controller {
     /// Absolute seek; while dragging only the newest target runs.
     #[allow(dead_code)]
     pub fn seek_absolute(&self, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", Some("seek"), move |p| p.seek_absolute(secs));
     }
 
     /// Seek to the nearest keyframe: fast, for scrubbing. Newer seeks replace older ones waiting.
     pub fn seek_scrub(&self, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", Some("seek"), move |p| {
             p.seek_absolute_with(secs, SeekPrecision::Keyframes)
         });
@@ -603,12 +689,14 @@ impl Controller {
 
     /// Frame-exact seek: the final position of a scrub.
     pub fn seek_exact(&self, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", Some("seek"), move |p| {
             p.seek_absolute_with(secs, SeekPrecision::Exact)
         });
     }
 
     pub fn seek_relative(&self, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", None, move |p| p.seek_relative(secs));
     }
 
@@ -747,15 +835,262 @@ impl Controller {
     /// and the file on disk follows after a short quiet time. The volume the settings hold is the
     /// controller's own, so it is kept.
     pub fn update_settings(&self, mut new: Settings) {
-        {
+        let old = {
             let mut current = self.settings.borrow_mut();
             new.volume = current.volume;
             new.window = current.window;
-            *current = new.clone();
-        }
+            std::mem::replace(&mut *current, new.clone())
+        };
+        let (device_changed, recent_changed) = (
+            old.audio_device != new.audio_device,
+            old.remember_recent != new.remember_recent,
+        );
+        let remember = new.remember_recent;
         self.run("update settings", None, move |p| p.update_settings(new));
         self.schedule_save();
+        if device_changed {
+            self.device_fallback.set(false);
+            self.check_audio_device();
+        }
+        if recent_changed {
+            if remember {
+                self.refresh_recent();
+            } else {
+                self.clear_recent();
+            }
+        }
         self.notify(&Update::Settings);
+    }
+
+    // ---- delays, repeat, output device
+
+    /// The open file's remembered delays and tracks.
+    pub fn file_preferences(&self) -> FilePrefs {
+        self.player()
+            .map(|p| p.file_preferences())
+            .unwrap_or_default()
+    }
+
+    /// Moves the subtitle or audio delay of the open file by `step_ms` (`None` resets it) and
+    /// remembers it; the new value comes back as [`Update::Delay`].
+    pub fn change_delay(&self, audio: bool, step_ms: Option<i64>) {
+        let bridge = self.bridge.clone();
+        self.run("change delay", None, move |p| {
+            let prefs = p.file_preferences();
+            let old = if audio {
+                prefs.audio_delay
+            } else {
+                prefs.sub_delay
+            }
+            .unwrap_or_default();
+            let ms = step_ms.map_or(0, |step| {
+                crate::menu::delay_millis(old).saturating_add(step)
+            });
+            let seconds = ms as f64 / 1000.0;
+            if audio {
+                p.set_audio_delay(seconds)?;
+            } else {
+                p.set_subtitle_delay(seconds)?;
+            }
+            bridge.push(Raw::Delay { audio, ms });
+            Ok(())
+        });
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        self.repeat.get()
+    }
+
+    /// Repeat off, the file, or the folder (the playlist wraps round after the last file).
+    pub fn set_repeat(&self, mode: Repeat) {
+        if self.repeat.replace(mode) == mode {
+            return;
+        }
+        self.run("repeat", None, move |p| {
+            p.mpv_command(&[
+                "set",
+                "loop-file",
+                if mode == Repeat::File { "inf" } else { "no" },
+            ])?;
+            p.set_repeat(mode)
+        });
+        self.notify(&Update::Repeat(mode));
+    }
+
+    /// The output devices mpv lists now, as `(name, description)`.
+    pub fn audio_devices(&self) -> Vec<(String, String)> {
+        self.player()
+            .and_then(|p| p.audio_devices().ok())
+            .unwrap_or_default()
+    }
+
+    /// Checks, off the main thread and only when a device is remembered, that it is still there.
+    fn check_audio_device(&self) {
+        let Some(name) = self
+            .settings
+            .borrow()
+            .audio_device
+            .clone()
+            .filter(|name| name != "auto")
+        else {
+            self.device_fallback.set(false);
+            return;
+        };
+        if !self.persist {
+            return;
+        }
+        let bridge = self.bridge.clone();
+        self.run("check audio device", None, move |p| {
+            // A failed or empty list is a transient answer: it never counts as "missing".
+            if let Ok(list) = p.audio_devices()
+                && !list.is_empty()
+            {
+                let present = list.iter().any(|(n, _)| *n == name);
+                bridge.push(Raw::AudioDevice { name, present });
+            }
+            Ok(())
+        });
+    }
+
+    /// The remembered device stays in the settings: while it is absent playback uses the default
+    /// device, and the saved one is used again as soon as it is listed.
+    fn on_audio_device(&self, name: &str, present: bool) {
+        if self.closing.get() || self.settings.borrow().audio_device.as_deref() != Some(name) {
+            return;
+        }
+        if !present && !self.device_fallback.get() {
+            self.device_fallback.set(true);
+            self.run("audio device fallback", None, |p| {
+                p.mpv_command(&["set", "audio-device", "auto"])
+            });
+            self.notify(&Update::AudioDeviceMissing);
+        } else if present && self.device_fallback.get() {
+            self.device_fallback.set(false);
+            let name = name.to_owned();
+            self.run("audio device back", None, move |p| {
+                p.mpv_command(&["set", "audio-device", &name])
+            });
+        }
+    }
+
+    // ---- recent files
+
+    /// The files to show: empty while "remember recent files" is off.
+    pub fn recent_entries(&self) -> Vec<RecentEntry> {
+        if self.settings.borrow().remember_recent {
+            self.recent.borrow().entries.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn send_recent(&self, request: Request) {
+        if !self.persist {
+            return;
+        }
+        let mut state = self.recent.borrow_mut();
+        if state.worker.is_none() {
+            let bridge = self.bridge.clone();
+            state.worker =
+                recent::Worker::start(default_dirs().data_dir, move |generation, entries| {
+                    bridge.push(Raw::Recent {
+                        generation,
+                        entries,
+                    })
+                });
+        }
+        if let Some(worker) = &state.worker {
+            worker.send(request);
+        }
+    }
+
+    /// Reads the list again (files that disappeared are dropped).
+    pub fn refresh_recent(&self) {
+        if self.settings.borrow().remember_recent && !self.closing.get() {
+            let generation = self.recent.borrow().generation;
+            self.send_recent(Request::Refresh(generation));
+        }
+    }
+
+    /// Forgets every recent file.
+    pub fn clear_recent(&self) {
+        let generation = {
+            let mut state = self.recent.borrow_mut();
+            state.generation = state.generation.wrapping_add(1);
+            state.entries.clear();
+            state.generation
+        };
+        // The open file is not put back by its next progress save.
+        let _ = self.recent.borrow_mut().tracker.finish();
+        self.send_recent(Request::Clear(generation));
+        self.notify(&Update::Recent);
+    }
+
+    fn on_recent(&self, generation: u64, entries: Vec<RecentEntry>) {
+        if self.closing.get() {
+            return;
+        }
+        {
+            let mut state = self.recent.borrow_mut();
+            if generation != state.generation || state.entries == entries {
+                return;
+            }
+            state.entries = entries;
+        }
+        self.notify(&Update::Recent);
+    }
+
+    fn touch_recent(&self, progress: recent::Progress) {
+        if self.settings.borrow().remember_recent {
+            let generation = self.recent.borrow().generation;
+            self.send_recent(Request::Touch(progress, generation));
+        }
+    }
+
+    fn track_recent(&self, state: &PlaybackState) {
+        if !self.settings.borrow().remember_recent {
+            return;
+        }
+        let due = self
+            .recent
+            .borrow_mut()
+            .tracker
+            .track(state, Instant::now());
+        if let Some(progress) = due {
+            self.touch_recent(progress);
+        }
+    }
+
+    fn recent_loaded(&self, info: &MediaInfo) {
+        let remember = self.settings.borrow().remember_recent;
+        let loaded = self
+            .recent
+            .borrow_mut()
+            .tracker
+            .loaded(info, remember, Instant::now());
+        for progress in [loaded.previous, loaded.current].into_iter().flatten() {
+            self.touch_recent(progress);
+        }
+        if let Some(position) = loaded.seek_to {
+            self.run("continue watching", None, move |p| {
+                p.seek_absolute(position)
+            });
+            self.notify(&Update::Resumed(position));
+        }
+    }
+
+    /// The window closes: the open file's progress is saved and the list's thread finishes.
+    fn stop_recent(&self) {
+        let state = self.state.borrow().clone();
+        self.track_recent(&state);
+        let last = self.recent.borrow_mut().tracker.finish();
+        if let Some(progress) = last {
+            self.touch_recent(progress);
+        }
+        let worker = self.recent.borrow_mut().worker.take();
+        if let Some(worker) = worker {
+            worker.stop();
+        }
     }
 
     /// Keeps the subtitles above the bar: `inset_px` is the height of the strip at the bottom of the

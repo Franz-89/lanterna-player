@@ -430,6 +430,9 @@ impl Inner {
                         }
                     });
                     self.controller.update_settings(current);
+                    if change.row == settings::RowId::ClearerDialogue {
+                        self.clearer_dialogue_notice();
+                    }
                 }
             }
         }

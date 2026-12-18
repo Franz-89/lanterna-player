@@ -81,6 +81,8 @@ pub struct Model {
     pub header_visible: bool,
     /// The empty state is on screen (no file), so the OSD sits above the lantern.
     pub empty: bool,
+    /// How many files Continue watching has (the rows that fit in the window are shown).
+    pub recent_count: usize,
     pub osd_text: String,
     pub osd_alpha: f32,
     /// Progress of the centre glyph, 0 just pressed, 1 gone.
@@ -161,6 +163,7 @@ impl Default for Model {
             wanted: false,
             header_visible: true,
             empty: true,
+            recent_count: 0,
             osd_text: String::new(),
             osd_alpha: 0.0,
             glyph_progress: 1.0,
@@ -659,7 +662,8 @@ fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
     let hgt = theme::OSD_PILL_H;
     // Below the header bar while that is on screen.
     let top = if m.empty {
-        super::empty::osd_top(h, m.header_visible)
+        let rows = super::empty::visible_rows((w, h), m.recent_count);
+        super::empty::osd_top(h, m.header_visible, rows)
     } else if m.header_visible {
         lerp(theme::OSD_TOP, OSD_TOP_UNDER_HEADER, m.controls_t)
     } else {

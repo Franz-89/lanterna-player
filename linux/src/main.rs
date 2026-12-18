@@ -10,6 +10,7 @@ mod menu;
 mod mime;
 mod mpris;
 mod portal;
+mod recent;
 mod session_end;
 mod startup;
 mod strings;
@@ -90,33 +91,35 @@ fn main() -> glib::ExitCode {
         .collect();
     // A file argument is a path or a URI (the desktop file passes `%U`, so a file manager sends
     // `file://...`). Only local files can be played: any other URI is reported once the window exists.
-    let file: Option<Option<PathBuf>> =
-        args.iter()
-            .skip(1)
-            .find(|arg| !arg.starts_with('-'))
-            .map(|arg| {
-                // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
-                if Path::new(arg).exists() {
-                    Some(PathBuf::from(arg))
-                } else {
-                    gio::File::for_commandline_arg(arg).path()
-                }
-            });
-    let has_file = file.is_some();
+    // Several files are one playlist, in the order given.
+    let given: Vec<Option<PathBuf>> = args
+        .iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(|arg| {
+            // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
+            if Path::new(arg).exists() {
+                Some(PathBuf::from(arg))
+            } else {
+                gio::File::for_commandline_arg(arg).path()
+            }
+        })
+        .collect();
+    let has_file = !given.is_empty();
     // In the Flatpak a file from "Open with" arrives as a document portal path: use the real one.
-    let file = file.flatten().map(portal::host_path);
+    let files: Vec<PathBuf> = given.into_iter().flatten().map(portal::host_path).collect();
 
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
     // Before anything is built: every label is read in the active language.
     strings::apply_setting(settings.ui_language.as_deref());
     let bridge = Bridge::new();
-    let startup = Rc::new(Startup::begin(file, settings.clone(), bridge.listener()));
+    let startup = Rc::new(Startup::begin(files, settings.clone(), bridge.listener()));
     let controller = Controller::new(
         bridge,
         {
             let startup = startup.clone();
-            move |path| startup.request_open(path)
+            move |paths| startup.request_open(paths)
         },
         settings,
         config_dir,
@@ -141,11 +144,11 @@ fn main() -> glib::ExitCode {
     });
     app.connect_activate({
         let session = session.clone();
-        move |app| show(app, &session, None, measure, has_file)
+        move |app| show(app, &session, &[], measure, has_file)
     });
     app.connect_open({
         let session = session.clone();
-        move |app, files, _| show(app, &session, files.first(), measure, has_file)
+        move |app, files, _| show(app, &session, files, measure, has_file)
     });
     app.connect_shutdown(move |_| {
         // Whatever started the exit, the cleanup below has a deadline until it is done.
@@ -223,15 +226,16 @@ fn fail_measure(app: &adw::Application, measure: bool) {
 fn show(
     app: &adw::Application,
     session: &Session,
-    file: Option<&gio::File>,
+    files: &[gio::File],
     measure: bool,
     has_file: bool,
 ) {
+    let file = files.first();
     let title = window::title_for(file);
     if let Some(existing) = app.active_window() {
         // The title follows the file once it has loaded (a file that fails must not rename the window).
         existing.present();
-        open_forwarded(&session.controller, file);
+        open_forwarded(&session.controller, files);
         return;
     }
 
@@ -256,8 +260,8 @@ fn show(
             }
         },
         move || {
-            if let Some(path) = attach_startup.renderer_attached() {
-                attach_controller.open_now(path);
+            if let Some(paths) = attach_startup.renderer_attached() {
+                attach_controller.open_now(paths);
             }
         },
         move |_| fail_measure(&fail_app, measure),
@@ -371,8 +375,8 @@ fn show(
         }
     });
     // A first launch with a file that is not local (the player opens local ones by itself).
-    if file.is_some_and(|f| f.path().is_none()) {
-        open_forwarded(&controller, file);
+    if files.iter().any(|f| f.path().is_none()) {
+        open_forwarded(&controller, files);
     }
     startup::connect(move |event| match event {
         Event::Ready(player) => {
@@ -384,14 +388,20 @@ fn show(
     });
 }
 
-/// Opens a file handed over by the desktop. Only local files can be played: another kind of URI
-/// (a network share without a mounted path) shows the same "cannot open" message as a bad file.
-fn open_forwarded(controller: &Rc<Controller>, file: Option<&gio::File>) {
-    let Some(file) = file else { return };
-    match file.path() {
-        Some(path) => controller.open(path),
-        None => controller.report_error(format!("cannot open {}: not a local file", file.uri())),
+/// Opens the files handed over by the desktop (several are one playlist). Only local files can be
+/// played: another kind of URI (a network share without a mounted path) shows the same "cannot
+/// open" message as a bad file.
+fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
+    let mut local = Vec::new();
+    for file in files {
+        match file.path() {
+            Some(path) => local.push(path),
+            None => {
+                controller.report_error(format!("cannot open {}: not a local file", file.uri()))
+            }
+        }
     }
+    controller.open_paths(local);
 }
 
 /// The picture the window should fit: mpv's displayed size (pixel aspect ratio applied) turned by

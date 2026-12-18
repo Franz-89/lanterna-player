@@ -102,7 +102,8 @@ impl Inner {
                 Command::MoveFocus { .. } => {
                     if self.empty.is_shown() {
                         self.window.set_focus_visible(true);
-                        self.empty.grab_focus();
+                        self.empty
+                            .move_focus(matches!(cmd, Command::MoveFocus { backwards: true }));
                     }
                     return glib::Propagation::Stop;
                 }
@@ -232,6 +233,10 @@ impl Inner {
             Command::PreviousFile => self.step_file(false),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
+            Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
+            Command::AudioDelay(step) => self.change_delay(true, Some(step)),
+            Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
+            Command::CycleRepeat => self.cycle_repeat(),
             Command::OpenFile => self.open_dialog(),
             Command::Screenshot if self.is_audio() => {}
             Command::Screenshot => self.screenshot(),

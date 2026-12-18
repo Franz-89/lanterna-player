@@ -41,8 +41,8 @@ enum Message {
 /// Main-thread bookkeeping of what the user asked to open before the player could.
 #[derive(Default)]
 struct Requests {
-    /// The latest file requested while the renderer was not attached yet; the last request wins.
-    pending: Option<PathBuf>,
+    /// The latest files requested while the renderer was not attached yet; the last request wins.
+    pending: Option<Vec<PathBuf>>,
     attached: bool,
 }
 
@@ -55,10 +55,11 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// Starts creating the player. `file` is handed back by [`Startup::renderer_attached`] once the renderer is attached
-    /// ([`Startup::renderer_attached`]): mpv refuses to start video without a render context.
+    /// Starts creating the player. `files` (the command line; one file or a playlist) are handed
+    /// back by [`Startup::renderer_attached`] once the renderer is attached: mpv refuses to start
+    /// video without a render context.
     pub fn begin(
-        file: Option<PathBuf>,
+        files: Vec<PathBuf>,
         settings: Settings,
         listener: Arc<dyn PlayerListener>,
     ) -> Startup {
@@ -80,7 +81,7 @@ impl Startup {
         Startup {
             to_thread,
             requests: RefCell::new(Requests {
-                pending: file,
+                pending: Some(files).filter(|f| !f.is_empty()),
                 attached: false,
             }),
             quitting,
@@ -98,24 +99,24 @@ impl Startup {
         let _ = self.to_thread.send(Message::WindowPainted);
     }
 
-    /// The video renderer is attached: files may be opened from now on. Returns the file requested
+    /// The video renderer is attached: files may be opened from now on. Returns the files requested
     /// meanwhile, which the caller opens (through the controller's command queue, so it stays
     /// ordered with every later command).
-    pub fn renderer_attached(&self) -> Option<PathBuf> {
+    pub fn renderer_attached(&self) -> Option<Vec<PathBuf>> {
         let mut requests = self.requests.borrow_mut();
         requests.attached = true;
         requests.pending.take()
     }
 
-    /// Asks to open `path` (the command-line file, or one forwarded by a second launch). Before the
-    /// renderer is attached it is only remembered, replacing any earlier request, and `None` comes
-    /// back; after, the path comes back for the caller to open.
-    pub fn request_open(&self, path: PathBuf) -> Option<PathBuf> {
+    /// Asks to open `paths` (the command-line files, or those forwarded by a second launch). Before
+    /// the renderer is attached they are only remembered, replacing any earlier request, and `None`
+    /// comes back; after, the paths come back for the caller to open.
+    pub fn request_open(&self, paths: Vec<PathBuf>) -> Option<Vec<PathBuf>> {
         let mut requests = self.requests.borrow_mut();
         if requests.attached {
-            Some(path)
+            Some(paths)
         } else {
-            requests.pending = Some(path);
+            requests.pending = Some(paths);
             None
         }
     }
@@ -172,6 +173,11 @@ fn create_player(
     let mut config = PlayerConfig::new(libmpv_path(), default_dirs().data_dir);
     config.settings = settings;
     config.render_api = true;
+    // An output device that was unplugged must not stop playback: mpv keeps an audio chain that
+    // can be switched back to the default device.
+    config
+        .mpv_options
+        .push(("audio-fallback-to-null".into(), "yes".into()));
     Player::new(config, listener).map_err(|e| format!("cannot start the player: {e}"))
 }
 

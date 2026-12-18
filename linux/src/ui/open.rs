@@ -1,6 +1,6 @@
 //! Opening files: the file filters of the dialog and the choice of a file from a drop.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -18,13 +18,25 @@ pub fn audio_suffixes() -> &'static [&'static str] {
     AUDIO_EXTENSIONS
 }
 
-/// The file to open from what was dropped: the first video or audio file, or else the first file
-/// (the player then reports it as unplayable, as the Windows app does for a file it cannot open).
-/// Folders are skipped: only a file can be played.
-pub fn pick_dropped(paths: &[PathBuf]) -> Option<&Path> {
-    let mut files = paths.iter().filter(|p| !p.is_dir());
-    let media = paths.iter().find(|p| !p.is_dir() && is_media_file(p));
-    media.or_else(|| files.next()).map(PathBuf::as_path)
+/// The files to open from what was dropped, in the order received: every video and audio file
+/// (several become one playlist), or else the first file (the player then reports it as
+/// unplayable, as the Windows app does for a file it cannot open). Folders are skipped: only a
+/// file can be played.
+pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let media: Vec<PathBuf> = paths
+        .iter()
+        .filter(|p| !p.is_dir() && is_media_file(p))
+        .cloned()
+        .collect();
+    if !media.is_empty() {
+        return media;
+    }
+    paths
+        .iter()
+        .find(|p| !p.is_dir())
+        .cloned()
+        .into_iter()
+        .collect()
 }
 
 /// The local paths in a dropped value (a list of files, or a single file), and how many files were
@@ -113,27 +125,30 @@ mod tests {
     #[test]
     fn a_drop_opens_a_song_as_well() {
         let p = paths(&["/a/notes.txt", "/a/Song.FLAC"]);
-        assert_eq!(pick_dropped(&p), Some(Path::new("/a/Song.FLAC")));
+        assert_eq!(files_to_open(&p), paths(&["/a/Song.FLAC"]));
     }
 
     #[test]
-    fn a_drop_opens_its_first_video() {
-        let p = paths(&["/a/notes.txt", "/a/clip.MKV", "/a/other.mp4"]);
-        assert_eq!(pick_dropped(&p), Some(Path::new("/a/clip.MKV")));
+    fn several_dropped_files_are_one_playlist_in_the_order_received() {
+        let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
+        assert_eq!(
+            files_to_open(&p),
+            paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"])
+        );
     }
 
     #[test]
-    fn a_drop_without_video_opens_the_first_file() {
+    fn a_drop_without_media_opens_the_first_file() {
         let p = paths(&["/a/notes.txt", "/a/pic.png"]);
-        assert_eq!(pick_dropped(&p), Some(Path::new("/a/notes.txt")));
-        assert_eq!(pick_dropped(&[]), None);
+        assert_eq!(files_to_open(&p), paths(&["/a/notes.txt"]));
+        assert!(files_to_open(&[]).is_empty());
     }
 
     #[test]
     fn a_drop_skips_folders() {
         let dir = std::env::temp_dir();
         let p = vec![dir.clone(), PathBuf::from("/a/clip.mkv")];
-        assert_eq!(pick_dropped(&p), Some(Path::new("/a/clip.mkv")));
-        assert_eq!(pick_dropped(&[dir]), None);
+        assert_eq!(files_to_open(&p), paths(&["/a/clip.mkv"]));
+        assert!(files_to_open(&[dir]).is_empty());
     }
 }

@@ -3,6 +3,8 @@
 //! not custom-drawn: the radio and check items are stateful `GAction`s, and the model is rebuilt
 //! from the player just before either menu opens.
 
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -11,7 +13,7 @@ use lanterna_core::TrackKind;
 
 use super::{Inner, alive};
 use crate::input::Command;
-use crate::menu::{self, Action, Aspect, Entry, MenuState, TrackItem};
+use crate::menu::{self, Action, Aspect, AudioDevice, Entry, MenuState, TrackItem};
 use crate::{strings, theme};
 
 /// Subtitle formats mpv reads.
@@ -22,6 +24,10 @@ type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
 
 /// State of a radio action with nothing checked.
 const NONE_I64: i64 = i64::MIN;
+
+/// State of the output device action with nothing checked: the default device is the empty name,
+/// so the empty state cannot stand for "none".
+const NO_DEVICE: &str = "\u{1}";
 
 pub(super) struct Menus {
     button: gtk::MenuButton,
@@ -47,6 +53,25 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::OpenAbout => ("player.about", None),
         Action::TogglePip => ("player.pip", None),
         Action::Screenshot => ("player.screenshot", None),
+        Action::DelayValue => ("player.disabled", None),
+        Action::ResetSubtitleDelay => ("player.reset-sub-delay", None),
+        Action::ResetAudioDelay => ("player.reset-audio-delay", None),
+        Action::SubtitleSize(size) => (
+            "player.sub-size",
+            Some(menu::subtitle_size_key(*size).to_variant()),
+        ),
+        Action::ToggleSubtitleBackground => ("player.sub-background", None),
+        Action::Repeat(mode) => ("player.repeat", Some(menu::repeat_key(*mode).to_variant())),
+        Action::OutputDevice(name) => (
+            "player.audio-device",
+            Some(name.clone().unwrap_or_default().to_variant()),
+        ),
+        Action::ToggleClearerDialogue => ("player.clearer-dialogue", None),
+        Action::OpenRecent(path) => (
+            "player.open-recent",
+            Some(path.as_os_str().as_bytes().to_variant()),
+        ),
+        Action::ClearRecent => ("player.clear-recent", None),
     }
 }
 
@@ -108,7 +133,7 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
                 checked: true,
                 radio: true,
                 ..
-            } => out.push(*action),
+            } => out.push(action.clone()),
             Entry::Submenu { items, .. } => checked_targets(items, out),
             _ => {}
         }
@@ -211,6 +236,78 @@ impl Inner {
                 true
             }),
         );
+        stateful(
+            "sub-size",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(size) = p
+                    .get::<String>()
+                    .and_then(|k| menu::subtitle_size_from_key(&k))
+                else {
+                    return false;
+                };
+                i.set_subtitle_size(size);
+                true
+            }),
+        );
+        stateful(
+            "repeat",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(mode) = p.get::<String>().and_then(|k| menu::repeat_from_key(&k)) else {
+                    return false;
+                };
+                i.controller.set_repeat(mode);
+                true
+            }),
+        );
+        stateful(
+            "audio-device",
+            glib::VariantTy::STRING,
+            NO_DEVICE.to_variant(),
+            Box::new(|i, p| {
+                let Some(name) = p.get::<String>() else {
+                    return false;
+                };
+                i.set_audio_device((!name.is_empty()).then_some(name));
+                true
+            }),
+        );
+        // Check items: the menu is rebuilt from the settings before it opens, so the state only
+        // has to follow the click until then.
+        for (name, run) in [
+            (
+                "sub-background",
+                (|i: &Rc<Inner>| i.toggle_subtitle_background()) as fn(&Rc<Inner>),
+            ),
+            ("clearer-dialogue", |i| i.toggle_clearer_dialogue()),
+        ] {
+            let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
+            let weak = weak.clone();
+            action.connect_activate(move |action, _| {
+                let on = action
+                    .state()
+                    .and_then(|s| s.get::<bool>())
+                    .unwrap_or(false);
+                action.set_state(&(!on).to_variant());
+                alive(&weak, run);
+            });
+            actions.add_action(&action);
+        }
+        let open_recent = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::BYTE_STRING));
+        open_recent.connect_activate({
+            let weak = weak.clone();
+            move |_, param| {
+                let Some(bytes) = param.and_then(|p| p.get::<Vec<u8>>()) else {
+                    return;
+                };
+                let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+                alive(&weak, |i| i.controller.open(path));
+            }
+        });
+        actions.add_action(&open_recent);
         let plain = |name: &str, enabled: bool, run: fn(&Rc<Inner>)| {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(enabled);
@@ -225,6 +322,9 @@ impl Inner {
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
+        plain("reset-sub-delay", true, |i| i.change_delay(false, None));
+        plain("reset-audio-delay", true, |i| i.change_delay(true, None));
+        plain("clear-recent", true, |i| i.clear_recent());
         let disabled = gio::SimpleAction::new("disabled", None);
         disabled.set_enabled(false);
         actions.add_action(&disabled);
@@ -252,7 +352,7 @@ impl Inner {
         button.update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
         button.set_create_popup_func({
             let weak = weak.clone();
-            move |_| alive(&weak, |i| i.refresh_menu())
+            move |_| alive(&weak, |i| i.refresh_menu_now())
         });
         // The button may replace its popover when the model changes, so it is the button's own
         // state that tells whether the menu is on screen (it also turns off when the popover is
@@ -344,6 +444,14 @@ impl Inner {
         self.refresh_menu();
     }
 
+    /// [`Inner::refresh_menu`] after reading the output devices the player lists: done only when a
+    /// menu is about to open, as asking the player can wait for it.
+    fn refresh_menu_now(self: &Rc<Self>) {
+        let devices = self.controller.audio_devices();
+        self.s.borrow_mut().audio_devices = devices;
+        self.refresh_menu();
+    }
+
     /// Rebuilds the model from the player, and the states of the radio actions with it.
     pub(super) fn refresh_menu(self: &Rc<Self>) {
         let Some(menus) = self.menus.get() else {
@@ -365,6 +473,18 @@ impl Inner {
             let s = self.s.borrow();
             (s.wanted, s.aspect, s.proj_choice, s.projection.is_360())
         };
+        let settings = self.controller.settings();
+        let prefs = self.controller.file_preferences();
+        let audio_devices = self
+            .s
+            .borrow()
+            .audio_devices
+            .iter()
+            .map(|(name, description)| AudioDevice {
+                name: name.clone(),
+                description: description.clone(),
+            })
+            .collect();
         let state = MenuState {
             has_media: wanted,
             audio: of(TrackKind::Audio),
@@ -377,6 +497,21 @@ impl Inner {
             is_360,
             pip: crate::window::is_pip(),
             audio_file: self.is_audio(),
+            sub_delay: prefs.sub_delay.unwrap_or_default(),
+            audio_delay: prefs.audio_delay.unwrap_or_default(),
+            subtitle_size: settings.subtitle_scale,
+            subtitle_background: settings.subtitle_background,
+            repeat: self.controller.repeat(),
+            audio_devices,
+            audio_device: settings.audio_device.clone().filter(|name| name != "auto"),
+            clearer_dialogue: settings.clearer_dialogue,
+            recent: self
+                .controller
+                .recent_entries()
+                .into_iter()
+                .map(|e| e.path)
+                .collect(),
+            remember_recent: settings.remember_recent,
         };
         let entries = menu::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -398,6 +533,11 @@ impl Inner {
         set("speed", (-1.0f64).to_variant());
         set("aspect", String::new().to_variant());
         set("projection", String::new().to_variant());
+        set("sub-size", String::new().to_variant());
+        set("repeat", String::new().to_variant());
+        set("audio-device", NO_DEVICE.to_variant());
+        set("sub-background", settings.subtitle_background.to_variant());
+        set("clearer-dialogue", settings.clearer_dialogue.to_variant());
         let mut checked = Vec::new();
         checked_targets(&entries, &mut checked);
         for action in &checked {
@@ -419,7 +559,7 @@ impl Inner {
         let Some(menus) = self.menus.get() else {
             return;
         };
-        self.refresh_menu();
+        self.refresh_menu_now();
         menus
             .context
             .set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));

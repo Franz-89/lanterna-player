@@ -2,3 +2,7 @@
 menu_button = "主菜单"
 pip_keep_on_top_hint = "Alt+空格 → 总在最前"
 seek_value = "{position}，共 {duration}"
+
+# Audio output device (English until translated)
+output_device_default = "System default"
+output_device_missing = "Audio device unavailable. Using the system default."

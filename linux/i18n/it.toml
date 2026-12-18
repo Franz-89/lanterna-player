@@ -2,3 +2,7 @@
 menu_button = "Menu principale"
 pip_keep_on_top_hint = "Alt+Spazio → Sempre in primo piano"
 seek_value = "{position} di {duration}"
+
+# Audio output device (English until translated)
+output_device_default = "System default"
+output_device_missing = "Audio device unavailable. Using the system default."
