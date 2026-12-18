@@ -282,6 +282,8 @@ struct SpeedWatch {
     ended: bool,
     window: Window,
     last_read: Option<Instant>,
+    /// The last `frame-drop-count` read, kept for a reading whose property read fails.
+    last_dropped: f64,
 }
 
 /// What survives the change from an Insta360 file to its LRV preview.
@@ -369,7 +371,7 @@ fn external_subtitles(list: &MpvNode) -> Vec<CarriedSubtitle> {
 
 impl SpeedWatch {
     fn new(generation: u64) -> Self {
-        SpeedWatch { generation, started: false, ended: false, window: Window::default(), last_read: None }
+        SpeedWatch { generation, started: false, ended: false, window: Window::default(), last_read: None, last_dropped: 0.0 }
     }
 }
 
@@ -1857,7 +1859,13 @@ impl Shared {
                 // Taken after the read, which waits while mpv is busy with a frame.
                 let wall = monotonic_seconds();
                 let avsync = self.mpv.get_property_f64("avsync").unwrap_or(0.0);
-                Some(Sample { wall, playback, avsync, speed })
+                // The count is cumulative; when the read fails keep the previous value so a failed
+                // read does not look like a reset.
+                let dropped = self
+                    .mpv
+                    .get_property_f64("frame-drop-count")
+                    .unwrap_or_else(|_| lock(&self.file).watch.as_ref().map_or(0.0, |w| w.last_dropped));
+                Some(Sample { wall, playback, avsync, speed, dropped })
             })
             .flatten();
         let verdict = {
@@ -1869,6 +1877,7 @@ impl Shared {
                 w.window.clear();
                 return;
             };
+            w.last_dropped = s.dropped;
             let verdict = w.window.push(s);
             if verdict == Verdict::TooSlow {
                 log::info!("this PC plays the Insta360 file at less than real time");

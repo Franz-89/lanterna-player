@@ -125,19 +125,24 @@ struct ImuAxes {
     axes: [[f64; 3]; 3],
 }
 
-/// The 16-bit sensors of the X5 and ONE RS 1-inch: up is -x, lens 1 looks along +y.
+/// The 16-bit sensors of the X4, X5 and ONE RS 1-inch: up is -x, lens 1 looks along +y.
 const IMU_XYZ_RAW: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+/// The X3: up is -x as on the X5, but its `_00_` file holds the lens on the other side, which looks
+/// along -y.
+const IMU_X3: [[f64; 3]; 3] = [[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
 /// The ONE X2: up is +x, lens 1 looks along -y.
 const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
 
-/// Found by rendering tilted real footage (X5 on a motorbike, ONE RS 1-inch picked up off its tripod,
-/// ONE X2 on a selfie stick) with every signed permutation of the axes and keeping the one with a
-/// level horizon. Cameras without such footage get no level, even when they are likely the same
-/// family: the X3 (its only clip, motion data included, never leaves the tripod, so the signs of
-/// its axes cannot be told apart) and the X4 (no footage). A wrong sign would double the tilt. The
-/// ONE RS 360 lens module is left out too: its frames may be turned otherwise than the 1-inch's.
-const IMU_AXES: [ImuAxes; 3] = [
+/// Found by rendering tilted real footage (X5 on a motorbike, X3 and X4 laid on their side on a
+/// motorbike and tipped sideways, ONE RS 1-inch picked up off its tripod, ONE X2 on a selfie stick)
+/// with every signed permutation of the axes and keeping the one with a level horizon at two
+/// moments tilted about different axes. Cameras without such footage get no level, because a wrong
+/// sign would double the tilt; the ONE RS 360 lens module is left out for that reason (its frames
+/// may be turned otherwise than the 1-inch's).
+const IMU_AXES: [ImuAxes; 5] = [
     ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2 },
+    ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_X3 },
+    ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW },
     ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW },
     ImuAxes { model: "insta360oners", eq_size: Some((6528, 3264)), axes: IMU_XYZ_RAW },
 ];
@@ -1438,20 +1443,23 @@ mod tests {
         let up = |model: &str, eq: (u32, u32), imu: [f64; 3]| {
             lenses.with_level(Some(model), eq, imu).level.map(|r| apply(&r, [0.0, 1.0, 0.0]))
         };
-        // X5 / ONE RS 1-inch: up is -x, x of the view is +z, forward is +y.
-        assert_vec(up("Insta360 X5", (0, 0), [-1.0, 0.0, 0.0]).expect("X5"), [0.0, 1.0, 0.0]);
-        assert_vec(up("Insta360 X5", (0, 0), [-0.6, 0.0, 0.8]).expect("X5"), [0.8, 0.6, 0.0]);
-        assert_vec(up("Insta360 X5", (0, 0), [-0.6, 0.8, 0.0]).expect("X5"), [0.0, 0.6, 0.8]);
+        // X4 / X5 / ONE RS 1-inch: up is -x, x of the view is +z, forward is +y.
+        for model in ["Insta360 X4", "Insta360 X5"] {
+            assert_vec(up(model, (0, 0), [-1.0, 0.0, 0.0]).expect(model), [0.0, 1.0, 0.0]);
+            assert_vec(up(model, (0, 0), [-0.6, 0.0, 0.8]).expect(model), [0.8, 0.6, 0.0]);
+            assert_vec(up(model, (0, 0), [-0.6, 0.8, 0.0]).expect(model), [0.0, 0.6, 0.8]);
+        }
+        // X3: up is -x, x of the view is -z, forward is -y.
+        assert_vec(up("Insta360 X3", (11904, 5952), [-1.0, 0.0, 0.0]).expect("X3"), [0.0, 1.0, 0.0]);
+        assert_vec(up("Insta360 X3", (11904, 5952), [-0.6, 0.0, 0.8]).expect("X3"), [-0.8, 0.6, 0.0]);
+        assert_vec(up("Insta360 X3", (11904, 5952), [-0.6, 0.8, 0.0]).expect("X3"), [0.0, 0.6, -0.8]);
         assert_vec(up("Insta360 OneRS", (6528, 3264), [-0.6, 0.0, 0.8]).expect("ONE RS"), [0.8, 0.6, 0.0]);
         // ONE X2: up is +x, x of the view is +z, forward is -y.
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [1.0, 0.0, 0.0]).expect("X2"), [0.0, 1.0, 0.0]);
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [0.6, -0.8, 0.0]).expect("X2"), [0.0, 0.6, 0.8]);
         assert_vec(up("Insta360 ONE X2", (6080, 3040), [0.6, 0.0, 0.8]).expect("X2"), [0.8, 0.6, 0.0]);
-        // Cameras whose axes were not checked on tilted footage (X3, X4), unknown cameras, the ONE RS
-        // 360 lens module and names that only contain a known one: no level.
-        for model in ["Insta360 X3", "Insta360 X4", "Insta360 ONE X"] {
-            assert_eq!(up(model, (11904, 5952), [-0.6, 0.0, 0.8]), None, "{model}");
-        }
+        // Unknown cameras, the ONE RS 360 lens module and names that only contain a known one: no level.
+        assert_eq!(up("Insta360 ONE X", (6080, 3040), [1.0, 0.0, 0.0]), None);
         assert_eq!(up("Insta360 OneRS", (6080, 3040), [-1.0, 0.0, 0.0]), None);
         assert_eq!(up("Insta360 X30", (0, 0), [-1.0, 0.0, 0.0]), None);
         assert_eq!(lenses.with_level(None, (6080, 3040), [1.0, 0.0, 0.0]).level, None);
@@ -1499,9 +1507,43 @@ mod tests {
             assert!(preview.is_some());
             assert_eq!(preview, original);
         }
-        // The X3's axes are not known: its clip plays as it was shot.
+        // The X3 on its tripod stays (about two degrees from) level.
         if let Some(level) = level_of("zenodo/VID_20231218_150323_10_022.insv") {
-            assert_eq!(level, None);
+            let got = apply(&level.expect("X3"), [0.0, 1.0, 0.0]);
+            assert!(got.iter().zip([-0.039, 0.999, -0.018]).all(|(g, w)| (g - w).abs() < 0.01), "X3: {got:?}");
+        }
+    }
+
+    /// X3 and X4 ride a motorbike: upright in the rider's hand for the first seconds, tipped while
+    /// being mounted, then laid on their side for the rest of the ride. Their first ten seconds mix
+    /// those, so the recordings get no level; their axes are checked at a tipped and a sideways
+    /// moment instead (the renders that proved them showed a level horizon with exactly these).
+    #[test]
+    fn real_x3_and_x4_motion_data_turns_into_the_up_of_their_pictures() {
+        let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+        let x3 = ("Insta360 X3", (11904, 5952), "insta360-x3-tilted/VID_20240415_213146_00_089.insv");
+        let x4 = ("Insta360 X4", (16000, 6000), "insta360-x4/VID_20240415_213145_00_035.insv");
+        // (camera, seconds of video, camera up in the view frame): on its side the X3's lens 1
+        // looks at the sky and the X4's lens 2 does.
+        for ((model, eq, file), from, to, want) in [
+            (x3, 6.0, 6.25, [-0.40, 0.92, 0.03]),
+            (x3, 19.5, 20.5, [0.01, -0.03, 1.0]),
+            (x4, 3.5, 3.75, [0.51, 0.84, -0.20]),
+            (x4, 19.5, 20.5, [0.03, -0.07, -1.0]),
+        ] {
+            let p = dir.join(file);
+            if !p.is_file() {
+                println!("SKIPPED: {} not found", p.display());
+                continue;
+            }
+            let sensor = insta360::up_between(&p, from, to).expect(file);
+            let level = DualFisheye::nominal(190.0).with_level(Some(model), eq, sensor).level.expect(model);
+            let got = apply(&level, [0.0, 1.0, 0.0]);
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.05), "{model} at {from} s: {got:?}");
+            let found = detect(&p).expect("projection").lenses.expect("lenses");
+            assert_eq!(found.level, None, "{file}");
+            // The X4's 8000 x 6000 sensor images: the circles sit in the middle of each video track.
+            assert!((found.lenses[0].u - 0.25).abs() < 0.001 && (found.lenses[1].u - 0.75).abs() < 0.001, "{found:?}");
         }
     }
 
