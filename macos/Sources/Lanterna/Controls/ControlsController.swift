@@ -95,12 +95,20 @@ final class ControlsController: NSObject {
 
     // MARK: Player events (main thread)
 
+    /// The same Insta360 recording loads again inside its session: the original gives way to its LRV preview,
+    /// or the original comes back after the preview failed (the core then keeps the view, the 360 choice and
+    /// the position, and reports the slow playback itself).
+    func continuesSession(with loaded: MediaInfo) -> Bool {
+        guard let current = info, current.path == loaded.path, loaded.projection.kind == .dualFisheye else { return false }
+        return loaded.insta360Preview || current.insta360Preview
+    }
+
     func fileLoaded(_ loaded: MediaInfo) {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
-        if loaded.insta360Preview, info?.path == loaded.path {
+        if continuesSession(with: loaded) {
             info = loaded
             look.previewReplaced(loaded)
-            osd(Strings.insta360Preview, severity: .warning)
+            if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return
         }
         info = loaded

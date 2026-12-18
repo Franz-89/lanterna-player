@@ -15,6 +15,7 @@ final class OrientSphereView: NSView {
     private let content = OrientContent()
     private var tracking: NSTrackingArea?
     private(set) var hovered = false
+    private var lastSpoken = ""
 
     override var isFlipped: Bool { true }
 
@@ -35,7 +36,10 @@ final class OrientSphereView: NSView {
     /// The interface language changed: the name and the spoken heading are said again in the new language.
     func refreshLanguage() {
         setAccessibilityLabel(Strings.resetView)
-        if let state = content.state { setAccessibilityValue(Self.spoken(state)) }
+        if let state = content.state {
+            lastSpoken = Self.spoken(state)
+            setAccessibilityValue(lastSpoken)
+        }
         content.needsDisplay = true
     }
 
@@ -65,7 +69,11 @@ final class OrientSphereView: NSView {
             return changed
         }
         isHidden = false
-        setAccessibilityValue(Self.spoken(state))
+        let spoken = Self.spoken(state)
+        if spoken != lastSpoken {
+            lastSpoken = spoken
+            setAccessibilityValue(spoken)
+        }
         return content.set(state)
     }
 

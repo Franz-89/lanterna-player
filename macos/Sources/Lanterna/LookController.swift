@@ -82,7 +82,7 @@ final class LookController: NSObject {
     /// The same recording now plays as its low-resolution preview: the view, the menu choice and the session stay,
     /// only the picture changes size.
     func previewReplaced(_ info: MediaInfo) {
-        projection = info.projection
+        apply(info.projection, resetMotion: false)
         NotificationCenter.default.post(
             name: .lanternaSphereChanged, object: nil,
             userInfo: ["videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))])
@@ -101,12 +101,14 @@ final class LookController: NSObject {
         if is360 != was360 { osd(is360 ? Strings.osd360On : Strings.osd360Off) }
     }
 
-    private func apply(_ new: Projection) {
+    private func apply(_ new: Projection, resetMotion: Bool = true) {
         let was360 = projection.isSphere
         projection = new
         if new.isSphere != was360 { on360Changed?(new.isSphere) }
-        endDrag(coast: false)
-        cancelMotion()
+        if resetMotion {
+            endDrag(coast: false)
+            cancelMotion()
+        }
         syncCompass()
     }
 

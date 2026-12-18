@@ -42,8 +42,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
     func updateSettings(_ new: Settings) {
+        let levelChanged = settings?.levelHorizon != new.levelHorizon
         settings = new
-        NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
+        if levelChanged {
+            NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
+        }
         run("update settings") { try $0.updateSettings(settings: new) }
         do {
             try saveSettings(settings: new, dir: defaultDirs().configDir)

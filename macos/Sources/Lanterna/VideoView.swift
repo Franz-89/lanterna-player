@@ -40,7 +40,11 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     /// Size of the current video, from the main thread.
     fileprivate var videoSize = CGSize.zero
     /// The "Level horizon" setting, as the last notification said (read by the dual-fisheye pass).
-    fileprivate var levelHorizon = true
+    fileprivate var levelHorizon: Bool {
+        get { frameLock.withLock { _levelHorizon } }
+        set { frameLock.withLock { _levelHorizon = newValue } }
+    }
+    private var _levelHorizon = true
     private let frameLock = NSCondition()
     private var frameReady = true
     private var sphereObserver: Any?

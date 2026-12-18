@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let audio = info.kind == .audio
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
             // The low-resolution preview takes over from the original: only the picture changes.
-            if info.insta360Preview, controls.info?.path == info.path {
+            if controls.continuesSession(with: info) {
                 controls.fileLoaded(info)
                 return
             }
