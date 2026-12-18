@@ -183,6 +183,8 @@ lang_ro = "Roumain"
 # TV casting
 menu_cast = "Diffuser sur la TV"
 menu_cast_stop = "Arrêter la diffusion"
+menu_keep_sub_style = "Conserver le style des sous-titres (incrustés dans l'image)"
+menu_keep_sub_style_no_encoder = "Conserver le style des sous-titres (aucun encodeur vidéo sur ce PC)"
 menu_cast_search = "Rechercher à nouveau"
 menu_cast_searching = "Recherche en cours…"
 menu_cast_none = "Aucune TV trouvée"

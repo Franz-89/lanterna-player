@@ -88,6 +88,7 @@ impl App {
             topmost: self.topmost,
             pip: self.win.is_pip(),
             cast: self.cast_menu_state(),
+            sub_style: self.sub_style_menu_state(),
             prefs: self.file_prefs,
             subtitle_size: self.settings.subtitle_scale,
             subtitle_background: self.settings.subtitle_background,
@@ -167,6 +168,7 @@ impl App {
                 self.settings.subtitle_background = !self.settings.subtitle_background;
                 self.commit_settings(true);
             }
+            Action::ToggleKeepSubStyle => self.toggle_keep_sub_style(),
             Action::SpeechToggle => self.speech_toggle(),
             Action::TranslateToggle => self.translate_toggle(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),

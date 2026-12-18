@@ -71,6 +71,9 @@ pub enum Reason {
     AudioNotCarriable(AudioCodec),
     ImageSubtitles,
     SubtitlesNotSupported,
+    /// The user asked to keep the look of ASS/SSA subtitles (fonts, colours, positions): they are printed
+    /// into the video, which needs a conversion.
+    SubtitleStyleKept,
     /// The copied video codec cannot be carried by the device's remux container.
     CannotRemux(VideoCodec),
     /// HDR is turned into SDR by the AMD video processor: the transfer curve and colors are converted, but
@@ -101,6 +104,9 @@ pub struct CastPrefs {
     pub audio_track: Option<i64>,
     /// Selected subtitle track (mpv id); `None` = off.
     pub sub_track: Option<i64>,
+    /// Keep the look of ASS/SSA subtitles by printing them into the video (a full conversion). Ignored when
+    /// the selected track is not ASS/SSA or no video encoder exists.
+    pub keep_sub_style: bool,
 }
 
 /// A hardware video encoder, in the order Lanterna prefers them.
@@ -261,6 +267,10 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
         None => SubAction::None,
         Some(s) if !s.is_text() => {
             reasons.push(Reason::ImageSubtitles);
+            SubAction::BurnIn { track_id: s.id }
+        }
+        Some(s) if s.codec == super::media::SubCodec::Ass && prefs.keep_sub_style && encoders.h264 => {
+            reasons.push(Reason::SubtitleStyleKept);
             SubAction::BurnIn { track_id: s.id }
         }
         Some(s) if s.external => {
@@ -553,6 +563,35 @@ mod tests {
         assert_eq!(decide(&m, &dev, &pick(3), &ALL).unwrap().mode, CastMode::Convert);
         // Burn-in needs an encoder.
         assert_eq!(decide(&m, &lg(), &pick(1), &EncoderCaps::default()), Err(CastError::NoEncoder));
+    }
+
+    #[test]
+    fn keeping_the_subtitle_style_burns_ass_in_but_nothing_else() {
+        let mut m = h264_mp4();
+        m.subtitles = vec![sub(1, SubCodec::Ass, false, true), sub(2, SubCodec::Ass, true, false), sub(3, SubCodec::Srt, false, false)];
+        let keep = |id| CastPrefs { sub_track: Some(id), keep_sub_style: true, ..Default::default() };
+        // Embedded and external ASS are printed into the video, whatever the TV can show itself.
+        for id in [1, 2] {
+            let p = decide(&m, &lg(), &keep(id), &ALL).unwrap();
+            assert_eq!((p.mode, p.subtitles), (CastMode::Convert, SubAction::BurnIn { track_id: id }));
+            assert!(matches!(p.video, VideoAction::Encode { codec: OutVideo::H264, width: 1920, height: 1080, .. }));
+            assert!(p.reasons.contains(&Reason::SubtitleStyleKept), "{:?}", p.reasons);
+        }
+        // Off (the default): the usual SRT route, no conversion.
+        let p = decide(&m, &lg(), &CastPrefs { sub_track: Some(1), ..Default::default() }, &ALL).unwrap();
+        assert_eq!((p.mode, p.subtitles), (CastMode::Direct, SubAction::Sidecar { track_id: 1, convert_to_srt: true }));
+        assert!(!p.reasons.contains(&Reason::SubtitleStyleKept));
+        // Other text subtitles have no style to keep.
+        let p = decide(&m, &lg(), &keep(3), &ALL).unwrap();
+        assert_eq!((p.mode, p.subtitles), (CastMode::Direct, SubAction::Sidecar { track_id: 3, convert_to_srt: true }));
+        // Without a video encoder the usual route stays (no failure).
+        let p = decide(&m, &lg(), &keep(1), &EncoderCaps::default()).unwrap();
+        assert_eq!((p.mode, p.subtitles), (CastMode::Direct, SubAction::Sidecar { track_id: 1, convert_to_srt: true }));
+        // A 4K source still goes out at the quality the user chose (1080p on Auto): the usual rules.
+        let mut uhd = hevc_hdr();
+        uhd.subtitles = vec![sub(1, SubCodec::Ass, false, true)];
+        let p = decide(&uhd, &generic(), &keep(1), &ALL).unwrap();
+        assert!(matches!(p.video, VideoAction::Encode { height: 1080, .. }), "{:?}", p.video);
     }
 
     #[test]

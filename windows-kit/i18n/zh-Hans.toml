@@ -183,6 +183,8 @@ lang_ro = "罗马尼亚语"
 # TV casting
 menu_cast = "投放到电视"
 menu_cast_stop = "停止投放"
+menu_keep_sub_style = "保留字幕样式（将字幕烧录进画面）"
+menu_keep_sub_style_no_encoder = "保留字幕样式（此电脑没有视频编码器）"
 menu_cast_search = "重新搜索"
 menu_cast_searching = "正在搜索…"
 menu_cast_none = "未找到电视"

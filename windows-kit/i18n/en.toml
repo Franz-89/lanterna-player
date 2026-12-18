@@ -183,6 +183,8 @@ lang_ro = "Romanian"
 # TV casting
 menu_cast = "Cast to TV"
 menu_cast_stop = "Stop casting"
+menu_keep_sub_style = "Keep subtitle style (burns them into the picture)"
+menu_keep_sub_style_no_encoder = "Keep subtitle style (no video encoder on this PC)"
 menu_cast_search = "Search again"
 menu_cast_searching = "Searching…"
 menu_cast_none = "No TV found"

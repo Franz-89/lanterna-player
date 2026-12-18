@@ -183,6 +183,8 @@ lang_ro = "Rumeno"
 # TV casting
 menu_cast = "Trasmetti alla TV"
 menu_cast_stop = "Interrompi la trasmissione"
+menu_keep_sub_style = "Mantieni lo stile dei sottotitoli (li stampa nell'immagine)"
+menu_keep_sub_style_no_encoder = "Mantieni lo stile dei sottotitoli (nessun encoder video su questo PC)"
 menu_cast_search = "Cerca di nuovo"
 menu_cast_searching = "Ricerca in corso…"
 menu_cast_none = "Nessun televisore trovato"

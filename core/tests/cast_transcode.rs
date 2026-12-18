@@ -308,6 +308,30 @@ fn burn_in_text_subtitles_embedded_and_external_with_a_difficult_path() {
 }
 
 #[test]
+fn keeping_the_subtitle_style_burns_embedded_ass_in_for_a_tv_that_would_get_srt() {
+    let Some(file) = needs("multi-audio-subs.mkv") else { return };
+    let Some(caps) = caps_or_skip() else { return };
+    let media = CastMedia {
+        container: Container::Matroska,
+        duration: Some(20.0),
+        video: Some(VideoStream { ff_index: Some(0), codec: VideoCodec::H264, profile: None, bit_depth: 8, width: 1280, height: 720, fps: Some(25.0), hdr: Hdr::Sdr }),
+        audio: vec![AudioStream { id: 1, ff_index: Some(1), codec: AudioCodec::Aac, channels: 1, default: true }],
+        subtitles: vec![SubtitleStream { id: 1, ff_index: Some(3), codec: SubCodec::Ass, external: false, external_path: None, default: true }],
+    };
+    // A TV that takes an SRT sidecar: without the choice the subtitles are extracted, with it they are burnt in.
+    let device = DeviceProfile::from_protocol_info("http-get:*:video/mp4:*,http-get:*:audio/mp4:*");
+    let plain = decide(&media, &device, &CastPrefs { sub_track: Some(1), ..Default::default() }, &caps).unwrap();
+    assert!(matches!(plain.subtitles, SubAction::Sidecar { .. }), "{:?}", plain.subtitles);
+    let plan = decide(&media, &device, &CastPrefs { sub_track: Some(1), keep_sub_style: true, ..Default::default() }, &caps).unwrap();
+    assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
+    assert!(plan.reasons.contains(&Reason::SubtitleStyleKept));
+    let src = source(&plan, &media, &file, caps);
+    let r = run(&src, 2.0, 2_000_000);
+    assert_ts(&r.data);
+    println!("keep-style: {} bytes, first PTS {:?}", r.data.len(), first_video_pts(&r.data));
+}
+
+#[test]
 fn audio_only_remux_is_adts() {
     let file = sample("audio/no-cover.opus");
     if !ffmpeg().is_file() || !file.is_file() {
