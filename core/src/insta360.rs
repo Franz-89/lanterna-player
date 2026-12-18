@@ -162,6 +162,18 @@ pub fn twin_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(flipped))
 }
 
+/// The file that stands for a pair in playlists, resume and the recent list: the `_00_` file when
+/// `path` is the `_10_` file of a pair and its `_00_` partner exists on disk, else `path` itself.
+pub fn primary_of(path: &Path) -> PathBuf {
+    match pair_parts(path) {
+        Some((false, other)) => {
+            let primary = path.with_file_name(other);
+            if primary.is_file() { primary } else { path.to_path_buf() }
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
 /// `(is_primary, partner file name)` for a pair file name.
 fn pair_parts(path: &Path) -> Option<(bool, String)> {
     let name = path.file_name()?.to_str()?;
@@ -473,6 +485,20 @@ fn has_audio_track(path: &Path) -> bool {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn the_second_file_of_a_pair_maps_to_the_first_only_when_the_first_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        for n in ["VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_10_002.insv"] {
+            std::fs::write(p(n), b"x").unwrap();
+        }
+        assert_eq!(primary_of(&p("VID_1_10_001.insv")), p("VID_1_00_001.insv"));
+        assert_eq!(primary_of(&p("VID_1_00_001.insv")), p("VID_1_00_001.insv"));
+        assert_eq!(primary_of(&p("VID_2_10_002.insv")), p("VID_2_10_002.insv"));
+        assert_eq!(primary_of(&p("LRV_1_11_001.insv")), p("LRV_1_11_001.insv"));
+        assert_eq!(primary_of(&p("clip.mp4")), p("clip.mp4"));
+    }
 
     const X2: &str = "2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_4550.000_1515.690_-0.543_-1.860_-0.179_6080_3040_3113";
     const X5: &str = "2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_113";

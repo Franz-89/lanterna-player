@@ -471,7 +471,23 @@ fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
 /// direction shows the matching face.
 #[test]
 fn dual_fisheye_insta360_preview_shows_the_matching_cube_faces() {
-    let name = "insta360/LRV_20990101_000000_11_001.insv";
+    cube_faces_of("insta360/LRV_20990101_000000_11_001.insv");
+}
+
+/// The same check with both lenses merged from two files, whichever of the two the user opens.
+#[test]
+fn dual_fisheye_insta360_pair_shows_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000000_00_001.insv");
+    cube_faces_of("insta360/VID_20990101_000000_10_001.insv");
+}
+
+/// And with the two video tracks of one file.
+#[test]
+fn dual_fisheye_insta360_two_tracks_show_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000001_00_002.insv");
+}
+
+fn cube_faces_of(name: &'static str) {
     if !sample(name).is_file() {
         eprintln!("SKIPPED: sample {name} missing (run tools/make-samples.sh)");
         return;
@@ -501,6 +517,10 @@ fn dual_fisheye_insta360_preview_shows_the_matching_cube_faces() {
             rig.player.set_view(yaw, pitch, 90.0).unwrap();
             wait_for_centre(&rig, &shot, what, ok);
         }
+        // A screenshot of the merged picture works too.
+        let still = rig.data.path().join("still.png");
+        rig.player.screenshot(&still).unwrap();
+        wait_for(10, "screenshot file", || std::fs::metadata(&still).is_ok_and(|m| m.len() > 1000));
         rig.finish();
     });
 }

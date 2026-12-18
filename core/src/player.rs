@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
+use crate::insta360_open;
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::{FolderPlaylist, Repeat};
 use crate::projection::{self, Projection, ProjectionOverride};
@@ -131,6 +132,9 @@ pub struct MediaInfo {
     /// How the video is drawn: [`Projection::flat`] for ordinary videos, the spherical metadata of
     /// the file for 360 ones (`kind` tells the shell whether the player renders it).
     pub projection: Projection,
+    /// An Insta360 file whose second lens file (`_10_` next to the `_00_` one) is not on disk:
+    /// the 360 view shows one lens and black for the other, so a shell can say why.
+    pub insta360_missing_twin: bool,
     /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
     /// the time the callback runs on a UI thread) as the real load point.
     pub loaded_at: Instant,
@@ -209,6 +213,21 @@ struct FileCtx {
     observed_tracks: Option<Vec<Track>>,
     /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
     detect: Option<Receiver<Option<Projection>>>,
+    /// What `load_file` decided for an Insta360 file (all false/None for any other file).
+    insta: InstaFile,
+    /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
+    /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
+    hwdec_resync: bool,
+}
+
+/// The Insta360 part of the current file's state.
+#[derive(Debug, Default, Clone, Copy)]
+struct InstaFile {
+    /// Both lenses go through a filter graph: the audio track is fixed and the other file's tracks are hidden.
+    merged: bool,
+    missing_twin: bool,
+    /// Size of the merged picture.
+    size: Option<(u32, u32)>,
 }
 
 /// State of the 360 degree mode (see [`crate::view360`]).
@@ -273,7 +292,7 @@ impl Player {
             opt("vo", "gpu-next"),
             opt("audio-display", "no"),
             opt("deinterlace", "auto"),
-            opt("hwdec", if config.settings.hardware_decoding { "auto-safe" } else { "no" }),
+            opt("hwdec", hwdec_value(config.settings.hardware_decoding)),
             opt("osc", "no"),
             opt("osd-level", "0"),
             opt("input-default-bindings", "no"),
@@ -575,8 +594,13 @@ impl Player {
         }
     }
 
+    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
+    /// of the first file whatever track is selected.
     pub fn select_audio(&self, id: i64) -> Result<()> {
         let s = self.alive()?;
+        if lock(&s.file).insta.merged {
+            return Ok(());
+        }
         s.change_file_preferences(
             |mpv| mpv.set_property_i64("aid", id),
             |prefs| prefs.audio_track = Some(id),
@@ -759,8 +783,13 @@ impl Player {
             }
         };
         if old.hardware_decoding != new.hardware_decoding {
-            let value = if new.hardware_decoding { "auto-safe" } else { "no" };
-            apply(s.mpv.set_property_string("hwdec", value));
+            let mut f = lock(&s.file);
+            if f.insta.merged {
+                // The merged file keeps its copy variant (or software decoding) until it ends.
+                f.hwdec_resync = true;
+            } else {
+                apply(s.mpv.set_property_string("hwdec", hwdec_value(new.hardware_decoding)));
+            }
         }
         if old.subtitle_scale != new.subtitle_scale {
             apply(s.mpv.set_property_f64("sub-scale", new.subtitle_scale.scale()));
@@ -975,19 +1004,29 @@ impl Shared {
     }
 
     fn load_file(&self, f: &mut FileCtx, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let p = path_str(path)?;
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
         self.record_resume(f);
-        self.mpv.command(&["loadfile", p, "replace"])?;
+        // Insta360 files load as one picture with both lenses; any other file loads with no options.
+        let plan = insta360_open::plan(path, lock(&self.settings).hardware_decoding);
+        let target = plan.as_ref().map_or(path, |p| p.main.as_path());
+        match plan.as_ref().filter(|p| !p.options.is_empty()) {
+            Some(plan) => self.mpv.command(&["loadfile", path_str(&plan.main)?, "replace", "-1", &plan.options])?,
+            None => self.mpv.command(&["loadfile", path_str(target)?, "replace"])?,
+        }
+        f.insta = plan.as_ref().map_or_else(InstaFile::default, |p| InstaFile {
+            merged: p.merged,
+            missing_twin: p.missing_twin,
+            size: p.merged_size,
+        });
         f.generation += 1;
         f.loaded = false;
         f.key = None;
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = spawn_detection(path);
+        f.detect = spawn_detection(target);
         f.seek_flag = false;
         f.eof_notified = false;
         if let Some(mut playlist) = playlist {
@@ -1282,7 +1321,15 @@ impl Shared {
             return;
         }
         let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
-        let tracks = parse_tracks(&list);
+        let insta = f.insta;
+        if f.hwdec_resync && !insta.merged {
+            f.hwdec_resync = false;
+            let value = hwdec_value(lock(&self.settings).hardware_decoding);
+            if let Err(e) = self.mpv.set_property_string("hwdec", value) {
+                log::warn!("cannot set hwdec={value}: {e}");
+            }
+        }
+        let tracks = visible_tracks(parse_tracks(&list), insta);
         let path = self.mpv.get_property_string("path").unwrap_or_default();
         let key = file_key(Path::new(&path)).ok();
         let prefs = self.file_preferences(key.as_deref());
@@ -1295,6 +1342,10 @@ impl Shared {
         lock(&self.v360).detected = detected;
         let projection = self.apply_projection(true);
         let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        info.insta360_missing_twin = insta.missing_twin;
+        if let Some((w, h)) = insta.size {
+            (info.video_width, info.video_height) = (w, h);
+        }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
         info.video_rotation = combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
         info.resume_position = self.apply_resume(key.as_deref(), &info);
@@ -1600,7 +1651,7 @@ impl Shared {
     /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
     /// from what it knows.
     fn on_track_list(&self, value: &MpvNode) {
-        let tracks = parse_tracks(value);
+        let tracks = visible_tracks(parse_tracks(value), lock(&self.file).insta);
         let changed = {
             let mut f = lock(&self.file);
             f.observed_tracks = Some(tracks.clone());
@@ -1614,6 +1665,20 @@ impl Shared {
             self.call_listener("on_tracks_changed", |l| l.on_tracks_changed(tracks));
         }
     }
+}
+
+/// mpv's `hwdec` for the user's hardware decoding setting.
+fn hwdec_value(on: bool) -> &'static str {
+    if on { "auto-safe" } else { "no" }
+}
+
+/// With both lenses merged by a filter graph the audio comes from the first file; the audio of the
+/// other file (an external track) is not in the graph, so it is not offered.
+fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
+    if insta.merged {
+        tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
+    }
+    tracks
 }
 
 fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
@@ -1681,6 +1746,7 @@ fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, 
         chapters,
         resume_position: None,
         projection,
+        insta360_missing_twin: false,
         loaded_at: Instant::now(),
     }
 }
