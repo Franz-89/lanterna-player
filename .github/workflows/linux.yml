@@ -74,8 +74,19 @@ jobs:
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
+    env:
+      # The runtimes preinstalled in the image sit on a read-only lower layer of
+      # the container filesystem. When Flathub has a newer GNOME SDK, ostree
+      # cannot update them in place ("Invalid cross-device link"). Using a fresh,
+      # empty system installation makes flatpak-builder install the current
+      # runtimes from Flathub instead of updating the preinstalled ones.
+      FLATPAK_SYSTEM_DIR: /var/lib/flatpak-ci
     steps:
       - uses: actions/checkout@v7
+      - name: Prepare a fresh Flatpak system installation
+        run: |
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: lanterna.flatpak
