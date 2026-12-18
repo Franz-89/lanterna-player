@@ -73,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--debug-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleSettings() }
         }
+        if let scroll = CommandLine.arguments.first(where: { $0.hasPrefix("--debug-settings-scroll=") }),
+           let points = Double(scroll.dropFirst("--debug-settings-scroll=".count)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in self?.controls.debugScrollSettings(CGFloat(points)) }
+        }
         // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
         if CommandLine.arguments.contains("--debug-shortcuts") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }

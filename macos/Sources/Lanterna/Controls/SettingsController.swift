@@ -377,6 +377,10 @@ final class SettingsController: NSObject {
         }
     }
 
+    #if DEBUG
+    func debugScroll(_ delta: CGFloat) { panel?.content.debugScroll(delta) }
+    #endif
+
     private func rows(for settings: Settings) -> [SettingsRow] {
         SettingsRows.rows(for: settings, speechBytes: speechRows?() ?? 0)
     }

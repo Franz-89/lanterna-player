@@ -669,6 +669,10 @@ final class ControlsController: NSObject {
     var settingsOpen: Bool { settingsPanel?.isOpen ?? false }
 
     /// ⌘, and the menu item: opens the panel, or closes it when it is open (over the About panel it swaps).
+    #if DEBUG
+    func debugScrollSettings(_ delta: CGFloat) { overlay().debugScroll(delta) }
+    #endif
+
     func toggleSettings() {
         guard !window.isPip else { return }
         overlay().toggle()

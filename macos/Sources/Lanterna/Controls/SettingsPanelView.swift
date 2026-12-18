@@ -164,6 +164,14 @@ final class SettingsContentView: NSView {
         needsDisplay = true
     }
 
+    #if DEBUG
+    /// `--debug-settings-scroll=<points>`: scrolls the rows, to look at a group below the first screen.
+    func debugScroll(_ delta: CGFloat) {
+        model.scrollBy(delta)
+        needsDisplay = true
+    }
+    #endif
+
     // MARK: Accessibility
 
     func refreshAccessibility() {
