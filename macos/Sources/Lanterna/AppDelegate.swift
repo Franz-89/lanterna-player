@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let startup: Startup
     private var pendingFile: String?
     private var shutDown = false
+    private var sessionEnd: SessionEnd?
 
     init(initialFile: String?, measure: Bool, startup: Startup) {
         self.initialFile = initialFile
@@ -55,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Timing.mark("didFinishLaunching")
         NSApp.activate()
+        sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
+        sessionEnd?.install()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
