@@ -899,6 +899,11 @@ mod tests {
         assert!(has_seq(&a, &["-c:v", "hevc_amf"]) && has_seq(&a, &["-profile:v", "main10"]));
         assert_eq!(after(&a, "-b:v"), "4800k", "HEVC takes 60 % of 8 Mb/s");
         assert!(!a.contains(&"-color_trc".to_string()), "the GPU frames keep their own tags");
+        // AMF on the safe pipeline sets the tags explicitly; the mastering display and content light level SEI
+        // come from the frame side data, which survives `scale`/`format` (checked with the real encoder in
+        // `core/tests/cast_transcode.rs`), so no option is needed for them.
+        let safe = FfmpegArgs::build_with(&plan, &m, Path::new("a.mkv"), 0.0, &AMF, Pipeline::Safe).unwrap();
+        assert!(has_seq(&safe, &["-c:v", "hevc_amf"]) && has_seq(&safe, &["-color_primaries", "bt2020", "-color_trc", "smpte2084"]));
         // CPU filters and NVENC: p010 as well, tags set explicitly.
         let a = build(&plan, &m, 0.0, &NVENC);
         assert!(has_seq(&a, &["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"]));

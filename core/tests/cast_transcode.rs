@@ -352,3 +352,54 @@ fn encoder_probe_finds_this_pcs_encoders() {
     // A program that is not there finds nothing and does not panic.
     assert_eq!(EncoderCaps::probe(Path::new("Z:/no/ffmpeg.exe")), EncoderCaps::default());
 }
+
+/// The headers of the first video access unit of `file`, as the bundled ffmpeg traces them (the SEI and VUI
+/// as they are in the bitstream; no `ffprobe` ships with the app).
+fn first_frame_headers(file: &Path, scratch: &Path) -> String {
+    let out = std::process::Command::new(ffmpeg())
+        .args(["-hide_banner", "-v", "trace", "-i"])
+        .arg(file)
+        .args(["-frames:v", "1", "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "mpegts", "-y"])
+        .arg(scratch)
+        .output()
+        .expect("ffmpeg");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Kept HDR10 must reach the TV with its mastering display and content light level (SEI) and the BT.2020 / PQ
+/// tags, on both pipelines. Needs a 10-bit HEVC hardware encoder.
+#[test]
+fn kept_hdr10_carries_mastering_metadata_and_colour_tags_on_both_pipelines() {
+    let Some(file) = needs("hevc10-hdr10-2160p.mp4") else { return };
+    let caps = EncoderCaps::probe(&ffmpeg());
+    if !caps.hevc_10bit {
+        eprintln!("SKIPPED: no 10-bit HEVC hardware encoder on this PC ({caps:?})");
+        return;
+    }
+    let media = hevc_media();
+    let plan = CastPlan {
+        mode: CastMode::Convert,
+        video: VideoAction::Encode { codec: lanterna_core::cast::OutVideo::Hevc, width: 1920, height: 1080, bit_depth: 10, hdr_out: Hdr::Hdr10, tonemap: false },
+        audio: AudioAction::None,
+        subtitles: SubAction::None,
+        container: Container::MpegTs,
+        reasons: vec![],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for pipeline in [lanterna_core::cast::Pipeline::Gpu, lanterna_core::cast::Pipeline::Safe] {
+        let mut args = lanterna_core::cast::FfmpegArgs::build_with(&plan, &media, &file, 0.0, &caps, pipeline).unwrap();
+        let out = dir.path().join(format!("{pipeline:?}.ts"));
+        args.pop(); // "pipe:1"
+        args.extend(["-t", "2", "-y"].map(String::from));
+        args.push(out.to_string_lossy().into_owned());
+        let status = std::process::Command::new(ffmpeg()).args(&args).status().expect("ffmpeg");
+        assert!(status.success(), "{pipeline:?}: {args:?}");
+        let info = first_frame_headers(&out, &dir.path().join("probe.ts"));
+        assert!(info.contains("Mastering Display Colour Volume"), "{pipeline:?}: no mastering display SEI");
+        assert!(info.contains("Content Light Level Information"), "{pipeline:?}: no content light level SEI");
+        for tag in ["colour_primaries", "transfer_characteristics", "matrix_coefficients"] {
+            let want = if tag == "transfer_characteristics" { "= 16" } else { "= 9" }; // BT.2020, PQ, BT.2020 non-constant
+            assert!(info.lines().any(|l| l.contains(tag) && l.trim_end().ends_with(want)), "{pipeline:?}: {tag} is not {want}");
+        }
+    }
+}
