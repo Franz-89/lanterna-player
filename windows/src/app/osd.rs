@@ -4,6 +4,9 @@ use lanterna_core::{Repeat, Track};
 
 use crate::menu::Aspect;
 use crate::strings::{self, Key};
+use crate::util::fmt_time;
+
+use super::AbLoop;
 
 pub(super) enum Osd {
     Text(Key),
@@ -19,6 +22,8 @@ pub(super) enum Osd {
     SubtitleTrack(Option<Track>),
     Delay { audio: bool, ms: i64 },
     Repeat(Repeat),
+    AbLoop(AbLoop),
+    Rotation(u32),
 }
 
 impl Osd {
@@ -45,6 +50,12 @@ impl Osd {
                 strings::text_with(key, &[("value", &strings::delay_ms(*ms))])
             }
             Self::Repeat(mode) => strings::text_with(Key::OsdRepeat, &[("value", crate::menu::repeat_label(*mode))]),
+            Self::AbLoop(AbLoop::Off) => strings::text(Key::AbCleared).into(),
+            Self::AbLoop(AbLoop::Point(a)) => strings::text_with(Key::AbPoint, &[("a", &fmt_time(*a))]),
+            Self::AbLoop(AbLoop::Range(a, b)) => {
+                strings::text_with(Key::AbRange, &[("a", &fmt_time(*a)), ("b", &fmt_time(*b))])
+            }
+            Self::Rotation(degrees) => strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
         }
     }
 }

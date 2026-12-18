@@ -39,6 +39,9 @@ pub enum Command {
     AudioDelay(i64),
     ToggleClearerDialogue,
     CycleRepeat,
+    RepeatAb,
+    ToggleFillScreen,
+    ShowPlaylist,
     OpenFile,
     Screenshot,
     Quit,
@@ -77,6 +80,7 @@ pub enum Topic {
     Volume,
     Subtitles,
     Window,
+    Video,
     View360,
     General,
     Focus,
@@ -84,12 +88,13 @@ pub enum Topic {
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 8] = [
+    pub const ALL: [Topic; 9] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
         Topic::Subtitles,
         Topic::Window,
+        Topic::Video,
         Topic::View360,
         Topic::General,
         Topic::Focus,
@@ -102,6 +107,7 @@ impl Topic {
             Topic::Volume => Text::ShortcutsVolume,
             Topic::Subtitles => Text::MenuSubtitles,
             Topic::Window => Text::ShortcutsWindow,
+            Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
@@ -236,6 +242,9 @@ pub static BINDINGS: &[Binding] = &[
     row_char('[', C::SpeedStep(-1), T::Playback, Text::ShortcutSpeedDown),
     row_char(']', C::SpeedStep(1), T::Playback, Text::ShortcutSpeedUp),
     row(letter('R'), Ctrl, C::CycleRepeat, T::Playback, Text::ShortcutRepeat),
+    row(letter('B'), Plain, C::RepeatAb, T::Playback, Text::ShortcutRepeatAb),
+    row(letter('P'), Ctrl, C::ShowPlaylist, T::Playback, Text::ShortcutPlaylist),
+    row(letter('Z'), Plain, C::ToggleFillScreen, T::Video, Text::ShortcutFillScreen),
     row(
         VK_BACK,
         Plain,
@@ -675,7 +684,7 @@ mod tests {
 
     #[test]
     fn ignores_unmapped_and_modified_keys() {
-        assert_eq!(map_key(key('Z'), NONE, false), None);
+        assert_eq!(map_key(key('Y'), NONE, false), None);
         assert_eq!(map_key(key('F'), CTRL, false), None);
         assert_eq!(map_key(key('K'), CTRL, false), None);
         assert_eq!(map_key(VK_PRIOR, CTRL, false), None);
@@ -775,6 +784,10 @@ mod tests {
         assert_eq!(map_key(key('D'), NONE, false), Some(Command::ToggleClearerDialogue));
         assert_eq!(map_key(key('R'), CTRL, false), Some(Command::CycleRepeat));
         assert_eq!(map_key(key('R'), NONE, false), Some(Command::ResetView));
+        assert_eq!(map_key(key('B'), NONE, false), Some(Command::RepeatAb));
+        assert_eq!(map_key(key('P'), CTRL, false), Some(Command::ShowPlaylist));
+        assert_eq!(map_key(key('P'), NONE, false), Some(Command::PreviousFile));
+        assert_eq!(map_key(key('Z'), NONE, false), Some(Command::ToggleFillScreen));
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod scene;
 pub mod settings_panel;
 pub mod about_panel;
 pub mod shortcuts_panel;
+pub mod playlist_panel;
 pub mod thumb;
 
 pub use lanterna_kit::{anim, gfx, widgets};
@@ -32,6 +33,7 @@ use self::scene::Scene;
 use self::about_panel::AboutPanel;
 use self::settings_panel::{Part, Row, SettingsPanel};
 use self::shortcuts_panel::ShortcutsPanel;
+use self::playlist_panel::PlaylistPanel;
 use self::thumb::{CoverArt, Image};
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
@@ -75,6 +77,7 @@ pub struct SettingsUi {
     pub about: Option<AboutPanel>,
     /// So does the keyboard shortcuts panel, which is wider than the settings.
     pub shortcuts: Option<ShortcutsPanel>,
+    pub playlist: Option<PlaylistPanel>,
     /// 0 hidden, 1 fully shown.
     t: f32,
 }
@@ -184,7 +187,7 @@ impl Ui {
         let reserve = if self.shortcuts_ref().is_some() {
             0.0
         } else {
-            (theme::SETTINGS_W + theme::SETTINGS_INSET) * self.scale * self.settings_t()
+            (self.overlay_width() + theme::SETTINGS_INSET) * self.scale * self.settings_t()
         };
         (full - reserve).max(0.0)
     }
@@ -499,6 +502,7 @@ impl Ui {
             model: SettingsPanel::new(rows, height),
             about: None,
             shortcuts: None,
+            playlist: None,
             t,
         });
         if self.content_width_px() != before {
@@ -537,16 +541,24 @@ impl Ui {
     }
 
     pub fn sync_settings_height(&mut self) {
+        let before = self.content_width_px();
         let h = self.settings_rect_px().h / self.scale;
+        let playlist_w = PlaylistPanel::width_for(self.client_dip().0);
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
             if let Some(a) = s.about.as_mut() {
                 a.set_height(h);
             }
+            if let Some(p) = s.playlist.as_mut() {
+                p.set_size(playlist_w, h);
+            }
         }
         let w = self.shortcuts_width();
         if let Some(p) = self.settings.as_mut().and_then(|s| s.shortcuts.as_mut()) {
             p.set_size(w, h);
+        }
+        if self.content_width_px() != before {
+            self.layout();
         }
     }
 
@@ -560,12 +572,14 @@ impl Ui {
             Some(s) => {
                 s.about = Some(panel);
                 s.shortcuts = None;
+                s.playlist = None;
             }
             None => {
                 self.settings = Some(SettingsUi {
                     model: SettingsPanel::new(Vec::new(), height),
                     about: Some(panel),
                     shortcuts: None,
+                    playlist: None,
                     t,
                 })
             }
@@ -602,12 +616,14 @@ impl Ui {
             Some(s) => {
                 s.about = None;
                 s.shortcuts = Some(panel);
+                s.playlist = None;
             }
             None => {
                 self.settings = Some(SettingsUi {
                     model: SettingsPanel::new(Vec::new(), height),
                     about: None,
                     shortcuts: Some(panel),
+                    playlist: None,
                     t,
                 })
             }
@@ -637,7 +653,39 @@ impl Ui {
 
     /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
     pub fn overlay_width(&self) -> f32 {
-        self.shortcuts_ref().map_or(theme::SETTINGS_W, |p| p.width)
+        self.settings.as_ref().map_or(theme::SETTINGS_W, |s| {
+            s.shortcuts.as_ref().map(|p| p.width).or_else(|| s.playlist.as_ref().map(|p| p.width)).unwrap_or(theme::SETTINGS_W)
+        })
+    }
+
+    pub fn open_playlist(&mut self, paths: Vec<std::path::PathBuf>, current: usize) -> Result<()> {
+        let height = self.settings_rect_px().h / self.scale;
+        let width = PlaylistPanel::width_for(self.client_dip().0);
+        let panel = PlaylistPanel::new(width, height, paths, current);
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        self.settings = Some(SettingsUi {
+            model: SettingsPanel::new(Vec::new(), height), about: None, shortcuts: None, playlist: Some(panel), t,
+        });
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+
+    pub fn playlist_ref(&self) -> Option<&PlaylistPanel> {
+        self.settings.as_ref()?.playlist.as_ref()
+    }
+
+    pub fn playlist_mut(&mut self) -> Option<&mut PlaylistPanel> {
+        self.settings.as_mut()?.playlist.as_mut()
+    }
+
+    pub fn playlist_hit(&self, x_px: i32, y_px: i32) -> Option<Option<playlist_panel::Part>> {
+        let panel = self.playlist_ref()?;
+        let r = self.settings_rect_px();
+        let (x, y) = (x_px as f32, y_px as f32);
+        r.contains(x, y).then(|| panel.hit((x - r.x) / self.scale, (y - r.y) / self.scale))
     }
 
     pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
@@ -766,6 +814,24 @@ mod tests {
         ui.commit().unwrap();
         assert!(ui.scene.borrow().is_none());
         assert_eq!(ui.bar.width, theme::BAR_MAX_W);
+    }
+
+    #[test]
+    fn playlist_fits_and_hits_rows_at_two_hundred_percent_scale() {
+        let mut ui = Ui::new(HWND::default(), 2.0, (1366, 768)).unwrap();
+        let paths = (0..20).map(|i| std::path::PathBuf::from(format!("clip {i}.mp4"))).collect();
+        ui.open_playlist(paths, 14).unwrap();
+        ui.set_settings_t(1.0).unwrap();
+        let rect = ui.settings_rect_px();
+        assert!(rect.x >= 0.0 && rect.right() <= 1366.0 && rect.bottom() <= 768.0);
+        assert_eq!(ui.playlist_hit(25, 30), None);
+        let row = ui.playlist_ref().unwrap().visible_row_rect(14).unwrap();
+        let (x, y) = ui.about_local_to_px(row).center();
+        assert_eq!(ui.playlist_hit(x as i32, y as i32), Some(Some(playlist_panel::Part::File(14))));
+        ui.set_geometry(2.0, (640, 480)).unwrap();
+        ui.sync_settings_height();
+        let narrow = ui.settings_rect_px();
+        assert!(narrow.x >= 0.0 && narrow.right() <= 640.0);
     }
 
     #[test]

@@ -507,13 +507,20 @@
 - Pannello playlist: pannello laterale con il vetro dell'app, elenco dei file della playlist (cartella o file aperti insieme) con il file in corso evidenziato; clic o Invio per saltare a un file; Ctrl+P o menu per aprirlo, Esc o clic sul video per chiuderlo; tastiera e accessibilità come gli altri pannelli. Niente riordino né salvataggio delle playlist.
 
 - [x] Nucleo: rotazione nella voce di ripresa; ordine casuale in `playlist.rs`; con test (fatto con il nucleo della 3.P)
-- [ ] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
-- [ ] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
-- [ ] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
-- [ ] Windows: casuale e pannello playlist
-- [ ] Testi nuovi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
+- [x] Windows: riempi lo schermo e rotazione (con adattamento della finestra)
+- [x] Windows: ripetizione A-B con il tratto sulla barra di avanzamento
+- [x] Windows: deinterlacciamento automatico, verificato su un campione interlacciato e su uno progressivo
+- [x] Windows: casuale e pannello playlist
+- [x] Testi nuovi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale di ogni funzione con catture; prova d'uso della 3.O; avvio invariato
 - [ ] Release e sito aggiornati
+
+- Menu Video: Riempi lo schermo (Z; `panscan`, spento con i video a 360°), Ruota ▸ 0°/90°/180°/270° (si somma alla rotazione del file, ricordata per file; la finestra si adatta come all'apertura di un file, anche in Picture-in-Picture e al ripristino da massimizzata).
+- Menu Riproduzione: Ripeti A-B (B: primo punto, secondo punto, annulla; tratto arancione sulla barra, annullato al cambio di file), Casuale (spento con un solo file), Playlist (Ctrl+P: pannello laterale con il file corrente evidenziato, clic o Invio per saltare, Esc per chiudere; Spazio e Invio attivano la riga solo con l'anello di focus visibile).
+- Deinterlacciamento: `deinterlace=auto` di mpv 0.42 all'avvio; attivo sul campione MPEG-2 interlacciato, spento sui progressivi (test d'integrazione).
+- Campioni nuovi in `tools/make-samples.sh`: `mpeg2-interlaced.ts` e `rotated-90.mp4` (rotazione nei metadati).
+- Avvio (`--measure`, release, mediana di 7 prove): 1080p 156 ms contro 157 della 0.5.0; HEVC 2160p 208-247 contro 209-213, nel rumore.
+- Codex ha finito la quota a metà lavoro (2026-12-18): il resto l'ha completato un agente Claude.
 
 ### 3.R Sottotitoli generati e tradotti in locale
 

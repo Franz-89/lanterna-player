@@ -48,6 +48,10 @@ pub enum CoreEvent {
     Notice(Key),
     FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
     DelayChanged { path: String, audio: bool, ms: i64 },
+    Rotated { path: String, degrees: u32, effective: u32 },
+    /// The A-B loop was refused because the file it was set for is no longer the loaded one.
+    AbLoopRefused { path: String },
+    PlaylistChanged { merged: bool },
     /// The remembered audio device was looked up in a non-empty device list.
     AudioDevice { name: String, present: bool },
     Recent { generation: u64, entries: Vec<lanterna_core::RecentEntry> },
@@ -413,8 +417,10 @@ impl Engine {
         self.enqueue(
             None,
             Box::new(move |p| {
-                if let Err(e) = open_selection(p, &shared.burst, at, paths) {
-                    events.push(CoreEvent::Error(e.to_string()));
+                match open_selection(p, &shared.burst, at, paths) {
+                    Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
+                    Ok(false) => {}
+                    Err(e) => events.push(CoreEvent::Error(e.to_string())),
                 }
             }),
         );
@@ -431,6 +437,11 @@ impl Engine {
         lock(&self.shared.player).as_ref().and_then(|p| p.folder_position())
     }
 
+    /// Whether the current playlist plays in shuffled order, read like [`Engine::folder_position`].
+    pub fn is_shuffled(&self) -> bool {
+        lock(&self.shared.player).as_ref().is_some_and(|p| p.is_shuffled())
+    }
+
     /// Asks the worker to stop the player after the queued commands; it posts `ShutdownDone`.
     pub fn shutdown(&self) {
         lock(&self.shared.queue).closed = true;
@@ -440,15 +451,15 @@ impl Engine {
 
 /// A selection plays its first playable file: missing files and unsupported ones are skipped.
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
-fn open_selection(player: &Player, burst: &Mutex<OpenBurst>, at: Option<Instant>, paths: Vec<PathBuf>) -> CoreResult<()> {
+fn open_selection(player: &Player, burst: &Mutex<OpenBurst>, at: Option<Instant>, paths: Vec<PathBuf>) -> CoreResult<bool> {
     let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
     let usable = if existing.is_empty() { paths } else { existing };
     match plan_open(&mut lock(burst), at, OPEN_BURST_WINDOW, usable) {
-        OpenPlan::Merge(selection) => player.set_selection(&selection),
+        OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),
         OpenPlan::Replace(paths) => match paths.as_slice() {
             [path] => player.open(path),
             _ => player.open_files(&paths),
-        },
+        }.map(|()| false),
     }
 }
 

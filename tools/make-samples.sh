@@ -30,6 +30,10 @@ q=(-hide_banner -loglevel error -y)
 ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440 -t 30 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac h264-1080p.mp4
 
+# Interlaced TV-style sample, MPEG-2, interlaced (the interlace filter makes it top field first).
+ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=480x272:rate=50 -vf interlace -t 4 \
+  -c:v mpeg2video -flags +ilme+ildct mpeg2-interlaced.ts
+
 # HEVC 10-bit HDR10 4K, 15 s, no audio.
 ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=3840x2160:rate=24 -t 15 -c:v libx265 -pix_fmt yuv420p10le \
   -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400:log-level=error" \
@@ -41,6 +45,9 @@ ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=fre
   -metadata:s:a:0 language=ita -metadata:s:a:0 title="Italiano" \
   -metadata:s:a:1 language=eng -metadata:s:a:1 title="English" \
   -metadata:s:s:0 language=ita multi-audio-subs.mkv
+
+# Portrait phone clip: 1080p frames with a 90 degree display-rotation tag (stream copy, so the picture itself is not rotated).
+ffmpeg "${q[@]}" -display_rotation 90 -i h264-1080p.mp4 -t 5 -c copy rotated-90.mp4
 
 # Damaged file: the first 1.5 MB of the H.264 sample.
 head -c 1500000 h264-1080p.mp4 > truncated.mp4
