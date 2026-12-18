@@ -70,6 +70,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--debug-shortcuts") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
         }
+        // `--debug-playlist`, `--debug-rotate=<degrees>`, `--debug-ab=<a>,<b>`: once the file plays, opens the playlist
+        // panel, rotates the picture, or sets the A-B stretch (and pauses so the bar stays), to check how they look.
+        let args = CommandLine.arguments
+        func value(_ name: String) -> String? { args.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } }
+        if args.contains("--debug-playlist") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.togglePlaylist() }
+        }
+        if let degrees = value("--debug-rotate").flatMap(Int.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.rotateVideo(degrees) }
+        }
+        if let points = value("--debug-ab")?.split(separator: ",").compactMap({ Double($0) }), points.count == 2 {
+            for (step, at) in points.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(step) * 1.5) { [weak self] in
+                    self?.controller?.seek(to: at, precision: .exact)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self?.controls.cycleAbLoop() }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in self?.controller?.togglePause() }
+        }
         #endif
     }
 
