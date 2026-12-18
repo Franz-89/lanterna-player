@@ -132,7 +132,7 @@ impl ThumbnailGenerator {
     fn request(&self, path: &Path, request: Request) -> Result<Option<PathBuf>> {
         let key = file_key(path)?;
         let name = match request {
-            Request::Thumbnail(start) => format!("{start:08}.jpg"),
+            Request::Thumbnail(start) => format!("{start:08}{}.jpg", thumbnail_version_tag(path)),
             Request::CoverArt => "cover.jpg".to_string(),
         };
         let out = self.cache_dir.join(key).join(name);
@@ -185,7 +185,15 @@ impl Drop for ThumbnailGenerator {
     }
 }
 
+/// Cache-name suffix that keeps thumbnails made before the Insta360 crop (raw circles) from being served:
+/// bump the number whenever the Insta360 filter changes. Other files keep their plain names.
+fn thumbnail_version_tag(path: &Path) -> &'static str {
+    if insta360::is_insta360_name(path) { "-i360v1" } else { "" }
+}
+
 fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
+    // The Insta360 filter of the file of the last request, so scrubbing one file reads its trailer once.
+    let mut filters: Option<(PathBuf, Option<String>)> = None;
     loop {
         let job = {
             let mut q = lock(&inner.queue);
@@ -199,12 +207,12 @@ fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
                 q = inner.cv.wait(q).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let result = produce(inner, mpv, work, &job);
+        let result = produce(inner, mpv, work, &job, &mut filters);
         let _ = job.tx.send(result);
     }
 }
 
-fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<PathBuf>> {
+fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job, filters: &mut Option<(PathBuf, Option<String>)>) -> Result<Option<PathBuf>> {
     if job.out.is_file() {
         return Ok(Some(job.out.clone()));
     }
@@ -212,7 +220,7 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<Pa
     let _ = std::fs::remove_file(&frame);
     let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     let options = match job.request {
-        Request::Thumbnail(start) => match insta360_filter(&job.path) {
+        Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
             Some(filter) => format!("start={start},vf={}", mpv_quote(&filter)),
             None => format!("start={start}"),
         },
@@ -272,6 +280,17 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job) -> Result<Option<Pa
 
 /// Fraction of a lens circle's diameter that a thumbnail shows (the middle, where distortion is lowest).
 const FISHEYE_CROP: f64 = 0.6;
+
+fn cached_filter(cache: &mut Option<(PathBuf, Option<String>)>, path: &Path) -> Option<String> {
+    if let Some((cached, filter)) = cache
+        && cached == path
+    {
+        return filter.clone();
+    }
+    let filter = insta360_filter(path);
+    *cache = Some((path.to_path_buf(), filter.clone()));
+    filter
+}
 
 /// The `vf` of a thumbnail of an Insta360 file: a 16:9 piece from the middle of lens 1's circle (the left
 /// half of an LRV preview), turned upright. `None` for other files and for anything unreadable, which then
@@ -398,6 +417,22 @@ mod tests {
         assert!(f.starts_with("crop=320:180:0:110,"), "{f}");
         assert_eq!(fisheye_crop_filter(&lens(0.25, 0.5, 0.5, 0.0), false, true, 10, 10), None);
         assert_eq!(fisheye_crop_filter(&lens(f64::NAN, 0.5, 0.5, 0.0), false, true, 1000, 1000), None);
+    }
+
+    #[test]
+    fn only_insta360_thumbnails_get_a_versioned_cache_name() {
+        assert_eq!(thumbnail_version_tag(Path::new("a/VID_1_00_001.insv")), "-i360v1");
+        assert_eq!(thumbnail_version_tag(Path::new("a/LRV_1_11_001.LRV")), "-i360v1");
+        assert_eq!(thumbnail_version_tag(Path::new("a/movie.mp4")), "");
+    }
+
+    #[test]
+    fn the_filter_is_computed_once_per_file() {
+        let mut cache = Some((PathBuf::from("a.insv"), Some("kept".to_string())));
+        assert_eq!(cached_filter(&mut cache, Path::new("a.insv")).as_deref(), Some("kept"));
+        // Another file replaces the remembered one.
+        assert_eq!(cached_filter(&mut cache, Path::new("b.mp4")), None);
+        assert_eq!(cache, Some((PathBuf::from("b.mp4"), None)));
     }
 
     #[test]
