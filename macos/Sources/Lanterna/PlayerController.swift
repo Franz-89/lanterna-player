@@ -130,6 +130,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
     }
     func selectSubtitle(_ id: Int64?) {
+        // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
+        speech?.userChoseSubtitle()
         run("subtitle track") { try $0.selectSubtitle(id: id) }
         cast?.tracksChanged()
     }

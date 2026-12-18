@@ -157,6 +157,10 @@ final class ControlsController: NSObject {
         if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.speech.toggleGeneration() }
         }
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "working" {
+            // The translation indicator, without a translation (to see it on screen).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setWorking(true) }
+        }
         #endif
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
@@ -238,6 +242,11 @@ final class ControlsController: NSObject {
         fadeTrafficLights(to: 1)
         syncBar()
         reschedule()
+    }
+
+    /// The translation indicator shows or hides.
+    func setWorking(_ on: Bool) {
+        view.setWorking(on)
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).
@@ -709,6 +718,7 @@ final class ControlsController: NSObject {
         created.onOpenChanged = { [weak self] open in
             guard let self else { return }
             if open { showControls() } else { lastActivity = Date() }
+            speech.settingsOpenChanged(open)
             reschedule()
         }
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }

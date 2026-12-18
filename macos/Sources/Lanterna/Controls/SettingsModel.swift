@@ -10,7 +10,7 @@ import LanternaCore
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
-    case speechModel, translationEngine, translationService, speechSpace
+    case speechModel, translationEngine, translationService, translateAuto, speechSpace
 
     /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
     var heading: Key? {
@@ -229,6 +229,9 @@ enum SettingsRows {
                 id: .translationService, label: Strings.text(.macSettingTranslationService), hint: nil,
                 control: .action(value: serviceSummary, button: Strings.text(.macTranslationServiceSetup))),
             SettingsRow(
+                id: .translateAuto, label: Strings.text(.settingTranslateAuto), hint: Strings.text(.settingTranslateAutoHint),
+                control: .toggle(on: s.translateAuto)),
+            SettingsRow(
                 id: .speechSpace, label: Strings.text(.settingSpeechSpace), hint: nil,
                 control: .action(
                     value: Strings.format(.speechSpaceValue, ["size": "\((speechBytes + 500_000) / 1_000_000)"]),
@@ -264,6 +267,7 @@ enum SettingsRows {
         case .rememberRecent: s.rememberRecent = change.index == 1
         case .clearerDialogue: s.clearerDialogue = change.index == 1
         case .speechModel: s.speechModel = speechModels.indices.contains(change.index) ? speechModels[change.index].model : .auto
+        case .translateAuto: s.translateAuto = change.index == 1
         case .translationEngine:
             s.translationEngine = translationEngines.indices.contains(change.index) ? translationEngines[change.index].mode : .local
         // The buttons act (open the dialog, delete the models); they change no setting.

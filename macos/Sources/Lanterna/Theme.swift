@@ -139,6 +139,18 @@ enum Theme {
     /// The severity icon of a notice (about 1.2 times the cap height of the message font) and the gap before the text.
     static let osdIcon: CGFloat = 14
     static let osdIconGap: CGFloat = 10
+    /// The "Translating subtitles…" indicator: a capsule with a spinner, over the subtitle area (the sizes of
+    /// `windows-kit/src/theme.rs`).
+    static let workingH: CGFloat = 34
+    static let workingPadX: CGFloat = 12
+    static let workingSpinner: CGFloat = 16
+    static let workingSpinnerGap: CGFloat = 8
+    /// Room between the capsule and the lowest subtitle line.
+    static let workingSubtitleClearance: CGFloat = 26
+    static let workingMinW: CGFloat = 200
+    /// The turn of the spinner's arc (radians) and its line.
+    static let workingArcSweep: CGFloat = 4.4
+    static let workingArcWidth: CGFloat = 1.75
     static let glyphSurface: CGFloat = 128
     static let glyphDiameter: CGFloat = 80
     static let glyphIconSize: CGFloat = 30
@@ -224,6 +236,11 @@ enum Theme {
     /// Warnings and errors: whole sentences that have to be read (slow Mac, a failed open).
     static let osdHoldNotice: TimeInterval = 8.000
     static let osdFadeOut: TimeInterval = 0.250
+    /// The indicator fades in and out, and stays at least this long once shown (so it never flickers).
+    static let workingFade: TimeInterval = 0.120
+    static let workingMinShow: TimeInterval = 0.400
+    /// One turn of the spinner.
+    static let workingTurn: TimeInterval = 1.000
     static let glyphAnim: TimeInterval = 0.260
     static let thumbDebounce: TimeInterval = 0.080
     /// How long a scrubbed position is shown while the player catches up.

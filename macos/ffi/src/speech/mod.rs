@@ -9,6 +9,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+pub mod auto;
 pub mod coord;
 pub mod download;
 pub mod engine;
@@ -248,6 +249,24 @@ pub enum TranslateEvent {
     Progress {
         session: u64,
         percent: u8,
+    },
+    /// The ranges the translation cache entry covers now.
+    Covered {
+        session: u64,
+        ranges: Vec<(f64, f64)>,
+    },
+    /// Whether the translation engine's files are missing, found for the numbered readiness request.
+    Readiness {
+        request: u64,
+        missing: bool,
+    },
+    /// The saved translation for the loaded file was looked up (`srt` is `None` when there is none).
+    Cached {
+        request: u64,
+        path: String,
+        target: String,
+        srt: Option<PathBuf>,
+        complete: bool,
     },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
     Track {

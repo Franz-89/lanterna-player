@@ -268,6 +268,13 @@ Still to do: Developer ID signing, notarization, DMG (postponed: no developer ac
 - The whisper component is not pinned until the CI release `whisper-runtime-4` exists (size 0 and empty SHA-256 make the app refuse the download). ffmpeg for audio chunks comes from `FfmpegLocator`, which finds the bundled `Contents/Frameworks/ffmpeg` in release builds.
 - Online translation services keep their API key in the Keychain (Rust API ready: `online_form`, `test_online`, `save_online`); the setup dialog (`TranslationDialog.swift`) has the Windows layout: dark 460 x 358 window over the player with service, address, model, key (Keychain), status line and Test/Save/Cancel; Return saves, Escape cancels, `--debug-translation-setup` opens it in a debug build.
 
+
+## Automatic subtitle translation (step 46, Windows 3.U)
+
+- When the selected text subtitle has a known language other than the wanted one and no track in the wanted language exists, a native dark alert asks whether to translate (Yes, translate / No / "Don't ask again" box). No stops asking for that file in this session; the box stops it for good; Yes turns on the setting "Translate subtitles automatically" (after the service row) and starts. The alert is closed by the core when the subtitles shown change.
+- With the setting on, the translation starts by itself once the engine is ready; the original subtitles are hidden (`sub-visibility`) until the first translated lines arrive, then the translated track is selected. Picking a track by hand (menu, S key) or stopping the run leaves the subtitles to the user for that file. Saved translations are added when the source track is known, selected only with the setting on.
+- "Translating subtitles..." capsule (`WorkingView`) above the subtitle area while the position being watched is not translated yet (also after a jump); not in the compact or audio layouts. Its core is `speech_ctl/auto_flow.rs`; the decisions are pure functions in `speech/auto.rs`.
+
 ## Final check of the second alignment (step 43)
 
 - Release build (`macos/build.sh release`) is universal: the executable and the bundled `ffmpeg` are `x86_64 arm64` (`lipo -info`); it plays a sample. The `--debug-*` flags (`--debug-settings`, `--debug-shortcuts`, `--debug-playlist`, `--debug-rotate=<deg>`, `--debug-ab=<a>,<b>`, `--debug-translation-setup`, `--debug-ask [--debug-lang=<code>]`) exist only in debug builds (`#if DEBUG`); the language for them comes from `ui_language` in the settings. Note that `--debug-rotate` saves the rotation for the file like a real one.

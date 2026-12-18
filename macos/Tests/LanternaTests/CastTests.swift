@@ -176,7 +176,7 @@ import Testing
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
-            translationAddress: nil, translationModel: nil, translationNotice: [])
+            translationAddress: nil, translationModel: nil, translationNotice: [], translateAuto: false, translateNeverAsk: false)
         func row() -> SettingsRow { SettingsRows.rows(for: s).first { $0.id == .castQuality }! }
         #expect(row().selected == 0 && row().optionCount == 4)
         #expect(row().label == Strings.text(.settingCastQuality) && row().hint == Strings.text(.settingCastQualityHint))
