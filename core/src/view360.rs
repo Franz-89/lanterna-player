@@ -1,7 +1,8 @@
 //! 360 degree rendering: the view state, its limits and the GPU shader that draws it.
 //!
 //! The picture is drawn by `shaders/equirect.glsl`, an mpv/libplacebo user shader (hook `MAIN`) that
-//! maps the equirectangular frame to a perspective view of the size of the output. It never touches
+//! maps the equirectangular frame (or, in its `eq_mode` 1, a dual-fisheye frame: two lens circles side
+//! by side, see [`crate::projection::DualFisheye`]) to a perspective view of the size of the output. It never touches
 //! the CPU and works with hardware decoding. Its parameters are `DYNAMIC`, so moving the view only
 //! rewrites mpv's `glsl-shader-opts` (no recompilation, no new frame needed from the caller).
 //!
@@ -13,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::projection::{Projection, StereoLayout};
+use crate::projection::{DualFisheye, Projection, ProjectionKind, StereoLayout};
 use crate::util::write_atomic;
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
@@ -74,10 +75,23 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection) -> String {
         StereoLayout::TopBottom => 1,
         StereoLayout::LeftRight => 2,
     };
-    format!(
+    let mut opts = format!(
         "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={stereo},eq_cov_h={:.4},eq_cov_v={:.4}",
         v.yaw, v.pitch, v.roll, v.fov, p.coverage_h, p.coverage_v
-    )
+    );
+    // The dual-fisheye parameters are always set (the nominal lenses in mode 0), so switching between
+    // files never leaves stale values in mpv.
+    let dual = p.kind == ProjectionKind::DualFisheye;
+    let lenses = p.lenses.filter(|_| dual).unwrap_or_else(|| DualFisheye::nominal(200.0));
+    opts.push_str(&format!(",eq_mode={}", u8::from(dual)));
+    for (i, l) in lenses.lenses.iter().enumerate() {
+        let n = i + 1;
+        opts.push_str(&format!(
+            ",eq_l{n}_u={:.6},eq_l{n}_v={:.6},eq_l{n}_r={:.6},eq_l{n}_yaw={:.4},eq_l{n}_pitch={:.4},eq_l{n}_roll={:.4},eq_l{n}_hfov={:.4}",
+            l.u, l.v, l.radius, l.yaw, l.pitch, l.roll, l.half_fov
+        ));
+    }
+    opts
 }
 
 /// The shader, built into the crate.
@@ -142,6 +156,36 @@ mod tests {
         // every PARAM declared by the shader is set (names must stay in step)
         for line in SHADER_SOURCE.lines().filter_map(|l| l.strip_prefix("//!PARAM ")) {
             assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
+        }
+        assert!(o.contains("eq_mode=0"));
+    }
+
+    #[test]
+    fn shader_opts_of_a_dual_fisheye_lists_every_parameter_and_the_lenses() {
+        let mut lenses = DualFisheye::nominal(190.0);
+        lenses.lenses[1].roll = -12.5;
+        let p = crate::projection::Projection::dual_fisheye(lenses);
+        let o = shader_opts(&ViewState::initial(&p), &p);
+        assert!(o.contains("eq_mode=1") && o.contains("eq_yaw=0.0000"), "{o}");
+        assert!(o.contains("eq_l1_u=0.250000") && o.contains("eq_l2_u=0.750000") && o.contains("eq_l2_yaw=180.0000"), "{o}");
+        assert!(o.contains("eq_l1_hfov=95.0000") && o.contains("eq_l2_roll=-12.5000"), "{o}");
+        for line in SHADER_SOURCE.lines().filter_map(|l| l.strip_prefix("//!PARAM ")) {
+            assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
+        }
+        // Every value lies inside the range the shader declares (mpv rejects the whole option otherwise).
+        let decl: Vec<&str> = SHADER_SOURCE.lines().collect();
+        for (i, line) in decl.iter().enumerate() {
+            let Some(name) = line.strip_prefix("//!PARAM ") else { continue };
+            let bound = |key: &str| -> f64 {
+                decl[i..].iter().find_map(|l| l.strip_prefix(key)).expect("bound").trim().parse().expect("number")
+            };
+            let value: f64 = o
+                .split(',')
+                .find_map(|kv| kv.strip_prefix(&format!("{}=", name.trim())))
+                .expect("value")
+                .parse()
+                .expect("number");
+            assert!(value >= bound("//!MINIMUM ") && value <= bound("//!MAXIMUM "), "{name}={value}");
         }
     }
 }

@@ -1167,7 +1167,7 @@ impl App {
             }
             match ev {
                 CoreEvent::State(s) => self.on_state(s),
-                CoreEvent::Loaded(info, audio_width) => self.on_loaded(info, audio_width),
+                CoreEvent::Loaded(info, audio_width) => self.on_loaded(*info, audio_width),
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {

@@ -1558,7 +1558,7 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
         assert_eq!((c.eq_width, c.eq_height), (1920, 960));
         let (l0, l1) = (c.scaled(0, 960), c.scaled(1, 960));
         for l in [l0, l1] {
-            assert_eq!((l.cx, l.cy, l.radius, l.angles), (480.0, 480.0, 480.0, [0.0; 3]));
+            assert_eq!((l.cx, l.cy, l.radius, l.angles), (480.0, 480.0, 456.0, [0.0, 0.0, 90.0]));
         }
     }
     assert!(info(0).has_audio);
@@ -1576,4 +1576,30 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
     let lonely = info(4);
     assert_eq!(lonely.layout, Layout::PairOfFiles { primary: sample(names[4]), twin: None });
     assert!(lonely.trailer.is_some());
+}
+
+#[test]
+fn synthetic_insta360_samples_are_detected_as_dual_fisheye_with_their_lens_geometry() {
+    let names = [
+        "insta360/VID_20990101_000000_00_001.insv",
+        "insta360/VID_20990101_000000_10_001.insv",
+        "insta360/VID_20990101_000001_00_002.insv",
+        "insta360/LRV_20990101_000000_11_001.insv",
+        "insta360/VID_20990101_000002_00_003.insv",
+    ];
+    if !names.iter().all(|n| sample_or_skip(n)) {
+        return;
+    }
+    for n in names {
+        let p = lanterna_core::projection::detect(&sample(n)).unwrap_or_else(|| panic!("{n} not detected"));
+        assert_eq!((p.kind, p.source, p.yaw, p.pitch, p.roll), (ProjectionKind::DualFisheye, ProjectionSource::Metadata, 0.0, 0.0, 0.0), "{n}");
+        assert!(p.is_360(), "{n}");
+        let l = p.lenses.expect("lens geometry").lenses;
+        // The calibration of the samples: circles centred in their halves, radius 456/960 at 95 degrees.
+        for (i, lens) in l.iter().enumerate() {
+            assert!((lens.u - [0.25, 0.75][i]).abs() < 1e-9 && (lens.v - 0.5).abs() < 1e-9, "{n} lens {i}: {lens:?}");
+            assert!((lens.radius - 0.475).abs() < 1e-9 && lens.half_fov == 95.0, "{n} lens {i}: {lens:?}");
+            assert_eq!((lens.yaw, lens.pitch, lens.roll), ([0.0, 180.0][i], 0.0, 0.0), "{n} lens {i}");
+        }
+    }
 }

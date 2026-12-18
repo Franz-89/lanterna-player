@@ -108,9 +108,11 @@ rm -f 360-stereo-tb-raw.mp4
 #   lens A (0): yaw 0, looks at the cube face N (the centre of the equirectangular picture);
 #   lens B (1): yaw 180, looks at the face S.
 # Each lens circle has its centre at the middle of its 960x960 image and a radius of 480 px (the circle
-# touches the image edges; 200 degrees across the diameter). Calibration (sensor space, eqH = 960, lens 1
-# offset by +960 in y as in the real files, all three angles 0):
-INSV_CALIB='2_480.000_480.000_480.000_0.000_0.000_0.000_480.000_1440.000_480.000_0.000_0.000_0.000_1920_960_960'
+# touches the image edges; 200 degrees across the diameter). Calibration in the real cameras' conventions
+# (see DualFisheye::from_calibration): per lens radius_cx_cy_a1_a2_a3, sensor space eqH = 960, lens 1
+# offset by +960 in x; the radius is the image of the ray 95 degrees off the axis (480 * 95 / 100 = 456)
+# and a3 = 90 means upright circles, as on the X3/X5:
+INSV_CALIB='2_456.000_480.000_480.000_0.000_0.000_90.000_456.000_1440.000_480.000_0.000_0.000_90.000_1920_960_960'
 # Files in samples/insta360 (all 3 s, 25 fps, H.264):
 #   VID_20990101_000000_00_001.insv  lens A, 960x960, AAC audio, trailer        (pair, primary)
 #   VID_20990101_000000_10_001.insv  lens B, 960x960, no audio, NO trailer      (pair, twin)
