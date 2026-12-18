@@ -37,6 +37,7 @@ use self::playlist_panel::PlaylistPanel;
 use self::thumb::{CoverArt, Image};
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::theme;
+use lanterna_kit::notice::Severity;
 use crate::util::Rect;
 
 /// Content of the seek tooltip.
@@ -99,6 +100,7 @@ pub struct Ui {
     title: String,
     audio: Option<AudioView>,
     osd_text: String,
+    osd_severity: Severity,
     osd_alpha: f32,
     /// Permanent line over the video while casting to a TV; empty otherwise.
     status: String,
@@ -126,7 +128,7 @@ impl Ui {
             bar: BottomBar::new(), empty_widgets: empty::widgets(),
             recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
             controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
-            osd_text: String::new(), osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
+            osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), playing: false, glyph_progress: 1.0,
             thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
             compass: None, compass_hot: false, compass_dirty: Cell::new(true),
             bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
@@ -424,8 +426,9 @@ impl Ui {
         Ok(())
     }
 
-    pub fn set_osd_text(&mut self, text: &str) -> Result<()> {
+    pub fn set_osd(&mut self, text: &str, severity: Severity) -> Result<()> {
         text.clone_into(&mut self.osd_text);
+        self.osd_severity = severity;
         Ok(())
     }
 

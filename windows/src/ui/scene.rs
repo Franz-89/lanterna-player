@@ -12,6 +12,7 @@ use super::thumb::CoverArt;
 use super::{ThumbBitmap, Ui, compass, empty};
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
+use lanterna_kit::notice::{self, Severity};
 use crate::util::Rect;
 
 /// The background owns the transform, the foreground owns the changing pixels.
@@ -116,6 +117,7 @@ pub(super) struct Scene {
     osd: Glass,
     message: String,
     message_width: f32,
+    message_severity: Severity,
     tooltip: Glass,
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
@@ -146,6 +148,7 @@ impl Scene {
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
+            message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
             settings: None,
@@ -372,12 +375,13 @@ impl Scene {
         let alpha = ui.osd_alpha;
         self.osd.back.set_opacity(alpha)?;
         if alpha > 0.0 && !ui.osd_text.is_empty() {
-            let changed = self.message != ui.osd_text;
+            let severity = ui.osd_severity;
+            let changed = self.message != ui.osd_text || self.message_severity != severity;
             if changed {
                 self.message_width = self.gfx.fonts.measure(&ui.osd_text, &self.gfx.fonts.osd);
             }
             let pad = theme::OSD_PAD_X;
-            let width = (self.message_width.ceil() + 2.0 * pad + 4.0).min(theme::OSD_W).min(cw - 16.0).max(1.0);
+            let width = notice::pill_width(self.message_width, severity, cw);
             let h = theme::OSD_PILL_H;
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
@@ -392,11 +396,14 @@ impl Scene {
             let body = Rect::new(x, y - 5.0 * (1.0 - settle(alpha)), width, h);
             self.osd.place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
             self.osd.front.paint(&self.gfx, (width, h), s, changed, |c| {
-                c.text(&ui.osd_text, Rect::new(pad, 0.0, (width - 2.0 * pad).max(0.0), h), &c.fonts.osd, theme::TEXT);
-                Ok(())
+                let lead = severity.icon_extent();
+                c.text(&ui.osd_text, Rect::new(pad + lead, 0.0, notice::text_width(width, severity), h), &c.fonts.osd, theme::TEXT);
+                let icon = theme::OSD_ICON;
+                c.notice_icon(severity, Rect::new(pad, (h - icon) / 2.0, icon, icon))
             })?;
             if changed {
                 self.message.clone_from(&ui.osd_text);
+                self.message_severity = severity;
             }
         }
         Ok(())

@@ -1010,8 +1010,11 @@ impl App {
 
     // ------------------------------------------------------------------ OSD
 
+    /// Shows a notice; warnings and errors stay longer than plain changes.
     fn osd(&mut self, message: impl Into<Osd>) {
-        self.osd_for(message, theme::OSD_HOLD);
+        let message = message.into();
+        let hold = message.severity().hold();
+        self.osd_for(message, hold);
     }
 
     /// Like [`App::osd`], staying visible for `hold` before fading out.
@@ -1029,8 +1032,8 @@ impl App {
 
     fn refresh_osd(&mut self) {
         if let Some(message) = &self.osd_message {
-            let text = message.text();
-            self.with_ui(|ui| ui.set_osd_text(&text));
+            let (text, severity) = (message.text(), message.severity());
+            self.with_ui(|ui| ui.set_osd(&text, severity));
         }
     }
 
@@ -1205,11 +1208,10 @@ impl App {
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
                     self.loading = false;
-                    self.osd_for(Key::ErrorEngine, theme::OSD_HOLD_ERROR);
+                    self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
-                CoreEvent::Notice(key) => self.osd(key),
-                CoreEvent::LongNotice(key) => self.osd_for(key, theme::OSD_HOLD_NOTICE),
+                CoreEvent::Notice(key, severity) => self.osd(Osd::Flagged(severity, Box::new(key.into()))),
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -1307,7 +1309,7 @@ impl App {
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
             self.projection = info.projection;
             self.info = Some(info);
-            self.osd_for(Key::OsdInsta360Preview, theme::OSD_HOLD_NOTICE);
+            self.osd(Osd::warning(Key::OsdInsta360Preview));
             return;
         }
         self.ab_loop = AbLoop::Off;
@@ -1385,10 +1387,10 @@ impl App {
             self.osd(Osd::Resume(pos));
         }
         if !audio && projection.is_unsupported() {
-            self.osd(Key::Osd360Unsupported);
+            self.osd(Osd::warning(Key::Osd360Unsupported));
         }
         if let Some(message) = insta360_notice {
-            self.osd_for(message, theme::OSD_HOLD_NOTICE);
+            self.osd(message);
         }
         self.after_media_change();
         self.activity();
@@ -1441,7 +1443,7 @@ impl App {
         self.title.clear();
         self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
         self.set_window_title();
-        self.osd_for(Key::ErrorOpen, theme::OSD_HOLD_ERROR);
+        self.osd(Osd::error(Key::ErrorOpen));
         self.after_media_change();
         self.check_remembered_device();
         if !self.opts.measure {
@@ -2297,7 +2299,7 @@ impl App {
             return;
         }
         let Some(dir) = dialogs::screenshots_dir() else {
-            self.osd(Key::ScreenshotFailed);
+            self.osd(Osd::error(Key::ScreenshotFailed));
             return;
         };
         let base = sanitize_file_name(&self.title);
@@ -2314,7 +2316,7 @@ impl App {
 /// the other half of the recording is not on disk.
 fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
     if info.insta360_preview {
-        return Some(Osd::Text(Key::OsdInsta360Preview));
+        return Some(Osd::warning(Key::OsdInsta360Preview));
     }
     if !info.insta360_missing_twin {
         return None;
@@ -2322,7 +2324,7 @@ fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
     // The other file of the pair: missing, or there but unusable.
     let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
-    Some(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)])))
+    Some(Osd::warning(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)]))))
 }
 
 #[cfg(test)]
