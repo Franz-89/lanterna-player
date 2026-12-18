@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanterna: free video and music player for Windows and Mac</title>
-<meta name="description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. On Windows, AI subtitles and their translation run on your PC: no audio, video or subtitle text leaves it.">
+<meta name="description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Lanterna: free video and music player for Windows and Mac">
-<meta property="og:description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. On Windows, AI subtitles and their translation run on your PC: no audio, video or subtitle text leaves it.">
+<meta property="og:description" content="Lanterna plays local videos and music on Windows 10 and 11 and on macOS 14 or later. In a single-PC test it showed the first frame of 1080p H.264 video 30% faster than VLC.">
 <meta property="og:url" content="https://lanternaplayer.com/">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -78,7 +78,6 @@
           <div class="wrap grid">
             <div class="menu-col span-3">
               <p class="t-label">Playback</p>
-              <a href="#subtitles">AI subtitles<span>Made and translated on your PC</span></a>
               <a href="#playlist">Folder playlists<span>Next and previous with N and P</span></a>
               <a href="#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
               <a href="#speed">Startup speed<span>Compare first frames with VLC</span></a>
@@ -92,7 +91,7 @@
           </div>
         </div>
       </div>
-      <div class="nav__item"><a class="nav__link" href="#subtitles">Subtitles</a></div>
+      <div class="nav__item"><a class="nav__link" href="#speed">Speed</a></div>
       <div class="nav__item"><a class="nav__link" href="#features">Features</a></div>
       <div class="nav__item"><a class="nav__link" href="#controls">Shortcuts</a></div>
       <div class="nav__item"><a class="nav__link" href="#download">Download</a></div>
@@ -113,10 +112,10 @@
       <div class="hero-text">
         <div class="hero__c">
           <h1 id="hero-h">Free video and music player for Windows and Mac</h1>
-          <p class="hero__lead">Resume videos with your preferred audio and subtitles on Windows 10 and 11 or macOS 14. On Windows, AI writes and translates subtitles on your PC, so no audio, video or subtitle text leaves it.</p>
+          <p class="hero__lead">Resume videos with your preferred audio and subtitles on Windows 10 and 11 or macOS 14. On Windows, music plays in a compact window.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases/latest" data-download-btn>Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-            <a class="btn btn--secondary" href="#subtitles">See AI subtitles</a>
+            <a class="btn btn--secondary" href="#controls">Try keyboard shortcuts</a>
           </div>
         </div>
 
@@ -204,54 +203,7 @@
     </div>
   </section>
 
-  <!-- SCREEN 2: AI SUBTITLES AND TRANSLATION ON THE PC (whisper + Hy-MT3, local only): copy beside a still of the player and the real Subtitles menu items -->
-  <section class="section" id="subtitles" aria-labelledby="subtitles-h">
-    <div class="wrap">
-      <div class="grid grid--top">
-        <div class="span-5 stack-4 sub-copy">
-          <h2 id="subtitles-h">AI subtitles and translation that stay on your PC</h2>
-          <p class="t-lead muted">No subtitle file? On Windows, choose Subtitles, then Generate subtitles. Lanterna writes the lines from the audio and, if you turn it on, translates them into your language. No audio, video or subtitle text leaves your PC.</p>
-          <ul class="rows sub-rows" aria-label="How generated subtitles work">
-            <li><span class="rows__name">Speech</span><span class="rows__value">Recognised by whisper in 99 spoken languages</span></li>
-            <li><span class="rows__name">Translation</span><span class="rows__value">Tencent Hy-MT3, chosen to fit your graphics card or processor</span></li>
-            <li><span class="rows__name">Internet</span><span class="rows__value">Used the first time to download the models, after showing their size</span></li>
-            <li><span class="rows__name">Accounts</span><span class="rows__value">None: no online services and no API keys</span></li>
-            <li><span class="rows__name">Original track</span><span class="rows__value">Stays selectable when translation is on</span></li>
-          </ul>
-          <a class="link" href="#faq">Is my video sent anywhere?</a>
-        </div>
-        <div class="span-6 start-7 sub-demo ui" data-visual role="img" aria-label="A Lanterna video with a translated subtitle line at the bottom, and the Subtitles menu open on Translate into Italian">
-          <div class="sub-demo__video">
-            <img src="media/subtitles-still.jpg" alt="" width="1280" height="720" loading="lazy">
-            <div class="sub-demo__line">Un lettore video che non ti intralcia.</div>
-          </div>
-          <div class="sub-demo__menus" aria-hidden="true">
-            <div class="lt-menu">
-              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Off</div>
-              <div class="lt-menu__sep"></div>
-              <div class="lt-menu__item">Load subtitles…</div>
-              <div class="lt-menu__item">Size<b class="lt-menu__chev">›</b></div>
-              <div class="lt-menu__item">Dark background</div>
-              <div class="lt-menu__sep"></div>
-              <div class="lt-menu__item">Generate subtitles…</div>
-              <div class="lt-menu__item is-open">Spoken language<b class="lt-menu__chev">›</b></div>
-              <div class="lt-menu__item is-on">Translate into Italian</div>
-            </div>
-            <div class="lt-menu lt-menu--sub">
-              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Automatic</div>
-              <div class="lt-menu__sep"></div>
-              <div class="lt-menu__item">English</div>
-              <div class="lt-menu__item">Spanish</div>
-              <div class="lt-menu__item">French</div>
-              <div class="lt-menu__item">German</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- SCREEN 3: APP-FRAME (folder playlist beside Lanterna's real Settings panel) -->
+  <!-- SCREEN 2: APP-FRAME (folder playlist beside Lanterna's real Settings panel) -->
   <section class="section" id="playback" aria-labelledby="playback-h">
     <div class="wrap">
       <div class="grid">
@@ -348,6 +300,52 @@
                 <span>Saved in %APPDATA%\Lanterna</span>
               </div>
               <span class="lt-val-pill">5 s · 5%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SUBTITLES FROM SPEECH (0.7.0): copy beside a still of the player and the real Subtitles menu items -->
+  <section class="section" id="subtitles" aria-labelledby="subtitles-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4 sub-copy">
+          <h2 id="subtitles-h">Subtitles made from the audio, on your PC</h2>
+          <p class="t-lead muted">No subtitle file? On Windows, choose Subtitles, then Generate subtitles. Lanterna listens to the audio and writes the lines on your PC. The audio never leaves it.</p>
+          <ul class="rows sub-rows" aria-label="How generated subtitles work">
+            <li><span class="rows__name">First lines</span><span class="rows__value">Within seconds, and it keeps ahead while you watch</span></li>
+            <li><span class="rows__name">Languages</span><span class="rows__value">Understands 99 spoken languages</span></li>
+            <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, automatic and approximate</span></li>
+            <li><span class="rows__name">Downloads</span><span class="rows__value">Only when you ask: about 200 to 600 MB, more for translation on your graphics card</span></li>
+          </ul>
+          <a class="link" href="#faq">Is my video sent anywhere?</a>
+        </div>
+        <div class="span-6 start-7 sub-demo ui" data-visual role="img" aria-label="A Lanterna video with a translated subtitle line at the bottom, and the Subtitles menu open on Translate into Italian">
+          <div class="sub-demo__video">
+            <img src="media/subtitles-still.jpg" alt="" width="1280" height="720" loading="lazy">
+            <div class="sub-demo__line">Un lettore video che non ti intralcia.</div>
+          </div>
+          <div class="sub-demo__menus" aria-hidden="true">
+            <div class="lt-menu">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Off</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Load subtitles…</div>
+              <div class="lt-menu__item">Size<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item">Dark background</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">Generate subtitles…</div>
+              <div class="lt-menu__item is-open">Spoken language<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item is-on">Translate into Italian</div>
+            </div>
+            <div class="lt-menu lt-menu--sub">
+              <div class="lt-menu__item"><i class="lt-menu__dot"></i>Automatic</div>
+              <div class="lt-menu__sep"></div>
+              <div class="lt-menu__item">English</div>
+              <div class="lt-menu__item">Spanish</div>
+              <div class="lt-menu__item">French</div>
+              <div class="lt-menu__item">German</div>
             </div>
           </div>
         </div>
@@ -721,7 +719,7 @@
             <li><span class="rows__name">TV casting</span><span class="rows__value">DLNA smart TVs on your home network</span></li>
             <li><span class="rows__name">Remembers each file</span><span class="rows__value">Position, audio and subtitle tracks, and their delays</span></li>
             <li><span class="rows__name">Continue watching</span><span class="rows__value">Recent files with thumbnails on the start screen</span></li>
-            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Generated and translated on your PC, in 99 languages</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Generated on your PC in 99 languages, with translation into yours</span></li>
             <li><span class="rows__name">Subtitles</span><span class="rows__value">Four sizes and an optional dark background</span></li>
             <li><span class="rows__name">Windows integration</span><span class="rows__value">Open with, Default apps and Start menu</span></li>
             <li><span class="rows__name">Updates</span><span class="rows__value">Automatic, installed when you close Lanterna</span></li>
@@ -787,11 +785,7 @@
           </div>
           <div class="faq__item">
             <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
-            <p>No. On Windows, speech recognition and translation both run on your PC, so no audio, video or subtitle text leaves it; translation talks only to 127.0.0.1, your own computer. Lanterna goes online only to download the engines and models the first time, after showing their size, and to check for updates. There are no online translation services, accounts or API keys.</p>
-          </div>
-          <div class="faq__item">
-            <h3>Which translation model does Lanterna use?</h3>
-            <p>Tencent Hy-MT3, released under the Apache 2.0 licence, in a 1.8B or 7B size. Lanterna picks the one that fits your graphics card; without a suitable card it runs on the processor after a short speed check. Translation is optional and approximate, and the original subtitle track stays selectable.</p>
+            <p>No. On Windows, the speech is recognised on your PC and the audio never leaves it. The engine and models download only when you ask, after Lanterna shows their size. Translation can run on a dedicated graphics card, also on your PC. If you set up an online translation service with your own key, only the subtitle text is sent to it. Translations are automatic and approximate.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna update itself?</h3>
@@ -833,7 +827,7 @@
       <div class="grid">
         <div class="span-4 footer__col">
           <h3>Player</h3>
-          <ul><li><a href="#subtitles">AI subtitles</a></li><li><a href="#playback">Playlists</a></li><li><a href="#speed">Startup speed</a></li></ul>
+          <ul><li><a href="#playback">Playlists</a></li><li><a href="#speed">Startup speed</a></li></ul>
         </div>
         <div class="span-4 footer__col">
           <h3>Playback</h3>
