@@ -58,6 +58,7 @@ use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of}
 use crate::controller::{Controller, Update};
 use crate::input::{Command, SMOOTH_PIXELS_PER_STEP, WheelSteps};
 use crate::recent;
+use crate::strings::Key;
 use crate::{startup, strings, theme, util, window};
 
 thread_local! {
@@ -912,6 +913,11 @@ impl Inner {
                 self.translate_loaded(info);
                 self.menus_file_changed();
             }
+            Update::PreviewLoaded(info) => self.on_preview_loaded(info),
+            Update::SlowPlayback => self.osd(
+                || strings::text(Key::OsdInsta360Slow).to_owned(),
+                theme::OSD_HOLD_NOTICE,
+            ),
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(reason) => {
@@ -1109,6 +1115,75 @@ impl Inner {
         self.redraw();
         self.schedule_idle();
         self.request_cover(info);
+        if let Some((key, file)) = insta360_notice(info) {
+            self.osd(
+                move || match &file {
+                    Some(file) => strings::text_with(key, &[("file", file)]),
+                    None => strings::text(key).to_owned(),
+                },
+                theme::OSD_HOLD_NOTICE,
+            );
+        }
+    }
+
+    /// The open Insta360 file now plays as its low-resolution LRV preview, from the same place.
+    /// The session is the same file's (A-B loop, delays, rotation, view, seek-bar thumbnails of
+    /// the original): only the projection, the chapters and the track list are taken from the
+    /// preview, which is what mpv now plays.
+    fn on_preview_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        {
+            let mut s = self.s.borrow_mut();
+            s.projection = info.projection;
+            s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
+        }
+        self.watch_preview_size(info.path.clone());
+        self.sync_compass();
+        self.sync_render();
+        if !self.s.borrow().popover_open {
+            self.refresh_menu();
+        }
+        self.redraw();
+        self.osd(
+            || strings::text(Key::OsdInsta360Preview).to_owned(),
+            theme::OSD_HOLD_NOTICE,
+        );
+    }
+
+    /// The core reports the original's size for the preview, so the window keeps its shape; the
+    /// 360 pass needs the size the preview decodes at, or it would draw every frame scaled up to
+    /// the original's. mpv knows it a moment after the load: asked every 25 ms, for 1.5 s at most.
+    fn watch_preview_size(self: &Rc<Self>, path: String) {
+        let weak = Rc::downgrade(self);
+        let mut polls = 0;
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            let Some(i) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            polls += 1;
+            let still_preview = i
+                .controller
+                .media()
+                .is_some_and(|m| m.insta360_preview && m.path == path);
+            if !still_preview || polls > 60 {
+                return glib::ControlFlow::Break;
+            }
+            let read = |name: &str| {
+                i.controller
+                    .player()
+                    .and_then(|p| p.mpv_property(name).ok())
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|&n| n > 0)
+            };
+            let (Some(w), Some(h)) = (read("video-params/w"), read("video-params/h")) else {
+                return glib::ControlFlow::Continue;
+            };
+            log::debug!("the preview decodes at {w}x{h}");
+            i.s.borrow_mut().video_size = (w, h);
+            i.sync_render();
+            i.redraw();
+            glib::ControlFlow::Break
+        });
     }
 
     fn on_state(self: &Rc<Self>) {
@@ -2087,10 +2162,72 @@ fn track_osd(
     move || make(&strings::track_label(title.as_deref(), lang.as_deref(), id))
 }
 
+/// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview,
+/// or the other file of its pair is missing or cannot be used (named in the text).
+fn insta360_notice(info: &lanterna_core::MediaInfo) -> Option<(Key, Option<String>)> {
+    if info.insta360_preview {
+        return Some((Key::OsdInsta360Preview, None));
+    }
+    if !info.insta360_missing_twin {
+        return None;
+    }
+    let twin = lanterna_core::insta360::twin_of(std::path::Path::new(&info.path))?;
+    let name = twin.file_name()?.to_string_lossy().into_owned();
+    Some((Key::OsdInsta360MissingTwin, Some(name)))
+}
+
+#[cfg(test)]
+mod insta360_tests {
+    use super::*;
+
+    fn info(path: &str, preview: bool, missing_twin: bool) -> lanterna_core::MediaInfo {
+        lanterna_core::MediaInfo {
+            path: path.into(),
+            duration: 3.0,
+            title: None,
+            kind: lanterna_core::MediaKind::Video,
+            artist: None,
+            album: None,
+            video_width: 1920,
+            video_height: 960,
+            video_rotation: 0,
+            tracks: Vec::new(),
+            chapters: Vec::new(),
+            resume_position: None,
+            projection: Projection::flat(),
+            insta360_missing_twin: missing_twin,
+            insta360_preview: preview,
+            loaded_at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn the_notice_names_the_missing_file_of_a_pair_or_tells_of_the_preview() {
+        let pair = "/clips/VID_20250901_103740_00_015.insv";
+        assert_eq!(insta360_notice(&info(pair, false, false)), None);
+        assert_eq!(
+            insta360_notice(&info(pair, false, true)),
+            Some((
+                Key::OsdInsta360MissingTwin,
+                Some("VID_20250901_103740_10_015.insv".into())
+            ))
+        );
+        assert_eq!(
+            insta360_notice(&info(pair, true, true)),
+            Some((Key::OsdInsta360Preview, None))
+        );
+        // No pair name to give: nothing is said.
+        assert_eq!(
+            insta360_notice(&info("/clips/holiday.insv", false, true)),
+            None
+        );
+    }
+}
+
 #[cfg(test)]
 mod render_png_tests {
-    /// Draws the start screen, the settings panel, the shortcuts panel, the playlist panel and the
-    /// bar with an A-B repeat into PNG files, to look at
+    /// Draws the start screen, the settings panel, the shortcuts panel, the playlist panel, the
+    /// bar with an A-B repeat and the Insta360 samples as 360 views into PNG files, to look at
     /// them: needs a display, so it only runs on request
     /// (`cargo test -- --ignored render_png`, in the GNOME session). GTK can be initialised on one
     /// thread only, so all the renders run in this one test. The files go to `LANTERNA_PANEL_PNG`
@@ -2103,5 +2240,6 @@ mod render_png_tests {
         super::shortcuts::tests::render_png(&dir);
         super::empty::tests::render_png(&dir);
         super::layer::tests::render_png(&dir);
+        crate::video::render_sphere_png(&dir);
     }
 }

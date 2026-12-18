@@ -14,7 +14,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
     "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v",
     "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv",
-    "nuv", "gxf", "lrv", "vro",
+    "nuv", "gxf", "lrv", "vro", "insv",
 ];
 
 /// Extensions treated as audio, lowercase without the dot.
@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn extensions_are_unique_lowercase_and_dotless() {
-        assert_eq!(VIDEO_EXTENSIONS.len(), 52);
+        assert_eq!(VIDEO_EXTENSIONS.len(), 53);
         assert_eq!(AUDIO_EXTENSIONS.len(), 48);
         let mut seen = HashSet::new();
         for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
@@ -84,5 +84,11 @@ mod tests {
             assert_eq!(is_video_file(path), kind == Some(MediaKind::Video));
             assert_eq!(is_audio_file(path), kind == Some(MediaKind::Audio));
         }
+    }
+
+    #[test]
+    fn recognises_insta360_insv_files_as_video_in_any_case() {
+        assert_eq!(kind_of_path(Path::new("VID_20250901_103740_00_015.INSV")), Some(MediaKind::Video));
+        assert_eq!(kind_of_path(Path::new("VID_20250901_103740_00_015.insv")), Some(MediaKind::Video));
     }
 }

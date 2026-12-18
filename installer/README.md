@@ -29,7 +29,7 @@ Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's st
 Everything goes under `HKCU` and is removed on uninstall:
 
 - ProgID `Lanterna.VideoFile` with icon and `"<install dir>\lanterna.exe" "%1"` as the open command;
-- `OpenWithProgids` entries for the video extensions listed in `core/src/playlist.rs`, so Lanterna appears in "Open with";
+- `OpenWithProgids` entries for the video extensions listed in `core/src/formats.rs`, so Lanterna appears in "Open with";
 - `Software\Classes\Applications\lanterna.exe`, `Capabilities` and a `RegisteredApplications` value, so Lanterna appears in Windows Default Apps.
 
 It never changes the user's default apps (`UserChoice`): the user chooses Lanterna in Settings.
@@ -62,6 +62,19 @@ Run `powershell -File installer\test-install.ps1`. It builds a temporary newer v
 - migration from a fake Inno Setup 0.2.0 layout, and the Inno switches `/SILENT /LANG=it`.
 
 The real `UserChoice` default handlers are only read, to prove they never change. Not covered in the sandbox: a silent update started by a genuine installed 0.2.0 app (done in the final verification on the real install).
+
+## Releases
+
+Releases are built and published by `.github/workflows/release.yml`; nothing is uploaded by hand.
+
+1. Bump `version` in `core`, `windows`, `windows-kit` and `setup` (`Cargo.toml`, all four equal) and in `Cargo.lock` (`cargo update -w`).
+2. Write `docs/release-notes/v<version>.md` (it becomes the release body) and update the file name and size in the static download fallback of `site/index.html`.
+3. Open a pull request `initial-development` -> `main`. Merging it runs the workflow: it checks the versions and the notes, runs clippy and the tests, builds the installer, creates the release `v<version>` (latest, tagged on the merge commit) and checks the asset digest. If the tag already exists (a merge without a version bump) it does nothing.
+4. Dry run: Actions > Release > Run workflow on any branch, with "publish" off. It builds and tests everything and leaves the installer as a run artifact for 7 days.
+
+The build needs libmpv and FFmpeg, which are not in git: the workflow downloads the pinned service release `libmpv-bin-<n>` (asset and SHA-256 in the `env:` block of the workflow). When libmpv or FFmpeg change, publish a new `libmpv-bin-<n+1>` release and update that block.
+
+The workflow skips `core/tests/rendering.rs` (it needs a visible window and a GPU), `core/tests/cast_controller.rs` and `core/tests/integration.rs` (they need `samples/`, which is not in git) and `setup/tests/lifecycle.rs` (real install flows that do not run on the hosted runner): run those locally before a release. It runs the core tests one at a time.
 
 ## TODO
 

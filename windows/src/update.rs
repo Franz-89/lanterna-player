@@ -28,6 +28,20 @@ const STATE_FILE: &str = "state.toml";
 
 /// Serializes reads/writes of `updates/state.toml` across background tasks.
 static STATE_LOCK: Mutex<()> = Mutex::new(());
+/// Held for a whole feed check, so an automatic and a manual check never download at once.
+static CHECK_LOCK: Mutex<()> = Mutex::new(());
+
+/// How a feed check ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// The last check was recent and the check was not forced.
+    Skipped,
+    /// The running version is the latest.
+    UpToDate,
+    /// A newer version (the text) is downloaded, verified and waits for the installer to run.
+    Ready(String),
+    Failed,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -316,7 +330,9 @@ pub fn check_startup_version(data_dir: &Path) -> Option<String> {
 
 /// Checks the update feed (if 24 h have elapsed since `last_check`), downloads any newer installer
 /// to `.part`, verifies SHA-256, promotes it to `.exe`, and records `pending` in `state.toml`.
-pub fn check_and_download(data_dir: &Path) {
+/// `force` skips the 24 h wait (a check the user asked for).
+pub fn check_and_download(data_dir: &Path, force: bool) -> CheckOutcome {
+    let _check = CHECK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let updates = updates_dir(data_dir);
     let running = running_version();
     let running_str = format_version(running);
@@ -331,9 +347,9 @@ pub fn check_and_download(data_dir: &Path) {
     // that is still pending.
     let keep = already_pending.as_deref().and_then(parse_version).map(installer_name);
     cleanup_other_installers(&updates, keep.as_deref());
-    if !check_due(now, last_check) {
+    if !force && !check_due(now, last_check) {
         log::info!("update check skipped: last check was recent");
-        return;
+        return CheckOutcome::Skipped;
     }
 
     let (url, local_override) = feed_url();
@@ -342,17 +358,22 @@ pub fn check_and_download(data_dir: &Path) {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = State::load(&updates);
     state.last_check = Some(last_check_to_store(now, result.is_ok()));
-    match result {
+    let outcome = match result {
         Ok(Some((ver, sha_hex))) => {
-            state.pending = Some(ver);
+            state.pending = Some(ver.clone());
             state.pending_sha256 = Some(sha_hex);
+            CheckOutcome::Ready(ver)
         }
-        Ok(None) => {}
-        Err(e) => log::warn!("update check failed: {e}"),
-    }
+        Ok(None) => CheckOutcome::UpToDate,
+        Err(e) => {
+            log::warn!("update check failed: {e}");
+            CheckOutcome::Failed
+        }
+    };
     if let Err(e) = state.save(&updates) {
         log::warn!("cannot save update state: {e}");
     }
+    outcome
 }
 
 fn fetch_and_stage(
@@ -604,6 +625,28 @@ mod tests {
         assert!(!check_due(1_000_000, Some(1_000_000 - 86_399)));
         assert!(check_due(1_000_000, Some(1_000_000 - 86_400)));
         assert!(!check_due(500, Some(1_000)));
+    }
+
+    #[test]
+    fn force_skips_the_24_hour_gate() {
+        let dir = std::env::temp_dir().join(format!("lanterna-upd-force-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let updates = updates_dir(&dir);
+        std::fs::create_dir_all(&updates).unwrap();
+        let state = State { last_check: Some(unix_now()), ..State::default() };
+        state.save(&updates).unwrap();
+        // Not forced: the recent check wins and nothing is fetched.
+        assert_eq!(check_and_download(&dir, false), CheckOutcome::Skipped);
+        // Forced (debug builds only, where the feed can point at a closed local port): the feed is asked.
+        #[cfg(debug_assertions)]
+        {
+            // SAFETY: no other test reads or writes this variable.
+            unsafe { std::env::set_var("LANTERNA_UPDATE_FEED", "http://127.0.0.1:1/") };
+            let outcome = check_and_download(&dir, true);
+            unsafe { std::env::remove_var("LANTERNA_UPDATE_FEED") };
+            assert_eq!(outcome, CheckOutcome::Failed);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -31,7 +31,8 @@ pub const WM_CORE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     State(PlaybackState),
-    Loaded(MediaInfo, Option<u32>),
+    /// Boxed: `MediaInfo` is far larger than every other event.
+    Loaded(Box<MediaInfo>, Option<u32>),
     /// The loaded file's track list changed (an external subtitle was added, ...).
     TracksChanged(Vec<Track>),
     Ended(EndReason),
@@ -46,6 +47,8 @@ pub enum CoreEvent {
     Failed(String),
     /// String key for the on-screen display, from a worker thread.
     Notice(Key),
+    /// Like `Notice`, for a whole sentence: it stays on screen longer.
+    LongNotice(Key),
     FilePreferences { path: String, prefs: lanterna_core::FilePrefs },
     DelayChanged { path: String, audio: bool, ms: i64 },
     Rotated { path: String, degrees: u32, effective: u32 },
@@ -58,6 +61,8 @@ pub enum CoreEvent {
     RecentStopped,
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
+    /// A check for updates the user asked for finished.
+    UpdateCheck(crate::update::CheckOutcome),
     /// The worker finished shutting the player down.
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
@@ -143,7 +148,7 @@ impl PlayerListener for UiListener {
         } else {
             None
         };
-        self.events.push(CoreEvent::Loaded(info, audio_width));
+        self.events.push(CoreEvent::Loaded(Box::new(info), audio_width));
     }
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
         self.events.push(CoreEvent::TracksChanged(tracks));
@@ -156,6 +161,9 @@ impl PlayerListener for UiListener {
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.events.push(CoreEvent::Projection(projection));
+    }
+    fn on_slow_playback(&self) {
+        self.events.push(CoreEvent::LongNotice(Key::OsdInsta360Slow));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {

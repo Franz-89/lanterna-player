@@ -14,6 +14,10 @@ mod glarea;
 mod offload;
 mod sphere;
 
+/// Draws the Insta360 samples as 360 views into PNG files (see `ui::render_png_tests`).
+#[cfg(test)]
+pub(crate) use sphere::tests::render_png as render_sphere_png;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

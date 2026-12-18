@@ -467,6 +467,9 @@ impl Ui {
     pub fn set_thumb(&mut self, image: Option<&Image>) -> Result<()> {
         self.thumb = match image {
             Some(image) => {
+                // The box takes the picture's own shape: an Insta360 thumbnail is a 16:9 piece of a
+                // 2:1 video, and must not be stretched to the video's shape.
+                self.set_thumb_aspect(image.width, image.height);
                 let scene = match self.scene.get_mut() {
                     Some(scene) => scene,
                     slot => slot.insert(Scene::new(self.hwnd)?),
