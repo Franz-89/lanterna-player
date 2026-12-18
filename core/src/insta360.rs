@@ -735,28 +735,32 @@ struct Mp4Tracks {
     audio: bool,
 }
 
-/// Reads the track list of an MP4 without touching `mdat`: top-level boxes are skipped by size until `moov`.
-fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
-    let mut steps = 0usize;
+/// The `moov` box of an MP4, found without touching `mdat`: top-level boxes are skipped by size.
+/// `None` when there is none or it does not fit in the file.
+pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
     let mut pos = 0u64;
-    while steps < MAX_STEPS {
-        steps += 1;
+    while *steps < MAX_STEPS {
+        *steps += 1;
         let h = box_header(r, pos, len, len)?;
         if &h.kind == b"moov" {
-            if h.end() > len {
-                return None;
-            }
-            let mut out = Mp4Tracks::default();
-            for k in children(r, h.content(), h.end(), len, &mut steps, 64) {
-                if &k.kind == b"trak" {
-                    read_trak(r, &k, len, &mut steps, &mut out);
-                }
-            }
-            return Some(out);
+            return (h.end() <= len).then_some(h);
         }
         pos = h.end();
     }
     None
+}
+
+/// Reads the track list of an MP4 without touching `mdat`.
+fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
+    let mut steps = 0usize;
+    let h = find_moov(r, len, &mut steps)?;
+    let mut out = Mp4Tracks::default();
+    for k in children(r, h.content(), h.end(), len, &mut steps, 64) {
+        if &k.kind == b"trak" {
+            read_trak(r, &k, len, &mut steps, &mut out);
+        }
+    }
+    Some(out)
 }
 
 fn read_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize, out: &mut Mp4Tracks) {
