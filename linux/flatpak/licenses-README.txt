@@ -23,8 +23,10 @@ libdisplay-info 0.4.0 (MIT)                              https://gitlab.freedesk
 Files in this folder: mpv-LICENSE.LGPL, mpv-Copyright, FFmpeg-COPYING.LGPLv2.1, FFmpeg-LICENSE.md,
 libplacebo-LICENSE, fast_float-LICENSE-MIT, libass-COPYING, uchardet-COPYING, libdisplay-info-LICENSE.
 
-FFmpeg configuration: --enable-shared --disable-static --disable-programs --disable-doc --disable-debug
---disable-network --disable-avdevice --disable-devices --disable-encoders --enable-encoder=png,mjpeg
---disable-muxers --enable-libdav1d --enable-vaapi --enable-libdrm --enable-vulkan
+FFmpeg configuration: --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc
+--disable-debug --disable-network --disable-avdevice --disable-devices --disable-encoders
+--enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi --disable-muxers --enable-muxer=mpegts,adts,srt
+--enable-libass --enable-libdav1d --enable-vaapi --enable-libdrm --enable-vulkan. The ffmpeg program
+(/app/bin/ffmpeg, same licence) prepares the stream when Lanterna casts a video to a TV.
 mpv: -Dgpl=false -Dlibmpv=true -Dcplayer=false, no Lua/JavaScript, discs or capture inputs (full list in the
 manifest).
