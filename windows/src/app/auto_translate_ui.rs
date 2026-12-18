@@ -14,9 +14,9 @@ use super::App;
 use super::translate_ui::{SubtitleSource, resolve_source};
 use crate::dialogs::{self, Buttons};
 use crate::engine::{CoreEvent, Events};
-use crate::speech::auto::{self, AutoAction, EnableAction, FileState, Inputs, Need};
+use crate::speech::auto::{self, AutoAction, CacheLookup, EnableAction, FileState, Inputs, Need};
 use crate::speech::logic::{self, Gpu};
-use crate::speech::{TOutcome, TranslateEvent, gpu, translate};
+use crate::speech::{TOutcome, TPhase, TranslateEvent, gpu, translate};
 use crate::strings::{self, Key};
 use crate::translation_dialog::{self, Form};
 
@@ -26,6 +26,7 @@ pub(super) struct AutoUi {
     declined: HashSet<String>,
     asking: bool,
     enabling: bool,
+    reached_translation: bool,
     waiting: bool,
     /// A queued swap must also respect a choice made before the player executes it.
     pub(super) took_over: Arc<AtomicBool>,
@@ -39,8 +40,7 @@ pub(super) struct AutoUi {
     missing: Option<bool>,
     online: Option<Form>,
     request: u64,
-    checked: Option<(SubtitleSource, String)>,
-    looking: bool,
+    lookup: CacheLookup<(Option<SubtitleSource>, String)>,
     // Preserve the original source while mpv switches to a partial translation.
     resume: Option<SubtitleSource>,
 }
@@ -48,12 +48,12 @@ pub(super) struct AutoUi {
 impl AutoUi {
     /// Only a worker's Track event confirms that setup succeeded. A player
     /// acknowledgement can also belong to a cached partial translation.
-    pub(super) fn track_produced(&mut self, session: u64) -> bool {
+    pub(super) fn track_produced(&mut self, session: u64, loading: bool) -> bool {
         if self.session != Some(session) {
             return true;
         }
         self.enabling = false;
-        self.waiting && !self.file.took_over
+        !loading && auto::select_produced(self.file, self.waiting, self.reached_translation)
     }
 }
 
@@ -85,14 +85,14 @@ impl App {
             declined: self.info.as_ref().is_some_and(|i| self.auto.declined.contains(&i.path)),
             ..FileState::default()
         };
+        self.auto.lookup = CacheLookup::default();
         self.auto_recheck_source();
         self.auto_refresh_engine();
     }
 
     pub(super) fn auto_recheck_source(&mut self) {
         self.auto.request += 1;
-        self.auto.checked = None;
-        self.auto.looking = false;
+        self.auto.lookup.recheck();
         self.auto.resume = None;
     }
 
@@ -186,35 +186,43 @@ impl App {
         if !self.auto.enabling && (self.auto.file.took_over || self.auto.file.started) {
             return;
         }
-        let target = self.translation_target();
-        if self.auto.checked.as_ref().is_some_and(|(_, t)| *t != target) {
-            self.auto.resume = None;
-        }
-        if !self.auto_available() {
+        let available = self.auto_available();
+        let enabling = auto::may_setup(self.auto.enabling, self.cast_active());
+        if !available && !enabling {
             return;
         }
-        let need = self.auto_need(&target, true);
+        let target = self.translation_target();
+        if self.auto.lookup.key().is_some_and(|(_, t)| *t != target) {
+            self.auto.resume = None;
+        }
+        let need = self.auto_need(&target, available);
         let mut source = self.auto.resume.clone();
-        if need.selected_is_text && source.is_none() && self.st.subtitle_track != self.translated_id() {
-            source = self.subtitle_source();
-            if let Some(src) = source.as_ref()
-                && self.auto.checked.as_ref().is_none_or(|(s, t)| s != src || *t != target)
-            {
-                self.auto_lookup(src.clone(), target);
-                return;
+        if available {
+            let selected = self.subtitle_source();
+            if self.auto.lookup.set_key((selected.clone(), target.clone())) {
+                self.auto.request += 1;
+            }
+            if need.selected_is_text && source.is_none() && self.st.subtitle_track != self.translated_id() {
+                source = selected;
+                if let Some(src) = source.as_ref()
+                    && self.auto.lookup.needs_check()
+                {
+                    self.auto_lookup(src.clone(), target);
+                    return;
+                }
             }
         }
-        if self.auto.looking || (source.is_none() && !self.auto.enabling) {
+        if (available && self.auto.lookup.pending()) || (source.is_none() && !enabling) {
             return;
         }
         // The translated track may still be queued on the player thread, absent from info.tracks.
         let cached = self.translate.target.as_ref() == Some(&target) && self.translation_present();
         let needed = auto::need_with_cache(&need, cached, self.auto.resume.is_some(), self.settings.translate_auto);
-        if !needed && !self.auto.enabling {
+        if !needed && !enabling {
             return;
         }
         self.auto_probe();
-        if self.auto.enabling {
+        if enabling {
             if self.auto.missing.is_none() {
                 return;
             }
@@ -258,9 +266,8 @@ impl App {
     fn auto_lookup(&mut self, source: SubtitleSource, target: String) {
         let Some(info) = &self.info else { return };
         let (path, duration) = (info.path.clone(), info.duration);
-        self.auto.checked = Some((source.clone(), target.clone()));
         self.auto.request += 1;
-        self.auto.looking = true;
+        self.auto.lookup.start();
         let (request, dirs, events) = (self.auto.request, self.speech.dirs.clone(), Arc::clone(&self.events));
         let lookup = move |tag: Option<String>| {
             std::thread::spawn(move || {
@@ -285,22 +292,24 @@ impl App {
     }
 
     pub(super) fn auto_lookup_abandoned(&mut self, request: u64) {
-        if self.auto.request == request {
-            self.auto_recheck_source();
+        if self.auto.request == request && self.auto.lookup.pending() {
+            self.auto.lookup.abandon();
+            self.auto_check();
         }
     }
 
     pub(super) fn auto_cached(&mut self, request: u64, path: String, target: String, srt: Option<PathBuf>, complete: bool) {
-        if self.auto.request != request {
+        if self.auto.request != request || !self.auto.lookup.pending() {
             return;
         }
         if self.info.as_ref().is_none_or(|i| i.path != path) {
             self.auto_recheck_source();
             return;
         }
-        self.auto.looking = false;
-        if !self.auto.file.took_over && self.auto.checked.as_ref().is_some_and(|(source, _)| Some(source) != self.subtitle_source().as_ref()) {
-            self.auto.checked = None;
+        self.auto.lookup.finish();
+        let lookup_source = self.auto.lookup.key().and_then(|(source, _)| source.clone());
+        if !self.auto.file.took_over && lookup_source != self.subtitle_source() {
+            self.auto.lookup.recheck();
             self.auto_check();
             return;
         }
@@ -311,7 +320,7 @@ impl App {
             }
             let select = auto::select_cached(self.settings.translate_auto, self.auto.file) && !self.cast_active();
             if select && !complete && auto::needs_translation(&self.auto_need(&target, true)) {
-                self.auto.resume = self.auto.checked.as_ref().map(|(source, _)| source.clone());
+                self.auto.resume = lookup_source;
             }
             self.translate.target = Some(target);
             self.translate_show_track(srt, select);
@@ -401,10 +410,11 @@ impl App {
     }
 
     pub(super) fn auto_start(&mut self, target: String, source: SubtitleSource) {
-        if self.loading || !self.auto_available() {
+        let setup_only = source == SubtitleSource::Setup;
+        let allowed = if setup_only { auto::may_setup(self.auto.enabling, self.cast_active()) } else { self.auto_available() };
+        if self.loading || !allowed {
             return;
         }
-        let setup_only = source == SubtitleSource::Setup;
         self.translate_begin(target, source, self.auto.online.clone(), !self.auto.enabling || self.auto_ready());
         let Some(session) = self.translate_session() else {
             self.auto.enabling = false;
@@ -416,10 +426,17 @@ impl App {
         if !setup_only {
             self.auto.file.started = true;
             self.auto.resume = None;
-            if self.translated_id().is_none() {
-                self.auto.waiting = true;
-                self.engine.run("hide subtitles while translating", |p| p.set_subtitle_visibility(false));
-            }
+        }
+    }
+
+    pub(super) fn auto_phase(&mut self, session: u64, phase: TPhase) {
+        if !self.auto_session(session) || !auto::begins_feedback(phase, self.auto.setup_only, self.auto.reached_translation) {
+            return;
+        }
+        self.auto.reached_translation = true;
+        if !self.loading && auto::feedback_active(self.auto.reached_translation, self.auto.file) && !self.translation_present() {
+            self.auto.waiting = true;
+            self.engine.run("hide subtitles while translating", |p| p.set_subtitle_visibility(false));
         }
     }
 
@@ -459,6 +476,7 @@ impl App {
             return false;
         }
         self.auto.session = None;
+        self.auto.reached_translation = false;
         // A short translation can finish before the player acknowledges its first swap.
         if !matches!(outcome, TOutcome::Complete | TOutcome::UpTo) || !self.translation_present() {
             self.auto_show_subtitles();
@@ -481,7 +499,7 @@ impl App {
     }
 
     pub(super) fn auto_working(&self) -> bool {
-        self.auto.session.is_some() && !self.auto.setup_only && !self.auto.file.took_over && !auto::position_covered(&self.auto.covered, self.st.position)
+        auto::feedback_active(self.auto.reached_translation, self.auto.file) && !auto::position_covered(&self.auto.covered, self.st.position)
     }
 }
 
@@ -492,9 +510,9 @@ mod tests {
     #[test]
     fn only_the_auto_worker_confirms_setup_with_text() {
         let mut ui = AutoUi { session: Some(7), enabling: true, ..AutoUi::default() };
-        assert!(ui.track_produced(6));
+        assert!(ui.track_produced(6, false));
         assert!(ui.enabling);
-        assert!(!ui.track_produced(7));
+        assert!(ui.track_produced(7, false));
         assert!(!ui.enabling);
     }
 

@@ -447,6 +447,7 @@ impl App {
                         self.auto_downloaded();
                     }
                 }
+                self.auto_phase(session, phase);
             }
             TranslateEvent::Progress { session, percent } if self.translate_run_is(session) => {
                 let phase = self.translate.run.as_mut().map(|run| {
@@ -458,7 +459,7 @@ impl App {
                 }
             }
             TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
-                let select = self.auto.track_produced(session);
+                let select = self.auto.track_produced(session, self.loading);
                 self.translate_show_track(srt, select);
             }
             TranslateEvent::NoticeAccepted { session, notice } if self.translate_run_is(session) => {

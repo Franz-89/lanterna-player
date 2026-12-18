@@ -3,7 +3,7 @@
 use lanterna_core::speech::{TranslationEngine, lang::is_same_language, planner::GAP_EPS};
 
 use super::logic::{Gpu, is_local_file};
-use super::{TFail, TOutcome};
+use super::{TFail, TOutcome, TPhase};
 
 /// A trimmed subtitle language tag, if it names a known language.
 pub fn known_language(tag: Option<&str>) -> Option<&str> {
@@ -133,6 +133,22 @@ pub fn available(has_media: bool, casting: bool, loaded: Option<&str>, playing: 
     has_media && !casting && loaded == playing && loaded.is_some_and(is_local_file)
 }
 
+pub fn may_setup(enabling: bool, casting: bool) -> bool {
+    enabling && !casting
+}
+
+pub fn begins_feedback(phase: TPhase, setup_only: bool, reached_translation: bool) -> bool {
+    phase == TPhase::Translating && !setup_only && !reached_translation
+}
+
+pub fn feedback_active(reached_translation: bool, file: FileState) -> bool {
+    reached_translation && !file.took_over
+}
+
+pub fn select_produced(file: FileState, waiting: bool, reached_translation: bool) -> bool {
+    !file.took_over && (waiting || !reached_translation)
+}
+
 pub fn takes_over(file: FileState, waiting: bool, automatic: bool, stopped: bool) -> bool {
     stopped || waiting || file.started || automatic
 }
@@ -168,6 +184,72 @@ pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_
 
 pub fn retry_cache_hit(loading: bool, running: bool, same_target: bool) -> bool {
     loading || running || !same_target
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum LookupStatus {
+    #[default]
+    Unchecked,
+    Pending,
+    Checked,
+    Exhausted,
+}
+
+/// A cache check and its retry budget for the current source and target of a file load.
+pub struct CacheLookup<K> {
+    key: Option<K>,
+    status: LookupStatus,
+    retried: bool,
+}
+
+impl<K> Default for CacheLookup<K> {
+    fn default() -> Self {
+        Self { key: None, status: LookupStatus::Unchecked, retried: false }
+    }
+}
+
+impl<K: PartialEq> CacheLookup<K> {
+    pub fn set_key(&mut self, key: K) -> bool {
+        if self.key.as_ref() == Some(&key) {
+            return false;
+        }
+        *self = Self { key: Some(key), ..Self::default() };
+        true
+    }
+
+    pub fn key(&self) -> Option<&K> {
+        self.key.as_ref()
+    }
+
+    pub fn needs_check(&self) -> bool {
+        self.status == LookupStatus::Unchecked
+    }
+
+    pub fn pending(&self) -> bool {
+        self.status == LookupStatus::Pending
+    }
+
+    pub fn start(&mut self) {
+        self.status = LookupStatus::Pending;
+    }
+
+    pub fn finish(&mut self) {
+        self.status = LookupStatus::Checked;
+    }
+
+    pub fn recheck(&mut self) {
+        if self.status != LookupStatus::Exhausted {
+            self.status = LookupStatus::Unchecked;
+        }
+    }
+
+    pub fn abandon(&mut self) {
+        self.status = if std::mem::replace(&mut self.retried, true) {
+            LookupStatus::Exhausted
+        } else {
+            LookupStatus::Unchecked
+        };
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -273,6 +355,56 @@ mod tests {
         assert!(!available(false, false, local, local));
         assert!(!available(true, false, remote, remote));
         assert!(!available(true, false, local, None));
+    }
+
+    #[test]
+    fn opt_in_setup_allows_an_empty_player_or_stream_but_waits_for_casting() {
+        let stream = Some("https://example.org/film.mkv");
+        for (has_media, path) in [(false, None), (true, stream)] {
+            assert!(!available(has_media, false, path, path));
+            assert!(may_setup(true, false));
+            assert!(!may_setup(false, false));
+            assert!(!may_setup(true, true));
+        }
+    }
+
+    #[test]
+    fn feedback_begins_at_the_first_translation_phase() {
+        let file = FileState::default();
+        for phase in [TPhase::Preparing, TPhase::Downloading, TPhase::Starting, TPhase::Waiting] {
+            assert!(!begins_feedback(phase, false, false));
+        }
+        assert!(!feedback_active(false, file));
+        assert!(begins_feedback(TPhase::Translating, false, false));
+        assert!(!begins_feedback(TPhase::Translating, true, false));
+        assert!(!begins_feedback(TPhase::Translating, false, true));
+        assert!(feedback_active(true, file));
+        assert!(!feedback_active(true, FileState { took_over: true, ..file }));
+        assert!(select_produced(file, false, false)); // Cached text can arrive before the phase.
+        assert!(select_produced(file, true, true));
+        assert!(!select_produced(file, false, true));
+    }
+
+    #[test]
+    fn abandoned_lookup_retries_once_per_file_source_and_target() {
+        let mut lookup = CacheLookup::default();
+        for key in [(Some(1), "it"), (Some(2), "it"), (Some(2), "fr")] {
+            assert!(lookup.set_key(key));
+            for attempt in 0..2 {
+                assert!(lookup.needs_check());
+                lookup.start();
+                assert!(lookup.pending());
+                assert!(!lookup.set_key(key));
+                lookup.abandon();
+                assert!(!lookup.pending());
+                assert_eq!(lookup.needs_check(), attempt == 0);
+            }
+            lookup.recheck();
+            assert!(!lookup.needs_check());
+        }
+        lookup = CacheLookup::default(); // A new file load can reuse the same track ID.
+        assert!(lookup.set_key((Some(2), "fr")));
+        assert!(lookup.needs_check());
     }
 
     #[test]
