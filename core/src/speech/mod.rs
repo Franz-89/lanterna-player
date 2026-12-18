@@ -7,6 +7,8 @@ pub mod catalog;
 pub mod http;
 pub mod lang;
 pub mod planner;
+pub mod service;
+pub mod source;
 pub mod srt;
 pub mod translate;
 pub mod whisper;
@@ -22,7 +24,9 @@ pub enum SpeechError {
     Timeout,
     #[error("http error: {0}")]
     Http(String),
-    #[error("server answered {code}: {body}")]
+    /// The body is kept for the caller's eyes only: it can echo what was sent, so it is not in the text
+    /// of the error, which ends up in logs.
+    #[error("server answered {code}")]
     Status { code: u16, body: String },
     #[error("cannot understand the answer: {0}")]
     Parse(String),
@@ -51,5 +55,15 @@ pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_
 pub use catalog::{Component, ComponentKind, ModelChoice, WhisperModel, auto_model, default_models_dir};
 pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
 pub use srt::Cue;
-pub use translate::{ChatClient, HttpTransport, LocalHttp};
+
+/// Where the translation runs: a model on this PC, or an online service with the user's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationEngine {
+    #[default]
+    Local,
+    Online,
+}
+
+pub use translate::{ChatClient, HttpTransport, LocalHttp, Translated};
 pub use whisper::Transcript;

@@ -6,13 +6,14 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use lanterna_core::speech::catalog::{Component, ComponentKind};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
-use crate::download::{FetchError, fetch_verified};
+use crate::download::{FetchError, fetch_verified, remove_stale_parts};
 
 fn part_of(c: &Component) -> Part {
     if c.kind == ComponentKind::Engine { Part::Engine } else { Part::Model }
@@ -44,6 +45,11 @@ pub fn download_all(
 ) -> Result<(), Outcome> {
     if components.iter().any(|c| !c.is_pinned()) {
         return Err(Outcome::Failed(Fail::Unavailable));
+    }
+    // What a download that was killed left behind.
+    let swept = remove_stale_parts(root, Duration::from_secs(24 * 60 * 60));
+    if swept > 0 {
+        log::info!("speech: removed {swept} stale partial download(s) from {}", root.display());
     }
     let total = total_bytes(components);
     let mut before = 0u64;

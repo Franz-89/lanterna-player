@@ -39,7 +39,8 @@ impl HttpTransport for LocalHttp {
 /// `<base>/v1/chat/completions`; a base that already ends in `/v1` is not doubled.
 pub fn chat_url(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
-    if base.ends_with("/v1") { format!("{base}/chat/completions") } else { format!("{base}/v1/chat/completions") }
+    // `/v1` (OpenAI, Anthropic, Ollama, LM Studio) and `/v1beta/openai` (Gemini) already name the API version.
+    if base.ends_with("/v1") || base.ends_with("/openai") { format!("{base}/chat/completions") } else { format!("{base}/v1/chat/completions") }
 }
 
 fn flatten(text: &str) -> String {
@@ -114,9 +115,21 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
 
 /// The request body of one chat completion.
 pub fn chat_body(model: &str, prompt: &str, max_tokens: u32) -> Vec<u8> {
-    json!({"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1, "max_tokens": max_tokens, "stream": false})
-        .to_string()
-        .into_bytes()
+    chat_body_with(model, prompt, Some(max_tokens), Some(0.1))
+}
+
+/// Like [`chat_body`], leaving out the limit and the temperature when `None`: cloud models differ in
+/// what they accept (`max_tokens` against `max_completion_tokens`, a fixed temperature), and every
+/// one of them has sensible defaults.
+pub fn chat_body_with(model: &str, prompt: &str, max_tokens: Option<u32>, temperature: Option<f64>) -> Vec<u8> {
+    let mut body = json!({"model": model, "messages": [{"role": "user", "content": prompt}], "stream": false});
+    if let Some(t) = temperature {
+        body["temperature"] = json!(t);
+    }
+    if let Some(m) = max_tokens {
+        body["max_tokens"] = json!(m);
+    }
+    body.to_string().into_bytes()
 }
 
 /// `choices[0].message.content` of a chat completion answer.
@@ -143,11 +156,13 @@ pub struct ChatClient {
     pub api_key: Option<String>,
     pub model: String,
     pub timeout: Duration,
+    /// Send `max_tokens` and a low temperature (right for a local server); a cloud service gets neither.
+    pub tuned: bool,
 }
 
 impl ChatClient {
     pub fn new(transport: Arc<dyn HttpTransport>, base_url: &str, model: &str) -> Self {
-        Self { transport, base_url: base_url.to_string(), api_key: None, model: model.to_string(), timeout: Duration::from_secs(120) }
+        Self { transport, base_url: base_url.to_string(), api_key: None, model: model.to_string(), timeout: Duration::from_secs(120), tuned: true }
     }
 
     /// One user message in, the answer text out.
@@ -156,7 +171,7 @@ impl ChatClient {
         if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
             headers.push(("Authorization".to_string(), format!("Bearer {key}")));
         }
-        let body = chat_body(&self.model, prompt, max_tokens);
+        let body = if self.tuned { chat_body(&self.model, prompt, max_tokens) } else { chat_body_with(&self.model, prompt, None, None) };
         let response = self.transport.post_json(&chat_url(&self.base_url), &headers, &body, self.timeout)?.error_for_status()?;
         parse_chat_content(&response.body)
     }
@@ -172,22 +187,40 @@ impl ChatClient {
     /// previous original lines as context. A batch that does not map back is redone one line at a
     /// time; a single line that still does not is kept as it was. Transport errors stop it.
     /// `progress` gets the number of cues done so far.
-    pub fn translate_cues(&self, cues: &[Cue], target_name: &str, mut progress: impl FnMut(usize)) -> Result<Vec<Cue>, SpeechError> {
-        let mut out: Vec<Cue> = Vec::with_capacity(cues.len());
+    pub fn translate_cues(&self, cues: &[Cue], target_name: &str, progress: impl FnMut(usize)) -> Result<Vec<Cue>, SpeechError> {
+        self.translate_cues_after(&[], cues, target_name, progress)
+    }
+
+    /// Like [`Self::translate_cues`], with the lines that came `before` (already translated elsewhere)
+    /// as context for the first batch. Only `cues` are translated and returned.
+    pub fn translate_cues_after(&self, before: &[Cue], cues: &[Cue], target_name: &str, progress: impl FnMut(usize)) -> Result<Vec<Cue>, SpeechError> {
+        Ok(self.translate_cues_detailed(before, cues, target_name, progress)?.into_iter().map(|t| t.cue).collect())
+    }
+
+    /// Like [`Self::translate_cues_after`], saying for each line whether it was translated: a line that the
+    /// model could not give back even on its own keeps its text and has `done == false`, so that the caller
+    /// can try it again later instead of counting it as finished.
+    pub fn translate_cues_detailed(&self, before: &[Cue], cues: &[Cue], target_name: &str, mut progress: impl FnMut(usize)) -> Result<Vec<Translated>, SpeechError> {
+        let mut out: Vec<Translated> = Vec::with_capacity(cues.len());
+        let offset = before.len();
+        let all: Vec<&Cue> = before.iter().chain(cues).collect();
         for (b, batch) in cues.chunks(BATCH_LINES).enumerate() {
             let first = b * BATCH_LINES;
-            let context_of = |at: usize| -> Vec<String> { cues[at.saturating_sub(CONTEXT_LINES)..at].iter().map(|c| c.text.clone()).collect() };
+            let context_of = |at: usize| -> Vec<String> {
+                let at = at + offset;
+                all[at.saturating_sub(CONTEXT_LINES)..at].iter().map(|c| c.text.clone()).collect()
+            };
             let lines: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
-            let texts = match self.translate_batch(&context_of(first), &lines, target_name) {
-                Ok(texts) => texts,
+            let texts: Vec<(String, bool)> = match self.translate_batch(&context_of(first), &lines, target_name) {
+                Ok(texts) => texts.into_iter().map(|t| (t, true)).collect(),
                 Err(SpeechError::BadBatch(why)) => {
                     log::warn!("translation batch at cue {first} did not match ({why}); going line by line");
                     let mut texts = Vec::with_capacity(lines.len());
                     for (i, line) in lines.iter().enumerate() {
                         let one = self.translate_batch(&context_of(first + i), std::slice::from_ref(line), target_name);
                         texts.push(match one {
-                            Ok(mut t) => t.remove(0),
-                            Err(SpeechError::BadBatch(_)) => line.clone(),
+                            Ok(mut t) => (t.remove(0), true),
+                            Err(SpeechError::BadBatch(_)) => (line.clone(), false),
                             Err(e) => return Err(e),
                         });
                     }
@@ -195,11 +228,19 @@ impl ChatClient {
                 }
                 Err(e) => return Err(e),
             };
-            out.extend(batch.iter().zip(texts).map(|(c, text)| Cue { start: c.start, end: c.end, text }));
+            out.extend(batch.iter().zip(texts).map(|(c, (text, done))| Translated { cue: Cue { start: c.start, end: c.end, text }, done }));
             progress(out.len());
         }
         Ok(out)
     }
+}
+
+/// A cue after translation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Translated {
+    pub cue: Cue,
+    /// The text is the translation; `false` when it is still the original.
+    pub done: bool,
 }
 
 #[cfg(test)]
@@ -217,6 +258,7 @@ mod tests {
     fn urls() {
         assert_eq!(chat_url("http://127.0.0.1:8081"), "http://127.0.0.1:8081/v1/chat/completions");
         assert_eq!(chat_url("https://api.openai.com/v1/"), "https://api.openai.com/v1/chat/completions");
+        assert_eq!(chat_url("https://generativelanguage.googleapis.com/v1beta/openai"), "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
     }
 
     #[test]
@@ -318,12 +360,32 @@ mod tests {
     }
 
     #[test]
+    fn a_cloud_body_has_no_limit_and_no_temperature_and_earlier_lines_are_context() {
+        let body: Value = serde_json::from_slice(&chat_body_with("m", "hi", None, None)).unwrap();
+        assert!(body.get("temperature").is_none() && body.get("max_tokens").is_none());
+        let (client, t) = scripted(vec![Ok("1. uno".into())]);
+        let before = cues(2);
+        let out = client.translate_cues_after(&before, &[Cue::new(9.0, 9.5, "next")], "Italian", |_| {}).unwrap();
+        assert_eq!(out[0].text, "uno");
+        assert!(t.1.lock().unwrap()[0].contains("> line 0\n> line 1\n"));
+    }
+
+    #[test]
     fn a_broken_batch_is_redone_line_by_line() {
         let (client, t) = scripted(vec![Ok("1. only one".into()), Ok("1. uno".into()), Ok("garbage\n7. x".into())]);
         let out = client.translate_cues(&cues(2), "Italian", |_| {}).unwrap();
         // The second single line also fails to map: it is kept untranslated.
         assert_eq!(out.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["uno", "line 1"]);
         assert_eq!(t.1.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_line_that_stays_untranslated_is_flagged_so_that_it_can_be_retried() {
+        let (client, _t) = scripted(vec![Ok("1. only one".into()), Ok("1. uno".into()), Ok("garbage\n7. x".into())]);
+        let out = client.translate_cues_detailed(&[], &cues(2), "Italian", |_| {}).unwrap();
+        assert_eq!(out.iter().map(|t| (t.cue.text.as_str(), t.done)).collect::<Vec<_>>(), [("uno", true), ("line 1", false)]);
+        let (client, _t) = scripted(vec![Ok("1. uno\n2. due".into())]);
+        assert!(client.translate_cues_detailed(&[], &cues(2), "Italian", |_| {}).unwrap().iter().all(|t| t.done));
     }
 
     #[test]

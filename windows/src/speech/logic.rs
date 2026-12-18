@@ -72,9 +72,14 @@ pub fn has_audio(tracks: &[Track]) -> bool {
     tracks.iter().any(|t| t.kind == TrackKind::Audio && !t.external)
 }
 
-/// The file is a local file (a stream cannot be read twice by ffmpeg cheaply, and has no cache key).
+/// The path names a file on a disk or a network share (a drive letter or a `\\server\share` path), not a
+/// stream: ffmpeg cannot cheaply read a stream twice and it has no cache key. Decided by the spelling
+/// alone, so it is cheap enough for the window thread; the player loaded the file, so it is there.
 pub fn is_local_file(path: &str) -> bool {
-    !path.contains("://") && Path::new(path).is_file()
+    let b = path.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    let unc = path.starts_with("\\\\") && !path.starts_with("\\\\?\\pipe") && path[2..].contains('\\');
+    !path.contains("://") && (drive || unc)
 }
 
 /// The language tag of the cache key: `auto` for detection, `src-<code>` when the user fixed the
@@ -106,12 +111,194 @@ pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
     (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
 }
 
+/// Why a translation request failed, in the terms the user needs: the dialog and the on-screen
+/// message both name the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslateFail {
+    /// 401: the key was refused.
+    KeyRefused,
+    /// 403
+    Forbidden,
+    /// 404: the model or the address does not exist.
+    NoModel,
+    /// 402 or 429: no credit, or too many requests.
+    Limit,
+    Network,
+    Timeout,
+    /// The address cannot be used.
+    Address,
+    Server(u16),
+    Other,
+}
+
+pub fn translate_failure(e: &lanterna_core::speech::SpeechError) -> TranslateFail {
+    use lanterna_core::speech::SpeechError as E;
+    match e {
+        E::Status { code: 401, .. } => TranslateFail::KeyRefused,
+        E::Status { code: 403, .. } => TranslateFail::Forbidden,
+        E::Status { code: 404, .. } => TranslateFail::NoModel,
+        E::Status { code: 402 | 429, .. } => TranslateFail::Limit,
+        E::Status { code, .. } => TranslateFail::Server(*code),
+        E::Timeout => TranslateFail::Timeout,
+        E::Io(_) | E::Http(_) => TranslateFail::Network,
+        E::Unsupported(_) => TranslateFail::Address,
+        E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+    }
+}
+
+/// A failure that retrying cannot fix: the key, the model, the address. The translation stops at once.
+pub fn is_final(fail: TranslateFail) -> bool {
+    !matches!(fail, TranslateFail::Network | TranslateFail::Timeout | TranslateFail::Server(_))
+}
+
+/// The language the translation goes into: the first preferred subtitle language when it is one the
+/// prompt can name, else the interface language.
+pub fn translation_target(preferred: &[String], interface: &str) -> String {
+    preferred
+        .iter()
+        .map(|p| p.trim())
+        .find(|p| !p.is_empty() && lanterna_core::speech::lang::english_name(p).is_some())
+        .map_or_else(|| interface.to_string(), str::to_string)
+}
+
+/// Whether the selected subtitle can be translated into the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslateAvail {
+    Ready,
+    /// The text is already in the target language.
+    SameLanguage,
+    /// Picture subtitles (PGS, VobSub) have no text.
+    Pictures,
+    /// No subtitle is selected.
+    NoSubtitle,
+}
+
+/// mpv names image codecs `hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle`, `xsub`.
+pub fn is_image_codec(codec: Option<&str>) -> bool {
+    codec.is_some_and(|c| {
+        let c = c.to_ascii_lowercase();
+        c.contains("pgs") || c.contains("dvd_sub") || c.contains("dvb_sub") || c.contains("vobsub") || c == "xsub"
+    })
+}
+
+pub fn translate_avail(selected: Option<&Track>, spoken: Option<&str>, target: &str) -> TranslateAvail {
+    let Some(track) = selected else { return TranslateAvail::NoSubtitle };
+    if is_image_codec(track.codec.as_deref()) {
+        return TranslateAvail::Pictures;
+    }
+    match spoken.filter(|l| !l.trim().is_empty()) {
+        Some(lang) if lanterna_core::speech::lang::is_same_language(lang, target) => TranslateAvail::SameLanguage,
+        _ => TranslateAvail::Ready,
+    }
+}
+
+/// What to say in the log about a failed request: the status and a fixed short reason, or the plain
+/// description of a transport error. Never the body of an answer, which may repeat what was sent.
+pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
+    use lanterna_core::speech::SpeechError as E;
+    match e {
+        E::Status { code, .. } => {
+            let reason = match code {
+                401 => "key refused",
+                403 => "forbidden",
+                404 => "model or address not found",
+                402 | 429 => "no credit or too many requests",
+                300..=399 => "redirect not followed",
+                500..=599 => "server error",
+                _ => "request refused",
+            };
+            format!("status {code} ({reason})")
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The stretches of the chunk `(start, end)` that count as done when the lines in `failed` could not be
+/// translated: the chunk without those lines (clamped to the chunk). Empty when nothing is left.
+pub fn done_ranges(chunk: (f64, f64), failed: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut failed: Vec<(f64, f64)> = failed.iter().map(|&(s, e)| (s.max(chunk.0), e.min(chunk.1))).filter(|r| r.1 > r.0).collect();
+    failed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::new();
+    let mut at = chunk.0;
+    for (s, e) in failed {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < chunk.1 {
+        out.push((at, chunk.1));
+    }
+    out
+}
+
+/// Seconds not covered by `covered` inside `[0, duration]`, as ranges: what a translation cannot do
+/// yet because the text it translates has not been generated.
+pub fn gaps(covered: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for &(s, e) in covered {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < duration {
+        out.push((at, duration));
+    }
+    out
+}
+
+/// The models cannot be deleted while work is using them: a download, a recognizer that is starting
+/// or recognizing, a translation that is starting or translating. A run that only waits for the
+/// playback to move, or for the text to translate, is stopped for the deletion instead.
+pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::TPhase>) -> bool {
+    use super::{Phase, TPhase};
+    matches!(generating, Some(Phase::Preparing | Phase::Downloading(_) | Phase::Generating))
+        || matches!(translating, Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating))
+}
+
+/// Arguments of `llama-server.exe` for the translation model on `127.0.0.1:<port>`: every layer on
+/// the graphics card, a context for a batch of ten lines, no web page.
+pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-m".into(), model.as_os_str().to_owned(), "--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string().into()];
+    args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from));
+    args
+}
+
+/// The components a local translation needs that are not installed, the engine first.
+pub fn missing_translation_components(root: &Path) -> Vec<&'static Component> {
+    [&catalog::LLAMA_SERVER, &catalog::GEMMA_TRANSLATION].into_iter().filter(|c| !c.installed(root)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn track(id: i64, kind: TrackKind, external: bool) -> Track {
         Track { id, kind, title: None, lang: None, codec: None, default: false, forced: false, external, albumart: false }
+    }
+
+    #[test]
+    fn a_chunk_is_done_except_for_the_lines_that_could_not_be_translated() {
+        assert_eq!(done_ranges((0.0, 30.0), &[]), [(0.0, 30.0)]);
+        assert_eq!(done_ranges((0.0, 30.0), &[(10.0, 12.0)]), [(0.0, 10.0), (12.0, 30.0)]);
+        assert_eq!(done_ranges((0.0, 30.0), &[(20.0, 22.0), (3.0, 4.0), (21.0, 24.0)]), [(0.0, 3.0), (4.0, 20.0), (24.0, 30.0)]);
+        // A line that sticks out of the chunk, or fills it, leaves nothing or only the rest.
+        assert_eq!(done_ranges((10.0, 20.0), &[(8.0, 12.0), (19.0, 25.0)]), [(12.0, 19.0)]);
+        assert!(done_ranges((10.0, 12.0), &[(10.0, 12.0)]).is_empty());
+    }
+
+    #[test]
+    fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
+        use lanterna_core::speech::SpeechError as E;
+        let text = describe_failure(&E::Status { code: 401, body: "invalid key sk-secret-123".into() });
+        assert_eq!(text, "status 401 (key refused)");
+        assert!(!describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() }).contains("prompt"));
+        assert_eq!(describe_failure(&E::Status { code: 307, body: String::new() }), "status 307 (redirect not followed)");
+        assert_eq!(describe_failure(&E::Timeout), "timed out");
+        // The error itself no longer carries the body either.
+        assert!(!E::Status { code: 500, body: "secret".into() }.to_string().contains("secret"));
     }
 
     #[test]
@@ -194,14 +381,14 @@ mod tests {
     }
 
     #[test]
-    fn streams_and_missing_files_are_not_local() {
+    fn a_drive_or_a_share_is_local_and_a_stream_is_not() {
         assert!(!is_local_file("https://example.com/a.mkv"));
         assert!(!is_local_file("rtsp://host/stream"));
-        assert!(!is_local_file("C:/no/such/file.mkv"));
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a.mkv");
-        std::fs::write(&file, b"x").unwrap();
-        assert!(is_local_file(&file.to_string_lossy()));
+        assert!(!is_local_file("file:///C:/a.mkv"));
+        assert!(!is_local_file("a.mkv") && !is_local_file("") && !is_local_file("C:") && !is_local_file("C:a.mkv"));
+        assert!(!is_local_file("\\\\server") && !is_local_file("\\\\?\\pipe\\x"));
+        assert!(is_local_file("C:\\Films\\a.mkv") && is_local_file("d:/films/a.mkv"));
+        assert!(is_local_file("\\\\nas\\share\\a.mkv"));
     }
 
     #[test]
@@ -226,5 +413,67 @@ mod tests {
         assert_eq!(realtime_factor(30.0, 3.0), Some(10.0));
         assert_eq!(realtime_factor(5.0, 1.0), None);
         assert_eq!(realtime_factor(30.0, 0.0), None);
+    }
+
+    #[test]
+    fn failures_are_named_by_what_the_user_can_do() {
+        use lanterna_core::speech::SpeechError as E;
+        let status = |code| E::Status { code, body: String::new() };
+        assert_eq!(translate_failure(&status(401)), TranslateFail::KeyRefused);
+        assert_eq!(translate_failure(&status(404)), TranslateFail::NoModel);
+        assert_eq!(translate_failure(&status(429)), TranslateFail::Limit);
+        assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
+        assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
+        assert_eq!(translate_failure(&E::Http("x".into())), TranslateFail::Network);
+        assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Address);
+        assert!(is_final(TranslateFail::KeyRefused) && is_final(TranslateFail::NoModel) && !is_final(TranslateFail::Network));
+    }
+
+    #[test]
+    fn the_target_is_the_preferred_subtitle_language_or_the_interface_language() {
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(translation_target(&langs(&["it", "en"]), "en"), "it");
+        assert_eq!(translation_target(&langs(&[]), "de"), "de");
+        assert_eq!(translation_target(&langs(&["", "xx"]), "fr"), "fr", "an unknown language falls back");
+    }
+
+    fn sub(codec: &str, lang: Option<&str>) -> Track {
+        Track { id: 1, kind: TrackKind::Subtitle, title: None, lang: lang.map(Into::into), codec: Some(codec.into()), default: false, forced: false, external: false, albumart: false }
+    }
+
+    #[test]
+    fn translating_is_offered_for_text_in_another_language() {
+        assert_eq!(translate_avail(None, None, "it"), TranslateAvail::NoSubtitle);
+        assert_eq!(translate_avail(Some(&sub("hdmv_pgs_subtitle", Some("eng"))), Some("eng"), "it"), TranslateAvail::Pictures);
+        assert_eq!(translate_avail(Some(&sub("subrip", Some("ita"))), Some("ita"), "it"), TranslateAvail::SameLanguage);
+        assert_eq!(translate_avail(Some(&sub("subrip", Some("eng"))), Some("eng"), "it"), TranslateAvail::Ready);
+        assert_eq!(translate_avail(Some(&sub("ass", None)), None, "it"), TranslateAvail::Ready, "an unknown language is tried");
+        assert!(is_image_codec(Some("dvd_subtitle")) && !is_image_codec(Some("ass")) && !is_image_codec(None));
+    }
+
+    #[test]
+    fn gaps_are_what_is_not_covered() {
+        assert_eq!(gaps(&[], 100.0), [(0.0, 100.0)]);
+        assert_eq!(gaps(&[(0.0, 30.0), (60.0, 90.0)], 100.0), [(30.0, 60.0), (90.0, 100.0)]);
+        assert!(gaps(&[(0.0, 100.0)], 100.0).is_empty());
+    }
+
+    #[test]
+    fn deleting_waits_for_work_but_not_for_a_run_that_only_waits() {
+        use super::super::{Part, Phase, TPhase};
+        assert!(!models_busy(None, None));
+        assert!(models_busy(Some(Phase::Generating), None) && models_busy(Some(Phase::Preparing), None));
+        assert!(models_busy(Some(Phase::Downloading(Part::Model)), None));
+        assert!(!models_busy(Some(Phase::Waiting), None), "a recognizer that waits for the playback is stopped for the deletion");
+        assert!(models_busy(None, Some(TPhase::Translating)) && models_busy(None, Some(TPhase::Downloading)));
+        assert!(!models_busy(None, Some(TPhase::Waiting)));
+    }
+
+    #[test]
+    fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
+        let line: Vec<_> = llama_args(Path::new("C:/m/g.gguf"), 8200).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(line.join(" "), "-m C:/m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(missing_translation_components(dir.path()).iter().map(|c| c.id).collect::<Vec<_>>(), ["llama-server", "gemma-3-4b-it-qat-q4_0"]);
     }
 }

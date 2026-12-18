@@ -16,7 +16,24 @@ use crate::cast::controller::run_capture;
 pub struct Transcript {
     /// Detected language as ISO 639-1 when whisper said one.
     pub language: Option<String>,
+    /// How sure whisper is of the language (0 to 1), when the server says.
+    pub language_probability: Option<f64>,
     pub segments: Vec<Cue>,
+}
+
+/// Below this probability a detected language is not trusted: a chunk of music or noise guesses.
+pub const MIN_LANGUAGE_PROBABILITY: f64 = 0.7;
+/// A chunk with less text than this (in characters) is too little to settle the language of a film.
+pub const MIN_TEXT_FOR_LANGUAGE: usize = 24;
+
+impl Transcript {
+    /// The detected language when it can be trusted: whisper was sure enough (a server that does not say is
+    /// believed) and the chunk had real speech. Otherwise `None`, so the next chunk detects again.
+    pub fn confident_language(&self) -> Option<&str> {
+        let text: usize = self.segments.iter().map(|s| s.text.chars().count()).sum();
+        let sure = self.language_probability.is_none_or(|p| p >= MIN_LANGUAGE_PROBABILITY);
+        self.language.as_deref().filter(|_| sure && text >= MIN_TEXT_FOR_LANGUAGE)
+    }
 }
 
 /// Whole-segment texts whisper invents on silence or music, compared ignoring case and the
@@ -60,7 +77,8 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
         .and_then(Value::as_str)
         .map(crate::tracks::canonical_language)
         .filter(|l| !l.is_empty() && l != "auto");
-    Ok(Transcript { language, segments: list.iter().filter_map(segment_cue).collect() })
+    let language_probability = json.get("detected_language_probability").and_then(Value::as_f64).filter(|p| p.is_finite());
+    Ok(Transcript { language, language_probability, segments: list.iter().filter_map(segment_cue).collect() })
 }
 
 /// Recognizes one WAV chunk (16 kHz mono) on `whisper-server` at `127.0.0.1:<port>`. `language`
@@ -149,6 +167,20 @@ mod tests {
         assert_eq!(lang("auto"), None);
         assert_eq!(lang(""), None);
         assert_eq!(parse_transcript(br#"{"segments":[]}"#).unwrap().language, None);
+    }
+
+    #[test]
+    fn a_language_is_trusted_only_when_whisper_is_sure_and_there_was_speech() {
+        let speech = vec![Cue::new(0.0, 4.0, "Ciao a tutti, benvenuti a casa mia.")];
+        let said = |p: Option<f64>, segments: Vec<Cue>| Transcript { language: Some("it".into()), language_probability: p, segments }.confident_language().map(str::to_string);
+        assert_eq!(said(Some(0.99), speech.clone()).as_deref(), Some("it"));
+        assert_eq!(said(None, speech.clone()).as_deref(), Some("it"));
+        assert_eq!(said(Some(0.4), speech), None, "a doubtful guess");
+        assert_eq!(said(Some(0.99), vec![]), None, "no speech");
+        assert_eq!(said(Some(0.99), vec![Cue::new(0.0, 1.0, "Ah.")]), None, "a word is too little");
+        let body = br#"{"language":"italian","detected_language_probability":0.55,"segments":[]}"#;
+        assert_eq!(parse_transcript(body).unwrap().language_probability, Some(0.55));
+        assert_eq!(parse_transcript(br#"{"segments":[]}"#).unwrap().language_probability, None);
     }
 
     #[test]

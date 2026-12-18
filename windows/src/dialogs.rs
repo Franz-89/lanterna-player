@@ -36,6 +36,8 @@ pub enum Buttons {
     YesNo,
     /// A download and its cancellation.
     Download,
+    /// Go on, or not.
+    Continue,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -45,6 +47,21 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
             system_ask(owner, text, buttons)
+        }
+    }
+}
+
+/// Like [`ask`], for a question that belongs to a run in a worker thread: when `stop` is set (the run was
+/// cancelled) the dialog is not opened, or is closed if it is open, and the answer is no.
+pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> bool {
+    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    match crate::confirm::show_unless(owner, text, buttons, Some(std::sync::Arc::clone(stop))) {
+        Ok(answer) => answer && !stop.load(std::sync::atomic::Ordering::SeqCst),
+        Err(e) => {
+            log::warn!("cannot show the dialog, using the system one: {e}");
+            !stop.load(std::sync::atomic::Ordering::SeqCst) && system_ask(owner, text, buttons)
         }
     }
 }

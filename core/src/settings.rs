@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
 use crate::error::{CoreError, Result};
-use crate::speech::ModelChoice;
+use crate::speech::{ModelChoice, TranslationEngine};
 use crate::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
@@ -123,6 +123,19 @@ pub struct Settings {
     /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_turbo_rtf: Option<f64>,
+    /// Where subtitles are translated.
+    #[serde(default)]
+    pub translation_engine: TranslationEngine,
+    /// Id of the online service (`openai`, `gemini`, `anthropic`, `ollama`, `lmstudio`, `other`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_model: Option<String>,
+    /// Online services whose "only the text is sent" notice the user accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translation_notice: Vec<String>,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -166,6 +179,11 @@ impl Settings {
             speech_model: ModelChoice::default(),
             speech_language: None,
             speech_turbo_rtf: None,
+            translation_engine: TranslationEngine::default(),
+            translation_service: None,
+            translation_address: None,
+            translation_model: None,
+            translation_notice: Vec::new(),
             cast_known_tvs: Vec::new(),
             window: None,
         }
@@ -483,6 +501,29 @@ mod tests {
         Settings::default().save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!text.contains("ui_language"));
+    }
+
+    #[test]
+    fn translation_settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!((s.translation_engine, s.translation_service.as_deref(), s.translation_notice.len()), (TranslationEngine::Local, None, 0));
+        let s = Settings {
+            translation_engine: TranslationEngine::Online,
+            translation_service: Some("openai".into()),
+            translation_address: Some("https://api.openai.com/v1".into()),
+            translation_model: Some("gpt-6-luna".into()),
+            translation_notice: vec!["openai".into()],
+            ..Settings::default()
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), s);
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains("translation_engine = \"online\"") && !text.to_lowercase().contains("key"));
+        Settings::default().save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("translation_service") && !text.contains("translation_notice"));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
 };
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
 use lanterna_core::speech::whisper::chunk_wav_args;
 
@@ -58,6 +58,30 @@ impl Drop for Job {
     }
 }
 
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    /// Resumes every thread of a process (the counterpart of creating it suspended).
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
+
+/// Puts the (suspended) `child` into `job` and lets it run. When that fails the child is killed: a
+/// process that is not in the job would outlive a crash of Lanterna.
+fn join_job_and_resume(child: &mut Child, job: HANDLE) -> io::Result<()> {
+    let process = HANDLE(child.as_raw_handle());
+    // SAFETY: the process handle is valid for as long as `child` lives; the job handle is the caller's.
+    let joined = unsafe { AssignProcessToJobObject(job, process) }.map_err(io::Error::other);
+    // SAFETY: as above; the process was created suspended and nothing else resumes it.
+    let resumed = joined.and_then(|()| match unsafe { NtResumeProcess(process) } {
+        status if status >= 0 => Ok(()),
+        status => Err(io::Error::other(format!("NtResumeProcess failed: 0x{status:08x}"))),
+    });
+    if resumed.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    resumed
+}
+
 /// A running `whisper-server.exe`. Dropping it kills the process.
 pub struct Server {
     child: Child,
@@ -75,7 +99,8 @@ impl Server {
     pub fn start(exe: &Path, args: &[OsString], log: Option<File>) -> io::Result<Server> {
         let job = Job::new_kill_on_close()?;
         let mut cmd = Command::new(exe);
-        cmd.args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+        // Suspended until it is in the job, so that it never runs outside it.
+        cmd.args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
@@ -83,9 +108,8 @@ impl Server {
             Some(Ok((out, err))) => cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)),
             _ => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
         };
-        let child = cmd.spawn()?;
-        // SAFETY: the child handle is valid for as long as `child` lives.
-        unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())).map_err(io::Error::other)? };
+        let mut child = cmd.spawn()?;
+        join_job_and_resume(&mut child, job.0)?;
         Ok(Server { child, _job: job })
     }
 
@@ -199,6 +223,21 @@ mod tests {
         let stop = AtomicBool::new(false);
         let err = extract_chunk(Path::new("Z:/no/ffmpeg.exe"), Path::new("a.mkv"), 0.0, 30.0, 0, &stop, Duration::from_secs(1));
         assert!(matches!(err, Err(ExtractError::Failed(text)) if text.contains("cannot run")));
+    }
+
+    /// When the job refuses the process it is killed, not left running outside it.
+    #[test]
+    fn a_process_the_job_refuses_is_killed() {
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/Windows".into());
+        let mut child = Command::new(system.join("System32").join("PING.EXE"))
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0)
+            .spawn()
+            .unwrap();
+        assert!(join_job_and_resume(&mut child, HANDLE::default()).is_err());
+        assert!(matches!(child.try_wait(), Ok(Some(_))), "the child is gone");
     }
 
     /// A long-running program stands in for the server: the job must end it when the slot is killed.

@@ -276,6 +276,18 @@ pub fn parse_url(url: &str) -> Option<ParsedUrl> {
 }
 
 /// True for the hosts a plain-HTTP transport may talk to.
+/// `url` as it may appear in a log or an error: without the user name and password in front of the host,
+/// the query and the fragment (a key can travel in any of them).
+pub fn safe_url(url: &str) -> String {
+    let url = url.trim();
+    let url = url.split(['?', '#']).next().unwrap_or("");
+    let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let prefix = if scheme.is_empty() { String::new() } else { format!("{scheme}://") };
+    if path.is_empty() { format!("{prefix}{host}") } else { format!("{prefix}{host}/{path}") }
+}
+
 pub fn is_loopback_host(host: &str) -> bool {
     matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
 }
@@ -422,5 +434,14 @@ mod tests {
             assert!(parse_url(bad).is_none(), "{bad}");
         }
         assert!(is_loopback_host("LocalHost") && is_loopback_host("127.0.0.1") && !is_loopback_host("10.0.0.1"));
+    }
+
+    #[test]
+    fn a_logged_url_has_no_credentials_query_or_fragment() {
+        assert_eq!(safe_url("https://user:pass@api.example.com:8443/v1/chat?key=sk-1&x=2#frag"), "https://api.example.com:8443/v1/chat");
+        assert_eq!(safe_url(" http://127.0.0.1:11434/v1 "), "http://127.0.0.1:11434/v1");
+        assert_eq!(safe_url("https://host?token=abc"), "https://host");
+        assert_eq!(safe_url("https://a@b@host/x"), "https://host/x");
+        assert_eq!(safe_url("not a url?secret"), "not a url");
     }
 }

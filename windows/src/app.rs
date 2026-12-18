@@ -54,6 +54,7 @@ mod about_ui;
 mod settings_ui;
 mod shortcuts_ui;
 mod speech_ui;
+mod translate_ui;
 mod uia_bridge;
 
 use self::osd::Osd;
@@ -179,6 +180,7 @@ pub struct App {
     cast: crate::cast::CastState,
     /// Generated subtitles: the run in progress and the track it feeds.
     speech: speech_ui::SpeechUi,
+    translate: translate_ui::TranslateUi,
 
     // context menu, overlays and window modes
     pending_menu: Option<menu::Anchor>,
@@ -375,6 +377,7 @@ impl App {
             language_updates: language::LanguageUpdates::default(),
             cast: crate::cast::CastState::new(),
             speech: speech_ui::SpeechUi::new(speech_dirs),
+            translate: translate_ui::TranslateUi::new(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -530,6 +533,7 @@ impl App {
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
         self.speech_shutdown();
+        self.translation_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media;
         if self.closing_engine {
@@ -1243,6 +1247,7 @@ impl App {
                 }
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
+                CoreEvent::Translate(event) => self.on_translate_event(event),
             }
         }
         self.flush();
@@ -1279,6 +1284,7 @@ impl App {
             self.show_controls();
         }
         self.speech_state();
+        self.translate_state();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -1294,7 +1300,9 @@ impl App {
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
+        crate::speech::file_changed();
         self.speech_loaded(&info);
+        self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
         let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
@@ -1383,7 +1391,9 @@ impl App {
     fn on_error(&mut self, msg: &str) {
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
+        crate::speech::file_changed();
         self.speech_cancel(false);
+        self.translate_cancel(false);
         self.has_media = false;
         self.loading = false;
         self.info = None;
@@ -1485,6 +1495,7 @@ impl App {
             self.clear_cover();
         }
         self.loading = true;
+        crate::speech::file_changed();
         self.clear_ab_loop();
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));

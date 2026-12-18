@@ -78,6 +78,8 @@ pub enum Action {
     SpeechToggle,
     /// The language of the speech to recognize; `None` detects it.
     SpokenLanguage(Option<String>),
+    /// Translate the selected subtitles, or stop the translation (or its download) that runs.
+    TranslateToggle,
     Repeat(Repeat),
     RepeatAb,
     ToggleShuffle,
@@ -148,6 +150,31 @@ pub enum SpeechRun {
     Generating(u8),
 }
 
+/// The translation of the subtitles, for the Subtitles submenu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslateMenu {
+    pub run: TranslateRun,
+    /// The target language, in the user's language.
+    pub language: String,
+    pub avail: crate::speech::logic::TranslateAvail,
+}
+
+impl Default for TranslateMenu {
+    fn default() -> Self {
+        TranslateMenu { run: TranslateRun::Idle, language: String::new(), avail: crate::speech::logic::TranslateAvail::NoSubtitle }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslateRun {
+    #[default]
+    Idle,
+    /// The translation model is downloading; the percent of the whole download.
+    Downloading(u8),
+    /// Translating; the percent of the file covered.
+    Translating(u8),
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -182,6 +209,7 @@ pub struct MenuState {
     pub recent: Vec<PathBuf>,
     pub remember_recent: bool,
     pub speech: SpeechMenu,
+    pub translate: TranslateMenu,
     /// A local file with an audio stream, not being cast: subtitles can be generated for it.
     pub can_generate: bool,
 }
@@ -290,6 +318,25 @@ fn speech_items(s: &MenuState) -> [Entry; 2] {
     ]
 }
 
+/// The entry that translates the selected subtitles into the target language, or stops that. When
+/// the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate_item(s: &MenuState, video: bool) -> Entry {
+    use crate::speech::logic::TranslateAvail;
+    let t = &s.translate;
+    let language = [("language", t.language.as_str())];
+    let (label, enabled) = match t.run {
+        TranslateRun::Downloading(percent) => (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Translating(percent) => (strings::text_with(Key::MenuTranslateStop, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready => (strings::text_with(Key::MenuTranslate, &language), video),
+            TranslateAvail::SameLanguage => (strings::text_with(Key::MenuTranslateSame, &language), false),
+            TranslateAvail::Pictures => (strings::text_with(Key::MenuTranslatePictures, &language), false),
+            TranslateAvail::NoSubtitle => (strings::text_with(Key::MenuTranslate, &language), false),
+        },
+    };
+    plain(Action::TranslateToggle, label, t.run != TranslateRun::Idle, enabled)
+}
+
 fn recent_menu(s: &MenuState) -> Entry {
     let enabled = s.remember_recent && !s.recent.is_empty();
     let mut items = Vec::new();
@@ -356,6 +403,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     });
     subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
     subtitles.extend(speech_items(s));
+    subtitles.push(translate_item(s, video));
     let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
     let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
     let mut spherical: Vec<Entry> = projection_choices()
@@ -730,6 +778,32 @@ mod tests {
     }
 
     #[test]
+    fn translating_follows_the_subtitle_and_the_state_of_the_run() {
+        use crate::speech::logic::TranslateAvail;
+        strings::set_language(strings::Lang::En);
+        let mut s = state();
+        s.has_media = true;
+        s.translate.language = "Italian".into();
+        let entry = |s: &MenuState| item_with(items(&build(s), 1), Action::TranslateToggle).clone();
+        let label_enabled = |s: &MenuState| match entry(s) {
+            Entry::Item { label, enabled, checked, .. } => (label, enabled, checked),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(label_enabled(&s), ("Translate into Italian".to_string(), false, false), "no subtitle chosen");
+        s.translate.avail = TranslateAvail::Ready;
+        s.audio_mode = false;
+        assert_eq!(label_enabled(&s), ("Translate into Italian".to_string(), true, false));
+        s.translate.avail = TranslateAvail::SameLanguage;
+        assert_eq!(label_enabled(&s), ("Translate into Italian (same language)".to_string(), false, false));
+        s.translate.avail = TranslateAvail::Pictures;
+        assert!(!label_enabled(&s).1 && label_enabled(&s).0.contains("pictures"));
+        s.translate.run = TranslateRun::Translating(12);
+        assert_eq!(label_enabled(&s), ("Stop translating (12%)".to_string(), true, true), "stopping stays possible whatever the subtitle");
+        s.translate.run = TranslateRun::Downloading(3);
+        assert_eq!(label_enabled(&s), ("Cancel download (3%)".to_string(), true, true));
+    }
+
+    #[test]
     fn the_spoken_language_is_automatic_or_one_of_the_ten_and_the_submenu_stays_small() {
         strings::set_language(strings::Lang::En);
         let mut s = state();
@@ -742,10 +816,10 @@ mod tests {
         s.speech.language = Some("de".into());
         let menu = build(&s);
         assert_eq!(checked_labels(submenu_with(items(&menu, 1), strings::text(Key::MenuSpeechLanguage))), ["German"]);
-        // 3.O: at most 8 entries besides the track list; the translation of 3.R adds one more.
+        // 3.O: at most 8 entries besides the track list, the translation included.
         let subtitles = items(&menu, 1);
         let besides_tracks = subtitles.iter().filter(|e| !matches!(e, Entry::Separator)).count() - 2;
-        assert!(besides_tracks <= 7, "{besides_tracks} entries leave room for the translation");
+        assert!(besides_tracks <= 8, "{besides_tracks} entries: 3.O allows 8 besides the tracks");
     }
 
     #[test]

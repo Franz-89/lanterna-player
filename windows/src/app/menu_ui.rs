@@ -72,6 +72,7 @@ impl App {
 
     pub(super) fn menu_state(&self) -> MenuState {
         let (speech, can_generate) = self.speech_menu_state();
+        let translate = self.translate_menu_state();
         MenuState {
             has_media: self.has_media,
             loading: self.loading,
@@ -102,6 +103,7 @@ impl App {
             recent: self.recent.entries.iter().map(|entry| entry.path.clone()).collect(),
             remember_recent: self.settings.remember_recent,
             speech,
+            translate,
             can_generate,
         }
     }
@@ -166,6 +168,7 @@ impl App {
                 self.commit_settings(true);
             }
             Action::SpeechToggle => self.speech_toggle(),
+            Action::TranslateToggle => self.translate_toggle(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::RepeatAb => self.execute(Command::RepeatAb),

@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lanterna_core::speech::catalog;
-use lanterna_core::{MediaInfo, Player, SubtitleMode};
+use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode};
 
 use super::{App, Osd};
 use crate::dialogs::{self, Buttons};
 use crate::engine::CoreEvent;
 use crate::menu::{SpeechMenu, SpeechRun};
+use crate::speech::coord::Feed;
 use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};
@@ -34,7 +35,12 @@ struct Run {
 /// The generated subtitle track of the loaded file.
 struct GenTrack {
     path: String,
+    /// The SRT the track should show.
     srt: PathBuf,
+    /// The SRT that was added to the player last (it differs from `srt` when the entry changed).
+    loaded: Option<PathBuf>,
+    /// The SRT that the `sub-add` on its way is adding.
+    in_flight: Option<PathBuf>,
     /// The id mpv gave it, once added.
     id: Option<i64>,
     /// `sub-add` is on its way.
@@ -56,6 +62,10 @@ pub(super) struct SpeechUi {
     check_for: Option<String>,
     /// The delete dialog is open.
     deleting: bool,
+    /// The loaded file is on a disk or share (decided once per load, from its spelling).
+    local: bool,
+    /// Tells the translations that follow the generated text when it grows.
+    pub feed: Arc<Feed>,
 }
 
 impl SpeechUi {
@@ -69,6 +79,8 @@ impl SpeechUi {
             language: None,
             check_for: None,
             deleting: false,
+            local: false,
+            feed: Arc::new(Feed::default()),
         }
     }
 }
@@ -98,19 +110,74 @@ pub(super) fn track_title(language: Option<&str>) -> String {
     }
 }
 
+/// The external subtitle tracks of the player that were loaded from `path`: their ids and whether each
+/// is the selected one, read from the track list.
+pub(super) fn external_tracks(player: &Player, path: &str) -> Vec<(i64, bool)> {
+    let Some(count) = player.mpv_property("track-list/count").ok().and_then(|c| c.trim().parse::<usize>().ok()) else { return Vec::new() };
+    (0..count)
+        .filter_map(|i| {
+            let property = |name: &str| player.mpv_property(&format!("track-list/{i}/{name}")).ok();
+            if property("type")? != "sub" || property("external-filename")? != path {
+                return None;
+            }
+            Some((property("id")?.trim().parse().ok()?, property("selected").is_some_and(|s| s.trim() == "yes")))
+        })
+        .collect()
+}
+
 /// The id mpv gave the external subtitle `path`, read from its track list.
-fn find_track_id(player: &Player, path: &str) -> Option<i64> {
-    let count: usize = player.mpv_property("track-list/count").ok()?.trim().parse().ok()?;
-    (0..count).find_map(|i| {
-        let property = |name: &str| player.mpv_property(&format!("track-list/{i}/{name}")).ok();
-        if property("type")? != "sub" || property("external-filename")? != path {
-            return None;
+pub(super) fn find_track_id(player: &Player, path: &str) -> Option<i64> {
+    external_tracks(player, path).first().map(|t| t.0)
+}
+
+/// Puts `add` into the player as a subtitle track and takes out the earlier tracks made from the files in
+/// `remove`. What is selected stays as it was: the new track is selected when one of the removed ones was,
+/// or when `select_new`; otherwise the selection (a track of the file, or none) is put back, because mpv's
+/// own `auto` would pick the new track when nothing is selected. Returns the id of the new track.
+pub(super) fn swap_track(player: &Player, remove: &[String], add: &str, title: &str, select_new: bool) -> CoreResult<Option<i64>> {
+    let before = player.mpv_property("sid").ok().map(|s| s.trim().to_string());
+    let mut was_selected = false;
+    for path in remove {
+        for (id, selected) in external_tracks(player, path) {
+            was_selected |= selected;
+            let _ = player.mpv_command(&["sub-remove", &id.to_string()]);
         }
-        property("id")?.trim().parse().ok()
-    })
+    }
+    player.mpv_command(&["sub-add", add, "auto", title])?;
+    let id = find_track_id(player, add);
+    log::debug!("subtitle track swap: sid before {before:?}, was selected {was_selected}, select new {select_new}, new id {id:?}");
+    match (id, was_selected || select_new) {
+        (Some(id), true) => {
+            let _ = player.mpv_command(&["set", "sid", &id.to_string()]);
+        }
+        (_, false) => {
+            // Back to what was there: the track of the file that was selected, or none.
+            // Set without looking first: mpv may pick the new track a moment after `sub-add` returns, so what
+            // `sid` says right now proves nothing.
+            let restore = before.filter(|s| s != "auto").unwrap_or_else(|| "no".to_string());
+            let _ = player.mpv_command(&["set", "sid", &restore]);
+        }
+        (None, true) => {}
+    }
+    Ok(id)
 }
 
 impl App {
+    /// The id mpv gave the generated track, once it is added.
+    pub(super) fn speech_track_id(&self) -> Option<i64> {
+        self.speech.track.as_ref().and_then(|t| t.id)
+    }
+
+    /// The language whisper detected for the generated track.
+    pub(super) fn speech_language(&self) -> Option<String> {
+        self.speech.language.clone()
+    }
+
+    /// The cache entry of the generated track: its file name without the extension.
+    pub(super) fn speech_track_key(&self) -> Option<String> {
+        self.speech.track.as_ref().and_then(|t| t.srt.file_stem()).map(|s| s.to_string_lossy().into_owned())
+    }
+
     fn speech_run_is(&self, session: u64) -> bool {
         self.speech.run.as_ref().is_some_and(|r| r.session == session)
     }
@@ -125,7 +192,7 @@ impl App {
             && !self.cast_active()
             && info.duration > 0.0
             && logic::has_audio(&info.tracks)
-            && logic::is_local_file(&info.path)
+            && self.speech.local
     }
 
     pub(super) fn speech_menu_state(&self) -> (SpeechMenu, bool) {
@@ -133,7 +200,7 @@ impl App {
             None => SpeechRun::Idle,
             Some(r) => match r.phase {
                 Phase::Downloading(_) => SpeechRun::Downloading(r.percent),
-                Phase::Preparing | Phase::Generating => SpeechRun::Generating(r.percent),
+                Phase::Preparing | Phase::Generating | Phase::Waiting => SpeechRun::Generating(r.percent),
             },
         };
         (SpeechMenu { run, language: self.settings.speech_language.clone() }, self.can_generate_subtitles())
@@ -166,6 +233,7 @@ impl App {
         self.speech.next_session += 1;
         let handle = Handle::new();
         self.speech.position.store(self.st.position.to_bits(), Ordering::SeqCst);
+        let feed_run = self.speech.feed.started();
         let config = worker::Config {
             session,
             owner: self.hwnd.0 as isize,
@@ -181,10 +249,13 @@ impl App {
             position: Arc::clone(&self.speech.position),
             stop: Arc::clone(&handle.stop),
             slot: Arc::clone(&handle.slot),
+            feed: Arc::clone(&self.speech.feed),
+            feed_run,
         };
         let path = info.path.clone();
         if let Err(e) = worker::spawn(config) {
             log::warn!("speech: cannot start the thread: {e}");
+            self.speech.feed.ended(feed_run);
             self.osd_for(Key::SpeechErrorUnknown, theme::OSD_HOLD_ERROR);
             return;
         }
@@ -208,17 +279,19 @@ impl App {
         if self.speech.run.as_ref().is_some_and(|r| r.path != info.path) {
             self.speech_cancel(false);
         }
+        // A file that was just loaded has none of the tracks that were added to the one before (or to an
+        // earlier load of this one): the track is added again when the next chunk arrives or the cache is found.
         if self.speech.track.as_ref().is_some_and(|t| t.path != info.path) {
-            self.speech.track = None;
             self.speech.language = None;
         }
-        // The folder only exists once the feature was used: no thread and no disk access otherwise.
+        self.speech.track = None;
+        self.speech.local = logic::is_local_file(&info.path);
+        // Whether the folder of the cache exists is looked at by the thread that looks for the cache, not here.
         let lookup = self.speech.run.is_none()
             && !self.opts.measure
             && info.kind == lanterna_core::formats::MediaKind::Video
             && logic::has_audio(&info.tracks)
-            && logic::is_local_file(&info.path)
-            && self.speech.dirs.subtitles.is_dir();
+            && self.speech.local;
         self.speech.check_for = lookup.then(|| info.path.clone());
     }
 
@@ -249,49 +322,52 @@ impl App {
     }
 
     /// Adds the generated subtitles to the file as a track, or replaces the track after it grew. mpv's own
-    /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again,
-    /// and selected again only when it was the selected one.
+    /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again
+    /// (see [`swap_track`]); it stays selected only if it was, and subtitles that were turned off stay off.
+    /// The job does nothing when another file has been loaded by the time the player gets to it.
     fn speech_show_track(&mut self, srt: PathBuf, language: Option<String>, select: bool) {
         if language.is_some() {
             self.speech.language = language.clone();
         }
         let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else { return };
-        let mut old_id = None;
-        if let Some(track) = self.speech.track.as_mut().filter(|t| t.path == path && t.srt == srt) {
+        let mut remove: Vec<String> = Vec::new();
+        // Only the first time the track goes into the player is it selected for the viewer; when it grows later,
+        // the choice made meanwhile (another track, or none) stays.
+        let select = select && !self.speech.track.as_ref().is_some_and(|t| t.path == path && t.loaded.is_some());
+        if let Some(track) = self.speech.track.as_mut().filter(|t| t.path == path) {
+            track.srt = srt.clone();
             if track.adding {
                 track.reload = true;
                 return;
             }
-            old_id = track.id;
+            remove.extend(track.loaded.iter().map(|p| p.to_string_lossy().into_owned()));
             track.adding = true;
+            track.in_flight = Some(srt.clone());
         } else {
-            self.speech.track = Some(GenTrack { path: path.clone(), srt: srt.clone(), id: None, adding: true, reload: false });
+            self.speech.track = Some(GenTrack { path: path.clone(), srt: srt.clone(), loaded: None, in_flight: Some(srt.clone()), id: None, adding: true, reload: false });
         }
-        let title = track_title(language.as_deref());
-        let events = Arc::clone(&self.events);
+        let title = track_title(language.as_deref().or(self.speech.language.as_deref()));
+        let (events, file_session) = (Arc::clone(&self.events), crate::speech::file_session());
         self.engine.run("add generated subtitles", move |p| {
-            let selected = match old_id {
-                Some(id) => p.mpv_property("sid").is_ok_and(|sid| sid.trim() == id.to_string()),
-                None => select,
-            };
-            if let Some(id) = old_id {
-                let _ = p.mpv_command(&["sub-remove", &id.to_string()]);
+            if crate::speech::file_session() != file_session {
+                return Ok(());
             }
             let file = srt.to_string_lossy().into_owned();
-            let added = p.mpv_command(&["sub-add", &file, if selected { "select" } else { "auto" }, &title]);
-            let id = added.as_ref().ok().and_then(|()| find_track_id(p, &file));
-            events.push(CoreEvent::Speech(SpeechEvent::TrackAdded { path, id }));
-            added
+            remove.push(file.clone());
+            let added = swap_track(p, &remove, &file, &title, select);
+            let id = added.as_ref().ok().copied().flatten();
+            events.push(CoreEvent::Speech(SpeechEvent::TrackAdded { path, file: file_session, id }));
+            added.map(|_| ())
         });
     }
 
     pub(super) fn on_speech_event(&mut self, event: SpeechEvent) {
         match event {
             SpeechEvent::Phase { session, phase } if self.speech_run_is(session) => {
-                let was_generating = self.speech.run.as_ref().is_some_and(|r| r.phase == Phase::Generating);
+                let was_generating = self.speech.run.as_ref().is_some_and(|r| matches!(r.phase, Phase::Generating | Phase::Waiting));
                 if let Some(run) = self.speech.run.as_mut() {
                     run.phase = phase;
-                    if phase != Phase::Generating || !was_generating {
+                    if matches!(phase, Phase::Preparing | Phase::Downloading(_)) || (phase == Phase::Generating && !was_generating && run.percent == 100) {
                         run.percent = 0;
                     }
                 }
@@ -310,6 +386,8 @@ impl App {
             }
             SpeechEvent::Track { session, srt, language } if self.speech_run_is(session) => {
                 self.speech_show_track(srt, language, true);
+                // A translation that had caught up with this text goes on.
+                self.translate_generation_grew();
             }
             SpeechEvent::Measured { session, rtf } if self.speech_run_is(session) => {
                 log::info!("speech: the turbo model runs at {rtf:.1}x real time");
@@ -331,11 +409,17 @@ impl App {
                     self.speech_show_track(srt, language, select);
                 }
             }
-            SpeechEvent::TrackAdded { path, id } => {
+            // A late answer for a file that is not the loaded one any more.
+            SpeechEvent::TrackAdded { file, .. } if file != crate::speech::file_session() => {}
+            SpeechEvent::TrackAdded { path, id, .. } => {
                 let again = match self.speech.track.as_mut().filter(|t| t.path == path) {
                     Some(track) => {
                         track.adding = false;
                         track.id = id;
+                        let added = track.in_flight.take();
+                        if id.is_some() {
+                            track.loaded = added;
+                        }
                         std::mem::take(&mut track.reload) && id.is_some()
                     }
                     None => false,
@@ -368,10 +452,13 @@ impl App {
 
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
     pub(super) fn speech_delete_models(&mut self) {
-        if self.speech.run.is_some() {
+        if logic::models_busy(self.speech.run.as_ref().map(|r| r.phase), self.translate.phase()) {
             self.osd(Key::SpeechDeleteBusy);
             return;
         }
+        // A run that only waits (for the playback, for the text) goes away with its server.
+        self.speech_cancel(false);
+        self.translate_cancel(false);
         if self.speech.deleting {
             return;
         }

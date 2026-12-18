@@ -562,10 +562,17 @@
   - `whisper-runtime-2` (whisper.cpp v1.9.6, Vulkan SDK 1.4.370.0, runtime MSVC statico, backend caricati a richiesta): 19,5 MB. Sulla RX 6700 XT turbo q5_0 11,6× il tempo reale (caricamento compreso); solo processore (`-ng`) small q5_1 2,4×; senza il backend Vulkan ripiega sul processore. `whisper-runtime-1` ha bisogno del runtime Visual C++: da non usare.
   - whisper-server: `POST /inference` multipart (`file`, `response_format=verbose_json`, `language`, `temperature`); la lingua predefinita è `en`, quindi si manda sempre `auto` o il codice. `POST /load` con `model=<percorso>` cambia modello senza riavviare.
 - [x] Nucleo: catalogo dei componenti, cache dei sottotitoli generati con i tratti già fatti, scelta del prossimo pezzo avanti rispetto alla riproduzione, client di whisper-server e del server di traduzione (API compatibile con OpenAI), con test
-- [ ] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
-- [ ] Traduzione nella lingua dei sottotitoli preferita
-- [ ] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
-- [ ] Verifica: test e clippy; prova reale su più film; avvio invariato; nessun download senza conferma
+- [x] Windows: generazione avanti rispetto alla riproduzione, traccia in più, avanzamento visibile, annullamento
+- [x] Traduzione nella lingua dei sottotitoli preferita
+- [x] Impostazioni: modello scelto, spazio usato, cancellazione; testi in tutte le lingue
+- [x] Verifica: test e clippy; prova reale su letture in italiano e inglese (i film veri, con musica e rumore, sono in `docs/verifiche-utente.md`); avvio invariato; nessun download senza conferma
+
+- Menu Sottotitoli: Genera sottotitoli… (poi "Interrompi (NN%)" o "Annulla download (NN%)"), Lingua parlata ▸ (Automatica e le lingue), Traduci in <lingua> (lingua preferita dei sottotitoli, altrimenti quella dell'interfaccia; spenta se la lingua è già quella o se i sottotitoli sono immagini).
+- Download: conferma con cosa, quanto e dove; motore 20 MB più modello accurato 574 MB con una scheda video dedicata (trovata con Vulkan), veloce 190 MB altrimenti; per la traduzione locale llama-server 31 MB più Gemma 2,5 GB, con il link ai termini d'uso Gemma. `.part` per ogni download, verifica di dimensione e SHA-256, zip estratti con `tar.exe`.
+- Tempi su questo PC: dal clic alla prima riga 6,2 s col modello accurato (poi 22× il tempo reale), 5,3 s con quello veloce; traduzione locale pronta in 5,2 s, prime righe tradotte in 3,4 s. A fine finestra di anticipo la generazione completa il resto del file in sottofondo.
+- Traduzione online: OpenAI, Google Gemini, Anthropic Claude, Ollama e LM Studio sul PC, o un altro servizio compatibile con OpenAI. Chiave in Gestione credenziali di Windows per servizio e indirizzo, mai in `settings.toml` né nei log; avviso prima del primo invio (solo il testo dei sottotitoli); `http://` verso un altro computer rifiutato se c'è una chiave; nessun redirect seguito.
+- ffmpeg.exe ricompilato con l'encoder PCM e il muxer WAV per i pezzi di audio (+11 KB, avvio invariato: 1080p 160 ms, HEVC 2160p 198 ms).
+- Revisione del codice: scritture della cache con nomi temporanei unici e un solo scrittore per voce, traduzione legata alla generazione da cui nasce, annullamento che ferma anche ffmpeg e le richieste HTTP, processi nel Job object creati sospesi, cast che ferma generazione e traduzione, sottotitoli di testo Cyrillic decodificati in cp1251.
 - [ ] Release e sito aggiornati
 
 ## Fase 4 — Interfaccia macOS (`macos/`)

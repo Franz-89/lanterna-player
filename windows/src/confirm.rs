@@ -6,7 +6,8 @@
 //! natively, while the composition layer paints the visible result above them.
 
 use std::cell::RefCell;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::controls::{draw_control_frame, draw_honey_face};
 use lanterna_kit::gfx::{Align, Canvas, Fonts, Gfx, Panel};
@@ -47,6 +48,8 @@ const MOUSE_LEAVE: u32 = 0x02A3;
 const BUTTON_PUSHED: u32 = 0x0004;
 /// `SS_NOPREFIX`: an ampersand in the message is not a mnemonic.
 const SS_NOPREFIX: u32 = 0x0080;
+/// `SS_NOTIFY`: the message tells the dialog when it is clicked, which opens the link it contains.
+const SS_NOTIFY: u32 = 0x0100;
 
 // ---- layout, in dip
 /// Width of the message text.
@@ -122,6 +125,7 @@ fn label_keys(buttons: Buttons) -> [Key; 2] {
         Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
         Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
         Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
+        Buttons::Continue => [Key::TranslationContinue, Key::SetupCancel],
     }
 }
 
@@ -200,6 +204,9 @@ struct Dialog {
     was_foreground: bool,
     /// The owner was enabled before the dialog disabled it: only then is it enabled again.
     owner_was_enabled: bool,
+    /// Set by whoever asked when the question is no longer wanted (the run it belongs to was stopped):
+    /// the dialog closes without an answer.
+    withdrawn: Option<Arc<AtomicBool>>,
 }
 
 thread_local! {
@@ -387,6 +394,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             // SAFETY: ends the message loop of this thread.
             unsafe { PostQuitMessage(0) }
         }
+        // A click on the message opens the link in it (the terms of use of a model).
+        WM_COMMAND if lp.0 != 0 && (wp.0 >> 16) as u32 == 0 /* STN_CLICKED */ && with_dialog(|d| HWND(lp.0 as *mut _) == d.message) == Some(true) => {
+            if let Some(url) = with_dialog(|d| first_link(&d.text)).flatten() {
+                open_link(&url);
+            }
+        }
         WM_COMMAND if lp.0 != 0 && (wp.0 >> 16) as u32 == BN_CLICKED => {
             let target = HWND(lp.0 as *mut _);
             if let Some(Some(i)) = with_dialog(|d| d.buttons.iter().position(|b| *b == target)) {
@@ -395,8 +408,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_TIMER if wp.0 == TIMER => {
             // SAFETY: plain query.
-            if let Some(owner) = with_dialog(|d| d.owner)
-                && !unsafe { IsWindow(Some(owner)) }.as_bool()
+            if let Some((owner, withdrawn)) = with_dialog(|d| (d.owner, d.withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))))
+                && (withdrawn || !unsafe { IsWindow(Some(owner)) }.as_bool())
             {
                 close_with(hwnd, None);
             }
@@ -416,6 +429,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
+}
+
+/// The first `https://` address in `text`, up to the next space or line break.
+fn first_link(text: &str) -> Option<String> {
+    let at = text.find("https://")?;
+    let url: String = text[at..].chars().take_while(|c| !c.is_whitespace()).collect();
+    Some(url.trim_end_matches(['.', ',', ')']).to_string())
+}
+
+fn open_link(url: &str) {
+    let url = wide(url);
+    // SAFETY: opens an address with the default browser; the string is NUL terminated.
+    unsafe {
+        windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), PCWSTR(url.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
 }
 
 /// Registers the window class once for the process; its icons live as long as it does.
@@ -497,7 +525,7 @@ fn build(
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
     // The message is a native text window, for screen readers; its pixels are hidden by the drawing.
-    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX))?;
+    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY))?;
     let mut buttons = [HWND::default(); 2];
     for (i, button) in buttons.iter_mut().enumerate() {
         let kind = if i == PRIMARY { BS_DEFPUSHBUTTON } else { BS_PUSHBUTTON };
@@ -524,12 +552,13 @@ fn build(
         chosen: None,
         was_foreground: false,
         owner_was_enabled: true,
+        withdrawn: None,
     })
 }
 
-fn show_dialog(owner: HWND, text: &str, buttons: Buttons) -> windows::core::Result<bool> {
+fn show_dialog(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<AtomicBool>>) -> windows::core::Result<bool> {
     // SAFETY: plain query.
-    if !unsafe { IsWindow(Some(owner)) }.as_bool() {
+    if !unsafe { IsWindow(Some(owner)) }.as_bool() || withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst)) {
         return Ok(false);
     }
     // SAFETY: loads this module's handle.
@@ -596,6 +625,7 @@ fn show_dialog(owner: HWND, text: &str, buttons: Buttons) -> windows::core::Resu
     // it was disabled already (another modal window, or another dialog) and must stay so.
     let owner_was_enabled = unsafe { IsWindowEnabled(owner) }.as_bool();
     dialog.owner_was_enabled = owner_was_enabled;
+    dialog.withdrawn = withdrawn;
     DIALOG.with(|slot| *slot.borrow_mut() = Some(dialog));
 
     unsafe {
@@ -697,10 +727,16 @@ fn handle_key(msg: &MSG) -> bool {
 /// thread, which must not be the one that owns `owner`'s message loop. An `Err` means that the
 /// dialog could not be shown at all.
 pub fn show(owner: HWND, text: &str, buttons: Buttons) -> windows::core::Result<bool> {
+    show_unless(owner, text, buttons, None)
+}
+
+/// Like [`show`], for a question that belongs to a run: it is not shown when `withdrawn` is already set,
+/// and it closes (as if dismissed) within a quarter of a second after it is set.
+pub fn show_unless(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<AtomicBool>>) -> windows::core::Result<bool> {
     // SAFETY: COM is initialised for this thread, and released after every object created here.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let result = show_dialog(owner, text, buttons);
+        let result = show_dialog(owner, text, buttons, withdrawn);
         if com {
             CoUninitialize();
         }
@@ -768,6 +804,13 @@ pub fn debug_show() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_link_of_a_message_is_found_without_its_punctuation() {
+        assert_eq!(first_link("Terms: https://ai.google.dev/gemma/terms\n(click)").as_deref(), Some("https://ai.google.dev/gemma/terms"));
+        assert_eq!(first_link("See https://a.b/c.").as_deref(), Some("https://a.b/c"));
+        assert_eq!(first_link("no link, http://plain"), None);
+    }
 
     #[test]
     fn the_buttons_sit_on_the_bottom_right() {

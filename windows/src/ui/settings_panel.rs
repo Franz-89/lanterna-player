@@ -4,7 +4,7 @@
 
 use lanterna_core::{Settings, SubtitleMode};
 use lanterna_core::cast::Quality;
-use lanterna_core::speech::ModelChoice;
+use lanterna_core::speech::{ModelChoice, TranslationEngine};
 use lanterna_core::settings::WindowSize;
 
 use super::gfx::{Align, Canvas, Result};
@@ -36,6 +36,8 @@ pub enum RowId {
     ClearerDialogue = 14,
     SpeechModel = 15,
     SpeechSpace = 16,
+    TranslationEngine = 17,
+    TranslationService = 18,
 }
 
 impl RowId {
@@ -187,6 +189,11 @@ const WINDOW_SIZES: [(WindowSize, WindowSizeLabel); 4] = [
 ];
 
 /// The choices of the model for generated subtitles, in display order.
+pub const TRANSLATION_ENGINES: [(TranslationEngine, Key); 2] = [
+    (TranslationEngine::Local, Key::TranslationEngineLocal),
+    (TranslationEngine::Online, Key::TranslationEngineOnline),
+];
+
 pub const SPEECH_MODELS: [(ModelChoice, Key); 3] = [
     (ModelChoice::Auto, Key::SpeechModelAuto),
     (ModelChoice::Accurate, Key::SpeechModelAccurate),
@@ -312,6 +319,21 @@ pub fn rows_with(s: &Settings, auto_update: bool, speech_bytes: u64) -> Vec<Row>
             ),
         },
         Row {
+            id: RowId::TranslationEngine,
+            label: strings::text(Key::SettingTranslationEngine),
+            hint: Some(strings::text(Key::SettingTranslationEngineHint)),
+            control: segmented(
+                TRANSLATION_ENGINES.iter().map(|(_, key)| strings::text(*key).to_string()).collect(),
+                TRANSLATION_ENGINES.iter().position(|(engine, _)| *engine == s.translation_engine).unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::TranslationService,
+            label: strings::text(Key::SettingTranslationService),
+            hint: None,
+            control: Control::Action { value: crate::translation_dialog::service_summary(s), button: strings::text(Key::TranslationServiceSetup) },
+        },
+        Row {
             id: RowId::SpeechSpace,
             label: strings::text(Key::SettingSpeechSpace),
             hint: None,
@@ -368,8 +390,9 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::SpeechModel => s.speech_model = SPEECH_MODELS.get(c.index).map(|(choice, _)| *choice).unwrap_or_default(),
-        // A button, not a setting: the application deletes the models.
-        RowId::SpeechSpace => {}
+        RowId::TranslationEngine => s.translation_engine = TRANSLATION_ENGINES.get(c.index).map(|(engine, _)| *engine).unwrap_or_default(),
+        // Buttons, not settings: the application deletes the models and opens the dialog of the service.
+        RowId::SpeechSpace | RowId::TranslationService => {}
     }
     *s != before
 }

@@ -12,6 +12,7 @@
 mod app;
 mod cast;
 mod confirm;
+mod credential;
 mod dialogs;
 mod download;
 mod engine;
@@ -25,6 +26,7 @@ mod smtc;
 mod speech;
 mod taskbar;
 mod timing;
+mod translation_dialog;
 mod ui;
 mod uia;
 mod update;
