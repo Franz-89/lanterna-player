@@ -335,7 +335,7 @@ fn run(cfg: &Config) -> TOutcome {
     }
     let overrides = models::DebugOverrides::from_env();
     let limit = models::calibration_limit(&overrides);
-    let overridden = overrides.is_active();
+    let overridden = overrides.fakes_verdict();
     let mut backend = Backend::default();
     finish_with_calibration(
         cfg,

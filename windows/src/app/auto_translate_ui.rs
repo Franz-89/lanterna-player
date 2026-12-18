@@ -244,8 +244,8 @@ impl App {
         });
     }
 
-    /// The processor check in force: with a debug override active the saved one is not consulted and
-    /// the one of this session (never saved) is.
+    /// The processor check in force: with the calibration-time debug override active the saved one is
+    /// not consulted and the one of this session (never saved) is.
     pub(super) fn translation_cpu_check(&self) -> Option<&CpuCheck> {
         models::effective_cpu_check(&models::DebugOverrides::from_env(), self.settings.translation_cpu_check.as_ref(), self.auto.session_check.as_ref())
     }
@@ -577,14 +577,10 @@ impl App {
         self.auto.opt_in_ends();
     }
 
-    /// An explicit failure of the opt-in in progress: the option goes off and the settings say so,
-    /// except under a debug override, which never changes the saved settings.
+    /// An explicit failure (opt-in or a run that calibrated first): the option goes off and the settings
+    /// say so. Debug overrides never persist a verdict, but they do not keep the option on.
     fn auto_disable(&mut self) {
         self.auto_option_turned_off();
-        if models::DebugOverrides::from_env().is_active() {
-            log::info!("translate: debug override active, leaving the saved automatic translation option as it is");
-            return;
-        }
         self.settings.translate_auto = false;
         self.commit_settings(true);
     }
@@ -603,7 +599,9 @@ impl App {
         if self.loading || !allowed {
             return;
         }
-        self.translate_begin(target, source, !self.auto.enabling || self.auto_ready(), false, false);
+        // A run that calibrates first is not silent: a too slow processor is told to the user.
+        let calibrates = self.translation_capacity().is_some_and(|cap| auto::calibrates_first(models::choose(self.settings.translation_choice, &cap), cap.cpu));
+        self.translate_begin(target, source, (!self.auto.enabling || self.auto_ready()) && !calibrates, false, false);
         let Some(session) = self.translate_session() else {
             self.auto.enabling = false;
             return;
@@ -674,6 +672,8 @@ impl App {
             auto::EnableResult::Disable => self.auto_disable(),
             auto::EnableResult::Pending if outcome == TOutcome::NotReady && self.auto.not_ready_again() => self.auto.enabling = false,
             auto::EnableResult::Pending => {}
+            // A run of the option already on that found the processor too slow turns the option off, as an opt-in does.
+            auto::EnableResult::Done if auto::too_slow_turns_option_off(outcome, self.settings.translate_auto, self.shutting_down) => self.auto_disable(),
             auto::EnableResult::Done if owns_opt_in => self.auto.enabling = false,
             auto::EnableResult::Done => {}
         }

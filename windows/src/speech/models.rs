@@ -146,10 +146,11 @@ impl Why {
     }
 }
 
-/// The verdict of the processor check to use now: with any debug override active a saved verdict
-/// (from real timing) is not consulted, and the one of this session only is.
+/// The verdict of the processor check to use now: with the calibration-time override active a saved
+/// verdict (from real timing) is not consulted, and the one of this session only is. The hardware
+/// overrides only change the path taken, so a verdict measured under them is real and saved.
 pub fn effective_cpu_check<'a>(overrides: &DebugOverrides, saved: Option<&'a CpuCheck>, session: Option<&'a CpuCheck>) -> Option<&'a CpuCheck> {
-    if overrides.is_active() { session } else { saved }
+    if overrides.fakes_verdict() { session } else { saved }
 }
 
 /// Whether `model` can run on `cap` and where, or the real reason it cannot.
@@ -317,8 +318,8 @@ pub fn classify(elapsed: Duration, limit: f64) -> CalibrationOutcome {
     }
 }
 
-/// Builds the [`CpuCheck`] to save in settings, or `None` when the run was aborted or any debug
-/// override is active.
+/// Builds the [`CpuCheck`] to save in settings, or `None` when the run was aborted or the
+/// calibration-time debug override fakes the verdict.
 #[allow(dead_code)]
 pub fn to_save(
     outcome: CalibrationOutcome,
@@ -383,6 +384,12 @@ impl DebugOverrides {
         let calibration_max_secs =
             get("LANTERNA_DEBUG_CALIBRATION_SECS").as_deref().and_then(parse_positive_f64);
         Self { no_gpu, vram_gib, calibration_max_secs }
+    }
+
+    /// True when the calibration time is faked: only then a verdict is not a real measurement.
+    #[allow(dead_code)]
+    pub fn fakes_verdict(&self) -> bool {
+        self.calibration_max_secs.is_some()
     }
 
     /// True when any debug override is active.
@@ -824,6 +831,12 @@ mod tests {
             })
         );
 
+        // Only the calibration-time override fakes the verdict; the hardware ones give real measurements.
+        assert!(!DebugOverrides::default().fakes_verdict());
+        assert!(!DebugOverrides { no_gpu: true, ..Default::default() }.fakes_verdict());
+        assert!(!DebugOverrides { vram_gib: Some(6.0), ..Default::default() }.fakes_verdict());
+        assert!(DebugOverrides { calibration_max_secs: Some(5.0), ..Default::default() }.fakes_verdict());
+
         // Verify `is_active` detects any single override.
         assert!(!DebugOverrides::default().is_active());
         assert!(DebugOverrides { no_gpu: true, ..Default::default() }.is_active());
@@ -840,6 +853,9 @@ mod tests {
         // No override: the saved verdict counts and the session one is not looked at.
         assert_eq!(effective_cpu_check(&DebugOverrides::default(), Some(&saved), Some(&session)), Some(&saved));
         // An override: the saved verdict is out of play, so the check runs (untested) and its result stays here.
+        // The hardware overrides leave the saved verdict in force.
+        let hardware = DebugOverrides { no_gpu: true, vram_gib: Some(4.0), ..Default::default() };
+        assert_eq!(effective_cpu_check(&hardware, Some(&saved), Some(&session)), Some(&saved));
         assert_eq!(effective_cpu_check(&timing, Some(&saved), None), None);
         assert_eq!(cpu_state(Ok(()), effective_cpu_check(&timing, Some(&saved), None), "Ryzen", model), CpuState::Untested);
         assert_eq!(effective_cpu_check(&timing, Some(&saved), Some(&session)), Some(&session));

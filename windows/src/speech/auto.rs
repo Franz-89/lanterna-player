@@ -98,13 +98,19 @@ pub fn position_covered(covered: &[(f64, f64)], position: f64) -> bool {
 }
 
 /// Whether the local translation engine can start without a download or calibration prompt:
-/// a viable plan exists, its model and engine are installed, and on the CPU path calibration passed.
+/// a viable plan exists, its model and engine are installed, and on the CPU path the processor
+/// verdict is passed or not yet known (the run then calibrates first, before translating).
 pub fn engine_ready(plan: Option<Plan>, missing: bool, cpu: CpuState) -> bool {
     match plan {
         Some(Plan { placement: Placement::Gpu, .. }) => !missing,
-        Some(Plan { placement: Placement::Cpu, .. }) => !missing && cpu == CpuState::Passed,
+        Some(Plan { placement: Placement::Cpu, .. }) => !missing && cpu.usable(),
         None => false,
     }
+}
+
+/// Whether a run on this plan calibrates the processor first (CPU path, verdict not yet known).
+pub fn calibrates_first(plan: Option<Plan>, cpu: CpuState) -> bool {
+    matches!(plan, Some(Plan { placement: Placement::Cpu, .. })) && cpu == CpuState::Untested
 }
 
 /// A cached track suppresses the question even before mpv reports the new track list.
@@ -219,6 +225,12 @@ pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_
         TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
         _ => EnableResult::Done,
     }
+}
+
+/// Whether the end of a run that no opt-in owns turns the option off: a too slow processor found by the
+/// calibration of the option already on. Debug overrides play no part: this always happens.
+pub fn too_slow_turns_option_off(outcome: TOutcome, option_on: bool, shutting_down: bool) -> bool {
+    outcome == TOutcome::TooSlow && option_on && !shutting_down
 }
 
 pub fn retry_cache_hit(loading: bool, running: bool, same_target: bool) -> bool {
@@ -610,11 +622,44 @@ mod tests {
             assert!(engine_ready(Some(plan), false, CpuState::Unfit(CpuReason::NoAvx2)));
         }
 
-        // CPU plan requires both the installed model and a passed calibration.
+        // CPU plan requires the installed model and a verdict that is passed or not yet known.
         assert!(!engine_ready(Some(cpu_light), true, CpuState::Passed));
-        assert!(!engine_ready(Some(cpu_light), false, CpuState::Untested));
+        assert!(!engine_ready(Some(cpu_light), true, CpuState::Untested));
+        assert!(engine_ready(Some(cpu_light), false, CpuState::Untested));
+        assert!(calibrates_first(Some(cpu_light), CpuState::Untested));
+        assert!(!calibrates_first(Some(cpu_light), CpuState::Passed));
+        assert!(!calibrates_first(Some(gpu_light), CpuState::Untested));
         assert!(!engine_ready(Some(cpu_light), false, CpuState::TooSlow));
         assert!(!engine_ready(Some(cpu_light), false, CpuState::Unfit(CpuReason::LowFreeRam)));
         assert!(engine_ready(Some(cpu_light), false, CpuState::Passed));
+    }
+
+    #[test]
+    fn a_too_slow_calibration_turns_the_option_off_whatever_the_overrides() {
+        assert!(too_slow_turns_option_off(TOutcome::TooSlow, true, false));
+        assert!(!too_slow_turns_option_off(TOutcome::TooSlow, false, false));
+        assert!(!too_slow_turns_option_off(TOutcome::TooSlow, true, true));
+        assert!(!too_slow_turns_option_off(TOutcome::NotReady, true, false));
+        // The opt-in's own path: a too slow result is a disable.
+        assert_eq!(enable_result(true, TOutcome::TooSlow, false, false), EnableResult::Disable);
+    }
+
+    #[test]
+    fn option_on_starts_on_cpu_with_untested_or_passed_verdict_only() {
+        use super::super::models::CpuReason;
+        use lanterna_core::speech::TranslationModel;
+        let cpu_light = Some(Plan { model: TranslationModel::Light, placement: Placement::Cpu });
+        let action = |cpu| {
+            let i = Inputs { option_on: true, engine_ready: engine_ready(cpu_light, false, cpu), ..inputs() };
+            decide(&i)
+        };
+        assert_eq!(action(CpuState::Untested), AutoAction::Start);
+        assert_eq!(action(CpuState::Passed), AutoAction::Start);
+        assert_eq!(action(CpuState::TooSlow), AutoAction::Nothing);
+        assert_eq!(action(CpuState::Unfit(CpuReason::NoAvx2)), AutoAction::Nothing);
+        // Once started for this file, a transient not-ready outcome does not start it again.
+        let started = FileState { started: true, ..FileState::default() };
+        let i = Inputs { option_on: true, engine_ready: true, file: started, ..inputs() };
+        assert_eq!(decide(&i), AutoAction::Nothing);
     }
 }
