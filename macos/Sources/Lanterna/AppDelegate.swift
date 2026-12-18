@@ -55,6 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Timing.mark("didFinishLaunching")
         NSApp.activate()
+        #if DEBUG
+        // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
+        if CommandLine.arguments.contains("--debug-shortcuts") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
+        }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

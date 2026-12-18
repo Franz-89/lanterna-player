@@ -21,6 +21,9 @@ final class ControlsView: NSView {
     /// How far the settings panel is shown (0 to 1): the bar, messages, tooltip and compass lay out in what
     /// it leaves of the width, and the bar dims.
     private(set) var settingsProgress: CGFloat = 0
+    /// False while the wide shortcuts panel is shown: it covers the video, which keeps its width.
+    private var settingsReservesSpace = true
+    private var layoutProgress: CGFloat { settingsReservesSpace ? settingsProgress : 0 }
 
     /// Whether the compact Picture-in-Picture layout is on: the compact bar, no title, no compass.
     private(set) var isPip = false
@@ -34,7 +37,7 @@ final class ControlsView: NSView {
     private var audioInset: CGFloat = 0
 
     /// Width of the area left of the settings panel.
-    var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: settingsProgress) }
+    var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: layoutProgress) }
 
     private var shownAlpha: CGFloat { isShown ? SettingsLayout.barDim(progress: settingsProgress) : 0 }
 
@@ -103,8 +106,9 @@ final class ControlsView: NSView {
     }
 
     /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
-    func setSettingsProgress(_ progress: CGFloat) {
+    func setSettingsProgress(_ progress: CGFloat, reservesSpace: Bool = true) {
         settingsProgress = progress
+        settingsReservesSpace = reservesSpace
         audio.alphaValue = SettingsLayout.barDim(progress: progress)
         layoutChildren()
         if isShown { bottomBar.alphaValue = shownAlpha }
@@ -123,7 +127,7 @@ final class ControlsView: NSView {
             return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - audioInset))
                 .offsetBy(dx: 0, dy: audioInset)
         }
-        let width = SettingsLayout.barWidth(client: bounds.width, progress: settingsProgress)
+        let width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)

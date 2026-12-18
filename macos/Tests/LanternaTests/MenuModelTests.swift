@@ -24,11 +24,34 @@ import Testing
     }
 
     @Test func contextMenuKeepsTheWindowsOrder() {
-        let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
-        #expect(titles == [
-            "Audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
+        let menu = MenuModel.contextMenu(playing())
+        #expect(menu.map { $0.title ?? "-" } == [
+            "Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu, "-",
             "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…", "Informazioni su Lanterna",
         ])
+        // Playback holds the speed; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
+        #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [Strings.speedMenu])
+        #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [Strings.aspectMenu, Strings.menu360, "-", Strings.screenshot])
+    }
+
+    @Test func theFirstLevelHasNoMoreEntriesThanBefore() {
+        // Nine entries (Windows has ten: it also has the cast entry) in three groups: nothing new at the first level.
+        #expect(MenuModel.contextMenu(playing()).filter { $0 != .separator }.count == 9)
+    }
+
+    @Test func videoEntriesAreOffForAnAudioFileButTheMenuStaysInPlace() {
+        let menu = MenuModel.contextMenu(playing { $0.isAudioFile = true })
+        let video = submenu(menu, Strings.videoMenu)
+        #expect(video?.enabled == false)
+        #expect(video?.items.count == 4)
+        #expect(submenu(menu, Strings.playbackMenu)?.enabled == true)
+    }
+
+    @Test func screenshotShowsItsKey() {
+        let video = submenu(MenuModel.contextMenu(playing()), Strings.videoMenu)
+        guard case .item(.screenshot, _, _, let enabled, let key)? = video?.items.last else { Issue.record("no screenshot entry"); return }
+        #expect(enabled)
+        #expect(key == MenuKey(KeyChord.char("s", [.command, .shift])))
     }
 
     @Test func pictureInPictureNeedsAFileAndLocksTheTopmostEntry() {
@@ -48,7 +71,7 @@ import Testing
 
     @Test func withoutAFileTheTrackSubmenusAreOff() {
         let menu = MenuModel.contextMenu(MenuState())
-        for title in ["Audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°"] {
+        for title in ["Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu] {
             #expect(submenu(menu, title)?.enabled == false, "\(title)")
         }
         #expect(MenuModel.audio(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])

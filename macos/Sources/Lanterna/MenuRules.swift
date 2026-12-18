@@ -3,6 +3,8 @@ import Foundation
 /// The commands of the menu bar that depend on what is loaded.
 enum MenuCommand: CaseIterable {
     case about, settings, open, close
+    /// "Scorciatoie da tastiera" (F1): the panel that lists the keys.
+    case shortcuts
     case playPause, seekForward, seekBack, nextFile, previousFile, nextChapter, previousChapter
     case speedUp, speedDown, speedReset
     case audioTracks, volumeUp, volumeDown, mute
@@ -18,7 +20,7 @@ enum MenuCommand: CaseIterable {
     var usesBareKey: Bool {
         switch self {
         case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
-             .volumeUp, .volumeDown, .resetView, .pictureInPicture:
+             .volumeUp, .volumeDown, .resetView, .pictureInPicture, .shortcuts:
             true
         default:
             false
@@ -49,7 +51,7 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
         case .alwaysOnTop: return !c.pip
-        case .about, .open, .close, .fullscreen, .recentMenu, .settings: return true
+        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
              .speedMenu:
             return c.hasMedia
