@@ -143,6 +143,11 @@ final class ControlsController: NSObject {
         }
         info = loaded
         speech.loaded(loaded)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.speech.toggleGeneration() }
+        }
+        #endif
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
         hasMedia = true

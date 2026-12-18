@@ -250,6 +250,13 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     /// Shows a question of a run and returns the answer. The buttons are the ones of the Windows dialog.
     @MainActor
     static func runQuestion(text: String, answers: SpeechAnswers, link: String?) -> Bool {
+        #if DEBUG
+        // `LANTERNA_DEBUG_SPEECH=1`: questions are answered yes without a dialog (checks with nobody at the keyboard).
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
+            print("speech question (answered yes): \(text)")
+            return true
+        }
+        #endif
         let buttons: ConfirmButtons
         switch answers {
         case .download: buttons = .download

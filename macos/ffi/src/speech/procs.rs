@@ -226,9 +226,12 @@ mod tests {
 
     #[test]
     fn a_free_port_can_be_bound_again() {
-        let port = free_port().unwrap();
-        assert!(port > 0);
-        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+        // Other tests ask for ports at the same time and may take this one first: try a few times.
+        let bound = (0..5).any(|_| {
+            let port = free_port().unwrap();
+            port > 0 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+        });
+        assert!(bound);
     }
 
     #[test]
