@@ -5,7 +5,8 @@ import XCTest
 final class SettingsModelTests: XCTestCase {
     private func settings(_ edit: (inout Settings) -> Void = { _ in }) -> Settings {
         var s = Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil)
         edit(&s)
@@ -16,20 +17,63 @@ final class SettingsModelTests: XCTestCase {
         SettingsPanelModel(rows: SettingsRows.rows(for: settings()), height: height)
     }
 
+    private func index(_ id: SettingsRowID, in rows: [SettingsRow]) -> Int { rows.firstIndex { $0.id == id }! }
+
     func testRowsReflectTheSettings() {
         let rows = SettingsRows.rows(for: settings {
             $0.audioLanguages = ["fr", "en"]; $0.subtitleLanguages = []; $0.subtitleMode = .always
             $0.rememberPosition = false; $0.seekStepSecs = 10; $0.volumeStep = 2
         })
-        XCTAssertEqual(rows.map(\.id), SettingsRowID.allCases)
-        XCTAssertEqual(rows[0].selectedLabel, Strings.settingUiLanguageAuto)
-        XCTAssertEqual(rows[1].selectedLabel, "Francese")
-        XCTAssertEqual(rows[2].selectedLabel, Strings.noLanguage)
-        XCTAssertEqual(rows[3].selected, 1)
-        XCTAssertEqual(rows[4].selected, 0)
-        XCTAssertEqual(rows[6].selectedLabel, Strings.windowSizeOriginal)
-        XCTAssertEqual(rows[7].selectedLabel, "10 s")
-        XCTAssertEqual(rows[8].selectedLabel, "2 %")
+        XCTAssertEqual(Set(rows.map(\.id)), Set(SettingsRowID.allCases))
+        func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
+        XCTAssertEqual(row(.uiLanguage).selectedLabel, Strings.settingUiLanguageAuto)
+        XCTAssertEqual(row(.audioLanguage).selectedLabel, "Francese")
+        XCTAssertEqual(row(.subtitleLanguage).selectedLabel, Strings.noLanguage)
+        XCTAssertEqual(row(.subtitleMode).selected, 1)
+        XCTAssertEqual(row(.rememberPosition).selected, 0)
+        XCTAssertEqual(row(.windowSize).selectedLabel, Strings.windowSizeOriginal)
+        XCTAssertEqual(row(.seekStep).selectedLabel, "10 s")
+        XCTAssertEqual(row(.volumeStep).selectedLabel, "2 %")
+    }
+
+    /// The groups of the Windows panel, in its order, with a title on the first row of each.
+    func testRowsAreInTheGroupsOfTheWindowsPanel() {
+        let rows = SettingsRows.rows(for: settings())
+        XCTAssertEqual(rows.map(\.id), [
+            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep,
+            .audioLanguage, .clearerDialogue, .volumeStep,
+            .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
+            .uiLanguage, .windowSize,
+        ])
+        XCTAssertEqual(rows.compactMap(\.id.heading), [.menuPlayback, .menuAudio, .menuSubtitles, .shortcutsWindow])
+        // A title takes room above its row; the rows keep their own height (a hint adds a line to a stepper row).
+        let p = SettingsPanelModel(rows: rows, height: 700)
+        let playback = index(.rememberPosition, in: rows), recent = index(.rememberRecent, in: rows)
+        XCTAssertEqual(p.rowTop(playback), Theme.settingsHeaderH + 30)
+        XCTAssertEqual(p.rowTop(recent) - p.rowTop(playback), Theme.settingsSwitchRowH)
+        let audio = index(.audioLanguage, in: rows), seek = index(.seekStep, in: rows)
+        XCTAssertEqual(p.rowTop(audio) - p.rowTop(seek), Theme.settingsRowH + 30)
+        let window = index(.windowSize, in: rows)
+        XCTAssertEqual(rows[window].height, Theme.settingsRowH + 18, "the hint of the window size takes a line")
+        XCTAssertEqual(p.controlRect(window).minY - (p.rowTop(window) - p.scroll), 25 + 18)
+    }
+
+    func testNewOptionsRoundTripThroughTheSettings() {
+        var s = settings()
+        for (row, index) in [(SettingsRowID.subtitleSize, 3), (.subtitleBackground, 1), (.rememberRecent, 0), (.clearerDialogue, 1)] {
+            XCTAssertTrue(SettingsRows.apply(SettingsChange(row: row, index: index), to: &s))
+        }
+        XCTAssertEqual(s.subtitleScale, .extraLarge)
+        XCTAssertTrue(s.subtitleBackground)
+        XCTAssertFalse(s.rememberRecent)
+        XCTAssertTrue(s.clearerDialogue)
+        let rows = SettingsRows.rows(for: s)
+        func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
+        XCTAssertEqual(row(.subtitleSize).selectedLabel, Strings.text(.subtitleExtraLarge))
+        XCTAssertEqual(row(.subtitleBackground).selected, 1)
+        XCTAssertEqual(row(.rememberRecent).selected, 0)
+        XCTAssertEqual(row(.clearerDialogue).selected, 1)
+        XCTAssertEqual(row(.rememberRecent).hint, Strings.text(.rememberRecentHint))
     }
 
     func testUnknownLanguageIsKeptAndListedFirst() {
@@ -47,7 +91,8 @@ final class SettingsModelTests: XCTestCase {
 
     func testChangesAreWrittenToTheSettings() {
         var s = Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
@@ -70,16 +115,19 @@ final class SettingsModelTests: XCTestCase {
 
     func testKeyboardMovesFocusAndChangesValues() {
         var p = panel()
+        let last = p.rows.count - 1
         XCTAssertEqual(p.focus, .row(0))
         XCTAssertEqual(p.key(.down), .none)
         XCTAssertEqual(p.focus, .row(1))
         _ = p.key(.tab(backwards: true)); _ = p.key(.tab(backwards: true))
         XCTAssertEqual(p.focus, .close)
         _ = p.key(.tab(backwards: true))
-        XCTAssertEqual(p.focus, .row(8))
+        XCTAssertEqual(p.focus, .row(last))
+        let volume = index(.volumeStep, in: p.rows)
+        p.focus = .row(volume)
         XCTAssertEqual(p.key(.left), .changed(SettingsChange(row: .volumeStep, index: 0)))
         XCTAssertEqual(p.key(.left), .none)
-        p.focus = .row(4)
+        p.focus = .row(index(.rememberPosition, in: p.rows))
         XCTAssertEqual(p.key(.activate), .changed(SettingsChange(row: .rememberPosition, index: 0)))
         XCTAssertEqual(p.key(.right), .changed(SettingsChange(row: .rememberPosition, index: 1)))
         p.focus = .close
@@ -90,22 +138,24 @@ final class SettingsModelTests: XCTestCase {
     func testSteppersWrapAndTheMouseHidesTheFocusRing() {
         var p = panel()
         p.focusVisible = true
-        let last = p.rows[1].optionCount - 1
-        XCTAssertEqual(p.click(.previous(1)), .changed(SettingsChange(row: .audioLanguage, index: last)))
+        let audio = index(.audioLanguage, in: p.rows), mode = index(.subtitleMode, in: p.rows)
+        let last = p.rows[audio].optionCount - 1
+        XCTAssertEqual(p.click(.previous(audio)), .changed(SettingsChange(row: .audioLanguage, index: last)))
         XCTAssertFalse(p.focusVisible)
-        XCTAssertEqual(p.click(.next(1)), .changed(SettingsChange(row: .audioLanguage, index: 0)))
-        XCTAssertEqual(p.click(.segment(3, 2)), .changed(SettingsChange(row: .subtitleMode, index: 2)))
-        XCTAssertEqual(p.click(.segment(3, 2)), .none)
+        XCTAssertEqual(p.click(.next(audio)), .changed(SettingsChange(row: .audioLanguage, index: 0)))
+        XCTAssertEqual(p.click(.segment(mode, 2)), .changed(SettingsChange(row: .subtitleMode, index: 2)))
+        XCTAssertEqual(p.click(.segment(mode, 2)), .none)
         XCTAssertEqual(p.click(.close), .close)
     }
 
     func testHitTestingFollowsTheScrollAndIgnoresRowsUnderTheHeader() {
         var p = panel(height: 420)
-        let seg = p.parts().first { $0.part == .segment(3, 1) }!.rect
-        XCTAssertEqual(p.hit(seg.midX, seg.midY), .segment(3, 1))
+        let seek = index(.seekStep, in: p.rows)
+        let seg = p.parts().first { $0.part == .segment(seek, 1) }!.rect
+        XCTAssertEqual(p.hit(seg.midX, seg.midY), .segment(seek, 1))
         XCTAssertGreaterThan(p.maxScroll, 100)
         p.scrollBy(30)
-        XCTAssertEqual(p.hit(seg.midX, seg.midY - p.scroll), .segment(3, 1))
+        XCTAssertEqual(p.hit(seg.midX, seg.midY - p.scroll), .segment(seek, 1))
         XCTAssertNil(p.hit(seg.midX, seg.midY))
         p.scrollBy(seg.midY - p.scroll - Theme.settingsHeaderH + 4)
         XCTAssertNil(p.hit(seg.midX, seg.midY - p.scroll))
@@ -152,7 +202,8 @@ final class SettingsGeometryTests: XCTestCase {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
         let rows = SettingsRows.rows(for: Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
@@ -163,14 +214,18 @@ final class SettingsGeometryTests: XCTestCase {
         return (window, panel)
     }
 
-    func testAPointInTheTopRowIsThatRowInPanelSpace() throws {
+    func testAPointInARowIsThatRowInPanelSpace() throws {
         let (window, panel) = makeWindow()
-        // The next chevron of the first row: 132 from the top of the window, 313 from the left of the panel.
-        let inWindow = NSPoint(x: panel.frame.minX + 313, y: window.contentView!.bounds.height - 132)
+        // The next chevron of the audio language row.
+        let row = panel.model.rows.firstIndex { $0.id == .audioLanguage }!
+        let chevron = panel.model.controlRect(row)
+        let target = NSPoint(x: chevron.maxX - 20, y: chevron.midY)
+        // The panel sits 12 from the top of the window: panel space is flipped, window space is not.
+        let inWindow = NSPoint(x: panel.frame.minX + target.x, y: window.contentView!.bounds.height - 12 - target.y)
         let local = panel.content.convert(inWindow, from: nil)
-        XCTAssertEqual(local.x, 313, accuracy: 0.5)
-        XCTAssertEqual(local.y, 120, accuracy: 0.5)
-        XCTAssertEqual(panel.model.hit(local.x, local.y), .next(0))
+        XCTAssertEqual(local.x, target.x, accuracy: 0.5)
+        XCTAssertEqual(local.y, target.y, accuracy: 0.5)
+        XCTAssertEqual(panel.model.hit(local.x, local.y), .next(row))
     }
 
     func testAccessibilityFramesAreNotMirrored() throws {
@@ -191,7 +246,8 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
         let rows = SettingsRows.rows(for: Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, volume: 100, rememberPosition: true,
+            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
@@ -225,17 +281,20 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         XCTAssertEqual(value.accessibilityValue() as? String, "Italiano")
         // Pressing through accessibility steps the value, like the pointer does.
         XCTAssertTrue(next.accessibilityPerformPress())
-        XCTAssertEqual(panel.model.rows[1].selectedLabel, "Inglese")
+        let audioRow = panel.model.rows.firstIndex { $0.id == .audioLanguage }!
+        XCTAssertEqual(panel.model.rows[audioRow].selectedLabel, "Inglese")
     }
 
     func testClickingAChevronChangesTheValueAndNeverClosesThePanel() throws {
         let (window, panel, outcomes) = makePanel()
-        // The next chevron of the first row: 132 from the top of the window, 313 from the left of the panel.
-        let point = NSPoint(x: panel.frame.minX + 313, y: window.contentView!.bounds.height - 132)
-        for expected in ["Italiano", "English"] {
+        // The next chevron of the audio language row.
+        let row = panel.model.rows.firstIndex { $0.id == .audioLanguage }!
+        let chevron = panel.model.controlRect(row)
+        let point = NSPoint(x: panel.frame.minX + chevron.maxX - 20, y: window.contentView!.bounds.height - 12 - chevron.midY)
+        for expected in ["Inglese", "Francese"] {
             panel.content.mouseDown(with: event(.leftMouseDown, window, at: point))
             panel.content.mouseUp(with: event(.leftMouseUp, window, at: point))
-            XCTAssertEqual(panel.model.rows[0].selectedLabel, expected)
+            XCTAssertEqual(panel.model.rows[row].selectedLabel, expected)
         }
         XCTAssertEqual(outcomes().count, 2)
         XCTAssertFalse(outcomes().contains(.close))

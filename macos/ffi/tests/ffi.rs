@@ -238,6 +238,63 @@ fn settings_round_trip_through_mirror_types() {
 }
 
 #[test]
+fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
+    use lanterna_core as lc;
+    let dir = tempfile::tempdir().unwrap();
+    let stored = lc::Settings {
+        cast_quality: lc::cast::Quality::P720,
+        level_horizon: true,
+        speech_language: Some("it".into()),
+        translation_notice: vec!["openai".into()],
+        ..lc::Settings::default()
+    };
+    stored.save(dir.path()).unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s: Settings = lc::Settings::load(dir.path()).unwrap().into();
+    s.volume = 77;
+    s.subtitle_scale = SubtitleSize::Large;
+    s.subtitle_background = true;
+    s.remember_recent = false;
+    s.clearer_dialogue = true;
+    s.audio_device = Some("coreaudio/speakers".into());
+    save_settings(s.clone(), d.clone()).unwrap();
+    let after = lc::Settings::load(dir.path()).unwrap();
+    assert_eq!(after.cast_quality, lc::cast::Quality::P720);
+    assert!(after.level_horizon);
+    assert_eq!(after.speech_language.as_deref(), Some("it"));
+    assert_eq!(after.translation_notice, vec!["openai".to_string()]);
+    assert_eq!(after.volume, 77);
+    assert_eq!(after.subtitle_scale, lc::SubtitleSize::Large);
+    assert!(after.subtitle_background && !after.remember_recent && after.clearer_dialogue);
+    assert_eq!(after.audio_device.as_deref(), Some("coreaudio/speakers"));
+    // A fresh process (no settings loaded yet) saving over an existing file keeps the other fields too.
+    assert_eq!(load_settings(d, None).unwrap(), s);
+}
+
+#[test]
+fn recent_history_records_orders_and_clears() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let (a, b) = (sample("h264-1080p.mp4"), sample("multi-audio-subs.mkv"));
+    let history = RecentHistory::new(d.clone());
+    if !Path::new(&a).exists() || !Path::new(&b).exists() {
+        eprintln!("skipping: samples missing");
+        return;
+    }
+    history.touch(a.clone(), 12.0, 60.0).unwrap();
+    history.touch(b.clone(), 0.0, 30.0).unwrap();
+    history.touch(a.clone(), 20.0, 60.0).unwrap();
+    let entries = history.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!((entries[0].path.as_str(), entries[0].position), (a.as_str(), 20.0));
+    assert_eq!(entries[1].path, b);
+    assert_eq!(RecentHistory::new(d.clone()).entries().len(), 2);
+    history.clear().unwrap();
+    assert!(RecentHistory::new(d).entries().is_empty());
+    assert!(resume_end_margin() > 0.0);
+}
+
+#[test]
 fn format_helpers_expose_the_core_lists() {
     assert!(video_extensions().contains(&"mp4".to_string()));
     assert!(audio_extensions().contains(&"mp3".to_string()));

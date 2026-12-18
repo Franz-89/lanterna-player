@@ -183,6 +183,17 @@ Port of the Windows About panel (`docs/windows-app-spec.md`, "About panel") with
 - **Shortcuts panel** (F1 or Aiuto > "Scorciatoie da tastiera", F1 or Esc closes): the same in-window panel as Windows (`ShortcutsModel.swift`, `ShortcutsPanelView.swift`): glass layer with a second coat of tint, width up to 1000 and inset 12 from the window edges, topics as columns that fit the width, descriptions left and key caps right (modifiers ⌃ ⌥ ⇧ ⌘ as separate caps, VoiceOver reads "⌘+O: Apri file" with arrows as words), scrolling with wheel, arrows, Page Up/Down, Home/End when it does not fit. It covers the video instead of squeezing it. It takes the settings / About overlay slot (opening one swaps the other). No "Keyboard focus" topic: the Mac has no focus ring on the bar.
 - **Confirmation dialogs**: `ConfirmDialog` shows a native `NSAlert` forced to the dark appearance, with the application name as title, the same texts and the same OK/Annulla and Sì/No buttons as Windows. Nothing on the Mac asks for confirmation yet (casting, where Windows uses them, comes later); debug builds show the dialogs with `Lanterna --debug-ask [--debug-lang=xx]` and the panel opens by itself with `--debug-shortcuts`.
 
+## Common functions (step 38, Windows 3.P)
+
+- Delays: G / H move the subtitle delay by 100 ms, ⇧G / ⇧H the audio delay by 50 ms; a message shows the signed value; the core saves it per file. The Audio and Subtitles menus show "Ritardo: value" and "Azzera ritardo".
+- Subtitle size (Small to Extra large) and dark background are in the Subtitles menu and the settings. Repeat (Off, File, Folder) is in Playback and cycles with ⌘R; folder repeat is the core playlist wrapping, the shell restarts it at end of file. D toggles clearer dialogue.
+- Output device: Audio > Output device lists mpv's `audio-device-list`, first entry the system default. A remembered device that is gone falls back to the default with a message; the setting is kept.
+- Recent files: the core list (`recent.json`) feeds the start screen ("Continue watching", up to 5 unfinished files that fit, thumbnails, progress, no lantern when shown) and File > Open Recent. Setting "Remember recent files"; off clears the list.
+- Several files opened together (panel, drop, Finder) become one playlist in the order received.
+- Settings panel groups: Playback, Audio, Subtitles, Window (rows that exist on the Mac).
+- Differences: menu keys of G/H/D are not drawn on menu lines (shown in the F1 panel); rows of "Continue watching" take the pointer and VoiceOver but not the Tab key.
+- Bridge: saving settings keeps the core fields the Mac does not mirror.
+
 ## Audio files (step 31)
 
 - **Kind**: decided once per file by the core (`MediaInfo.kind`, from the tracks: a cover is not a video). `MediaFiles` (`MediaFiles.swift`) wraps the core lists (`videoExtensions()`, `audioExtensions()`, `mediaKindOfPath`); the extension only picks the open panel filter, dropped files and the document types.
