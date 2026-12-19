@@ -1,0 +1,45 @@
+---
+type: Agent Card
+title: Accessibility
+description: Exposes the custom-drawn player controls to screen readers (UI Automation, VoiceOver, AT-SPI) with shared names, roles, values and announcements.
+tags: [accessibility, uia, voiceover, at-spi, screen-reader]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:42:44+01:00
+covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
+src_hash: d8524a4b72cc
+---
+PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
+ENTRY:
+- Windows: `uia::answer_root` on `WM_GETOBJECT` (window/wndproc.rs, installer window/accessibility.rs) → `RootProvider` / `ElementProvider` (windows/src/a11y/uia.rs) → `App::uia_*` (a11y/bridge.rs).
+- Linux: `Layer::start_a11y` (controls/layer.rs) builds `Tree` (linux/src/a11y/tree.rs) lazily; `describe` (spec.rs) makes the `Spec` list from the layer `Model`.
+- macOS: no central tree; views are real `NSView`s with accessibility properties. `NSView.panelElement` (a11y/ActionAccessibilityElement.swift) makes stand-ins for drawn parts; `Announcer.say` speaks messages.
+FLOW:
+1. Model change → snapshot of exposed elements (name, role, rect, enabled, focus, range, toggle, selected, value).
+2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range`. Events: `events::changes(before, after)` → `uia::raise_name_changed/value_changed/toggle_changed`; structure/focus raised by panels/overlay.rs and playlist_ui.rs.
+3. Linux: `describe` → `Tree` pushes only changed specs to GTK accessible objects (nodes.rs); screen reader value set → `a11y_value` (value.rs) → same path as pointer drag.
+4. On-screen message (OSD) → announcement on all three (below).
+DATA:
+- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist* panes, rows, segments, list items. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
+- Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..100 % (muted = 0; max 130 while playing locally, `volume_max`: 100 while casting). Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
+CONTRACT:
+- Announcement priority is one shared rule: every message is queued after current speech, never interrupts, errors included. Windows `Processing::Queued` (`osd_notification`, events.rs) via `UiaRaiseNotificationEvent`; macOS `NSAccessibilityPriorityLevel.medium`; Linux `Priority::Medium` (`announcement`, announce.rs).
+- Windows kit `uia` (windows/kit/src/a11y/uia.rs: `options`, `answer_root`, `clients_are_listening`, `null`, `unavailable`) is shared with the installer's own provider (windows/setup/src/ui/window/accessibility.rs).
+- Windows UIA events: name change; range value only when the rounded number changes (a ticking seek bar must not flood); toggle change.
+RULES:
+- Nothing built or raised without a listener: Windows skips events unless `clients_are_listening()`; the first sync only records state. Linux builds nothing until AT asks for children or the focus ring first moves.
+- Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).
+- No announcement for an empty message; Linux also none while a slider is dragged with the pointer (screen reader reads the value itself); macOS announces only the final volume value of a drag.
+- Controls stay in the tree while hidden (fade/auto-hide only change opacity). macOS auto-hide keeps controls shown while VoiceOver runs (`AutoHide.Situation.assistiveTechnology`), assistive focus shows them.
+- Linux: setting a slider value above 0 unmutes, as keys do. While Orca sits on the seek bar of a playing video the value is held and re-sent on a jump, otherwise Orca reads the time every second.
+  Per platform (why):
+- Windows: providers are thin (id + ask `App`), created with COM threading so UIA calls run on the UI thread between messages; `query` fails the call when the app is busy/gone. Offscreen flag marks hidden bar controls.
+- Linux: GTK only gives AT-SPI actions to widgets, so drawn controls have none; Space/Enter on the focused control presses it (`Layer::connect_a11y_activate`). GTK >= 4.10 non-widget accessibles. Hidden controls are removed children and return as the same object (GTK reports everything as showing; no offscreen).
+- macOS: `NSAccessibilityElement` stand-ins need `screenFrame(of:)` because flipped views mirror frames. Announcements are the only way a message reaches a blind user there. The video area is an element "Video: <title>" (`VideoAreaView`).
+- macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.
+GOTCHAS:
+- Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
+- Linux Orca stays on a control after the bar hides; `Tree` keeps the last focused control until another takes focus or the window deactivates.
+- Tests: windows a11y/*/tests.rs (pure), linux a11y/tests.rs (`describe`, `announcement`), macOS AccessibilityTests.swift (sink `Announcer.sink`). Real screen reader sessions are not covered.
+CHANGE: new control → Windows `ElemId` + `uia_info/children/parent` + bridge file of its panel; Linux `Key` + `describe`; macOS set label/role on its view. New message path → call `uia_announce` / `announcement` / `Announcer.say`.
+SEE: features/controls-bottom-bar, features/i18n, features/settings-core
