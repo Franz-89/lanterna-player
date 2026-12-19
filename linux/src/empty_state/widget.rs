@@ -135,11 +135,16 @@ mod imp {
                 Font::EMPTY_HINT,
                 theme::TEXT_DIM,
             );
-            self.draw_button(&p, l.button, self.focus_item.get() == 0);
+            self.draw_button(&p, l.button, self.focus_index() == 0);
         }
     }
 
     impl Empty {
+        /// The part with the keyboard focus, kept on a row that is still shown.
+        pub fn focus_index(&self) -> usize {
+            clamp_focus(self.focus_item.get(), self.shown_rows().len())
+        }
+
         /// The rows that fit in the window now.
         pub fn shown_rows(&self) -> Vec<RecentEntry> {
             let obj = self.obj();
@@ -164,7 +169,7 @@ mod imp {
                 theme::TEXT_DIM,
             );
             let keyboard = self.obj().has_visible_focus();
-            let focus = self.focus_item.get();
+            let focus = self.focus_index();
             let images = self.images.borrow();
             for (i, (r, entry)) in l.rows.iter().zip(rows).enumerate() {
                 let bg = if self.pressed_row.get() == Some(i) {
@@ -320,7 +325,7 @@ impl Empty {
 
     /// The part with the keyboard focus (the button when that row is not shown any more).
     fn focused_rect(&self) -> Rect {
-        let item = self.imp().focus_item.get();
+        let item = self.imp().focus_index();
         match (item, self.recent_now()) {
             (n, Some(l)) if n > 0 => l.rows.get(n - 1).copied().unwrap_or(l.button),
             _ => self.button_rect(),
@@ -351,7 +356,7 @@ impl Empty {
 
     /// Space and Enter: what the part with the focus does.
     fn activate_focus(&self) {
-        match self.imp().focus_item.get() {
+        match self.imp().focus_index() {
             0 => self.activate_open(),
             n => self.activate_row(n - 1),
         }
@@ -424,9 +429,9 @@ impl Empty {
         let next = if !self.has_focus() {
             if backwards { parts - 1 } else { 0 }
         } else if backwards {
-            (imp.focus_item.get() + parts - 1) % parts
+            (imp.focus_index() + parts - 1) % parts
         } else {
-            (imp.focus_item.get() + 1) % parts
+            (imp.focus_index() + 1) % parts
         };
         imp.focus_item.set(next);
         self.grab_focus();
@@ -438,7 +443,7 @@ impl Empty {
     fn step_focus(&self, down: bool) {
         let imp = self.imp();
         let last = imp.shown_rows().len();
-        let now = imp.focus_item.get();
+        let now = imp.focus_index();
         let next = if down {
             (now + 1).min(last)
         } else {
@@ -455,7 +460,7 @@ impl Empty {
     /// The accessible name follows the part with the focus: "Open file" or the name of the row.
     fn sync_accessible_name(&self) {
         let imp = self.imp();
-        let name = match imp.focus_item.get() {
+        let name = match imp.focus_index() {
             0 => i18n::open_file().to_owned(),
             n => imp
                 .shown_rows()

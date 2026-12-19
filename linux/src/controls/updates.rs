@@ -126,6 +126,8 @@ impl Inner {
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
         self.cast_file_loaded(&info.path);
         self.video.new_file();
+        // A subtitle track id belongs to its file: the CC key must not reuse the previous one.
+        self.s.borrow_mut().last_subtitle = None;
         self.stop_recent_thumbs();
         // mpv would keep a forced ratio for the next file, however it was opened (the folder
         // keys do not go through `Update::Opening`): the menu starts from "Auto" again.

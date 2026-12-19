@@ -394,3 +394,16 @@ fn caps_name_the_modifier_first() {
         .collect();
     assert_eq!(zoom[0], zoom[1], "+ and = show the same cap");
 }
+
+#[test]
+fn empty_state_keeps_plain_up_and_down() {
+    use gtk::gdk;
+    let none = gdk::ModifierType::empty();
+    assert!(commands::empty_state_owns_arrows(gdk::Key::Up, none));
+    assert!(commands::empty_state_owns_arrows(gdk::Key::KP_Down, none));
+    assert!(!commands::empty_state_owns_arrows(
+        gdk::Key::Up,
+        gdk::ModifierType::CONTROL_MASK
+    ));
+    assert!(!commands::empty_state_owns_arrows(gdk::Key::Left, none));
+}
