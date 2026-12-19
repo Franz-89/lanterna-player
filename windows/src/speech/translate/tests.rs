@@ -1,4 +1,45 @@
 use super::*;
+use super::super::models;
+use super::super::logic;
+use super::super::gpu;
+use super::super::TranslateEvent;
+use super::super::TFail;
+use super::super::Dirs;
+use crate::strings;
+use lanterna_core::speech::catalog;
+use lanterna_core::speech::cache_key_for_file;
+use crate::speech::models::Why;
+use lanterna_core::speech::catalog::TranslationModel;
+use lanterna_core::speech::catalog::TranslationChoice;
+use lanterna_core::speech::source::TrackSource;
+use lanterna_core::speech::SubtitleCache;
+use crate::speech::procs::ServerSlot;
+use crate::speech::procs::Server;
+use crate::speech::models::Plan;
+use crate::speech::models::Placement;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+use crate::speech::gpu::Hardware;
+use crate::speech::coord::Feed;
+use crate::video::engine::Events;
+use std::time::Duration;
+use lanterna_core::speech::Cue;
+use crate::speech::models::CpuState;
+use lanterna_core::speech::catalog::CpuCheck;
+use crate::video::engine::CoreEvent;
+use lanterna_core::speech::catalog::Component;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use super::text::unavailable_outcome;
+use super::session::translate;
+use super::run::run;
+use super::run::finish_with_calibration;
+use super::run::finish_setup;
+use super::backend::delete_model_after_stopping_server;
+use super::backend::cleanup_legacy_if_verified;
+use super::backend::Backend;
 use crate::strings::Lang;
 
 #[test]
@@ -50,36 +91,36 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
 
 fn gpu_hardware() -> Arc<Hardware> {
     Arc::new(Hardware {
-        gpu: super::gpu::GpuInfo {
+        gpu: crate::speech::gpu::GpuInfo {
             kind: logic::Gpu::Discrete,
             name: "Test GPU".into(),
-            vram: 12 * super::gpu::GIB,
+            vram: 12 * crate::speech::gpu::GIB,
             index: 0,
         },
-        cpu: super::gpu::CpuInfo {
+        cpu: crate::speech::gpu::CpuInfo {
             name: "Test CPU".into(),
             logical: 8,
             avx2: true,
-            ram_total: 16 * super::gpu::GIB,
+            ram_total: 16 * crate::speech::gpu::GIB,
         },
     })
 }
 
 fn unfit_hardware() -> Arc<Hardware> {
     Arc::new(Hardware {
-        gpu: super::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
-        cpu: super::gpu::CpuInfo { name: "Old CPU".into(), logical: 2, avx2: false, ram_total: 2 * super::gpu::GIB },
+        gpu: crate::speech::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
+        cpu: crate::speech::gpu::CpuInfo { name: "Old CPU".into(), logical: 2, avx2: false, ram_total: 2 * crate::speech::gpu::GIB },
     })
 }
 
 fn cpu_hardware() -> Arc<Hardware> {
     Arc::new(Hardware {
-        gpu: super::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
-        cpu: super::gpu::CpuInfo {
+        gpu: crate::speech::gpu::GpuInfo { kind: logic::Gpu::None, name: String::new(), vram: 0, index: 0 },
+        cpu: crate::speech::gpu::CpuInfo {
             name: "AMD Ryzen 5 3600".into(),
             logical: 12,
             avx2: true,
-            ram_total: 16 * super::gpu::GIB,
+            ram_total: 16 * crate::speech::gpu::GIB,
         },
     })
 }
