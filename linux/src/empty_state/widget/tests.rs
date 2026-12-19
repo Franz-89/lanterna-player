@@ -185,3 +185,12 @@ pub(crate) fn render_png(dir: &str) {
         "settings-groups",
     );
 }
+
+#[test]
+fn focus_stays_on_a_row_that_is_still_shown() {
+    assert_eq!(clamp_focus(0, 3), 0);
+    assert_eq!(clamp_focus(2, 3), 2);
+    // Row 3 had the focus, then the window shrank to two rows.
+    assert_eq!(clamp_focus(3, 2), 2);
+    assert_eq!(clamp_focus(3, 0), 0);
+}

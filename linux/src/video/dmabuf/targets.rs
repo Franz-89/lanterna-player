@@ -240,7 +240,9 @@ impl Targets {
             let fd = dup(self.egl.display, sync);
             destroy(self.egl.display, sync);
             if fd < 0 {
-                return false;
+                // EGL gives no descriptor for a fence that has already signalled: nothing to
+                // wait for on this frame, and the next one may still need the fence.
+                return true;
             }
             OwnedFd::from_raw_fd(fd)
         };

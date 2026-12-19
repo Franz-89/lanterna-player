@@ -57,6 +57,15 @@ fn mods_of(state: gdk::ModifierType) -> Mods {
     }
 }
 
+/// Up and Down without Ctrl or Alt: the keys the empty state uses to move between its rows.
+pub(crate) fn empty_state_owns_arrows(key: gdk::Key, state: gdk::ModifierType) -> bool {
+    !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+        && matches!(
+            key,
+            gdk::Key::Up | gdk::Key::Down | gdk::Key::KP_Up | gdk::Key::KP_Down
+        )
+}
+
 impl Inner {
     /// A key went down on the window. Returns whether it was used.
     pub(crate) fn on_key(
@@ -84,6 +93,15 @@ impl Inner {
         let Some(k) = to_key(key, keycode) else {
             return glib::Propagation::Proceed;
         };
+        // Up and Down walk the rows of the empty state when it has the keyboard focus: its own
+        // handler needs them, not the volume.
+        if !self.s.borrow().wanted
+            && self.empty.is_shown()
+            && self.empty.has_focus()
+            && empty_state_owns_arrows(key, state)
+        {
+            return glib::Propagation::Proceed;
+        }
         let (wanted, focus) = {
             let s = self.s.borrow();
             (s.wanted, s.focus.is_some())

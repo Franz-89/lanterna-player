@@ -158,10 +158,16 @@ pub fn build(
     let attach_overlay = overlay.clone();
     let reveal_empty = empty.clone();
     let paint_sizing = sizing.clone();
+    let hooked = Cell::new(false);
     window.connect_map(move |window| {
+        // Every map would add one more handler to the same clock: the first paint happens once.
+        if hooked.get() {
+            return;
+        }
         let Some(clock) = window.frame_clock() else {
             return;
         };
+        hooked.set(true);
         let (window, sizing) = (window.clone(), paint_sizing.clone());
         let (fired, on_first_paint) = (fired.clone(), on_first_paint.clone());
         let (overlay, video) = (attach_overlay.clone(), video.clone());
