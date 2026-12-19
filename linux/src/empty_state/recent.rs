@@ -10,10 +10,10 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use lanterna_core::recent::{ContinuePolicy, continue_position};
 use lanterna_core::{MediaInfo, PlaybackState, RecentEntry, RecentList};
 
-/// How many files "Continue watching" shows at most.
-pub const CONTINUE_LIMIT: usize = 5;
+pub use lanterna_core::recent::progress;
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -26,33 +26,9 @@ pub fn recent_name(path: &Path) -> String {
         .into_owned()
 }
 
-/// How far into the file the entry is, 0..=1; 0 when the numbers cannot be trusted.
-pub fn progress(entry: &RecentEntry) -> f32 {
-    if entry.duration > 0.0 && entry.duration.is_finite() && entry.position.is_finite() {
-        (entry.position / entry.duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    }
-}
-
-/// Seconds before the end from which a file counts as finished (the resume rules' end margin).
-fn end_margin() -> f64 {
-    lanterna_core::ResumeRules::default().end_margin
-}
-
-/// A file watched to the end has nothing to continue: it stays in "Open recent" only.
-pub fn is_finished(entry: &RecentEntry) -> bool {
-    progress(entry) >= 0.95
-        || (entry.position > 0.0
-            && entry.duration.is_finite()
-            && entry.position.is_finite()
-            && entry.duration - entry.position < end_margin())
-}
-
 /// Where "Continue watching" resumes the entry; `None` when it starts from the beginning.
 pub fn resume_position(entry: &RecentEntry) -> Option<f64> {
-    let progress = progress(entry);
-    (progress > 0.0 && !is_finished(entry)).then_some(entry.position)
+    continue_position(entry, ContinuePolicy::default())
 }
 
 /// Key of a row's thumbnail: the file and the position it shows, so a moved entry gets a new image.
@@ -65,12 +41,7 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 
 /// The rows of "Continue watching": unfinished files, newest first.
 pub fn continue_entries(entries: &[RecentEntry]) -> Vec<RecentEntry> {
-    entries
-        .iter()
-        .filter(|e| !is_finished(e))
-        .take(CONTINUE_LIMIT)
-        .cloned()
-        .collect()
+    lanterna_core::recent::continue_entries(entries, ContinuePolicy::default())
 }
 
 // ---------------------------------------------------------------------------------------------

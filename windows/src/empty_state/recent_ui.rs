@@ -11,7 +11,7 @@ use crate::app::{App, WM_RECENT_THUMBS};
 use crate::controls::osd::Osd;
 
 use crate::video::engine::{CoreEvent, Events};
-use crate::empty_state::empty::{CONTINUE_LIMIT, is_finished, resume_position};
+use crate::empty_state::empty::resume_position;
 use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::widgets::WidgetId;
 
@@ -89,7 +89,7 @@ fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
 
 /// The rows of Continue watching: unfinished files, newest first. Finished ones stay in Open recent.
 fn continue_entries(entries: &[RecentEntry]) -> Vec<RecentEntry> {
-    entries.iter().filter(|e| !is_finished(e)).take(CONTINUE_LIMIT).cloned().collect()
+    lanterna_core::recent::continue_entries(entries, lanterna_core::recent::ContinuePolicy::default())
 }
 
 impl App {

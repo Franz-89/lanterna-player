@@ -28,43 +28,8 @@ fn state(path: &str, position: f64, duration: f64) -> PlaybackState {
 }
 
 #[test]
-fn rows_use_file_names_and_valid_progress() {
-    let mut e = entry("Media/Films/A & B.mkv", 15.0, 60.0);
-    assert_eq!(recent_name(&e.path), "A & B.mkv");
-    assert_eq!(progress(&e), 0.25);
-    assert_eq!(resume_position(&e), Some(15.0));
-    e.position = 61.0;
-    assert_eq!(progress(&e), 1.0);
-    assert_eq!(resume_position(&e), None);
-    e.position = f64::NAN;
-    assert_eq!(progress(&e), 0.0);
-}
-
-#[test]
-fn finished_files_are_not_continued() {
-    let mut e = entry("a.mkv", 600.0, 3600.0);
-    assert!(!is_finished(&e));
-    e.position = 3580.0;
-    assert!(is_finished(&e));
-    assert_eq!(resume_position(&e), None);
-    e.position = 3500.0;
-    e.duration = 3700.0;
-    assert!(!is_finished(&e));
-    e.position = 0.0;
-    assert!(!is_finished(&e));
-}
-
-#[test]
-fn continue_watching_skips_finished_files_and_stops_at_five() {
-    let mut list: Vec<RecentEntry> = (0..8)
-        .map(|i| entry(&format!("{i}.mkv"), 10.0, 100.0))
-        .collect();
-    list[1].position = 99.0;
-    let names: Vec<String> = continue_entries(&list)
-        .iter()
-        .map(|e| recent_name(&e.path))
-        .collect();
-    assert_eq!(names, ["0.mkv", "2.mkv", "3.mkv", "4.mkv", "5.mkv"]);
+fn rows_use_file_names() {
+    assert_eq!(recent_name(&entry("Media/Films/A & B.mkv", 15.0, 60.0).path), "A & B.mkv");
 }
 
 #[test]

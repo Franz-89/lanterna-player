@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lanterna_core::RecentEntry;
+use lanterna_core::recent::{ContinuePolicy, continue_position};
 
 use crate::controls::bottom_bar::draw_widget;
 use crate::draw::gfx::{Canvas, Gfx, Result};
@@ -15,7 +16,12 @@ use crate::strings;
 use crate::theme;
 use crate::platform::util::Rect;
 
-pub const CONTINUE_LIMIT: usize = 5;
+pub use lanterna_core::recent::progress;
+
+/// Where Continue watching resumes the entry; `None` when it starts from the beginning.
+pub fn resume_position(entry: &RecentEntry) -> Option<f64> {
+    continue_position(entry, ContinuePolicy::default())
+}
 
 /// Key of a row's thumbnail: the file and the position it shows, so a moved entry gets a new image.
 pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
@@ -24,30 +30,6 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 
 pub fn recent_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
-}
-
-fn progress(entry: &RecentEntry) -> f32 {
-    if entry.duration > 0.0 && entry.duration.is_finite() && entry.position.is_finite() {
-        (entry.position / entry.duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    }
-}
-
-/// Seconds before the end from which a file counts as finished (the resume rules' end margin).
-fn end_margin() -> f64 {
-    lanterna_core::ResumeRules::default().end_margin
-}
-
-/// A file watched to the end has nothing to continue: it stays in Open recent only.
-pub fn is_finished(entry: &RecentEntry) -> bool {
-    progress(entry) >= 0.95
-        || (entry.position > 0.0 && entry.duration.is_finite() && entry.position.is_finite() && entry.duration - entry.position < end_margin())
-}
-
-pub fn resume_position(entry: &RecentEntry) -> Option<f64> {
-    let progress = progress(entry);
-    (progress > 0.0 && !is_finished(entry)).then_some(entry.position)
 }
 
 // Vertical layout, in DIPs, of the start screen with Continue watching: the title, the Open button

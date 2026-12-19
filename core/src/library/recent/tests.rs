@@ -86,3 +86,65 @@ fn corrupt_file_gives_empty_list() {
     std::fs::write(dir.path().join(RECENT_FILE), "broken!").unwrap();
     assert!(RecentList::load(dir.path()).entries.is_empty());
 }
+
+fn entry(path: &str, position: f64, duration: f64) -> RecentEntry {
+    RecentEntry { path: PathBuf::from(path), position, duration, opened_at: 1 }
+}
+
+#[test]
+fn rows_use_valid_progress() {
+    let policy = ContinuePolicy::default();
+    let mut e = entry("a.mkv", 15.0, 60.0);
+    assert_eq!(progress(&e), 0.25);
+    assert_eq!(continue_position(&e, policy), Some(15.0));
+    e.position = 61.0;
+    assert_eq!(progress(&e), 1.0);
+    assert_eq!(continue_position(&e, policy), None);
+    e.position = f64::NAN;
+    assert_eq!(progress(&e), 0.0);
+}
+
+#[test]
+fn finished_files_are_not_continued() {
+    let policy = ContinuePolicy::default();
+    let mut e = entry("a.mkv", 600.0, 3600.0);
+    assert!(!is_finished(&e, policy));
+    e.position = 3580.0;
+    assert!(is_finished(&e, policy));
+    assert_eq!(continue_position(&e, policy), None);
+    e.position = 3500.0;
+    e.duration = 3700.0;
+    assert!(!is_finished(&e, policy));
+    e.position = 0.0;
+    assert!(!is_finished(&e, policy));
+    assert_eq!(continue_position(&e, policy), None, "never started: nothing to resume");
+}
+
+#[test]
+fn the_end_margin_is_strict_and_comes_from_the_policy() {
+    let policy = ContinuePolicy { end_margin: 50.0, wide_progress: false };
+    let mut e = entry("a.mkv", 50.0, 100.0);
+    assert!(!is_finished(&e, policy), "exactly the margin left is not finished");
+    e.position = 50.5;
+    assert!(is_finished(&e, policy));
+}
+
+#[test]
+fn the_threshold_precision_is_a_policy() {
+    // 0.9499999999 rounds up to the f32 threshold but is below it as an f64.
+    let e = entry("a.mkv", 94.99999999, 100.0);
+    let narrow = ContinuePolicy { end_margin: 0.0, wide_progress: false };
+    assert!(is_finished(&e, narrow));
+    assert!(!is_finished(&e, ContinuePolicy { wide_progress: true, ..narrow }));
+}
+
+#[test]
+fn continue_watching_skips_finished_files_and_stops_at_five() {
+    let mut list: Vec<RecentEntry> = (0..8).map(|i| entry(&format!("{i}.mkv"), 10.0, 100.0)).collect();
+    list[1].position = 99.0;
+    let names: Vec<String> = continue_entries(&list, ContinuePolicy::default())
+        .iter()
+        .map(|e| e.path.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["0.mkv", "2.mkv", "3.mkv", "4.mkv", "5.mkv"]);
+}
