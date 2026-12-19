@@ -13,7 +13,7 @@ pub use lanterna_core::speech::catalog::{
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
 pub use lanterna_core::speech::process::server_env;
-pub use lanterna_core::speech::process::{llama_args, server_args, thread_count};
+pub use lanterna_core::speech::process::{llama_args_with_key, server_args, thread_count};
 pub use lanterna_core::speech::source::{
     TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec,
     is_local_file, shows_cached, translate_avail, translation_target,
@@ -43,7 +43,7 @@ pub fn missing_translation_components(
 
 /// A failure that retrying cannot fix: an answer that cannot be understood. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    lanterna_core::speech::translate::is_final(fail, &[])
+    lanterna_core::speech::translate::is_final(fail, &[401, 403, 404])
 }
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain

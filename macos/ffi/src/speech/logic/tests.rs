@@ -3,7 +3,7 @@ use lanterna_core::speech::catalog;
 
 #[test]
 fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
-    let line: Vec<_> = llama_args(Path::new("/m/g.gguf"), 8200)
+    let line: Vec<_> = llama_args(Path::new("/m/g.gguf"), 8200, None)
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
@@ -65,12 +65,34 @@ fn the_log_has_no_wording_of_its_own_and_only_an_unreadable_answer_is_final() {
             code: 401,
             body: String::new()
         }),
-        "status 401 (request refused)"
+        "status 401 (key refused)"
+    );
+    assert_eq!(
+        describe_failure(&E::Status {
+            code: 429,
+            body: String::new()
+        }),
+        "status 429 (no credit or too many requests)"
     );
     assert!(
         is_final(TranslateFail::Other)
-            && !is_final(TranslateFail::Server(401))
+            && is_final(TranslateFail::Server(401))
+            && is_final(TranslateFail::Server(403))
+            && is_final(TranslateFail::Server(404))
+            && !is_final(TranslateFail::Server(500))
             && !is_final(TranslateFail::Network)
+    );
+}
+
+#[test]
+fn the_translation_server_gets_a_key_only_when_one_is_given() {
+    let line: Vec<_> = llama_args(Path::new("/m/g.gguf"), 8200, Some("k3y"))
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        line.join(" ").ends_with("--no-webui --api-key k3y"),
+        "{line:?}"
     );
 }
 

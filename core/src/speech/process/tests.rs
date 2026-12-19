@@ -399,3 +399,67 @@ fn the_first_line_ffmpeg_complains_about_reaches_the_failure_text() {
         "{err:?}"
     );
 }
+
+#[test]
+fn the_translation_server_can_get_an_api_key() {
+    let line: Vec<_> =
+        llama_args_with_key(Path::new("/m/g.gguf"), 8200, Placement::Gpu, 6, Some("abc"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+    assert_eq!(&line[line.len() - 2..], ["--api-key", "abc"]);
+    assert!(!args(Placement::Gpu, 6).contains("--api-key"));
+}
+
+#[test]
+fn api_keys_are_long_hex_and_differ() {
+    let (a, b) = (generate_api_key(), generate_api_key());
+    assert_eq!(a.len(), 32);
+    assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(a, b);
+}
+
+#[test]
+fn a_start_whose_port_was_taken_is_repeated_on_another_port() {
+    let mut ports = Vec::new();
+    let got = start_with_fresh_port(3, |port| {
+        ports.push(port);
+        if ports.len() < 3 {
+            Err(PortStartError::<()>::PortTaken)
+        } else {
+            Ok(port)
+        }
+    });
+    assert_eq!(got, Ok(ports[2]));
+    assert_eq!(ports.len(), 3);
+}
+
+#[test]
+fn a_start_that_loses_every_port_or_fails_otherwise_stops() {
+    let mut tries = 0;
+    let got: Result<u16, _> = start_with_fresh_port(2, |_| {
+        tries += 1;
+        Err(PortStartError::<()>::PortTaken)
+    });
+    assert_eq!((got, tries), (Err(PortStartError::PortTaken), 2));
+    let mut tries = 0;
+    let got: Result<u16, _> = start_with_fresh_port(3, |_| {
+        tries += 1;
+        Err(PortStartError::Failed("boom"))
+    });
+    assert_eq!((got, tries), (Err(PortStartError::Failed("boom")), 1));
+}
+
+#[test]
+fn a_port_counts_as_ours_only_when_the_child_lives_and_something_holds_it() {
+    let settle = Duration::from_millis(30);
+    // The child died (could not bind: an impostor holds the port).
+    let impostor = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let taken = impostor.local_addr().unwrap().port();
+    assert!(!confirm_port_is_ours(taken, || true, settle));
+    // The child lives and the port is held (by it).
+    assert!(confirm_port_is_ours(taken, || false, settle));
+    // The child lives but nothing holds the port.
+    drop(impostor);
+    assert!(!confirm_port_is_ours(taken, || false, settle));
+}

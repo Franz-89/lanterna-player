@@ -177,6 +177,7 @@ fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, duration:
 fn local_backend(port: u16) -> Backend {
     Backend {
         port: Some(port),
+        key: None,
         fixed_port: true,
     }
 }
@@ -316,6 +317,7 @@ fn calibrate_against(body: String, overridden: bool) -> (TOutcome, Vec<(Option<C
     let (port, served) = chat_server(1, move |_| format!("RAW {body}"));
     let mut backend = Backend {
         port: None,
+        key: None,
         fixed_port: true,
     };
     let outcome = finish_with_calibration(
@@ -325,7 +327,7 @@ fn calibrate_against(body: String, overridden: bool) -> (TOutcome, Vec<(Option<C
         &mut backend,
         models::CALIBRATION_MAX_SECS,
         overridden,
-        |_, _| Ok(port),
+        |_, _| Ok((port, None)),
         |_, _, _| panic!("a verdict that was not reached must not ask to delete"),
     );
     served.join().unwrap();
@@ -910,6 +912,7 @@ fn calibration_reuses_the_server_on_success() {
     let mut starts = 0usize;
     let mut backend = Backend {
         port: None,
+        key: None,
         fixed_port: true,
     };
     let outcome = finish_with_calibration(
@@ -922,7 +925,7 @@ fn calibration_reuses_the_server_on_success() {
         |_cfg, p| {
             assert_eq!(p, plan);
             starts += 1;
-            Ok(port)
+            Ok((port, None))
         },
         |_, _, _| panic!("passing calibration must not ask to delete"),
     );
@@ -951,6 +954,7 @@ fn calibration_reuses_the_server_on_success() {
     let (bad_port, bad_served) = chat_server(1, |_| "RAW not-json".into());
     let mut bad_backend = Backend {
         port: None,
+        key: None,
         fixed_port: true,
     };
     let bad_outcome = finish_with_calibration(
@@ -960,7 +964,7 @@ fn calibration_reuses_the_server_on_success() {
         &mut bad_backend,
         models::CALIBRATION_MAX_SECS,
         false,
-        |_, _| Ok(bad_port),
+        |_, _| Ok((bad_port, None)),
         |_, _, _| panic!("aborted calibration must not ask to delete"),
     );
     bad_served.join().unwrap();
@@ -1008,6 +1012,7 @@ fn the_model_is_deleted_only_after_the_server_has_stopped() {
     slot.set(Server::start(&ping, &args, &[], Some(held)).unwrap());
     let mut backend = Backend {
         port: Some(9999),
+        key: None,
         fixed_port: false,
     };
 

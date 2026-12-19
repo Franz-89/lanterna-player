@@ -375,13 +375,20 @@ fn the_local_engine_starts_and_answers() {
         );
         return;
     };
-    let port = super::procs::free_port().unwrap();
+    let port = lanterna_core::speech::process::free_port().unwrap();
+    let key = lanterna_core::speech::process::generate_api_key();
     let slot = ServerSlot::default();
     let began = Instant::now();
     slot.set(
         super::procs::Server::start(
             &exe,
-            &super::logic::llama_args(&model, port, super::models::Placement::Gpu, 4),
+            &super::logic::llama_args_with_key(
+                &model,
+                port,
+                super::models::Placement::Gpu,
+                4,
+                Some(&key),
+            ),
             &[],
             None,
         )
@@ -400,7 +407,8 @@ fn the_local_engine_starts_and_answers() {
         Arc::new(LocalHttp),
         &format!("http://127.0.0.1:{port}"),
         "gemma",
-    );
+    )
+    .with_api_key(&key);
     client.timeout = Duration::from_secs(120);
     let answer = client
         .complete("Reply with the single word: OK", 8)

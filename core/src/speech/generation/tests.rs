@@ -30,6 +30,9 @@ struct Fake<'a> {
     extract: ExtractScript<'a>,
     transcribe: TranscribeScript<'a>,
     calls: usize,
+    /// How many times the run asked to go on the processor, and for each start whether it had.
+    cpu_requests: usize,
+    start_on_cpu: Vec<bool>,
 }
 
 fn speech(text: &str) -> Transcript {
@@ -57,6 +60,8 @@ impl<'a> Fake<'a> {
             extract: Box::new(|_, _| Ok(b"wav".to_vec())),
             transcribe: Box::new(|_, _| Ok(speech("hello"))),
             calls: 0,
+            cpu_requests: 0,
+            start_on_cpu: Vec::new(),
         }
     }
 }
@@ -64,11 +69,16 @@ impl<'a> Fake<'a> {
 impl GenerationRuntime for Fake<'_> {
     fn start_server(&mut self) -> Result<u16, StartFailure> {
         self.started += 1;
+        self.start_on_cpu.push(self.cpu_requests > 0);
         self.starts.pop_front().unwrap_or(Ok(4000))
     }
 
     fn stop_server(&mut self) {
         self.killed += 1;
+    }
+
+    fn fallback_to_cpu(&mut self) {
+        self.cpu_requests += 1;
     }
 
     fn extract(
@@ -424,6 +434,23 @@ fn one_failed_recognition_restarts_the_server_and_two_in_a_row_fail_the_run() {
         [(0.0, 30.0), (0.0, 30.0)],
         "the same chunk is tried again"
     );
+}
+
+#[test]
+fn the_server_restarted_after_a_failed_request_starts_on_the_processor() {
+    let setup = Setup::new();
+    let config = setup.config(75.0, None, WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    fake.transcribe = Box::new(|index, _| {
+        if index == 0 {
+            Err(SpeechError::Timeout)
+        } else {
+            Ok(speech("hello"))
+        }
+    });
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(outcome, GenerationOutcome::Complete);
+    assert_eq!(fake.start_on_cpu, [false, true]);
 }
 
 #[test]

@@ -319,7 +319,7 @@ fn cache_lookup_finds_only_the_requested_translation_with_cues() {
 }
 
 #[test]
-fn a_server_that_keeps_failing_ends_the_translation_after_three_tries() {
+fn a_refused_key_ends_the_translation_at_the_first_answer() {
     let dir = tempfile::tempdir().unwrap();
     let srt = dir.path().join("a.srt");
     std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
@@ -330,12 +330,12 @@ fn a_server_that_keeps_failing_ends_the_translation_after_three_tries() {
         Source::Track(TrackSource::Srt(srt)),
         60.0,
     );
-    let (port, served) = chat_server(3, |_| r#"401 {"error":{"message":"refused"}}"#.into());
+    let (port, served) = chat_server(1, |_| r#"401 {"error":{"message":"refused"}}"#.into());
     assert_eq!(
         on(&cfg, port),
         TOutcome::Failed(TFail::Service(logic::TranslateFail::Server(401)))
     );
-    assert_eq!(served.join().unwrap(), 3);
+    assert_eq!(served.join().unwrap(), 1);
 }
 
 /// A generated entry with the lines of `0..60` s of a 100 s file; the generation is not running.

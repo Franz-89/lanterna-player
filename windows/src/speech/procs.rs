@@ -19,8 +19,8 @@ use windows::Win32::System::JobObjects::{
 };
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
+pub use lanterna_core::speech::process::ExtractError;
 use lanterna_core::speech::process::{ChunkRequest, ManagedChild, extract_chunk_cancellable};
-pub use lanterna_core::speech::process::{ExtractError, free_port};
 
 /// A job object whose processes are all killed when the last handle closes, so a crash of
 /// Lanterna cannot leave a recognizer behind.
@@ -125,6 +125,19 @@ impl Server {
         Ok(Server { child, _job: job })
     }
 
+    /// Kills the process now and waits for it on a thread of its own, so the caller (the window's
+    /// thread when a run is cancelled) never blocks on a child that is slow to die.
+    pub fn kill_detached(mut self) {
+        let _ = self.child.kill();
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-reaper".into())
+            .spawn(move || drop(self));
+        if let Err(e) = spawned {
+            // The closure (and the server in it) was dropped on this thread: it waited there.
+            log::warn!("speech: cannot start the reaper thread: {e}");
+        }
+    }
+
     /// The process has ended (crashed or was killed).
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
@@ -145,15 +158,15 @@ impl Drop for Server {
 }
 
 impl ManagedChild for Server {
-    // Dropping a server terminates its job and waits for the exit, and the slot stays locked meanwhile.
-    const WAITS_FOR_EXIT: bool = true;
+    // A kill through the slot waits on a thread of its own; only `stop_and_wait` waits for the exit.
+    const WAITS_FOR_EXIT: bool = false;
 
     fn exited(&mut self) -> bool {
         Server::exited(self)
     }
 
     fn kill(self) {
-        drop(self);
+        self.kill_detached();
     }
 }
 

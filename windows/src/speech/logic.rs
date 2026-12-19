@@ -12,7 +12,9 @@ pub use lanterna_core::speech::catalog::{
     cleanup_legacy, legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
-pub use lanterna_core::speech::process::{llama_args, server_args, server_env, thread_count};
+pub use lanterna_core::speech::process::{
+    llama_args_with_key, server_args, server_env, thread_count,
+};
 pub use lanterna_core::speech::source::{
     TranslateAvail, audio_stream_index, follows_audio, has_audio, is_image_codec, translate_avail,
     translation_target,

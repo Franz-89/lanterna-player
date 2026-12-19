@@ -10,8 +10,8 @@ use super::config::check_cache;
 use super::config::phase;
 use super::config::send;
 use super::config::stopped;
-use super::session::start_llama;
 use super::session::translate_with;
+use super::session::{Started, start_llama};
 use super::text::calibration_slow_text;
 use super::text::confirm_text;
 use super::text::unavailable_outcome;
@@ -188,7 +188,7 @@ pub(crate) fn finish_with_calibration(
     backend: &mut Backend,
     limit: f64,
     overridden: bool,
-    mut start_server: impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    mut start_server: impl FnMut(&Config, Plan) -> Result<Started, TOutcome>,
     ask_delete: impl FnOnce(f64, f64, u64) -> bool,
 ) -> TOutcome {
     if stopped(cfg) {
@@ -218,7 +218,7 @@ fn calibrate_cpu(
     backend: &mut Backend,
     limit: f64,
     overridden: bool,
-    start_server: &mut impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    start_server: &mut impl FnMut(&Config, Plan) -> Result<Started, TOutcome>,
     ask_delete: impl FnOnce(f64, f64, u64) -> bool,
 ) -> Result<(), TOutcome> {
     send(
@@ -234,6 +234,9 @@ fn calibrate_cpu(
         &format!("http://127.0.0.1:{port}"),
         plan.model.id(),
     );
+    if let Some(key) = &backend.key {
+        client = client.with_api_key(key);
+    }
     client.timeout = Duration::from_secs(180);
     let outcome = match run_cpu_calibration(&client, &cfg.target_name, limit, &cfg.stop) {
         CalibrationRun::Cancelled => return Err(TOutcome::Cancelled),
@@ -298,7 +301,7 @@ fn finish_setup_with(
     cfg: &Config,
     plan: Plan,
     backend: &mut Backend,
-    start_server: impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    start_server: impl FnMut(&Config, Plan) -> Result<Started, TOutcome>,
 ) -> TOutcome {
     if stopped(cfg) {
         return TOutcome::Cancelled;

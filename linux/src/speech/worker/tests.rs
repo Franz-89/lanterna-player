@@ -192,6 +192,33 @@ fn a_server_that_quits_on_the_processor_is_not_started_again() {
 }
 
 #[test]
+fn after_a_failed_request_every_later_server_starts_on_the_processor() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine {
+        exe: stub_server(dir.path(), false),
+        gpu: true,
+    };
+    let cfg = server_config(dir.path());
+    let mut runtime = Runtime {
+        cfg: &cfg,
+        engine: &engine,
+        model: WhisperModel::Small,
+        gpu: Gpu::Discrete,
+        cpu_only: false,
+    };
+    runtime.fallback_to_cpu();
+    let done = Arc::new(AtomicBool::new(false));
+    let answered = answer_health(dir.path().to_path_buf(), done.clone());
+    let started = runtime.start_server();
+    done.store(true, Ordering::SeqCst);
+    let served = answered.join().unwrap();
+    let calls = calls(dir.path());
+    assert!(matches!(calls.as_slice(), [c] if has_ng(c)), "{calls:?}");
+    assert_eq!(started.ok(), served);
+    cfg.slot.kill();
+}
+
+#[test]
 fn a_stopped_handle_kills_the_server_slot() {
     let handle = Handle::new();
     assert!(!handle.stop.load(Ordering::SeqCst));

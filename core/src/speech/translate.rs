@@ -212,6 +212,8 @@ pub struct ChatClient {
     pub base_url: String,
     pub model: String,
     pub timeout: Duration,
+    /// The key the server was started with (`--api-key`), sent as `Authorization: Bearer <key>`.
+    pub api_key: Option<String>,
 }
 
 impl ChatClient {
@@ -221,7 +223,14 @@ impl ChatClient {
             base_url: base_url.to_string(),
             model: model.to_string(),
             timeout: Duration::from_secs(120),
+            api_key: None,
         }
+    }
+
+    /// Sends `Authorization: Bearer <key>` with every request.
+    pub fn with_api_key(mut self, key: &str) -> Self {
+        self.api_key = Some(key.to_string());
+        self
     }
 
     /// One user message in, the answer text out.
@@ -232,9 +241,14 @@ impl ChatClient {
     /// Like [`Self::complete`], saying whether the answer was cut short.
     pub fn complete_reply(&self, prompt: &str, max_tokens: u32) -> Result<ChatReply, SpeechError> {
         let body = chat_body(&self.model, prompt, max_tokens);
+        let headers: Vec<(String, String)> = self
+            .api_key
+            .iter()
+            .map(|k| ("Authorization".to_string(), format!("Bearer {k}")))
+            .collect();
         let response = self
             .transport
-            .post_json(&chat_url(&self.base_url), &[], &body, self.timeout)?
+            .post_json(&chat_url(&self.base_url), &headers, &body, self.timeout)?
             .error_for_status()?;
         parse_chat_reply(&response.body)
     }

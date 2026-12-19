@@ -406,9 +406,6 @@ impl SpeechController {
                 .message(SpeechMessage::DeleteBusy, SpeechSeverity::Warning);
             return;
         }
-        // A run that only waits (for the playback, for the text) goes away with its server.
-        self.shared.cancel_speech(false);
-        self.shared.cancel_translate(false);
         if std::mem::replace(&mut lock(&self.shared.inner).deleting, true) {
             return;
         }
@@ -424,6 +421,25 @@ impl SpeechController {
             events.push(SpeechEvent::ModelsDeleted(None));
             return;
         }
+        // The runs are stopped only now that the user agreed: a run that only waits (for the
+        // playback, for the text) goes away with its server. One that began working while the
+        // question was open keeps its models.
+        let (speech_phase, translate_phase) = {
+            let inner = lock(&self.shared.inner);
+            (
+                inner.run.as_ref().map(|r| r.phase),
+                inner.t_run.as_ref().map(|r| r.phase),
+            )
+        };
+        if logic::models_busy(speech_phase, translate_phase) {
+            self.shared
+                .host
+                .message(SpeechMessage::DeleteBusy, SpeechSeverity::Warning);
+            events.push(SpeechEvent::ModelsDeleted(None));
+            return;
+        }
+        self.shared.cancel_speech(false);
+        self.shared.cancel_translate(false);
         let root = self.shared.dirs.models.clone();
         let spawned = std::thread::Builder::new()
             .name("lanterna-speech-delete".into())

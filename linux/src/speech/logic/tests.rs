@@ -58,7 +58,11 @@ fn the_log_names_what_linux_says_in_its_own_words() {
     );
     assert!(
         is_final(TranslateFail::Other)
-            && !is_final(TranslateFail::Server(401))
+            && is_final(TranslateFail::Server(401))
+            && is_final(TranslateFail::Server(403))
+            && is_final(TranslateFail::Server(404))
+            && !is_final(TranslateFail::Server(429))
+            && !is_final(TranslateFail::Server(503))
             && !is_final(TranslateFail::Network)
     );
 }

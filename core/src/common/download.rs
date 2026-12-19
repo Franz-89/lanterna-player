@@ -3,13 +3,13 @@
 //! file is renamed into place. Redirects are followed only to `https` addresses (GitHub and Hugging
 //! Face send the files from their CDNs).
 
-use std::fs::File;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
+pub use crate::common::resume::{Resume, part_path, resume_decision};
 pub use crate::common::util::decode_hex_32;
 use sha2::{Digest, Sha256};
 
@@ -25,12 +25,16 @@ pub enum FetchError {
     Corrupt,
 }
 
+/// The `Disk` text of a download that found its partial file in use by another one.
+const BUSY: &str = "the file is being downloaded by another run";
 /// Redirects followed before giving up.
 const MAX_REDIRECTS: usize = 5;
 /// No byte for this long: the connection is dead.
 const STALL: Duration = Duration::from_secs(60);
 
 enum Piece {
+    /// What the answer to the (ranged) request means; always the first piece.
+    Mode(Resume),
     Data(Vec<u8>),
     End,
     Failed(FetchError),
@@ -76,8 +80,16 @@ fn redirect_target(current: &str, location: &str) -> Result<String, FetchError> 
 }
 
 /// Opens `url` (following redirects) and sends the body in pieces; runs on its own thread so that
-/// a connection that hangs never blocks the cancellation.
-fn read_body(url: &str, version: &str, stall: Duration, tx: &SyncSender<Piece>) {
+/// a connection that hangs never blocks the cancellation. `range` is `(offset, total size)` of a
+/// resumed download: the request asks for the bytes from `offset` on and the first piece says what the
+/// answer means (see [`resume_decision`]).
+fn read_body(
+    url: &str,
+    version: &str,
+    stall: Duration,
+    range: Option<(u64, u64)>,
+    tx: &SyncSender<Piece>,
+) {
     let result = (|| -> Result<(), FetchError> {
         // `ring` has no post-quantum key exchange (rustls marks it deprecated for that); the
         // alternative, aws-lc, needs a C++ toolchain, and the hash of the file is checked anyway.
@@ -102,13 +114,33 @@ fn read_body(url: &str, version: &str, stall: Duration, tx: &SyncSender<Piece>) 
             .into();
         let mut current = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            let mut response = agent
-                .get(&current)
+            let mut request = agent.get(&current);
+            if let Some((offset, _)) = range {
+                request = request.header("Range", format!("bytes={offset}-"));
+            }
+            let mut response = request
                 .call()
                 .map_err(|e| FetchError::Network(e.to_string()))?;
             let status = response.status().as_u16();
             match status {
-                200 => {
+                200 | 206 | 416 => {
+                    let (offset, total) = range.unwrap_or((0, 0));
+                    let content_range = response
+                        .headers()
+                        .get("content-range")
+                        .and_then(|v| v.to_str().ok());
+                    let mode = if range.is_none() && status == 200 {
+                        Resume::FromStart
+                    } else {
+                        resume_decision(offset, status, content_range, total)
+                    };
+                    if mode == Resume::Refetch {
+                        let _ = tx.send(Piece::Mode(mode));
+                        return Ok(());
+                    }
+                    if tx.send(Piece::Mode(mode)).is_err() {
+                        return Ok(());
+                    }
                     let mut body = response.body_mut().as_reader();
                     let mut buffer = vec![0u8; 64 * 1024];
                     loop {
@@ -149,18 +181,6 @@ fn read_body(url: &str, version: &str, stall: Duration, tx: &SyncSender<Piece>) 
     });
 }
 
-/// A name for the partial file of one download of `dest` that no other run uses (process id and a counter).
-fn unique_part(dest: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let mut name = dest.as_os_str().to_owned();
-    name.push(format!(
-        ".{}-{}.part",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    PathBuf::from(name)
-}
-
 /// Deletes the `.part` files under `root` that were last written more than `older_than` ago: what a
 /// download that was killed left behind. Returns how many it removed. A missing folder is fine.
 pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
@@ -187,10 +207,16 @@ pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
     removed
 }
 
-/// Downloads `url` to `dest` through a partial file next to it, then checks its size and SHA-256
-/// (lowercase hex) before renaming it into place. `progress(bytes so far)` returning false cancels;
-/// it is also called while no data arrives, so a cancel is seen within a fraction of a second. The
-/// partial file is removed on every failure.
+/// Downloads `url` to `dest` through the partial file `<dest>.part` next to it, then checks its size and
+/// SHA-256 (lowercase hex) before renaming it into place. `progress(bytes so far)` returning false cancels;
+/// it is also called while no data arrives, so a cancel is seen within a fraction of a second.
+///
+/// The partial file is kept when the transfer is interrupted (`Network`, `Cancelled`) and the next call
+/// continues it with `Range: bytes=<length>-` when the server answers `206` for exactly those bytes
+/// (see [`resume_decision`]); any other answer starts again from the first byte. After a resume the
+/// whole file, the kept bytes included, is hashed before the rename. On `Corrupt` and `Disk` the
+/// partial file is removed. A partial file is locked while it is written: a second download of the
+/// same target at the same time fails with `Disk`.
 pub fn fetch_verified(
     url: &str,
     version: &str,
@@ -203,45 +229,113 @@ pub fn fetch_verified(
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| FetchError::Disk(e.to_string()))?;
     }
-    let part = unique_part(dest);
+    let part = part_path(dest);
     let result = (|| {
-        let mut file = File::create(&part).map_err(|e| FetchError::Disk(e.to_string()))?;
-        let (tx, rx) = sync_channel(8);
-        let (url, version) = (url.to_string(), version.to_string());
-        std::thread::Builder::new()
-            .name("lanterna-download".into())
-            .spawn(move || read_body(&url, &version, STALL, &tx))
-            .map_err(|e| FetchError::Network(e.to_string()))?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|e| FetchError::Disk(e.to_string()))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                // Not ours to delete: another download of this file is writing it.
+                return Err(FetchError::Disk(BUSY.into()));
+            }
+            // A file system without locks: go on without.
+            Err(std::fs::TryLockError::Error(_)) => {}
+        }
+        let mut offset = file
+            .metadata()
+            .map_err(|e| FetchError::Disk(e.to_string()))?
+            .len();
+        if offset > size {
+            file.set_len(0)
+                .map_err(|e| FetchError::Disk(e.to_string()))?;
+            offset = 0;
+        }
+        let mut resumed = offset > 0;
         let mut hasher = Sha256::new();
-        let (mut done, mut last_data) = (0u64, Instant::now());
-        loop {
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Piece::Data(bytes)) => {
-                    done += bytes.len() as u64;
-                    if done > size {
-                        return Err(FetchError::Corrupt);
-                    }
-                    hasher.update(&bytes);
-                    file.write_all(&bytes)
-                        .map_err(|e| FetchError::Disk(format!("write failed: {e}")))?;
-                    last_data = Instant::now();
-                    if !progress(done) {
-                        return Err(FetchError::Cancelled);
+        let mut done = offset;
+        if offset == size && size > 0 {
+            // Everything was downloaded before: only the check is left.
+        } else {
+            let mut asked = offset;
+            loop {
+                let (tx, rx) = sync_channel(8);
+                let (url, version) = (url.to_string(), version.to_string());
+                let range = (asked > 0).then_some((asked, size));
+                std::thread::Builder::new()
+                    .name("lanterna-download".into())
+                    .spawn(move || read_body(&url, &version, STALL, range, &tx))
+                    .map_err(|e| FetchError::Network(e.to_string()))?;
+                let mut mode = None;
+                let (mut last_data, mut ended) = (Instant::now(), false);
+                while !ended {
+                    match rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(Piece::Mode(m)) => {
+                            mode = Some(m);
+                            match m {
+                                Resume::Append => {
+                                    file.seek(SeekFrom::Start(asked))
+                                        .map_err(|e| FetchError::Disk(e.to_string()))?;
+                                    resumed = true;
+                                    done = asked;
+                                }
+                                Resume::FromStart => {
+                                    file.set_len(0)
+                                        .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+                                        .map_err(|e| FetchError::Disk(e.to_string()))?;
+                                    resumed = false;
+                                    done = 0;
+                                    hasher = Sha256::new();
+                                }
+                                Resume::Refetch => {}
+                            }
+                        }
+                        Ok(Piece::Data(bytes)) => {
+                            done += bytes.len() as u64;
+                            if done > size {
+                                return Err(FetchError::Corrupt);
+                            }
+                            if !resumed {
+                                hasher.update(&bytes);
+                            }
+                            file.write_all(&bytes)
+                                .map_err(|e| FetchError::Disk(format!("write failed: {e}")))?;
+                            last_data = Instant::now();
+                            if !progress(done) {
+                                return Err(FetchError::Cancelled);
+                            }
+                        }
+                        Ok(Piece::End) => ended = true,
+                        Ok(Piece::Failed(e)) => return Err(e),
+                        Err(RecvTimeoutError::Timeout) => {
+                            if !progress(done) {
+                                return Err(FetchError::Cancelled);
+                            }
+                            if last_data.elapsed() > STALL {
+                                return Err(FetchError::Network("the connection stalled".into()));
+                            }
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return Err(FetchError::Network("the download thread ended".into()));
+                        }
                     }
                 }
-                Ok(Piece::End) => break,
-                Ok(Piece::Failed(e)) => return Err(e),
-                Err(RecvTimeoutError::Timeout) => {
-                    if !progress(done) {
-                        return Err(FetchError::Cancelled);
+                if mode == Some(Resume::Refetch) {
+                    if asked == 0 {
+                        return Err(FetchError::Network("unexpected answer".into()));
                     }
-                    if last_data.elapsed() > STALL {
-                        return Err(FetchError::Network("the connection stalled".into()));
-                    }
+                    // The kept bytes cannot be continued: once more from the first byte.
+                    file.set_len(0)
+                        .map_err(|e| FetchError::Disk(e.to_string()))?;
+                    (asked, offset, done, resumed) = (0, 0, 0, false);
+                    hasher = Sha256::new();
+                    continue;
                 }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(FetchError::Network("the download thread ended".into()));
-                }
+                break;
             }
         }
         file.flush().map_err(|e| FetchError::Disk(e.to_string()))?;
@@ -249,13 +343,25 @@ pub fn fetch_verified(
         // not hold zero-filled blocks.
         file.sync_all()
             .map_err(|e| FetchError::Disk(e.to_string()))?;
-        drop(file);
-        if done != size || hasher.finalize().as_slice() != expected {
+        if done != size {
             return Err(FetchError::Corrupt);
         }
+        let hash = if resumed {
+            // The kept bytes were not seen by this run: hash the whole file.
+            sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))?
+        } else {
+            hasher.finalize().into()
+        };
+        if hash != expected {
+            return Err(FetchError::Corrupt);
+        }
+        drop(file);
         std::fs::rename(&part, dest).map_err(|e| FetchError::Disk(e.to_string()))
     })();
-    if result.is_err() {
+    // An interrupted transfer keeps its bytes for the next try; a busy file is another download's.
+    if matches!(&result, Err(FetchError::Corrupt))
+        || matches!(&result, Err(FetchError::Disk(m)) if m != BUSY)
+    {
         let _ = std::fs::remove_file(&part);
     }
     result

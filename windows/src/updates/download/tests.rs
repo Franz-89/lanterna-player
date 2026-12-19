@@ -131,10 +131,10 @@ fn fetch_verified_does_not_publish_a_file_cancelled_while_it_was_hashed() {
     server.join().unwrap();
     assert_eq!(result, Err(FetchError::Cancelled));
     assert_eq!(at_full_size, 2);
-    assert_eq!(
-        std::fs::read_dir(dir.path()).unwrap().count(),
-        0,
-        "neither the file nor a part is left"
+    assert!(!dest.exists(), "the file is not published");
+    assert!(
+        part_path(&dest).exists(),
+        "the complete part is kept for the next try"
     );
 }
 
@@ -148,7 +148,8 @@ fn fetch_verified_can_be_cancelled_and_reports_a_dead_server() {
         Err(FetchError::Cancelled)
     );
     server.join().unwrap();
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(!dest.exists());
+    let _ = std::fs::remove_file(part_path(&dest));
     let free = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -164,17 +165,6 @@ fn fetch_verified_can_be_cancelled_and_reports_a_dead_server() {
     );
     assert!(matches!(result, Err(FetchError::Network(_))), "{result:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn every_download_has_a_part_file_of_its_own() {
-    let dest = Path::new("C:/m/model.gguf");
-    let (a, b) = (unique_part(dest), unique_part(dest));
-    assert_ne!(a, b);
-    assert!(
-        a.to_string_lossy().starts_with("C:/m/model.gguf.")
-            && a.extension().is_some_and(|e| e == "part")
-    );
 }
 
 #[test]
@@ -241,8 +231,130 @@ fn a_response_cut_short_is_a_network_error_not_a_corrupt_file() {
     server.join().unwrap();
     assert!(matches!(result, Err(FetchError::Network(_))), "{result:?}");
     assert_eq!(
-        std::fs::read_dir(dir.path()).unwrap().count(),
-        0,
-        "the partial file is gone"
+        std::fs::read(part_path(&dir.path().join("a.bin"))).unwrap(),
+        b"hello world",
+        "the bytes that came are kept for the next try"
     );
+}
+
+/// Serves `body`, honouring `Range: bytes=<n>-` with a 206 when `ranged` (else always the whole body
+/// with a 200). Answers one request.
+fn serve_ranged(body: Vec<u8>, ranged: bool) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/file.bin",
+        listener.local_addr().unwrap().port()
+    );
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 2048];
+        let n = std::io::Read::read(&mut stream, &mut request).unwrap();
+        let request = String::from_utf8_lossy(&request[..n]).to_string();
+        let from = request
+            .lines()
+            .find_map(|l| l.strip_prefix("Range: bytes="))
+            .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok());
+        let (head, rest) = match from {
+            Some(from) if ranged => (
+                format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len() - 1,
+                    body.len(),
+                    body.len() - from
+                ),
+                &body[from..],
+            ),
+            _ => (
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ),
+                &body[..],
+            ),
+        };
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(rest);
+    });
+    (url, handle)
+}
+
+#[test]
+fn a_kept_partial_file_is_continued_with_a_range_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("hello.bin");
+    std::fs::write(part_path(&dest), b"hello ").unwrap();
+    let (url, server) = serve_ranged(b"hello world".to_vec(), true);
+    let mut seen = Vec::new();
+    let result = fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |done| {
+        seen.push(done);
+        true
+    });
+    server.join().unwrap();
+    assert_eq!(result, Ok(()));
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello world");
+    assert!(!part_path(&dest).exists());
+    assert!(
+        seen.iter().all(|&d| d >= 6),
+        "progress starts at the kept bytes: {seen:?}"
+    );
+}
+
+#[test]
+fn a_server_that_ignores_the_range_gives_the_file_from_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("hello.bin");
+    std::fs::write(part_path(&dest), b"hello ").unwrap();
+    let (url, server) = serve_ranged(b"hello world".to_vec(), false);
+    assert_eq!(
+        fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| true),
+        Ok(())
+    );
+    server.join().unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello world");
+}
+
+#[test]
+fn a_kept_partial_file_with_wrong_bytes_is_corrupt_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("hello.bin");
+    std::fs::write(part_path(&dest), b"HELLO ").unwrap();
+    let (url, server) = serve_ranged(b"hello world".to_vec(), true);
+    assert_eq!(
+        fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| true),
+        Err(FetchError::Corrupt)
+    );
+    server.join().unwrap();
+    assert!(!dest.exists() && !part_path(&dest).exists());
+}
+
+#[test]
+fn content_lengths_above_four_gigabytes_are_parsed() {
+    assert_eq!(parse_content_length("5145531232"), Some(5_145_531_232));
+    assert_eq!(parse_content_length(" 11 "), Some(11));
+    assert_eq!(parse_content_length("abc"), None);
+}
+
+#[test]
+fn a_file_shorter_than_its_size_is_a_network_error_and_a_longer_one_is_corrupt() {
+    assert_eq!(check_length(11, 11), Ok(()));
+    assert!(matches!(check_length(5, 11), Err(FetchError::Network(_))));
+    assert_eq!(check_length(12, 11), Err(FetchError::Corrupt));
+}
+
+#[test]
+fn failures_of_the_transfer_are_told_apart() {
+    assert_eq!(classify_http_error(CANCELLED), FetchError::Cancelled);
+    assert!(matches!(
+        classify_http_error("write failed: disk full"),
+        FetchError::Disk(_)
+    ));
+    assert_eq!(
+        classify_http_error("response too large (9 bytes > 8)"),
+        FetchError::Corrupt
+    );
+    assert!(matches!(
+        classify_http_error("HTTP status 500"),
+        FetchError::Network(_)
+    ));
 }
