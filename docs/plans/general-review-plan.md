@@ -18,10 +18,10 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 ## Phase 0 — Preparation
 
-- [ ] Bring `linux-development` and `macos-development` into `initial-development` and verify that the three branches are aligned
-- [ ] Agree with the Windows team on a feature freeze for the duration of phases 1-2
-- [ ] CI on PRs for all three platforms: build + test for core, Windows, macOS (Swift + `macos/ffi`) and Linux
-- [ ] Baseline snapshot: green builds and tests on all platforms, test count per section, smoke test checklist per platform (open video, play/pause, seek, tracks, settings, 360°, PiP, cast, close and reopen)
+- [x] Bring `linux-development` and `macos-development` into `initial-development` and verify that the three branches are aligned
+- [x] Feature freeze: not needed, the review ran alone on `initial-development`
+- [x] CI on PRs for all three platforms: build + test for core, Windows, macOS (Swift + `macos/ffi`) and Linux
+- [x] Baseline snapshot: green builds and tests on all platforms, test count per section, smoke test checklist per platform (open video, play/pause, seek, tracks, settings, 360°, PiP, cast, close and reopen)
 
 ## Phase 1 — File organization
 
@@ -42,7 +42,7 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 ### 1.3 Core
 
 - [x] Reorganize `core/` by feature and split large files (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
-- [ ] Reorganize `core/tests` and `core/examples` consistently: moved to phase 2.1 (split `integration.rs` alongside the duplicate test helpers)
+- [x] Reorganize `core/tests` and `core/examples` consistently (done in phase 2.1)
 
 ### 1.4 Shared
 
@@ -71,24 +71,24 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 ### 2.1 Core
 
-- [ ] Duplicates within `core/`
+- [x] Duplicates within `core/`
 
 ### 2.2 Windows
 
-- [ ] Duplicates within `windows/` (app, kit, setup, installer, PowerShell scripts)
+- [x] Duplicates within `windows/` (app, kit, setup, installer, PowerShell scripts)
 
 ### 2.3 macOS
 
-- [ ] Duplicates within `macos/` (Swift and `macos/ffi`)
+- [x] Duplicates within `macos/` (Swift and `macos/ffi`)
 
 ### 2.4 Linux
 
-- [ ] Duplicates within `linux/` (Rust, scripts, Flatpak)
+- [x] Duplicates within `linux/` (Rust, scripts, Flatpak)
 
 ### 2.5 Cross-platform
 
-- [ ] List non-UI logic repeated in two or three platforms (time formatting, menu rules, PiP geometry, window state, system language…) and move it into core where appropriate, also exposing it to Mac via FFI
-- [ ] Single source for translations (currently `windows-kit/i18n`, `linux/i18n`, `Strings.swift`) and theme colors/dimensions in `shared/`, read or generated for each platform
+- [x] List non-UI logic repeated in two or three platforms (time formatting, menu rules, PiP geometry, window state, system language…) and move it into core where appropriate, also exposing it to Mac via FFI
+- [x] Single source for translations (currently `windows-kit/i18n`, `linux/i18n`, `Strings.swift`) and theme colors/dimensions in `shared/`, read or generated for each platform
 
 ## Phase 3 — Code review
 
@@ -97,7 +97,7 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 ### 3.1 Preparation
 
 - [ ] Parity matrix: each feature × Windows/macOS/Linux, showing what is missing or behaves differently; identical translation keys everywhere
-- [ ] Lint in CI: clippy, rustfmt, swift-format, warnings treated as errors where possible
+- [ ] Lint in CI: clippy and rustfmt are checked in CI and Rust warnings are errors (done); pending: swift-format (decision on the big reformat) and Swift warnings as errors (39 OpenGL deprecation and Sendable warnings to resolve first)
 - [ ] List of features to review one by one, by section, from the phase 1 map
 
 ### 3.2 Core
@@ -130,7 +130,7 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 ### 3.8 Fixes
 
-- [ ] Triage reports with the user (what to fix, in what order)
+- [ ] Triage reports (what to fix, in what order); the user is asked only for product decisions
 - [ ] Fixes, one per PR or per coherent group
 
 ## Phase 4 — `docs/agent/` documentation
