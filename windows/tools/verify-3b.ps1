@@ -124,14 +124,11 @@ try {
   Menu $h @($DOWN, $DOWN, $RIGHT, $DOWN)   # Sottotitoli > (no tracks) ... > Carica
   Start-Sleep -Milliseconds 300; Shot $h "$shots\40-menu-no-subs.png"
   Press $ENTER; Start-Sleep -Milliseconds 2000
-  if (Foreground-Is-Ours) {
-    [System.Windows.Forms.SendKeys]::SendWait($srt.Replace("(", "{(}").Replace(")", "{)}")); Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-  } else { Write-Host "WARN: dialog is not foreground, typing skipped" }
+  Submit-FilePickerPath $srt
   Start-Sleep -Milliseconds 2000
   [void](Focus-Win $h); Start-Sleep -Milliseconds 600
   Shot $h "$shots\41-external-subtitle.png"
-  RightClick-Client $h 700 500; Start-Sleep -Milliseconds 500; Press $DOWN; Press $DOWN; Press $RIGHT; Start-Sleep -Milliseconds 300
+  Open-SubtitleMenu $h
   Shot $h "$shots\42-menu-external-subs.png"; Press $ESC; Press $ESC
 } finally { Stop-Lanterna $app }
 

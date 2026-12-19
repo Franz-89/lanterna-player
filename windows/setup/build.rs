@@ -6,6 +6,12 @@ use lzma_rust2::{XzOptions, XzWriter};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+// Dependency-free source shared with the player and Setup.
+#[path = "../kit/src/platform/hex.rs"]
+mod hex;
+#[path = "payload_format.rs"]
+mod payload_format;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=LANTERNA_PAYLOAD");
     println!("cargo:rerun-if-changed=setup.manifest");
@@ -57,13 +63,12 @@ fn fixture_payload() -> Vec<u8> {
     let entries: Vec<_> = files
         .iter()
         .map(|(path, bytes)| json!({
-            "path": path, "size": bytes.len(), "sha256": Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "path": path, "size": bytes.len(), "sha256": hex::encode_hex(&Sha256::digest(bytes)),
         }))
         .collect();
     let manifest = json!({"version": "0.0.0", "files": entries}).to_string();
-    let mut payload = b"LNTPAY01".to_vec();
-    payload.extend_from_slice(&u32::try_from(manifest.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(manifest.as_bytes());
+    let mut payload = Vec::new();
+    payload_format::write_payload_header(&mut payload, manifest.as_bytes()).unwrap();
     let mut encoder = XzWriter::new(&mut payload, XzOptions::with_preset(0)).unwrap();
     for (_, data) in files {
         encoder.write_all(data).unwrap();

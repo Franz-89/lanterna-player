@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 
 use crate::draw::gfx::{Align, Canvas, Result};
-use crate::draw::widgets::glyph;
 use crate::input::{self, Binding, Topic};
 use crate::strings;
+use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
+use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
 
@@ -83,7 +84,7 @@ pub enum Outcome {
     Close,
 }
 
-pub use crate::panels::about::about_panel::Scroll;
+pub use crate::panels::scroll::Scroll;
 
 /// Which font a width is asked for: the key caps or the descriptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -257,7 +258,7 @@ impl ShortcutsPanel {
     }
 
     pub fn close_rect(&self) -> Rect {
-        Rect::new(self.width - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
+        close_rect(self.width, false)
     }
 
     fn relayout(&mut self) {
@@ -325,17 +326,11 @@ impl ShortcutsPanel {
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
     }
 
     pub fn scroll_key(&mut self, s: Scroll) {
-        let view = self.viewport_h();
-        match s {
-            Scroll::Line(d) => self.scroll_by(d as f32 * LINE),
-            Scroll::Page(d) => self.scroll_by(d as f32 * (view - LINE).max(LINE)),
-            Scroll::Home => self.scroll = 0.0,
-            Scroll::End => self.scroll = self.max_scroll(),
-        }
+        self.scroll = scroll_key_offset(self.scroll, s, self.viewport_h(), self.max_scroll(), LINE);
     }
 
     fn viewport_h(&self) -> f32 {
@@ -405,22 +400,17 @@ impl ShortcutsPanel {
         // The panel is wide, so far more of the picture lies behind it than behind the settings: a second
         // coat of the same tint keeps the text legible over bright video.
         c.fill_rrect(Rect::new(0.0, 0.0, w, self.height), theme::SETTINGS_RADIUS, theme::SETTINGS_BG.with_alpha(0.6));
-        c.text(strings::shortcuts_title(), Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0), &c.fonts.title, theme::TEXT);
-        let close = self.close_rect();
-        let state = lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close))
-            .unwrap_or(theme::BUTTON_BG);
-        c.fill_rrect(close, close.h / 2.0, state);
-        c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
-        c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible {
-            c.focus(close, close.h / 2.0);
-        }
-        c.fill_rrect(Rect::new(x, head - 10.0, self.inner_w(), c.hairline()), 0.0, theme::BUTTON_BORDER);
+        draw_header(c, OverlayHeader {
+            title: strings::shortcuts_title(),
+            title_w: w - 2.0 * x - 44.0,
+            panel_w: w,
+            clamp_close: false,
+            close_fill: lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close)),
+            close_focused: self.focus_visible,
+        });
 
         let viewport = self.viewport_h();
-        c.push_clip(Rect::new(0.0, head, w, viewport));
-        self.draw_content(c);
-        c.pop_clip();
+        draw_clipped(c, Rect::new(0.0, head, w, viewport), || self.draw_content(c));
 
         // Scroll cues: a fade where more content waits, and a thin bar.
         if self.max_scroll() > 0.0 {
@@ -439,9 +429,7 @@ impl ShortcutsPanel {
                     c.fill_rrect(Rect::new(0.0, head + k, w, band), 0.0, theme::SETTINGS_BG.with_alpha(a * 0.8));
                 }
             }
-            let h = viewport * viewport / (viewport + self.max_scroll());
-            let y = head + (viewport - h) * self.scroll / self.max_scroll();
-            c.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
+            draw_scrollbar(c, head, viewport, w - 9.0, self.scroll, self.max_scroll(), 0.0);
         }
         Ok(())
     }

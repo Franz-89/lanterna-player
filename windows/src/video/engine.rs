@@ -370,23 +370,21 @@ impl Engine {
 
     /// Runs `f` on the worker thread once the player exists. Failures are logged.
     pub fn run(&self, what: &'static str, f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static) {
-        self.enqueue(
-            None,
-            Box::new(move |p| {
-                if let Err(e) = f(p) {
-                    log::warn!("{what}: {e}");
-                }
-            }),
-        );
+        self.enqueue_logged(None, what, f);
     }
 
     /// Like [`Engine::run`], but replaces a not-yet-started command with the same key.
     pub fn run_keyed(&self, key: &'static str, f: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static) {
+        self.enqueue_logged(Some(key), key, f);
+    }
+
+    /// Queues `job` under `key` (if any) and logs its failure as `label`.
+    fn enqueue_logged(&self, key: Option<&'static str>, label: &'static str, job: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static) {
         self.enqueue(
-            Some(key),
+            key,
             Box::new(move |p| {
-                if let Err(e) = f(p) {
-                    log::warn!("{key}: {e}");
+                if let Err(e) = job(p) {
+                    log::warn!("{label}: {e}");
                 }
             }),
         );

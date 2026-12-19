@@ -5,10 +5,10 @@ use super::accessibility;
 use super::wndproc::pixels;
 use super::wndproc::child_proc;
 use lanterna_kit::util::wide;
+use lanterna_kit::window::{ChildWindowSpec, create_child};
 use windows::Win32::Foundation::{HINSTANCE, HWND, WPARAM};
 use windows::Win32::UI::Controls::{PBM_SETPOS, PROGRESS_CLASSW, WC_BUTTONW, WC_STATICW};
-use windows::Win32::UI::Shell::SetWindowSubclass;
-use windows::core::{Error, PCWSTR};
+use windows::core::PCWSTR;
 use super::super::view::{Item, Kind};
 
 pub(crate) struct Child {
@@ -29,31 +29,21 @@ impl Child {
             Kind::Toggle(_) => (WC_BUTTONW, BS_CHECKBOX),
             Kind::Button | Kind::Arrow | Kind::Value => (WC_BUTTONW, BS_PUSHBUTTON),
         };
-        let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(flags as u32);
+        let mut style = WINDOW_STYLE(flags as u32);
         if item.tab_stop() {
             style |= WS_TABSTOP;
         }
-        let label = wide(&item.name);
-        let [x, y, w, h] = pixels(item, scale);
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+        let hwnd = create_child(
+            parent,
+            instance,
+            ChildWindowSpec {
                 class,
-                PCWSTR(label.as_ptr()),
+                text: &item.name,
                 style,
-                x,
-                y,
-                w,
-                h,
-                Some(parent),
-                None,
-                Some(instance),
-                None,
-            )?
-        };
-        if !unsafe { SetWindowSubclass(hwnd, Some(child_proc), 1, parent.0 as usize) }.as_bool() {
-            return Err(Error::from_thread());
-        }
+                rect: pixels(item, scale),
+                subclass: Some(child_proc),
+            },
+        )?;
         let child = Self {
             item: item.clone(),
             hwnd,

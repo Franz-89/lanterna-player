@@ -6,14 +6,13 @@
 # Output (csv per run, representative frames, contact sheets) goes to tools\screenshots\resize\.
 param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe", [string]$Tag = "", [string[]]$States = @("playing", "paused", "empty"), [string[]]$Modes = @("drag", "setpos"))
 . "$PSScriptRoot\Input.ps1"
+. "$PSScriptRoot\Harness.ps1"
 $Exe = (Resolve-Path $Exe).Path
 $video = (Resolve-Path "$PSScriptRoot\..\..\samples\h264-1080p.mp4").Path
 $out = "$PSScriptRoot\screenshots\resize"; New-Item -ItemType Directory -Force $out | Out-Null
 $bin = "$PSScriptRoot\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
 $dll = "$bin\ResizeCapture.dll"
-if (-not (Test-Path $dll) -or (Get-Item $dll).LastWriteTime -lt (Get-Item "$PSScriptRoot\harness\ResizeCapture.cs").LastWriteTime) {
-  & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:library -out:$dll -r:System.Drawing.dll "$PSScriptRoot\harness\ResizeCapture.cs"
-}
+Build-CSharpHarness "$PSScriptRoot\harness\ResizeCapture.cs" $dll "library" @("System.Drawing.dll")
 Add-Type -Path $dll
 $profile = Join-Path $env:TEMP "lanterna-resize-prof-$PID"
 

@@ -26,9 +26,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
     UIA_ListControlTypeId, UIA_ListItemControlTypeId, StructureChangeType_ChildrenInvalidated, UiaRaiseStructureChangedEvent,
-    UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, UiaReturnRawElementProvider,
-    UiaRootObjectId,
-};
+    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, };
 use windows::core::{BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement};
 
 use crate::app::{App, Unavailable, with_app};
@@ -540,19 +538,10 @@ impl IValueProvider_Impl for ElementProvider_Impl {
 
 /// Answers `WM_GETOBJECT` for the UI Automation root object; `None` for anything else.
 pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-    if lparam.0 as i32 != UiaRootObjectId {
-        return None;
-    }
-    let provider = root(hwnd.0 as isize);
-    // SAFETY: the provider outlives the call; UI Automation takes its own reference.
-    Some(unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) })
+    lanterna_kit::a11y::uia::answer_root(hwnd, wparam, lparam, || root(hwnd.0 as isize))
 }
 
-/// Whether any UI Automation client is listening, so callers can skip work that only feeds events.
-pub fn clients_are_listening() -> bool {
-    // SAFETY: plain query.
-    unsafe { UiaClientsAreListening() }.as_bool()
-}
+pub use lanterna_kit::a11y::uia::clients_are_listening;
 
 pub fn raise_playlist_changed(hwnd: HWND) {
     if clients_are_listening() {
@@ -578,8 +567,7 @@ pub fn raise_name_changed(hwnd: HWND, id: ElemId, old: &str, new: &str) {
 
 /// Tells listening clients that the keyboard focus moved to `id`.
 pub fn raise_focus_changed(hwnd: HWND, id: ElemId) {
-    // SAFETY: plain query.
-    if !unsafe { UiaClientsAreListening() }.as_bool() {
+    if !clients_are_listening() {
         return;
     }
     let provider = if id == ElemId::Root { root(hwnd.0 as isize) } else { element(hwnd.0 as isize, id) };

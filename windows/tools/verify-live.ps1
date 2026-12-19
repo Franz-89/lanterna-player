@@ -69,17 +69,14 @@ $app = Start-Lanterna $Exe @("--profile-dir", $prof, "--verbose", "`"$Sample\h26
 $h = $app.Hwnd
 try {
   [void](Focus-Win $h); Start-Sleep -Milliseconds 2500
-  RightClick-Client $h 700 500; Start-Sleep -Milliseconds 500; Press $DOWN; Press $DOWN; Press $RIGHT; Start-Sleep -Milliseconds 300
+  Open-SubtitleMenu $h
   Shot $h "$shots\20-menu-before.png"
   Press $DOWN; Press $ENTER; Start-Sleep -Milliseconds 2000   # "Carica sottotitoli..."
-  if (Foreground-Is-Ours) {
-    [System.Windows.Forms.SendKeys]::SendWait($srt.Replace("(", "{(}").Replace(")", "{)}")); Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-  } else { Write-Host "WARN: dialog is not foreground, typing skipped" }
+  Submit-FilePickerPath $srt
   Check "the track list is refreshed after the file is added" (Wait-Until { (Read-Log $prof) -match 'track list changed: \d+ entries' } 6000)
   Check "the new subtitle is selected" (Wait-Until { (Last-Tracks $prof).Sub -ne "None" } 4000)
   [void](Focus-Win $h); Start-Sleep -Milliseconds 600
-  RightClick-Client $h 700 500; Start-Sleep -Milliseconds 500; Press $DOWN; Press $DOWN; Press $RIGHT; Start-Sleep -Milliseconds 300
+  Open-SubtitleMenu $h
   Shot $h "$shots\21-menu-after.png"; Press $ESC; Press $ESC
   "log: " + ((Read-Log $prof) -split "`n" | Where-Object { $_ -match "track" }) -join " | "
 } finally { Stop-Lanterna $app }

@@ -37,7 +37,8 @@ use std::sync::Arc;
 use lanterna_core::{Dirs, Settings, default_dirs};
 use lanterna_kit::{strings, theme};
 use windows::Win32::Foundation::HINSTANCE;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+use lanterna_kit::platform::com::Apartment;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::DragAcceptFiles;
@@ -187,7 +188,7 @@ fn run(
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
         // UI Automation providers and the shell integrations expect an apartment on the UI thread.
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
         taskbar::register_messages();
         window::register_classes(hinst, Some(wndproc::wndproc))?;
         let placement = window::initial_placement(settings.window.as_ref(), GetDpiForSystem());
@@ -257,9 +258,7 @@ fn run(
             drop(app);
             info
         });
-        if com {
-            CoUninitialize();
-        }
+        drop(apartment);
         if let Some((data_dir, enabled, false)) = exit_update {
             update::install_on_exit(&data_dir, enabled);
         }

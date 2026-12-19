@@ -1,9 +1,7 @@
 //! The settings overlay on the application side: opening and closing, pointer and keyboard
 //! routing, and persisting what the user changes.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_OEM_COMMA, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_OEM_COMMA};
 
 use std::sync::Arc;
 
@@ -11,11 +9,27 @@ use crate::app::App;
 use crate::video::engine::CoreEvent;
 use crate::input::Mods;
 use crate::theme;
+use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
 use crate::draw::anim::Target;
-use crate::panels::settings::settings_panel::{self, Outcome, PanelKey, RowId};
+use crate::panels::overlay_input::{nav_key, OverlayModel};
+use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
 
 /// Dip scrolled per wheel notch.
 pub(crate) const WHEEL_STEP: f32 = 48.0;
+
+impl OverlayModel for SettingsPanel {
+    type Part = Part;
+    fn hot_mut(&mut self) -> &mut Option<Part> {
+        &mut self.hot
+    }
+    fn pressed_mut(&mut self) -> &mut Option<Part> {
+        &mut self.pressed
+    }
+    fn wheel_scroll(&mut self, delta: f32) {
+        self.scroll_by(delta);
+    }
+}
 
 impl App {
     pub(crate) fn toggle_settings(&mut self) {
@@ -33,21 +47,11 @@ impl App {
         {
             return;
         }
-        self.settings_open = true;
-        self.about_open = false;
-        self.shortcuts_open = false;
-        self.release_playlist_capture();
-        self.playlist_open = false;
-        self.focus_clear();
-        self.hardware_probe();
-        let rows = self.settings_rows();
-        self.with_ui(|ui| ui.open_settings(rows));
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.flush();
+        self.show_overlay(OverlayKind::Settings, |app| {
+            app.hardware_probe();
+            let rows = app.settings_rows();
+            app.with_ui(|ui| ui.open_settings(rows));
+        });
     }
 
     pub(crate) fn close_settings(&mut self) {
@@ -194,19 +198,7 @@ impl App {
         if self.playlist_open {
             return self.playlist_hover(x, y);
         }
-        let hit = self
-            .ui
-            .as_ref()
-            .and_then(|u| u.settings_hit(x, y))
-            .flatten();
-        let pressed = self.settings_model().is_some_and(|m| m.pressed.is_some());
-        if let Some(m) = self.settings_model()
-            && m.hot != hit
-            && !pressed
-        {
-            m.hot = hit;
-            self.dirty_settings = true;
-        }
+        self.overlay_hover(x, y, Ui::settings_hit, Self::settings_model);
     }
 
     /// Returns true when the click belongs to the overlay (or closes it).
@@ -220,25 +212,7 @@ impl App {
         if self.playlist_open {
             return self.playlist_button_down(x, y);
         }
-        match self.ui.as_ref().and_then(|u| u.settings_hit(x, y)) {
-            None => {
-                // A click outside dismisses the panel and does nothing else.
-                self.ignore_next_up = true;
-                self.close_settings();
-            }
-            Some(None) => self.ignore_next_up = true,
-            Some(Some(part)) => {
-                if let Some(m) = self.settings_model() {
-                    m.pressed = Some(part);
-                }
-                self.dirty_settings = true;
-                // SAFETY: capturing the mouse for our own window.
-                unsafe {
-                    SetCapture(self.hwnd);
-                }
-            }
-        }
-        true
+        self.overlay_press(x, y, Ui::settings_hit, Self::settings_model)
     }
 
     /// Completes a click that started on a control of the overlay.
@@ -252,14 +226,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_button_up(x, y);
         }
-        let Some(part) = self.settings_model().and_then(|m| m.pressed.take()) else {
+        let Some((part, still_over)) = self.overlay_release(x, y, Ui::settings_hit, Self::settings_model) else {
             return false;
         };
-        // SAFETY: releasing our own capture.
-        unsafe {
-            let _ = ReleaseCapture();
-        }
-        let still_over = self.ui.as_ref().and_then(|u| u.settings_hit(x, y)).flatten() == Some(part);
         self.dirty_settings = true;
         if still_over && let Some(outcome) = self.settings_model().map(|m| m.click(part)) {
             self.settings_outcome(outcome);
@@ -277,10 +246,7 @@ impl App {
         if self.playlist_open {
             return self.playlist_capture_lost();
         }
-        if let Some(m) = self.settings_model() {
-            m.pressed = None;
-            self.dirty_settings = true;
-        }
+        self.overlay_capture_lost(Self::settings_model);
     }
 
     pub(crate) fn settings_wheel(&mut self, delta: i32) -> bool {
@@ -293,15 +259,7 @@ impl App {
         if self.playlist_open {
             return self.playlist_wheel(delta);
         }
-        let over = self
-            .ui
-            .as_ref()
-            .is_some_and(|u| u.settings_hit(self.mouse.0, self.mouse.1).is_some());
-        if over && let Some(m) = self.settings_model() {
-            m.scroll_by(-(delta.signum() as f32) * WHEEL_STEP);
-            self.dirty_settings = true;
-        }
-        over
+        self.overlay_wheel(delta, Ui::settings_hit, Self::settings_model)
     }
 
     /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
@@ -316,12 +274,6 @@ impl App {
             return self.playlist_key(vk, mods, repeat);
         }
         let key = match vk {
-            v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },
-            v if v == VK_LEFT.0 => PanelKey::Left,
-            v if v == VK_RIGHT.0 => PanelKey::Right,
-            v if v == VK_UP.0 => PanelKey::Up,
-            v if v == VK_DOWN.0 => PanelKey::Down,
-            v if v == VK_SPACE.0 || v == VK_RETURN.0 => PanelKey::Activate,
             v if v == VK_ESCAPE.0 => {
                 self.close_settings();
                 return true;
@@ -330,7 +282,10 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            _ => return false,
+            _ => match nav_key(vk, mods) {
+                Some(key) => key,
+                None => return false,
+            },
         };
         if mods.ctrl || mods.alt {
             return false;

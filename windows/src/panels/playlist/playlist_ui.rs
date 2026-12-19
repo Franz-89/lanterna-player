@@ -1,16 +1,29 @@
 //! Playlist commands and input for the shared glass overlay.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+    ReleaseCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
 };
 
 use crate::app::App;
-use crate::panels::settings::settings_ui::WHEEL_STEP;
+use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
+use crate::panels::overlay_input::OverlayModel;
 use crate::input::Mods;
 use crate::strings::Key;
-use crate::theme;
-use crate::draw::anim::Target;
 use crate::panels::playlist::playlist_panel::{PanelKey, Part, PlaylistPanel};
+
+impl OverlayModel for PlaylistPanel {
+    type Part = Part;
+    fn hot_mut(&mut self) -> &mut Option<Part> {
+        &mut self.hot
+    }
+    fn pressed_mut(&mut self) -> &mut Option<Part> {
+        &mut self.pressed
+    }
+    fn wheel_scroll(&mut self, delta: f32) {
+        self.scroll_by(delta);
+    }
+}
 
 impl App {
     pub(crate) fn toggle_playlist(&mut self) {
@@ -28,20 +41,8 @@ impl App {
         let Some(list) = self.engine.player().and_then(|p| p.playlist()).filter(|list| !list.items().is_empty()) else {
             return;
         };
-        self.settings_open = true;
-        self.about_open = false;
-        self.shortcuts_open = false;
-        self.release_panel_capture();
-        self.playlist_open = true;
-        self.focus_clear();
-        self.with_ui(|ui| ui.open_playlist(list.items().to_vec(), list.index()));
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.notify_focus_changed();
-        self.flush();
+        let (items, index) = (list.items().to_vec(), list.index());
+        self.show_overlay(OverlayKind::Playlist, |app| app.with_ui(|ui| ui.open_playlist(items, index)));
     }
 
     pub(crate) fn sync_playlist(&mut self) {
@@ -108,44 +109,22 @@ impl App {
     }
 
     pub(crate) fn playlist_hover(&mut self, x: i32, y: i32) {
-        let hit = self.ui.as_ref().and_then(|u| u.playlist_hit(x, y)).flatten();
-        if let Some(panel) = self.playlist_model()
-            && panel.hot != hit && panel.pressed.is_none()
-        {
-            panel.hot = hit;
-            self.dirty_settings = true;
-        }
+        self.overlay_hover(x, y, Ui::playlist_hit, Self::playlist_model);
     }
 
     pub(crate) fn playlist_button_down(&mut self, x: i32, y: i32) -> bool {
-        let hit = self.ui.as_ref().and_then(|u| u.playlist_hit(x, y));
         if let Some(panel) = self.playlist_model() {
             panel.focus_visible = false;
         }
         self.dirty_settings = true;
-        match hit {
-            Some(Some(part)) => {
-                if let Some(panel) = self.playlist_model() {
-                    panel.pressed = Some(part);
-                }
-                // SAFETY: capturing the pointer for our own window.
-                unsafe { SetCapture(self.hwnd); }
-            }
-            Some(None) => self.ignore_next_up = true,
-            None => {
-                self.ignore_next_up = true;
-                self.close_settings();
-            }
-        }
-        true
+        self.overlay_press(x, y, Ui::playlist_hit, Self::playlist_model)
     }
 
     pub(crate) fn playlist_button_up(&mut self, x: i32, y: i32) -> bool {
-        let Some(part) = self.playlist_model().and_then(|p| p.pressed.take()) else { return false };
-        // SAFETY: releasing our own capture.
-        unsafe { let _ = ReleaseCapture(); }
-        let hit = self.ui.as_ref().and_then(|u| u.playlist_hit(x, y)).flatten();
-        if hit == Some(part) {
+        let Some((part, still_over)) = self.overlay_release(x, y, Ui::playlist_hit, Self::playlist_model) else {
+            return false;
+        };
+        if still_over {
             if let Some(panel) = self.playlist_model() {
                 panel.focus_part(part);
                 panel.focus_visible = false;
@@ -157,7 +136,7 @@ impl App {
     }
 
     /// Releases a pointer press held by the settings, About or shortcuts panel that the playlist replaces.
-    fn release_panel_capture(&mut self) {
+    pub(crate) fn release_panel_capture(&mut self) {
         let Some(ui) = self.ui.as_mut() else { return };
         let held = if self.about_open {
             ui.about_mut().is_some_and(|m| m.pressed.take().is_some())
@@ -182,18 +161,13 @@ impl App {
     }
 
     pub(crate) fn playlist_capture_lost(&mut self) {
-        if let Some(panel) = self.playlist_model() {
-            panel.pressed = None;
-            self.dirty_settings = true;
-        }
+        self.overlay_capture_lost(Self::playlist_model);
     }
 
     pub(crate) fn playlist_wheel(&mut self, delta: i32) -> bool {
-        let over = self.ui.as_ref().is_some_and(|u| u.playlist_hit(self.mouse.0, self.mouse.1).is_some());
-        if over && let Some(panel) = self.playlist_model() {
-            panel.scroll_by(-(delta.signum() as f32) * WHEEL_STEP);
+        let over = self.overlay_wheel(delta, Ui::playlist_hit, Self::playlist_model);
+        if over {
             self.playlist_hover(self.mouse.0, self.mouse.1);
-            self.dirty_settings = true;
         }
         over
     }

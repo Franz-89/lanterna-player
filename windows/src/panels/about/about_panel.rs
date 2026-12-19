@@ -6,8 +6,9 @@ use windows_numerics::Matrix3x2;
 
 use crate::empty_state::empty;
 use crate::draw::gfx::{Align, Canvas, Result};
-use crate::draw::widgets::glyph;
 use crate::strings;
+use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
+use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
 
@@ -83,14 +84,7 @@ pub enum Outcome {
     OpenNotices,
 }
 
-/// Keys the panel reacts to besides the focus keys of the settings panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scroll {
-    Line(i32),
-    Page(i32),
-    Home,
-    End,
-}
+pub use crate::panels::scroll::Scroll;
 
 const ITEM_H: f32 = 44.0;
 const LINE: f32 = 48.0;
@@ -138,7 +132,7 @@ impl AboutPanel {
     }
 
     pub fn close_rect() -> Rect {
-        Rect::new(theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
+        close_rect(theme::SETTINGS_W, false)
     }
 
     fn layout(&self) -> Layout {
@@ -184,17 +178,12 @@ impl AboutPanel {
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
     }
 
     pub fn scroll_key(&mut self, s: Scroll) {
         let view = (self.height - theme::SETTINGS_HEADER_H - 8.0).max(0.0);
-        match s {
-            Scroll::Line(d) => self.scroll_by(d as f32 * LINE),
-            Scroll::Page(d) => self.scroll_by(d as f32 * (view - LINE).max(LINE)),
-            Scroll::Home => self.scroll = 0.0,
-            Scroll::End => self.scroll = self.max_scroll(),
-        }
+        self.scroll = scroll_key_offset(self.scroll, s, view, self.max_scroll(), LINE);
     }
 
     /// Rectangle of a part, scrolled (the close button is fixed).
@@ -298,25 +287,18 @@ impl AboutPanel {
         let w = theme::SETTINGS_W;
         let x = theme::SETTINGS_PAD;
         let head = theme::SETTINGS_HEADER_H;
-        c.text(strings::menu_about(), Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0), &c.fonts.title, theme::TEXT);
-        let close = Self::close_rect();
-        c.fill_rrect(close, close.h / 2.0, self.highlight(Part::Close).unwrap_or(theme::BUTTON_BG));
-        c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
-        c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible && self.focus == Part::Close {
-            c.focus(close, close.h / 2.0);
-        }
-        c.fill_rrect(Rect::new(x, head - 10.0, Self::inner_w(), c.hairline()), 0.0, theme::BUTTON_BORDER);
+        draw_header(c, OverlayHeader {
+            title: strings::menu_about(),
+            title_w: w - 2.0 * x - 44.0,
+            panel_w: w,
+            clamp_close: false,
+            close_fill: self.highlight(Part::Close),
+            close_focused: self.focus_visible && self.focus == Part::Close,
+        });
 
         let viewport = (self.height - head - 8.0).max(0.0);
-        c.push_clip(Rect::new(0.0, head, w, viewport));
-        let result = self.draw_content(c);
-        c.pop_clip();
-        if self.max_scroll() > 0.0 {
-            let h = viewport * viewport / (viewport + self.max_scroll());
-            let y = head + (viewport - h) * self.scroll / self.max_scroll();
-            c.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
-        }
+        let result = draw_clipped(c, Rect::new(0.0, head, w, viewport), || self.draw_content(c));
+        draw_scrollbar(c, head, viewport, w - 9.0, self.scroll, self.max_scroll(), 0.0);
         result
     }
 

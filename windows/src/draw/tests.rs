@@ -50,7 +50,7 @@ fn playlist_fits_and_hits_rows_at_two_hundred_percent_scale() {
     assert!(rect.x >= 0.0 && rect.right() <= 1366.0 && rect.bottom() <= 768.0);
     assert_eq!(ui.playlist_hit(25, 30), None);
     let row = ui.playlist_ref().unwrap().visible_row_rect(14).unwrap();
-    let (x, y) = ui.about_local_to_px(row).center();
+    let (x, y) = ui.overlay_rect_to_px(row).center();
     assert_eq!(ui.playlist_hit(x as i32, y as i32), Some(Some(playlist_panel::Part::File(14))));
     ui.set_geometry(2.0, (640, 480)).unwrap();
     ui.sync_settings_height();

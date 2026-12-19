@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::util::Rect;
-use lanterna_kit::window::client_size;
+use lanterna_kit::window::{client_size, forward_control_event};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
@@ -173,10 +173,11 @@ pub(crate) unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARA
     }
     // SAFETY: forwards the message that was received.
     let value = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
-    if matches!(msg, WM_MOUSEMOVE | MOUSE_LEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED | WM_SETFOCUS | WM_KILLFOCUS)
-    {
-        // SAFETY: posting to the dialog; a destroyed window only makes the call fail.
-        let _ = unsafe { PostMessageW(Some(HWND(parent as *mut _)), CONTROL_EVENT, WPARAM(msg as usize), LPARAM(0)) };
-    }
+    forward_control_event(
+        parent,
+        CONTROL_EVENT,
+        msg,
+        &[WM_MOUSEMOVE, MOUSE_LEAVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CAPTURECHANGED, WM_SETFOCUS, WM_KILLFOCUS],
+    );
     value
 }

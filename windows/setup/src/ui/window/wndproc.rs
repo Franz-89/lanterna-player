@@ -7,9 +7,9 @@ use super::ui::Ui;
 use super::STYLE;
 use super::EX_STYLE;
 use std::cell::RefCell;
-use lanterna_kit::window::{client_size, dpi_of};
+use lanterna_kit::window::{client_size, dpi_of, forward_control_event, monitor_info};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
@@ -50,13 +50,7 @@ pub(crate) fn frame_size(dpi: u32, work: (i32, i32)) -> windows::core::Result<((
 }
 
 pub(crate) fn work_size(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<RECT> {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe { GetMonitorInfoW(monitor, &mut info) }
-        .as_bool()
-        .then_some(info.rcWork)
+    monitor_info(monitor).map(|info| info.rcWork)
 }
 
 pub(crate) fn client_dips(hwnd: HWND) -> ((f32, f32), f32) {
@@ -89,27 +83,22 @@ pub(crate) unsafe extern "system" fn child_proc(
         let _ = unsafe { RemoveWindowSubclass(hwnd, Some(child_proc), id) };
     }
     let value = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
-    if matches!(
+    forward_control_event(
+        parent,
+        CONTROL_EVENT,
         msg,
-        WM_MOUSEMOVE
-            | WM_MOUSELEAVE
-            | WM_LBUTTONDOWN
-            | WM_LBUTTONUP
-            | WM_CAPTURECHANGED
-            | WM_SETFOCUS
-            | WM_KILLFOCUS
-            | WM_KEYDOWN
-            | WM_KEYUP
-    ) {
-        let _ = unsafe {
-            PostMessageW(
-                Some(HWND(parent as *mut _)),
-                CONTROL_EVENT,
-                WPARAM(msg as usize),
-                LPARAM(0),
-            )
-        };
-    }
+        &[
+            WM_MOUSEMOVE,
+            WM_MOUSELEAVE,
+            WM_LBUTTONDOWN,
+            WM_LBUTTONUP,
+            WM_CAPTURECHANGED,
+            WM_SETFOCUS,
+            WM_KILLFOCUS,
+            WM_KEYDOWN,
+            WM_KEYUP,
+        ],
+    );
     value
 }
 
@@ -154,11 +143,7 @@ pub(crate) fn dispatch(f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
 pub(crate) unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            unsafe {
-                BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-            }
+            lanterna_kit::window::validate_paint(hwnd);
             dispatch(Ui::paint);
         }
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => dispatch(|ui| ui.build_scene(false)),

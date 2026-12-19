@@ -7,6 +7,7 @@
 # Usage: powershell -File windows\installer\test-install.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. "$PSScriptRoot\Version.ps1"
 $dist = Join-Path $root 'windows\installer\dist'
 $tmp = Join-Path $env:TEMP "lanterna-installer-test-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -107,13 +108,13 @@ function Start-App($sb, $profile) {
 }
 
 # Build the installers: the current version and a temporary newer one for the upgrade test.
-$v0 = (Select-String -Path (Join-Path $root 'windows\Cargo.toml') -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$v0 = Get-LanternaVersion $root
 $v1 = '0.2.1'
-$setup0 = Join-Path $dist "Lanterna-Setup-$v0-x64.exe"
+$setup0 = Join-Path $dist (Get-InstallerName $v0)
 if (-not (Test-Path $setup0)) { & (Join-Path $PSScriptRoot 'build.ps1') | Out-Host }
 $v1Dir = Join-Path $tmp 'v1'
 & (Join-Path $PSScriptRoot 'build.ps1') -Version $v1 -OutDir $v1Dir | Out-Host
-$setup1 = Join-Path $v1Dir "Lanterna-Setup-$v1-x64.exe"
+$setup1 = Join-Path $v1Dir (Get-InstallerName $v1)
 Check "built temporary $v1 installer" (Test-Path $setup1)
 
 $choicesBefore = UserChoices

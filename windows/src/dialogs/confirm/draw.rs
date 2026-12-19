@@ -8,7 +8,7 @@ use super::layout::CHECK_SIZE;
 use super::layout::CHECK_PAD;
 use super::layout::CHECK_GAP;
 use super::layout::BACKGROUND;
-use lanterna_kit::controls::{draw_control_frame, draw_honey_face, interaction_highlight};
+use lanterna_kit::controls::{draw_control_frame, draw_primary_button, interaction_highlight};
 use lanterna_kit::gfx::Canvas;
 use lanterna_kit::theme::{self};
 use lanterna_kit::util::Rect;
@@ -44,11 +44,7 @@ pub(crate) fn draw(
     c.text(text, d.text, format, theme::TEXT);
     for (i, (r, look)) in d.buttons.iter().zip(looks).enumerate() {
         if i == PRIMARY {
-            draw_honey_face(c, *r, look.hot, look.pressed)?;
-            c.text(&labels[i], *r, &c.fonts.button, theme::INK);
-            if look.focused {
-                c.focus(*r, r.h / 2.0);
-            }
+            draw_primary_button(c, *r, &labels[i], look.hot, look.pressed, look.focused)?;
         } else {
             draw_control_frame(c, *r, false);
             if let Some(bg) = interaction_highlight(look.hot, look.pressed) {

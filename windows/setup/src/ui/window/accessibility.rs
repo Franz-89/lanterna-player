@@ -209,11 +209,7 @@ fn provider_for(hwnd: HWND) -> IRawElementProviderSimple {
 }
 
 pub(super) fn answer(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    if lp.0 as i32 != UiaRootObjectId {
-        return None;
-    }
-    let provider = provider_for(hwnd);
-    Some(unsafe { UiaReturnRawElementProvider(hwnd, wp, lp, &provider) })
+    lanterna_kit::a11y::uia::answer_root(hwnd, wp, lp, || provider_for(hwnd))
 }
 
 /// Ends the provider of a control that is being destroyed: calls fail from now on and clients
@@ -244,7 +240,7 @@ pub(super) enum Change {
 }
 
 pub(super) fn raise(change: Change) {
-    if !unsafe { UiaClientsAreListening() }.as_bool() {
+    if !lanterna_kit::a11y::uia::clients_are_listening() {
         return;
     }
     match change {

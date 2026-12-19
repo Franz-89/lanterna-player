@@ -19,6 +19,18 @@ fn rect_of(l: &[(WidgetId, Rect)], id: WidgetId) -> Option<Rect> {
     l.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
 }
 
+/// The widgets, left to right, do not overlap and stay within a bar of `width`.
+fn assert_fits<'a>(width: f32, rects: impl Iterator<Item = &'a (WidgetId, Rect)>) {
+    let mut ordered: Vec<_> = rects.collect();
+    ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+    let mut prev_right = 0.0f32;
+    for (id, r) in &ordered {
+        assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
+        assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
+        prev_right = r.right();
+    }
+}
+
 #[test]
 fn audio_controls_fit_at_minimum_width() {
     let cover = theme::AUDIO_CLIENT_H as f32 - 2.0 * theme::AUDIO_PAD;
@@ -37,14 +49,7 @@ fn audio_controls_fit_at_minimum_width() {
 fn layout_fits_and_does_not_overlap() {
     for width in [960.0f32, 800.0, 640.0, 560.0, 448.0] {
         let l = compute_layout(width, BarMode::Full);
-        let mut prev_right = 0.0f32;
-        let mut ordered: Vec<_> = l.iter().filter(|(id, _)| *id != WidgetId::Seek).collect();
-        ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
-        for (id, r) in &ordered {
-            assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
-            assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
-            prev_right = r.right();
-        }
+        assert_fits(width, l.iter().filter(|(id, _)| *id != WidgetId::Seek));
         let seek = rect_of(&l, WidgetId::Seek).unwrap();
         assert!(seek.w >= 20.0 && seek.right() <= rect_of(&l, WidgetId::Total).unwrap().x);
     }
@@ -55,14 +60,7 @@ fn narrow_bar_sheds_elements_without_overlap() {
     for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
         let width = width as f32;
         let l = compute_layout(width, BarMode::Full);
-        let mut ordered: Vec<_> = l.iter().collect();
-        ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
-        let mut prev_right = 0.0f32;
-        for (id, r) in &ordered {
-            assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
-            assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
-            prev_right = r.right();
-        }
+        assert_fits(width, l.iter());
         assert!(rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0);
         for id in [WidgetId::PlayPause, WidgetId::Subtitles, WidgetId::Fullscreen] {
             assert!(rect_of(&l, id).is_some(), "{id:?} dropped at width {width}");
@@ -75,14 +73,7 @@ fn the_cast_button_sits_left_of_subtitles_without_overlap_or_squeezing_the_seek_
     for width in (theme::BAR_MIN_W as i32..=960).step_by(4) {
         let width = width as f32;
         let l = compute_layout_with(width, BarMode::Full, true);
-        let mut ordered: Vec<_> = l.iter().collect();
-        ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
-        let mut prev_right = 0.0f32;
-        for (id, r) in &ordered {
-            assert!(r.x >= prev_right - 0.01, "{id:?} overlaps at width {width}");
-            assert!(r.right() <= width + 0.01, "{id:?} exceeds the bar at width {width}");
-            prev_right = r.right();
-        }
+        assert_fits(width, l.iter());
         assert!(rect_of(&l, WidgetId::Seek).unwrap().w >= 20.0, "seek bar too short at width {width}");
         if let Some(cast) = rect_of(&l, WidgetId::Cast) {
             let subtitles = rect_of(&l, WidgetId::Subtitles).unwrap();
