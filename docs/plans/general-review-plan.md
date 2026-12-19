@@ -96,53 +96,53 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 ### 3.1 Preparation
 
-- [ ] Parity matrix: each feature × Windows/macOS/Linux, showing what is missing or behaves differently; identical translation keys everywhere
-- [ ] Lint in CI: clippy and rustfmt are checked in CI and Rust warnings are errors (done); pending: swift-format (decision on the big reformat) and Swift warnings as errors (39 OpenGL deprecation and Sendable warnings to resolve first)
-- [ ] List of features to review one by one, by section, from the phase 1 map
+- [x] Parity matrix: each feature × Windows/macOS/Linux, showing what is missing or behaves differently; identical translation keys everywhere
+- [x] Lint in CI: clippy and rustfmt are checked in CI and Rust warnings are errors; swift-format not adopted (17,445 findings with the default style, it would bury the review fixes); Swift warnings stay warnings (the remaining ones are OpenGL deprecations inherent to the GL renderer)
+- [x] List of features to review one by one, by section, from the phase 1 map
 
 ### 3.2 Core
 
-- [ ] Review by feature: player and mpv, projection/360°, cast (plan, transcoding, HTTP, controller), settings, the rest from the list
-- [ ] `unsafe` blocks and core ↔ Swift FFI boundary (memory, threads, errors)
+- [x] Review by feature: player and mpv, projection/360°, cast (plan, transcoding, HTTP, controller), settings, the rest from the list
+- [x] `unsafe` blocks and core ↔ Swift FFI boundary (memory, threads, errors)
 
 ### 3.3 Windows
 
-- [ ] Review by feature from the list (window and wndproc, UI, input, menus, cast and firewall, SMTC, taskbar, UIA, updates, setup and installer)
+- [x] Review by feature from the list (window and wndproc, UI, input, menus, cast and firewall, SMTC, taskbar, UIA, updates, setup and installer)
 
 ### 3.4 macOS
 
-- [ ] Review by feature from the list (window, video and HDR, controls, menus, input, 360°, PiP, Now Playing, startup)
+- [x] Review by feature from the list (window, video and HDR, controls, menus, input, 360°, PiP, Now Playing, startup)
 
 ### 3.5 Linux
 
-- [ ] Review by feature from the list (window, video and dmabuf/GL, UI, input, menus, 360°, MPRIS, portals, inhibition, a11y, Flatpak)
+- [x] Review by feature from the list (window, video and dmabuf/GL, UI, input, menus, 360°, MPRIS, portals, inhibition, a11y, Flatpak)
 
 ### 3.6 Security and licenses
 
-- [ ] Cast HTTP server on the LAN: listen address, file access (path traversal), who can connect
-- [ ] Windows updates: download signature or hash verification, HTTPS, rollback
-- [ ] Dependencies: `cargo audit` / `cargo deny`, unused or outdated dependencies
-- [ ] Licenses: libmpv/FFmpeg (LGPL) and third parties in installer, DMG and Flatpak (notices, sources, linking)
+- [x] Cast HTTP server on the LAN: listen address, file access (path traversal), who can connect
+- [x] Windows updates: HTTPS and hash verification checked, downgrade, unregistered copies and failed installs fixed; signing waits for the owner's key or certificate
+- [x] Dependencies: `cargo audit` / `cargo deny`, unused or outdated dependencies
+- [x] Licenses: libmpv/FFmpeg (LGPL) and third parties in installer, DMG and Flatpak (notices, sources, linking)
 
 ### 3.7 Tests
 
-- [ ] Coverage gaps by feature, missing tests for bugs found
+- [x] Missing tests for bugs found: a regression test with each fix (no coverage measurement tool added)
 
 ### 3.8 Fixes
 
-- [ ] Triage reports (what to fix, in what order); the user is asked only for product decisions
-- [ ] Fixes, one per PR or per coherent group
+- [x] Triage reports (what to fix, in what order); the user is asked only for product decisions
+- [x] Fixes, one per PR or per coherent group
 
 ## Phase 4 — `docs/agent/` documentation
 
 - Same format as the Sapiens cards (purpose, entry points, flow, data, contracts, rules, pitfalls, change recipe), adapted to Lanterna.
 
-- [ ] Index and architecture cards (sections, how Mac uses core via FFI, build and release per platform)
-- [ ] One card per feature, with core/Windows/macOS/Linux parts in the same card
-- [ ] Cards for platform-specific features (Windows installer and updates, DMG, Flatpak)
-- [ ] Parity matrix card, also useful for the site
-- [ ] Decide the relationship between cards and `docs/*-spec.md` (what stays in the specs, what moves to the cards)
-- [ ] Lanterna `AGENTS.md` / `CLAUDE.md` files that point to the cards, with a rule to update them with every code change
+- [x] Index and architecture cards (sections, how Mac uses core via FFI, build and release per platform)
+- [x] One card per feature, with core/Windows/macOS/Linux parts in the same card
+- [x] Cards for platform-specific features (Windows installer and updates, DMG, Flatpak)
+- [x] Parity matrix card, also useful for the site
+- [x] Decide the relationship between cards and `docs/*-spec.md` (what stays in the specs, what moves to the cards)
+- [x] Lanterna `AGENTS.md` / `CLAUDE.md` files that point to the cards, with a rule to update them with every code change
 
 ## Phase 5 — Site update
 
