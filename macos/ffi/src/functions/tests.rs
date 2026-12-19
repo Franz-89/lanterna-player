@@ -42,3 +42,19 @@ fn an_empty_prefix_touches_nothing() {
     assert_eq!(clean_saved_keys_with(&dir, "", |_| panic!("must not run")), 0);
     assert!(!cleaned(&dir));
 }
+
+#[test]
+fn the_bridged_rules_follow_core() {
+    assert_eq!(repeat_next(Repeat::Folder), Repeat::Off);
+    assert!(can_step_in_folder(2, 3, true, Repeat::Folder));
+    assert!(!can_step_in_folder(2, 3, true, Repeat::Off));
+    let entry = RecentEntry { path: "/v/a.mkv".into(), position: 94.99999999, duration: 100.0, opened_at: 1 };
+    assert!(!recent_is_finished(entry.clone(), 0.0), "Swift compares the fraction in double precision");
+    assert_eq!(recent_continue_position(entry.clone(), 0.0), Some(94.99999999));
+    assert_eq!(recent_continue_entries(vec![entry.clone()], 0.0), vec![entry]);
+    assert_eq!(
+        prepare_open_files(vec!["/v/b.mp4".into(), "/v/notes.txt".into(), "/v/a.mkv".into()]),
+        OpenSelection::Playlist { paths: vec!["/v/b.mp4".into(), "/v/a.mkv".into()] }
+    );
+    assert_eq!(prepare_open_files(vec!["/v/notes.txt".into()]), OpenSelection::Single { path: "/v/notes.txt".into() });
+}
