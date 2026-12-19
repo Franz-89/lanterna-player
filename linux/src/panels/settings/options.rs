@@ -11,7 +11,6 @@ use crate::app::state::Inner;
 use crate::i18n;
 use crate::i18n::Key;
 use crate::menus;
-use crate::panels::panel::Panel;
 use crate::theme;
 
 impl Inner {
@@ -60,13 +59,7 @@ impl Inner {
     fn change_settings(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
         let mut current = self.controller.settings();
         change(&mut current);
-        let speech_bytes = self.speech_space();
-        let view = self.models_view_for(&current);
-        self.layer.with(|m| {
-            if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.refresh(&current, speech_bytes, &view);
-            }
-        });
+        self.refresh_settings_rows_for(&current);
         self.controller.update_settings(current);
         self.layer.queue_draw();
     }

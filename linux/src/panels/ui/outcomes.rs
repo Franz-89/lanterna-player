@@ -36,13 +36,7 @@ impl Inner {
                     if current.ui_language != language_before {
                         self.apply_language(current.ui_language.as_deref());
                     }
-                    let speech_bytes = self.speech_space();
-                    let view = self.models_view_for(&current);
-                    self.layer.with(|m| {
-                        if let Some(Panel::Settings(s)) = &mut m.panel {
-                            s.refresh(&current, speech_bytes, &view);
-                        }
-                    });
+                    self.refresh_settings_rows_for(&current);
                     self.controller.update_settings(current);
                     if change.row == settings::RowId::TranslationModel {
                         // Another model: what is installed and what is ready must be judged again.
