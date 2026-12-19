@@ -220,6 +220,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The licence files that went into the installer (build.ps1 refuses to build without them), kept so a
+      # dry run can be checked without unpacking the installer.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-notices
+          path: |
+            target/installer/stage/LICENSE
+            target/installer/stage/THIRD-PARTY-NOTICES.txt
+            target/installer/stage/THIRD-PARTY-RUST.txt
+            target/installer/stage/licenses
+          if-no-files-found: error
+          retention-days: 7
+
   linux:
     name: Flatpak (${{ matrix.arch }})
     needs: prepare
@@ -261,6 +274,23 @@ jobs:
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
           restore-cache: true
           upload-artifact: false
+
+      - name: Check the licences in the bundle
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          repo="$RUNNER_TEMP/bundle-repo"
+          ostree --repo="$repo" init --mode=archive
+          flatpak build-import-bundle "$repo" "$f"
+          ref=$(ostree refs --repo="$repo" | grep '^app/' | head -n 1)
+          listing=$(ostree ls --repo="$repo" -R "$ref" /files/share)
+          grep -E 'licenses|THIRD-PARTY' <<< "$listing" || true
+          for name in 'licenses/io.github.franz_89.Lanterna/LICENSE' 'lanterna/THIRD-PARTY-NOTICES.txt' 'lanterna/THIRD-PARTY-RUST.txt'; do
+            if ! grep -q "/files/share/$name\$" <<< "$listing"; then
+              echo "::error::$name is missing from the Flatpak bundle"
+              exit 1
+            fi
+          done
 
       - name: Record the bundle checksum
         shell: bash
@@ -341,6 +371,27 @@ jobs:
           path: ~/Library/Caches/lanterna-deps
           key: ${{ steps.deps-cache.outputs.cache-primary-key }}
 
+      # The corresponding source of the bundled libraries (the exact archives, the patch to mpv and the build
+      # script), published with the DMG for the written offer in the app's notices.
+      - name: Package the library sources
+        run: |
+          pkg="$RUNNER_TEMP/macos-sources"
+          rm -rf "$pkg"
+          bash macos/tools/build-deps.sh --package-sources "$pkg"
+          mkdir -p dist
+          zip_name="Lanterna-$VERSION-macOS-libmpv-sources.zip"
+          (cd "$pkg" && zip -qr "$GITHUB_WORKSPACE/dist/$zip_name" .)
+          listing=$(unzip -l "dist/$zip_name")
+          for f in README.txt SHA256SUMS.txt build-deps.sh patches/mpv-0.42.0-view-without-vulkan.patch; do
+            grep -q " $f\$" <<< "$listing" || { echo "::error::$f is missing from $zip_name"; exit 1; }
+          done
+          sources=$(grep -c ' sources/' <<< "$listing" || true)
+          if [ "$sources" -lt 13 ]; then
+            echo "::error::$zip_name has only $sources source archives (expected 13)"
+            exit 1
+          fi
+          echo "- Sources: \`$zip_name\` ($(du -m "dist/$zip_name" | cut -f1) MB)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Clippy
         working-directory: macos/ffi
         run: |
@@ -356,6 +407,10 @@ jobs:
             echo "::error::Tests failed in macos/ffi"
             exit 1
           fi
+
+      - name: Install the GLSL validator
+        # The 360 shader tests compile the sphere shaders with glslangValidator and fail without it on CI.
+        run: brew install glslang
 
       - name: Swift tests
         working-directory: macos
@@ -395,6 +450,12 @@ jobs:
             echo "::error::codesign verification of Lanterna.app failed"
             exit 1
           fi
+          for f in LICENSE THIRD-PARTY-NOTICES.txt THIRD-PARTY-RUST.txt README.txt; do
+            if [ ! -s "$app/Contents/Resources/Licenses/$f" ]; then
+              echo "::error::Lanterna.app has no Contents/Resources/Licenses/$f"
+              exit 1
+            fi
+          done
           bundle_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
           if [ "$bundle_version" != "$VERSION" ]; then
             echo "::error::Lanterna.app reports version $bundle_version, expected $VERSION"
@@ -427,7 +488,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
-          path: dist/Lanterna-${{ needs.prepare.outputs.version }}-macOS-universal.dmg
+          path: |
+            dist/Lanterna-${{ needs.prepare.outputs.version }}-macOS-universal.dmg
+            dist/Lanterna-${{ needs.prepare.outputs.version }}-macOS-libmpv-sources.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -487,6 +550,11 @@ jobs:
             echo "::error::The DMG changed between the build and the publish job (SHA-256 $actual, expected $EXPECTED_DMG_SHA256)"
             exit 1
           fi
+          sources="dist/Lanterna-$VERSION-macOS-libmpv-sources.zip"
+          if [ ! -f "$sources" ]; then
+            echo "::error::$sources is missing from the macOS build artifact"
+            exit 1
+          fi
           # The macOS section is appended here; the release-notes files stay untouched.
           min_macos=$(sed -n '/<key>LSMinimumSystemVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' macos/Info.plist | head -n 1)
           if [ -z "$min_macos" ]; then
@@ -512,10 +580,11 @@ jobs:
             cat "docs/release-notes/v$VERSION.md"
             printf '\n## macOS\n\n'
             printf '%s\n' "- \`Lanterna-$VERSION-macOS-universal.dmg\`: one app for Apple Silicon and Intel Macs, for macOS $min_macos or later. Open the disk image and drag Lanterna to Applications."
+            printf '%s\n' "- \`Lanterna-$VERSION-macOS-libmpv-sources.zip\`: the corresponding source of the libraries bundled in the app (libmpv, FFmpeg and the others, with the patch to mpv and the build script), for the licences' source offer."
             printf '%s\n' "- The app is not notarized by Apple yet, so macOS blocks it the first time. Open Lanterna once, then go to System Settings > Privacy & Security and click \"Open Anyway\"."
             printf '\n**Linux:** download `Lanterna-%s-x86_64.flatpak` (64-bit PCs) or `Lanterna-%s-aarch64.flatpak` (ARM) and run `flatpak install --user <file>`. It needs Flatpak with Flathub enabled, which provides the GNOME runtime.\n' "$VERSION" "$VERSION"
           } > "$notes"
-          if ! gh release create "v$VERSION" "$exe" "$dmg" "${linux_files[@]}" \
+          if ! gh release create "v$VERSION" "$exe" "$dmg" "$sources" "${linux_files[@]}" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Lanterna $VERSION" --notes-file "$notes" --latest; then
             echo "::error::gh release create v$VERSION failed"

@@ -14,6 +14,7 @@ if [ "${1:-}" = "--check" ]; then
   here="$(cd "$(dirname "$0")" && pwd)"
   python3 "$here/tools/test_gen_strings.py"
   python3 "$here/tools/test_gen_theme.py"
+  python3 -W ignore "$here/../tools/test_gen_rust_notices.py"
   # The shared theme values must generate cleanly: gen-theme.py fails on a bad section, key or type.
   python3 "$here/tools/gen-theme.py" --out "$(mktemp -d)/ThemeValues.swift"
   exit 0
@@ -72,24 +73,42 @@ if [ "$bundle" = yes ]; then
     [ -f "$deps_lib/../bin/ffmpeg" ] && source+=(--ffmpeg "$deps_lib/../bin/ffmpeg")
     # The licences of the bundled libraries (LGPL and permissive) travel with them.
     cp -R "$deps_lib/../licenses" "$app/Contents/Resources/Licenses"
-    # The notices file the About panel offers: the component lines of the README (name, version, licence, source).
-    if [ -f "$app/Contents/Resources/Licenses/README.txt" ]; then
-      {
-        cat <<'NOTICES'
-Lanterna - third-party notices
-==============================
-
-Lanterna plays video through libmpv. libmpv and the libraries below are bundled as separate dynamic
-libraries (Contents/Frameworks), built from unmodified source releases. libmpv, FFmpeg, libplacebo and FriBidi are
-under the GNU Lesser General Public License, version 2.1 or (at your option) any later version; you may replace
-them with your own builds. The full licence texts and the build notes are in the Licenses folder next to this file.
-
-Components (name, version, licence, source)
--------------------------------------------
-NOTICES
-        grep -E 'https?://' "$app/Contents/Resources/Licenses/README.txt"
-      } > "$app/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
+    licenses="$app/Contents/Resources/Licenses"
+    version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$here/Info.plist")"
+    # The notices file the About panel offers: the template with the component lines of the README (name,
+    # version, licence, source) in it.
+    python3 - "$here/THIRD-PARTY-NOTICES.template.txt" "$licenses/README.txt" "$version" \
+        > "$licenses/THIRD-PARTY-NOTICES.txt" <<'PY'
+import re, sys
+template, readme, version = sys.argv[1:4]
+components = [l.rstrip("\n") for l in open(readme, encoding="utf-8") if re.search(r"https?://", l)]
+if not components:
+    sys.exit("build.sh: no component lines in the licence README")
+text = open(template, encoding="utf-8").read().replace("@VERSION@", version)
+sys.stdout.write(text.replace("@COMPONENTS@", "\n".join(components)))
+PY
+    # Lanterna's own licence (GPL-3.0-or-later) and the attribution notices of the linked Rust crates.
+    cp "$here/../LICENSE" "$licenses/LICENSE"
+    python3 "$here/../tools/gen-rust-notices.py" --manifest-path "$here/ffi/Cargo.toml" \
+      --target aarch64-apple-darwin --target x86_64-apple-darwin --out "$licenses/THIRD-PARTY-RUST.txt"
+    # A release must not lose a notice silently.
+    for f in README.txt THIRD-PARTY-NOTICES.txt THIRD-PARTY-RUST.txt LICENSE mpv-Copyright mpv-LICENSE.LGPL \
+        ffmpeg-COPYING.LGPLv2.1 libplacebo-LICENSE fast_float-LICENSE-MIT Vulkan-Headers-LICENSE.md; do
+      [ -s "$licenses/$f" ] || { echo "build.sh: $licenses/$f is missing or empty" >&2; exit 1; }
+    done
+    for word in "GPL-3.0-or-later" "Hy-MT3" "llama.cpp" "FreeType Project" "Written offer"; do
+      grep -q "$word" "$licenses/THIRD-PARTY-NOTICES.txt" \
+        || { echo "build.sh: THIRD-PARTY-NOTICES.txt does not mention '$word'" >&2; exit 1; }
+    done
+    # The bundled mpv is patched: the notice must say so.
+    if ls "$here"/tools/patches/*.patch >/dev/null 2>&1; then
+      grep -q "patch" "$licenses/THIRD-PARTY-NOTICES.txt" \
+        || { echo "build.sh: the libmpv build is patched but THIRD-PARTY-NOTICES.txt does not say so" >&2; exit 1; }
     fi
+  elif [ "$profile" = release ]; then
+    # Homebrew's libmpv is GPL and for one architecture: never in a release.
+    echo "error: no universal libmpv in $deps_lib: run tools/build-deps.sh (a release does not fall back to Homebrew's GPL libmpv)" >&2
+    exit 1
   else
     echo "warning: no universal libmpv in $deps_lib, bundling Homebrew's (arm64 only, GPL): for local use only" >&2
     source=()

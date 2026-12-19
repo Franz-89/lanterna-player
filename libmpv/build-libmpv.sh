@@ -501,6 +501,10 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   lic "$work/shaderc/third_party/spirv-headers/LICENSE" SPIRV-Headers-LICENSE
   lic "$work/uchardet/COPYING" uchardet-COPYING
   lic "$work/libdovi/LICENSE" libdovi-LICENSE
+  lic "$work/libplacebo/3rdparty/fast_float/LICENSE-MIT" fast_float-LICENSE-MIT
+  lic "$work/libplacebo/3rdparty/fast_float/LICENSE-APACHE" fast_float-LICENSE-APACHE
+  lic "$work/libplacebo/3rdparty/Vulkan-Headers/LICENSE.md" Vulkan-Headers-LICENSE.md
+  lic "$work/libplacebo/3rdparty/Vulkan-Headers/LICENSES/Apache-2.0.txt" Vulkan-Headers-LICENSE-Apache-2.0.txt
   # The AMF and ffnvcodec headers carry their MIT licence as the comment at the top of each header (no licence file).
   sed -n '1,/^\/\*\*$/{/^\/\*\*$/!p}' "$work/amf-headers/AMF/core/Version.h" | sed 's|^// \?||' > "$out/licenses/AMF-LICENSE"
   sed -n '1,/^ \*\/$/p' "$work/nv-codec-headers/include/ffnvcodec/nvEncodeAPI.h" | sed -e '1d;$d' -e 's|^ \* \?||' > "$out/licenses/ffnvcodec-LICENSE"
@@ -512,7 +516,7 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   # (libgcc, libstdc++), mingw-w64 CRT (ZPL/public domain) and winpthreads (MIT).
   for f in /ucrt64/share/licenses/gcc-libs/RUNTIME.LIBRARY.EXCEPTION /ucrt64/share/licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt \
            /ucrt64/share/licenses/winpthreads/COPYING; do
-    [ -f "$f" ] && cp "$f" "$out/licenses/runtime-$(basename "$f")"
+    lic "$f" "runtime-$(basename "$f")"
   done
   cat > "$out/licenses/README.txt" <<EOF
 libmpv-2.dll, the FFmpeg DLLs (avcodec, avformat, avutil, avfilter, swscale, swresample) and ffmpeg.exe for Lanterna

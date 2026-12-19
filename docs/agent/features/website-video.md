@@ -5,13 +5,13 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T16:04:22+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
-src_hash: eb180eade911
+src_hash: 6bb605401bbf
 ---
 PURPOSE: public face of Lanterna: one landing page with the tour video, feature sections and download buttons (Windows installer, macOS dmg). The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
-- site/index.html (page), site/lanterna.css, site/lanterna.js (interactions), site/assets/ (design-system files the page links), site/media/ (rendered tour files), site/fonts/, site/share.jpg (social image), site/lanterna.ico.
+- site/index.html (page), site/lanterna.css, site/lanterna.js (interactions), site/assets/ (design-system files the page links; no third-party photographs or brand logos are published), site/media/ (rendered tour files), site/fonts/, site/share.jpg (social image), site/lanterna.ico.
 - .github/workflows/pages.yml: on push to `main` or `initial-development` touching `site/**` (or the workflow itself), or manual run → uploads `site/` as is → deploys to GitHub Pages (`github-pages` environment). No build step.
 - video/: Remotion 4 + React 19 project `lanterna-tour-video`. `npm run studio` previews, `npm run render` (video/scripts/render.mjs) renders.
 FLOW:

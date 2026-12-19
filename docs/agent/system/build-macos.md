@@ -5,9 +5,9 @@ description: How Lanterna.app is built on macOS: Rust FFI crate, generated Swift
 tags: [macos, build, swiftpm, uniffi, libmpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
-covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/make-icon.swift, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
-src_hash: 65dfd0860bfe
+timestamp: 2026-12-19T16:04:22+01:00
+covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/THIRD-PARTY-NOTICES.template.txt, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/make-icon.swift, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
+src_hash: feaf8d1d4b04
 ---
 PURPOSE: Produce `macos/build/Lanterna.app` (universal in release) from the Swift sources and the Rust FFI crate, with an LGPL libmpv bundled so the app runs without Homebrew.
 ENTRY: `bash macos/build.sh [debug|release] [--bundle|--no-bundle]` (default release); `bash macos/build.sh --check` (tests of the generators, then stops); `macos/ffi/generate-swift.sh [--debug|--release] [--universal]`
@@ -37,6 +37,7 @@ GOTCHAS:
 - libmpv is built without Vulkan (render API cannot use Metal), hence the mpv patch that lets the Cocoa `View` compile without Vulkan.
 - `swift test` in CI skips `FileAssociationTests` (it compares `Info.plist` with the machine's type database; the runner lacks some extensions): run it locally before a release. CI also installs `glslang` for the 360 shader tests.
 - Swift tests need the generated bindings first: `python3 tools/gen-strings.py; python3 tools/gen-theme.py; bash ffi/generate-swift.sh --debug`, then `swift test`.
-- The notices file in the bundle is assembled by `build.sh` from the libmpv licence README (names, versions, licences, sources); the content of the notices is owned by the licence files, not by this card.
+- `Contents/Resources/Licenses` holds: the libmpv licence texts and README from `build-deps.sh`, `LICENSE` (Lanterna GPL-3.0-or-later), `THIRD-PARTY-NOTICES.txt` (= `THIRD-PARTY-NOTICES.template.txt` with the README component lines and the version filled in; names the mpv patch, the written offer, the downloaded engines and models) and `THIRD-PARTY-RUST.txt` (`tools/gen-rust-notices.py`). `build.sh` fails when a file is missing or the notice does not mention the patch (while `tools/patches/*.patch` exist).
+- A release build with no universal libmpv fails; only debug builds fall back to Homebrew. `build-deps.sh --package-sources DIR` writes the corresponding source of the bundled libraries (release workflow publishes it).
 CHANGE: new Rust export → `macos/ffi/src`, rerun `generate-swift.sh`. New dependency library → `build-deps.sh` (pin URL + SHA-256, options) and check `bundle-libmpv.py` finds it. New supported file type → `Info.plist` document types. Bump version → `macos/Info.plist` and `macos/ffi/Cargo.toml` with the others. Verify: `bash macos/build.sh debug`, `cd macos/ffi && cargo test`, `cd macos && swift test --skip FileAssociationTests`.
 SEE: system/architecture, system/release-ci, system/shared-generators, integrations/uniffi-bridge, integrations/libmpv-render, integrations/external-services
