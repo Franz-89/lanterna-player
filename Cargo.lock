@@ -284,6 +284,7 @@ dependencies = [
  "lanterna-core",
  "libloading",
  "log",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

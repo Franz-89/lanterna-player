@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::SpeechError;
-use super::cache::{SubtitleCache, cache_key_for_file, translation_cache_tag};
+use super::cache::{SubtitleCache, cache_key_for_file, subtract, translation_cache_tag};
 use super::coord::{Claim, Feed};
 use super::generation::StartFailure;
 use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
@@ -268,10 +268,33 @@ pub fn run_translation(
         covered: Vec::new(),
         finished: false,
     };
+    // How many redone stretches of the generated text this run has already dealt with.
+    let mut redone_seen = config.feed.redone_len();
     emit(TranslationEvent::Phase(TranslationPhase::Translating));
     loop {
         if stopped() {
             return TranslationOutcome::Cancelled;
+        }
+        // The generation threw some text away to transcribe it again: what was translated of it is stale.
+        if let Some(key) = generated_key {
+            let (redone, seen) = config.feed.redone_since(redone_seen, key);
+            redone_seen = seen;
+            if !redone.is_empty() {
+                match claim.write(config.stop, || cache.forget_ranges(&redone)) {
+                    None => return TranslationOutcome::Cancelled,
+                    Some(Err(e)) => {
+                        log::warn!("translate: cannot save the translation: {e}");
+                        return TranslationOutcome::Failed(TranslationFailure::Unknown);
+                    }
+                    Some(Ok(())) => {}
+                }
+                for &r in &redone {
+                    given_up = subtract(&given_up, r);
+                }
+                // The track and the done ranges the app shows have changed.
+                emit(covered_event(&cache));
+                emit(track_event(&cache));
+            }
         }
         let version = config.feed.version();
         if version != text_version {

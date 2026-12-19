@@ -125,7 +125,7 @@ fn leading(votes: &[(&str, usize)]) -> Option<String> {
 }
 
 /// `ranges` without `cut`.
-fn subtract(ranges: &[(f64, f64)], cut: (f64, f64)) -> Vec<(f64, f64)> {
+pub(super) fn subtract(ranges: &[(f64, f64)], cut: (f64, f64)) -> Vec<(f64, f64)> {
     let mut out = Vec::with_capacity(ranges.len() + 1);
     for &(s, e) in ranges {
         if e <= cut.0 || s >= cut.1 {
@@ -298,6 +298,17 @@ impl SubtitleCache {
     pub fn remove_cues_in(&mut self, range: (f64, f64)) {
         self.cues
             .retain(|c| !(c.start >= range.0 && c.start < range.1));
+    }
+
+    /// Forgets the cues and the done ranges inside `ranges` (the text they translate was redone), so that
+    /// they are done again. The entry is no longer complete. Written at once.
+    pub fn forget_ranges(&mut self, ranges: &[(f64, f64)]) -> Result<()> {
+        for &r in ranges {
+            self.remove_cues_in(r);
+            self.sidecar.covered = subtract(&self.sidecar.covered, r);
+        }
+        self.sidecar.complete = false;
+        self.save()
     }
 
     /// Everything from 0 to `duration` is covered (or [`Self::mark_complete`] was called).

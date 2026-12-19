@@ -143,6 +143,20 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
     Ok(out.into_iter().map(|l| l.replace(" / ", "\n")).collect())
 }
 
+/// A single line has no numbering to tell a translation from chatter ("Sure, here it is: ..."), so an
+/// answer far longer than the line is refused: the caller keeps the original line instead.
+fn check_single_answer(lines: &[String], answers: &[String]) -> Result<(), SpeechError> {
+    if let ([line], [answer]) = (lines, answers) {
+        let original = line.chars().count();
+        if answer.chars().count() > (original * 3).max(original + 40) {
+            return Err(SpeechError::BadBatch(
+                "the answer for a single line is much longer than the line".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The request body of one chat completion for the local server, with a token cap and low temperature.
 pub fn chat_body(model: &str, prompt: &str, max_tokens: u32) -> Vec<u8> {
     json!({
@@ -240,7 +254,9 @@ impl ChatClient {
         if reply.truncated {
             return Err(SpeechError::BadBatch("the answer was cut short".into()));
         }
-        parse_batch(&reply.content, lines.len())
+        let parsed = parse_batch(&reply.content, lines.len())?;
+        check_single_answer(lines, &parsed)?;
+        Ok(parsed)
     }
 
     /// Translates the cues keeping their timings, in batches of [`BATCH_LINES`] with the two

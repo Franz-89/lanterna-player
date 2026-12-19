@@ -457,3 +457,16 @@ fn failures_are_named_by_what_the_user_can_do() {
     );
     assert!(is_final(TranslateFail::Other, &refused));
 }
+
+#[test]
+fn a_chatty_answer_for_a_single_line_is_not_taken_as_its_translation() {
+    let line = s(&["Hello"]);
+    let chatty = s(&["Sure! Here is the translation you asked for, with some notes about it"]);
+    assert!(matches!(
+        check_single_answer(&line, &chatty),
+        Err(SpeechError::BadBatch(_))
+    ));
+    assert!(check_single_answer(&line, &s(&["Ciao a tutti"])).is_ok());
+    // A batch of several lines is checked by its numbering, not by length.
+    assert!(check_single_answer(&s(&["a", "b"]), &chatty).is_ok());
+}

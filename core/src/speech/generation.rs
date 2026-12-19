@@ -29,6 +29,9 @@ pub const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long the run waits before it looks at the playback position again, when nothing is left ahead.
 pub const WAIT_STEP: Duration = Duration::from_millis(250);
 
+/// Chunks in a row whose audio cannot be extracted (each tried twice) that end the run.
+const MAX_EXTRACT_FAILURES: u32 = 3;
+
 /// What a run needs; every value is decided by the app before the run starts.
 pub struct GenerationConfig<'a> {
     /// The folder of the subtitle cache.
@@ -220,6 +223,10 @@ pub fn run_generation(
     let mut idle_since: Option<Instant> = None;
     let mut failures = 0u32;
     let mut chunks = 0u32;
+    // Chunks whose audio could not be extracted even after a retry: planned around, and written as done
+    // only once a later chunk succeeded, so that a run that ends because ffmpeg is broken leaves them open.
+    let mut skipped: Vec<(f64, f64)> = Vec::new();
+    let mut extract_failures = 0u32;
     let mut last_percent = planner::coverage_percent(cache.covered(), duration);
     loop {
         if stopped() {
@@ -227,8 +234,28 @@ pub fn run_generation(
         }
         let position = f64::from_bits(config.position.load(Ordering::SeqCst));
         // Ahead of the playback first; once that is covered, the rest of the file, so the cache ends complete.
-        let request = PlanRequest::new(position, duration, cache.covered());
+        let blocked = if skipped.is_empty() {
+            cache.covered().to_vec()
+        } else {
+            let mut all = cache.covered().to_vec();
+            all.extend(skipped.iter().copied());
+            planner::merge_ranges(all, planner::GAP_EPS)
+        };
+        let request = PlanRequest::new(position, duration, &blocked);
         let Some((start, end)) = planner::next_chunk(&request) else {
+            if !skipped.is_empty() {
+                // Nothing is left but the chunks that failed: they count as done (without lines).
+                match claim.write(config.stop, || cache.add_chunk_ranges(&skipped, Vec::new())) {
+                    None => return GenerationOutcome::Cancelled,
+                    Some(Err(e)) => {
+                        log::warn!("speech: cannot save the subtitles: {e}");
+                        return GenerationOutcome::Failed(GenerationFailure::Disk);
+                    }
+                    Some(Ok(())) => config.feed.grew(),
+                }
+                skipped.clear();
+                continue;
+            }
             if cache.is_complete(duration) {
                 match claim.write(config.stop, || cache.mark_complete()) {
                     None => return GenerationOutcome::Cancelled,
@@ -267,16 +294,35 @@ pub fn run_generation(
                 }
             },
         };
-        let wav = match runtime.extract(start, end - start, EXTRACT_TIMEOUT) {
-            Ok(wav) => wav,
+        let mut extracted = runtime.extract(start, end - start, EXTRACT_TIMEOUT);
+        if let Err(ExtractError::Failed(why)) = &extracted {
+            // A damaged stretch or a slow disk: once more before giving up on this chunk.
+            log::warn!("speech: {start:.0}-{end:.0} s: {why}; trying once more");
+            extracted = runtime.extract(start, end - start, EXTRACT_TIMEOUT);
+        }
+        let wav = match extracted {
+            Ok(wav) => {
+                extract_failures = 0;
+                wav
+            }
             Err(ExtractError::Stopped) => return GenerationOutcome::Cancelled,
             Err(ExtractError::Failed(why)) => {
-                log::warn!("speech: {why}");
-                return GenerationOutcome::Failed(GenerationFailure::Unknown);
+                log::warn!("speech: {start:.0}-{end:.0} s cannot be read: {why}");
+                extract_failures += 1;
+                // Several in a row: the audio or ffmpeg is broken, not one spot.
+                if extract_failures >= MAX_EXTRACT_FAILURES {
+                    return GenerationOutcome::Failed(GenerationFailure::Unknown);
+                }
+                skipped.push((start, end));
+                continue;
             }
             // Nothing to hear here: it counts as done, so that the planner moves on.
             Err(ExtractError::Empty) => {
-                match claim.write(config.stop, || cache.add_chunk((start, end), Vec::new())) {
+                extract_failures = 0;
+                let done: Vec<(f64, f64)> = std::iter::once((start, end))
+                    .chain(skipped.iter().copied())
+                    .collect();
+                match claim.write(config.stop, || cache.add_chunk_ranges(&done, Vec::new())) {
                     None => return GenerationOutcome::Cancelled,
                     Some(Err(e)) => {
                         log::warn!("speech: cannot save the subtitles: {e}");
@@ -284,6 +330,7 @@ pub fn run_generation(
                     }
                     Some(Ok(())) => config.feed.grew(),
                 }
+                skipped.clear();
                 continue;
             }
         };
@@ -331,6 +378,7 @@ pub fn run_generation(
         let detected = transcript.confident_language().map(str::to_string);
         let cues = planner::clip_to_chunk(transcript.segments, start, end);
         let had_lines = !cues.is_empty();
+        let mut redone: Vec<(f64, f64)> = Vec::new();
         cache.set_model(model_name);
         match (config.language, language) {
             (Some(chosen), _) => cache.lock_language(chosen),
@@ -342,16 +390,26 @@ pub fn run_generation(
                         redo.len()
                     );
                 }
+                redone = redo;
             }
             (None, Some(_)) => {}
         }
-        match claim.write(config.stop, || cache.add_chunk((start, end), cues)) {
+        let done: Vec<(f64, f64)> = std::iter::once((start, end))
+            .chain(skipped.iter().copied())
+            .collect();
+        match claim.write(config.stop, || cache.add_chunk_ranges(&done, cues)) {
             None => return GenerationOutcome::Cancelled,
             Some(Err(e)) => {
                 log::warn!("speech: cannot save the subtitles: {e}");
                 return GenerationOutcome::Failed(GenerationFailure::Disk);
             }
-            Some(Ok(())) => config.feed.grew(),
+            Some(Ok(())) => {
+                // After the write: a translation that read the old text must drop its lines for these
+                // stretches and translate the corrected ones.
+                config.feed.redone(&key, &redone);
+                config.feed.grew();
+                skipped.clear();
+            }
         }
         let percent = planner::coverage_percent(cache.covered(), duration);
         if percent != last_percent {

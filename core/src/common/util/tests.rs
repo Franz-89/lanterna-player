@@ -65,3 +65,13 @@ fn a_busy_target_is_waited_for() {
     assert_eq!(std::fs::read(&target).unwrap(), b"new");
     assert!(leftovers(dir.path()).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn free_space_is_found_for_a_folder_that_does_not_exist_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("a").join("b");
+    let free = free_space(&missing).expect("the nearest existing parent answers");
+    assert!(free > 0);
+    assert!(free_space(dir.path()).is_some_and(|f| f > 0));
+}
