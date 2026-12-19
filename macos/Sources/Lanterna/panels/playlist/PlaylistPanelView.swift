@@ -1,14 +1,5 @@
 import AppKit
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-private final class PlaylistElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// What the panel asks its owner to do.
 enum PlaylistOutcome: Equatable {
     case none
@@ -97,7 +88,7 @@ final class PlaylistPanelView: NSView {
 final class PlaylistContentView: NSView {
     var model: PlaylistPanelModel
     var onOutcome: ((PlaylistOutcome) -> Void)?
-    private var elements: [PlaylistElement] = []
+    private var elements: [ActionAccessibilityElement] = []
 
     private var bodyFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .regular) }
 
@@ -189,7 +180,7 @@ final class PlaylistContentView: NSView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        var out: [PlaylistElement] = []
+        var out: [ActionAccessibilityElement] = []
         let close = element(role: .button, label: Strings.text(.playlistClose), rect: model.closeRect)
         close.press = { [weak self] in self?.apply(.close) }
         out.append(close)
@@ -204,20 +195,8 @@ final class PlaylistContentView: NSView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, rect: CGRect) -> PlaylistElement {
-        let element = PlaylistElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityEnabled(true)
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates.
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+    private func element(role: NSAccessibility.Role, label: String, rect: CGRect) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect)
     }
 
     // MARK: Drawing

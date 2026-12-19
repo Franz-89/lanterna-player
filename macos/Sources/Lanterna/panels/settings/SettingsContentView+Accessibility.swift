@@ -8,7 +8,7 @@ extension SettingsContentView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        var out: [PartElement] = []
+        var out: [ActionAccessibilityElement] = []
         for entry in model.parts() {
             let part = entry.part
             var rect = entry.rect
@@ -34,29 +34,15 @@ extension SettingsContentView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: SettingsPart?, enabled: Bool = true) -> PartElement {
-        let element = PartElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityValue(value)
-        element.setAccessibilityEnabled(enabled)
-        if let part, enabled {
-            element.press = { [weak self] in
+    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: SettingsPart?, enabled: Bool = true) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect, value: value, enabled: enabled, press: part.flatMap { part in
+            guard enabled else { return nil }
+            return { [weak self] in
                 guard let self else { return }
                 self.apply(self.model.click(part))
                 self.needsDisplay = true
             }
-        }
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates. The accessibility frame in parent space does not
-    /// know about flipped views and would put every element mirrored top to bottom.
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+        })
     }
 
     private func role(of part: SettingsPart) -> NSAccessibility.Role {

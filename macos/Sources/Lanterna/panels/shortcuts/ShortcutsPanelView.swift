@@ -1,14 +1,5 @@
 import AppKit
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-private final class ShortcutsElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// The keyboard shortcuts panel: the same glass layer as the settings, wider, with the topics of
 /// `KeyBindings` listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
 /// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/panels/shortcuts/shortcuts_panel.rs`.
@@ -97,7 +88,7 @@ final class ShortcutsPanelView: NSView {
 final class ShortcutsContentView: NSView {
     var model: ShortcutsPanelModel
     var onOutcome: ((ShortcutsOutcome) -> Void)?
-    private var elements: [ShortcutsElement] = []
+    private var elements: [ActionAccessibilityElement] = []
 
     static var capFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .semibold) }
     static var descFont: NSFont { .systemFont(ofSize: Theme.fontSmall, weight: .regular) }
@@ -180,7 +171,7 @@ final class ShortcutsContentView: NSView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        var out: [ShortcutsElement] = []
+        var out: [ActionAccessibilityElement] = []
         out.append(element(role: .button, label: Strings.text(.shortcutsClose), rect: model.closeRect, closes: true))
         for item in model.items {
             out.append(element(role: .staticText, label: item.name, rect: item.rect, closes: false))
@@ -189,26 +180,11 @@ final class ShortcutsContentView: NSView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, rect: CGRect, closes: Bool) -> ShortcutsElement {
-        let element = ShortcutsElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityEnabled(true)
-        if closes {
-            element.press = { [weak self] in
-                guard let self else { return }
-                self.apply(self.model.click(.close))
-            }
-        }
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates.
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+    private func element(role: NSAccessibility.Role, label: String, rect: CGRect, closes: Bool) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect, press: closes ? { [weak self] in
+            guard let self else { return }
+            self.apply(self.model.click(.close))
+        } : nil)
     }
 
     // MARK: Drawing

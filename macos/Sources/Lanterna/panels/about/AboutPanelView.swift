@@ -1,14 +1,5 @@
 import AppKit
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-private final class AboutElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// The About panel: the same glass layer as the settings, with the lantern, the version, two buttons and the
 /// list of bundled libraries drawn on top. Paints `AboutPanelModel`; the model decides everything else. Port of
 /// `AboutPanel::draw` in `windows/src/panels/about/about_panel.rs`. Built on first open, never at launch.
@@ -93,7 +84,7 @@ final class AboutPanelView: NSView {
 final class AboutContentView: NSView {
     var model: AboutPanelModel
     var onOutcome: ((AboutOutcome) -> Void)?
-    private var elements: [AboutElement] = []
+    private var elements: [ActionAccessibilityElement] = []
 
     override var isFlipped: Bool { true }
 
@@ -173,7 +164,7 @@ final class AboutContentView: NSView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        var out: [AboutElement] = []
+        var out: [ActionAccessibilityElement] = []
         out.append(element(role: .button, label: Strings.aboutClose, value: nil, rect: AboutPanelModel.closeRect, part: .close))
         out.append(element(role: .staticText, label: Strings.aboutVersionLabel(model.version), value: nil, rect: model.versionRect, part: nil))
         for (part, label) in [(AboutPart.licences, Strings.aboutOpenLicences), (.notices, Strings.aboutOpenNotices)] {
@@ -186,28 +177,14 @@ final class AboutContentView: NSView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: AboutPart?) -> AboutElement {
-        let element = AboutElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityValue(value)
-        element.setAccessibilityEnabled(true)
-        if let part {
-            element.press = { [weak self] in
+    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: AboutPart?) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect, value: value, press: part.map { part in
+            { [weak self] in
                 guard let self else { return }
                 self.apply(self.model.click(part))
                 self.needsDisplay = true
             }
-        }
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates (see `SettingsContentView.screenFrame`).
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+        })
     }
 
     // MARK: Drawing

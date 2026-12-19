@@ -76,20 +76,11 @@ final class SettingsPanelView: NSView {
     }
 }
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-final class PartElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// The painted part of the panel and its pointer events.
 final class SettingsContentView: NSView {
     var model: SettingsPanelModel
     var onOutcome: ((SettingsOutcome) -> Void)?
-    var elements: [PartElement] = []
+    var elements: [ActionAccessibilityElement] = []
 
     override var isFlipped: Bool { true }
 
