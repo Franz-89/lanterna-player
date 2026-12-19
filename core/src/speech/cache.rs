@@ -9,7 +9,7 @@ use super::planner::{GAP_EPS, merge_ranges};
 use super::srt::{self, Cue};
 use crate::common::util::{
     dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists,
-    write_atomic,
+    sweep_stale_tmp, write_atomic,
 };
 use crate::error::{CoreError, Result};
 
@@ -150,11 +150,16 @@ pub struct SubtitleCache {
     cues: Vec<Cue>,
 }
 
+/// A temporary file of an interrupted save older than this is removed when an entry is opened.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 impl SubtitleCache {
     /// Loads the entry `key` from `dir`, or starts an empty one. An old, corrupt or half-written
     /// entry (no sidecar, other version, missing SRT) is ignored and starts over; nothing is deleted
-    /// until the next [`Self::add_chunk`].
+    /// until the next [`Self::add_chunk`]. Temporary files of a save that was cut short (a crash, a
+    /// power loss) and are over an hour old are removed from the folder.
     pub fn open(dir: &Path, key: &str, source: &Path) -> Self {
+        sweep_stale_tmp(dir, STALE_TMP_AGE);
         let srt_path = dir.join(format!("{key}.srt"));
         let json_path = dir.join(format!("{key}.json"));
         let loaded = std::fs::read(&json_path)

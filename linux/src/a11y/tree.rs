@@ -133,6 +133,12 @@ impl Tree {
             e.pushed_now = None;
         }
 
+        // Playlist rows that scrolled away are not kept: with thousands of files the hidden objects
+        // would pile up for the life of the window.
+        self.nodes.retain(|(key, role), e| {
+            e.exposed || !matches!(key, Key::PlaylistItem(_)) || wanted.contains(&(*key, *role))
+        });
+
         // Links: each control's parent and next sibling, and each parent's first child.
         let mut first_of: HashMap<Option<Key>, Key> = HashMap::new();
         for (i, s) in specs.iter().enumerate() {

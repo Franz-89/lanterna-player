@@ -68,6 +68,7 @@ impl App {
         self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
         self.dirty_settings = true;
         self.show_controls();
+        crate::a11y::uia::raise_root_structure_changed(self.hwnd);
         self.notify_focus_changed();
         self.flush();
     }
@@ -75,6 +76,7 @@ impl App {
     /// Tells assistive technology where the keyboard focus is after the overlay closed: the bar
     /// control that has it, or the window itself when none has.
     pub(crate) fn notify_overlay_closed(&mut self) {
+        crate::a11y::uia::raise_root_structure_changed(self.hwnd);
         match self.uia_focus() {
             Some(id) => crate::a11y::uia::raise_focus_changed(self.hwnd, id),
             None => {

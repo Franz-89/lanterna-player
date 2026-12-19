@@ -498,7 +498,8 @@ impl App {
                 true
             }
             ElemId::Bar(WidgetId::Volume) => {
-                self.set_volume(value, false);
+                // Like the slider: a volume the user sets by hand also ends the mute.
+                self.set_volume(value, true);
                 true
             }
             _ => false,

@@ -219,3 +219,18 @@ fn audio_bar_shows_the_player_controls_only() {
     bar.set_width(900.0);
     assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
 }
+
+#[test]
+fn a_focused_control_that_becomes_disabled_cannot_be_focused() {
+    let mut bar = Bar::new();
+    let mut v = BarView {
+        has_media: true,
+        has_next: true,
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    assert!(bar.can_focus(WidgetId::Next));
+    v.has_next = false;
+    bar.apply_view(&v);
+    assert!(!bar.can_focus(WidgetId::Next));
+}
