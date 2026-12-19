@@ -7,6 +7,7 @@ pub mod cache;
 pub mod catalog;
 pub mod coord;
 pub mod events;
+pub mod generation;
 pub mod http;
 pub mod install;
 pub mod lang;

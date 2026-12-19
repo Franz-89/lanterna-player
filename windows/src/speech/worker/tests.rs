@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::speech::{SubtitleCache, cache_key_for_file};
 use crate::strings::Lang;
 
 #[test]

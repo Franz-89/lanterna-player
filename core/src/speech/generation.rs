@@ -1,0 +1,337 @@
+//! The loop of one "generate subtitles" run, the same in every app: open and claim the cache entry,
+//! plan the next chunk around the playback position, extract and transcribe it, commit it to the
+//! cache, report progress, and stop on cancellation. When the part ahead of the playback is done the
+//! run waits, and lets the recognition server go after a minute without work.
+//!
+//! What depends on the app comes in through [`GenerationRuntime`]: starting the recognition server
+//! (engine, graphics card, retry rules), killing it, running ffmpeg and calling the server. The run
+//! reports through the `emit` closure, and the app maps the events to its own.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use super::cache::{SubtitleCache, cache_key_for_file};
+use super::catalog::WhisperModel;
+use super::coord::{Claim, Feed};
+use super::planner::{self, PlanRequest};
+use super::process::{ExtractError, IDLE_STOP_SECS};
+use super::source::spoken_tag;
+use super::whisper::{self, Transcript};
+use super::SpeechError;
+
+/// How long a chunk of audio may take to extract.
+pub const EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the server may take to recognize one chunk.
+pub const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a started server may take to load its model.
+pub const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the run waits before it looks at the playback position again, when nothing is left ahead.
+pub const WAIT_STEP: Duration = Duration::from_millis(250);
+
+/// What a run needs; every value is decided by the app before the run starts.
+pub struct GenerationConfig<'a> {
+    /// The folder of the subtitle cache.
+    pub subtitles_dir: &'a Path,
+    pub media: &'a Path,
+    pub duration: f64,
+    /// Index among the file's own audio streams.
+    pub audio_index: u32,
+    /// ISO 639-1 code the user fixed, or `None` to detect.
+    pub language: Option<&'a str>,
+    pub model: WhisperModel,
+    /// The playback position, as `f64` bits, kept up to date by the window.
+    pub position: &'a AtomicU64,
+    pub stop: &'a AtomicBool,
+    /// Tells the translations that follow the text when it grows; `feed_run` is this run's number in it.
+    pub feed: &'a Feed,
+    pub feed_run: u64,
+}
+
+/// The two phases the loop itself reports (the app reports the ones before it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationPhase {
+    Generating,
+    /// The part ahead of the playback is done; the run waits for the position to move.
+    Waiting,
+}
+
+/// What the run tells the app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GenerationEvent {
+    Phase(GenerationPhase),
+    Progress(u8),
+    /// The SRT has (new) lines: add it as a track, or replace it.
+    Track { srt: std::path::PathBuf, language: Option<String> },
+    /// Speed of the turbo model on this computer, in times real time.
+    Measured(f64),
+}
+
+/// Why a run failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationFailure {
+    /// The server did not start or kept failing.
+    Engine,
+    /// The subtitles cannot be written.
+    Disk,
+    Unknown,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationOutcome {
+    /// The whole file is covered.
+    Complete,
+    /// Stopped by the user, or the file changed.
+    Cancelled,
+    Failed(GenerationFailure),
+}
+
+/// Why the server could not be started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFailure {
+    Cancelled,
+    Failed,
+}
+
+/// What the loop needs from the app.
+pub trait GenerationRuntime {
+    /// Starts the recognition server (and waits until its model is loaded) and returns its port. The
+    /// app decides engine, placement and retries; the process stays in the app's slot.
+    fn start_server(&mut self) -> Result<u16, StartFailure>;
+
+    /// Kills the running server, if there is one.
+    fn stop_server(&mut self);
+
+    /// Extracts `length` seconds of audio from `start` as a WAV; ffmpeg must end as soon as `stop` is set.
+    fn extract(&mut self, start: f64, length: f64, timeout: Duration) -> Result<Vec<u8>, ExtractError>;
+
+    /// Asks the server on `port` to recognize `wav`.
+    fn transcribe(&mut self, port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> Result<Transcript, SpeechError> {
+        whisper::transcribe(port, wav, language, timeout)
+    }
+
+    /// The clock the loop measures idle time and recognition speed with.
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+
+    /// Sleeps `total`, waking early when `stop` is set.
+    fn nap(&mut self, stop: &AtomicBool, total: Duration) {
+        nap(stop, total);
+    }
+}
+
+/// Sleeps `total`, waking early when `stop` is set.
+pub fn nap(stop: &AtomicBool, total: Duration) {
+    let until = Instant::now() + total;
+    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Waits until a server that was just started answers on `port`. `probe` asks it once (waiting at
+/// most half a second); `exited` tells whether the process is gone. The error `Failed(exited)` says
+/// whether the program quit before it was ready, which an app may want to answer with another start.
+pub fn await_ready(
+    stop: &AtomicBool,
+    timeout: Duration,
+    mut probe: impl FnMut() -> bool,
+    mut exited: impl FnMut() -> bool,
+) -> Result<(), (StartFailure, bool)> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Err((StartFailure::Cancelled, false));
+        }
+        if probe() {
+            return Ok(());
+        }
+        if exited() || Instant::now() >= deadline {
+            log::warn!("speech: whisper-server did not become ready");
+            let gone = exited();
+            return Err(if stop.load(Ordering::SeqCst) { (StartFailure::Cancelled, false) } else { (StartFailure::Failed, gone) });
+        }
+    }
+}
+
+/// Runs the loop on the calling thread until the file is covered, the run is stopped or it fails.
+pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRuntime, mut emit: impl FnMut(GenerationEvent)) -> GenerationOutcome {
+    let stopped = || config.stop.load(Ordering::SeqCst);
+    let tag = spoken_tag(config.language);
+    let key = match cache_key_for_file(config.media, i64::from(config.audio_index), &tag) {
+        Ok(key) => key,
+        Err(e) => {
+            log::warn!("speech: no cache key for {}: {e}", config.media.display());
+            return GenerationOutcome::Failed(GenerationFailure::Unknown);
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(config.subtitles_dir) {
+        log::warn!("speech: cannot create {}: {e}", config.subtitles_dir.display());
+        return GenerationOutcome::Failed(GenerationFailure::Disk);
+    }
+    // From here on this run is the only writer of the entry (a run that was stopped can no longer write).
+    let claim = Claim::new(&key);
+    config.feed.entry(config.feed_run, &key);
+    let mut cache = SubtitleCache::open(config.subtitles_dir, &key, config.media);
+    let duration = config.duration;
+    emit(GenerationEvent::Phase(GenerationPhase::Generating));
+    emit(GenerationEvent::Progress(planner::coverage_percent(cache.covered(), duration)));
+    if !cache.cues().is_empty() {
+        emit(GenerationEvent::Track { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
+    }
+    let model_name = config.model.component().id;
+    let mut port: Option<u16> = None;
+    let mut idle_since: Option<Instant> = None;
+    let mut failures = 0u32;
+    let mut chunks = 0u32;
+    let mut last_percent = planner::coverage_percent(cache.covered(), duration);
+    loop {
+        if stopped() {
+            return GenerationOutcome::Cancelled;
+        }
+        let position = f64::from_bits(config.position.load(Ordering::SeqCst));
+        // Ahead of the playback first; once that is covered, the rest of the file, so the cache ends complete.
+        let request = PlanRequest::new(position, duration, cache.covered());
+        let Some((start, end)) = planner::next_chunk(&request) else {
+            if cache.is_complete(duration) {
+                match claim.write(config.stop, || cache.mark_complete()) {
+                    None => return GenerationOutcome::Cancelled,
+                    Some(Err(e)) => log::warn!("speech: cannot mark the subtitles complete: {e}"),
+                    Some(Ok(())) => config.feed.grew(),
+                }
+                emit(GenerationEvent::Progress(100));
+                return GenerationOutcome::Complete;
+            }
+            // The window ahead is done: wait for the position to move, and let the server go after a minute.
+            if idle_since.is_none() {
+                emit(GenerationEvent::Phase(GenerationPhase::Waiting));
+            }
+            let now = runtime.now();
+            let since = *idle_since.get_or_insert(now);
+            if port.is_some() && now.saturating_duration_since(since) >= Duration::from_secs(IDLE_STOP_SECS) {
+                log::info!("speech: idle, stopping whisper-server");
+                runtime.stop_server();
+                port = None;
+            }
+            runtime.nap(config.stop, WAIT_STEP);
+            continue;
+        };
+        if idle_since.take().is_some() {
+            emit(GenerationEvent::Phase(GenerationPhase::Generating));
+        }
+        let server_port = match port {
+            Some(p) => p,
+            None => match runtime.start_server() {
+                Ok(p) => *port.insert(p),
+                Err(StartFailure::Cancelled) => return GenerationOutcome::Cancelled,
+                Err(StartFailure::Failed) => return GenerationOutcome::Failed(GenerationFailure::Engine),
+            },
+        };
+        let wav = match runtime.extract(start, end - start, EXTRACT_TIMEOUT) {
+            Ok(wav) => wav,
+            Err(ExtractError::Stopped) => return GenerationOutcome::Cancelled,
+            Err(ExtractError::Failed(why)) => {
+                log::warn!("speech: {why}");
+                return GenerationOutcome::Failed(GenerationFailure::Unknown);
+            }
+            // Nothing to hear here: it counts as done, so that the planner moves on.
+            Err(ExtractError::Empty) => {
+                match claim.write(config.stop, || cache.add_chunk((start, end), Vec::new())) {
+                    None => return GenerationOutcome::Cancelled,
+                    Some(Err(e)) => {
+                        log::warn!("speech: cannot save the subtitles: {e}");
+                        return GenerationOutcome::Failed(GenerationFailure::Disk);
+                    }
+                    Some(Ok(())) => config.feed.grew(),
+                }
+                continue;
+            }
+        };
+        // Whisper detects the language until the user chose one or enough chunks agreed on it.
+        let language = config.language.or(cache.locked_language()).map(str::to_string);
+        let began = runtime.now();
+        let transcript = match runtime.transcribe(server_port, &wav, language.as_deref(), TRANSCRIBE_TIMEOUT) {
+            Ok(t) => t,
+            Err(_) if stopped() => return GenerationOutcome::Cancelled,
+            Err(e) => {
+                failures += 1;
+                log::warn!("speech: recognition failed ({failures}): {e}");
+                if failures >= 2 {
+                    return GenerationOutcome::Failed(GenerationFailure::Engine);
+                }
+                // Start the server again for the second try.
+                runtime.stop_server();
+                port = None;
+                continue;
+            }
+        };
+        failures = 0;
+        chunks += 1;
+        let took = runtime.now().saturating_duration_since(began).as_secs_f64();
+        if chunks == 2 && config.model == WhisperModel::Turbo && let Some(rtf) = planner::realtime_factor(end - start, took) {
+            emit(GenerationEvent::Measured(rtf));
+        }
+        log::debug!(
+            "speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines, language {} (p {})",
+            transcript.segments.len(),
+            transcript.language.as_deref().unwrap_or("-"),
+            transcript.language_probability.map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
+        );
+        // A language counts only when whisper was sure and there was speech to judge it by, and it is fixed
+        // only when several chunks agree: one chunk of a name and noise must not decide the whole film.
+        let detected = transcript.confident_language().map(str::to_string);
+        let cues = planner::clip_to_chunk(transcript.segments, start, end);
+        let had_lines = !cues.is_empty();
+        cache.set_model(model_name);
+        match (config.language, language) {
+            (Some(chosen), _) => cache.lock_language(chosen),
+            (None, None) => {
+                let redo = cache.note_heard((start, end), detected.as_deref(), had_lines);
+                if let Some(settled) = cache.locked_language() {
+                    log::info!("speech: language settled as {settled}; {} chunk(s) heard otherwise are done again", redo.len());
+                }
+            }
+            (None, Some(_)) => {}
+        }
+        match claim.write(config.stop, || cache.add_chunk((start, end), cues)) {
+            None => return GenerationOutcome::Cancelled,
+            Some(Err(e)) => {
+                log::warn!("speech: cannot save the subtitles: {e}");
+                return GenerationOutcome::Failed(GenerationFailure::Disk);
+            }
+            Some(Ok(())) => config.feed.grew(),
+        }
+        let percent = planner::coverage_percent(cache.covered(), duration);
+        if percent != last_percent {
+            last_percent = percent;
+            emit(GenerationEvent::Progress(percent));
+        }
+        if had_lines {
+            emit(GenerationEvent::Track { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
+        }
+    }
+}
+
+/// A generated subtitle of a file, found in the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedGeneration {
+    pub srt: std::path::PathBuf,
+    pub language: Option<String>,
+}
+
+/// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
+/// in the spoken `language` (`None` is detection). `None` when the folder does not exist yet (the
+/// feature was never used), when the file has no cache key, or when the entry has no lines.
+pub fn lookup_generation_cache(subtitles_dir: &Path, media: &Path, audio_index: u32, language: Option<&str>) -> Option<CachedGeneration> {
+    subtitles_dir
+        .is_dir()
+        .then(|| cache_key_for_file(media, i64::from(audio_index), &spoken_tag(language)))
+        .and_then(Result::ok)
+        .map(|key| SubtitleCache::open(subtitles_dir, &key, media))
+        .filter(|cache| !cache.cues().is_empty())
+        .map(|cache| CachedGeneration { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) })
+}
+
+#[cfg(test)]
+mod tests;
