@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Moves a panel's hover to `next`; true when it changed. A pressed pointer keeps the hover where it is.
+fn update_hot<T: Copy + PartialEq>(hot: &mut Option<T>, next: Option<T>, pressed: bool) -> bool {
+    !pressed && std::mem::replace(hot, next) != next
+}
+
 impl Inner {
     // ------------------------------------------------------------------ pointer
 
@@ -39,28 +44,28 @@ impl Inner {
                     Some(PanelPart::Settings(p)) => Some(p),
                     _ => None,
                 };
-                !pressed && std::mem::replace(&mut s.hot, new) != new
+                update_hot(&mut s.hot, new, pressed)
             }
             Some(Panel::About(a)) => {
                 let new = match hot {
                     Some(PanelPart::About(p)) => Some(p),
                     _ => None,
                 };
-                !pressed && std::mem::replace(&mut a.hot, new) != new
+                update_hot(&mut a.hot, new, pressed)
             }
             Some(Panel::Shortcuts(s)) => {
                 let new = match hot {
                     Some(PanelPart::Shortcuts(p)) => Some(p),
                     _ => None,
                 };
-                !pressed && std::mem::replace(&mut s.hot, new) != new
+                update_hot(&mut s.hot, new, pressed)
             }
             Some(Panel::Playlist(l)) => {
                 let new = match hot {
                     Some(PanelPart::Playlist(p)) => Some(p),
                     _ => None,
                 };
-                !pressed && std::mem::replace(&mut l.hot, new) != new
+                update_hot(&mut l.hot, new, pressed)
             }
             None => false,
         });

@@ -11,23 +11,10 @@ fn entry(path: &str, position: f64, duration: f64) -> RecentEntry {
 
 fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
     MediaInfo {
-        path: path.into(),
         duration,
-        title: None,
-        kind: lanterna_core::MediaKind::Video,
-        artist: None,
-        album: None,
-        video_width: 1920,
         video_height: 1080,
-        video_rotation: 0,
-        tracks: Vec::new(),
-        chapters: Vec::new(),
         resume_position: resume,
-        projection: lanterna_core::Projection::flat(),
-        insta360_missing_twin: false,
-        insta360_missing_lens: false,
-        insta360_preview: false,
-        loaded_at: Instant::now(),
+        ..crate::platform::test_support::media_info(path)
     }
 }
 

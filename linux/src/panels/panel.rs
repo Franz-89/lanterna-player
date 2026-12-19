@@ -93,25 +93,15 @@ pub(crate) fn frame(p: &Painter, f: Frame, content: impl FnOnce()) {
     let x = theme::SETTINGS_PAD;
     let head = theme::SETTINGS_HEADER_H;
     let inner = w - 2.0 * x;
-    p.text(
+    let close = Rect::new(w - x - 36.0, 18.0, 36.0, 36.0);
+    draw_header(
+        p,
         title,
         Rect::new(x, 18.0, inner - 44.0, 36.0),
-        Align::Left,
-        Font::TITLE,
-        theme::TEXT,
-    );
-    let close = Rect::new(w - x - 36.0, 18.0, 36.0, 36.0);
-    p.fill_rrect(close, close.h / 2.0, close_bg.unwrap_or(theme::BUTTON_BG));
-    p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
-    let (cx, cy) = close.center();
-    p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
-    if close_focused {
-        p.focus(close, close.h / 2.0);
-    }
-    p.fill_rrect(
+        close,
+        close_bg,
+        close_focused,
         Rect::new(x, head - 10.0, inner, p.hairline),
-        0.0,
-        theme::BUTTON_BORDER,
     );
 
     let viewport = (height - head - 8.0).max(0.0);
@@ -119,8 +109,45 @@ pub(crate) fn frame(p: &Painter, f: Frame, content: impl FnOnce()) {
     content();
     p.pop();
     if max_scroll > 0.0 {
-        let h = viewport * viewport / (viewport + max_scroll);
-        let y = head + (viewport - h) * scroll / max_scroll;
-        p.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
+        draw_scrollbar(p, w - 9.0, head, viewport, scroll, max_scroll, 0.0);
     }
+}
+
+/// Title, round close button (with its optional hover or press fill and focus ring) and the separator line
+/// under the header, shared by every panel.
+pub(crate) fn draw_header(
+    p: &Painter,
+    title: &str,
+    title_rect: Rect,
+    close: Rect,
+    close_bg: Option<Color>,
+    close_focused: bool,
+    separator: Rect,
+) {
+    p.text(title, title_rect, Align::Left, Font::TITLE, theme::TEXT);
+    p.fill_rrect(close, close.h / 2.0, close_bg.unwrap_or(theme::BUTTON_BG));
+    p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
+    let (cx, cy) = close.center();
+    p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
+    if close_focused {
+        p.focus(close, close.h / 2.0);
+    }
+    p.fill_rrect(separator, 0.0, theme::BUTTON_BORDER);
+}
+
+/// The thin scroll bar at `x`: a thumb in a `viewport`-tall track starting at `top`, at least `min_thumb` tall
+/// (but never taller than the track).
+pub(crate) fn draw_scrollbar(
+    p: &Painter,
+    x: f32,
+    top: f32,
+    viewport: f32,
+    scroll: f32,
+    max_scroll: f32,
+    min_thumb: f32,
+) {
+    let h =
+        (viewport * viewport / (viewport + max_scroll)).clamp(min_thumb.min(viewport), viewport);
+    let y = top + (viewport - h) * scroll / max_scroll;
+    p.fill_rrect(Rect::new(x, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
 }

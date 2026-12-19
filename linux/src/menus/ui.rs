@@ -13,6 +13,7 @@ use lanterna_core::TrackKind;
 
 use crate::app::state::{Inner, alive};
 use crate::controls::model::AbLoop;
+use crate::dialogs::open;
 use crate::input::Command;
 use crate::menus;
 use crate::menus::{Action, Aspect, AudioDevice, Entry, MenuState, TrackItem};
@@ -194,23 +195,9 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
 }
 
 fn subtitles_dialog() -> gtk::FileDialog {
-    let subs = gtk::FileFilter::new();
-    subs.set_name(Some(i18n::subtitle_files()));
-    for ext in SUBTITLE_SUFFIXES {
-        subs.add_suffix(ext);
-    }
-    let all = gtk::FileFilter::new();
-    all.set_name(Some(i18n::all_files()));
-    all.add_pattern("*");
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&subs);
-    filters.append(&all);
-    gtk::FileDialog::builder()
-        .title(i18n::load_subtitles_title())
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&subs)
-        .build()
+    let subs = open::filter(i18n::subtitle_files(), &[&SUBTITLE_SUFFIXES[..]]);
+    let all = open::all_files_filter();
+    open::file_dialog(i18n::load_subtitles_title(), &[&subs, &all])
 }
 
 impl Inner {

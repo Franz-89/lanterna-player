@@ -7,8 +7,8 @@ use gtk::gsk;
 use gtk::prelude::*;
 
 use super::layout::Rect;
-use crate::draw::paint::{Painter, rgba};
-use crate::theme::{self, Color};
+use crate::draw::paint::{Painter, line, rgba};
+use crate::theme;
 
 /// How serious a notice is. `Info` keeps the plain look; the others carry an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,15 +57,6 @@ pub fn pill_width(text_w: f32, severity: Severity, client_w: f32) -> f32 {
 /// Room left for the text inside a pill `width` wide.
 pub fn text_width(width: f32, severity: Severity) -> f32 {
     (width - 2.0 * theme::OSD_PAD_X - severity.icon_extent()).max(0.0)
-}
-
-/// Straight line with flat ends, as Direct2D draws it.
-fn line(p: &Painter, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
-    let path = gsk::PathBuilder::new();
-    path.move_to(a.0, a.1);
-    path.line_to(b.0, b.1);
-    p.snap
-        .append_stroke(&path.to_path(), &gsk::Stroke::new(width), &rgba(c));
 }
 
 /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.

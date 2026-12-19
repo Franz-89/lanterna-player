@@ -238,6 +238,14 @@ pub struct ThumbWorker {
 }
 
 impl ThumbWorker {
+    /// The worker the app uses: the app's libmpv and the thumbnail cache in the data folder.
+    pub fn spawn_default() -> ThumbWorker {
+        ThumbWorker::spawn(
+            crate::app::startup::libmpv_path(),
+            lanterna_core::default_dirs().data_dir.join("thumbnails"),
+        )
+    }
+
     /// Starts the thread; it does nothing (not even loading libmpv) until the first request.
     pub fn spawn(libmpv: PathBuf, cache_dir: PathBuf) -> ThumbWorker {
         let shared = Arc::new(Shared {

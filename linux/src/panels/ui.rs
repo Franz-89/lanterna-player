@@ -27,6 +27,7 @@ use crate::panels::settings::{PanelKey, SettingsPanel};
 use crate::panels::shortcuts;
 use crate::panels::shortcuts::ShortcutsPanel;
 use crate::theme;
+use lanterna_core::Settings;
 
 mod keyboard;
 mod outcomes;
@@ -87,16 +88,23 @@ impl Inner {
 
     // ------------------------------------------------------------------ opening and closing
 
-    pub(crate) fn toggle_settings(self: &Rc<Self>) {
-        let showing_settings = self.panel_open()
-            && self
-                .layer
-                .read(|m| matches!(m.panel, Some(Panel::Settings(_))));
-        if showing_settings {
+    /// Closes the panel when it is the one `is_shown` recognises, otherwise runs `open`.
+    pub(crate) fn toggle_panel(
+        self: &Rc<Self>,
+        is_shown: impl FnOnce(&Panel) -> bool,
+        open: impl FnOnce(&Rc<Self>),
+    ) {
+        let showing =
+            self.panel_open() && self.layer.read(|m| m.panel.as_ref().is_some_and(is_shown));
+        if showing {
             self.close_panel();
         } else {
-            self.open_settings();
+            open(self);
         }
+    }
+
+    pub(crate) fn toggle_settings(self: &Rc<Self>) {
+        self.toggle_panel(|p| matches!(p, Panel::Settings(_)), Self::open_settings);
     }
 
     pub(crate) fn open_settings(self: &Rc<Self>) {
@@ -115,19 +123,23 @@ impl Inner {
 
     /// Builds the rows of the open settings panel again (the space the speech models use changed).
     pub(crate) fn refresh_settings_rows(self: &Rc<Self>) {
-        let (settings, speech_bytes) = (self.controller.settings(), self.speech_space());
-        let view = self.models_view();
-        let refreshed = self.layer.with(|m| {
+        if self.refresh_settings_rows_for(&self.controller.settings()) {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// Builds the rows of the open settings panel again from `settings`; false when that panel is not showing.
+    pub(crate) fn refresh_settings_rows_for(&self, settings: &Settings) -> bool {
+        let speech_bytes = self.speech_space();
+        let view = self.models_view_for(settings);
+        self.layer.with(|m| {
             if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.refresh(&settings, speech_bytes, &view);
+                s.refresh(settings, speech_bytes, &view);
                 true
             } else {
                 false
             }
-        });
-        if refreshed {
-            self.layer.queue_draw();
-        }
+        })
     }
 
     /// Measures the wrapped settings footnote in the active language and gives its height to the
@@ -148,15 +160,7 @@ impl Inner {
 
     /// F1 and Ctrl+?: opens the shortcuts panel, or closes it when it is the one showing.
     pub(crate) fn toggle_shortcuts(self: &Rc<Self>) {
-        let showing = self.panel_open()
-            && self
-                .layer
-                .read(|m| matches!(m.panel, Some(Panel::Shortcuts(_))));
-        if showing {
-            self.close_panel();
-        } else {
-            self.open_shortcuts();
-        }
+        self.toggle_panel(|p| matches!(p, Panel::Shortcuts(_)), Self::open_shortcuts);
     }
 
     pub(super) fn open_shortcuts(self: &Rc<Self>) {

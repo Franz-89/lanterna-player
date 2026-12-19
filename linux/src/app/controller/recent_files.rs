@@ -113,12 +113,7 @@ impl Controller {
     /// Returns the thread's handle: the caller joins it once the player is down, so the last save
     /// overlaps with the rest of the shutdown instead of delaying it.
     pub(crate) fn stop_recent(&self) -> Option<std::thread::JoinHandle<()>> {
-        let state = self.state.borrow().clone();
-        self.track_recent(&state);
-        let last = self.recent.borrow_mut().tracker.finish();
-        if let Some(progress) = last {
-            self.touch_recent(progress);
-        }
+        self.finish_recent();
         let worker = self.recent.borrow_mut().worker.take();
         worker.and_then(recent::Worker::stop)
     }

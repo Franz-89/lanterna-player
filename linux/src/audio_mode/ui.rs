@@ -12,7 +12,6 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use lanterna_core::{MediaInfo, MediaKind};
 
-use crate::app::startup;
 use crate::app::state::Inner;
 use crate::audio_mode;
 use crate::controls::layer::AudioView;
@@ -134,12 +133,7 @@ impl Inner {
         }
         let path = PathBuf::from(&info.path);
         let mut s = self.s.borrow_mut();
-        let worker = s.thumbs.get_or_insert_with(|| {
-            ThumbWorker::spawn(
-                startup::libmpv_path(),
-                lanterna_core::default_dirs().data_dir.join("thumbnails"),
-            )
-        });
+        let worker = s.thumbs.get_or_insert_with(ThumbWorker::spawn_default);
         worker.request(ThumbRequest {
             path,
             bucket: 0,

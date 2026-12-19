@@ -32,13 +32,10 @@ pub(crate) fn render_png(dir: &str) {
         let cache = RefCell::new(crate::draw::paint::Cache::new());
         draw(&Painter::new(&snap, &widget, &cache), m, w, h);
         let node = snap.to_node().expect("something was drawn");
-        let renderer = gtk::gsk::CairoRenderer::new();
-        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
-        renderer
-            .render_texture(&node, None)
-            .save_to_png(format!("{dir}/{name}-{}x{}.png", w as i32, h as i32))
-            .unwrap();
-        renderer.unrealize();
+        crate::platform::test_support::save_png(
+            &node,
+            &format!("{dir}/{name}-{}x{}.png", w as i32, h as i32),
+        );
     };
     let model = |ab_loop| {
         let mut m = Model {
@@ -102,13 +99,7 @@ pub(crate) fn render_png(dir: &str) {
         let cache = RefCell::new(crate::draw::paint::Cache::new());
         paint(&Painter::new(&snap, &widget, &cache));
         let node = snap.to_node().expect("something was drawn");
-        let renderer = gtk::gsk::CairoRenderer::new();
-        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
-        renderer
-            .render_texture(&node, None)
-            .save_to_png(format!("{dir}/{name}.png"))
-            .unwrap();
-        renderer.unrealize();
+        crate::platform::test_support::save_png(&node, &format!("{dir}/{name}.png"));
     };
     zoomed("notice-icons-x4", 40.0, 4.0, &|p| {
         let icon = theme::OSD_ICON;

@@ -349,12 +349,9 @@ pub(crate) fn render_png(dir: &str) {
         p.translate(at.x, at.y);
         panel.draw(&p);
         let node = snap.to_node().expect("something was drawn");
-        let renderer = gtk::gsk::CairoRenderer::new();
-        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
-        let texture = renderer.render_texture(&node, None);
-        texture
-            .save_to_png(format!("{dir}/shortcuts-{}x{}.png", w as i32, h as i32))
-            .unwrap();
-        renderer.unrealize();
+        crate::platform::test_support::save_png(
+            &node,
+            &format!("{dir}/shortcuts-{}x{}.png", w as i32, h as i32),
+        );
     }
 }

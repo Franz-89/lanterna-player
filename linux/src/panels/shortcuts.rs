@@ -7,9 +7,9 @@
 
 use std::collections::HashMap;
 
+use super::panel::{draw_header, draw_scrollbar, highlight};
 use super::settings::PanelKey;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
 use crate::input::{self, Binding, Topic};
@@ -359,32 +359,18 @@ impl ShortcutsPanel {
             theme::SETTINGS_RADIUS,
             theme::SETTINGS_BG.with_alpha(0.6),
         );
-        p.text(
+        let close_bg = highlight(
+            self.hot == Some(Part::Close),
+            self.pressed == Some(Part::Close),
+        );
+        draw_header(
+            p,
             i18n::shortcuts_title(),
             Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0),
-            Align::Left,
-            Font::TITLE,
-            theme::TEXT,
-        );
-        let close = self.close_rect();
-        let state = if self.pressed == Some(Part::Close) {
-            theme::PRESSED_BG
-        } else if self.hot == Some(Part::Close) {
-            theme::HOVER_BG
-        } else {
-            theme::BUTTON_BG
-        };
-        p.fill_rrect(close, close.h / 2.0, state);
-        p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
-        let (cx, cy) = close.center();
-        p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible {
-            p.focus(close, close.h / 2.0);
-        }
-        p.fill_rrect(
+            self.close_rect(),
+            close_bg,
+            self.focus_visible,
             Rect::new(x, head - 10.0, self.inner_w(), p.hairline),
-            0.0,
-            theme::BUTTON_BORDER,
         );
 
         let viewport = self.viewport_h();
@@ -413,9 +399,15 @@ impl ShortcutsPanel {
                     );
                 }
             }
-            let h = viewport * viewport / (viewport + self.max_scroll());
-            let y = head + (viewport - h) * self.scroll / self.max_scroll();
-            p.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
+            draw_scrollbar(
+                p,
+                w - 9.0,
+                head,
+                viewport,
+                self.scroll,
+                self.max_scroll(),
+                0.0,
+            );
         }
     }
 
