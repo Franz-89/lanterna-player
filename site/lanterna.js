@@ -1,59 +1,5 @@
-/* Lanterna site interactions: real hero tour video player, chapters, seek thumbnail sprite, WebVTT subtitles, keyboard shortcuts, VLC percentage comparison race, mobile nav/actionbar helpers, and GitHub latest release fetch */
+/* Lanterna site interactions: real hero tour video player, chapters, seek thumbnail sprite, WebVTT subtitles, keyboard shortcuts, VLC percentage comparison race, and mobile nav/actionbar helpers (downloads: downloads.js) */
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-/* ------------------------------------------------ 1. GitHub latest release download */
-(function initDownload() {
-  const FALLBACK_URL = 'https://github.com/Franz-89/lanterna-player/releases/latest';
-  const API_URL = 'https://api.github.com/repos/Franz-89/lanterna-player/releases/latest';
-  const WIN_RE = /^Lanterna-Setup-.*-x64\.exe$/;
-  const MAC_RE = /^Lanterna-.*-macOS.*\.dmg$/i;
-  const ua = navigator.userAgent || '';
-  const isMac = !/iPhone|iPad|iPod/.test(ua) && (navigator.userAgentData?.platform === 'macOS' || /Mac/.test(navigator.platform || ua));
-  const generic = [...document.querySelectorAll('[data-download-btn]')];
-  const labelOnly = [...document.querySelectorAll('[data-download-label]')];
-  const sectionBtns = [...document.querySelectorAll('[data-download-os]')];
-
-  // Relabel the generic buttons on a Mac; only the text node changes, the arrow SVG stays.
-  if (isMac) {
-    [...generic, ...labelOnly].forEach(b => {
-      const t = [...b.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
-      if (t) t.textContent = 'Download for Mac';
-    });
-  }
-
-  const fmtMeta = (rel, asset, tail) => {
-    const tag = rel.tag_name || 'v0.1.0';
-    const mb = asset.size ? `${(asset.size / 1_000_000).toFixed(1)} MB` : '';
-    const dt = rel.published_at
-      ? new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(rel.published_at))
-      : '';
-    return [tag, mb, dt ? `Released ${dt}` : tail].filter(Boolean).join(' · ');
-  };
-
-  fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } })
-    .then(r => (r.ok ? r.json() : null))
-    .then(rel => {
-      if (!rel || !Array.isArray(rel.assets)) return;
-      const found = {
-        windows: rel.assets.find(a => WIN_RE.test(a.name || '')),
-        mac: rel.assets.find(a => MAC_RE.test(a.name || '')),
-      };
-      for (const os of ['windows', 'mac']) {
-        const asset = found[os];
-        if (!asset || !asset.browser_download_url) continue;
-        sectionBtns.filter(b => b.dataset.downloadOs === os).forEach(b => { b.href = asset.browser_download_url; });
-        const fileEl = document.querySelector(`[data-dl-file="${os}"]`);
-        if (fileEl && asset.name) fileEl.textContent = asset.name;
-        const metaEl = document.querySelector(`[data-dl-meta="${os}"]`);
-        if (metaEl) metaEl.textContent = fmtMeta(rel, asset, os === 'mac' ? 'Universal disk image' : 'Windows x64 installer');
-      }
-      const own = isMac ? found.mac : found.windows;
-      if (own && own.browser_download_url) generic.forEach(b => { b.href = own.browser_download_url; });
-    })
-    .catch(() => {
-      [...generic, ...sectionBtns].forEach(b => { if (!b.getAttribute('href')) b.href = FALLBACK_URL; });
-    });
-})();
 
 /* ------------------------------------------------ 2. Hero real video player */
 const DEFAULT_DUR = 42.0;
@@ -567,7 +513,14 @@ speedBtns.forEach(btn => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.metaKey || e.altKey || e.shiftKey || !isPlayerContextActive() || document.querySelector('.nav.is-open')) return;
+  if (e.defaultPrevented || e.metaKey || e.altKey || !isPlayerContextActive() || document.querySelector('.nav.is-open')) return;
+  // Shift+Left/Right steps one frame, as in the app; every other Shift combination is left to the browser
+  if (e.shiftKey) {
+    if (e.ctrlKey || e.target.closest('[role="slider"]')) return;
+    if (e.code === 'ArrowRight') { e.preventDefault(); triggerAction('Frame', 1); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); triggerAction('Frame', -1); }
+    return;
+  }
   const tag = (e.target && e.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
 
@@ -584,10 +537,8 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'KeyM') triggerAction('KeyM');
   else if (e.code === 'KeyF') triggerAction('KeyF');
   else if (e.code === 'KeyI') triggerAction('KeyI');
-  else if (e.code === 'KeyN') triggerAction('KeyN');
-  else if (e.code === 'KeyP') triggerAction('KeyP');
-  else if (e.key === '.') { e.preventDefault(); triggerAction('Frame', 1); }
-  else if (e.key === ',') { e.preventDefault(); triggerAction('Frame', -1); }
+  else if (e.code === 'PageDown') { e.preventDefault(); triggerAction('KeyN'); }
+  else if (e.code === 'PageUp') { e.preventDefault(); triggerAction('KeyP'); }
   else if (e.code === 'ArrowRight' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowRight'); }
   else if (e.code === 'ArrowLeft' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowLeft'); }
   else if (e.code === 'ArrowUp' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('VolumeUp'); }
@@ -607,10 +558,12 @@ playlistRows.forEach((row, idx) => {
     playlistRows.forEach(r => {
       r.classList.remove('is-active');
       r.setAttribute('aria-pressed', 'false');
-      r.querySelector('[data-st]').textContent = 'Queued';
+      r.querySelector('[data-st]').textContent = '';
+      r.querySelector('[data-st]').classList.remove('is-you');
     });
     row.setAttribute('aria-pressed', 'true');
-    row.querySelector('[data-st]').textContent = 'Selected';
+    row.querySelector('[data-st]').textContent = 'Playing';
+    row.querySelector('[data-st]').classList.add('is-you');
     row.classList.add('is-active');
     const ch = CHAPTERS[idx % CHAPTERS.length];
     if (ch) seekTo(ch.time, `${ch.code} · ${ch.name}`);
@@ -623,7 +576,7 @@ document.querySelectorAll('.ui-switch').forEach(sw => {
     sw.setAttribute('aria-checked', String(checked));
     const list = sw.closest('.ui-toggles');
     const count = list.querySelector('[data-tg-count]');
-    count.textContent = `${list.querySelectorAll('.ui-switch.is-on').length} of ${list.querySelectorAll('.ui-switch').length} on`;
+    if (count) count.textContent = `${list.querySelectorAll('.ui-switch.is-on').length} of ${list.querySelectorAll('.ui-switch').length} on`;
   });
 });
 
