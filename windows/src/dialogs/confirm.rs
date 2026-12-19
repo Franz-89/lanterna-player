@@ -37,10 +37,10 @@ use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
 use lanterna_kit::strings::{self};
-use lanterna_kit::window::{dpi_of, load_icon, monitor_dpi, monitor_info, style_frame};
+use lanterna_kit::window::{dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use lanterna_kit::window::outer_size_for_client;
@@ -202,17 +202,8 @@ fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
     let registered = *REGISTERED.get_or_init(|| {
         // SAFETY: loads resources of this module and registers a class whose procedure is in it.
         unsafe {
-            let class = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(window_proc),
-                hInstance: instance,
-                lpszClassName: CLASS,
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                hIcon: load_icon(instance, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
-                hIconSm: load_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
-                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-                ..Default::default()
-            };
+            let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            let class = top_level_class(instance, CLASS, Some(window_proc), WNDCLASS_STYLES(0), cursor);
             RegisterClassExW(&class) != 0
         }
     });

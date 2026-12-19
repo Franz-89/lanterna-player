@@ -17,9 +17,9 @@ use std::path::PathBuf;
 use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::strings::{self, text_in};
 use lanterna_kit::util::wide;
-use lanterna_kit::window::{load_icon, monitor_dpi, style_frame};
+use lanterna_kit::window::{monitor_dpi, style_frame, top_level_class};
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{ICC_PROGRESS_CLASS, InitCommonControlsEx, INITCOMMONCONTROLSEX};
 use windows::core::{Error, PCWSTR};
@@ -35,32 +35,9 @@ struct WindowClass {
 
 impl WindowClass {
     fn register(instance: HINSTANCE) -> windows::core::Result<Self> {
-        let icons = unsafe {
-            [
-                load_icon(
-                    instance,
-                    GetSystemMetrics(SM_CXICON),
-                    GetSystemMetrics(SM_CYICON),
-                ),
-                load_icon(
-                    instance,
-                    GetSystemMetrics(SM_CXSMICON),
-                    GetSystemMetrics(SM_CYSMICON),
-                ),
-            ]
-        };
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(window_proc),
-            hInstance: instance,
-            lpszClassName: CLASS,
-            hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
-            hIcon: icons[0],
-            hIconSm: icons[1],
-            hbrBackground: HBRUSH(unsafe { GetStockObject(BLACK_BRUSH) }.0),
-            ..Default::default()
-        };
-        let owner = Self { instance, icons };
+        let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
+        let class = top_level_class(instance, CLASS, Some(window_proc), WNDCLASS_STYLES(0), cursor);
+        let owner = Self { instance, icons: [class.hIcon, class.hIconSm] };
         if unsafe { RegisterClassExW(&class) } == 0 {
             // Dropping `owner` releases the icons, which no class owns yet.
             return Err(Error::from_thread());

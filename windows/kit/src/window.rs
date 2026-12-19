@@ -5,9 +5,10 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, HMONITOR, MONITORINFO, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+    DispatchMessageW, GetMessageW, GetSystemMetrics, HCURSOR, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, SM_CXICON, SM_CXSMICON,
+    SM_CYICON, SM_CYSMICON, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC,
 };
 use windows::core::{Error, PCWSTR};
 
@@ -136,5 +137,25 @@ pub fn monitor_dpi(monitor: HMONITOR) -> u32 {
         let mut dpi_y = dpi;
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
         dpi
+    }
+}
+
+/// The class of a top-level window: standard-size icons from the module's resources, `cursor` and a black
+/// background so that no frame is ever white. The caller registers it and owns the icons.
+pub fn top_level_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC, style: WNDCLASS_STYLES, cursor: HCURSOR) -> WNDCLASSEXW {
+    // SAFETY: loads resources of this module and a stock brush, which is never freed.
+    unsafe {
+        WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style,
+            lpfnWndProc: proc,
+            hInstance: instance,
+            hIcon: load_icon(instance, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
+            hIconSm: load_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
+            hCursor: cursor,
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: name,
+            ..Default::default()
+        }
     }
 }

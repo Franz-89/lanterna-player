@@ -12,19 +12,18 @@ use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect, MonitorFromWindow};
-use lanterna_kit::window::{monitor_info, outer_size_for_client};
+use lanterna_kit::window::{monitor_info, outer_size_for_client, top_level_class};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
+    CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetWindowLongPtrW,
     GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
     IsIconic, IsZoomed, WS_EX_TOPMOST,
-    RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    RegisterClassExW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
     WINDOWPLACEMENT, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_OVERLAPPEDWINDOW,
     WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED};
 use windows::core::{PCWSTR, w};
 
-use lanterna_kit::window::load_icon;
 pub use lanterna_kit::window::{client_size, dpi_of, style_frame};
 
 use crate::audio_mode::frame::{AUDIO_FRAMED, fit_to_audio};
@@ -73,18 +72,7 @@ pub fn register_classes(hinst: HINSTANCE, main_proc: WNDPROC) -> windows::core::
     unsafe {
         let black = HBRUSH(GetStockObject(BLACK_BRUSH).0);
         let arrow = LoadCursorW(None, IDC_ARROW)?;
-        let main = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DBLCLKS,
-            lpfnWndProc: main_proc,
-            hInstance: hinst,
-            hIcon: load_icon(hinst, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
-            hIconSm: load_icon(hinst, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
-            hCursor: arrow,
-            hbrBackground: black,
-            lpszClassName: MAIN_CLASS,
-            ..Default::default()
-        };
+        let main = top_level_class(hinst, MAIN_CLASS, main_proc, CS_DBLCLKS, arrow);
         if RegisterClassExW(&main) == 0 {
             return Err(windows::core::Error::from_thread());
         }
