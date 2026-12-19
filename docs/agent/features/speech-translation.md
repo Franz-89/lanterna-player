@@ -5,9 +5,9 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T16:46:29+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/speech/auto_translate.rs, core/src/speech/auto_translate/**, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**]
-src_hash: 7f64deb2fb1d
+src_hash: 9c5f32c530cb
 ---
 PURPOSE: show subtitles in the user's language by translating them on the PC with a local model, while watching: generated subtitles are followed as they grow, embedded and external text tracks are read once. Subtitle text never leaves the machine: the only server contacted is a `llama-server` child on loopback. The user can also let Lanterna start it automatically.
 ENTRY: core/src/speech/mod.rs (re-exports `ChatClient`, `LocalHttp`, `Translated`); catalog data is core/src/speech/catalog.rs (integrations/external-services)

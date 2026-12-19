@@ -10,7 +10,8 @@ fn main() -> ExitCode {
             return ui::uninstall(&args);
         }
         let forwarded = args.forwarded()?;
-        let engine = Engine::for_environment(args.test_root.as_deref(), args.dir)?;
+        let engine =
+            Engine::for_environment(args.test_root.as_deref(), args.dir)?.without_firewall_prompt();
         engine.uninstall_running(UninstallOptions::default(), forwarded, args.wait_handle)
     })
 }

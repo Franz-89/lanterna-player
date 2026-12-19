@@ -122,7 +122,7 @@ pub enum RuntimeKind {
     /// `whisper-server`, the engine of the recognition.
     Whisper,
     /// `llama-server`, the engine of the local translation. The Flatpak ships none and never downloads
-    /// one, so there the translation runs on a service the user sets up.
+    /// one, so the automatic translation is not available there.
     Llama,
 }
 

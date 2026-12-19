@@ -1,7 +1,7 @@
 //! A small HTTP/1.1 client over `std::net::TcpStream`, for servers on this PC only (`whisper-server`,
 //! `llama-server`): `Connection: close`, `Content-Length` and chunked responses, bounded headers
-//! and body, one deadline for the whole exchange. No TLS: [`parse_url`] and [`HttpTransport`] let
-//! the app plug in WinHTTP for `https://` endpoints.
+//! and body, one deadline for the whole exchange. No TLS: [`HttpTransport`] lets a test plug in a
+//! fake server.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};

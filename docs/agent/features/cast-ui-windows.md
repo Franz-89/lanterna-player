@@ -5,9 +5,9 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T16:46:29+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: fbd3c0314d4d
+src_hash: 388f6afa2f05
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root, re-exports `discovery`, `job`, `machine`, `state`); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side)
@@ -30,7 +30,7 @@ RULES:
 - A run that was cancelled while a dialog was open must not show the next prompt: `run_start` checks `job.cancelled()` at the top and after every dialog.
 - Opening another file leaves the cast (`cast_leave_for_new_file`, `cast_file_loaded`).
 GOTCHAS:
-- `firewall::remove_rule_command` is documented and tested but no installer step runs it: the rule stays after uninstall.
+- Setup's uninstall removes the rule by name (windows/setup/src/firewall.rs, which repeats `RULE_NAME`: change both together; features/windows-installer).
 - Windows only inhibits system sleep while casting (not the display); Linux holds a suspend inhibitor, macOS an activity assertion.
 - Status `Unknown` does not block the cast: a blocked firewall shows up as `no_connection` after 8 s.
 CHANGE: firewall logic → `cast/firewall.rs` (+ `firewall/tests.rs`), decisions in `firewall_step.rs`; adapter rules → `adapters.rs`; UI behaviour → `cast_ui.rs`; new failure → `job.rs` `Failure` + `cast_ui.rs` mapping + i18n keys in all languages. Verify: `cargo test -p lanterna cast` (Windows target, `windows/src/cast/tests.rs`).

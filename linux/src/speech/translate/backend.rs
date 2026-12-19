@@ -1,4 +1,4 @@
-//! Where the translation runs: a local server or an online service, and the plan for a local one.
+//! Where the translation runs: a `llama-server` on this computer, and the plan for starting it.
 
 use super::*;
 
