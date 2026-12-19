@@ -39,6 +39,11 @@ extension AppDelegate {
         controls.showError(Strings.cannotOpen)
     }
 
+    /// Holds or releases the display wake according to what is playing now.
+    func updateSleepInhibitor() {
+        sleepInhibitor.update(nowPlaying?.snapshot ?? MediaSnapshot())
+    }
+
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
     func openFailed(_ message: String) {
         Log.error(message)
@@ -47,6 +52,7 @@ extension AppDelegate {
         recent.refresh()
         window.title = Strings.appName
         nowPlaying?.mediaCleared()
+        updateSleepInhibitor()
         covers.cancel()
         window.setAudio(false)
         controls.mediaFailed()

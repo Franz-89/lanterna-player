@@ -112,9 +112,17 @@ final class InputController {
         controls.osd(Strings.seekOffset(seconds))
     }
 
+    /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
+    static let maxVolume = 130.0
+
+    /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
+    static func steppedVolume(from base: Double, steps: Int, step: Double) -> Double {
+        min(max(base + Double(steps) * step, 0), maxVolume)
+    }
+
     private func stepVolume(by steps: Int) {
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
-        let volume = min(max(base + Double(steps) * volumeStep, 0), 100)
+        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep)
         requestedVolume = (volume, Date())
         player()?.setVolume(volume)
         controls.osd(Strings.volume(volume))

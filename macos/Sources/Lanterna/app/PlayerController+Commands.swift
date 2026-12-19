@@ -124,7 +124,26 @@ extension PlayerController {
     func seekAbsolute(_ seconds: Double) { run("seek") { try $0.seekAbsolute(secs: seconds) } }
 
     /// The audio devices mpv lists now (empty when unknown). Read from the player's own mpv, like Windows does.
-    func audioDevices() -> [AudioDevice] { (try? player?.audioDevices()) ?? [] }
+    /// Answers from a cache and refreshes it in the background: the enumeration can wait on a sleeping
+    /// Bluetooth or AirPlay device, and the menus ask on the main thread.
+    func audioDevices() -> [AudioDevice] {
+        // The very first ask (nothing cached yet) reads synchronously once, so the menu is never empty.
+        let cached = lock.withLock { audioDeviceCache }
+        if cached.isEmpty, let list = try? player?.audioDevices(), !list.isEmpty {
+            lock.withLock { audioDeviceCache = list }
+            return list
+        }
+        refreshAudioDevices()
+        return cached
+    }
+
+    /// Reads mpv's device list on the command queue and keeps it for the menus.
+    func refreshAudioDevices() {
+        run("audio device list") { [self] player in
+            let list = (try? player.audioDevices()) ?? []
+            lock.withLock { audioDeviceCache = list }
+        }
+    }
 
     /// Puts the output on mpv's default device, or back on `name`, without touching the saved setting.
     func useAudioDevice(_ name: String) { run("audio device") { try $0.setMpvProperty(name: "audio-device", value: name) } }

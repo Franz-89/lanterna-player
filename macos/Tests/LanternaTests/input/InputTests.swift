@@ -176,3 +176,11 @@ final class MonitorRoutingTests: XCTestCase {
         XCTAssertEqual(MonitorRouting.result(owner: owner, event: 53) { _, _ in nil }, 53)
     }
 }
+
+final class VolumeStepTests: XCTestCase {
+    func testVolumeReachesOneHundredThirtyLikeTheOtherPlatforms() {
+        XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5), 105)
+        XCTAssertEqual(InputController.steppedVolume(from: 128, steps: 1, step: 5), 130)
+        XCTAssertEqual(InputController.steppedVolume(from: 2, steps: -1, step: 5), 0)
+    }
+}
