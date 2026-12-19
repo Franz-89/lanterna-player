@@ -32,32 +32,31 @@ use support::{FfmpegTs, StderrLog, duration_of};
 const FEATURES_FILE: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 const FEATURES_LIVE: &str = "DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
+/// Prints what the TV reports, each line stamped with the time since the example started.
 struct Printer(Instant);
 
-impl SessionListener for Printer {
-    fn state(&self, s: TransportState) {
-        println!("[{:6.2}s] state {s:?}", self.0.elapsed().as_secs_f64());
-    }
-    fn position(&self, t: Option<f64>, d: Option<f64>) {
-        println!("[{:6.2}s] position {t:?} / {d:?}", self.0.elapsed().as_secs_f64());
-    }
-    fn error(&self, c: CommandKind, e: DlnaError) {
-        println!("[{:6.2}s] ERROR {c:?}: {e}", self.0.elapsed().as_secs_f64());
-    }
-    fn loaded(&self) {
-        println!("[{:6.2}s] loaded (the TV is playing)", self.0.elapsed().as_secs_f64());
-    }
-}
-
-struct ControllerPrinter(Instant);
-
-impl ControllerPrinter {
+impl Printer {
     fn say(&self, text: String) {
         println!("[{:6.2}s] {text}", self.0.elapsed().as_secs_f64());
     }
 }
 
-impl CastListener for ControllerPrinter {
+impl SessionListener for Printer {
+    fn state(&self, s: TransportState) {
+        self.say(format!("state {s:?}"));
+    }
+    fn position(&self, t: Option<f64>, d: Option<f64>) {
+        self.say(format!("position {t:?} / {d:?}"));
+    }
+    fn error(&self, c: CommandKind, e: DlnaError) {
+        self.say(format!("ERROR {c:?}: {e}"));
+    }
+    fn loaded(&self) {
+        self.say("loaded (the TV is playing)".into());
+    }
+}
+
+impl CastListener for Printer {
     fn state(&self, s: TransportState) {
         self.say(format!("state {s:?}"));
     }
@@ -137,7 +136,7 @@ fn run_controller(args: &[String], file: &str, info: description::RendererInfo, 
     config.on_ffmpeg = Some(FfmpegObserver(Arc::new(move |info| {
         println!("[{:6.2}s] ffmpeg ({:?}) from {:.2}s:\n  {}", started.elapsed().as_secs_f64(), info.pipeline, info.start, info.command_line);
     })));
-    let controller = CastController::connect(Renderer::new(info), config, Arc::new(ControllerPrinter(started))).expect("connect");
+    let controller = CastController::connect(Renderer::new(info), config, Arc::new(Printer(started))).expect("connect");
     let title = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("Lanterna").to_string();
     let source = CastSource { path: PathBuf::from(file), title, cover: None, start_at: 0.0 };
     match controller.cast(&media, source, &prefs) {
