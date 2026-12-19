@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lanterna_core::cast::dlna::{CommandKind, DlnaError, TransportState};
 use lanterna_core::cast::{
@@ -15,25 +15,19 @@ use lanterna_core::cast::{
 };
 
 mod common;
+use common::paths::{repo_root, sample};
+use common::poll::poll_until;
 use common::*;
 
 const SINK: &str = "http-get:*:video/mp4:*,http-get:*:audio/mp4:*,http-get:*:audio/mpeg:*,http-get:*:video/x-matroska:*";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-}
-
-fn sample(name: &str) -> PathBuf {
-    repo_root().join("samples").join(name)
-}
 
 /// Returns early from a test when a sample or ffmpeg is missing, as the other test files do: machines
 /// that have not run `tools/make-samples.sh` (the Linux CI) still run every other test.
 macro_rules! require_samples {
     ($($name:expr),+) => {
         for name in [$($name),+] {
-            if !sample(name).is_file() || !ffmpeg().is_file() {
-                eprintln!("SKIPPED: {} or {} is missing", sample(name).display(), ffmpeg().display());
+            if !sample(name, false).is_file() || !ffmpeg().is_file() {
+                eprintln!("SKIPPED: {} or {} is missing", sample(name, false).display(), ffmpeg().display());
                 return;
             }
         }
@@ -81,12 +75,8 @@ impl Rec {
         self.events().iter().any(f)
     }
     fn wait(&self, what: &str, f: impl Fn(&Ev) -> bool) {
-        let end = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < end {
-            if self.has(&f) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
+        if poll_until(Duration::from_secs(8), Duration::from_millis(10), || self.has(&f)) {
+            return;
         }
         panic!("timeout waiting for {what}; events: {:?}", self.events());
     }
@@ -140,12 +130,8 @@ fn source(path: &Path, start_at: f64) -> CastSource {
 }
 
 fn wait_actions(fake: &Fake, what: &str, f: impl Fn(&[String]) -> bool) {
-    let end = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < end {
-        if f(&fake.actions()) {
-            return;
-        }
-        thread::sleep(Duration::from_millis(10));
+    if poll_until(Duration::from_secs(8), Duration::from_millis(10), || f(&fake.actions())) {
+        return;
     }
     panic!("timeout waiting for {what}; actions: {:?}", fake.actions());
 }
@@ -184,7 +170,7 @@ fn set_uri_body(fake: &Fake) -> String {
 fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
-    let file = sample("h264-1080p.mp4");
+    let file = sample("h264-1080p.mp4", false);
     let plan = c.cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default()).unwrap();
     assert_eq!(plan.mode, CastMode::Direct);
     assert_eq!(plan.subtitles, SubAction::None);
@@ -213,7 +199,7 @@ fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
 fn start_position_seeks_after_loading() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 12.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 12.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "seek", |a| a.iter().any(|x| x == "Seek"));
     assert!(fake.body_of("Seek").pop().unwrap().contains("0:00:12"));
 }
@@ -263,7 +249,7 @@ fn embedded_ass_subtitle_is_extracted_to_srt_with_ffmpeg() {
     }
     let (fake, c, rec) = setup(5000, ffmpeg());
     let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
-    let plan = c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv"), 0.0), &prefs).unwrap();
+    let plan = c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv", false), 0.0), &prefs).unwrap();
     assert_eq!(plan.mode, CastMode::Direct);
     assert_eq!(plan.subtitles, SubAction::Sidecar { track_id: 1, convert_to_srt: true });
     wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
@@ -281,7 +267,7 @@ fn failing_subtitle_extraction_casts_without_subtitles_and_reports_it() {
     require_samples!("multi-audio-subs.mkv");
     let (fake, c, rec) = setup(5000, PathBuf::from("Z:/no/such/ffmpeg.exe"));
     let prefs = CastPrefs { sub_track: Some(1), ..Default::default() };
-    c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv"), 0.0), &prefs).expect("cast() itself succeeds");
+    c.cast(&mkv_media(), source(&sample("multi-audio-subs.mkv", false), 0.0), &prefs).expect("cast() itself succeeds");
     rec.wait("subtitle_unavailable", |e| matches!(e, Ev::SubUnavailable(_)));
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
     assert!(!set_uri_body(&fake).contains("CaptionInfo"));
@@ -291,7 +277,7 @@ fn failing_subtitle_extraction_casts_without_subtitles_and_reports_it() {
 fn watchdog_fires_when_the_tv_never_fetches_the_url() {
     require_samples!("h264-1080p.mp4");
     let (_fake, c, rec) = setup(300, ffmpeg());
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap();
     rec.wait("no_connection", |e| *e == Ev::NoConnection);
     thread::sleep(Duration::from_millis(300));
     assert_eq!(rec.events().iter().filter(|e| **e == Ev::NoConnection).count(), 1, "fires once per load");
@@ -301,7 +287,7 @@ fn watchdog_fires_when_the_tv_never_fetches_the_url() {
 fn watchdog_stays_quiet_when_the_tv_fetches_the_url() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(500, ffmpeg());
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "set uri", |a| a.iter().any(|x| x == "SetAVTransportURI"));
     let url = url_with(&set_uri_body(&fake), "/media/").unwrap();
     assert_eq!(get(&url, Some("bytes=0-9")).0, 206);
@@ -314,7 +300,7 @@ fn stop_returns_the_last_position_and_stops_the_tv() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
     fake.state.lock().unwrap().rel_secs = 42;
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap();
     rec.wait("position 42", |e| *e == Ev::Position(Some(42.0)));
     let stops_before = fake.actions().iter().filter(|a| *a == "Stop").count();
     assert_eq!(c.stop(), Some(42.0));
@@ -327,7 +313,7 @@ fn stop_returns_the_last_position_and_stops_the_tv() {
 fn controls_reach_the_tv_and_seek_is_remembered() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
     c.pause();
     wait_actions(&fake, "pause", |a| a.iter().any(|x| x == "Pause"));
@@ -388,7 +374,7 @@ fn remux_plan_is_served_as_a_live_mpeg_ts_with_the_live_features() {
     cfg.on_ffmpeg = Some(FfmpegObserver(Arc::new(move |info| seen.lock().unwrap().push(info.command_line.clone()))));
     let c2 = CastController::connect(renderer(&fake), cfg, rec.clone()).unwrap();
     drop(c);
-    let file = sample("h264-1080p.mp4");
+    let file = sample("h264-1080p.mp4", false);
     let plan = c2.cast(&avi, source(&file, 0.0), &CastPrefs::default()).unwrap();
     assert_eq!(plan.mode, CastMode::Remux);
     assert_eq!(plan.container, Container::MpegTs);
@@ -423,7 +409,7 @@ fn remux_plan_is_served_as_a_live_mpeg_ts_with_the_live_features() {
 
 #[test]
 fn convert_plan_is_served_live_with_a_hardware_encoder() {
-    let Some(file) = Some(sample("hevc10-hdr10-2160p.mp4")).filter(|f| f.is_file() && ffmpeg().is_file()) else {
+    let Some(file) = Some(sample("hevc10-hdr10-2160p.mp4", false)).filter(|f| f.is_file() && ffmpeg().is_file()) else {
         eprintln!("SKIPPED: ffmpeg or the sample is missing");
         return;
     };
@@ -456,7 +442,7 @@ fn convert_plan_is_served_live_with_a_hardware_encoder() {
 #[test]
 fn audio_only_file_that_needs_a_remux_is_served_as_adts() {
     require_samples!("audio/no-cover.opus");
-    let file = sample("audio/no-cover.opus");
+    let file = sample("audio/no-cover.opus", false);
     if !file.is_file() || !ffmpeg().is_file() {
         eprintln!("SKIPPED: ffmpeg or the sample is missing");
         return;
@@ -492,7 +478,7 @@ fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
     cfg.encoders = EncoderCaps::new(HwSupport::H264_ONLY, HwSupport::NONE, HwSupport::NONE);
     let c2 = CastController::connect(renderer(&fake), cfg, rec.clone()).unwrap();
     drop(c);
-    let plan = c2.cast(&m, source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs { sub_track: Some(1), ..Default::default() }).unwrap();
+    let plan = c2.cast(&m, source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs { sub_track: Some(1), ..Default::default() }).unwrap();
     assert_eq!((plan.mode, &plan.subtitles), (CastMode::Convert, &SubAction::BurnIn { track_id: 1 }));
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
     assert!(!set_uri_body(&fake).contains("CaptionInfo"));
@@ -503,18 +489,18 @@ fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
 fn disconnect_stops_the_tv_and_closes_the_controller() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
-    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap();
+    c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap();
     wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
     let stops = fake.actions().iter().filter(|a| *a == "Stop").count();
     c.disconnect();
     assert!(fake.actions().iter().filter(|a| *a == "Stop").count() > stops, "the TV was stopped before shutting down");
-    assert_eq!(c.cast(&mp4_media(), source(&sample("h264-1080p.mp4"), 0.0), &CastPrefs::default()).unwrap_err(), CastError::Disconnected);
+    assert_eq!(c.cast(&mp4_media(), source(&sample("h264-1080p.mp4", false), 0.0), &CastPrefs::default()).unwrap_err(), CastError::Disconnected);
 }
 
 #[test]
 fn audio_only_file_is_cast_directly_as_a_music_track_with_its_cover() {
     require_samples!("audio/cover-embedded.mp3");
-    let file = sample("audio/cover-embedded.mp3");
+    let file = sample("audio/cover-embedded.mp3", false);
     if !file.is_file() {
         eprintln!("SKIPPED: {} not found", file.display());
         return;

@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::{CastServer, LiveSource, ServerConfig, SidecarSub};
 
+mod common;
+use common::poll::poll_until;
+
 const LO: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 fn server_with(allowed: Vec<IpAddr>) -> CastServer {
@@ -354,16 +357,10 @@ fn requests_served_counts_allowed_peers_only() {
     assert_eq!(s.requests_served(), 0);
     let url = s.set_cover(b"x".to_vec(), "image/jpeg");
     assert_eq!(request(&url, "GET", None).status, 200);
-    let end = Instant::now() + Duration::from_secs(2);
-    while s.requests_served() < 1 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    poll_until(Duration::from_secs(2), Duration::from_millis(5), || s.requests_served() >= 1);
     assert_eq!(s.requests_served(), 1);
     assert_eq!(request(&url, "HEAD", None).status, 200);
-    let end = Instant::now() + Duration::from_secs(2);
-    while s.requests_served() < 2 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    poll_until(Duration::from_secs(2), Duration::from_millis(5), || s.requests_served() >= 2);
     assert_eq!(s.requests_served(), 2);
     // A peer that is not allowed gets 403 and is not counted.
     let other = server_with(vec![IpAddr::V4(Ipv4Addr::new(10, 9, 8, 7))]);

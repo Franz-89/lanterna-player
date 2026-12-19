@@ -13,14 +13,13 @@ use lanterna_core::cast::{
 };
 use lanterna_core::cast::{HwEncoder, LiveSource, Reason};
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-}
+mod common;
+use common::paths::sample;
 
 fn ffmpeg() -> PathBuf {
     #[cfg(windows)]
     {
-        root().join("vendor").join("libmpv").join("ffmpeg.exe")
+        common::paths::repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
     }
     // On Linux there is no bundled ffmpeg: use the one on PATH. On a Mac these tests skip themselves:
     // the app ships its own ffmpeg and Homebrew's differs in the subtitle and HDR output they check.
@@ -36,13 +35,9 @@ fn ffmpeg() -> PathBuf {
     }
 }
 
-fn sample(name: &str) -> PathBuf {
-    root().join("samples").join(name)
-}
-
 /// The tools and the sample, or a message saying why the test is skipped.
 fn needs(sample_name: &str) -> Option<PathBuf> {
-    let file = sample(sample_name);
+    let file = sample(sample_name, false);
     if !ffmpeg().is_file() || !file.is_file() {
         eprintln!("SKIPPED: {} or {} is missing", ffmpeg().display(), file.display());
         return None;
@@ -286,7 +281,7 @@ fn a_failing_ffmpeg_gives_a_clean_error_after_trying_both_pipelines() {
 fn burn_in_text_subtitles_embedded_and_external_with_a_difficult_path() {
     let Some(file) = needs("multi-audio-subs.mkv") else { return };
     let Some(caps) = caps_or_skip() else { return };
-    let ass = sample("subs.ass");
+    let ass = sample("subs.ass", false);
     if !ass.is_file() {
         eprintln!("SKIPPED: {} missing", ass.display());
         return;
@@ -349,7 +344,7 @@ fn keeping_the_subtitle_style_burns_embedded_ass_in_for_a_tv_that_would_get_srt(
 
 #[test]
 fn audio_only_remux_is_adts() {
-    let file = sample("audio/no-cover.opus");
+    let file = sample("audio/no-cover.opus", false);
     if !ffmpeg().is_file() || !file.is_file() {
         eprintln!("SKIPPED: ffmpeg or {} missing", file.display());
         return;

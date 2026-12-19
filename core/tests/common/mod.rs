@@ -1,6 +1,11 @@
-//! Shared test helpers: a fake DLNA MediaRenderer on 127.0.0.1.
+//! Shared test helpers: repository paths, libmpv lookup, polling, and a fake DLNA MediaRenderer on
+//! 127.0.0.1. Each test target compiles its own copy and uses a part of it.
 
 #![allow(dead_code)]
+
+pub mod mpv;
+pub mod paths;
+pub mod poll;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

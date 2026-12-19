@@ -1,0 +1,101 @@
+//! Helpers shared by the player test files: the recorder, the fixture and polling.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lanterna_core::{
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Settings, Track,
+};
+use crate::common::poll::poll_until;
+use crate::common::paths::sample;
+
+#[derive(Default)]
+pub struct Recorder {
+    pub loaded: Mutex<Vec<MediaInfo>>,
+    pub eof: Mutex<Vec<EndReason>>,
+    pub errors: Mutex<Vec<String>>,
+    pub states: AtomicUsize,
+    pub restarts: AtomicUsize,
+    /// Everything the listener saw, in order, with the time of the call.
+    pub log: Mutex<Vec<(Instant, Ev)>>,
+    pub tracks_changed: Mutex<Vec<Vec<Track>>>,
+    pub projections: Mutex<Vec<Projection>>,
+    pub slow_notices: AtomicUsize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ev {
+    Loaded,
+    Restarted,
+    TracksChanged,
+}
+
+impl PlayerListener for Recorder {
+    fn on_state_changed(&self, _state: PlaybackState) {
+        self.states.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_file_loaded(&self, info: MediaInfo) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::Loaded));
+        self.loaded.lock().unwrap().push(info);
+    }
+    fn on_end_of_file(&self, reason: EndReason) {
+        self.eof.lock().unwrap().push(reason);
+    }
+    fn on_error(&self, message: String) {
+        self.errors.lock().unwrap().push(message);
+    }
+    fn on_playback_restarted(&self) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::Restarted));
+        self.restarts.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_tracks_changed(&self, tracks: Vec<Track>) {
+        self.log.lock().unwrap().push((Instant::now(), Ev::TracksChanged));
+        self.tracks_changed.lock().unwrap().push(tracks);
+    }
+    fn on_projection_changed(&self, projection: Projection) {
+        self.projections.lock().unwrap().push(projection);
+    }
+    fn on_slow_playback(&self) {
+        self.slow_notices.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+pub struct Fixture {
+    pub player: Arc<Player>,
+    pub rec: Arc<Recorder>,
+    pub data: tempfile::TempDir,
+}
+
+pub fn start(dll: &Path, tweak: impl FnOnce(&mut PlayerConfig)) -> Fixture {
+    let data = tempfile::tempdir().unwrap();
+    let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+    cfg.settings.audio_languages = vec!["en".into()];
+    cfg.settings.subtitle_languages = vec!["it".into()];
+    tweak(&mut cfg);
+    let rec = Arc::new(Recorder::default());
+    let player = Player::new(cfg, rec.clone()).expect("player");
+    Fixture { player, rec, data }
+}
+
+pub fn open_and_wait(f: &Fixture, name: &str) -> MediaInfo {
+    let before = f.rec.loaded.lock().unwrap().len();
+    f.player.open(&sample(name, true)).unwrap();
+    wait_for(20, "file loaded", || f.rec.loaded.lock().unwrap().len() > before);
+    f.rec.loaded.lock().unwrap().last().unwrap().clone()
+}
+
+pub fn settings_of(_f: &Fixture, tweak: impl FnOnce(&mut Settings)) -> Settings {
+    let mut s = Settings { audio_languages: vec!["en".into()], subtitle_languages: vec!["it".into()], ..Settings::default() };
+    tweak(&mut s);
+    s
+}
+
+// --- 360 degree video ---------------------------------------------------------------------------
+
+pub fn wait_for(secs: u64, what: &str, cond: impl FnMut() -> bool) {
+    if !poll_until(Duration::from_secs(secs), Duration::from_millis(20), cond) {
+        panic!("timed out waiting for: {what}");
+    }
+}
