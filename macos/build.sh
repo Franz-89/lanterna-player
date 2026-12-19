@@ -33,7 +33,7 @@ esac
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
 
-# The interface texts: windows-kit/i18n + macos/i18n become static Swift tables. Fails the build when a language
+# The interface texts: shared/i18n + macos/i18n become static Swift tables. Fails the build when a language
 # misses a key or a placeholder differs from Italian.
 python3 tools/gen-strings.py
 

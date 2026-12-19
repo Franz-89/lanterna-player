@@ -1,10 +1,10 @@
 # Lanterna for Windows — specification (phase 3)
 
-The Windows player: a native Rust executable built on `lanterna-core`, drawing its interface with Win32 + DirectComposition + Direct2D/DirectWrite, as validated by `prototypes/win32-rs` (read it: it solves video hosting, overlay composition, input routing through a `WS_DISABLED` video container, cursor hiding and fullscreen). This is production code: structure it in modules, no debug leftovers.
+The Windows player: a native Rust executable built on `lanterna-core`, drawing its interface with Win32 + DirectComposition + Direct2D/DirectWrite (the approach was validated first with throwaway prototypes, since removed from the repository: video hosting, overlay composition, input routing through a `WS_DISABLED` video container, cursor hiding and fullscreen). This is production code: structure it in modules, no debug leftovers.
 
 ## Project layout
 
-- Cargo workspace at the repository root: `Cargo.toml` with `members = ["core", "windows"]`, `exclude = ["prototypes"]`, shared `target/`, `resolver = "3"`, release profile `opt-level = 3`, `lto = true`, `codegen-units = 1`, `panic = "abort"` (keep `panic = "unwind"` for tests).
+- Cargo workspace at the repository root: `Cargo.toml` with `members = ["core", "windows", "windows/kit", "windows/setup"]`, shared `target/`, `resolver = "3"`, release profile `opt-level = 3`, `lto = true`, `codegen-units = 1`, `panic = "abort"` (keep `panic = "unwind"` for tests).
 - `windows/` is a binary crate `lanterna` (exe `lanterna.exe`), depending on `lanterna-core` by path and on Microsoft's `windows` crate. `build.rs` embeds an application manifest (PerMonitorV2 DPI awareness, long paths, Common Controls v6, supportedOS Windows 10/11) and an icon resource, and copies `vendor/libmpv/libmpv-2.dll` next to the exe.
 - Target Windows 10 (1809+) and Windows 11. Use Windows 11 features (Mica title bar, rounded corners, `Segoe UI Variable`, `Segoe Fluent Icons`) only when available, falling back to `Segoe UI` / `Segoe MDL2 Assets`.
 
@@ -132,4 +132,4 @@ Single instance hand-off, SMTC media keys and "now playing", taskbar thumbnail b
 
 - `cargo build --release`, `cargo test` (workspace) and `cargo clippy --all-targets` with no warnings.
 - Startup timing table with `--measure` (first run, median of 5) for `samples/h264-1080p.mp4` and `samples/hevc10-hdr10-2160p.mp4`, compared with the prototype.
-- Real-input checks with `SendInput`-based scripts (reuse `prototypes/win32-rs/tools/Input.ps1` and `verify.ps1` ideas) and DPI-aware window captures opened as images: controls visible over video, auto-hide and reappear, seek click and drag, volume, keyboard table, fullscreen in/out, empty state, drag-and-drop (simulate by launching with a file and by `WM_DROPFILES` if needed), error file, resize. Keep these scripts in `windows/tools/`.
+- Real-input checks with `SendInput`-based scripts (based on the scripts of the earlier throwaway prototypes) and DPI-aware window captures opened as images: controls visible over video, auto-hide and reappear, seek click and drag, volume, keyboard table, fullscreen in/out, empty state, drag-and-drop (simulate by launching with a file and by `WM_DROPFILES` if needed), error file, resize. Keep these scripts in `windows/tools/`.

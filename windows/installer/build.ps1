@@ -1,8 +1,8 @@
-# Builds the release binaries and the Rust installer (crate setup/), without Inno Setup.
-# Usage: powershell -File installer\build.ps1 [-Version 0.2.1] [-OutDir <folder>]
+# Builds the release binaries and the Rust installer (crate windows/setup/), without Inno Setup.
+# Usage: powershell -File windows\installer\build.ps1 [-Version 0.2.1] [-OutDir <folder>]
 #   -Version: default is the version in windows\Cargo.toml (it is recorded in the payload and shown
 #             as the installed version).
-#   -OutDir:  where Lanterna-Setup-<version>-x64.exe is written (default installer\dist).
+#   -OutDir:  where Lanterna-Setup-<version>-x64.exe is written (default windows\installer\dist).
 # Steps: cargo build (lanterna.exe, lanterna-uninstall.exe, lanterna-pack.exe) -> staging folder with
 # the program files -> optional signing -> lanterna-pack makes the payload -> lanterna-setup is built
 # again with the payload embedded (LANTERNA_PAYLOAD) -> optional signing of the setup.
@@ -17,7 +17,7 @@ param(
     [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
 
 if (-not $Version) {
@@ -25,7 +25,7 @@ if (-not $Version) {
     if (-not $m) { throw 'No version found in windows\Cargo.toml' }
     $Version = $m.Matches[0].Groups[1].Value
 }
-if (-not $OutDir) { $OutDir = Join-Path $root 'installer\dist' }
+if (-not $OutDir) { $OutDir = Join-Path $root 'windows\installer\dist' }
 
 if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
 
@@ -54,7 +54,7 @@ foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninsta
 }
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
-Copy-Item 'installer\THIRD-PARTY-NOTICES.txt' $stage
+Copy-Item 'windows\installer\THIRD-PARTY-NOTICES.txt' $stage
 
 $signtool = $null
 $signArgs = @()
@@ -87,7 +87,7 @@ $payload = Join-Path $work 'lanterna.payload'
 & (Join-Path $release 'lanterna-pack.exe') --out $payload --version $Version $stage
 if ($LASTEXITCODE -ne 0) { throw 'lanterna-pack failed' }
 
-# The setup embeds the payload at build time. setup\build.rs reruns when LANTERNA_PAYLOAD or the file changes.
+# The setup embeds the payload at build time. windows\setup\build.rs reruns when LANTERNA_PAYLOAD or the file changes.
 $env:LANTERNA_PAYLOAD = $payload
 try {
     cargo build --release -p lanterna-setup

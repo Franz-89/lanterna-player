@@ -140,7 +140,7 @@ enum Theme {
     static let osdIcon: CGFloat = 14
     static let osdIconGap: CGFloat = 10
     /// The "Translating subtitles…" indicator: a capsule with a spinner, over the subtitle area (the sizes of
-    /// `windows-kit/src/theme.rs`).
+    /// `windows/kit/src/theme.rs`).
     static let workingH: CGFloat = 34
     static let workingPadX: CGFloat = 12
     static let workingSpinner: CGFloat = 16

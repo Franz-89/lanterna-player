@@ -1,4 +1,4 @@
-# Texts that exist only in the Linux app; the shared ones are in ../windows-kit/i18n.
+# Texts that exist only in the Linux app; the shared ones are in ../shared/i18n.
 menu_button = "Menu principal"
 pip_keep_on_top_hint = "Alt+Espaço → Sempre no topo"
 seek_value = "{position} de {duration}"

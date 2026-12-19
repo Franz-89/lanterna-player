@@ -2,7 +2,7 @@ import Foundation
 import LanternaCore
 
 /// Which interface language to use and how the languages are listed. Port of `choose_language` and
-/// `match_language` in `windows-kit/src/strings.rs` (the Mac has no installer, so there is no second source).
+/// `match_language` in `windows/kit/src/strings.rs` (the Mac has no installer, so there is no second source).
 enum InterfaceLanguage {
     /// Where the language came from: the saved choice, the macOS preferred languages, or the English default.
     enum Source { case setting, system, fallback }

@@ -95,7 +95,7 @@ mod tests_support {
     /// Loads the English texts of the shared translation file (the tests assert on them).
     pub fn set_language(_: Lang) {
         // The Mac file comes last: its texts win, as in the generated tables.
-        let shared = include_str!("../../../windows-kit/i18n/en.toml");
+        let shared = include_str!("../../../shared/i18n/en.toml");
         let mac = include_str!("../../i18n/en.toml");
         let texts = shared
             .lines()

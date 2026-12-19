@@ -1,5 +1,5 @@
 //! Interface text: the compile-time string tables of the ten languages (shared texts from
-//! `windows-kit/i18n`, Linux-only ones from `linux/i18n`, see `build.rs`) and the formatting of the
+//! `shared/i18n`, Linux-only ones from `linux/i18n`, see `build.rs`) and the formatting of the
 //! messages that carry values.
 
 #[cfg(not(test))]

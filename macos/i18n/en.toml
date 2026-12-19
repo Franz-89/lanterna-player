@@ -1,5 +1,5 @@
 # Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
-# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+# texts (same key as in shared/i18n, no prefix). Italian is the reference language.
 
 # Shared texts that name a shortcut: the Mac one is Command, not Ctrl
 empty_hint = "Drag a video here or press ⌘O"

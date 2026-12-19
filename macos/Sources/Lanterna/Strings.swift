@@ -1,6 +1,6 @@
 import Foundation
 
-/// All interface text, in the active interface language. The texts live in `windows-kit/i18n/<lang>.toml` (shared
+/// All interface text, in the active interface language. The texts live in `shared/i18n/<lang>.toml` (shared
 /// with the Windows app) and `macos/i18n/<lang>.toml` (Mac-only texts and Mac versions of shared ones); the build
 /// turns them into the static tables of `Generated/StringTables.swift` (`tools/gen-strings.py`). Members read the
 /// active language each time, so a language change shows at once wherever the text is asked for again.

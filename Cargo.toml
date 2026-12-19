@@ -1,6 +1,5 @@
 [workspace]
-members = ["core", "windows", "windows-kit", "setup"]
-exclude = ["prototypes"]
+members = ["core", "windows", "windows/kit", "windows/setup"]
 resolver = "3"
 
 [profile.release]

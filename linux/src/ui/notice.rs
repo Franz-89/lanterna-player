@@ -1,5 +1,5 @@
 //! Severity of an on-screen notice: the icon beside it, the room the icon takes, how long it stays.
-//! Same rules and picture as Windows (`windows-kit/src/notice.rs`, `Canvas::notice_icon`).
+//! Same rules and picture as Windows (`windows/kit/src/notice.rs`, `Canvas::notice_icon`).
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// How serious an on-screen notice is: the icon beside it, the room the icon takes, how long it stays
-/// (`windows-kit/src/notice.rs`). `info` keeps the plain look; the others carry an icon.
+/// (`windows/kit/src/notice.rs`). `info` keeps the plain look; the others carry an icon.
 enum NoticeSeverity: Equatable {
     /// A setting changed or an action succeeded.
     case info

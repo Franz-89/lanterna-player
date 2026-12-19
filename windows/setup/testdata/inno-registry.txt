@@ -1,5 +1,5 @@
 ; Frozen copy of the [Registry] section of the removed Inno Setup script (lanterna.iss), kept as the
-; reference the Rust installer is tested against (setup/src/tests.rs).
+; reference the Rust installer is tested against (windows/setup/src/tests.rs).
 [Registry]
 ; Everything is written under HKCU (HKA with lowest privileges). Lanterna is only offered as a
 ; choice ("Open with", Default Apps); the user's current default handlers are never touched, and

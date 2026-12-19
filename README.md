@@ -31,10 +31,10 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 | Part | Technology | Folder |
 |---|---|---|
 | Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI planned for macOS | `core/` |
-| Windows interface | Native, chosen after the prototypes (WinUI 3 or Win32 + DirectComposition) | `windows/` |
+| Windows interface | Native, Win32 + DirectComposition + Direct2D | `windows/` |
 | macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
 | Linux interface (in development on a separate branch) | Rust + GTK4 + libadwaita | `linux/` |
-| Prototypes | Throwaway experiments | `prototypes/` |
+| Interface texts shared by the three apps (ten languages) | TOML files read at build time | `shared/i18n/` |
 | Website (lanternaplayer.com, published with GitHub Pages) | Static HTML, CSS and JavaScript | `site/` |
 | Site tour video | Remotion | `video/` |
 | LGPL libmpv rebuild kit for users | Build script and component list | `libmpv/` |

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 fn main() {
     println!("cargo:rerun-if-env-changed=LANTERNA_PAYLOAD");
     println!("cargo:rerun-if-changed=setup.manifest");
-    println!("cargo:rerun-if-changed=../windows/assets/lanterna.ico");
+    println!("cargo:rerun-if-changed=../assets/lanterna.ico");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let fixture = out.join("fixture.payload");
     fs::write(&fixture, fixture_payload()).expect("write fixture payload");
@@ -17,7 +17,7 @@ fn main() {
     let payload = if let Some(path) = env::var_os("LANTERNA_PAYLOAD") {
         let path = PathBuf::from(path);
         // Cargo runs build scripts in the crate, while pack and cargo are run at the workspace root.
-        let path = if path.is_absolute() { path } else { PathBuf::from("..").join(path) };
+        let path = if path.is_absolute() { path } else { PathBuf::from("../..").join(path) };
         println!("cargo:rerun-if-changed={}", path.display());
         path.canonicalize().expect("resolve LANTERNA_PAYLOAD")
     } else {
@@ -29,7 +29,7 @@ fn main() {
 
     let root = env::current_dir().expect("crate directory");
     let manifest = root.join("setup.manifest");
-    let icon = root.join("../windows/assets/lanterna.ico");
+    let icon = root.join("../assets/lanterna.ico");
     let resource = format!(
         "1 24 \"{}\"\n1 ICON \"{}\"\n",
         manifest.display().to_string().replace('\\', "/"),
