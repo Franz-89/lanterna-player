@@ -1288,3 +1288,113 @@
 - Insta360/DJI: only synthetic samples have been tested, never real camera files with motion data for horizon leveling or a real .osv.
 - When the app returns from the LRV preview to the original file, the interface treats it as a new file on Windows and Linux. Fixing this requires a new field in the shared core's MediaInfo.
 - initial-development is under active development and receives new commits after each alignment. PR #116, for automatic subtitle translation with Hy-MT3, is still open: after the merge it must also be brought to Linux.
+
+## Phase 7 — Android app (`android/`)
+
+- Requested on 2026-12-19. Goal: Lanterna as a player for files on Android phones and tablets, with the same visual design as the desktop apps adapted to touch.
+- Architecture: Kotlin + Jetpack Compose interface; shared Rust core through UniFFI Kotlin bindings in a separate crate `android/ffi/` (as `macos/ffi/` does for Swift); libmpv built for Android as LGPL shared libraries (arm64-v8a for devices, x86_64 for the emulator).
+- Development on the Windows PC with Android Studio and the emulator; tests on real phones and tablets are done by the user.
+- Branch `android-development` from `initial-development`; each step has its own `android-development-stepN-…` branch and a PR to `android-development`. Updates from `initial-development` are merged in (never rebase). Can proceed in parallel with phase 8.
+- All Android code lives in `android/`: no changes to `core/`, the root `Cargo.toml` or the root `Cargo.lock` unless necessary (flag it in the PR).
+- Distribution, first stage (decided on 2026-12-19): signed APK attached to the GitHub releases. F-Droid and Google Play come later (7.E).
+- Out of scope (desktop only): installer, default apps, window size when opening a video, desktop automatic updates.
+
+### 7.0 Prototype and decision
+
+- [ ] Android environment on the Windows PC: Android Studio, SDK, NDK, Rust targets `aarch64-linux-android` and `x86_64-linux-android`, `cargo-ndk`; versions noted here
+- [ ] libmpv for Android: build script with pinned versions and SHA-256, LGPL only (as `windows/tools/build-libmpv.sh`), or a verified prebuilt build; license checked
+- [ ] Prototype in `prototypes/android-video/`: mpv in a `SurfaceView` (`vo=gpu-next`, `hwdec=mediacodec`) compared with the render API in a `TextureView`; measure app visible, file loaded and first frame (H.264 1080p, HEVC 4K HDR) in the emulator and on a real phone; check picture-in-picture with each path
+- [ ] Core built for Android with UniFFI Kotlin bindings: open a file and read its media information from Kotlin
+- [ ] Specification in `docs/android-app-spec.md` (layout, touch gestures, integrations, what is left out); the touch gesture section is shared with phase 8
+- [ ] Write the 7.A steps using what was learned from the prototype
+
+### 7.A App foundation
+
+- [ ] App with the core: open a file, video, core state, dark theme with values from `shared/theme`
+- [ ] Touch controls: tap shows and hides the controls, double tap on the sides −10/+10 s, horizontal swipe to seek with a preview, vertical swipe for volume (right) and brightness (left), pinch to zoom and fill, control lock
+- [ ] Control bar and panels (audio and subtitle tracks, speed, aspect ratio) with the desktop visual design
+- [ ] Rotation and orientation lock, immersive full screen, display cutouts
+- [ ] Resume position and recent files from the core
+- [ ] Interface languages from `shared/i18n` (ten languages)
+- [ ] Verification: tests and lint, measurements, real-phone test by the user
+
+### 7.B Android integrations
+
+- [ ] Open files from other apps (`ACTION_VIEW` with content URIs) and from Share; file picker (Storage Access Framework); network addresses
+- [ ] Picture-in-picture
+- [ ] Background audio with a media session: notification and lock-screen controls, audio focus, pause when headphones are unplugged
+- [ ] Casting to TV with the core's DLNA and Google Cast (3.L, 3.N)
+- [ ] Tablets and foldables: large-screen layout, keyboard and mouse
+
+### 7.C Distribution (signed APK)
+
+- [ ] Dedicated release signing key: GitHub secret plus the owner's backup (every future update must be signed with the same key)
+- [ ] Release workflow: signed APK attached to the GitHub release, with license texts, `THIRD-PARTY-NOTICES.txt` and libmpv sources as for desktop (phase 5)
+- [ ] Decide how users learn about new versions (a sideloaded APK does not update itself): in-app notice or Obtainium
+- [ ] Android section on the site, README and release notes
+
+### 7.D Alignment with the desktop apps
+
+- [ ] List the desktop features and decide which apply on mobile: online subtitles, two subtitles, automatic sync, 360° video and photos, Insta360, images, series and skip intro, A-B repeat and playlist, generated and translated subtitles (on-device models are heavy: maybe online service only), phone remote control (the app could replace the 3.Y web page)
+- [ ] Bring them over in the chosen order, one step each
+
+### 7.E Stores (later)
+
+- [ ] F-Droid: build from source, metadata, inclusion policy checked
+- [ ] Google Play: developer account (user), privacy policy, target API level, AAB
+
+## Phase 8 — iPhone and iPad app (`ios/`)
+
+- Requested on 2026-12-19. One universal app for iPhone and iPad, same goal as phase 7.
+- Architecture: Swift interface (UIKit or SwiftUI, decided in 8.0); core through the UniFFI Swift bindings of `macos/ffi/`, built for `aarch64-apple-ios` and `aarch64-apple-ios-sim`; Swift code shared with the Mac app where it does not depend on AppKit. libmpv for iOS as dynamic frameworks (LGPL: they must remain replaceable), video with `gpu-next` and MoltenVK on Metal (OpenGL ES is deprecated on iOS).
+- Development on the Mac with Xcode and the simulator; tests on the user's iPhone and iPad.
+- Branch `ios-development` from `initial-development`; each step has its own `ios-development-stepN-…` branch and a PR to `ios-development`. Updates merged in (never rebase). Can proceed in parallel with phase 7.
+- All iOS code lives in `ios/`: no changes to `core/`, `macos/` or the root `Cargo.toml` unless necessary (flag it in the PR).
+- Distribution, first stage (decided on 2026-12-19): TestFlight. It still needs the Apple Developer Program (99 $/year, account created by the user); external testers go through Beta App Review. Without the account, the app can only be installed from Xcode on the user's own devices, and it expires after 7 days.
+- Licensing: the App Store and TestFlight terms are considered incompatible with the GPL (VLC was removed in 2011). The owner is the only copyright holder and can publish anyway, but external contributions would need a contributor agreement or a license exception: decide before the external beta (8.C).
+- Out of scope: same as phase 7.
+
+### 8.0 Prototype and decision
+
+- [ ] iOS environment on the Mac: iOS SDK, simulator, Rust targets; versions noted here
+- [ ] libmpv for iOS as an xcframework of dynamic frameworks, LGPL, pinned versions (reuse the macOS build script where possible)
+- [ ] Prototype in `prototypes/ios-video/`: video with `gpu-next` + MoltenVK in a `CAMetalLayer`, hardware decoding with VideoToolbox; measure app visible, file loaded and first frame on the simulator and a real iPhone
+- [ ] Check picture-in-picture feasibility with mpv (it needs `AVSampleBufferDisplayLayer`) and AirPlay (with mpv only audio and screen mirroring; full AirPlay video needs AVPlayer)
+- [ ] Core with the `macos/ffi/` bindings on iOS: open a file and read its media information from Swift
+- [ ] Specification in `docs/ios-app-spec.md` (touch gestures shared with `docs/android-app-spec.md`); UIKit or SwiftUI decision
+- [ ] Write the 8.A steps using what was learned from the prototype
+
+### 8.A App foundation
+
+- [ ] App with the core: open a file, video, core state, dark theme with values from `shared/theme`
+- [ ] Touch controls as in 7.A
+- [ ] Control bar and panels with the desktop visual design
+- [ ] Rotation, full screen, safe areas and Dynamic Island
+- [ ] Resume position and recent files from the core
+- [ ] Interface languages from `shared/i18n`
+- [ ] iPad: Split View, Stage Manager windows, pointer and keyboard shortcuts
+- [ ] Verification: tests, measurements, test on the user's iPhone and iPad
+
+### 8.B iOS integrations
+
+- [ ] Open files from Files, Share and "Open in"; app folder visible in Files; network addresses
+- [ ] Picture-in-picture (if 8.0 shows it is feasible)
+- [ ] Background audio, Now Playing and lock-screen controls
+- [ ] Casting to TV with the core's DLNA and Google Cast; AirPlay as decided in 8.0
+
+### 8.C Distribution (TestFlight)
+
+- [ ] Apple Developer Program account (user), App ID, certificates and profiles
+- [ ] Licensing decision for TestFlight and the App Store, recorded here before the external beta
+- [ ] Build and upload to App Store Connect (from the Mac or a CI macOS runner); internal testing, then external testers after Beta App Review
+- [ ] License texts and notices in the app ("Informazioni su Lanterna"), libmpv sources as for desktop
+- [ ] TestFlight link on the site, README and release notes
+
+### 8.D Alignment with the desktop apps
+
+- [ ] Same list and decisions as 7.D, keeping Android and iOS aligned with each other
+- [ ] Bring them over in the chosen order, one step each
+
+### 8.E App Store (later)
+
+- [ ] App Store review: privacy labels, screenshots, description; licensing confirmed
