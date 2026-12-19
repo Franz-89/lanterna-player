@@ -40,7 +40,7 @@ impl Component {
 
 /// Reads the component lines of `licenses\README.txt` with the core's parser (`name version (licence)  source-url`).
 pub fn parse_components(readme: &str) -> Vec<Component> {
-    lanterna_core::components::parse_components(readme)
+    lanterna_core::common::components::parse_components(readme)
         .into_iter()
         .map(|c| Component {
             name: c.name,

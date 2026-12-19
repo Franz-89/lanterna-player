@@ -141,7 +141,7 @@ impl Inner {
 
     /// Adds the generated subtitles to the file as a track, or replaces the track after it grew. mpv's own
     /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again
-    /// (see [`swap_track`]); it stays selected only if it was, and subtitles that were turned off stay off.
+    /// (see `Player::replace_external_subtitle`); it stays selected only if it was, and subtitles that were turned off stay off.
     /// The job does nothing when another file has been loaded by the time it runs.
     pub(crate) fn speech_show_track(
         self: &Rc<Self>,
@@ -206,7 +206,7 @@ impl Inner {
                 }
                 let file = srt.to_string_lossy().into_owned();
                 remove.push(file.clone());
-                let added = swap_track(player, &remove, &file, &title, select);
+                let added = player.replace_external_subtitle(&remove, &file, &title, select);
                 let id = added.as_ref().ok().copied().flatten();
                 if let Err(e) = &added {
                     log::warn!("speech: cannot add the generated subtitles: {e}");

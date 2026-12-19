@@ -3,7 +3,7 @@
 use lanterna_core::SubtitleMode;
 use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
-use lanterna_core::tracks::{apply_preferred_language, preferred_language_options};
+use lanterna_core::media::tracks::{apply_preferred_language, preferred_language_options};
 use lanterna_core::speech::{ModelChoice, TranslationChoice};
 pub use lanterna_kit::strings::UI_LANGUAGES;
 use crate::strings::{self, Key};
@@ -16,7 +16,7 @@ pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
 }
 
 /// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
-pub use lanterna_core::tracks::PREFERRED_LANGUAGES as LANGUAGES;
+pub use lanterna_core::media::tracks::PREFERRED_LANGUAGES as LANGUAGES;
 
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 

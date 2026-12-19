@@ -1,7 +1,7 @@
 //! Saving a screenshot of the video.
 
 use std::path::PathBuf;
-use lanterna_core::formats::{ScreenshotNamePolicy, screenshot_name};
+use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_name};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use crate::controls::osd::Osd;

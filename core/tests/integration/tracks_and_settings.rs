@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lanterna_core::mpv::MpvLib;
+use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::{
     CoreError, MediaKind, Player, PlayerConfig, ResumeStore, Settings, SubtitleMode,
     SubtitleSize,

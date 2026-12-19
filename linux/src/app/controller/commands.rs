@@ -1,6 +1,6 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
-use lanterna_core::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
 
 use super::*;
 

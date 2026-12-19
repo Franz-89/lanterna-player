@@ -7,7 +7,7 @@
 //! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
-use lanterna_core::projection::{IDENTITY, Rotation};
+use lanterna_core::video360::projection::{IDENTITY, Rotation};
 use lanterna_core::{DualFisheye, Player, Projection, ProjectionKind, ViewState};
 
 use crate::video::gl::GlLoader;

@@ -32,7 +32,7 @@ const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0,
 /// may be turned otherwise than the 1-inch's).
 ///
 /// GYRO_FIT, the gyroscope column (`gyro`): proven on real footage by how well the gyroscope
-/// carries the direction of gravity that the accelerometer measures ([`crate::horizon`]'s
+/// carries the direction of gravity that the accelerometer measures ([`crate::video360::horizon`]'s
 /// `gyro_fit_residual`). A forward complementary filter (the levelling's own, time constant 2 s)
 /// is run with each of the 48 signed permutations of the gyroscope's axes, and with its own axes at
 /// several full scales; the score is the RMS angle between the filter's up and the smoothed

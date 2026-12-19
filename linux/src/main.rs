@@ -34,7 +34,7 @@ use crate::platform::{inhibit, logging, portal, timing, util};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use lanterna_core::{MediaKind, formats};
+use lanterna_core::{MediaKind, media::formats};
 
 /// Longest a `--measure` run with a file may take before it reports and quits.
 const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);

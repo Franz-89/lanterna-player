@@ -26,7 +26,7 @@ pub enum Icon {
     ChevronRight,
 }
 
-pub use lanterna_core::playlist::AbLoop;
+pub use lanterna_core::library::playlist::AbLoop;
 
 /// The label of the A-B menu entry: what the next press does.
 pub fn ab_menu_key(ab: AbLoop) -> crate::i18n::Key {

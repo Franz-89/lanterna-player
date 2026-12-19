@@ -63,6 +63,6 @@ pub enum DlnaError {
 
 impl From<std::io::Error> for DlnaError {
     fn from(e: std::io::Error) -> Self {
-        if crate::util::is_timeout(e.kind()) { DlnaError::Timeout } else { DlnaError::Io(e.to_string()) }
+        if crate::common::util::is_timeout(e.kind()) { DlnaError::Timeout } else { DlnaError::Io(e.to_string()) }
     }
 }

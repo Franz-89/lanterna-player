@@ -25,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::insta360::{self, InsvInfo, Layout, VideoTrack};
+use crate::video360::insta360::{self, InsvInfo, Layout, VideoTrack};
 
 /// hwdec value for a file whose frames go through a filter graph and the user wants hardware decoding:
 /// D3D12 copy-back first (see the module notes), then mpv's own choice. mpv skips names it does not

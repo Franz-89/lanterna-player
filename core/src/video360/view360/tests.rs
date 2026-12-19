@@ -1,5 +1,5 @@
 use super::*;
-use crate::projection::ProjectionOverride;
+use crate::video360::projection::ProjectionOverride;
 
 #[test]
 fn yaw_wraps_into_half_open_range() {
@@ -44,7 +44,7 @@ fn shader_opts_lists_every_parameter_of_the_shader() {
 fn shader_opts_of_a_dual_fisheye_lists_every_parameter_and_the_lenses() {
     let mut lenses = DualFisheye::nominal(190.0);
     lenses.lenses[1].roll = -12.5;
-    let p = crate::projection::Projection::dual_fisheye(lenses);
+    let p = crate::video360::projection::Projection::dual_fisheye(lenses);
     let o = shader_opts(&ViewState::initial(&p), &p, true);
     assert!(o.contains("eq_mode=1") && o.contains("eq_yaw=0.0000"), "{o}");
     assert!(o.contains("eq_l1_u=0.250000") && o.contains("eq_l2_u=0.750000") && o.contains("eq_l2_yaw=180.0000"), "{o}");
@@ -84,14 +84,14 @@ const IDENTITY_ROWS: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 fn a_levelled_dual_fisheye_sends_its_rotation_only_while_levelling_is_on() {
     let lenses = DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-0.93, 0.17, 0.32]);
     let rot = lenses.level.expect("level");
-    let p = crate::projection::Projection::dual_fisheye(lenses);
+    let p = crate::video360::projection::Projection::dual_fisheye(lenses);
     let v = ViewState::initial(&p);
     let on = lv(&shader_opts(&v, &p, true));
     assert!(on.iter().zip(rot.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6), "{on:?}");
     assert_ne!(on, IDENTITY_ROWS);
     assert_eq!(lv(&shader_opts(&v, &p, false)), IDENTITY_ROWS);
     // Without motion data the rotation stays the identity.
-    let plain = crate::projection::Projection::dual_fisheye(DualFisheye::nominal(190.0));
+    let plain = crate::video360::projection::Projection::dual_fisheye(DualFisheye::nominal(190.0));
     assert_eq!(lv(&shader_opts(&v, &plain, true)), IDENTITY_ROWS);
 }
 
@@ -104,8 +104,8 @@ fn equirectangular_videos_are_untouched_by_the_levelling() {
     assert_eq!(lv(&shader_opts(&v, &p, true)), IDENTITY_ROWS);
     // ...even for a projection that carries a level, once it is not a dual fisheye.
     let lenses = DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (1, 1), [-0.5, 0.5, 0.5]);
-    let mut q = crate::projection::Projection::dual_fisheye(lenses);
-    q.kind = crate::projection::ProjectionKind::Equirectangular;
+    let mut q = crate::video360::projection::Projection::dual_fisheye(lenses);
+    q.kind = crate::video360::projection::ProjectionKind::Equirectangular;
     assert_eq!(lv(&shader_opts(&v, &q, true)), IDENTITY_ROWS);
     // ...and the equirectangular path of the shader never reads it.
     let mode0 = SHADER_SOURCE.split("vec4 hook() {").nth(1).expect("hook");

@@ -3,7 +3,7 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use lanterna_core::tracks::{TrackLabelParts, TrackLanguage, track_label_parts, track_language_key};
+use lanterna_core::media::tracks::{TrackLabelParts, TrackLanguage, track_label_parts, track_language_key};
 use crate::util::fmt_time;
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
@@ -111,7 +111,7 @@ pub fn delay_ms(ms: i64) -> String {
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
-    lanterna_core::text::format_template(text(key), values, lanterna_core::text::TemplateMode::SinglePass)
+    lanterna_core::common::text::format_template(text(key), values, lanterna_core::common::text::TemplateMode::SinglePass)
 }
 
 macro_rules! text_functions {

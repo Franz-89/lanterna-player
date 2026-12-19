@@ -46,7 +46,7 @@ impl Player {
     /// last followed when the file has one, else the fixed level, as the shader path applies it.
     /// When the continuous level moves the host is asked to draw again
     /// ([`RenderHost::on_frame_ready`]), also while paused.
-    pub fn sphere_view(&self) -> (ViewState, Projection, Option<crate::projection::Rotation>) {
+    pub fn sphere_view(&self) -> (ViewState, Projection, Option<crate::video360::projection::Rotation>) {
         let v = lock(&self.shared.v360);
         (v.view, v.projection, v.render_level())
     }

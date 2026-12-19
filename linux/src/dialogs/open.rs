@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
-use lanterna_core::playlist::{OpenSelectionPolicy, prepare_open};
+use lanterna_core::library::playlist::{OpenSelectionPolicy, prepare_open};
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use crate::i18n;
 

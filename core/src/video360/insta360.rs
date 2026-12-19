@@ -24,13 +24,13 @@
 //! [`read_up`] also reads the start of the motion sensor record (id 3) to find which way is up when
 //! the recording started; it is separate from [`inspect`] because it reads more (about 1 MiB at
 //! most) and only the projection detection, off the UI thread, needs it. [`read_motion`] reads the
-//! whole record, gyroscope included, for the continuous levelling ([`crate::horizon`]).
+//! whole record, gyroscope included, for the continuous levelling ([`crate::video360::horizon`]).
 
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::projection::{box_header, children, read_at, BoxHdr, MAX_STEPS};
+use crate::video360::projection::{box_header, children, read_at, BoxHdr, MAX_STEPS};
 
 /// Magic closing every Insta360 trailer.
 const MAGIC: &[u8; 32] = b"8db42d694ccc418790edff439fe026bf";
@@ -53,7 +53,7 @@ const RECORD_METADATA: u8 = 1;
 /// on the real files: the centres of the more detailed lens model that the same trailers carry (the
 /// `2_<xi>_<fx>_<fy>_<cx>_<cy>_...` variant) equal the second and third numbers, and lens 1's second
 /// number is offset by the lens side (`eq_height`): the sensor space holds the two lens images side by
-/// side, lens 1 on the right. See [`crate::projection::DualFisheye::from_calibration`] for the angles.
+/// side, lens 1 on the right. See [`crate::video360::projection::DualFisheye::from_calibration`] for the angles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LensCalibration {
     pub radius: f64,

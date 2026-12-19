@@ -5,7 +5,7 @@ use crate::controls::osd::Osd;
 use crate::app::App;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use lanterna_core::formats::MediaKind;
+use lanterna_core::media::formats::MediaKind;
 use lanterna_core::settings::WindowSize;
 use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, Repeat};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
@@ -353,7 +353,7 @@ fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
         return info.insta360_missing_lens.then(|| Osd::warning(Key::OsdInsta360MissingLens));
     }
     // The other file of the pair: missing, or there but unusable.
-    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
+    let twin = lanterna_core::video360::insta360::twin_of(Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
     Some(Osd::warning(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)]))))
 }

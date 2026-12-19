@@ -42,7 +42,7 @@ impl Aspect {
 }
 
 /// Speeds and rotations offered by the menu (the core owns the lists).
-pub use lanterna_core::commands::{ROTATIONS, SPEEDS};
+pub use lanterna_core::media::commands::{ROTATIONS, SPEEDS};
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq)]

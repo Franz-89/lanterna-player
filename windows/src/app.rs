@@ -14,7 +14,7 @@ use crate::draw::widgets::WidgetId;
 use crate::draw::{TooltipView, Ui};
 use crate::menus::menu::{self, Aspect};
 use crate::video::engine::{Engine, Events};
-use lanterna_core::look::{Inertia, Sample};
+use lanterna_core::video360::look::{Inertia, Sample};
 use crate::window::WindowState;
 
 mod animation;

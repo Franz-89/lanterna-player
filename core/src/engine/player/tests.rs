@@ -8,7 +8,7 @@ fn the_speed_watch_waits_for_the_first_frame() {
 }
 
 fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
-    let lenses = crate::projection::DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-1.0, 0.0, 0.0]);
+    let lenses = crate::video360::projection::DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-1.0, 0.0, 0.0]);
     let projection = Projection::dual_fisheye(lenses);
     V360 {
         override_: None,
@@ -58,17 +58,17 @@ fn the_time_hook_levels_by_the_track_of_the_file_that_plays_only() {
     assert!(v.follow_track(7, 0.6));
     // Seeking back to the start follows the track there.
     assert!(v.follow_track(7, 0.0));
-    assert!(turn_degrees(&v.dynamic.expect("level"), &crate::projection::IDENTITY) < 1e-6);
+    assert!(turn_degrees(&v.dynamic.expect("level"), &crate::video360::projection::IDENTITY) < 1e-6);
     // With levelling off nothing is pushed, but the level stays current for when it comes back.
     v.level = false;
     assert!(!v.follow_track(7, 1.0));
-    assert!((turn_degrees(&v.dynamic.expect("level"), &crate::projection::IDENTITY) - 30.0).abs() < 1e-6);
-    assert_eq!(level_in(&v.opts()), rows(&crate::projection::IDENTITY));
+    assert!((turn_degrees(&v.dynamic.expect("level"), &crate::video360::projection::IDENTITY) - 30.0).abs() < 1e-6);
+    assert_eq!(level_in(&v.opts()), rows(&crate::video360::projection::IDENTITY));
     // A projection chosen by hand (not a dual fisheye) is not levelled either.
     v.level = true;
-    v.projection = ProjectionOverride::Equirectangular { stereo: crate::projection::StereoLayout::Mono }.to_projection();
+    v.projection = ProjectionOverride::Equirectangular { stereo: crate::video360::projection::StereoLayout::Mono }.to_projection();
     assert!(!v.follow_track(7, 0.0));
-    assert_eq!(level_in(&v.opts()), rows(&crate::projection::IDENTITY));
+    assert_eq!(level_in(&v.opts()), rows(&crate::video360::projection::IDENTITY));
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn the_render_api_gets_the_level_the_shader_gets() {
     let tilt = 30f64.to_radians();
     let track = Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"));
     let same = |v: &V360| {
-        let host = rows(&v.render_level().unwrap_or(crate::projection::IDENTITY));
+        let host = rows(&v.render_level().unwrap_or(crate::video360::projection::IDENTITY));
         let shader = level_in(&v.opts());
         assert!(host.iter().zip(&shader).all(|(a, b)| (a - b).abs() < 1e-6), "{host:?} {shader:?}");
     };

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lanterna_core::ThumbnailGenerator;
-use lanterna_core::mpv::MpvLib;
+use lanterna_core::engine::mpv::MpvLib;
 use windows::Win32::Foundation::{E_INVALIDARG, GENERIC_READ, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
@@ -189,7 +189,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
 }
 
 fn recent_image(generator: &ThumbnailGenerator, path: &Path, position: f64) -> Option<Image> {
-    let audio = lanterna_core::formats::kind_of_path(path) == Some(lanterna_core::MediaKind::Audio);
+    let audio = lanterna_core::media::formats::kind_of_path(path) == Some(lanterna_core::MediaKind::Audio);
     let thumbnail = if audio { generator.cover_art(path).ok().flatten() } else { generator.thumbnail_at(path, position).ok() }?;
     decode(&thumbnail, audio).ok()
 }

@@ -5,7 +5,7 @@ use crate::strings::Key;
 
 impl App {
     pub(crate) fn can_step_file(&self, forward: bool) -> bool {
-        lanterna_core::playlist::can_step(self.folder, forward, self.repeat)
+        lanterna_core::library::playlist::can_step(self.folder, forward, self.repeat)
     }
 
     pub(crate) fn step_file(&mut self, forward: bool, play: bool) {

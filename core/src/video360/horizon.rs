@@ -3,7 +3,7 @@
 //! The camera's motion samples (accelerometer and gyroscope, already turned into the frame of the
 //! 360 view by the caller) are fused once over the whole file into an [`UpTrack`]: the camera's up
 //! direction on a fixed grid of [`GRID_STEP`] seconds, which the player turns into the level
-//! rotation of the frame being shown ([`crate::projection::level_rotation`]).
+//! rotation of the frame being shown ([`crate::video360::projection::level_rotation`]).
 //!
 //! The fusion is a complementary filter run forward and backward in time:
 //! - the gyroscope turns the up estimate from one sample to the next;
@@ -16,7 +16,7 @@
 //! Only the tilt is estimated: the up direction says nothing about the heading, which keeps
 //! following the camera. A pause of more than [`MAX_GAP`] seconds in the samples starts the filter
 //! again from the accelerometer. No I/O and no threads here: the reading is in
-//! [`crate::insta360::read_motion`] and the wiring in the player.
+//! [`crate::video360::insta360::read_motion`] and the wiring in the player.
 
 /// One motion sample in the frame of the 360 view (x right, y up, z out of lens 1).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,7 +26,7 @@ pub struct ImuSample {
     /// Accelerometer, g. At rest it reads +1 g pointing up.
     pub acc: [f64; 3],
     /// Gyroscope, rad/s, the turn of the camera in its own frame (right-hand rule on the view axes'
-    /// components; see [`crate::projection`] for the handedness of the view frame).
+    /// components; see [`crate::video360::projection`] for the handedness of the view frame).
     pub gyro: [f64; 3],
 }
 

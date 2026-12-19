@@ -16,7 +16,7 @@ impl ThumbnailGenerator {
     #[uniffi::constructor]
     pub fn new(libmpv_path: String, cache_dir: String) -> Res<Arc<ThumbnailGenerator>> {
         // dlopen is reference counted: this shares the library with any Player.
-        let lib = lc::mpv::MpvLib::load(Path::new(&libmpv_path))?;
+        let lib = lc::engine::mpv::MpvLib::load(Path::new(&libmpv_path))?;
         let inner = lc::ThumbnailGenerator::new(lib, Path::new(&cache_dir))?;
         Ok(Arc::new(ThumbnailGenerator { inner }))
     }

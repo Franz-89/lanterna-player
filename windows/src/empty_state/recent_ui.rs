@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use lanterna_core::recent_tracker::{Progress, RecentTracker};
+use lanterna_core::library::recent_tracker::{Progress, RecentTracker};
 use lanterna_core::{MediaInfo, PlaybackState, RecentEntry, RecentList};
 
 use crate::app::{App, WM_RECENT_THUMBS};
@@ -80,7 +80,7 @@ fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
 
 /// The rows of Continue watching: unfinished files, newest first. Finished ones stay in Open recent.
 fn continue_entries(entries: &[RecentEntry]) -> Vec<RecentEntry> {
-    lanterna_core::recent::continue_entries(entries, lanterna_core::recent::ContinuePolicy::default())
+    lanterna_core::library::recent::continue_entries(entries, lanterna_core::library::recent::ContinuePolicy::default())
 }
 
 impl App {

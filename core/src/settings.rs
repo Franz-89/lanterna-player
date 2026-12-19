@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::cast::Quality;
 use crate::error::{CoreError, Result};
 use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
-use crate::util::write_atomic;
+use crate::common::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
 pub const SETTINGS_FILE: &str = "settings.toml";
@@ -194,7 +194,7 @@ impl Settings {
 }
 
 fn default_languages(language: Option<&str>) -> Vec<String> {
-    let os = language.and_then(parse_locale).map(|l| crate::tracks::canonical_language(&l)).unwrap_or_else(os_language);
+    let os = language.and_then(parse_locale).map(|l| crate::media::tracks::canonical_language(&l)).unwrap_or_else(os_language);
     if os == "en" { vec![os] } else { vec![os, "en".to_string()] }
 }
 

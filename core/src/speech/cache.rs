@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::planner::{GAP_EPS, merge_ranges};
 use super::srt::{self, Cue};
 use crate::error::{CoreError, Result};
-use crate::util::{dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists, write_atomic};
+use crate::common::util::{dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists, write_atomic};
 
 const SIDECAR_VERSION: u32 = 1;
 

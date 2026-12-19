@@ -223,7 +223,7 @@ pub(crate) fn up_from_samples(samples: &[(u64, [f64; 3])], in_g: bool) -> Option
 /// bytes, 56 minutes at 1 kHz (the rate of every sample camera: X3, X4, X5, ONE RS 1-inch). The
 /// continuous level holds about 120 bytes per sample at its peak (56 for the sample in the view
 /// frame, 40 for its smoothed accelerometer direction and 24 for the running sums of
-/// [`crate::horizon`]), so the largest record peaks near 400 MB, well under 1 GB; a longer
+/// [`crate::video360::horizon`]), so the largest record peaks near 400 MB, well under 1 GB; a longer
 /// recording keeps the fixed level.
 const MAX_MOTION_RECORD: u64 = 64 * 1024 * 1024;
 
@@ -259,7 +259,7 @@ pub struct MotionFormat {
 }
 
 /// Every motion sample of the recording (record 3, see [`read_up`] for its layout): time,
-/// accelerometer and gyroscope, for the continuous levelling ([`crate::horizon`]). Unlike
+/// accelerometer and gyroscope, for the continuous levelling ([`crate::video360::horizon`]). Unlike
 /// [`read_up`] it reads the whole record, at most [`MAX_MOTION_RECORD`] bytes in reads of
 /// [`MOTION_CHUNK`], so it belongs on a background thread.
 ///

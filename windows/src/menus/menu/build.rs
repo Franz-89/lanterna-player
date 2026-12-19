@@ -147,7 +147,7 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
-    let can = lanterna_core::commands::capabilities(&lanterna_core::commands::CommandContext {
+    let can = lanterna_core::media::commands::capabilities(&lanterna_core::media::commands::CommandContext {
         has_media: s.has_media,
         audio_file: s.audio_mode,
         is_360: s.is_360,

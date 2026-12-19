@@ -228,7 +228,7 @@ impl Shared {
             remove.push(file.clone());
             // A choice made by the user while this swap waited keeps the track from being selected.
             let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
-            let added = swap_track(&me.player, &remove, &file, &title, select);
+            let added = me.player.replace_external_subtitle(&remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
             if let Err(e) = &added {
                 log::warn!("speech: cannot add the subtitles: {e}");

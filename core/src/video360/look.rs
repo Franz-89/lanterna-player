@@ -2,7 +2,7 @@
 //! the animated return to the initial view and the numbers the orient shows. Nothing here touches
 //! any windowing toolkit, so all of it is unit tested.
 
-use crate::view360::{FOV_MAX, FOV_MIN, ViewState};
+use crate::video360::view360::{FOV_MAX, FOV_MIN, ViewState};
 
 /// Time constant of the inertia: the speed falls to 1/e of its value every 0.35 s.
 pub const INERTIA_TAU: f64 = 0.35;
@@ -102,9 +102,9 @@ impl Inertia {
 
 /// The view `t` (0..1) of the way from `from` to `to`; yaw takes the short way round.
 pub fn lerp_view(from: &ViewState, to: &ViewState, t: f64) -> ViewState {
-    let dyaw = crate::view360::wrap_yaw(to.yaw - from.yaw);
+    let dyaw = crate::video360::view360::wrap_yaw(to.yaw - from.yaw);
     ViewState {
-        yaw: crate::view360::wrap_yaw(from.yaw + dyaw * t),
+        yaw: crate::video360::view360::wrap_yaw(from.yaw + dyaw * t),
         pitch: from.pitch + (to.pitch - from.pitch) * t,
         roll: to.roll,
         fov: from.fov + (to.fov - from.fov) * t,

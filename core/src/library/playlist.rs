@@ -4,9 +4,9 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::formats::{MediaKind, is_media_file, kind_of_path};
-use crate::insta360::{lrv_original_of, primary_of};
-pub use crate::formats::{is_video_file, VIDEO_EXTENSIONS};
+use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
+use crate::video360::insta360::{lrv_original_of, primary_of};
+pub use crate::media::formats::{is_video_file, VIDEO_EXTENSIONS};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -274,7 +274,7 @@ impl FolderPlaylist {
     /// does not belong to the current entry's pair, is ignored.
     pub fn set_current_path(&mut self, played: &Path) {
         let Some(current) = self.items.get_mut(self.index) else { return };
-        if current != played && crate::insta360::is_insta360_name(played) && primary_of(played) == primary_of(current) {
+        if current != played && crate::video360::insta360::is_insta360_name(played) && primary_of(played) == primary_of(current) {
             *current = played.to_path_buf();
         }
     }
@@ -291,7 +291,7 @@ impl FolderPlaylist {
             }
             // Both files of an Insta360 pair are one entry.
             let path = primary_of(path);
-            if !crate::insta360::is_insta360_name(&path) || seen.insert(path.clone()) {
+            if !crate::video360::insta360::is_insta360_name(&path) || seen.insert(path.clone()) {
                 items.push(path);
             }
         }

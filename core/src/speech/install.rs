@@ -77,7 +77,7 @@ pub fn verify_component(
     if !component.is_pinned() || component.zip {
         return false;
     }
-    let Some(expected) = crate::util::decode_hex_32(component.sha256) else {
+    let Some(expected) = crate::common::util::decode_hex_32(component.sha256) else {
         return false;
     };
     let path = component.main_file(root);

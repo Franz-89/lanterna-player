@@ -1,6 +1,6 @@
 //! Language helpers: whisper codes (ISO 639-1) against the interface languages and English names.
 
-use crate::tracks::{canonical_language, lang_matches};
+use crate::media::tracks::{canonical_language, lang_matches};
 
 /// The interface languages; also the targets offered for translation.
 pub const UI_LANGUAGES: [&str; 10] = ["it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko"];

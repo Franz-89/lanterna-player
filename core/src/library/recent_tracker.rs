@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::recent::same_recent_file;
+use crate::library::recent::same_recent_file;
 use crate::{MediaInfo, PlaybackState};
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.

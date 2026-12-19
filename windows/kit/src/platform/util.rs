@@ -16,7 +16,7 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
-pub use lanterna_core::time_format::format_clock as fmt_time;
+pub use lanterna_core::common::time_format::format_clock as fmt_time;
 
 /// Rectangle in device-independent pixels (or pixels, depending on the caller).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

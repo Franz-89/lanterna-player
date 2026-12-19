@@ -7,7 +7,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lanterna_core::download::{FetchError, fetch_verified, remove_stale_parts, sha256_file};
+use lanterna_core::common::download::{
+    FetchError, fetch_verified, remove_stale_parts, sha256_file,
+};
 use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::install::{
     self, InstallBackend, InstallError, InstallRequest, unpack_into,

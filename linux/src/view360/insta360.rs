@@ -13,7 +13,7 @@ pub(crate) fn insta360_notice(info: &lanterna_core::MediaInfo) -> Option<(Key, O
             .insta360_missing_lens
             .then_some((Key::OsdInsta360MissingLens, None));
     }
-    let twin = lanterna_core::insta360::twin_of(std::path::Path::new(&info.path))?;
+    let twin = lanterna_core::video360::insta360::twin_of(std::path::Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
     Some((Key::OsdInsta360MissingTwin, Some(name)))
 }

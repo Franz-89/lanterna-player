@@ -75,7 +75,7 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
         .get("language")
         .or_else(|| json.pointer("/result/language"))
         .and_then(Value::as_str)
-        .map(crate::tracks::canonical_language)
+        .map(crate::media::tracks::canonical_language)
         .filter(|l| !l.is_empty() && l != "auto");
     let language_probability = json.get("detected_language_probability").and_then(Value::as_f64).filter(|p| p.is_finite());
     Ok(Transcript { language, language_probability, segments: list.iter().filter_map(segment_cue).collect() })

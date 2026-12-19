@@ -2,7 +2,7 @@
 //!
 //! The picture is drawn by `shaders/equirect.glsl`, an mpv/libplacebo user shader (hook `MAIN`) that
 //! maps the equirectangular frame (or, in its `eq_mode` 1, a dual-fisheye frame: two lens circles side
-//! by side, see [`crate::projection::DualFisheye`]) to a perspective view of the size of the output. It never touches
+//! by side, see [`crate::video360::projection::DualFisheye`]) to a perspective view of the size of the output. It never touches
 //! the CPU and works with hardware decoding. Its parameters are `DYNAMIC`, so moving the view only
 //! rewrites mpv's `glsl-shader-opts` (no recompilation, no new frame needed from the caller).
 //!
@@ -14,8 +14,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout};
-use crate::util::write_atomic;
+use crate::video360::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout};
+use crate::common::util::write_atomic;
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
 pub const FOV_MIN: f64 = 30.0;
@@ -75,7 +75,7 @@ pub fn level_rotation(p: &Projection, level: bool) -> Option<Rotation> {
 }
 
 /// Value of mpv's `glsl-shader-opts` for a view of `p`. With `level` a dual-fisheye picture is
-/// levelled by the camera's motion data ([`crate::projection::DualFisheye::level`]) before the view
+/// levelled by the camera's motion data ([`crate::video360::projection::DualFisheye::level`]) before the view
 /// turns; every other picture ignores it (the levelling parameters stay the identity).
 pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String {
     let stereo = match p.stereo {

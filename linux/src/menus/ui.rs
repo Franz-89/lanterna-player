@@ -10,7 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
-use lanterna_core::formats::SUBTITLE_EXTENSIONS;
+use lanterna_core::media::formats::SUBTITLE_EXTENSIONS;
 
 use crate::app::state::{Inner, alive};
 use crate::controls::model::AbLoop;
