@@ -3,7 +3,7 @@
 use crate::app::App;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SM_CXDRAG, SM_CYDRAG};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
@@ -25,14 +25,7 @@ impl App {
 
     fn track_leave(&mut self) {
         if !self.leave_tracked {
-            let mut t = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: self.hwnd,
-                dwHoverTime: 0,
-            };
-            // SAFETY: valid structure for the call.
-            self.leave_tracked = unsafe { TrackMouseEvent(&mut t) }.is_ok();
+            self.leave_tracked = lanterna_kit::window::track_mouse_leave(self.hwnd).is_ok();
         }
     }
 

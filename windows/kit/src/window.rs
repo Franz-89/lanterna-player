@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW};
 use windows::core::PCWSTR;
 
@@ -58,4 +59,16 @@ pub fn dpi_of(hwnd: HWND) -> u32 {
     } else {
         d
     }
+}
+
+/// Asks Windows for one `WM_MOUSELEAVE` message when the pointer leaves `hwnd`.
+pub fn track_mouse_leave(hwnd: HWND) -> windows::core::Result<()> {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: valid structure for the call.
+    unsafe { TrackMouseEvent(&mut track) }
 }

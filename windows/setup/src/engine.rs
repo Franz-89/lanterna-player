@@ -25,7 +25,7 @@ use lanterna_core::settings::SETTINGS_FILE;
 use crate::fs_ops::Scratch;
 use crate::registry::Registry;
 use crate::registry::{INNO_KEY, PRODUCT_KEY, UNINSTALL_KEY, Value};
-use crate::win::windows_languages;
+use lanterna_kit::util::os_languages;
 
 pub struct Engine {
     pub(crate) paths: Paths,
@@ -159,7 +159,7 @@ impl Engine {
                 None
             });
         }
-        Ok(choose_silent(previous, requested_language, &windows_languages()))
+        Ok(choose_silent(previous, requested_language, &os_languages()))
     }
 
     pub(crate) fn app_language(&self) -> io::Result<Option<String>> {

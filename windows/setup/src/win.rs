@@ -4,7 +4,6 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, RPC_E_CHANGED_MODE, WIN32_ERROR};
-use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
@@ -12,7 +11,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED,
     SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
-use windows::core::{GUID, Interface, PCWSTR, PWSTR};
+use windows::core::{GUID, Interface, PCWSTR};
 
 use crate::Registry;
 
@@ -58,25 +57,6 @@ pub(crate) fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let dir = unsafe { OsString::from_wide(path.as_wide()) };
     unsafe { CoTaskMemFree(Some(path.0.cast())) };
     Ok(dir.into())
-}
-
-pub(crate) fn windows_languages() -> Vec<String> {
-    let (mut count, mut length) = (0, 0);
-    // The initial call returns the required buffer length in UTF-16 units.
-    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length) }.is_err()
-        || length <= 1
-    {
-        return Vec::new();
-    }
-    let mut buffer = vec![0; length as usize];
-    // The second call receives the full sized buffer.
-    if unsafe {
-        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(PWSTR(buffer.as_mut_ptr())), &mut length)
-    }.is_err() {
-        return Vec::new();
-    }
-    buffer.split(|unit| *unit == 0).take_while(|part| !part.is_empty())
-        .map(String::from_utf16_lossy).collect()
 }
 
 pub(crate) fn notify_associations(registry: &Registry) {

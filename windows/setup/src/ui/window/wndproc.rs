@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use super::super::view::{HEIGHT, Item, WIDTH};
 
@@ -69,13 +69,7 @@ pub(crate) fn client_dips(hwnd: HWND) -> ((f32, f32), f32) {
 }
 
 fn track_mouse(hwnd: HWND) {
-    let mut track = TRACKMOUSEEVENT {
-        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE,
-        hwndTrack: hwnd,
-        dwHoverTime: 0,
-    };
-    let _ = unsafe { TrackMouseEvent(&mut track) };
+    let _ = lanterna_kit::window::track_mouse_leave(hwnd);
 }
 
 pub(crate) unsafe extern "system" fn child_proc(

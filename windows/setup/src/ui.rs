@@ -11,13 +11,13 @@ use lanterna_kit::strings::{Key, Lang, choose_language, text_in};
 
 use crate::cli::Args;
 use crate::registry::{INNO_KEY, PRODUCT_KEY, UNINSTALL_KEY, Value};
-use crate::{Engine, match_language, ownership, payload, win};
+use crate::{Engine, match_language, ownership, payload};
 
 use model::{Mode, Page, Setup};
 
 fn system_language(requested: Option<&str>) -> Lang {
     let requested = requested.and_then(match_language);
-    choose_language(None, requested.map(Lang::code), &win::windows_languages()).0
+    choose_language(None, requested.map(Lang::code), &lanterna_kit::util::os_languages()).0
 }
 
 fn interface_language(
@@ -83,7 +83,7 @@ pub fn install(args: &Args, data: &'static [u8], fixture: bool) -> io::Result<()
             settings.as_ref().and_then(|s| s.ui_language.as_deref()),
             registry_lang.as_deref(),
             args.language.as_deref(),
-            &win::windows_languages(),
+            &lanterna_kit::util::os_languages(),
         );
         let auto_update = settings.and_then(|s| s.auto_update).or_else(|| {
             match engine.registry.get(PRODUCT_KEY, "AutoUpdate") {
@@ -120,7 +120,7 @@ pub fn uninstall(args: &Args) -> io::Result<()> {
             app.as_deref(),
             installer.as_deref(),
             None,
-            &win::windows_languages(),
+            &lanterna_kit::util::os_languages(),
         );
         if engine.prepare_uninstall(args.forwarded()?, args.wait_handle)? {
             Ok(Some(engine))
