@@ -96,13 +96,22 @@ enum WindowTitle {
     }
 }
 
-/// File name of a screenshot: "<title> <yyyy-MM-dd HH.mm.ss>.png" (no characters a file name cannot hold).
+/// Where a screenshot goes: "<title> <yyyy-MM-dd HH-mm-ss>.png" in `directory`, named by the core's rule (the same as
+/// on Windows and Linux), with " (2)" and so on when two shots come in one second.
 enum ScreenshotName {
-    static func make(title: String, date: Date, timeZone: TimeZone = .current) -> String {
+    static func timestamp(date: Date, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return screenshotFileName(title: title, fallback: Strings.appName, timestamp: formatter.string(from: date))
+        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        return formatter.string(from: date)
+    }
+
+    static func make(title: String, date: Date, timeZone: TimeZone = .current) -> String {
+        screenshotFileName(title: title, fallback: Strings.appName, timestamp: timestamp(date: date, timeZone: timeZone))
+    }
+
+    static func path(in directory: URL, title: String, date: Date) -> String {
+        screenshotFilePath(directory: directory.path, title: title, fallback: Strings.appName, timestamp: timestamp(date: date))
     }
 }

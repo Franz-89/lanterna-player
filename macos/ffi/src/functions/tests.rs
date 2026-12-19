@@ -73,19 +73,42 @@ fn track_cycling_and_language_choices_reach_the_core_rules() {
 }
 
 #[test]
-fn macos_screenshot_names_use_hyphens_and_the_given_timestamp() {
+fn screenshot_names_follow_the_rule_of_the_core() {
     assert_eq!(
         screenshot_file_name(
             "a/b:c".into(),
             "Lanterna".into(),
-            "2026-01-02 03.04.05".into()
+            "2026-01-02 03-04-05".into()
         ),
-        "a-b-c 2026-01-02 03.04.05.png"
+        "a_b_c 2026-01-02 03-04-05.png"
     );
     assert_eq!(
         screenshot_file_name("  ".into(), "Lanterna".into(), "t".into()),
         "Lanterna t.png"
     );
+    let hidden = screenshot_file_name(".hidden".into(), "Lanterna".into(), "t".into());
+    assert_eq!(hidden, "hidden t.png");
+    let long = screenshot_file_name("x".repeat(500), "Lanterna".into(), "t".into());
+    assert!(long.len() <= 255);
+}
+
+#[test]
+fn a_second_screenshot_of_the_same_second_gets_a_counter() {
+    let dir = std::env::temp_dir().join(format!("lanterna-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |t: &str| {
+        screenshot_file_path(
+            dir.to_string_lossy().into_owned(),
+            t.into(),
+            "Lanterna".into(),
+            "2026-01-02 03-04-05".into(),
+        )
+    };
+    let first = path("Film");
+    let second = path("Film");
+    assert!(first.ends_with("Film 2026-01-02 03-04-05.png"));
+    assert!(second.ends_with("Film 2026-01-02 03-04-05 (2).png"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

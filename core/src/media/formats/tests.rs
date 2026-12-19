@@ -68,58 +68,59 @@ fn subtitle_extensions_are_unique_lowercase_and_dotless() {
     }
 }
 
-const WL: ScreenshotNamePolicy = ScreenshotNamePolicy::WINDOWS_LINUX;
-const MAC: ScreenshotNamePolicy = ScreenshotNamePolicy::MACOS;
+#[test]
+fn screenshot_base_is_the_same_on_every_platform() {
+    let base = |t: &str| screenshot_base(t, "Lanterna");
+    assert_eq!(base("a:b/c*d?"), "a_b_c_d_");
+    assert_eq!(base("a<b>|c\\d\"e\0f"), "a_b__c_d_e_f");
+    assert_eq!(base("  film.  "), "film");
+    assert_eq!(base(""), "Lanterna");
+    assert_eq!(base("tab\there"), "tab_here", "controls are replaced");
+    assert_eq!(base("..."), "Lanterna");
+    assert_eq!(base("   "), "Lanterna");
+}
 
 #[test]
-fn windows_and_linux_file_names_are_sanitised() {
-    assert_eq!(screenshot_base("a:b/c*d?", "Lanterna", WL), "a_b_c_d_");
-    assert_eq!(screenshot_base("  film.  ", "Lanterna", WL), "film");
-    assert_eq!(screenshot_base(&"x".repeat(100), "Lanterna", WL).len(), 60);
-    assert_eq!(screenshot_base("", "Lanterna", WL), "Lanterna");
+fn a_leading_dot_would_hide_the_file() {
+    assert_eq!(screenshot_base(".hidden", "Lanterna"), "hidden");
+    assert_eq!(screenshot_base(" . ..a", "Lanterna"), "a");
     assert_eq!(
-        screenshot_base("tab\there", "Lanterna", WL),
-        "tab_here",
-        "controls are replaced"
-    );
-    assert_eq!(screenshot_base("...", "Lanterna", WL), "Lanterna");
-    assert_eq!(
-        screenshot_base(&format!("{} y", "x".repeat(59)), "Lanterna", WL),
-        "x".repeat(59),
-        "cut, then trimmed"
+        screenshot_base(&format!("{} y", "x".repeat(59)), "L"),
+        "x".repeat(59)
     );
 }
 
 #[test]
-fn macos_file_names_keep_more_characters() {
-    assert_eq!(screenshot_base("a/b:c\\d\0e", "Lanterna", MAC), "a-b-c-d-e");
-    assert_eq!(
-        screenshot_base("a<b>|c*?\"", "Lanterna", MAC),
-        "a<b>|c*?\"",
-        "only the macOS forbidden set is replaced"
-    );
-    assert_eq!(
-        screenshot_base("film.", "Lanterna", MAC),
-        "film.",
-        "no trailing dot rule"
-    );
-    assert_eq!(screenshot_base("  \n ", "Lanterna", MAC), "Lanterna");
-    assert_eq!(screenshot_base("tab\there", "Lanterna", MAC), "tab\there");
-    assert_eq!(
-        screenshot_base(&"x".repeat(100), "Lanterna", MAC).len(),
-        100
-    );
+fn a_long_title_is_cut_in_characters_and_in_bytes() {
+    assert_eq!(screenshot_base(&"x".repeat(100), "L").len(), 60);
+    // 60 characters of 3 bytes would be 180 bytes: the byte cap cuts on a character boundary.
+    let cjk = screenshot_base(&"映".repeat(80), "L");
+    assert_eq!(cjk, "映".repeat(33));
+    assert!(cjk.len() <= 100);
+    let name = screenshot_name(&"😀".repeat(80), "L", "2026-01-02 03-04-05");
+    assert!(name.len() <= 255 - " (99)".len(), "{} bytes", name.len());
 }
 
 #[test]
 fn the_screenshot_name_ends_with_the_timestamp_and_png() {
     assert_eq!(
-        screenshot_name("Film: 2", "Lanterna", "2026-01-02 03-04-05", WL),
+        screenshot_name("Film: 2", "Lanterna", "2026-01-02 03-04-05"),
         "Film_ 2 2026-01-02 03-04-05.png"
     );
-    assert_eq!(
-        screenshot_name("Film: 2", "Lanterna", "2026-01-02 03.04.05", MAC),
-        "Film- 2 2026-01-02 03.04.05.png"
-    );
-    assert_eq!(screenshot_name("", "Lanterna", "t", MAC), "Lanterna t.png");
+    assert_eq!(screenshot_name("", "Lanterna", "t"), "Lanterna t.png");
+}
+
+#[test]
+fn two_screenshots_in_one_second_get_two_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamp = "2026-01-02 03-04-05";
+    let first = screenshot_path(dir.path(), "Film", "L", stamp);
+    assert_eq!(first, dir.path().join("Film 2026-01-02 03-04-05.png"));
+    // The player has not written the first file yet.
+    let second = screenshot_path(dir.path(), "Film", "L", stamp);
+    assert_eq!(second, dir.path().join("Film 2026-01-02 03-04-05 (2).png"));
+    // A file already on disk is respected too.
+    std::fs::write(dir.path().join("Other 2026-01-02 03-04-05.png"), b"x").unwrap();
+    let third = screenshot_path(dir.path(), "Other", "L", stamp);
+    assert_eq!(third, dir.path().join("Other 2026-01-02 03-04-05 (2).png"));
 }

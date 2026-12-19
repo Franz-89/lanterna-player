@@ -4,6 +4,7 @@ pub mod components;
 pub mod text;
 pub mod time_format;
 pub(crate) mod util;
+pub use util::{sweep_stale_tmp, write_atomic};
 pub mod window_geometry;
 
 /// The verified HTTPS download of one pinned file (Linux and macOS enable the feature).

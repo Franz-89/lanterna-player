@@ -196,16 +196,31 @@ pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
     lc::media::tracks::apply_preferred_language(&list, index as usize)
 }
 
-/// File name of a screenshot on macOS: `<title> <timestamp>.png`, the title made safe for a file name
-/// (`fallback` when nothing is left).
+/// File name of a screenshot: `<title> <timestamp>.png`, the title made safe for a file name by the
+/// same rule as on Windows and Linux (`fallback` when nothing is left).
 #[uniffi::export]
 pub fn screenshot_file_name(title: String, fallback: String, timestamp: String) -> String {
-    lc::media::formats::screenshot_name(
+    lc::media::formats::screenshot_name(&title, &fallback, &timestamp)
+}
+
+/// Full path of a new screenshot in `directory`: the file name of [`screenshot_file_name`], or with
+/// ` (2)`, ` (3)`... before `.png` when that name is taken (or was just handed out), so that two shots
+/// in one second do not overwrite each other.
+#[uniffi::export]
+pub fn screenshot_file_path(
+    directory: String,
+    title: String,
+    fallback: String,
+    timestamp: String,
+) -> String {
+    lc::media::formats::screenshot_path(
+        std::path::Path::new(&directory),
         &title,
         &fallback,
         &timestamp,
-        lc::media::formats::ScreenshotNamePolicy::MACOS,
     )
+    .to_string_lossy()
+    .into_owned()
 }
 
 /// Seconds before the end from which a file counts as watched to the end.

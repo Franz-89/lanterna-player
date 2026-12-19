@@ -130,7 +130,6 @@ extension MainMenu {
         guard !controls.isAudio else { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Lanterna", isDirectory: true)
         let title = WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path)
-        let name = ScreenshotName.make(title: title, date: Date())
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
@@ -138,7 +137,7 @@ extension MainMenu {
             controls.osd(Strings.screenshotFailed)
             return
         }
-        player()?.screenshot(to: dir.appendingPathComponent(name).path) { [weak self] error in
+        player()?.screenshot(to: ScreenshotName.path(in: dir, title: title, date: Date())) { [weak self] error in
             if let error { Log.error("screenshot: \(error)") }
             self?.controls.osd(error == nil ? Strings.screenshotSaved : Strings.screenshotFailed)
         }

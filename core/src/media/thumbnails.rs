@@ -7,6 +7,8 @@
 //! `vendor/libmpv` (about 0.15-0.5 s per thumbnail, keyframe-accurate because of `hr-seek=no`).
 //! `CoreError::Unsupported` is returned only if the build lacks the image VO.
 
+mod cache;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,7 +71,8 @@ impl ThumbnailGenerator {
     pub fn new(lib: Arc<MpvLib>, cache_dir: &Path) -> Result<ThumbnailGenerator> {
         std::fs::create_dir_all(cache_dir)?;
         let work = cache_dir.join(format!(
-            ".work-{}-{}",
+            "{}{}-{}",
+            cache::WORK_PREFIX,
             std::process::id(),
             INSTANCE.fetch_add(1, Ordering::SeqCst)
         ));
@@ -108,9 +111,12 @@ impl ThumbnailGenerator {
             cv: Condvar::new(),
         });
         let worker = Arc::clone(&inner);
+        let cache_root = cache_dir.to_path_buf();
         let handle = std::thread::Builder::new()
             .name("lanterna-thumbs".into())
             .spawn(move || {
+                // Before the first job, so no other write of this instance races the removal.
+                cache::tidy(&cache_root);
                 worker_loop(&worker, &mpv, &work);
                 drop(mpv);
                 let _ = std::fs::remove_dir_all(&work);

@@ -411,3 +411,19 @@ fn missing_files_are_pruned_unless_nothing_would_be_left() {
         paths(&["x"])
     );
 }
+
+#[test]
+fn names_that_differ_only_in_case_are_told_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let upper = touch(dir.path(), "A.mp4");
+    let lower = touch(dir.path(), "a.mp4");
+    let distinct = std::fs::read_dir(dir.path()).unwrap().count() == 2;
+    if !distinct {
+        return; // a case-insensitive volume keeps one file
+    }
+    for opened in [&upper, &lower] {
+        let list = FolderPlaylist::for_file(opened);
+        assert_eq!(list.items().len(), 2);
+        assert_eq!(list.current(), Some(opened.as_path()));
+    }
+}
