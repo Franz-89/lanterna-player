@@ -144,7 +144,7 @@ unsafe fn symbol<T: Copy>(lib: *mut c_void, name: &CStr) -> Option<T> {
 
 fn probe_gpu() -> Option<GpuInfo> {
     // SAFETY: the entry points have the documented Vulkan 1.0 signatures; every handle is used only
-    // between creating and destroying the instance, and the library stays loaded until the end.
+    // between creating and destroying the instance, and the library is never unloaded.
     unsafe {
         let lib = libc::dlopen(
             c"libvulkan.so.1".as_ptr(),
@@ -153,9 +153,10 @@ fn probe_gpu() -> Option<GpuInfo> {
         if lib.is_null() {
             return None;
         }
-        let best = probe_loaded(lib);
-        libc::dlclose(lib);
-        best
+        // The loader (and the vendor driver it pulled in) is never unloaded: this process already
+        // owns an OpenGL context, and unloading some vendor drivers is known to crash it. The
+        // handle is leaked on purpose.
+        probe_loaded(lib)
     }
 }
 

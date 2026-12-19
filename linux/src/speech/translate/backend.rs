@@ -10,6 +10,8 @@ pub(super) enum Backend {
         exe: PathBuf,
         plan: Plan,
         port: Option<u16>,
+        /// The key this server was started with; a restarted server has a new one.
+        key: Option<String>,
     },
     /// A chat server that is already running (tests only).
     #[cfg(test)]
@@ -30,18 +32,25 @@ impl Backend {
         match self {
             #[cfg(test)]
             Backend::Fixed(client) => Ok((client.clone(), false)),
-            Backend::Local { exe, plan, port } => {
-                let (p, started) = match *port {
-                    Some(p) if !cfg.slot.exited() => (p, false),
+            Backend::Local {
+                exe,
+                plan,
+                port,
+                key,
+            } => {
+                let (p, started) = match (*port, key.as_ref()) {
+                    (Some(p), Some(_)) if !cfg.slot.exited() => (p, false),
                     _ => {
-                        let p = start_llama(cfg, exe, *plan)?;
+                        let (p, k) = start_llama(cfg, exe, *plan)?;
                         *port = Some(p);
+                        *key = Some(k);
                         (p, true)
                     }
                 };
                 let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
                 let mut client =
-                    ChatClient::new(transport, &format!("http://127.0.0.1:{p}"), plan.model.id());
+                    ChatClient::new(transport, &format!("http://127.0.0.1:{p}"), plan.model.id())
+                        .with_api_key(key.as_deref().unwrap_or_default());
                 client.timeout = Duration::from_secs(180);
                 Ok((client, started))
             }
@@ -52,8 +61,9 @@ impl Backend {
     pub(crate) fn forget_server(&mut self) {
         // In tests there is a second kind of backend, so the pattern can fail.
         #[allow(irrefutable_let_patterns)]
-        if let Backend::Local { port, .. } = self {
+        if let Backend::Local { port, key, .. } = self {
             *port = None;
+            *key = None;
         }
     }
 }

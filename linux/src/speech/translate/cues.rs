@@ -20,7 +20,7 @@ pub(super) fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         stop: &cfg.stop,
         feed: &cfg.feed,
         stamp_model: Some(catalog::TranslationModel::Light.id()),
-        covered_after_progress: false,
+        covered_after_progress: true,
     };
     let mut runtime = Runtime { cfg, backend };
     let outcome = run_translation(&config, &mut runtime, |event| {

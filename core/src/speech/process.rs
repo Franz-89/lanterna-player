@@ -26,6 +26,88 @@ pub fn free_port() -> io::Result<u16> {
         .port())
 }
 
+/// Why one try of [`start_with_fresh_port`] did not give a server.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PortStartError<E> {
+    /// The port was taken by someone else between choosing it and the child's own bind (the child
+    /// quit, or the port is not held by it): another port is tried.
+    PortTaken,
+    /// Any other failure; the start is not repeated.
+    Failed(E),
+    /// No free port could be found at all.
+    NoPort,
+}
+
+/// How many ports [`start_with_fresh_port`] tries.
+pub const PORT_ATTEMPTS: u32 = 3;
+
+/// Runs `start(port)` on a fresh free port, and again on another one (up to `attempts` tries) while it
+/// answers [`PortStartError::PortTaken`]. The port is chosen before the child binds it, so another
+/// process can win the race; `start` must spawn the child, wait until it is ready, and call
+/// [`confirm_port_is_ours`] before it answers `Ok`.
+pub fn start_with_fresh_port<T, E>(
+    attempts: u32,
+    mut start: impl FnMut(u16) -> Result<T, PortStartError<E>>,
+) -> Result<T, PortStartError<E>> {
+    let mut last = PortStartError::NoPort;
+    for _ in 0..attempts.max(1) {
+        let Ok(port) = free_port() else {
+            return Err(PortStartError::NoPort);
+        };
+        match start(port) {
+            Err(PortStartError::PortTaken) => last = PortStartError::PortTaken,
+            other => return other,
+        }
+    }
+    Err(last)
+}
+
+/// After the server answered its health check: whether the server on `port` is the child we spawned.
+/// True only when the child is still running after `settle` (a child that could not bind the port
+/// quits at once) and something does hold the port (nobody does when the child died and an impostor
+/// answered, or when the child listens elsewhere).
+pub fn confirm_port_is_ours(
+    port: u16,
+    mut child_exited: impl FnMut() -> bool,
+    settle: Duration,
+) -> bool {
+    let deadline = Instant::now() + settle;
+    loop {
+        if child_exited() {
+            return false;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10).min(settle));
+    }
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+}
+
+/// A random key for the translation server (`llama-server --api-key`), 32 hex digits: from the
+/// system's random source where there is one, else mixed from the clock, the process and the
+/// randomly seeded hasher of the standard library.
+pub fn generate_api_key() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut bytes = [0u8; 16];
+    let from_os = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .is_ok();
+    if !from_os {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        for (i, chunk) in bytes.chunks_mut(8).enumerate() {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u128(nanos);
+            hasher.write_u32(std::process::id());
+            hasher.write_usize(i);
+            chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+        }
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A child process the [`ServerSlot`] holds. Dropping it must kill the process and wait for it.
 pub trait ManagedChild: Send + 'static {
     /// Whether [`ManagedChild::kill`] and dropping wait for the process to exit. The slot then stays
@@ -230,6 +312,18 @@ pub fn server_args(model: &Path, port: u16, threads: u32, cpu_only: bool) -> Vec
 /// given thread count; always a context for a batch of ten lines (one slot, so the context is not shared between parallel
 /// requests whatever the build's default) and no web page.
 pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
+    llama_args_with_key(model, port, placement, threads, None)
+}
+
+/// [`llama_args`] plus `--api-key <key>`: the server then refuses requests without
+/// `Authorization: Bearer <key>` (except `/health`). Give the same key to [`ChatClient::with_api_key`].
+pub fn llama_args_with_key(
+    model: &Path,
+    port: u16,
+    placement: Placement,
+    threads: u32,
+    api_key: Option<&str>,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "-m".into(),
         model.as_os_str().to_owned(),
@@ -258,6 +352,9 @@ pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -
             ]
             .map(OsString::from),
         ),
+    }
+    if let Some(key) = api_key {
+        args.extend(["--api-key".into(), key.into()]);
     }
     args
 }

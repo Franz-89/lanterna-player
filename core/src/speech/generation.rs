@@ -109,6 +109,11 @@ pub trait GenerationRuntime {
     /// Kills the running server, if there is one.
     fn stop_server(&mut self);
 
+    /// Called when the first recognition request failed and the server is about to be started again:
+    /// the app must start every later server of this run on the processor (a graphics card that loads the
+    /// model but dies on the first request will do it again). The default does nothing.
+    fn fallback_to_cpu(&mut self) {}
+
     /// Extracts `length` seconds of audio from `start` as a WAV; ffmpeg must end as soon as `stop` is set.
     fn extract(
         &mut self,
@@ -350,8 +355,9 @@ pub fn run_generation(
                     if failures >= 2 {
                         return GenerationOutcome::Failed(GenerationFailure::Engine);
                     }
-                    // Start the server again for the second try.
+                    // Start the server again for the second try, on the processor.
                     runtime.stop_server();
+                    runtime.fallback_to_cpu();
                     port = None;
                     continue;
                 }

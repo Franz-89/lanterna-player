@@ -1,20 +1,22 @@
 //! WinHTTP downloads and SHA-256 (BCrypt), shared by the automatic updates and the speech
 //! components: a streaming GET with progress and cancellation, hashing of files, hex helpers.
 
+use std::cell::Cell;
 use std::ffi::c_void;
-use std::fs::File;
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
+
+use lanterna_core::common::resume::{Resume, part_path, resume_decision};
 
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts,
+    WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetTimeouts,
 };
 use windows::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OBJECT_LENGTH,
@@ -237,6 +239,36 @@ pub const CANCELLED: &str = "cancelled";
 /// Starts the error of [`http_get`] when the response ended before the announced length.
 pub const TRUNCATED: &str = "truncated response";
 
+/// The value of a `Content-Length` header; a plain number of any size (a model of 5 GB does not fit the
+/// 32 bits that WinHTTP's numeric query gives).
+fn parse_content_length(value: &str) -> Option<u64> {
+    value.trim().parse().ok()
+}
+
+/// The header `info` of a response as text, when it is there.
+///
+/// # Safety
+/// `req` must be a valid WinHTTP request handle whose response was received.
+unsafe fn query_header_text(req: *mut c_void, info: u32) -> Option<String> {
+    let mut buf = [0u16; 512];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: the buffer and its byte length are valid for the call (the caller vouches for `req`).
+    unsafe {
+        WinHttpQueryHeaders(
+            req,
+            info,
+            PCWSTR::null(),
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            &mut len,
+            std::ptr::null_mut(),
+        )
+    }
+    .ok()?;
+    Some(String::from_utf16_lossy(
+        &buf[..(len as usize / 2).min(buf.len())],
+    ))
+}
+
 /// Downloads `url` into `sink`. `progress(received, total)` runs after every block (`total` is
 /// the Content-Length when the server sends one); returning false stops the transfer with
 /// [`CANCELLED`].
@@ -246,6 +278,36 @@ pub fn http_get(
     accept: Option<&str>,
     max_bytes: u64,
     sink: &mut impl Write,
+    progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+) -> Result<(), String> {
+    http_get_with(
+        url,
+        version,
+        accept,
+        max_bytes,
+        None,
+        sink,
+        &mut |_, _, _| Ok(()),
+        progress,
+    )
+}
+
+/// What [`http_get_with`] asks about an answer: sink, status, `Content-Range`.
+pub type ResponseCheck<'a, W> = dyn FnMut(&mut W, u16, Option<&str>) -> Result<(), String> + 'a;
+
+/// [`http_get`] that can ask for the bytes from `range_from` on (`Range: bytes=<n>-`). The answer is
+/// not judged here: `on_response(sink, status, content-range)` runs before the first byte of the body
+/// and decides what the status means (an `Err` ends the transfer with that text). Without a range
+/// only a 2xx answer gets that far.
+#[allow(clippy::too_many_arguments)]
+pub fn http_get_with<W: Write>(
+    url: &str,
+    version: &str,
+    accept: Option<&str>,
+    max_bytes: u64,
+    range_from: Option<u64>,
+    sink: &mut W,
+    on_response: &mut ResponseCheck<W>,
     progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
 ) -> Result<(), String> {
     let parsed = parse_url(url).ok_or_else(|| format!("invalid URL: {url}"))?;
@@ -308,8 +370,12 @@ pub fn http_get(
         }
         let req = WinHttpHandle(req);
 
-        if let Some(accept_val) = accept {
-            let hdr_w = wide(&format!("Accept: {accept_val}\r\n"));
+        for header in accept
+            .map(|a| format!("Accept: {a}\r\n"))
+            .into_iter()
+            .chain(range_from.map(|from| format!("Range: bytes={from}-\r\n")))
+        {
+            let hdr_w = wide(&header);
             WinHttpAddRequestHeaders(
                 req.0,
                 &hdr_w[..hdr_w.len() - 1],
@@ -334,28 +400,22 @@ pub fn http_get(
             std::ptr::null_mut(),
         )
         .map_err(|e| format!("WinHttpQueryHeaders(status) failed: {e}"))?;
-        if !(200..300).contains(&status) {
+        if range_from.is_none() && !(200..300).contains(&status) {
             return Err(format!("HTTP status {status}"));
         }
 
-        let mut content_len = 0u32;
-        let mut content_len_size = std::mem::size_of::<u32>() as u32;
-        if WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut content_len).cast::<c_void>()),
-            &mut content_len_size,
-            std::ptr::null_mut(),
-        )
-        .is_ok()
-            && u64::from(content_len) > max_bytes
+        // As text: the number form is 32 bits wide and a model file is larger than that.
+        let content_len = query_header_text(req.0, WINHTTP_QUERY_CONTENT_LENGTH)
+            .and_then(|v| parse_content_length(&v));
+        if let Some(len) = content_len
+            && len > max_bytes
         {
-            return Err(format!(
-                "response too large ({content_len} bytes > {max_bytes})"
-            ));
+            return Err(format!("response too large ({len} bytes > {max_bytes})"));
         }
-        let announced = (content_len != 0).then_some(u64::from(content_len));
+        let announced = content_len.filter(|&len| len != 0);
+
+        let content_range = query_header_text(req.0, WINHTTP_QUERY_CONTENT_RANGE);
+        on_response(sink, status as u16, content_range.as_deref())?;
 
         let mut total = 0u64;
         let mut buf = vec![0u8; 64 * 1024];
@@ -415,18 +475,6 @@ pub enum FetchError {
     Corrupt,
 }
 
-/// A name for the partial file of one download of `dest` that no other run uses (process id and a counter).
-fn unique_part(dest: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let mut name = dest.as_os_str().to_owned();
-    name.push(format!(
-        ".{}-{}.part",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    PathBuf::from(name)
-}
-
 /// Deletes the `.part` files under `root` that were last written more than `older_than` ago: what a
 /// download that was killed left behind. Returns how many it removed. A missing folder is fine.
 pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
@@ -453,9 +501,43 @@ pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
     removed
 }
 
-/// Downloads `url` to `dest` through a partial file next to it, then checks its size and SHA-256 (lowercase
-/// hex) before renaming it into place. `progress(bytes so far)` returning false cancels. The
-/// partial file is removed on every failure.
+/// The `Disk` text of a download that found its partial file in use by another one.
+const BUSY: &str = "the file is being downloaded by another run";
+/// What the response callback answers when the kept bytes cannot be continued.
+const REFETCH: &str = "refetch";
+
+/// What a failure text of [`http_get_with`] means for [`fetch_verified`].
+fn classify_http_error(e: &str) -> FetchError {
+    match e {
+        CANCELLED => FetchError::Cancelled,
+        e if e.starts_with("write failed") => FetchError::Disk(e.to_string()),
+        e if e.starts_with("response ") => FetchError::Corrupt,
+        // The connection broke off: the file is not wrong, it is not all there. Try again later.
+        e => FetchError::Network(e.to_string()),
+    }
+}
+
+/// What the length of the finished file says: a file shorter than the pinned size was cut off (a
+/// network failure, the bytes are kept for the next try), a longer one is wrong.
+fn check_length(on_disk: u64, size: u64) -> Result<(), FetchError> {
+    match on_disk.cmp(&size) {
+        std::cmp::Ordering::Less => Err(FetchError::Network(format!(
+            "{TRUNCATED}: {on_disk} of {size} bytes"
+        ))),
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(FetchError::Corrupt),
+    }
+}
+
+/// Downloads `url` to `dest` through the partial file `<dest>.part` next to it, then checks its size and
+/// SHA-256 (lowercase hex) before renaming it into place. `progress(bytes so far)` returning false cancels.
+///
+/// The partial file is kept when the transfer is interrupted (`Network`, `Cancelled`) and the next call
+/// continues it with `Range: bytes=<length>-` when the server answers `206` for exactly those bytes
+/// (see [`resume_decision`]); any other answer starts again from the first byte. The whole file, the
+/// kept bytes included, is hashed before the rename. On `Corrupt` and `Disk` the partial file is
+/// removed. A partial file is locked while it is written: a second download of the same target at the
+/// same time fails with `Disk`.
 pub fn fetch_verified(
     url: &str,
     version: &str,
@@ -468,28 +550,76 @@ pub fn fetch_verified(
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| FetchError::Disk(e.to_string()))?;
     }
-    let part = unique_part(dest);
+    let part = part_path(dest);
     let result = (|| {
-        let mut file = File::create(&part).map_err(|e| FetchError::Disk(e.to_string()))?;
-        http_get(url, version, None, size, &mut file, &mut |done, _| {
-            progress(done)
-        })
-        .map_err(|e| match e.as_str() {
-            CANCELLED => FetchError::Cancelled,
-            e if e.starts_with("write failed") => FetchError::Disk(e.to_string()),
-            e if e.starts_with("response ") => FetchError::Corrupt,
-            // The connection broke off: the file is not wrong, it is not all there. Try again later.
-            e if e.starts_with(TRUNCATED) => FetchError::Network(e.to_string()),
-            e => FetchError::Network(e.to_string()),
-        })?;
-        file.flush().map_err(|e| FetchError::Disk(e.to_string()))?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|e| FetchError::Disk(e.to_string()))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                // Not ours to delete: another download of this file is writing it.
+                return Err(FetchError::Disk(BUSY.into()));
+            }
+            Err(std::fs::TryLockError::Error(_)) => {}
+        }
+        let disk = |e: io::Error| FetchError::Disk(e.to_string());
+        let mut asked = file.metadata().map_err(disk)?.len();
+        if asked > size {
+            file.set_len(0).map_err(disk)?;
+            asked = 0;
+        }
+        // The bytes before the one the next received byte lands on.
+        let base = Cell::new(asked);
+        while asked < size {
+            base.set(asked);
+            let range = (asked > 0).then_some(asked);
+            let got = http_get_with(
+                url,
+                version,
+                None,
+                size,
+                range,
+                &mut file,
+                &mut |file, status, content_range| {
+                    let Some(offset) = range else {
+                        return Ok(());
+                    };
+                    let write_failed = |e: io::Error| format!("write failed: {e}");
+                    match resume_decision(offset, status, content_range, size) {
+                        Resume::Append => file.seek(SeekFrom::Start(offset)).map(|_| ()),
+                        Resume::FromStart => {
+                            base.set(0);
+                            file.set_len(0)
+                                .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+                        }
+                        Resume::Refetch => return Err(REFETCH.into()),
+                    }
+                    .map_err(write_failed)
+                },
+                &mut |received, _| progress(base.get() + received),
+            );
+            match got {
+                Err(e) if e == REFETCH => {
+                    // The kept bytes cannot be continued: once more from the first byte.
+                    file.set_len(0).map_err(disk)?;
+                    asked = 0;
+                }
+                Err(e) => return Err(classify_http_error(&e)),
+                Ok(()) => break,
+            }
+        }
+        file.flush().map_err(disk)?;
+        // On disk before the rename publishes it: after a power cut a file of the right size must
+        // not hold zero-filled blocks.
+        file.sync_all().map_err(disk)?;
+        let on_disk = file.metadata().map_err(disk)?.len();
         drop(file);
-        let on_disk = std::fs::metadata(&part)
-            .map_err(|e| FetchError::Disk(e.to_string()))?
-            .len();
-        if on_disk != size
-            || sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))? != expected
-        {
+        check_length(on_disk, size)?;
+        if sha256_file(&part).map_err(disk)? != expected {
             return Err(FetchError::Corrupt);
         }
         // Hashing a large file takes a while: a cancellation that came meanwhile must not publish it.
@@ -497,9 +627,17 @@ pub fn fetch_verified(
             return Err(FetchError::Cancelled);
         }
         let _ = std::fs::remove_file(dest);
-        std::fs::rename(&part, dest).map_err(|e| FetchError::Disk(e.to_string()))
+        std::fs::rename(&part, dest).map_err(disk)
     })();
-    if result.is_err() {
+    // An interrupted transfer keeps its bytes for the next try; a busy file is another download's.
+    let remove = match &result {
+        Err(FetchError::Corrupt) => true,
+        Err(FetchError::Disk(m)) => m != BUSY,
+        // A partial file with nothing in it is not worth keeping.
+        Err(_) => std::fs::metadata(&part).is_ok_and(|m| m.len() == 0),
+        Ok(()) => false,
+    };
+    if remove {
         let _ = std::fs::remove_file(&part);
     }
     result

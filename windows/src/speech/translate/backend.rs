@@ -1,6 +1,7 @@
 //! The translation model files and the server process that serves them.
 
 use super::config::Config;
+use super::session::Started;
 use super::{TOutcome, install};
 use crate::speech::logic::{self};
 use crate::speech::models::Plan;
@@ -46,6 +47,7 @@ pub(crate) fn delete_model_after_stopping_server(
 ) -> bool {
     slot.stop_and_wait();
     backend.port = None;
+    backend.key = None;
     let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
     if stop.load(Ordering::SeqCst) {
         return false;
@@ -67,6 +69,8 @@ pub(crate) fn delete_model_after_stopping_server(
 #[derive(Default)]
 pub(crate) struct Backend {
     pub(crate) port: Option<u16>,
+    /// The key the running server asks for; a new server has a new key.
+    pub(crate) key: Option<String>,
     /// Tests can point directly at an already-running loopback server instead of spawning `llama-server`.
     #[cfg(test)]
     pub(crate) fixed_port: bool,
@@ -81,6 +85,7 @@ impl Backend {
         }
         if slot.exited() {
             self.port = None;
+            self.key = None;
         }
     }
 }
@@ -89,15 +94,16 @@ pub(crate) fn ensure_server(
     cfg: &Config,
     plan: Plan,
     backend: &mut Backend,
-    start_server: &mut impl FnMut(&Config, Plan) -> Result<u16, TOutcome>,
+    start_server: &mut impl FnMut(&Config, Plan) -> Result<Started, TOutcome>,
 ) -> Result<(u16, bool), TOutcome> {
     match backend.port {
         #[cfg(test)]
         Some(p) if backend.fixed_port => Ok((p, false)),
         Some(p) if !cfg.slot.exited() => Ok((p, false)),
         _ => {
-            let port = start_server(cfg, plan)?;
+            let (port, key) = start_server(cfg, plan)?;
             backend.port = Some(port);
+            backend.key = key;
             Ok((port, true))
         }
     }

@@ -13,11 +13,14 @@ use lanterna_core::speech::generation::{
     GenerationRuntime, SERVER_READY_TIMEOUT, StartFailure, await_ready, lookup_generation_cache,
     run_generation,
 };
+use lanterna_core::speech::process::{
+    PORT_ATTEMPTS, PortStartError, confirm_port_is_ours, start_with_fresh_port,
+};
 use lanterna_core::speech::whisper::wait_ready;
 
 use super::logic::{self, Gpu};
-use super::models::Placement;
-use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
+use super::models::{self, Placement};
+use super::procs::{ExtractError, Server, ServerSlot, extract_chunk};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::i18n;
 use crate::i18n::Key;
@@ -157,9 +160,11 @@ fn run(cfg: &Config) -> Outcome {
     } else {
         Gpu::None
     };
-    let model = logic::pick_model(cfg.choice, gpu, cfg.turbo_rtf);
+    // A saved "Accurate" that this card cannot run behaves as "Auto" (like the other two apps).
+    let effective = models::effective_speech_choice(cfg.choice, gpu, gpu::hardware().gpu.vram);
+    let model = logic::pick_model(effective, gpu, cfg.turbo_rtf);
     log::info!(
-        "speech: model {model:?} (choice {:?}, card {gpu:?}, turbo speed {})",
+        "speech: model {model:?} (choice {:?}, effective {effective:?}, card {gpu:?}, turbo speed {})",
         cfg.choice,
         cfg.turbo_rtf
             .map_or_else(|| "not measured".to_string(), |r| format!("{r:.1}x"))
@@ -215,6 +220,9 @@ fn run(cfg: &Config) -> Outcome {
     generate(cfg, &engine, model, gpu)
 }
 
+/// How long the server must stay alive after it answered before its port counts as ours.
+const PORT_SETTLE: Duration = Duration::from_millis(300);
+
 /// What the generation loop in core needs from the Linux app: the engine found for this system, the
 /// graphics-card start with its fallback to the processor, and the slot the window can kill.
 struct Runtime<'a> {
@@ -222,11 +230,19 @@ struct Runtime<'a> {
     engine: &'a Engine,
     model: WhisperModel,
     gpu: Gpu,
+    /// Set after a recognition request failed: every later server of the run starts on the processor.
+    cpu_only: bool,
 }
 
 impl GenerationRuntime for Runtime<'_> {
     fn start_server(&mut self) -> Result<u16, StartFailure> {
-        start_server(self.cfg, self.engine, self.model, self.gpu)
+        let gpu = if self.cpu_only { Gpu::None } else { self.gpu };
+        start_server(self.cfg, self.engine, self.model, gpu)
+    }
+
+    fn fallback_to_cpu(&mut self) {
+        log::warn!("speech: recognition failed, starting the next server on the processor");
+        self.cpu_only = true;
     }
 
     fn stop_server(&mut self) {
@@ -281,32 +297,46 @@ fn start_server_once(
 ) -> Result<u16, (StartFailure, bool)> {
     let exe = &engine.exe;
     let model_file = model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| (StartFailure::Failed, false))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
-    let args = logic::server_args(&model_file, port, threads, no_gpu);
-    // The recognition runs on the card the hardware reading chose, never on another one a laptop
-    // may also have; with no card (or an engine without one) the variable is cleared.
-    let placement = if no_gpu {
-        Placement::Cpu
-    } else {
-        Placement::Gpu
-    };
-    let envs = logic::server_env(&gpu::hardware().gpu, placement);
-    let _ = std::fs::create_dir_all(&cfg.dirs.data);
-    let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
-    let server = Server::start(exe, &args, &envs, log).map_err(|e| {
-        log::warn!("speech: cannot start {}: {e}", exe.display());
-        (StartFailure::Failed, false)
-    })?;
-    cfg.slot.set(server);
-    await_ready(
-        &cfg.stop,
-        SERVER_READY_TIMEOUT,
-        || wait_ready(port, Duration::from_millis(500)).is_ok(),
-        || cfg.slot.exited(),
-        true,
-    )
-    .map(|()| port)
+    // The port is chosen before the server binds it: when someone else wins the race, another one
+    // is tried.
+    start_with_fresh_port(PORT_ATTEMPTS, |port| {
+        let args = logic::server_args(&model_file, port, threads, no_gpu);
+        // The recognition runs on the card the hardware reading chose, never on another one a laptop
+        // may also have; with no card (or an engine without one) the variable is cleared.
+        let placement = if no_gpu {
+            Placement::Cpu
+        } else {
+            Placement::Gpu
+        };
+        let envs = logic::server_env(&gpu::hardware().gpu, placement);
+        let _ = std::fs::create_dir_all(&cfg.dirs.data);
+        let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
+        let server = Server::start(exe, &args, &envs, log).map_err(|e| {
+            log::warn!("speech: cannot start {}: {e}", exe.display());
+            PortStartError::Failed((StartFailure::Failed, false))
+        })?;
+        cfg.slot.set(server);
+        await_ready(
+            &cfg.stop,
+            SERVER_READY_TIMEOUT,
+            || wait_ready(port, Duration::from_millis(500)).is_ok(),
+            || cfg.slot.exited(),
+            true,
+        )
+        .map_err(PortStartError::Failed)?;
+        // Whatever answered the health check must be the child we started.
+        if !confirm_port_is_ours(port, || cfg.slot.exited(), PORT_SETTLE) {
+            log::warn!("speech: port {port} is not held by whisper-server, trying another");
+            cfg.slot.kill();
+            return Err(PortStartError::PortTaken);
+        }
+        Ok(port)
+    })
+    .map_err(|e| match e {
+        PortStartError::Failed(failure) => failure,
+        PortStartError::PortTaken | PortStartError::NoPort => (StartFailure::Failed, false),
+    })
 }
 
 fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Outcome {
@@ -327,6 +357,7 @@ fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Out
         engine,
         model,
         gpu,
+        cpu_only: false,
     };
     let outcome = run_generation(&generation, &mut runtime, |event| {
         send(cfg, speech_event(cfg.session, event))

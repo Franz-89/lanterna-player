@@ -211,6 +211,23 @@ fn chat_client_over_a_real_local_socket() {
     assert!(!req.to_lowercase().contains("authorization:") && req.contains("> ctx"));
 }
 
+#[test]
+fn a_chat_client_with_a_key_sends_it_as_a_bearer_token() {
+    let reply = json!({"choices": [{"message": {"content": "1. Ciao"}}]}).to_string();
+    let (port, server) = serve_once(ok_json(&reply));
+    let client = ChatClient::new(
+        Arc::new(LocalHttp),
+        &format!("http://127.0.0.1:{port}"),
+        "gemma",
+    )
+    .with_api_key("k3y");
+    client
+        .translate_batch(&[], &s(&["Hello"]), "Italian")
+        .unwrap();
+    let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
+    assert!(req.contains("Authorization: Bearer k3y\r\n"), "{req}");
+}
+
 struct Scripted(Mutex<Vec<Result<String, SpeechError>>>, Mutex<Vec<String>>);
 
 impl HttpTransport for Scripted {

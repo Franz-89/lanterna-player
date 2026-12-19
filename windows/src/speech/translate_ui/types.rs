@@ -108,6 +108,11 @@ impl TranslateUi {
         self.run.as_ref().map(|r| r.phase)
     }
 
+    /// The pieces that stop the active run from another thread.
+    pub(crate) fn run_handle(&self) -> Option<crate::speech::worker::Handle> {
+        self.run.as_ref().map(|r| r.handle.clone())
+    }
+
     /// Whether the active run is measuring the processor right now.
     pub(crate) fn calibrating(&self) -> bool {
         self.run.as_ref().is_some_and(|r| r.calibrating)

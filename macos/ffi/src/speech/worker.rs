@@ -17,7 +17,10 @@ use lanterna_core::speech::whisper::wait_ready;
 
 use super::logic::{self, Gpu};
 use super::models;
-use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
+use super::procs::{
+    ExtractError, PORT_ATTEMPTS, PortStartError, Server, ServerSlot, confirm_port_is_ours,
+    extract_chunk, start_with_fresh_port,
+};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::strings::{self, Key};
 use lanterna_core::speech::coord::Feed;
@@ -223,11 +226,19 @@ struct Runtime<'a> {
     engine: &'a Engine,
     model: WhisperModel,
     gpu: Gpu,
+    /// A server that loaded the model on the graphics card and then died on the first request: every
+    /// later server of this run starts on the processor.
+    cpu_only: bool,
 }
 
 impl GenerationRuntime for Runtime<'_> {
     fn start_server(&mut self) -> Result<u16, StartFailure> {
-        start_server(self.cfg, self.engine, self.model, self.gpu)
+        let gpu = if self.cpu_only { Gpu::None } else { self.gpu };
+        start_server(self.cfg, self.engine, self.model, gpu)
+    }
+
+    fn fallback_to_cpu(&mut self) {
+        self.cpu_only = true;
     }
 
     fn stop_server(&mut self) {
@@ -280,16 +291,33 @@ fn start_server_once(
     model: WhisperModel,
     no_gpu: bool,
 ) -> Result<u16, (StartFailure, bool)> {
+    // The port is chosen before the server binds it: another process may take it in between, and
+    // then another port is tried.
+    start_with_fresh_port(PORT_ATTEMPTS, |port| {
+        start_server_on(cfg, engine, model, no_gpu, port)
+    })
+    .map_err(|e| match e {
+        PortStartError::Failed(failure) => failure,
+        PortStartError::PortTaken | PortStartError::NoPort => (StartFailure::Failed, false),
+    })
+}
+
+fn start_server_on(
+    cfg: &Config,
+    engine: &Engine,
+    model: WhisperModel,
+    no_gpu: bool,
+    port: u16,
+) -> Result<u16, PortStartError<(StartFailure, bool)>> {
     let exe = &engine.exe;
     let model_file = model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| (StartFailure::Failed, false))?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
     let args = logic::server_args(&model_file, port, threads, no_gpu);
     let _ = std::fs::create_dir_all(&cfg.dirs.data);
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
     let server = Server::start(exe, &args, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
-        (StartFailure::Failed, false)
+        PortStartError::Failed((StartFailure::Failed, false))
     })?;
     cfg.slot.set(server);
     await_ready(
@@ -299,7 +327,14 @@ fn start_server_once(
         || cfg.slot.exited(),
         true,
     )
-    .map(|()| port)
+    .map_err(PortStartError::Failed)?;
+    // The answer may come from another process that took the port first.
+    if !confirm_port_is_ours(port, || cfg.slot.exited(), Duration::from_millis(300)) {
+        log::warn!("speech: port {port} is not held by whisper-server, trying another");
+        cfg.slot.kill();
+        return Err(PortStartError::PortTaken);
+    }
+    Ok(port)
 }
 
 fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Outcome {
@@ -320,6 +355,7 @@ fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Out
         engine,
         model,
         gpu,
+        cpu_only: false,
     };
     let outcome = run_generation(&generation, &mut runtime, |event| {
         send(cfg, speech_event(cfg.session, event))

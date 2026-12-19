@@ -90,7 +90,7 @@ fn killing_the_slot_returns_only_when_the_child_released_its_file() {
         std::fs::remove_file(&model).is_err(),
         "the child holds the file"
     );
-    slot.kill();
+    slot.stop_and_wait();
     assert!(
         std::fs::remove_file(&model).is_ok(),
         "the slot is empty and the child is gone"

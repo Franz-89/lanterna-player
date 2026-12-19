@@ -579,6 +579,11 @@ impl App {
             SpeechEvent::ModelsDeleted(result) => {
                 self.auto_refresh_engine();
                 self.speech.deleting = false;
+                if result.is_some() {
+                    // The user said yes: the dialog thread stopped the runs, now their state goes too.
+                    self.speech_cancel(false);
+                    self.translate_cancel(false);
+                }
                 match result {
                     Some(true) => self.osd(Key::OsdSpeechDeleted),
                     Some(false) => self.osd(Osd::error(Key::OsdSpeechDeleteFailed)),
@@ -605,13 +610,19 @@ impl App {
             self.osd(Osd::warning(Key::SpeechDeleteBusy));
             return;
         }
-        // A run that only waits (for the playback, for the text) goes away with its server.
-        self.speech_cancel(false);
-        self.translate_cancel(false);
         if self.speech.deleting {
             return;
         }
         self.speech.deleting = true;
+        // A run that only waits (for the playback, for the text) goes away with its server, but only
+        // once the user has said yes: the dialog thread stops it then and waits for the server to exit.
+        let runs: Vec<Handle> = self
+            .speech
+            .run
+            .iter()
+            .map(|r| r.handle.clone())
+            .chain(self.translate.run_handle())
+            .collect();
         let text = strings::text_with(
             Key::SpeechDeleteConfirm,
             &[("size", &logic::megabytes(self.speech_space()).to_string())],
@@ -626,6 +637,10 @@ impl App {
             .spawn(move || {
                 let result =
                     dialogs::ask(HWND(owner as *mut _), &text, Buttons::YesNo).then(|| {
+                        for run in &runs {
+                            run.stop.store(true, Ordering::SeqCst);
+                            run.slot.stop_and_wait();
+                        }
                         let removed = catalog::remove_all(&root);
                         if let Err(e) = &removed {
                             log::warn!("speech: cannot delete {}: {e}", root.display());

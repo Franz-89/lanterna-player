@@ -23,7 +23,10 @@ use lanterna_core::speech::{
 
 use super::logic;
 use super::models::{self, Capacity, Why};
-use super::procs::{Server, ServerSlot, free_port};
+use super::procs::{
+    PORT_ATTEMPTS, PortStartError, Server, ServerSlot, confirm_port_is_ours, generate_api_key,
+    start_with_fresh_port,
+};
 use super::{
     AskKind, Dirs, Events, Fail, Outcome, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
     ask_with, install,
@@ -251,6 +254,8 @@ fn cleanup_legacy_if_verified(
 struct Backend {
     exe: PathBuf,
     port: Option<u16>,
+    /// The key the running server was started with (a restart makes a new one).
+    api_key: Option<String>,
     /// Tests can point directly at an already-running loopback server instead of spawning `llama-server`.
     #[cfg(test)]
     fixed_port: bool,
@@ -265,6 +270,7 @@ impl Backend {
         }
         if slot.exited() {
             self.port = None;
+            self.api_key = None;
         }
     }
 
@@ -272,6 +278,7 @@ impl Backend {
         Backend {
             exe,
             port: None,
+            api_key: None,
             #[cfg(test)]
             fixed_port: false,
         }
@@ -381,24 +388,57 @@ fn run(cfg: &Config) -> TOutcome {
     }
 }
 
-fn start_llama(cfg: &Config, exe: &Path, model: TranslationModel) -> Result<u16, TOutcome> {
+/// A started `llama-server`: its port and the key it was started with.
+struct Started {
+    port: u16,
+    key: String,
+}
+
+fn start_llama(cfg: &Config, exe: &Path, model: TranslationModel) -> Result<Started, TOutcome> {
     phase(cfg, TPhase::Starting);
     let model = model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
+    // One key per server: a restart gets a new one, and nothing else on the machine can use the port.
+    let key = generate_api_key();
+    start_with_fresh_port(PORT_ATTEMPTS, |port| {
+        start_llama_on(cfg, exe, &model, port, &key)
+    })
+    .map(|port| Started { port, key })
+    .map_err(|e| match e {
+        PortStartError::Failed(outcome) => outcome,
+        PortStartError::PortTaken | PortStartError::NoPort => TOutcome::Failed(TFail::Engine),
+    })
+}
+
+fn start_llama_on(
+    cfg: &Config,
+    exe: &Path,
+    model: &Path,
+    port: u16,
+    key: &str,
+) -> Result<u16, PortStartError<TOutcome>> {
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
-    let server = Server::start(exe, &logic::llama_args(&model, port), log).map_err(|e| {
+    let args = logic::llama_args(model, port, Some(key));
+    let server = Server::start(exe, &args, log).map_err(|e| {
         log::warn!("translate: cannot start {}: {e}", exe.display());
-        TOutcome::Failed(TFail::Engine)
+        PortStartError::Failed(TOutcome::Failed(TFail::Engine))
     })?;
     cfg.slot.set(server);
     let began = Instant::now();
     let deadline = began + Duration::from_secs(240);
     loop {
         if stopped(cfg) {
-            return Err(TOutcome::Cancelled);
+            return Err(PortStartError::Failed(TOutcome::Cancelled));
         }
         match wait_ready(port, Duration::from_millis(500)) {
             Ok(()) => {
+                // The answer may come from another process that took the port first.
+                if !confirm_port_is_ours(port, || cfg.slot.exited(), Duration::from_millis(300)) {
+                    log::warn!(
+                        "translate: port {port} is not held by llama-server, trying another"
+                    );
+                    cfg.slot.kill();
+                    return Err(PortStartError::PortTaken);
+                }
                 log::info!(
                     "translate: llama-server ready in {:.1} s",
                     began.elapsed().as_secs_f64()
@@ -407,11 +447,11 @@ fn start_llama(cfg: &Config, exe: &Path, model: TranslationModel) -> Result<u16,
             }
             Err(_) if cfg.slot.exited() || Instant::now() >= deadline => {
                 log::warn!("translate: llama-server did not become ready");
-                return Err(if stopped(cfg) {
+                return Err(PortStartError::Failed(if stopped(cfg) {
                     TOutcome::Cancelled
                 } else {
                     TOutcome::Failed(TFail::Engine)
-                });
+                }));
             }
             Err(_) => {}
         }
@@ -435,8 +475,7 @@ fn translate(cfg: &Config, model: TranslationModel, backend: &mut Backend) -> TO
         position: &cfg.position,
         stop: &cfg.stop,
         feed: &cfg.feed,
-        // This copy never stamped the entry with the target language and the model.
-        stamp_model: None,
+        stamp_model: Some(model.id()),
         covered_after_progress: true,
     };
     let mut runtime = Runtime {
@@ -476,9 +515,10 @@ impl TranslationRuntime for Runtime<'_> {
             Some(p) if self.backend.fixed_port => (p, false),
             Some(p) if !self.cfg.slot.exited() => (p, false),
             _ => match start_llama(self.cfg, &self.backend.exe, self.model) {
-                Ok(p) => {
-                    self.backend.port = Some(p);
-                    (p, true)
+                Ok(started) => {
+                    self.backend.port = Some(started.port);
+                    self.backend.api_key = Some(started.key);
+                    (started.port, true)
                 }
                 Err(TOutcome::Cancelled) => return Err(StartFailure::Cancelled),
                 Err(_) => return Err(StartFailure::Failed),
@@ -490,6 +530,9 @@ impl TranslationRuntime for Runtime<'_> {
             &format!("http://127.0.0.1:{port}"),
             self.model.id(),
         );
+        if let Some(key) = &self.backend.api_key {
+            client = client.with_api_key(key);
+        }
         client.timeout = Duration::from_secs(180);
         Ok((client, started_new))
     }
@@ -501,6 +544,7 @@ impl TranslationRuntime for Runtime<'_> {
     fn stop_server(&mut self) {
         self.cfg.slot.kill();
         self.backend.port = None;
+        self.backend.api_key = None;
     }
 
     fn request_failed(&mut self) {

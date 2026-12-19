@@ -675,6 +675,7 @@ fn a_model_is_deleted_only_after_the_server_has_stopped() {
         exe: "llama-server".into(),
         plan: cpu_plan(),
         port: Some(1234),
+        key: Some("k".into()),
     };
     let sleeper = Server::start(Path::new("/bin/sleep"), &["30".into()], &[], None).unwrap();
     let pid = sleeper.pid();
@@ -687,7 +688,14 @@ fn a_model_is_deleted_only_after_the_server_has_stopped() {
     ));
     assert!(!file.exists());
     assert!(!slot.is_running());
-    assert!(matches!(backend, Backend::Local { port: None, .. }));
+    assert!(matches!(
+        backend,
+        Backend::Local {
+            port: None,
+            key: None,
+            ..
+        }
+    ));
     // The process is gone (waited for), not merely asked to leave.
     // SAFETY: signal 0 only checks whether the process exists.
     assert_ne!(unsafe { libc::kill(pid as i32, 0) }, 0);

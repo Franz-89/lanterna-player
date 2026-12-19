@@ -1,6 +1,8 @@
 //! Helpers shared by several features.
 
 pub mod components;
+/// The rule of a resumed download, shared by every downloader.
+pub mod resume;
 pub mod text;
 pub mod time_format;
 pub(crate) mod util;

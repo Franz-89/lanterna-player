@@ -25,9 +25,6 @@ impl Inner {
             self.osd_warning(|| i18n::text(Key::SpeechDeleteBusy).to_string());
             return;
         }
-        // A run that only waits (for the playback, for the text) goes away with its server.
-        self.speech_cancel(false);
-        self.translate_cancel(false);
         if std::mem::replace(&mut self.speech.borrow_mut().deleting, true) {
             return;
         }
@@ -39,11 +36,16 @@ impl Inner {
             let speech = self.speech.borrow();
             (Arc::clone(&speech.events), speech.dirs.models.clone())
         };
+        let this = Rc::clone(self);
         confirm::ask(&self.window, &text, Buttons::YesNo, move |yes| {
             if !yes {
                 events.push(SpeechEvent::ModelsDeleted(None));
                 return;
             }
+            // Only now, when the user agreed: a run that only waits (for the playback, for the text)
+            // goes away with its server. Saying no leaves everything running.
+            this.speech_cancel(false);
+            this.translate_cancel(false);
             let events = Arc::clone(&events);
             let spawned = std::thread::Builder::new()
                 .name("lanterna-speech-delete".into())

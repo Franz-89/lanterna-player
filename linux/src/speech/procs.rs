@@ -10,8 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+pub use lanterna_core::speech::process::ExtractError;
 use lanterna_core::speech::process::{ChunkRequest, ManagedChild, extract_chunk_cancellable};
-pub use lanterna_core::speech::process::{ExtractError, free_port};
 
 /// Makes the kernel kill the child when its parent goes away, so a crash of Lanterna cannot leave a
 /// recognizer or an ffmpeg behind.

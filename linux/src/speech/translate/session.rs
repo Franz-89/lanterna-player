@@ -131,6 +131,7 @@ pub(super) fn run(cfg: &Config) -> TOutcome {
         exe,
         plan,
         port: None,
+        key: None,
     };
     finish_with_calibration(
         cfg,
@@ -246,24 +247,44 @@ pub(super) fn calibrate_cpu(
     }
 }
 
-pub(super) fn start_llama(cfg: &Config, exe: &Path, plan: Plan) -> Result<u16, TOutcome> {
+/// Starts `llama-server` with a key of its own (every request must carry it) on a port nobody else
+/// holds, and returns the port and the key.
+pub(super) fn start_llama(cfg: &Config, exe: &Path, plan: Plan) -> Result<(u16, String), TOutcome> {
     phase(cfg, TPhase::Starting);
     let model = plan.model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| TOutcome::Failed(TFail::Engine))?;
     let threads = logic::thread_count(cfg.hardware.cpu.logical as usize);
-    let args = logic::llama_args(&model, port, plan.placement, threads);
     let envs = logic::server_env(&cfg.hardware.gpu, plan.placement);
+    let key = generate_api_key();
+    let port = start_with_fresh_port(PORT_ATTEMPTS, |port| {
+        let args = logic::llama_args_with_key(&model, port, plan.placement, threads, Some(&key));
+        start_llama_on(cfg, exe, &args, &envs, port)
+    })
+    .map_err(|e| match e {
+        PortStartError::Failed(outcome) => outcome,
+        PortStartError::PortTaken | PortStartError::NoPort => TOutcome::Failed(TFail::Engine),
+    })?;
+    Ok((port, key))
+}
+
+/// One try of [`start_llama`] on `port`.
+fn start_llama_on(
+    cfg: &Config,
+    exe: &Path,
+    args: &[std::ffi::OsString],
+    envs: &[(std::ffi::OsString, Option<std::ffi::OsString>)],
+    port: u16,
+) -> Result<u16, PortStartError<TOutcome>> {
     let log = std::fs::File::create(cfg.dirs.data.join("llama-server.log")).ok();
-    let server = Server::start(exe, &args, &envs, log).map_err(|e| {
+    let server = Server::start(exe, args, envs, log).map_err(|e| {
         log::warn!("translate: cannot start {}: {e}", exe.display());
-        TOutcome::Failed(TFail::Engine)
+        PortStartError::Failed(TOutcome::Failed(TFail::Engine))
     })?;
     cfg.slot.set(server);
     let began = Instant::now();
     let deadline = began + Duration::from_secs(240);
     loop {
         if stopped(cfg) {
-            return Err(TOutcome::Cancelled);
+            return Err(PortStartError::Failed(TOutcome::Cancelled));
         }
         match wait_ready(port, Duration::from_millis(500)) {
             Ok(()) => {
@@ -271,15 +292,22 @@ pub(super) fn start_llama(cfg: &Config, exe: &Path, plan: Plan) -> Result<u16, T
                     "translate: llama-server ready in {:.1} s",
                     began.elapsed().as_secs_f64()
                 );
+                if !confirm_port_is_ours(port, || cfg.slot.exited(), Duration::from_millis(300)) {
+                    log::warn!(
+                        "translate: port {port} is not held by llama-server, trying another"
+                    );
+                    cfg.slot.kill();
+                    return Err(PortStartError::PortTaken);
+                }
                 return Ok(port);
             }
             Err(_) if cfg.slot.exited() || Instant::now() >= deadline => {
                 log::warn!("translate: llama-server did not become ready");
-                return Err(if stopped(cfg) {
+                return Err(PortStartError::Failed(if stopped(cfg) {
                     TOutcome::Cancelled
                 } else {
                     TOutcome::Failed(TFail::Engine)
-                });
+                }));
             }
             Err(_) => {}
         }

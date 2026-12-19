@@ -43,20 +43,27 @@ pub fn missing_translation_components(
 }
 
 /// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: every layer on
-/// the graphics card, a context for a batch of ten lines, no web page.
-pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
-    lanterna_core::speech::process::llama_args(model, port, Placement::Gpu, 0)
+/// the graphics card, a context for a batch of ten lines, no web page. With `api_key` the server
+/// refuses requests that do not carry it.
+pub fn llama_args(model: &Path, port: u16, api_key: Option<&str>) -> Vec<OsString> {
+    lanterna_core::speech::process::llama_args_with_key(model, port, Placement::Gpu, 0, api_key)
 }
 
 /// A failure that retrying cannot fix: an answer that cannot be understood. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    lanterna_core::speech::translate::is_final(fail, &[])
+    lanterna_core::speech::translate::is_final(fail, &[401, 403, 404])
 }
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
 pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
-    lanterna_core::speech::translate::describe_failure(e, |_| None)
+    lanterna_core::speech::translate::describe_failure(e, |code| match code {
+        401 => Some("key refused"),
+        403 => Some("forbidden"),
+        404 => Some("model or address not found"),
+        402 | 429 => Some("no credit or too many requests"),
+        _ => None,
+    })
 }
 
 /// The models cannot be deleted while work is using them: a download, a recognizer that is starting

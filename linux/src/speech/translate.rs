@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::speech::catalog::{self, Component, CpuCheck, TranslationChoice};
 use lanterna_core::speech::generation::StartFailure;
+use lanterna_core::speech::process::{
+    PORT_ATTEMPTS, PortStartError, confirm_port_is_ours, generate_api_key, start_with_fresh_port,
+};
 use lanterna_core::speech::source::TrackSource;
 use lanterna_core::speech::translate::TranslateFail;
 use lanterna_core::speech::translation::{
@@ -22,7 +25,7 @@ use lanterna_core::speech::{ChatClient, HttpTransport, LocalHttp, SpeechError};
 use super::gpu::{self, Hardware};
 use super::logic;
 use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
-use super::procs::{Server, ServerSlot, free_port};
+use super::procs::{Server, ServerSlot};
 use super::{
     AskKind, Dirs, Events, Fail, Outcome, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
     ask_with, install,
