@@ -60,19 +60,10 @@ impl Inner {
     }
 
     pub(crate) fn load_subtitles_dialog(self: &Rc<Self>) {
-        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
-            return;
-        }
-        let weak = Rc::downgrade(self);
-        subtitles_dialog().open(Some(&self.window), gio::Cancellable::NONE, move |result| {
-            alive(&weak, |i| {
-                i.s.borrow_mut().dialog_open = false;
-                match result.map(|file| file.path()) {
-                    Ok(Some(path)) => i.controller.add_subtitle_file(path),
-                    Ok(None) => i.osd_error(|| i18n::subtitles_failed().to_owned()),
-                    Err(_) => {}
-                }
-            })
-        });
+        self.pick_file(
+            subtitles_dialog(),
+            |i, path| i.controller.add_subtitle_file(path),
+            i18n::subtitles_failed,
+        );
     }
 }
