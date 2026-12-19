@@ -16,17 +16,6 @@ pub enum Failure {
     Other,
 }
 
-/// What the TV reported, with the session it belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Tv {
-    State(TransportState),
-    Position(Option<f64>, Option<f64>),
-    Loaded,
-    Error(CommandKind),
-    SubtitleUnavailable,
-    NoConnection,
-}
-
 #[derive(Debug, Clone)]
 pub enum CastEvent {
     /// A search finished: the TVs found and the updated list of remembered ones, to store in the settings.

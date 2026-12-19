@@ -17,14 +17,13 @@ use std::time::{Duration, Instant};
 use gtk::glib;
 use gtk::prelude::*;
 use lanterna_core::Player;
-use lanterna_core::cast::dlna::{CommandKind, DlnaError, description, ssdp};
+use lanterna_core::cast::discovery::unique_private_ipv4;
+use lanterna_core::cast::dlna::{CommandKind, DlnaError};
 use lanterna_core::cast::{
     CastController, CastError, CastListener, CastPrefs, CastSource, ControllerConfig, EncoderCaps,
-    FfmpegObserver, Reason, Renderer, RendererInfo, TransportState, local_ip_towards,
+    FfmpegObserver, Reason, Renderer, TransportState, local_ip_towards,
 };
-use lanterna_core::settings::{KnownTv, MAX_KNOWN_TVS};
-
-use crate::i18n::Key;
+use lanterna_core::settings::KnownTv;
 
 mod discovery;
 mod events;

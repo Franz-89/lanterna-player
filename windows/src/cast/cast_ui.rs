@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::app::{App, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
 use crate::controls::osd::Osd;
 
-use crate::cast::{self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Phase};
+use crate::cast::{self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Notice, Phase, notice_key, phase_key};
 use crate::input::{self, Command};
 use crate::menus::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::media_session::smtc::MediaKey;
@@ -158,7 +158,7 @@ impl App {
     pub(crate) fn cast_status_text(&self) -> String {
         match &self.cast.active {
             Some(a) => {
-                let state = strings::text(if a.leaving { Key::CastStateWaiting } else { a.machine.phase().key() });
+                let state = strings::text(if a.leaving { Key::CastStateWaiting } else { phase_key(a.machine.phase()) });
                 strings::text_with(Key::CastStatus, &[("name", a.device.name.as_str()), ("state", state)])
             }
             None => String::new(),
@@ -342,8 +342,8 @@ impl App {
                 let Some(active) = self.current_cast(id) else { return };
                 active.machine.started(now);
                 active.started_once = true;
-                if let Some(key) = cast::plan_notice(&reasons) {
-                    self.osd(Osd::warning(key));
+                if let Some(notice) = cast::plan_notice(&reasons) {
+                    self.osd(Osd::warning(notice_key(notice)));
                 }
                 self.sync_bar();
             }
@@ -413,8 +413,8 @@ impl App {
             let duration = active.machine.duration().unwrap_or(self.st.duration);
             match effect {
                 // Asking to accept is an instruction, the others say something does not work as it should.
-                Effect::Hint(Key::CastHintAccept) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG),
-                Effect::Hint(key) => self.osd(Osd::warning(key)),
+                Effect::Hint(Notice::AcceptHint) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG),
+                Effect::Hint(notice) => self.osd(Osd::warning(notice_key(notice))),
                 Effect::CommandFailed => self.osd(Osd::error(Key::CastCommandFailed)),
                 Effect::Leave(Leave::Ended) => self.end_cast(Resume::Pause((duration - 1.0).max(0.0)), Some(Key::CastEnded.into()), true),
                 Effect::Leave(Leave::StoppedOnTv) => self.end_cast(Resume::Pause(position), Some(Key::CastStoppedOnTv.into()), true),

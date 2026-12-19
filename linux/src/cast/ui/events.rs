@@ -51,7 +51,8 @@ impl Inner {
                 if found.is_none() {
                     return;
                 }
-                if let Some(key) = cast::plan_notice(&reasons) {
+                if let Some(notice) = cast::plan_notice(&reasons) {
+                    let key = cast::notice_key(notice);
                     self.osd_warning(move || i18n::text(key).to_owned());
                 }
                 self.sync_bar();
@@ -135,10 +136,13 @@ impl Inner {
             match effect {
                 // Asking to accept is an instruction, the others say something does not work as it
                 // should.
-                Effect::Hint(Key::CastHintAccept) => {
+                Effect::Hint(Notice::AcceptHint) => {
                     self.osd_key(Key::CastHintAccept, theme::OSD_HOLD_LONG)
                 }
-                Effect::Hint(key) => self.osd_warning(move || i18n::text(key).to_owned()),
+                Effect::Hint(notice) => {
+                    let key = notice_key(notice);
+                    self.osd_warning(move || i18n::text(key).to_owned())
+                }
                 Effect::CommandFailed => {
                     self.osd_error(|| i18n::text(Key::CastCommandFailed).to_owned())
                 }

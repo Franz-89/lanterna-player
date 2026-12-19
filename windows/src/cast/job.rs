@@ -5,6 +5,7 @@ use super::firewall_step::firewall_step;
 use super::firewall_step::allow_outcome;
 use super::firewall_step::FirewallStep;
 use super::discovery::CastDevice;
+use super::machine::Tv;
 use super::firewall_step::AllowOutcome;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,17 +35,6 @@ pub enum Failure {
     NotStarted,
     NoEncoder,
     Other,
-}
-
-/// What the TV reported, with the session it belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Tv {
-    State(TransportState),
-    Position(Option<f64>, Option<f64>),
-    Loaded,
-    Error(CommandKind),
-    SubtitleUnavailable,
-    NoConnection,
 }
 
 #[derive(Debug, Clone)]
