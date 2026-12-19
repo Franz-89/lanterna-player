@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
 
-use super::{Inner, alive};
+use crate::app::state::{Inner, alive};
 use crate::controls::layout;
 use crate::controls::layout::Rect;
 use crate::draw::anim::Target;
@@ -27,21 +27,21 @@ const SAMPLE_KEEP: f64 = 0.25;
 const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// A drag that looks around a 360 video.
-pub(super) struct LookDrag {
+pub(crate) struct LookDrag {
     last: (f32, f32),
     samples: Vec<Sample>,
 }
 
 impl Inner {
     /// True when the open video is shown as a sphere.
-    pub(super) fn is_360(&self) -> bool {
+    pub(crate) fn is_360(&self) -> bool {
         let s = self.s.borrow();
         s.projection.is_360() && !s.audio
     }
 
     /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
     /// instead (as on Windows, where the orientation sphere and the drag look go with the full window).
-    pub(super) fn drag_looks_around(&self) -> bool {
+    pub(crate) fn drag_looks_around(&self) -> bool {
         self.is_360() && !crate::pip::is_pip()
     }
 
@@ -52,7 +52,7 @@ impl Inner {
     // ------------------------------------------------------------------ orientation sphere
 
     /// Pushes the current view to the orientation sphere (or hides it for a flat video).
-    pub(super) fn sync_orient(&self) {
+    pub(crate) fn sync_orient(&self) {
         // The picture is projected by the host: a new view (or projection) needs a new draw.
         self.video.redraw();
         let view = if self.is_360() && !crate::pip::is_pip() {
@@ -91,7 +91,7 @@ impl Inner {
     }
 
     /// Whether the controls are showing and the point is on the orientation sphere.
-    pub(super) fn orient_hit(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn orient_hit(&self, x: f32, y: f32) -> bool {
         let shown = {
             let s = self.s.borrow();
             s.controls_visible
@@ -102,7 +102,7 @@ impl Inner {
         shown && self.orient_rect().contains(x, y)
     }
 
-    pub(super) fn set_orient_hot(&self, hot: bool) {
+    pub(crate) fn set_orient_hot(&self, hot: bool) {
         let changed = self.layer.with(|m| {
             let hot = hot && m.orient.is_some();
             std::mem::replace(&mut m.orient_hot, hot) != hot
@@ -132,7 +132,7 @@ impl Inner {
         self.sync_orient();
     }
 
-    pub(super) fn look_step(&self, yaw: i32, pitch: i32) {
+    pub(crate) fn look_step(&self, yaw: i32, pitch: i32) {
         self.cancel_view_motion();
         self.rotate(
             f64::from(yaw) * look360::KEY_STEP_DEG,
@@ -161,12 +161,12 @@ impl Inner {
     }
 
     /// Zooms by `steps` notches (positive: narrower field of view).
-    pub(super) fn zoom_steps(self: &Rc<Self>, steps: f64) {
+    pub(crate) fn zoom_steps(self: &Rc<Self>, steps: f64) {
         self.zoom_by(look360::ZOOM_STEP.powf(steps));
     }
 
     /// Back to the initial direction and field of view, animated.
-    pub(super) fn reset_view(self: &Rc<Self>) {
+    pub(crate) fn reset_view(self: &Rc<Self>) {
         if !self.is_360() {
             return;
         }
@@ -183,7 +183,7 @@ impl Inner {
     }
 
     /// One step of the reset animation; `t` is its eased progress.
-    pub(super) fn apply_view_reset(&self, t: f32) {
+    pub(crate) fn apply_view_reset(&self, t: f32) {
         let Some((from, to)) = self.s.borrow().view_reset else {
             return;
         };
@@ -201,7 +201,7 @@ impl Inner {
     }
 
     /// A touchpad pinch: `scale` is the pinch so far (1 at the start).
-    pub(super) fn on_pinch(self: &Rc<Self>, scale: f64) {
+    pub(crate) fn on_pinch(self: &Rc<Self>, scale: f64) {
         if !self.is_360() || scale <= 0.0 {
             return;
         }
@@ -217,7 +217,7 @@ impl Inner {
     /// Brings mpv's rendering in line with the projection: a stereo sphere is cropped to its first
     /// eye (only one is projected), and its subtitles are drawn by the layer, because mpv's own
     /// would be rendered into the flat picture and projected under the viewer.
-    pub(super) fn sync_render(self: &Rc<Self>) {
+    pub(crate) fn sync_render(self: &Rc<Self>) {
         let (is_360, stereo, (w, h)) = {
             let s = self.s.borrow();
             (s.projection.is_360(), s.projection.stereo, s.video_size)
@@ -280,14 +280,14 @@ impl Inner {
     // ------------------------------------------------------------------ 360 mode
 
     /// A 360 mode chosen from the menu (`None`: follow the file).
-    pub(super) fn set_projection_choice(self: &Rc<Self>, choice: Option<ProjectionOverride>) {
+    pub(crate) fn set_projection_choice(self: &Rc<Self>, choice: Option<ProjectionOverride>) {
         self.s.borrow_mut().proj_choice = choice;
         self.controller.set_projection(choice);
         self.refresh_menu();
     }
 
     /// A new file: its projection from the player, and the manual choice forgotten.
-    pub(super) fn on_media_projection(self: &Rc<Self>, projection: Projection) {
+    pub(crate) fn on_media_projection(self: &Rc<Self>, projection: Projection) {
         self.s.borrow_mut().proj_choice = None;
         self.end_look(false);
         self.cancel_view_motion();
@@ -305,7 +305,7 @@ impl Inner {
     }
 
     /// Nothing is open any more.
-    pub(super) fn forget_projection(self: &Rc<Self>) {
+    pub(crate) fn forget_projection(self: &Rc<Self>) {
         self.end_look(false);
         self.cancel_view_motion();
         {
@@ -318,7 +318,7 @@ impl Inner {
     }
 
     /// The player reported a new projection for the open file.
-    pub(super) fn on_projection(self: &Rc<Self>, p: Projection) {
+    pub(crate) fn on_projection(self: &Rc<Self>, p: Projection) {
         // A late report for the video that was open before: music has no sphere.
         if self.is_audio() {
             return;
@@ -353,7 +353,7 @@ impl Inner {
 
     /// The press on the video moved past the drag threshold: start looking around from the press
     /// point.
-    pub(super) fn begin_look(&self, from: (f32, f32)) {
+    pub(crate) fn begin_look(&self, from: (f32, f32)) {
         self.cancel_view_motion();
         self.s.borrow_mut().look = Some(LookDrag {
             last: from,
@@ -363,7 +363,7 @@ impl Inner {
     }
 
     /// The pointer moved during a drag.
-    pub(super) fn look_move(&self, x: f32, y: f32) {
+    pub(crate) fn look_move(&self, x: f32, y: f32) {
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let Some(fov) = self.controller.player().map(|p| p.view().fov) else {
             return;
@@ -396,7 +396,7 @@ impl Inner {
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
-    pub(super) fn end_look(self: &Rc<Self>, coast: bool) -> bool {
+    pub(crate) fn end_look(self: &Rc<Self>, coast: bool) -> bool {
         let Some(l) = self.s.borrow_mut().look.take() else {
             return false;
         };

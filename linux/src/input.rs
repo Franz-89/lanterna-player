@@ -341,5 +341,6 @@ pub fn works_without_media(cmd: Command) -> bool {
     )
 }
 
+pub(crate) mod commands;
 #[cfg(test)]
 mod tests;

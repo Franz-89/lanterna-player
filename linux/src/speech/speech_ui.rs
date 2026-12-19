@@ -12,7 +12,7 @@ use gtk::glib;
 use lanterna_core::speech::catalog;
 use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode, TrackKind};
 
-use super::{Inner, alive};
+use crate::app::state::{Inner, alive};
 use crate::dialogs::confirm;
 use crate::dialogs::confirm::Buttons;
 use crate::i18n;
@@ -59,7 +59,7 @@ impl GenTrack {
     }
 }
 
-pub(super) struct SpeechUi {
+pub(crate) struct SpeechUi {
     pub dirs: Dirs,
     /// What the threads of the feature report.
     pub events: Arc<Events>,
@@ -110,7 +110,7 @@ impl SpeechUi {
         }
     }
 
-    pub(super) fn new(dirs: Dirs) -> SpeechUi {
+    pub(crate) fn new(dirs: Dirs) -> SpeechUi {
         SpeechUi {
             dirs,
             events: Events::new(),
@@ -263,7 +263,7 @@ pub(super) fn swap_track(
 
 impl Inner {
     /// Connects the events of the feature to the window (main thread, once).
-    pub(super) fn install_speech(self: &Rc<Self>) {
+    pub(crate) fn install_speech(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         SINK.with(|s| {
             *s.borrow_mut() = Some(Rc::new(move |event| {
@@ -350,7 +350,7 @@ impl Inner {
             && self.speech.borrow().local
     }
 
-    pub(super) fn speech_menu_state(&self) -> (SpeechMenu, bool) {
+    pub(crate) fn speech_menu_state(&self) -> (SpeechMenu, bool) {
         let run = match self.speech.borrow().run.as_ref() {
             None => SpeechRun::Idle,
             Some(r) => match r.phase {
@@ -377,7 +377,7 @@ impl Inner {
     }
 
     /// The menu entry: start, or stop what runs.
-    pub(super) fn speech_toggle(self: &Rc<Self>) {
+    pub(crate) fn speech_toggle(self: &Rc<Self>) {
         if self.speech.borrow().run.is_some() {
             self.speech_cancel(true);
         } else {
@@ -385,7 +385,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn speech_set_language(self: &Rc<Self>, language: Option<String>) {
+    pub(crate) fn speech_set_language(self: &Rc<Self>, language: Option<String>) {
         let mut settings = self.controller.settings();
         if settings.speech_language != language {
             settings.speech_language = language;
@@ -465,7 +465,7 @@ impl Inner {
     }
 
     /// Ends the run. `notice` shows that it was stopped.
-    pub(super) fn speech_cancel(self: &Rc<Self>, notice: bool) {
+    pub(crate) fn speech_cancel(self: &Rc<Self>, notice: bool) {
         let Some(run) = self.speech.borrow_mut().run.take() else {
             return;
         };
@@ -483,7 +483,7 @@ impl Inner {
 
     /// A file was loaded: a run belongs to the file it started on; and generated subtitles from
     /// an earlier run are looked up once the audio track is known.
-    pub(super) fn speech_loaded(self: &Rc<Self>, info: &MediaInfo) {
+    pub(crate) fn speech_loaded(self: &Rc<Self>, info: &MediaInfo) {
         speech::file_changed();
         // A run belongs to the load it started on, a reload of the same path included.
         self.speech_cancel(false);
@@ -530,7 +530,7 @@ impl Inner {
     /// A file is about to be opened: whatever was started for the one before is stale.
     /// A reload of the same path counts too, and so does an open that fails: the runs end and the
     /// track states start over, so no swap whose answer is now discarded leaves one stuck.
-    pub(super) fn speech_opening(self: &Rc<Self>) {
+    pub(crate) fn speech_opening(self: &Rc<Self>) {
         speech::file_changed();
         self.auto_file_loading();
         self.speech_cancel(false);
@@ -544,7 +544,7 @@ impl Inner {
     /// The playback state changed: the recognizer follows the position; the generated subtitles
     /// follow another audio track when it is chosen (see [`Self::speech_audio_switched`]); a pending
     /// cache lookup starts once the audio track is known.
-    pub(super) fn speech_state(self: &Rc<Self>) {
+    pub(crate) fn speech_state(self: &Rc<Self>) {
         let st = self.controller.state();
         {
             let speech = self.speech.borrow();
@@ -937,7 +937,7 @@ impl Inner {
     }
 
     /// Bytes the speech models use on the disk.
-    pub(super) fn speech_space(&self) -> u64 {
+    pub(crate) fn speech_space(&self) -> u64 {
         catalog::space_used(&self.speech.borrow().dirs.models)
     }
 
@@ -952,7 +952,7 @@ impl Inner {
     }
 
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
-    pub(super) fn speech_delete_models(self: &Rc<Self>) {
+    pub(crate) fn speech_delete_models(self: &Rc<Self>) {
         let phase = self.speech.borrow().run.as_ref().map(|r| r.phase);
         if logic::models_busy(phase, self.translate.borrow().phase()) {
             self.osd_warning(|| i18n::text(Key::SpeechDeleteBusy).to_string());
@@ -998,7 +998,7 @@ impl Inner {
     }
 
     /// The window is closing: nothing may keep running.
-    pub(super) fn speech_shutdown(self: &Rc<Self>) {
+    pub(crate) fn speech_shutdown(self: &Rc<Self>) {
         self.speech_cancel(false);
     }
 }

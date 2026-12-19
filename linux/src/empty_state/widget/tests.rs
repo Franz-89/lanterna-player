@@ -74,7 +74,7 @@ fn the_rows_block_is_centred_in_order_and_inside_the_window() {
 
 /// Draws the start screen with five rows of Continue watching, and the settings panel with its
 /// group titles, into PNG files (1280x720) in `dir`, to look at them. Called by
-/// `ui::render_png`, which has initialised GTK.
+/// `app::tests::render_png`, which has initialised GTK.
 pub(crate) fn render_png(dir: &str) {
     use crate::draw::paint::{Cache, Painter};
     use crate::panels::settings::{SettingsPanel, rows_for};

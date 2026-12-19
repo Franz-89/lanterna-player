@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 
-use super::Inner;
+use crate::app::state::Inner;
 use crate::audio_mode;
 use crate::pip;
 use crate::{i18n, theme};
@@ -29,7 +29,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn toggle_pip(self: &Rc<Self>) {
+    pub(crate) fn toggle_pip(self: &Rc<Self>) {
         if pip::is_pip() {
             self.leave_pip();
         } else {
@@ -54,7 +54,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn leave_pip(self: &Rc<Self>) {
+    pub(crate) fn leave_pip(self: &Rc<Self>) {
         if !pip::is_pip() {
             return;
         }
@@ -64,7 +64,7 @@ impl Inner {
 
     /// An audio file opens while the compact video window is on: it ends without giving the window
     /// back (the audio window does, later, from the same saved geometry).
-    pub(super) fn leave_pip_for_audio(self: &Rc<Self>) {
+    pub(crate) fn leave_pip_for_audio(self: &Rc<Self>) {
         if !pip::is_pip() {
             return;
         }
@@ -74,7 +74,7 @@ impl Inner {
 
     /// The video changed shape (a new file, another aspect from the menu): the compact window
     /// keeps its width and follows.
-    pub(super) fn refit_pip(&self) {
+    pub(crate) fn refit_pip(&self) {
         // Audio only has no shape to follow.
         if pip::is_pip() && self.s.borrow().video_size != (0, 0) {
             pip::refit_pip(&self.window, self.display_aspect());

@@ -1,0 +1,103 @@
+//! From the player's state to what the layer shows.
+
+use crate::app::state::Inner;
+use crate::controls::model::AbLoop;
+use crate::controls::model::BarView;
+use crate::theme;
+use adw::prelude::*;
+use lanterna_core::PlaybackState;
+
+impl Inner {
+    // ------------------------------------------------------------------ model -> layer
+
+    fn bar_view(&self) -> BarView {
+        let st = self.controller.state();
+        let position = self.shown_position(&st);
+        // While casting the bar shows the TV: its position, state and volume.
+        let tv = self.cast_bar_overrides();
+        let (cast_available, casting) = self.cast_bar_flags();
+        let s = self.s.borrow();
+        BarView {
+            has_media: s.wanted,
+            position,
+            duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
+            buffered: if casting { 0.0 } else { st.buffered },
+            paused: tv.as_ref().map_or(st.paused, |t| t.paused),
+            volume: tv.as_ref().map_or(st.volume, |t| t.volume),
+            muted: tv.as_ref().map_or(st.muted, |t| t.muted),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
+            subtitles_on: st.subtitle_track.is_some(),
+            cast_available,
+            casting,
+            fullscreen: self.window.is_fullscreen(),
+            show_remaining: s.show_remaining,
+            chapters: s.chapters.clone(),
+            // The marks are the local file's: the bar shows the TV while casting.
+            ab_loop: if casting { AbLoop::Off } else { s.ab_loop },
+        }
+    }
+
+    /// The position the bar shows: the pointer while scrubbing, then the target until the player
+    /// has caught up (or 1.2 s have passed).
+    fn shown_position(&self, st: &PlaybackState) -> f64 {
+        let tv = self.cast_bar_overrides().map(|t| t.position);
+        let mut s = self.s.borrow_mut();
+        if let Some(t) = s.scrub {
+            return t;
+        }
+        if let Some(position) = tv {
+            return position;
+        }
+        if let Some((t, at)) = s.seek_shown {
+            if at.elapsed() < theme::SEEK_SETTLE && (st.position - t).abs() > 0.75 {
+                return t;
+            }
+            s.seek_shown = None;
+        }
+        st.position
+    }
+
+    pub(crate) fn sync_bar(&self) {
+        let view = self.bar_view();
+        let status = self.cast_status_text();
+        let changed = self.layer.with(|m| {
+            let status_changed = m.status != status;
+            if status_changed {
+                m.status = status;
+            }
+            m.bar.apply_view(&view) || status_changed
+        });
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// Redraws the layer, only when something of it is on screen.
+    pub(crate) fn redraw(&self) {
+        let shown = self.layer.read(|m| {
+            (m.wanted && m.controls_t > 0.0)
+                || m.osd_alpha > 0.0
+                || m.glyph_progress < 1.0
+                || m.panel_t > 0.0
+                || !m.status.is_empty()
+                || m.working.is_some()
+        });
+        let empty = self.layer.read(|m| m.empty);
+        if shown && (empty || self.s.borrow().ready || self.is_audio()) {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// Header opacity and input follow the controls; without a file the header stays as it is.
+    pub(crate) fn apply_controls(&self) {
+        let (wanted, t) = self.layer.read(|m| (m.wanted, m.controls_t));
+        let visible = self.s.borrow().controls_visible;
+        self.header
+            .set_opacity(if wanted { f64::from(t) } else { 1.0 });
+        self.header.set_can_target(!wanted || visible);
+        let header_visible = !self.window.is_fullscreen() && !crate::pip::is_pip();
+        self.layer.with(|m| m.header_visible = header_visible);
+        self.sync_panel_geometry();
+    }
+}

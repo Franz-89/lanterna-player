@@ -11,8 +11,8 @@ use lanterna_core::speech::lang;
 use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::{MediaInfo, Player, Track, TrackKind};
 
-use super::Inner;
 use super::speech_ui::swap_track;
+use crate::app::state::Inner;
 use crate::dialogs::confirm;
 use crate::dialogs::confirm::Buttons;
 use crate::i18n;
@@ -78,7 +78,7 @@ struct Follow {
     automatic: bool,
 }
 
-pub(super) struct TranslateUi {
+pub(crate) struct TranslateUi {
     run: Option<Run>,
     next_session: u64,
     position: Arc<AtomicU64>,
@@ -125,7 +125,7 @@ impl Launch {
 }
 
 impl TranslateUi {
-    pub(super) fn new() -> TranslateUi {
+    pub(crate) fn new() -> TranslateUi {
         TranslateUi {
             run: None,
             next_session: 1,
@@ -262,7 +262,7 @@ impl Inner {
         logic::translate_avail(self.selected_subtitle().as_ref(), spoken.as_deref(), target)
     }
 
-    pub(super) fn translate_menu_state(&self) -> TranslateMenu {
+    pub(crate) fn translate_menu_state(&self) -> TranslateMenu {
         let target = self.translation_target();
         let run = match self.translate.borrow().run.as_ref() {
             None => TranslateRun::Idle,
@@ -284,7 +284,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn translate_toggle(self: &Rc<Self>) {
+    pub(crate) fn translate_toggle(self: &Rc<Self>) {
         if self.translate.borrow().run.is_some() {
             self.translate_cancel(true);
         } else {
@@ -537,7 +537,7 @@ impl Inner {
     }
 
     /// Ends the translation. `notice` shows that it was stopped.
-    pub(super) fn translate_cancel(self: &Rc<Self>, notice: bool) {
+    pub(crate) fn translate_cancel(self: &Rc<Self>, notice: bool) {
         let run = {
             let mut translate = self.translate.borrow_mut();
             translate.pending = None;
@@ -584,7 +584,7 @@ impl Inner {
     }
 
     /// A file was loaded: a translation belongs to the file it started on.
-    pub(super) fn translate_loaded(self: &Rc<Self>, info: &MediaInfo) {
+    pub(crate) fn translate_loaded(self: &Rc<Self>, info: &MediaInfo) {
         // A run belongs to the load it started on, a reload of the same path included.
         self.translate_cancel_keeping_follow();
         let mut translate = self.translate.borrow_mut();
@@ -607,7 +607,7 @@ impl Inner {
     }
 
     /// The playback state changed: the translation follows the position.
-    pub(super) fn translate_state(&self) {
+    pub(crate) fn translate_state(&self) {
         let translate = self.translate.borrow();
         if translate.run.is_some() {
             translate
@@ -887,7 +887,7 @@ impl Inner {
     }
 
     /// The window is closing: nothing may keep running.
-    pub(super) fn translate_shutdown(self: &Rc<Self>) {
+    pub(crate) fn translate_shutdown(self: &Rc<Self>) {
         self.auto_shutdown();
         self.translate_cancel(false);
     }

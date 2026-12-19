@@ -1,0 +1,46 @@
+//! Setting a slider's value for a screen reader.
+
+use crate::app::state::Inner;
+use crate::controls::layout::WidgetId;
+use crate::{i18n, theme};
+use std::rc::Rc;
+use std::time::Instant;
+
+impl Inner {
+    /// A screen reader set the value of a slider (seconds for the seek bar, percent for the
+    /// volume): the same as dragging it there, except that a volume above zero unmutes, as the
+    /// keys do. Returns whether the value was taken.
+    pub(crate) fn a11y_value(self: &Rc<Self>, id: WidgetId, value: f64) -> bool {
+        if !self.s.borrow().wanted || !value.is_finite() {
+            return false;
+        }
+        match id {
+            WidgetId::Seek => {
+                let duration = self.view_duration();
+                if duration <= 0.0 {
+                    return false;
+                }
+                let t = value.clamp(0.0, duration);
+                if self.cast_active() {
+                    self.cast_seek_to(t);
+                } else {
+                    self.controller.seek_absolute(t);
+                    self.s.borrow_mut().seek_shown = Some((t, Instant::now()));
+                }
+            }
+            WidgetId::Volume if self.cast_active() => self.cast_set_volume(value.clamp(0.0, 100.0)),
+            WidgetId::Volume => {
+                let v = value.clamp(0.0, 100.0).round();
+                self.controller.set_volume(v);
+                // Like the keys and the wheel: a volume above zero unmutes.
+                if v > 0.0 && self.controller.state().muted {
+                    self.controller.set_muted(false);
+                }
+                self.osd(move || i18n::volume(v), theme::OSD_HOLD);
+            }
+            _ => return false,
+        }
+        self.sync_bar();
+        true
+    }
+}

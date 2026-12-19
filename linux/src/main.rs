@@ -17,7 +17,7 @@ mod pip;
 mod platform;
 mod speech;
 mod theme;
-mod ui;
+mod tracks;
 mod video;
 mod view360;
 mod window;
@@ -158,14 +158,14 @@ fn main() -> glib::ExitCode {
         // The TV stops before the process goes. On a normal close it has its own few seconds before
         // the cleanup deadline starts; when the session is ending that deadline already runs, so
         // the TV gets less and the resume position is still saved in time.
-        ui::stop_cast(session_end::deadline_armed());
+        app::state::stop_cast(session_end::deadline_armed());
         // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
         // before the speech cleanup too: a recognizer that does not die must not hold the exit.
         session_end::arm_deadline();
         // The recognizer of generated subtitles goes with the window.
-        ui::stop_speech();
+        app::state::stop_speech();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
-        ui::stop_previews();
+        app::state::stop_previews();
         if let Some(desktop) = session.desktop.take() {
             desktop.mpris.shutdown();
             desktop.inhibitor.shutdown();
@@ -256,7 +256,7 @@ fn show(
     let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
     let video = VideoView::new(
         move || {
-            ui::first_frame_shown();
+            app::state::first_frame_shown();
             if !measure {
                 let (app, session) = (desktop_app.clone(), desktop_session.clone());
                 glib::idle_add_local_once(move || start_desktop(&app, &session));
@@ -329,7 +329,8 @@ fn show(
     }
 
     // The controller keeps the controls alive, so the handle is not needed yet.
-    let _controls = ui::Controls::attach(&window, parts, &session.controller, video.clone());
+    let _controls =
+        app::state::Controls::attach(&window, parts, &session.controller, video.clone());
 
     window.connect_close_request({
         let controller = session.controller.clone();

@@ -6,7 +6,7 @@ use crate::i18n::{Key, Lang};
 use crate::panels::playlist::PlaylistPanel;
 
 /// Draws a frame of the layer (the bar with the A-B repeat, the playlist panel) over a stand-in
-/// for a video into PNG files in `dir`, to look at them. Called by `ui::render_png`, which has
+/// for a video into PNG files in `dir`, to look at them. Called by `app::tests::render_png`, which has
 /// initialised GTK.
 pub(crate) fn render_png(dir: &str) {
     crate::i18n::set_language(crate::i18n::Lang::En);

@@ -326,7 +326,7 @@ fn every_key_of_the_table_appears_in_the_panel() {
 }
 
 /// Draws the panel over a stand-in for a video into PNG files in `dir`, to look at it. Called by
-/// `ui::render_png`, which has initialised GTK.
+/// `app::tests::render_png`, which has initialised GTK.
 pub(crate) fn render_png(dir: &str) {
     use gtk::prelude::*;
     use std::cell::RefCell;

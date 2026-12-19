@@ -3,7 +3,7 @@
 //! the pure decision logic of the cast mode (what a stream of TV events means for the window).
 //!
 //! Results from the worker threads travel to the main loop as [`CastEvent`]s through [`Events`];
-//! `ui/cast_ui.rs` applies them.
+//! `cast/ui.rs` applies them.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
@@ -44,3 +44,4 @@ pub(crate) use state::*;
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod ui;

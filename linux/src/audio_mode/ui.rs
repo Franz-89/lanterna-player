@@ -12,8 +12,8 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use lanterna_core::{MediaInfo, MediaKind};
 
-use super::Inner;
 use crate::app::startup;
+use crate::app::state::Inner;
 use crate::audio_mode;
 use crate::controls::layer::AudioView;
 use crate::controls::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
@@ -23,12 +23,12 @@ use crate::{i18n, window};
 impl Inner {
     /// The open file is audio: no picture-in-picture, 360 view, seek previews, aspect ratio or
     /// screenshot, and the window is the compact player.
-    pub(super) fn is_audio(&self) -> bool {
+    pub(crate) fn is_audio(&self) -> bool {
         self.s.borrow().audio
     }
 
     /// Sets the window and the layer up for the kind of the file that just loaded.
-    pub(super) fn sync_media_kind(self: &Rc<Self>, info: &MediaInfo) {
+    pub(crate) fn sync_media_kind(self: &Rc<Self>, info: &MediaInfo) {
         if info.kind == MediaKind::Audio {
             self.enter_audio(info);
         } else {
@@ -70,7 +70,7 @@ impl Inner {
 
     /// A video (or nothing) takes the window back from the audio player. Also for a file that was
     /// taken for audio from its extension (the window opened compact) and turned out to hold video.
-    pub(super) fn leave_audio(self: &Rc<Self>) {
+    pub(crate) fn leave_audio(self: &Rc<Self>) {
         let was_audio = std::mem::replace(&mut self.s.borrow_mut().audio, false);
         if was_audio {
             if let Some(worker) = &self.s.borrow().thumbs {
@@ -113,13 +113,13 @@ impl Inner {
     }
 
     /// Full screen or maximizing started or ended: the compact size (or the big layout) follows.
-    pub(super) fn audio_window_changed(&self) {
+    pub(crate) fn audio_window_changed(&self) {
         audio_mode::settle_audio(&self.window, &self.header);
         self.sync_audio_view();
     }
 
     /// The window was given a new size: only its width may change in the compact window.
-    pub(super) fn audio_resized(&self) {
+    pub(crate) fn audio_resized(&self) {
         audio_mode::hold_audio_size(&self.window, &self.header);
         if self.is_audio() {
             self.sync_audio_view();
@@ -128,7 +128,7 @@ impl Inner {
 
     /// Asks for the cover of the file that just loaded. After the open's own reset of the worker,
     /// which would otherwise drop the request.
-    pub(super) fn request_cover(self: &Rc<Self>, info: &MediaInfo) {
+    pub(crate) fn request_cover(self: &Rc<Self>, info: &MediaInfo) {
         if info.kind != MediaKind::Audio {
             return;
         }
@@ -148,7 +148,7 @@ impl Inner {
     }
 
     /// The worker found (or did not find) the cover of `path`.
-    pub(super) fn on_cover(self: &Rc<Self>, path: PathBuf, image: Option<ThumbImage>) {
+    pub(crate) fn on_cover(self: &Rc<Self>, path: PathBuf, image: Option<ThumbImage>) {
         // A result for a file that is no longer open is dropped (the worker discards most of them).
         if !self.is_audio() || self.s.borrow().media_path.as_deref() != Some(path.as_path()) {
             return;

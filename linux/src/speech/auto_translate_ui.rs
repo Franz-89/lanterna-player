@@ -20,7 +20,7 @@ use lanterna_core::{Track, TrackKind};
 
 use super::translate_ui::Launch;
 use super::translate_ui::{SubtitleSource, resolve_track_source};
-use super::{Inner, alive};
+use crate::app::state::{Inner, alive};
 use crate::dialogs::confirm;
 use crate::dialogs::confirm::Buttons;
 use crate::i18n;
@@ -39,7 +39,7 @@ use lanterna_core::speech::CpuCheck;
 const WORKING_INTERVAL: Duration = Duration::from_millis(33);
 
 #[derive(Default)]
-pub(super) struct AutoUi {
+pub(crate) struct AutoUi {
     file: FileState,
     /// Files the user said No to (until the application closes).
     declined: HashSet<String>,
@@ -201,7 +201,7 @@ impl Inner {
         self.auto.borrow_mut().file_load_begins();
     }
 
-    pub(super) fn auto_loaded(self: &Rc<Self>) {
+    pub(crate) fn auto_loaded(self: &Rc<Self>) {
         self.auto_show_subtitles();
         let path = self.controller.media().map(|i| i.path);
         {
@@ -218,7 +218,7 @@ impl Inner {
         self.sync_working();
     }
 
-    pub(super) fn auto_recheck_source(&self) {
+    pub(crate) fn auto_recheck_source(&self) {
         let mut auto = self.auto.borrow_mut();
         auto.request += 1;
         auto.lookup.recheck();
@@ -226,7 +226,7 @@ impl Inner {
     }
 
     /// The installed engine or models changed (a download, a deletion): look again.
-    pub(super) fn auto_refresh_engine(&self) {
+    pub(crate) fn auto_refresh_engine(&self) {
         let mut auto = self.auto.borrow_mut();
         auto.local = None;
         auto.probing = false;
@@ -268,7 +268,7 @@ impl Inner {
     /// Removes, once, the keys that older versions kept in the keyring for the online translation
     /// services. Off the window thread (the keyring may ask or wait); only a cleanup of the real
     /// schema is remembered, and one that could not reach the keyring is tried again next start.
-    pub(super) fn install_credentials_cleanup(&self) {
+    pub(crate) fn install_credentials_cleanup(&self) {
         if self.controller.settings().credentials_cleaned {
             return;
         }
@@ -304,11 +304,11 @@ impl Inner {
     }
 
     /// What the settings show about the graphics card and the processor.
-    pub(super) fn models_view(&self) -> ModelsView {
+    pub(crate) fn models_view(&self) -> ModelsView {
         self.models_view_for(&self.controller.settings())
     }
 
-    pub(super) fn models_view_for(&self, settings: &Settings) -> ModelsView {
+    pub(crate) fn models_view_for(&self, settings: &Settings) -> ModelsView {
         let check = self.translation_check(settings);
         ModelsView::from_hardware(
             models::effective_hardware(),
@@ -320,7 +320,7 @@ impl Inner {
 
     /// Reads the hardware off the window thread when that has not been done; the window hears of it
     /// by an event.
-    pub(super) fn hardware_wanted(&self) {
+    pub(crate) fn hardware_wanted(&self) {
         if gpu::known().is_some() {
             return;
         }
@@ -376,7 +376,7 @@ impl Inner {
     }
 
     /// The button of the processor check in the settings: measures the processor again.
-    pub(super) fn auto_run_processor_check(self: &Rc<Self>) {
+    pub(crate) fn auto_run_processor_check(self: &Rc<Self>) {
         if self.auto.borrow().shutting_down || self.translate_session().is_some() {
             return;
         }
@@ -453,7 +453,7 @@ impl Inner {
     }
 
     /// Looks at the state of the file and decides whether to ask, start or do nothing.
-    pub(super) fn auto_check(self: &Rc<Self>) {
+    pub(crate) fn auto_check(self: &Rc<Self>) {
         if self.auto.borrow().shutting_down
             || self.s.borrow().loading > 0
             || self.translate_session().is_some()
@@ -786,7 +786,7 @@ impl Inner {
         self.controller.update_settings(settings);
     }
 
-    pub(super) fn set_translate_auto(self: &Rc<Self>, on: bool) {
+    pub(crate) fn set_translate_auto(self: &Rc<Self>, on: bool) {
         let mut settings = self.controller.settings();
         settings.translate_auto = on;
         self.controller.update_settings(settings);
@@ -794,7 +794,7 @@ impl Inner {
     }
 
     /// The user turned the option on (the settings switch or the answer Yes).
-    pub(super) fn auto_enable_from_settings(self: &Rc<Self>) {
+    pub(crate) fn auto_enable_from_settings(self: &Rc<Self>) {
         self.auto.borrow_mut().question_withdrawn(false);
         self.set_translate_auto(true);
         {
@@ -805,7 +805,7 @@ impl Inner {
         self.auto_check();
     }
 
-    pub(super) fn auto_option_turned_off(&self) {
+    pub(crate) fn auto_option_turned_off(&self) {
         self.auto.borrow_mut().opt_in_ends();
     }
 
@@ -909,7 +909,7 @@ impl Inner {
     }
 
     /// The viewer picks a subtitle (menu, key, list): called before the choice is stored.
-    pub(super) fn auto_user_chose_subtitle(self: &Rc<Self>) {
+    pub(crate) fn auto_user_chose_subtitle(self: &Rc<Self>) {
         self.auto.borrow_mut().question_withdrawn(true);
         self.auto_user_choice(false);
     }
@@ -998,7 +998,7 @@ impl Inner {
     }
 
     /// Shows or hides "Translating subtitles…" and runs its timer while it is on screen.
-    pub(super) fn sync_working(self: &Rc<Self>) {
+    pub(crate) fn sync_working(self: &Rc<Self>) {
         let show = {
             let s = self.s.borrow();
             s.wanted && s.loading == 0

@@ -260,3 +260,4 @@ pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar)
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod ui;

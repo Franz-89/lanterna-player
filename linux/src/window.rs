@@ -8,10 +8,10 @@ use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
 use lanterna_core::settings::WindowSize;
 
+use crate::app::state::Parts;
 use crate::controls::layer::Layer;
 use crate::empty_state::widget::Empty;
 use crate::theme;
-use crate::ui::Parts;
 
 mod geometry;
 mod sizing;

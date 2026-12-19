@@ -39,6 +39,7 @@ use crate::view360::orient_sphere;
 mod nodes;
 mod spec;
 mod tree;
+mod value;
 
 pub(crate) use nodes::*;
 pub(crate) use spec::*;

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio};
 
-use super::{Inner, theme};
+use crate::app::state::Inner;
 use crate::controls::layout;
 use crate::controls::layout::Rect;
 use crate::draw::anim::Target;
@@ -24,6 +24,7 @@ use crate::panels::settings;
 use crate::panels::settings::{PanelKey, SettingsPanel};
 use crate::panels::shortcuts;
 use crate::panels::shortcuts::ShortcutsPanel;
+use crate::theme;
 
 /// Pixels scrolled per wheel notch.
 const WHEEL_STEP: f32 = 48.0;
@@ -34,7 +35,7 @@ pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 
 /// A clickable part of whichever panel is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PanelPart {
+pub(crate) enum PanelPart {
     Settings(settings::Part),
     About(about::Part),
     Shortcuts(shortcuts::Part),
@@ -43,7 +44,7 @@ pub(super) enum PanelPart {
 
 /// Where the licence texts of the bundled libraries were found.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct Licences {
+pub(crate) struct Licences {
     pub components: Vec<Component>,
     /// The `licenses` folder.
     pub folder: Option<PathBuf>,
@@ -94,7 +95,7 @@ fn open_path(path: &Path) {
 }
 
 impl Inner {
-    pub(super) fn panel_open(&self) -> bool {
+    pub(crate) fn panel_open(&self) -> bool {
         self.s.borrow().panel_open
     }
 
@@ -116,7 +117,7 @@ impl Inner {
     }
 
     /// Brings the bar width and the panel height in line with the layer after any change.
-    pub(super) fn sync_panel_geometry(&self) {
+    pub(crate) fn sync_panel_geometry(&self) {
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let top = self.panel_top();
         self.layer.with(|m| {
@@ -127,7 +128,7 @@ impl Inner {
 
     // ------------------------------------------------------------------ opening and closing
 
-    pub(super) fn toggle_settings(self: &Rc<Self>) {
+    pub(crate) fn toggle_settings(self: &Rc<Self>) {
         let showing_settings = self.panel_open()
             && self
                 .layer
@@ -139,7 +140,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn open_settings(self: &Rc<Self>) {
+    pub(crate) fn open_settings(self: &Rc<Self>) {
         if crate::pip::is_pip() {
             return;
         }
@@ -154,7 +155,7 @@ impl Inner {
     }
 
     /// Builds the rows of the open settings panel again (the space the speech models use changed).
-    pub(super) fn refresh_settings_rows(self: &Rc<Self>) {
+    pub(crate) fn refresh_settings_rows(self: &Rc<Self>) {
         let (settings, speech_bytes) = (self.controller.settings(), self.speech_space());
         let view = self.models_view();
         let refreshed = self.layer.with(|m| {
@@ -187,7 +188,7 @@ impl Inner {
     }
 
     /// F1 and Ctrl+?: opens the shortcuts panel, or closes it when it is the one showing.
-    pub(super) fn toggle_shortcuts(self: &Rc<Self>) {
+    pub(crate) fn toggle_shortcuts(self: &Rc<Self>) {
         let showing = self.panel_open()
             && self
                 .layer
@@ -213,7 +214,7 @@ impl Inner {
         self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure)));
     }
 
-    pub(super) fn open_about(self: &Rc<Self>) {
+    pub(crate) fn open_about(self: &Rc<Self>) {
         if crate::pip::is_pip() {
             return;
         }
@@ -256,7 +257,7 @@ impl Inner {
         self.layer.queue_draw();
     }
 
-    pub(super) fn close_panel(self: &Rc<Self>) {
+    pub(crate) fn close_panel(self: &Rc<Self>) {
         if !std::mem::replace(&mut self.s.borrow_mut().panel_open, false) {
             return;
         }
@@ -292,7 +293,7 @@ impl Inner {
     }
 
     /// Hover over the panel; true while the pointer is on it.
-    pub(super) fn panel_hover(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn panel_hover(&self, x: f32, y: f32) -> bool {
         if !self.panel_open() {
             return false;
         }
@@ -337,7 +338,7 @@ impl Inner {
     }
 
     /// The pointer left the window: nothing of the panel is hot any more.
-    pub(super) fn panel_hover_clear(&self) {
+    pub(crate) fn panel_hover_clear(&self) {
         self.layer.with(|m| match &mut m.panel {
             Some(Panel::Settings(s)) => s.hot = None,
             Some(Panel::About(a)) => a.hot = None,
@@ -349,7 +350,7 @@ impl Inner {
     }
 
     /// A press while a panel is open. Returns true when it belonged to the panel (or closed it).
-    pub(super) fn panel_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) -> bool {
+    pub(crate) fn panel_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) -> bool {
         if !self.panel_open() {
             return false;
         }
@@ -397,7 +398,7 @@ impl Inner {
     }
 
     /// The button went up (or the gesture ended). Returns true when it finished a press on the panel.
-    pub(super) fn panel_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
+    pub(crate) fn panel_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
         let Some(part) = self.s.borrow_mut().panel_pressed.take() else {
             return false;
         };
@@ -409,7 +410,7 @@ impl Inner {
     }
 
     /// The press was cancelled: nothing is pressed any more.
-    pub(super) fn panel_cancel(&self) {
+    pub(crate) fn panel_cancel(&self) {
         if self.s.borrow_mut().panel_pressed.take().is_some() {
             self.set_panel_pressed(None);
         }
@@ -450,7 +451,7 @@ impl Inner {
     }
 
     /// The wheel over the panel scrolls it. Returns true when it was used.
-    pub(super) fn panel_wheel(&self, delta: f64) -> bool {
+    pub(crate) fn panel_wheel(&self, delta: f64) -> bool {
         if !self.panel_open() {
             return false;
         }
@@ -570,7 +571,7 @@ impl Inner {
     // ------------------------------------------------------------------ keyboard
 
     /// Keys the open panel consumes; everything else keeps its normal meaning. Returns true when used.
-    pub(super) fn panel_key(
+    pub(crate) fn panel_key(
         self: &Rc<Self>,
         key: gdk::Key,
         keycode: u32,
@@ -580,7 +581,7 @@ impl Inner {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let alt = state.contains(gdk::ModifierType::ALT_MASK);
-        if ctrl && !alt && super::commands::to_key(key, keycode) == Some(Key::Char(',')) {
+        if ctrl && !alt && crate::input::commands::to_key(key, keycode) == Some(Key::Char(',')) {
             // On the settings it closes them, on the about panel the settings take the slot over.
             self.toggle_settings();
             return true;
@@ -656,7 +657,7 @@ impl Inner {
 
     /// Sends the player the strip the subtitles must stay above: the bar's footprint while it is
     /// shown, following its fade, nothing once it is gone. Only a change is sent.
-    pub(super) fn sync_subtitle_inset(&self) {
+    pub(crate) fn sync_subtitle_inset(&self) {
         // Nothing is sent before the first frame: the first picture must not wait for it.
         if !self.s.borrow().ready {
             return;
@@ -681,7 +682,7 @@ impl Inner {
     }
 
     /// A new file replaces the player's state: send the inset again.
-    pub(super) fn forget_subtitle_inset(&self) {
+    pub(crate) fn forget_subtitle_inset(&self) {
         self.s.borrow_mut().sub_pos = layout::SUB_POS_DEFAULT;
     }
 }

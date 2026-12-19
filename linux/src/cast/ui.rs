@@ -15,7 +15,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::cast::CastPrefs;
 
-use super::{Inner, alive};
+use crate::app::state::{Inner, alive};
 use crate::cast::{
     self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Phase, SleepGuard,
 };
@@ -59,7 +59,7 @@ enum Resume {
 impl Inner {
     /// Connects the cast mode to the main loop: the events of the worker threads, the media keys
     /// and the periodic search. Call once, on the main thread.
-    pub(super) fn install_cast(self: &Rc<Self>) {
+    pub(crate) fn install_cast(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         cast::set_sink({
             let weak = weak.clone();
@@ -76,7 +76,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn cast_active(&self) -> bool {
+    pub(crate) fn cast_active(&self) -> bool {
         self.cast.borrow().active.is_some()
     }
 
@@ -86,7 +86,7 @@ impl Inner {
     }
 
     /// Duration the bar shows: the TV's while casting.
-    pub(super) fn view_duration(&self) -> f64 {
+    pub(crate) fn view_duration(&self) -> f64 {
         self.cast
             .borrow()
             .active
@@ -96,7 +96,7 @@ impl Inner {
     }
 
     /// What the bar shows of the TV while casting: position, pause state, volume and mute.
-    pub(super) fn cast_bar_overrides(&self) -> Option<CastBar> {
+    pub(crate) fn cast_bar_overrides(&self) -> Option<CastBar> {
         let c = self.cast.borrow();
         let a = c.active.as_ref()?;
         Some(CastBar {
@@ -108,11 +108,11 @@ impl Inner {
         })
     }
 
-    pub(super) fn cast_bar_flags(&self) -> (bool, bool) {
+    pub(crate) fn cast_bar_flags(&self) -> (bool, bool) {
         (self.cast_available(), self.cast_active())
     }
 
-    pub(super) fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
+    pub(crate) fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
         self.osd(move || i18n::text(key).to_owned(), hold);
     }
 
@@ -161,12 +161,12 @@ impl Inner {
     }
 
     /// The "Search again" entry.
-    pub(super) fn search_again(self: &Rc<Self>) {
+    pub(crate) fn search_again(self: &Rc<Self>) {
         self.search_for_tvs();
     }
 
     /// A list of TVs is about to open: search again unless the last search is recent.
-    pub(super) fn search_before_menu(self: &Rc<Self>, from_button: bool) {
+    pub(crate) fn search_before_menu(self: &Rc<Self>, from_button: bool) {
         if self.cast_active() {
             return;
         }
@@ -185,7 +185,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn cast_menu_state(&self) -> CastMenu {
+    pub(crate) fn cast_menu_state(&self) -> CastMenu {
         let c = self.cast.borrow();
         let mut devices: Vec<CastDeviceItem> = c
             .devices
@@ -206,7 +206,7 @@ impl Inner {
 
     /// The entry that keeps the look of ASS subtitles: shown when the selected track is ASS/SSA and
     /// a TV is being cast to (or could be).
-    pub(super) fn sub_style_menu_state(&self) -> SubStyleMenu {
+    pub(crate) fn sub_style_menu_state(&self) -> SubStyleMenu {
         let ass = self.controller.state().subtitle_track.is_some_and(|id| {
             self.controller.tracks().iter().any(|t| {
                 t.kind == lanterna_core::TrackKind::Subtitle
@@ -225,7 +225,7 @@ impl Inner {
     }
 
     /// The choice is kept for the session; while casting the TV plays again from where it is.
-    pub(super) fn toggle_keep_sub_style(self: &Rc<Self>) {
+    pub(crate) fn toggle_keep_sub_style(self: &Rc<Self>) {
         {
             let mut c = self.cast.borrow_mut();
             c.keep_sub_style = !c.keep_sub_style;
@@ -238,7 +238,7 @@ impl Inner {
     }
 
     /// The cast button was clicked (or activated from the keyboard): the list opens at it.
-    pub(super) fn cast_button_pressed(self: &Rc<Self>) {
+    pub(crate) fn cast_button_pressed(self: &Rc<Self>) {
         let bar = self.bar_rect();
         let Some(r) = self
             .layer
@@ -265,7 +265,7 @@ impl Inner {
     // ------------------------------------------------------------------ status
 
     /// The permanent line over the video: "Casting to <TV> · state".
-    pub(super) fn cast_status_text(&self) -> String {
+    pub(crate) fn cast_status_text(&self) -> String {
         match &self.cast.borrow().active {
             Some(a) => {
                 let state = i18n::text(if a.leaving {
@@ -320,7 +320,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn start_cast(self: &Rc<Self>, device_id: u64) {
+    pub(crate) fn start_cast(self: &Rc<Self>, device_id: u64) {
         if self.cast_active() || !self.s.borrow().wanted || self.cast.borrow().closed {
             return;
         }
@@ -398,7 +398,7 @@ impl Inner {
     // ------------------------------------------------------------------ stopping
 
     /// The user asks to stop: the TV is stopped on a worker and playback resumes here from where it was.
-    pub(super) fn stop_cast(self: &Rc<Self>) {
+    pub(crate) fn stop_cast(self: &Rc<Self>) {
         let stopping = {
             let mut c = self.cast.borrow_mut();
             let Some(active) = c.active.as_mut().filter(|a| !a.leaving) else {
@@ -455,14 +455,14 @@ impl Inner {
     }
 
     /// Another file is being opened: the TV stops, the new file plays here.
-    pub(super) fn cast_leave_for_new_file(self: &Rc<Self>) {
+    pub(crate) fn cast_leave_for_new_file(self: &Rc<Self>) {
         if self.cast_active() {
             self.end_cast(Resume::Restore, None, true);
         }
     }
 
     /// A file finished loading: if it is not the one being cast, the cast is over.
-    pub(super) fn cast_file_loaded(self: &Rc<Self>, path: &str) {
+    pub(crate) fn cast_file_loaded(self: &Rc<Self>, path: &str) {
         let other = self
             .cast
             .borrow()
@@ -475,7 +475,7 @@ impl Inner {
     }
 
     /// Closing the application: the TV is stopped before the process goes, within a few seconds.
-    pub(super) fn cast_shutdown(&self, session_ending: bool) {
+    pub(crate) fn cast_shutdown(&self, session_ending: bool) {
         let limit = if session_ending {
             SESSION_END_WAIT
         } else {
@@ -669,14 +669,14 @@ impl Inner {
     // ------------------------------------------------------------------ commands
 
     /// Pause or play: the TV's while casting, the player's otherwise.
-    pub(super) fn toggle_pause_or_cast(self: &Rc<Self>) {
+    pub(crate) fn toggle_pause_or_cast(self: &Rc<Self>) {
         if !self.cast_command(Command::TogglePause) {
             self.controller.toggle_pause();
         }
     }
 
     /// The transport commands of the window act on the TV while casting. True when handled here.
-    pub(super) fn cast_command(self: &Rc<Self>, cmd: Command) -> bool {
+    pub(crate) fn cast_command(self: &Rc<Self>, cmd: Command) -> bool {
         if !self.cast_active() {
             return false;
         }
@@ -770,7 +770,7 @@ impl Inner {
     }
 
     /// Asks the TV to jump to `secs` (kept inside the file) and shows it at once.
-    pub(super) fn cast_seek_to(self: &Rc<Self>, secs: f64) {
+    pub(crate) fn cast_seek_to(self: &Rc<Self>, secs: f64) {
         let Some(controller) = self.cast_controller() else {
             return;
         };
@@ -792,7 +792,7 @@ impl Inner {
     }
 
     /// Volume of the TV, 0 to 100.
-    pub(super) fn cast_set_volume(self: &Rc<Self>, v: f64) {
+    pub(crate) fn cast_set_volume(self: &Rc<Self>, v: f64) {
         let v = v.round().clamp(0.0, 100.0);
         let controller = self.cast_controller();
         {
@@ -846,7 +846,7 @@ impl Inner {
     }
 
     /// The audio or subtitle track changed: the TV plays the file again from where it is, with the new choice.
-    pub(super) fn cast_tracks_changed(self: &Rc<Self>) {
+    pub(crate) fn cast_tracks_changed(self: &Rc<Self>) {
         if self.cast.borrow().active.as_ref().is_none_or(|a| a.leaving) {
             return;
         }
@@ -890,7 +890,7 @@ impl Inner {
 }
 
 /// What the bar shows while a TV plays the file.
-pub(super) struct CastBar {
+pub(crate) struct CastBar {
     pub position: f64,
     pub duration: Option<f64>,
     pub paused: bool,

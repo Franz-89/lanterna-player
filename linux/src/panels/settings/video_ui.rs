@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use lanterna_core::settings::WindowSize;
 
-use super::Inner;
+use crate::app::state::Inner;
 use crate::controls::model::AbLoop;
 use crate::i18n;
 use crate::i18n::Key;
@@ -27,7 +27,7 @@ pub(super) fn ab_text(ab: AbLoop) -> String {
 
 impl Inner {
     /// A-B repeat needs a file with a length, and is not offered while a TV plays it.
-    pub(super) fn can_repeat_ab(&self) -> bool {
+    pub(crate) fn can_repeat_ab(&self) -> bool {
         let ready = {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
@@ -36,19 +36,19 @@ impl Inner {
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.
-    pub(super) fn begin_loading(&self) {
+    pub(crate) fn begin_loading(&self) {
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
     }
 
     /// A request for another file came to nothing.
-    pub(super) fn end_loading_request(&self) {
+    pub(crate) fn end_loading_request(&self) {
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_sub(1);
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.
-    pub(super) fn clear_ab_loop(&self) {
+    pub(crate) fn clear_ab_loop(&self) {
         if std::mem::take(&mut self.s.borrow_mut().ab_loop) != AbLoop::Off {
             self.sync_bar();
         }
@@ -56,7 +56,7 @@ impl Inner {
 
     /// B: the first press marks A at the current position, the second marks B and starts the loop,
     /// the third clears it.
-    pub(super) fn cycle_ab_loop(self: &Rc<Self>) {
+    pub(crate) fn cycle_ab_loop(self: &Rc<Self>) {
         if !self.can_repeat_ab() {
             return;
         }
@@ -94,12 +94,12 @@ impl Inner {
     }
 
     /// The player could not set the loop (another file took over): the marks go.
-    pub(super) fn ab_loop_refused(&self) {
+    pub(crate) fn ab_loop_refused(&self) {
         self.clear_ab_loop();
     }
 
     /// Z: the picture fills the window, cropping what does not fit.
-    pub(super) fn toggle_fill_screen(self: &Rc<Self>) {
+    pub(crate) fn toggle_fill_screen(self: &Rc<Self>) {
         if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
@@ -120,7 +120,7 @@ impl Inner {
     }
 
     /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
-    pub(super) fn rotate_video(&self, degrees: u32) {
+    pub(crate) fn rotate_video(&self, degrees: u32) {
         if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
@@ -129,7 +129,7 @@ impl Inner {
 
     /// The core turned the picture: the shapes that depend on it follow (the preview aspect, the
     /// compact window), and the message says how far it is turned.
-    pub(super) fn on_rotated(self: &Rc<Self>, degrees: u32, effective: u32) {
+    pub(crate) fn on_rotated(self: &Rc<Self>, degrees: u32, effective: u32) {
         {
             let mut s = self.s.borrow_mut();
             s.rotation = effective;
@@ -149,7 +149,7 @@ impl Inner {
     }
 
     /// The menu entry: shuffle on or off for the playlist; the state is read back from the player.
-    pub(super) fn toggle_shuffle(self: &Rc<Self>) {
+    pub(crate) fn toggle_shuffle(self: &Rc<Self>) {
         let (wanted, loading, count, shuffled) = {
             let s = self.s.borrow();
             (

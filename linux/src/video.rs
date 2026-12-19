@@ -14,7 +14,7 @@ pub(crate) mod gl;
 mod glarea;
 mod offload;
 
-/// Draws the Insta360 samples as 360 views into PNG files (see `ui::render_png_tests`).
+/// Draws the Insta360 samples as 360 views into PNG files (see `app::tests::render_png`).
 #[cfg(test)]
 pub(crate) use crate::view360::sphere::tests::render_png as render_sphere_png;
 

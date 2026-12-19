@@ -177,3 +177,4 @@ pub fn refit_pip(window: &adw::ApplicationWindow, aspect: f32) {
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod ui;

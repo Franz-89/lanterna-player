@@ -8,13 +8,14 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
 
-use super::{Inner, theme};
+use crate::app::state::Inner;
 use crate::i18n;
 use crate::input::{self, Command, Key, Mods};
 use crate::platform::util;
+use crate::theme;
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
-pub(super) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
+pub(crate) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
     Some(match key {
         gdk::Key::space => Key::Space,
         gdk::Key::Return | gdk::Key::KP_Enter => Key::Enter,
@@ -57,7 +58,7 @@ fn mods_of(state: gdk::ModifierType) -> Mods {
 
 impl Inner {
     /// A key went down on the window. Returns whether it was used.
-    pub(super) fn on_key(
+    pub(crate) fn on_key(
         self: &Rc<Self>,
         key: gdk::Key,
         keycode: u32,
@@ -132,17 +133,17 @@ impl Inner {
             || w.is::<gtk::Popover>()
     }
 
-    pub(super) fn on_key_released(&self, keycode: u32) {
+    pub(crate) fn on_key_released(&self, keycode: u32) {
         self.s.borrow_mut().held.remove(&keycode);
     }
 
     /// The window lost the focus: its key releases will not arrive.
-    pub(super) fn forget_held_keys(&self) {
+    pub(crate) fn forget_held_keys(&self) {
         self.s.borrow_mut().held.clear();
     }
 
     /// The wheel: `delta` in steps (a notch is 1, positive is down) is the volume.
-    pub(super) fn on_wheel(self: &Rc<Self>, delta: f64) {
+    pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64) {
         self.activity();
         // Over an open panel the wheel scrolls it.
         if self.panel_wheel(delta) {
@@ -154,11 +155,11 @@ impl Inner {
         }
     }
 
-    pub(super) fn on_wheel_end(&self) {
+    pub(crate) fn on_wheel_end(&self) {
         self.s.borrow_mut().wheel.reset();
     }
 
-    pub(super) fn execute(self: &Rc<Self>, cmd: Command) {
+    pub(crate) fn execute(self: &Rc<Self>, cmd: Command) {
         let wanted = self.s.borrow().wanted;
         if !wanted && !input::works_without_media(cmd) {
             return;
@@ -326,7 +327,7 @@ impl Inner {
 
     /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
     /// playlist wraps round.
-    pub(super) fn can_step_file(&self, forward: bool) -> bool {
+    pub(crate) fn can_step_file(&self, forward: bool) -> bool {
         can_step(self.s.borrow().folder, self.controller.repeat(), forward)
     }
 
@@ -380,7 +381,7 @@ impl Inner {
                 let t = &subs[i];
                 self.controller.select_subtitle(Some(t.id));
                 self.s.borrow_mut().last_subtitle = Some(t.id);
-                Box::new(super::track_osd(i18n::subtitle_track, t))
+                Box::new(crate::tracks::subtitles::track_osd(i18n::subtitle_track, t))
             }
             None => {
                 if current.is_some() {
@@ -414,7 +415,10 @@ impl Inner {
         let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
         self.controller.select_audio(t.id);
         self.cast_tracks_changed();
-        self.osd(super::track_osd(i18n::audio_track, t), theme::OSD_HOLD);
+        self.osd(
+            crate::tracks::subtitles::track_osd(i18n::audio_track, t),
+            theme::OSD_HOLD,
+        );
     }
 
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
@@ -454,7 +458,7 @@ impl Inner {
     // ------------------------------------------------------------------ keyboard focus
 
     /// Takes the focus ring off the control that has it.
-    pub(super) fn focus_clear(&self) {
+    pub(crate) fn focus_clear(&self) {
         let Some(id) = self.s.borrow_mut().focus.take() else {
             return;
         };

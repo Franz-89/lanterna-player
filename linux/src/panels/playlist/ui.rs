@@ -6,13 +6,13 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::WidgetExt;
 
-use super::Inner;
+use crate::app::state::Inner;
 use crate::panels::panel::Panel;
 use crate::panels::playlist::{Outcome, PanelKey, PlaylistPanel};
 
 impl Inner {
     /// Ctrl+P and the menu: opens the playlist, or closes it when it is the panel showing.
-    pub(super) fn toggle_playlist(self: &Rc<Self>) {
+    pub(crate) fn toggle_playlist(self: &Rc<Self>) {
         let showing = self.panel_open()
             && self
                 .layer
@@ -53,7 +53,7 @@ impl Inner {
 
     /// Reads the playlist back from the player: its order, the file that plays and, while the panel
     /// is open, the rows. Called when a file loads and when the order changes.
-    pub(super) fn sync_playlist(self: &Rc<Self>) {
+    pub(crate) fn sync_playlist(self: &Rc<Self>) {
         let player = self.controller.player();
         let shuffled = player.as_ref().is_some_and(|p| p.is_shuffled());
         let list = player.and_then(|p| p.playlist());
@@ -73,7 +73,7 @@ impl Inner {
                 let mut s = self.s.borrow_mut();
                 if matches!(
                     s.panel_pressed,
-                    Some(super::panel_ui::PanelPart::Playlist(
+                    Some(crate::panels::ui::PanelPart::Playlist(
                         crate::panels::playlist::Part::File(_)
                     ))
                 ) {
@@ -86,7 +86,7 @@ impl Inner {
         self.sync_bar();
     }
 
-    pub(super) fn playlist_outcome(self: &Rc<Self>, outcome: Outcome) {
+    pub(crate) fn playlist_outcome(self: &Rc<Self>, outcome: Outcome) {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_panel(),
@@ -111,7 +111,7 @@ impl Inner {
 
     /// A key while the playlist panel is open. Only the keys of a list are taken; Space and Enter
     /// act on a row only once the keyboard ring is showing (otherwise Space keeps pausing).
-    pub(super) fn playlist_key(self: &Rc<Self>, key: gdk::Key, shift: bool, repeat: bool) -> bool {
+    pub(crate) fn playlist_key(self: &Rc<Self>, key: gdk::Key, shift: bool, repeat: bool) -> bool {
         let key = match key {
             gdk::Key::Up | gdk::Key::KP_Up => PanelKey::Line(-1),
             gdk::Key::Down | gdk::Key::KP_Down => PanelKey::Line(1),

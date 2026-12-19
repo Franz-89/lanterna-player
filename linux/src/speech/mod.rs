@@ -1,5 +1,5 @@
 //! Generated subtitles: the worker threads (download, recognition) and the plain data they report
-//! to the window. The window side lives in `ui/speech_ui.rs`; everything that needs no process or
+//! to the window. The window side lives in `speech/speech_ui.rs`; everything that needs no process or
 //! disk is in [`logic`].
 
 use std::collections::VecDeque;
@@ -332,7 +332,7 @@ pub enum TranslateEvent {
 }
 
 /// The queue between the worker threads and the window: events keep their order, and the window
-/// is woken once for a burst. `ui/speech_ui.rs` sets the waker; tests read the queue directly.
+/// is woken once for a burst. `speech/speech_ui.rs` sets the waker; tests read the queue directly.
 #[derive(Default)]
 pub struct Events {
     queue: Mutex<VecDeque<SpeechEvent>>,
@@ -445,5 +445,8 @@ impl Dirs {
     }
 }
 
+pub(crate) mod auto_translate_ui;
+pub(crate) mod speech_ui;
 #[cfg(test)]
 mod tests;
+pub(crate) mod translate_ui;

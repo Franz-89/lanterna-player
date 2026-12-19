@@ -11,7 +11,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
 
-use super::{Inner, alive};
+use crate::app::state::{Inner, alive};
 use crate::controls::model::AbLoop;
 use crate::input::Command;
 use crate::menus;
@@ -31,7 +31,7 @@ const NONE_I64: i64 = i64::MIN;
 /// so the empty state cannot stand for "none".
 const NO_DEVICE: &str = "\u{1}";
 
-pub(super) struct Menus {
+pub(crate) struct Menus {
     button: gtk::MenuButton,
     context: gtk::PopoverMenu,
     /// The list of TVs, opened at the cast button of the bar.
@@ -212,7 +212,7 @@ fn subtitles_dialog() -> gtk::FileDialog {
 
 impl Inner {
     /// Creates the actions, the context menu and the menu button of the header bar.
-    pub(super) fn install_menus(self: &Rc<Self>) {
+    pub(crate) fn install_menus(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         let actions = gio::SimpleActionGroup::new();
         let stateful = |name: &str, ty: &glib::VariantTy, initial: glib::Variant, run: Handler| {
@@ -543,7 +543,7 @@ impl Inner {
     }
 
     /// Applies the interface language to the menu button and rebuilds the menu texts.
-    pub(super) fn relabel_menus(self: &Rc<Self>) {
+    pub(crate) fn relabel_menus(self: &Rc<Self>) {
         let Some(menus) = self.menus.get() else {
             return;
         };
@@ -567,7 +567,7 @@ impl Inner {
     }
 
     /// Rebuilds the model from the player, and the states of the radio actions with it.
-    pub(super) fn refresh_menu(self: &Rc<Self>) {
+    pub(crate) fn refresh_menu(self: &Rc<Self>) {
         let Some(menus) = self.menus.get() else {
             return;
         };
@@ -716,7 +716,7 @@ impl Inner {
     }
 
     /// Rebuilds the list of TVs (the popover of the cast button) from what is known now.
-    pub(super) fn refresh_cast_menu(self: &Rc<Self>) {
+    pub(crate) fn refresh_cast_menu(self: &Rc<Self>) {
         let Some(menus) = self.menus.get() else {
             return;
         };
@@ -725,7 +725,7 @@ impl Inner {
     }
 
     /// Opens the list of TVs at the cast button (`at`: its rectangle in overlay coordinates).
-    pub(super) fn popup_cast_menu(self: &Rc<Self>, at: gdk::Rectangle) {
+    pub(crate) fn popup_cast_menu(self: &Rc<Self>, at: gdk::Rectangle) {
         let Some(menus) = self.menus.get() else {
             return;
         };
@@ -749,7 +749,7 @@ impl Inner {
     }
 
     /// The keyboard way in (Shift+F10, the Menu key): at the pointer, or the middle of the video.
-    pub(super) fn popup_context_menu_from_keyboard(self: &Rc<Self>) {
+    pub(crate) fn popup_context_menu_from_keyboard(self: &Rc<Self>) {
         let at = self.s.borrow().mouse;
         let (x, y) = at.map_or(
             (
@@ -770,7 +770,7 @@ impl Inner {
         else {
             return false;
         };
-        let render = super::track_osd(i18n::audio_track, t);
+        let render = crate::tracks::subtitles::track_osd(i18n::audio_track, t);
         self.controller.select_audio(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
@@ -789,7 +789,7 @@ impl Inner {
                     return false;
                 };
                 self.s.borrow_mut().last_subtitle = Some(id);
-                Box::new(super::track_osd(i18n::subtitle_track, t))
+                Box::new(crate::tracks::subtitles::track_osd(i18n::subtitle_track, t))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {
@@ -807,7 +807,7 @@ impl Inner {
     }
 
     /// A new file: an open menu describes the old one, so it closes and the next starts afresh.
-    pub(super) fn menus_file_changed(self: &Rc<Self>) {
+    pub(crate) fn menus_file_changed(self: &Rc<Self>) {
         if let Some(menus) = self.menus.get() {
             menus.context.popdown();
             if let Some(p) = menus.button.popover() {
