@@ -5,8 +5,11 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::WindowsAndMessaging::{HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, WINDOW_EX_STYLE, WINDOW_STYLE};
-use windows::core::PCWSTR;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+};
+use windows::core::{Error, PCWSTR};
 
 pub fn load_icon(hinst: HINSTANCE, cx: i32, cy: i32) -> HICON {
     // SAFETY: resource id 1 is the icon embedded by build.rs.
@@ -80,4 +83,40 @@ pub fn outer_size_for_client(client_px: (i32, i32), style: WINDOW_STYLE, ex_styl
     // SAFETY: valid RECT for the call.
     unsafe { AdjustWindowRectExForDpi(&mut r, style, false, ex_style, dpi)? };
     Ok((r.right - r.left, r.bottom - r.top))
+}
+
+/// Validates the update region of `hwnd` for a `WM_PAINT`: the window draws through composition, so the
+/// message only needs to be satisfied.
+pub fn validate_paint(hwnd: HWND) {
+    let mut paint = PAINTSTRUCT::default();
+    // SAFETY: a valid structure for the pair of calls, made while handling the window's paint message.
+    unsafe {
+        BeginPaint(hwnd, &mut paint);
+        let _ = EndPaint(hwnd, &paint);
+    }
+}
+
+/// Runs the thread's message loop until `WM_QUIT`. Every message first goes to `intercept`, which returns true
+/// when it handled the message and the message must not be translated and dispatched. Returns the error
+/// when `GetMessageW` fails.
+pub fn run_message_loop(mut intercept: impl FnMut(&MSG) -> bool) -> windows::core::Result<()> {
+    let mut msg = MSG::default();
+    loop {
+        // SAFETY: standard message loop of the thread.
+        let received = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
+        if received < 0 {
+            return Err(Error::from_thread());
+        }
+        if received == 0 {
+            return Ok(());
+        }
+        if intercept(&msg) {
+            continue;
+        }
+        // SAFETY: the message was just received.
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }

@@ -190,31 +190,18 @@ pub(crate) fn run_window(
         ui.focus_page();
         ui.paint()
     });
-    let mut msg = MSG::default();
-    let mut loop_error = None;
-    loop {
-        let received = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
-        if received <= 0 {
-            if received < 0 {
-                loop_error = Some(Error::from_thread());
-            }
-            break;
-        }
+    let loop_error = lanterna_kit::window::run_message_loop(|msg| {
         if msg.message == WM_LBUTTONDOWN {
             with_ui(|ui| ui.keyboard_focus = false);
         }
         let mut handled = false;
         dispatch(|ui| {
-            handled = ui.keyboard(&msg)?;
+            handled = ui.keyboard(msg)?;
             Ok(())
         });
-        if !handled {
-            unsafe {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-    }
+        handled
+    })
+    .err();
     let ui = UI
         .with(|cell| cell.borrow_mut().take())
         .expect("the setup window owns its UI state");

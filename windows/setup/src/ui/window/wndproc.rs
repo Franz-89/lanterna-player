@@ -9,7 +9,7 @@ use super::EX_STYLE;
 use std::cell::RefCell;
 use lanterna_kit::window::{client_size, dpi_of};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
@@ -154,11 +154,7 @@ pub(crate) fn dispatch(f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
 pub(crate) unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            unsafe {
-                BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-            }
+            lanterna_kit::window::validate_paint(hwnd);
             dispatch(Ui::paint);
         }
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => dispatch(|ui| ui.build_scene(false)),

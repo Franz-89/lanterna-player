@@ -40,7 +40,7 @@ use lanterna_kit::strings::{self};
 use lanterna_kit::window::{dpi_of, load_icon, style_frame};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use lanterna_kit::window::outer_size_for_client;
@@ -95,12 +95,7 @@ const SS_NOTIFY: u32 = 0x0100;
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            // SAFETY: validates the update region; the drawing goes through composition.
-            unsafe {
-                BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-            }
+            lanterna_kit::window::validate_paint(hwnd);
             dispatch(Dialog::paint);
         }
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => dispatch(Dialog::paint),
@@ -446,25 +441,12 @@ fn destroy_unrun(hwnd: HWND) {
 
 /// Runs the messages of the dialog until its window is gone.
 fn run_loop() {
-    let mut msg = MSG::default();
-    loop {
-        // SAFETY: standard message loop of the thread.
-        let received = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
-        if received <= 0 {
-            break;
-        }
+    let _ = lanterna_kit::window::run_message_loop(|msg| {
         if msg.message == WM_LBUTTONDOWN {
             with_dialog(|d| d.keyboard_focus = false);
         }
-        if msg.message == WM_KEYDOWN && handle_key(&msg) {
-            continue;
-        }
-        // SAFETY: the message was just received.
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+        msg.message == WM_KEYDOWN && handle_key(msg)
+    });
 }
 
 fn handle_key(msg: &MSG) -> bool {
