@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, COINIT_APARTMENTTHREADED, CoTaskMemFree};
 use lanterna_kit::platform::com::Apartment;
@@ -12,9 +12,6 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
 use crate::platform::util::wide;
 use crate::strings;
-
-/// Subtitle formats mpv reads.
-const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
 /// Path picked in the dialog, waiting for the UI thread to collect it.
 static PICKED: Mutex<Option<(PickKind, PathBuf)>> = Mutex::new(None);
