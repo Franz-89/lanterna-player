@@ -105,7 +105,7 @@ import Testing
     /// has to be among them.
     @Test func infoPlistCoversEveryMediaExtension() throws {
         let plistURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Info.plist")
         let plist = try #require(NSDictionary(contentsOf: plistURL) as? [String: Any])
         let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
@@ -132,7 +132,7 @@ import Testing
     /// the Windows app and the folder playlist use, so the two cannot drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("core/src/media/formats.rs")
         let source = try String(contentsOf: coreURL, encoding: .utf8)
         func list(_ name: String) throws -> [String] {
@@ -149,7 +149,7 @@ import Testing
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
     @Test func audioDocumentTypeMirrorsTheVideoOne() throws {
         let plistURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Info.plist")
         let plist = try #require(NSDictionary(contentsOf: plistURL) as? [String: Any])
         let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
