@@ -31,6 +31,12 @@ function Press-With($mod, $vk) {
 }
 function Clear-Ctrl { [NI]::KeyEvent(0x11, $false) }
 function Ctrl-Wheel($d) { if (-not (Foreground-Is-Ours)) { [void](Focus-Win $script:KeyHwnd) }; [NI]::KeyEvent(0x11, $true); Start-Sleep -Milliseconds 40; Wheel $d; Start-Sleep -Milliseconds 40; [NI]::KeyEvent(0x11, $false); Start-Sleep -Milliseconds 150 }
+# Presses at ($X, $Y), drags 400 px to the left in ten quick steps and releases while still moving.
+function Invoke-Flick($Hwnd, $X, $Y, [int]$AfterReleaseMs) {
+  Move-Client $Hwnd $X $Y; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
+  foreach ($i in 1..10) { Move-Client $Hwnd ($X - 40 * $i) $Y; Start-Sleep -Milliseconds 16 }
+  [NI]::Button($false); Start-Sleep -Milliseconds $AfterReleaseMs
+}
 function Show-Controls($h) { Wiggle $h 500 400; Start-Sleep -Milliseconds 400 }
 function Compass-Center($h) { $c = Get-Client $h; $s = [NI]::GetDpiForWindow([IntPtr]$h) / 96.0; @([int]($c.W - 44 * $s), [int](44 * $s)) }
 function Counters([string]$when) {
@@ -73,18 +79,14 @@ try {
   $hd = Heading $root; Check "drag right brings it back (got $hd)" ($hd -le 2 -or $hd -ge 358)
 
   # flick: release while moving, then the view keeps turning for a moment and stops
-  Move-Client $h $x0 $y; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
-  foreach ($i in 1..10) { Move-Client $h ($x0 - 40 * $i) $y; Start-Sleep -Milliseconds 16 }
-  [NI]::Button($false); Start-Sleep -Milliseconds 30
+  Invoke-Flick $h $x0 $y 30
   $atRelease = Heading $root; Start-Sleep -Milliseconds 1800
   $later = Heading $root; Start-Sleep -Milliseconds 400; $later2 = Heading $root
   Check "inertia continues after release (release $atRelease, later $later)" ((Diff360 $atRelease $later) -ge 5)
   Check "inertia stops (heading stable: $later / $later2)" ($later -eq $later2)
   Shot $h "$Shots\3-after-inertia.png"
   # a new drag cancels inertia
-  Move-Client $h $x0 $y; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
-  foreach ($i in 1..10) { Move-Client $h ($x0 - 40 * $i) $y; Start-Sleep -Milliseconds 16 }
-  [NI]::Button($false); Start-Sleep -Milliseconds 20
+  Invoke-Flick $h $x0 $y 20
   Press 0x41; $a1 = Heading $root; Start-Sleep -Milliseconds 400; $a2 = Heading $root
   Check "a key press cancels inertia ($a1 -> $a2)" ((Diff360 $a1 $a2) -le 1)
   Press 0x52; Start-Sleep -Milliseconds 600
