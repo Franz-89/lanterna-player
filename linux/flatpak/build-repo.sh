@@ -143,8 +143,10 @@ if [ "$VERIFY" -eq 1 ]; then
   gpg --homedir "$WRONG_HOME" --batch --passphrase '' \
     --quick-gen-key 'test <test@invalid>' rsa2048 sign never 2>/dev/null
   gpg --homedir "$WRONG_HOME" --export > "$WRONG_HOME/wrong.gpg"
-  flatpak remote-add --user --gpg-import="$WRONG_HOME/wrong.gpg" lanterna-wrongkey "$URL"
-  if flatpak remote-info --user --arch="${ARCHES[0]}" lanterna-wrongkey "$APP_ID//$BRANCH" >/dev/null 2>&1; then
+  # flatpak checks the signed summary already when the remote is added, so the
+  # rejection can come from remote-add or, failing that, from remote-info.
+  if flatpak remote-add --user --gpg-import="$WRONG_HOME/wrong.gpg" lanterna-wrongkey "$URL" >/dev/null 2>&1 &&
+     flatpak remote-info --user --arch="${ARCHES[0]}" lanterna-wrongkey "$APP_ID//$BRANCH" >/dev/null 2>&1; then
     die "verification is not effective: a wrong key was accepted"
   fi
   echo "  ok: a wrong key is rejected"
