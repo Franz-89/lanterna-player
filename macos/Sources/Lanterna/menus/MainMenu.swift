@@ -527,8 +527,3 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         controls.osd(Strings.volume(clamped))
     }
 }
-
-/// Subtitle file extensions the "Carica sottotitoli…" panel offers.
-enum SubtitleFiles {
-    static let extensions = ["srt", "ass", "ssa", "sub", "vtt", "idx", "sup"]
-}
