@@ -19,7 +19,7 @@ impl Shared {
             let path = PathBuf::from(&request.path);
             let slot: ControllerSlot = Arc::new(Mutex::new(None));
             let cancel = Arc::new(AtomicBool::new(false));
-            let recasts = Arc::new(Recasts::default());
+            let recasts = Recasts::new();
             let prefs = CastPrefs {
                 quality: request.quality.into(),
                 audio_track: request.audio_track,
@@ -230,23 +230,6 @@ impl Shared {
 
     /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`.
     pub(super) fn disconnect_within(&self, controller: Arc<CastController>, limit: Duration) {
-        let (tx, rx) = channel();
-        let ticket = StopTicket::new(&self.stops_in_flight);
-        let keep = Arc::clone(&controller);
-        let spawned = std::thread::Builder::new().name("lanterna-cast-stop".into()).spawn(move || {
-            let _ticket = ticket;
-            controller.disconnect();
-            let _ = tx.send(());
-        });
-        match spawned {
-            Ok(_) => {
-                let _ = rx.recv_timeout(limit);
-            }
-            Err(e) => {
-                log::warn!("cast: cannot start the stop thread: {e}");
-                std::mem::forget(keep);
-            }
-        }
+        jobs::disconnect_within(controller, limit, || StopTicket::new(&self.stops_in_flight));
     }
 }
-

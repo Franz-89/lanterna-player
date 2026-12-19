@@ -7,6 +7,7 @@ pub mod controller;
 pub mod device;
 pub mod discovery;
 pub mod http;
+pub mod jobs;
 pub mod machine;
 pub mod media;
 pub mod plan;
