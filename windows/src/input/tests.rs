@@ -1,3 +1,25 @@
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use crate::strings;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SNAPSHOT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_PRIOR;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_PLUS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_MINUS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_NEXT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_F10;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_F1;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_BACK;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_APPS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD;
 use super::*;
 
 fn key(c: char) -> VIRTUAL_KEY {
