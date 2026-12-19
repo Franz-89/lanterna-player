@@ -59,13 +59,6 @@ impl Ui {
     /// What lies under a client-pixel point while the shortcuts panel is shown: `None` outside the panel.
     pub fn shortcuts_hit(&self, x_px: i32, y_px: i32) -> Option<Option<shortcuts_panel::Part>> {
         let p = self.shortcuts_ref()?;
-        let r = self.settings_rect_px();
-        if !r.contains(x_px as f32, y_px as f32) {
-            return None;
-        }
-        Some(p.hit(
-            (x_px as f32 - r.x) / self.scale,
-            (y_px as f32 - r.y) / self.scale,
-        ))
+        self.overlay_hit(x_px, y_px, |x, y| p.hit(x, y))
     }
 }

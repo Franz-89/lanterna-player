@@ -88,23 +88,40 @@ impl Ui {
         Rect::new((self.client_px.0 as f32 - w - inset).round(), inset, w, (self.client_px.1 as f32 - 2.0 * inset).max(0.0))
     }
 
+    /// A client-pixel point in the overlay's own coordinates (dip, origin at the panel's corner).
+    pub fn overlay_local_point(&self, x_px: i32, y_px: i32) -> (f32, f32) {
+        let r = self.settings_rect_px();
+        ((x_px as f32 - r.x) / self.scale, (y_px as f32 - r.y) / self.scale)
+    }
+
+    /// Runs the panel's own hit test for a client-pixel point: `None` outside the overlay, otherwise what
+    /// `hit` finds at the panel-local position.
+    pub fn overlay_hit<T>(&self, x_px: i32, y_px: i32, hit: impl FnOnce(f32, f32) -> Option<T>) -> Option<Option<T>> {
+        if !self.settings_rect_px().contains(x_px as f32, y_px as f32) {
+            return None;
+        }
+        let (x, y) = self.overlay_local_point(x_px, y_px);
+        Some(hit(x, y))
+    }
+
+    /// Panel-local rectangle (dip) converted to client pixels.
+    pub fn overlay_rect_to_px(&self, r: Rect) -> Rect {
+        let origin = self.settings_rect_px();
+        let k = self.scale;
+        Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k)
+    }
+
     /// What lies under a client-pixel point while the overlay is open: `None` outside the panel.
     pub fn settings_hit(&self, x_px: i32, y_px: i32) -> Option<Option<Part>> {
         let s = self.settings.as_ref()?;
-        let r = self.settings_rect_px();
-        if !r.contains(x_px as f32, y_px as f32) {
-            return None;
-        }
-        Some(s.model.hit((x_px as f32 - r.x) / self.scale, (y_px as f32 - r.y) / self.scale))
+        self.overlay_hit(x_px, y_px, |x, y| s.model.hit(x, y))
     }
 
     /// Panel-local rectangle of a part, converted to client pixels.
     #[cfg(test)]
     pub fn settings_part_rect_px(&self, part: Part) -> Option<Rect> {
         let s = self.settings.as_ref()?;
-        let origin = self.settings_rect_px();
         let r = s.model.parts().into_iter().find(|(p, _)| *p == part)?.1;
-        let k = self.scale;
-        Some(Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k))
+        Some(self.overlay_rect_to_px(r))
     }
 }

@@ -32,8 +32,6 @@ impl Ui {
 
     pub fn playlist_hit(&self, x_px: i32, y_px: i32) -> Option<Option<playlist_panel::Part>> {
         let panel = self.playlist_ref()?;
-        let r = self.settings_rect_px();
-        let (x, y) = (x_px as f32, y_px as f32);
-        r.contains(x, y).then(|| panel.hit((x - r.x) / self.scale, (y - r.y) / self.scale))
+        self.overlay_hit(x_px, y_px, |x, y| panel.hit(x, y))
     }
 }

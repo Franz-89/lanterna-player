@@ -12,11 +12,9 @@ impl App {
             let ui = self.ui.as_ref()?;
             let panel = &ui.settings.as_ref()?.model;
             let (info, local_rect) = settings_elem_info(panel, id)?;
-            let origin = ui.settings_rect_px();
-            let k = self.scale;
             let rect_px = match local_rect {
-                Some(r) => Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k),
-                None => origin,
+                Some(r) => ui.overlay_rect_to_px(r),
+                None => ui.settings_rect_px(),
             };
             (info, rect_px)
         };

@@ -10,15 +10,14 @@ impl App {
     /// The list entry under a client-pixel point of the About panel.
     pub(crate) fn about_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
         let a = self.about_ref()?;
-        let r = self.ui.as_ref()?.settings_rect_px();
-        let (lx, ly) = ((x as f32 - r.x) / self.scale, (y as f32 - r.y) / self.scale);
+        let (lx, ly) = self.ui.as_ref()?.overlay_local_point(x, y);
         (0..a.item_texts().len()).find(|i| a.item_rect(*i).contains(lx, ly) && a.is_visible(a.item_rect(*i))).map(ElemId::AboutItem)
     }
 
     pub(crate) fn about_info(&mut self, id: ElemId) -> Option<Info> {
         let ui = self.ui.as_ref()?;
         let a = ui.settings.as_ref()?.about.as_ref()?;
-        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let to_screen = |r: Rect| self.screen_rect(ui.overlay_rect_to_px(r));
         let spec = match id {
             ElemId::AboutPane => {
                 let mut i = Info::new(strings::menu_about(), Role::Pane, "AboutPanel");

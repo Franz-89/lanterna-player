@@ -3,7 +3,6 @@
 use crate::draw::Ui;
 use crate::panels::about::about_panel::{self, AboutPanel};
 use crate::panels::settings::settings_panel::SettingsPanel;
-use crate::platform::util::Rect;
 use crate::draw::gfx::Result;
 use crate::draw::SettingsUi;
 
@@ -43,17 +42,6 @@ impl Ui {
     /// What lies under a client-pixel point while the About panel is shown: `None` outside the panel.
     pub fn about_hit(&self, x_px: i32, y_px: i32) -> Option<Option<about_panel::Part>> {
         let a = self.settings.as_ref()?.about.as_ref()?;
-        let r = self.settings_rect_px();
-        if !r.contains(x_px as f32, y_px as f32) {
-            return None;
-        }
-        Some(a.hit((x_px as f32 - r.x) / self.scale, (y_px as f32 - r.y) / self.scale))
-    }
-
-    /// Panel-local rectangle (dip) converted to client pixels.
-    pub fn about_local_to_px(&self, r: Rect) -> Rect {
-        let origin = self.settings_rect_px();
-        let k = self.scale;
-        Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k)
+        self.overlay_hit(x_px, y_px, |x, y| a.hit(x, y))
     }
 }
