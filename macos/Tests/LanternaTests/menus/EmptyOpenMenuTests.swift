@@ -100,15 +100,21 @@ import Testing
 }
 
 @Suite struct FileAssociationTests {
-    /// Every extension Lanterna opens must be reachable from a type listed in Info.plist, else Finder's
-    /// "Open With" would miss it. The plist lists UTIs, so each extension's UTI (or one it conforms to)
-    /// has to be among them.
-    @Test func infoPlistCoversEveryMediaExtension() throws {
-        let plistURL = URL(fileURLWithPath: #filePath)
+    /// The app's Info.plist and its `CFBundleDocumentTypes`, found from this file's place in the package.
+    private func infoPlistDocumentTypes(file: String = #filePath) throws -> (plist: [String: Any], documentTypes: [[String: Any]]) {
+        let plistURL = URL(fileURLWithPath: file)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Info.plist")
         let plist = try #require(NSDictionary(contentsOf: plistURL) as? [String: Any])
         let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
+        return (plist, docTypes)
+    }
+
+    /// Every extension Lanterna opens must be reachable from a type listed in Info.plist, else Finder's
+    /// "Open With" would miss it. The plist lists UTIs, so each extension's UTI (or one it conforms to)
+    /// has to be among them.
+    @Test func infoPlistCoversEveryMediaExtension() throws {
+        let (plist, docTypes) = try infoPlistDocumentTypes()
         let listed = Set(docTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] })
         let declarations = plist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
         let imported = declarations.compactMap { $0["UTTypeIdentifier"] as? String }
@@ -148,11 +154,7 @@ import Testing
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
     @Test func audioDocumentTypeMirrorsTheVideoOne() throws {
-        let plistURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Info.plist")
-        let plist = try #require(NSDictionary(contentsOf: plistURL) as? [String: Any])
-        let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
+        let (plist, docTypes) = try infoPlistDocumentTypes()
         let video = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "Video" })
         let audio = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "Audio" })
         #expect(audio["CFBundleTypeRole"] as? String == video["CFBundleTypeRole"] as? String)
