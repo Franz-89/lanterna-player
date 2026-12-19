@@ -322,7 +322,7 @@ modules:
       - install -Dm644 linux/flatpak/licenses-README.txt /app/share/lanterna/licenses/README.txt
       - install -Dm644 linux/flatpak/THIRD-PARTY-NOTICES.txt /app/share/lanterna/THIRD-PARTY-NOTICES.txt
       # Lanterna's own licence (GPL-3.0-or-later), where Flatpak apps keep theirs.
-      - install -Dm644 LICENSE /app/share/licenses/io.github.franz_89.Lanterna/LICENSE
+      - install -Dm644 LICENSE /app/share/licenses/io.github.franz_89.lanterna-player/LICENSE
       # The copyright notices and licence texts of the Rust crates linked into the executable, read from the
       # vendored sources of cargo-sources.json. The build fails if the file is not written or is empty.
       - python3 -I tools/gen-rust-notices.py --offline --manifest-path linux/Cargo.toml --target "$(uname -m)-unknown-linux-gnu" --out linux/target/THIRD-PARTY-RUST.txt

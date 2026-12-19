@@ -328,7 +328,7 @@ jobs:
           ref=$(ostree refs --repo="$repo" | grep '^app/' | head -n 1)
           listing=$(ostree ls --repo="$repo" -R "$ref" /files/share)
           grep -E 'licenses|THIRD-PARTY' <<< "$listing" || true
-          for name in 'licenses/io.github.franz_89.Lanterna/LICENSE' 'lanterna/THIRD-PARTY-NOTICES.txt' 'lanterna/THIRD-PARTY-RUST.txt'; do
+          for name in 'licenses/io.github.franz_89.lanterna-player/LICENSE' 'lanterna/THIRD-PARTY-NOTICES.txt' 'lanterna/THIRD-PARTY-RUST.txt'; do
             if ! grep -q "/files/share/$name\$" <<< "$listing"; then
               echo "::error::$name is missing from the Flatpak bundle"
               exit 1

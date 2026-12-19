@@ -9,7 +9,7 @@ PipeWire, PulseAudio, glibc) are part of the GNOME 51 Flatpak runtime (org.gnome
 licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable
 (gtk4, libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) have their copyright
 notices and licence texts in THIRD-PARTY-RUST.txt, next to THIRD-PARTY-NOTICES.txt. Lanterna's own licence
-(GPL-3.0-or-later) is the file LICENSE in /app/share/licenses/io.github.franz_89.Lanterna/.
+(GPL-3.0-or-later) is the file LICENSE in /app/share/licenses/io.github.franz_89.lanterna-player/.
 
 Component (licence)                                      Source
 mpv 0.42.0 (LGPL-2.1-or-later, -Dgpl=false)              https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
