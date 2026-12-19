@@ -24,6 +24,7 @@ pub use video360::{dji, horizon, insta360, look, projection, view360};
 #[cfg(feature = "https-download")]
 pub use common::download;
 use common::util;
+pub use common::window_geometry;
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};

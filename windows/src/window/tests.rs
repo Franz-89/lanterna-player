@@ -1,16 +1,5 @@
 use super::*;
 
-#[test]
-fn fits_video_into_seventy_percent_of_the_screen() {
-    // 4K work area, 1080p video: width-limited by height 2080*0.7/1080.
-    let (w, h) = fit_client_size((1920, 1080), (3840, 2000), 0.7, (720, 405));
-    assert_eq!((w, h), (2489, 1400));
-    assert!((w as f32 / h as f32 - 16.0 / 9.0).abs() < 0.01);
-    // Portrait video is limited by height.
-    let (w, h) = fit_client_size((1080, 1920), (3840, 2000), 0.7, (720, 405));
-    assert!(h <= 1400 && w < h);
-}
-
 fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
     RECT { left: l, top: t, right: r, bottom: b }
 }
@@ -44,12 +33,4 @@ fn placement_preserves_the_center_unless_it_hits_a_work_area_edge() {
     assert_eq!(place_around_center((-500, 80), outer, work), (-700, 40));
     assert_eq!(place_around_center((-500, 800), outer, work), (-700, 540));
     assert_eq!(place_around_center((-950, 800), outer, work), (-1000, 540));
-}
-
-#[test]
-fn small_screens_and_tiny_videos_respect_the_minimum() {
-    let (w, h) = fit_client_size((160, 90), (3840, 2000), 0.7, (720, 405));
-    assert!(w >= 720 && h >= 405);
-    let (w, h) = fit_client_size((1920, 1080), (800, 500), 0.7, (720, 405));
-    assert!(w <= 800 && h <= 500);
 }
