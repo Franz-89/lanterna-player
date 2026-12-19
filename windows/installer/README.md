@@ -29,7 +29,7 @@ Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's st
 Everything goes under `HKCU` and is removed on uninstall:
 
 - ProgID `Lanterna.VideoFile` with icon and `"<install dir>\lanterna.exe" "%1"` as the open command;
-- `OpenWithProgids` entries for the video extensions listed in `core/src/formats.rs`, so Lanterna appears in "Open with";
+- `OpenWithProgids` entries for the video extensions listed in `core/src/media/formats.rs`, so Lanterna appears in "Open with";
 - `Software\Classes\Applications\lanterna.exe`, `Capabilities` and a `RegisteredApplications` value, so Lanterna appears in Windows Default Apps.
 
 It never changes the user's default apps (`UserChoice`): the user chooses Lanterna in Settings.
@@ -55,7 +55,7 @@ Both are removed on uninstall. Never ship a GPL libmpv build.
 
 Run `powershell -File windows\installer\test-install.ps1`. It builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
 
-- install (files, licences, uninstaller, version in the uninstall entry), shortcuts and AppUserModelID, registration of ProgIDs, `OpenWithProgids`, `SupportedTypes`, Capabilities, `AutoUpdate` and `Language` for every extension in `core/src/formats.rs`;
+- install (files, licences, uninstaller, version in the uninstall entry), shortcuts and AppUserModelID, registration of ProgIDs, `OpenWithProgids`, `SupportedTypes`, Capabilities, `AutoUpdate` and `Language` for every extension in `core/src/media/formats.rs`;
 - launch of the sandbox `lanterna.exe` with the registered command (`--profile-dir` in a temp folder), and its closing by PID;
 - upgrade over the running app (closed by Restart Manager, version updated, user data kept, `AutoUpdate = 0` and the absent desktop shortcut kept, unrelated file in the folder kept);
 - uninstall (files, shortcut and registry removed, other programs' `.ext` keys and user data kept);

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Which files count as media: the open panel's filters and the choice among dropped files.
 enum MediaFiles {
-    /// The core's lists (`core/src/formats.rs`, also used by the folder playlist), lowercase without the dot.
+    /// The core's lists (`core/src/media/formats.rs`, also used by the folder playlist), lowercase without the dot.
     static let videoExtensions: [String] = LanternaCore.videoExtensions()
     static let audioExtensions: [String] = LanternaCore.audioExtensions()
 

@@ -112,7 +112,7 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
 }
 
 /// The shader, built into the crate.
-pub(crate) const SHADER_SOURCE: &str = include_str!("../shaders/equirect.glsl");
+pub(crate) const SHADER_SOURCE: &str = include_str!("../../shaders/equirect.glsl");
 
 /// Writes the shader under `<data_dir>/shaders` (only when missing or different) and returns the
 /// path in the form mpv takes (forward slashes).

@@ -240,7 +240,7 @@ pub struct Projection {
     pub lenses: Option<DualFisheye>,
 }
 
-/// One fisheye lens of a dual-fisheye frame (see `core/src/projection.rs`): positions are normalised
+/// One fisheye lens of a dual-fisheye frame (see `core/src/video360/projection.rs`): positions are normalised
 /// over the whole side-by-side frame, angles are degrees.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FisheyeLens {
