@@ -2,14 +2,13 @@
 # starts DoDragDrop from a real mouse-down (SendInput) and releases over the player. PASS/FAIL per case.
 param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe")
 . "$PSScriptRoot\Input.ps1"
+. "$PSScriptRoot\Harness.ps1"
 $Exe = (Resolve-Path $Exe).Path
 $samples = (Resolve-Path "$PSScriptRoot\..\..\samples").Path
 $drop = "$samples\h264-1080p.mp4"; $other = "$samples\multi-audio-subs.mkv"
 $bin = "$PSScriptRoot\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
 $harness = "$bin\DragSource.exe"
-if (-not (Test-Path $harness) -or (Get-Item $harness).LastWriteTime -lt (Get-Item "$PSScriptRoot\harness\DragSource.cs").LastWriteTime) {
-  & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:exe -out:$harness -r:System.Windows.Forms.dll -r:System.Drawing.dll "$PSScriptRoot\harness\DragSource.cs"
-}
+Build-CSharpHarness "$PSScriptRoot\harness\DragSource.cs" $harness "exe" @("System.Windows.Forms.dll", "System.Drawing.dll")
 $profile = Join-Path $env:TEMP "lanterna-drop-profile-$PID"
 
 function Run-Harness([int]$x, [int]$y, [bool]$self) {

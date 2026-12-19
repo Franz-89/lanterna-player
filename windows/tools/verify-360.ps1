@@ -2,9 +2,7 @@
 param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe", [string]$Sample = "C:\WebDev\lanterna\samples",
       [string]$Shots = "$PSScriptRoot\screenshots\360")
 . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$UIA = [System.Windows.Automation.AutomationElement]; $Scope = [System.Windows.Automation.TreeScope]
-function Child($root, [string]$id) { $root.FindFirst($Scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::AutomationIdProperty), $id)) }
+. "$PSScriptRoot\Uia.ps1"
 function Compass($root) { Child $root "Compass" }
 function Heading($root) {
   $c = Compass $root; if (-not $c) { return $null }

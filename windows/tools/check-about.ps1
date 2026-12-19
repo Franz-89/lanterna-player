@@ -5,12 +5,7 @@
 param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe", [string]$Sample = "C:\WebDev\lanterna\samples",
       [int[]]$Dpis = @(0, 96, 144), [string]$Out = "$PSScriptRoot\screenshots\about")
 . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$UIA = [System.Windows.Automation.AutomationElement]; $Scope = [System.Windows.Automation.TreeScope]
-function Child($root, [string]$id) {
-  $c = New-Object System.Windows.Automation.PropertyCondition ($UIA::AutomationIdProperty), $id
-  $root.FindFirst($Scope::Descendants, $c)
-}
+. "$PSScriptRoot\Uia.ps1"
 function Invoke-Pattern($el) { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) }
 $DOWN = 0x28; $ENTER = 0x0D; $ESC = 0x1B; $END = 0x23; $KHOME = 0x24; $TAB = 0x09
 $Exe = (Resolve-Path $Exe).Path
