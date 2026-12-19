@@ -406,3 +406,57 @@ fn osmo_360_calibration(side: f64) -> lanterna_core::video360::dji::Calibration 
         ],
     }
 }
+
+/// Runs `glslangValidator` (the Khronos reference GLSL front end) on `body` behind the same header
+/// `GlSphere::compile` puts in front of it, for the desktop GL and the GLES variant. Returns the
+/// validator's messages on failure, `None` when it is not installed.
+fn validate_glsl(stage: &str, body: &str, dir: &Path) -> Option<Result<(), String>> {
+    let headers = [
+        ("gl", "#version 150\n"),
+        (
+            "es",
+            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n",
+        ),
+    ];
+    for (name, header) in headers {
+        let file = dir.join(format!("{name}.{stage}"));
+        std::fs::write(&file, format!("{header}{body}")).unwrap();
+        let out = match std::process::Command::new("glslangValidator")
+            .arg(&file)
+            .output()
+        {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        if !out.status.success() {
+            return Some(Err(format!(
+                "{name} variant: {}",
+                String::from_utf8_lossy(&out.stdout)
+            )));
+        }
+    }
+    Some(Ok(()))
+}
+
+/// Every GLSL string the sphere pass hands to the GL driver must compile; a Rust keyword or any
+/// other slip in the text otherwise only shows at run time, as a 360 video drawn flat. CI installs
+/// `glslang` (Fedora) so the check always runs there; locally it is skipped when the tool is absent.
+#[test]
+fn sphere_shaders_are_valid_glsl() {
+    use super::shaders::{FRAGMENT_SOURCE, VERTEX_SOURCE};
+    let dir = tempfile::tempdir().unwrap();
+    for (stage, body) in [("vert", VERTEX_SOURCE), ("frag", FRAGMENT_SOURCE)] {
+        match validate_glsl(stage, body, dir.path()) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => panic!("{stage} shader does not compile:\n{e}"),
+            None if std::env::var_os("CI").is_some() => {
+                panic!("glslangValidator is not installed (CI must have it)")
+            }
+            None => {
+                eprintln!("glslangValidator not installed: shader check skipped");
+                return;
+            }
+        }
+    }
+}
