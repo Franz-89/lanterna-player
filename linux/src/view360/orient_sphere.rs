@@ -7,7 +7,7 @@ use gtk::prelude::*;
 use gtk::{graphene, gsk};
 
 use crate::controls::layout::Rect;
-use crate::draw::paint::{Align, Font, Painter, graphene_rect, rgba};
+use crate::draw::paint::{Align, Font, Painter, graphene_rect, line, rgba};
 use crate::i18n;
 use crate::theme::{self, Color};
 
@@ -89,15 +89,6 @@ fn circle(view: &OrientView, point: impl Fn(f32) -> [f32; 3], n: usize) -> Vec<(
         .map(|i| project(view, point(i as f32 / n as f32 * std::f32::consts::TAU)))
         .collect();
     pts.windows(2).map(|w| (w[0], w[1])).collect()
-}
-
-/// Straight line from `a` to `b` with flat ends, as Direct2D draws it on Windows.
-fn line(p: &Painter, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
-    let path = gsk::PathBuilder::new();
-    path.move_to(a.0, a.1);
-    path.line_to(b.0, b.1);
-    p.snap
-        .append_stroke(&path.to_path(), &gsk::Stroke::new(width), &rgba(c));
 }
 
 /// A radial glow around `(cx, cy)`, `inner` at the centre fading to transparent at `radius`, kept

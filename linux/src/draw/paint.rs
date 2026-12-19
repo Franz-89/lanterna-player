@@ -17,6 +17,15 @@ pub fn rgba(c: Color) -> gdk::RGBA {
     gdk::RGBA::new(c.r, c.g, c.b, c.a)
 }
 
+/// Straight line from `a` to `b` with flat ends, as Direct2D draws it on Windows.
+pub fn line(p: &Painter, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
+    let path = gsk::PathBuilder::new();
+    path.move_to(a.0, a.1);
+    path.line_to(b.0, b.1);
+    p.snap
+        .append_stroke(&path.to_path(), &gsk::Stroke::new(width), &rgba(c));
+}
+
 pub fn graphene_rect(r: Rect) -> graphene::Rect {
     graphene::Rect::new(r.x, r.y, r.w, r.h)
 }

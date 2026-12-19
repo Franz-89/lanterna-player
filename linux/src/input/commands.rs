@@ -274,7 +274,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn toggle_fullscreen(&self) {
+    pub(crate) fn toggle_fullscreen(&self) {
         if self.window.is_fullscreen() {
             self.window.unfullscreen();
         } else {
@@ -358,12 +358,7 @@ impl Inner {
 
     /// Off, then each subtitle track in turn, then off again.
     fn cycle_subtitles(self: &Rc<Self>) {
-        let subs: Vec<_> = self
-            .controller
-            .tracks()
-            .into_iter()
-            .filter(|t| t.kind == TrackKind::Subtitle)
-            .collect();
+        let subs = self.tracks_of(TrackKind::Subtitle);
         if subs.is_empty() {
             self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
@@ -397,12 +392,7 @@ impl Inner {
     }
 
     fn cycle_audio(self: &Rc<Self>) {
-        let audio: Vec<_> = self
-            .controller
-            .tracks()
-            .into_iter()
-            .filter(|t| t.kind == TrackKind::Audio)
-            .collect();
+        let audio = self.tracks_of(TrackKind::Audio);
         if audio.is_empty() {
             self.osd(|| i18n::no_audio_tracks().to_owned(), theme::OSD_HOLD);
             return;

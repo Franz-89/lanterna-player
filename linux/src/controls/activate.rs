@@ -32,13 +32,7 @@ impl Inner {
                 );
             }
             WidgetId::Subtitles => self.toggle_subtitles(),
-            WidgetId::Fullscreen => {
-                if self.window.is_fullscreen() {
-                    self.window.unfullscreen();
-                } else {
-                    self.window.fullscreen();
-                }
-            }
+            WidgetId::Fullscreen => self.toggle_fullscreen(),
             WidgetId::Total => {
                 {
                     let mut s = self.s.borrow_mut();
