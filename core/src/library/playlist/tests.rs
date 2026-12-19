@@ -264,3 +264,56 @@ fn ab_repeat_accepts_reverse_points_and_ignores_empty_ranges() {
     assert_eq!(a.advance(f64::NAN), a);
     assert_eq!(AbLoop::Off.advance(-1.0), AbLoop::Off);
 }
+
+fn paths(names: &[&str]) -> Vec<PathBuf> {
+    names.iter().map(PathBuf::from).collect()
+}
+
+const DROP: OpenSelectionPolicy = OpenSelectionPolicy { prune_missing: false, media_first: true, skip_directories: true };
+
+#[test]
+fn a_drop_opens_a_song_as_well() {
+    let p = paths(&["/a/notes.txt", "/a/Song.FLAC"]);
+    assert_eq!(prepare_open(p, DROP), OpenSelection::Single(PathBuf::from("/a/Song.FLAC")));
+}
+
+#[test]
+fn several_dropped_files_are_one_playlist_in_the_order_received() {
+    let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
+    assert_eq!(
+        prepare_open(p, DROP),
+        OpenSelection::Playlist(paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]))
+    );
+}
+
+#[test]
+fn a_drop_without_media_opens_the_first_file() {
+    let p = paths(&["/a/notes.txt", "/a/pic.png"]);
+    assert_eq!(prepare_open(p, DROP), OpenSelection::Single(PathBuf::from("/a/notes.txt")));
+    assert_eq!(prepare_open(Vec::new(), DROP), OpenSelection::Playlist(Vec::new()));
+}
+
+#[test]
+fn a_drop_skips_folders_only_when_asked() {
+    let dir = std::env::temp_dir();
+    let p = vec![dir.clone(), PathBuf::from("/a/clip.mkv")];
+    assert_eq!(prepare_open(p.clone(), DROP), OpenSelection::Single(PathBuf::from("/a/clip.mkv")));
+    assert_eq!(prepare_open(vec![dir.clone()], DROP), OpenSelection::Playlist(Vec::new()));
+    let keep = OpenSelectionPolicy { skip_directories: false, ..DROP };
+    assert_eq!(prepare_open(vec![dir.clone()], keep), OpenSelection::Single(dir));
+}
+
+#[test]
+fn missing_files_are_pruned_unless_nothing_would_be_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = touch(dir.path(), "a.mkv");
+    let b = touch(dir.path(), "b.mkv");
+    let gone = dir.path().join("gone.mkv");
+    let prune = OpenSelectionPolicy { prune_missing: true, ..OpenSelectionPolicy::default() };
+    assert_eq!(prepare_open(vec![gone.clone(), b.clone(), a.clone()], prune), OpenSelection::Playlist(vec![b, a.clone()]));
+    assert_eq!(prepare_open(vec![gone.clone(), a.clone()], prune), OpenSelection::Single(a));
+    assert_eq!(prepare_open(vec![gone.clone()], prune), OpenSelection::Single(gone.clone()));
+    let other = dir.path().join("other.mkv");
+    assert_eq!(prepare_open(vec![gone.clone(), other.clone()], prune), OpenSelection::Playlist(vec![gone, other]));
+    assert_eq!(OpenSelection::Single(PathBuf::from("x")).into_paths(), paths(&["x"]));
+}

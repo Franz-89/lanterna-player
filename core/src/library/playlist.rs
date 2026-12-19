@@ -137,6 +137,61 @@ impl AbLoop {
     }
 }
 
+/// What an open request does with a set of files that must keep the order they came in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenSelection {
+    /// One file: it plays and its folder is the playlist.
+    Single(PathBuf),
+    /// An explicit playlist of the files, in the order received (also the empty selection).
+    Playlist(Vec<PathBuf>),
+}
+
+impl OpenSelection {
+    /// One path is a [`Single`](Self::Single) file, anything else a playlist.
+    pub fn from_paths(mut paths: Vec<PathBuf>) -> Self {
+        if paths.len() == 1 { Self::Single(paths.remove(0)) } else { Self::Playlist(paths) }
+    }
+
+    pub fn into_paths(self) -> Vec<PathBuf> {
+        match self {
+            Self::Single(path) => vec![path],
+            Self::Playlist(paths) => paths,
+        }
+    }
+}
+
+/// How [`prepare_open`] filters a set of files. The default keeps everything as given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenSelectionPolicy {
+    /// Leave out files that do not exist, unless that leaves nothing: the original set is kept so
+    /// the failure is reported for its first file.
+    pub prune_missing: bool,
+    /// Open only the media files (video and audio) when there are any, else the first file.
+    pub media_first: bool,
+    /// Directories are not files: skip them (before looking for media).
+    pub skip_directories: bool,
+}
+
+/// Decides what to open from `paths`, keeping their order: first the directories and (with
+/// `media_first`) the non-media files are left out, then (with `prune_missing`) the missing ones.
+pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSelection {
+    let mut paths = paths;
+    if policy.skip_directories {
+        paths.retain(|p| !p.is_dir());
+    }
+    if policy.media_first {
+        let media: Vec<PathBuf> = paths.iter().filter(|p| is_media_file(p)).cloned().collect();
+        paths = if media.is_empty() { paths.into_iter().take(1).collect() } else { media };
+    }
+    if policy.prune_missing {
+        let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+        if !existing.is_empty() {
+            paths = existing;
+        }
+    }
+    OpenSelection::from_paths(paths)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shuffle {
     rng: u64,

@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, is_media_file};
+use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::playlist::{OpenSelectionPolicy, prepare_open};
 
 use crate::i18n;
 
@@ -23,20 +24,8 @@ pub fn audio_suffixes() -> &'static [&'static str] {
 /// unplayable, as the Windows app does for a file it cannot open). Folders are skipped: only a
 /// file can be played.
 pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let media: Vec<PathBuf> = paths
-        .iter()
-        .filter(|p| !p.is_dir() && is_media_file(p))
-        .cloned()
-        .collect();
-    if !media.is_empty() {
-        return media;
-    }
-    paths
-        .iter()
-        .find(|p| !p.is_dir())
-        .cloned()
-        .into_iter()
-        .collect()
+    let policy = OpenSelectionPolicy { media_first: true, skip_directories: true, ..OpenSelectionPolicy::default() };
+    prepare_open(paths.to_vec(), policy).into_paths()
 }
 
 /// The local paths in a dropped value (a list of files, or a single file), and how many files were

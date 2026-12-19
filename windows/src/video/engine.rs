@@ -18,7 +18,7 @@ use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use lanterna_core::formats::MediaKind;
-use lanterna_core::playlist::natural_cmp;
+use lanterna_core::playlist::{OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -464,13 +464,12 @@ impl Engine {
 /// A selection plays its first playable file: missing files and unsupported ones are skipped.
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
 fn open_selection(player: &Player, burst: &Mutex<OpenBurst>, at: Option<Instant>, paths: Vec<PathBuf>) -> CoreResult<bool> {
-    let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
-    let usable = if existing.is_empty() { paths } else { existing };
+    let usable = prepare_open(paths, OpenSelectionPolicy { prune_missing: true, ..OpenSelectionPolicy::default() }).into_paths();
     match plan_open(&mut lock(burst), at, OPEN_BURST_WINDOW, usable) {
         OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),
-        OpenPlan::Replace(paths) => match paths.as_slice() {
-            [path] => player.open(path),
-            _ => player.open_files(&paths),
+        OpenPlan::Replace(paths) => match OpenSelection::from_paths(paths) {
+            OpenSelection::Single(path) => player.open(&path),
+            OpenSelection::Playlist(paths) => player.open_files(&paths),
         }.map(|()| false),
     }
 }
