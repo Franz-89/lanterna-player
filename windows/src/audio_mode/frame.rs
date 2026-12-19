@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use lanterna_kit::window::dpi_of;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use lanterna_kit::window::outer_size_for_client;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowRect, GWL_STYLE, SetWindowLongPtrW, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WS_MAXIMIZEBOX};
 use crate::theme;
 use crate::window::{MAIN_STYLE, WindowState, normal, work_area};
@@ -32,10 +32,9 @@ pub fn audio_framed() -> bool {
 
 pub fn audio_outer_size(dpi: u32, width: u32) -> (i32, i32) {
     let px = |dip: u32| (f64::from(dip) * f64::from(dpi) / 96.0).round() as i32;
-    let mut r = RECT { right: px(width), bottom: px(theme::AUDIO_CLIENT_H), ..RECT::default() };
-    // SAFETY: valid RECT; the maximize box has no bearing on the frame thickness.
-    unsafe { let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi); }
-    (r.right - r.left, r.bottom - r.top)
+    let client = (px(width), px(theme::AUDIO_CLIENT_H));
+    // The maximize box has no bearing on the frame thickness.
+    outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
 
 pub fn set_audio_mode(hwnd: HWND, state: &mut WindowState, on: bool) {

@@ -136,22 +136,33 @@ impl Taskbar {
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
         let icon = |g: char| render_icon(g, size).ok_or_else(windows::core::Error::from_thread);
         let t = Taskbar { hwnd, list, previous: icon(glyph::PREVIOUS)?, next: icon(glyph::NEXT)?, play: icon(glyph::PLAY)?, pause: icon(glyph::PAUSE)?, last: None, gate: ProgressGate::default() };
-        let button = |id: u32, icon: HICON, text: &str| THUMBBUTTON {
+        // The buttons start disabled, until the first `update` brings them in line with the player.
+        let buttons = t.buttons(ThumbState::default());
+        // SAFETY: the array outlives the call.
+        unsafe { t.list.ThumbBarAddButtons(hwnd, &buttons)? };
+        Ok(t)
+    }
+
+    /// The three button descriptors (previous, play/pause, next) for `state`.
+    fn buttons(&self, state: ThumbState) -> [THUMBBUTTON; 3] {
+        let button = |id: u32, icon: HICON, text: &str, enabled: bool| THUMBBUTTON {
             dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
             iId: id,
             iBitmap: 0,
             hIcon: icon,
             szTip: tip(text),
-            dwFlags: THBF_DISABLED,
+            dwFlags: flags(enabled),
         };
-        let buttons = [
-            button(BUTTON_PREVIOUS, t.previous, strings::acc_previous()),
-            button(BUTTON_PLAY_PAUSE, t.play, strings::acc_play()),
-            button(BUTTON_NEXT, t.next, strings::acc_next()),
-        ];
-        // SAFETY: the array outlives the call.
-        unsafe { t.list.ThumbBarAddButtons(hwnd, &buttons)? };
-        Ok(t)
+        [
+            button(BUTTON_PREVIOUS, self.previous, strings::acc_previous(), state.can_previous),
+            button(
+                BUTTON_PLAY_PAUSE,
+                if state.playing { self.pause } else { self.play },
+                if state.playing { strings::acc_pause() } else { strings::acc_play() },
+                state.has_media,
+            ),
+            button(BUTTON_NEXT, self.next, strings::acc_next(), state.can_next),
+        ]
     }
 
     /// Shows `progress` on the taskbar button, throttled (see [`ProgressGate`]).
@@ -185,24 +196,7 @@ impl Taskbar {
         if self.last == Some(current) {
             return;
         }
-        let button = |id: u32, icon: HICON, text: &str, enabled: bool| THUMBBUTTON {
-            dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
-            iId: id,
-            iBitmap: 0,
-            hIcon: icon,
-            szTip: tip(text),
-            dwFlags: flags(enabled),
-        };
-        let buttons = [
-            button(BUTTON_PREVIOUS, self.previous, strings::acc_previous(), state.can_previous),
-            button(
-                BUTTON_PLAY_PAUSE,
-                if state.playing { self.pause } else { self.play },
-                if state.playing { strings::acc_pause() } else { strings::acc_play() },
-                state.has_media,
-            ),
-            button(BUTTON_NEXT, self.next, strings::acc_next(), state.can_next),
-        ];
+        let buttons = self.buttons(state);
         // SAFETY: the array outlives the call.
         if let Err(e) = unsafe { self.list.ThumbBarUpdateButtons(self.hwnd, &buttons) } {
             log::debug!("cannot update the taskbar buttons: {e}");

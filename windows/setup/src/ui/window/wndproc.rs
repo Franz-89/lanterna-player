@@ -11,7 +11,6 @@ use lanterna_kit::window::{client_size, dpi_of};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use super::super::view::{HEIGHT, Item, WIDTH};
@@ -38,9 +37,7 @@ pub(crate) fn fit_factor(dpi: u32, work: (i32, i32), non_client: (i32, i32)) -> 
 
 /// The outer size of the frame for the page at `dpi`, and the fit factor that makes it fit `work`.
 pub(crate) fn frame_size(dpi: u32, work: (i32, i32)) -> windows::core::Result<((i32, i32), f32)> {
-    let mut frame = RECT::default();
-    unsafe { AdjustWindowRectExForDpi(&mut frame, STYLE, false, EX_STYLE, dpi)? };
-    let non_client = (frame.right - frame.left, frame.bottom - frame.top);
+    let non_client = lanterna_kit::window::outer_size_for_client((0, 0), STYLE, EX_STYLE, dpi)?;
     let fit = fit_factor(dpi, work, non_client);
     let scale = dpi as f32 / 96.0 * fit;
     Ok((
