@@ -82,8 +82,8 @@ fn speech_items(s: &MenuState) -> [Entry; 2] {
     };
     let running = s.speech.run != SpeechRun::Idle;
     let mut languages = vec![radio(Action::SpokenLanguage(None), strings::text(Key::SpeechLanguageAuto), s.speech.language.is_none())];
-    languages.extend(crate::panels::settings::settings_panel::LANGUAGES.iter().map(|(code, key)| {
-        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::text(*key), s.speech.language.as_deref() == Some(*code))
+    languages.extend(crate::panels::settings::settings_panel::LANGUAGES.iter().map(|code| {
+        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::language_name(code).unwrap_or(code), s.speech.language.as_deref() == Some(*code))
     }));
     [
         plain(Action::SpeechToggle, label, running, enabled),

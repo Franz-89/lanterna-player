@@ -3,7 +3,7 @@ import LanternaCore
 
 enum SettingsRows {
     /// ISO 639-1 codes of the languages offered for the audio and subtitle preferences, in the order of the list.
-    static let languageCodes = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"]
+    static let languageCodes = preferredLanguages()
     /// Those languages with their names in the interface language.
     static var languages: [(code: String, name: String)] {
         languageCodes.map { ($0, Strings.languageName($0) ?? $0.uppercased()) }
@@ -78,28 +78,15 @@ enum SettingsRows {
     /// Choices of a language row (the languages, then "Nessuna") and the one matching `current` (the first
     /// preferred language). An unknown current language is listed first.
     static func languageOptions(current: String?) -> (options: [String], selected: Int) {
-        var options = languages.map(\.name) + [Strings.noLanguage]
-        guard let code = current?.lowercased(), !code.isEmpty else { return (options, languages.count) }
-        if let index = languages.firstIndex(where: { $0.code == code }) { return (options, index) }
-        options.insert(Strings.languageName(code) ?? code.uppercased(), at: 0)
-        return (options, 0)
+        let core = preferredLanguageOptions(current: current)
+        let options = core.codes.map { Strings.languageName($0) ?? $0.uppercased() } + [Strings.noLanguage]
+        return (options, Int(core.selected))
     }
 
     /// Preferred-language list after choosing option `index` of a row built by `languageOptions` for
     /// `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
     static func languageChoice(list: [String], index: Int) -> [String] {
-        let unknownFirst = list.first.map { first in !languages.contains { $0.code == first } } ?? false
-        let offset = unknownFirst ? 1 : 0
-        var out: [String] = []
-        if index >= offset, index - offset < languages.count {
-            out.append(languages[index - offset].code)
-        } else if index < offset, let first = list.first {
-            out.append(first)
-        }
-        for language in list where !out.contains(language) && out.count < 3 && index != offset + languages.count {
-            out.append(language)
-        }
-        return out
+        applyPreferredLanguage(list: list, index: UInt32(clamping: index))
     }
 
     /// The rows for the current settings, in the groups of the Windows panel: Playback, Audio, Subtitles, Window.
