@@ -230,6 +230,6 @@ impl Shared {
 
     /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`.
     pub(super) fn disconnect_within(&self, controller: Arc<CastController>, limit: Duration) {
-        jobs::disconnect_within(controller, limit, StopTicket::new(&self.stops_in_flight));
+        jobs::disconnect_within(controller, limit, || StopTicket::new(&self.stops_in_flight));
     }
 }

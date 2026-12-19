@@ -346,7 +346,7 @@ pub fn wait_for_stops(limit: Duration) {
 
 /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`: for exit.
 pub fn disconnect_within(controller: Arc<CastController>, limit: Duration) {
-    jobs::disconnect_within(controller, limit, StopTicket::new());
+    jobs::disconnect_within(controller, limit, StopTicket::new);
 }
 
 /// Removes the controller of a session from its slot, for the code that ends the session.

@@ -13,7 +13,8 @@ struct Fake {
     fail_cast: bool,
     volume: Option<u8>,
     position: Option<f64>,
-    disconnect_delay: Duration,
+    /// `disconnect` blocks until this channel is released or closed.
+    disconnect_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Fake {
@@ -51,7 +52,10 @@ impl CastTarget for Fake {
         self.volume
     }
     fn disconnect(&self) {
-        std::thread::sleep(self.disconnect_delay);
+        let gate = self.disconnect_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         self.calls.lock().unwrap().push("disconnect");
     }
 }
@@ -98,26 +102,31 @@ fn failure_is_reported_unless_cancelled() {
 
 #[test]
 fn disconnect_within_waits_for_the_close() {
-    let fake = Arc::new(Fake { disconnect_delay: Duration::from_millis(30), ..Fake::default() });
-    disconnect_within(Arc::clone(&fake), Duration::from_secs(5), ());
+    let fake = Arc::new(Fake::default());
+    disconnect_within(Arc::clone(&fake), Duration::from_secs(5), || ());
     assert_eq!(fake.calls(), ["disconnect"]);
 }
 
 #[test]
 fn disconnect_within_gives_up_after_the_limit_but_the_close_goes_on() {
-    let fake = Arc::new(Fake { disconnect_delay: Duration::from_millis(400), ..Fake::default() });
-    let counter = Arc::new(AtomicUsize::new(1));
+    let (release, gate) = channel();
+    let fake = Arc::new(Fake { disconnect_gate: Mutex::new(Some(gate)), ..Fake::default() });
+    let counter = Arc::new(AtomicUsize::new(0));
     struct Ticket(Arc<AtomicUsize>);
     impl Drop for Ticket {
         fn drop(&mut self) {
             self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
-    let start = Instant::now();
-    disconnect_within(Arc::clone(&fake), Duration::from_millis(50), Ticket(Arc::clone(&counter)));
-    assert!(start.elapsed() < Duration::from_millis(300), "returned at the limit");
-    assert!(fake.calls().is_empty());
+    let held = Arc::clone(&counter);
+    // The fake close is blocked until the test releases it, so the wait can only end by timing out.
+    disconnect_within(Arc::clone(&fake), Duration::from_millis(50), move || {
+        held.fetch_add(1, Ordering::SeqCst);
+        Ticket(held)
+    });
+    assert!(fake.calls().is_empty(), "returned at the limit, the close has not finished");
     assert_eq!(counter.load(Ordering::SeqCst), 1, "ticket still held while the close runs");
+    release.send(()).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     while counter.load(Ordering::SeqCst) > 0 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
@@ -328,4 +337,24 @@ fn controller_removed_before_the_queued_cast_ends_the_drain() {
     settle(&recasts);
     assert_eq!(*log.lock().unwrap(), ["first"]);
     assert!(!recasts.lock().running);
+}
+
+#[test]
+fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
+    struct Spy(Arc<Fake>);
+    impl Drop for Spy {
+        fn drop(&mut self) {
+            self.0.calls.lock().unwrap().push("sink dropped");
+        }
+    }
+    let fake = Arc::new(Fake::default());
+    let spy = Spy(Arc::clone(&fake));
+    stop_in_background(Some(Arc::clone(&fake)), (), move |_| {
+        let _ = &spy;
+    });
+    let end = Instant::now() + Duration::from_secs(5);
+    while fake.calls().len() < 3 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(fake.calls(), ["stop", "disconnect", "sink dropped"]);
 }

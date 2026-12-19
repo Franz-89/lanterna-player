@@ -240,12 +240,13 @@ impl<J: RecastJob> Recasts<J> {
 }
 
 /// Stops the TV and closes the controller on a worker thread. `on_stopped` gets the position the TV
-/// was at as soon as the stop went out. `ticket` is dropped when the worker is done (the app counts
-/// stops in flight with it).
+/// was at as soon as the stop went out; it is called by reference and stays alive (with whatever
+/// event sink it holds) until the worker ends, after `ticket` is released. `ticket` is dropped when
+/// the worker is done (the app counts stops in flight with it).
 pub fn stop_in_background<C: CastTarget>(
     controller: Option<Arc<C>>,
     ticket: impl Send + 'static,
-    on_stopped: impl FnOnce(Option<f64>) + Send + 'static,
+    on_stopped: impl Fn(Option<f64>) + Send + 'static,
 ) {
     // If the thread cannot start, the controller must not be dropped here (on the UI thread, where
     // closing it could block): this extra reference keeps it alive for good, a small leak in a case
@@ -266,9 +267,11 @@ pub fn stop_in_background<C: CastTarget>(
 }
 
 /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`: for exit.
-/// `ticket` is dropped when the close is done, even after the wait gave up.
-pub fn disconnect_within<C: CastTarget>(controller: Arc<C>, limit: Duration, ticket: impl Send + 'static) {
+/// `new_ticket` is called once, after the wait channel exists and before the worker starts; the
+/// guard it returns is dropped when the close is done, even after the wait gave up.
+pub fn disconnect_within<C: CastTarget, T: Send + 'static>(controller: Arc<C>, limit: Duration, new_ticket: impl FnOnce() -> T) {
     let (tx, rx) = channel();
+    let ticket = new_ticket();
     // Not dropped on this thread if the worker cannot start (see `stop_in_background`).
     let keep = Arc::clone(&controller);
     let spawned = std::thread::Builder::new().name("lanterna-cast-stop".into()).spawn(move || {
