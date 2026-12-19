@@ -6,6 +6,12 @@ name: Release
 # universal macOS disk image (DMG), and creates the GitHub release v<version> with
 # both files from docs/release-notes/v<version>.md. If the tag already exists (a
 # merge without a version bump) nothing is released and the run succeeds.
+# The release is created as a DRAFT: the owner signs the Windows installer on their own PC,
+# replaces the .exe in the draft with the signed one and publishes it. A draft has no tag
+# yet, so the publish job also looks for a release (draft or published) named v<version>
+# and, if one exists, leaves it untouched and succeeds: re-running never creates a second
+# draft. To rebuild a draft, delete it first. The Windows updater and the website only
+# read published releases (drafts are ignored), so nobody is served the unsigned file.
 # The macOS app is ad-hoc signed only (no Apple Developer ID yet): it is not
 # notarized, and the release notes say how to open it the first time.
 #
@@ -195,29 +201,6 @@ jobs:
           cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
 
-      # Code signing is optional: only when both repository secrets are set the PFX certificate is
-      # decoded to a temporary file and handed to build.ps1 (LANTERNA_SIGN_PFX and
-      # LANTERNA_SIGN_PFX_PASSWORD). Without them the installer is built unsigned, as before.
-      - name: Prepare the code-signing certificate (only when the secrets are set)
-        id: sign
-        shell: pwsh
-        env:
-          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
-        run: |
-          if (-not $env:WINDOWS_SIGN_PFX_BASE64) {
-            Write-Host "No code-signing certificate configured: the installer will not be signed"
-            exit 0
-          }
-          $pfx = Join-Path $env:RUNNER_TEMP 'lanterna-sign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
-          "LANTERNA_SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          if ($env:WINDOWS_SIGN_PFX_PASSWORD) {
-            "LANTERNA_SIGN_PFX_PASSWORD=$env:WINDOWS_SIGN_PFX_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
-          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Code-signing certificate decoded: the installer will be signed"
-
       - name: Build the installer
         id: installer
         shell: pwsh
@@ -235,11 +218,6 @@ jobs:
           $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "### Lanterna $env:VERSION installer`n`n- File: ``Lanterna-Setup-$env:VERSION-x64.exe`` ($size MB)`n- SHA-256: ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-
-      - name: Remove the code-signing certificate
-        if: always()
-        shell: pwsh
-        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'lanterna-sign.pfx')
 
       - uses: actions/upload-artifact@v7
         with:
@@ -633,9 +611,16 @@ jobs:
           merge-multiple: true
           path: dist-linux
 
-      - name: Create the release
+      - name: Create the draft release
         shell: bash
         run: |
+          # A draft has no tag, so the tag check in prepare cannot see it: look at the release list.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\") | (if .draft then \"draft\" else \"published\" end)" | head -n 1)
+          if [ -n "$existing" ]; then
+            echo "::notice::A $existing release v$VERSION already exists: leaving it untouched, nothing to create"
+            echo "skip=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           exe="dist/Lanterna-Setup-$VERSION-x64.exe"
           if [ ! -f "$exe" ]; then
             echo "::error::$exe is missing from the build artifact"
@@ -692,16 +677,17 @@ jobs:
           } > "$notes"
           if ! gh release create "v$VERSION" "$exe" "$dmg" "$sources" "${linux_files[@]}" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Lanterna $VERSION" --notes-file "$notes" --latest; then
+              --title "Lanterna $VERSION" --notes-file "$notes" --draft; then
             echo "::error::gh release create v$VERSION failed"
             exit 1
           fi
 
-      - name: Verify the published asset
+      - name: Verify the uploaded asset
+        if: env.skip != 'true'
         shell: bash
         run: |
           name="Lanterna-Setup-$VERSION-x64.exe"
-          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\") | .assets[] | select(.name == \"$name\") | .digest")
           if [ "$digest" != "sha256:$EXPECTED_SHA256" ]; then
             echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_SHA256"
             exit 1
@@ -709,22 +695,23 @@ jobs:
           for arch in x86_64 aarch64; do
             lname="Lanterna-$VERSION-$arch.flatpak"
             expected=$(cat "dist-linux/$lname.sha256")
-            digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$lname\") | .digest")
+            digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\") | .assets[] | select(.name == \"$lname\") | .digest")
             if [ "$digest" != "sha256:$expected" ]; then
               echo "::error::Release v$VERSION asset $lname has digest '$digest', expected sha256:$expected"
               exit 1
             fi
           done
-          echo "::notice::Published Lanterna $VERSION ($name, sha256:$EXPECTED_SHA256)"
-          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::Draft release Lanterna $VERSION created ($name, sha256:$EXPECTED_SHA256)"
+          echo "Draft release v$VERSION created: replace the Windows installer with the signed one, then publish it at https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify the published macOS asset
+      - name: Verify the uploaded macOS asset
+        if: env.skip != 'true'
         shell: bash
         run: |
           name="Lanterna-$VERSION-macOS-universal.dmg"
-          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\") | .assets[] | select(.name == \"$name\") | .digest")
           if [ "$digest" != "sha256:$EXPECTED_DMG_SHA256" ]; then
             echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_DMG_SHA256"
             exit 1
           fi
-          echo "::notice::Published $name (sha256:$EXPECTED_DMG_SHA256)"
+          echo "::notice::Uploaded $name (sha256:$EXPECTED_DMG_SHA256)"

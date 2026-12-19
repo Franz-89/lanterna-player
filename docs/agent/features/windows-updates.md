@@ -5,7 +5,7 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T20:52:26+01:00
 covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
 src_hash: 608a0eccb401
 ---
@@ -23,7 +23,7 @@ FLOW:
 7. Next start: `check_startup_version` clears `pending` once running version ≥ pending, deletes installers, and returns the new version when it is higher than `last_version` → CoreEvent::UpdateNotice → OSD "Updated to X" (`Osd::UpdatedTo`).
 DATA: `<data dir>/updates/state.toml` (`last_check`, `last_version`, `pending`, `pending_sha256`; hand-parsed, guarded by STATE_LOCK); installers `Lanterna-Setup-X.Y.Z-x64.exe` and `.part` in the same folder; setting `auto_update` (settings.toml, optional) and registry `HKCU\Software\Lanterna\AutoUpdate` (DWORD, written by the installer).
 CONTRACT:
-- Feed = GitHub Releases API; the release workflow (.github/workflows/release.yml) must publish the installer under the exact name and GitHub must expose its `digest`. See features/windows-installer for the file and the `/VERYSILENT` switches the installer accepts.
+- Feed = GitHub Releases API (releases are created as drafts by CI and become visible to the updater only when the owner publishes them after swapping in the locally signed installer); the release workflow (.github/workflows/release.yml) must publish the installer under the exact name and GitHub must expose its `digest`. See features/windows-installer for the file and the `/VERYSILENT` switches the installer accepts.
 - Enabled = `is_enabled(setting, registry)`: user setting, else installer registry value, else on. Settings row "Automatic updates" changes only the setting.
 - No code signature: the only integrity check is the SHA-256 the GitHub API reports for the asset, fetched over HTTPS from the same repository. Neither `lanterna.exe` nor the installer is Authenticode-signed yet (SmartScreen warns on a manual first install). Anyone who can alter the release assets or the API answer can push code to every installed player.
 RULES:
