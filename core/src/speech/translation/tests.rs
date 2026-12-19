@@ -884,3 +884,59 @@ fn the_processor_check_times_ten_lines_against_the_limit() {
         "a stop wins over the failure it caused"
     );
 }
+
+#[test]
+fn text_the_generation_redid_is_translated_again() {
+    let setup = Setup::new();
+    generated_entry(&setup, "gen-key", 30.0, false);
+    let config = setup.config(TranslationSource::Generated { key: "gen-key" }, 100.0);
+    // First, everything the generation has so far is translated.
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    assert_eq!(setup.run(&config, &mut runtime).0, TranslationOutcome::UpTo);
+    assert!(
+        setup
+            .cache()
+            .cues()
+            .iter()
+            .all(|c| c.text.starts_with("T:gen"))
+    );
+    // Then a generation settles the language: the first 12 s are transcribed again, differently.
+    let run = setup.feed.started();
+    setup.feed.entry(run, "gen-key");
+    let again = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &again);
+    let (began, started) = std::sync::mpsc::channel::<()>();
+    let shared = &setup;
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // Only a translation that is already running can see the generation redo text.
+            started.recv().unwrap();
+            let setup = shared;
+            let mut cache = SubtitleCache::open(&setup.subtitles, "gen-key", &setup.media);
+            cache.remove_cues_in((0.0, 12.0));
+            let fixed = vec![Cue::new(1.0, 2.0, "fixed".to_string())];
+            cache.add_chunk((0.0, 12.0), fixed).unwrap();
+            setup.feed.redone("gen-key", &[(0.0, 12.0)]);
+            setup.feed.ended(run);
+        });
+        run_translation(&config, &mut runtime, |event| {
+            if event == TranslationEvent::Phase(TranslationPhase::Translating) {
+                let _ = began.send(());
+            }
+        })
+    });
+    assert_eq!(outcome, TranslationOutcome::UpTo);
+    assert_eq!(again.all_lines(), vec!["fixed".to_string()]);
+    let texts: Vec<String> = setup
+        .cache()
+        .cues()
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert!(texts.contains(&"T:fixed".to_string()));
+    assert!(
+        !texts.contains(&"T:gen 0".to_string()),
+        "the stale line of the wrong recognition is gone"
+    );
+}

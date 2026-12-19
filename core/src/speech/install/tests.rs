@@ -12,11 +12,16 @@ struct Fake {
     swept: usize,
     fetch_fails: Option<InstallError>,
     unpack_fails: bool,
+    free: Option<u64>,
 }
 
 impl InstallBackend for Fake {
     fn remove_stale_parts(&mut self, _: &Path, _: Duration) -> usize {
         self.swept
+    }
+
+    fn free_space(&mut self, _: &Path) -> Option<u64> {
+        self.free
     }
 
     fn fetch(
@@ -375,4 +380,38 @@ fn an_archive_with_one_wrapping_folder_is_unwrapped_only_when_asked() {
     unpack_into(&archive, &target, "llama-server", true, tar).unwrap();
     assert!(target.join("llama-server").is_file() && target.join("libllama.dylib").is_file());
     assert!(!dir.path().join("llama-server.unpacking").exists());
+}
+
+#[test]
+fn a_disk_too_small_for_everything_is_refused_before_the_first_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop = AtomicBool::new(false);
+    let (engine, model) = (&WHISPER_RUNTIME, &WHISPER_SMALL);
+    let needed = engine.size * 2 + model.size; // the archive is unpacked next to itself
+    let mut backend = Fake {
+        free: Some(needed - 1),
+        ..Fake::default()
+    };
+    let result = install_components(
+        &request(&[engine, model], dir.path(), &stop),
+        &mut backend,
+        |_, _| panic!("nothing is fetched"),
+        |_| {},
+    );
+    assert_eq!(result, Err(InstallError::Disk));
+    assert!(backend.fetched.is_empty());
+    // Exactly enough, or an unknown amount, goes ahead.
+    for free in [Some(needed), None] {
+        let mut backend = Fake {
+            free,
+            ..Fake::default()
+        };
+        let result = install_components(
+            &request(&[engine, model], dir.path(), &stop),
+            &mut backend,
+            |_, _| {},
+            |_| {},
+        );
+        assert_eq!(result, Ok(()));
+    }
 }

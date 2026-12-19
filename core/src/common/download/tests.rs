@@ -311,3 +311,11 @@ fn a_stale_part_file_is_removed_and_a_fresh_one_or_a_model_is_not() {
         0
     );
 }
+
+#[test]
+fn a_protocol_relative_redirect_keeps_https_and_changes_the_host() {
+    assert_eq!(
+        redirect_target("https://a.example/x", "//cdn.example/y").unwrap(),
+        "https://cdn.example/y"
+    );
+}

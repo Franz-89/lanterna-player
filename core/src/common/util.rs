@@ -155,5 +155,25 @@ pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+/// The bytes a normal user can still write on the volume that holds `path` (or, when `path` is
+/// not there yet, its nearest existing parent). `None` when the system does not say.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let existing = path.ancestors().find(|p| p.exists())?;
+    free_space_of(existing)
+}
+
+#[cfg(unix)]
+fn free_space_of(dir: &Path) -> Option<u64> {
+    let stat = rustix::fs::statvfs(dir).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// No portable way without `unsafe`: an application that can ask the system overrides the install
+/// backend's `free_space`.
+#[cfg(not(unix))]
+fn free_space_of(_: &Path) -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 mod tests;

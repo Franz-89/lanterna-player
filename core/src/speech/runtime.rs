@@ -96,6 +96,9 @@ pub fn resolve(src: &Sources) -> Resolution {
     }
     let on_path = src.path_var.and_then(|v| {
         std::env::split_paths(v)
+            // An empty or relative entry means the current folder, which must never supply the
+            // engine.
+            .filter(|d| d.is_absolute())
             .map(|d| d.join(src.program))
             .find(|p| is_executable(p))
     });

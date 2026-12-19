@@ -57,6 +57,12 @@ pub trait InstallBackend {
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> Result<(), InstallError>;
 
+    /// The bytes still free on the volume that holds `root`; `None` when unknown (nothing is
+    /// refused then).
+    fn free_space(&mut self, root: &Path) -> Option<u64> {
+        crate::common::util::free_space(root)
+    }
+
     /// Unpacks the archive `archive` into `target`, which holds `marker` once it is complete.
     fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String>;
 
@@ -120,6 +126,25 @@ pub fn install_components(
         );
     }
     let total = total_bytes(components);
+    // Refuse before the first byte when the volume cannot hold everything, instead of filling the
+    // disk and failing at the end. An archive needs its unpacked copy next to it: reserve the
+    // largest archive again as an estimate of that.
+    let unpacking = components
+        .iter()
+        .filter(|c| c.zip)
+        .map(|c| c.size)
+        .max()
+        .unwrap_or(0);
+    let needed = total.saturating_add(unpacking);
+    if let Some(free) = backend.free_space(root)
+        && free < needed
+    {
+        log::warn!(
+            "speech: {needed} bytes are needed in {} but only {free} are free",
+            root.display()
+        );
+        return Err(InstallError::Disk);
+    }
     let mut before = 0u64;
     for c in components {
         if stop.load(Ordering::SeqCst) {

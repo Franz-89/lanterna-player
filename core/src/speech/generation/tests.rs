@@ -859,3 +859,62 @@ fn a_server_that_timed_out_or_quit_is_asked_about_its_exit_once_unless_the_app_w
     );
     assert_eq!((result, asked), (Err((StartFailure::Cancelled, false)), 1));
 }
+
+#[test]
+fn one_damaged_chunk_is_skipped_after_a_retry_and_the_rest_is_still_done() {
+    let setup = Setup::new();
+    let config = setup.config(150.0, None, WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    fake.extract = Box::new(|start, _| {
+        if start == 30.0 {
+            Err(ExtractError::Failed("Invalid data".into()))
+        } else {
+            Ok(b"wav".to_vec())
+        }
+    });
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(outcome, GenerationOutcome::Complete);
+    assert_eq!(
+        fake.extracted.iter().filter(|r| r.0 == 30.0).count(),
+        2,
+        "the damaged chunk is tried twice"
+    );
+    assert!(setup.cache(None).is_complete(150.0));
+}
+
+#[test]
+fn chunks_that_keep_failing_end_the_run_and_are_not_written_as_done() {
+    let setup = Setup::new();
+    let config = setup.config(300.0, None, WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    fake.extract = Box::new(|_, _| Err(ExtractError::Failed("no audio".into())));
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(
+        outcome,
+        GenerationOutcome::Failed(GenerationFailure::Unknown)
+    );
+    assert!(
+        setup.cache(None).covered().is_empty(),
+        "a later run tries them again"
+    );
+}
+
+#[test]
+fn text_thrown_away_when_the_language_settles_is_reported_to_the_feed() {
+    let setup = Setup::new();
+    let run = setup.feed.started();
+    let config = setup.config(150.0, None, WhisperModel::Small, run);
+    let mut fake = Fake::new(&setup.stop);
+    // The first chunk is heard as English, the next ones as French: French wins and chunk 0 is redone.
+    fake.transcribe = Box::new(|call, _| {
+        let language = if call == 0 { "en" } else { "fr" };
+        Ok(Transcript {
+            language: Some(language.into()),
+            language_probability: Some(0.95),
+            segments: vec![Cue::new(1.0, 2.0, "une phrase assez longue pour compter")],
+        })
+    });
+    let _ = setup.run(&config, &mut fake);
+    let (ranges, _) = setup.feed.redone_since(0, &setup.key(None));
+    assert_eq!(ranges, vec![(0.0, 30.0)]);
+}

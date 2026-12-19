@@ -253,7 +253,7 @@ fn args(placement: Placement, threads: u32) -> String {
 fn llama_args_for_the_graphics_card_offload_every_layer() {
     assert_eq!(
         args(Placement::Gpu, 6),
-        "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
+        "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 -np 1 --no-webui"
     );
 }
 
@@ -261,7 +261,7 @@ fn llama_args_for_the_graphics_card_offload_every_layer() {
 fn llama_args_for_the_processor_offload_nothing_and_set_the_threads() {
     assert_eq!(
         args(Placement::Cpu, thread_count(12)),
-        "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 0 --device none -t 6 -c 4096 --no-webui"
+        "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 0 --device none -t 6 -c 4096 -np 1 --no-webui"
     );
 }
 
@@ -360,7 +360,7 @@ fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
         .collect();
     assert_eq!(
         line.join(" "),
-        "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
+        "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 -np 1 --no-webui"
     );
 }
 
@@ -375,5 +375,27 @@ fn the_processor_count_gives_half_the_threads_between_2_and_8() {
             thread_count(64)
         ],
         [2, 2, 4, 8, 8]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_first_line_ffmpeg_complains_about_reaches_the_failure_text() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let ffmpeg = dir.path().join("ffmpeg");
+    std::fs::write(
+        &ffmpeg,
+        "#!/bin/sh\necho >&2\necho 'Invalid data found when processing input' >&2\necho 'second line' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stop = AtomicBool::new(false);
+    let err = extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |c| {
+        c.spawn()
+    });
+    assert!(
+        matches!(&err, Err(ExtractError::Failed(t)) if t.contains("Invalid data found") && !t.contains("second")),
+        "{err:?}"
     );
 }
