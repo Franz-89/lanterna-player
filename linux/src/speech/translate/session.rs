@@ -53,7 +53,7 @@ pub(super) fn run(cfg: &Config) -> TOutcome {
         return translate(cfg, &mut backend);
     }
     let LocalPlan::Ready { exe, download } = local_plan(
-        engine::resolve_llama_here(&cfg.dirs.models),
+        runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Llama),
         &cfg.dirs.models,
     ) else {
         if !cfg.silent {

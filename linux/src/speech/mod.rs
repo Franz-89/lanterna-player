@@ -13,7 +13,6 @@ pub mod auto;
 pub mod download;
 #[cfg(test)]
 mod e2e;
-pub mod engine;
 pub mod gpu;
 pub mod install;
 pub mod keyring;

@@ -11,7 +11,6 @@ use std::time::Duration;
 
 pub mod auto;
 pub mod download;
-pub mod engine;
 pub mod gpu;
 pub mod install;
 pub mod keychain;

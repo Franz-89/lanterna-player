@@ -165,7 +165,7 @@ impl Harness {
 #[ignore = "needs a sample and a model or a download: see the module documentation"]
 fn generates_cues_ahead_and_a_cancelled_run_stops_promptly() {
     let sample = env_path("LANTERNA_SPEECH_SAMPLE");
-    let engine_from_env = std::env::var_os(super::engine::ENV_SERVER).is_some();
+    let engine_from_env = std::env::var_os(lanterna_core::speech::runtime::ENV_SERVER).is_some();
     let work = tempfile::tempdir().unwrap();
     let models = std::env::var_os("LANTERNA_SPEECH_MODELS_DIR")
         .map_or_else(|| work.path().join("models"), PathBuf::from);

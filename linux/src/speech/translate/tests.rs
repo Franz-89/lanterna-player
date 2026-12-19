@@ -378,7 +378,7 @@ fn a_line_the_model_cannot_give_back_is_kept_but_not_counted_as_done_and_tried_a
 #[test]
 fn the_local_engine_is_unavailable_without_a_program_or_a_published_download() {
     let models = Path::new("/models");
-    let found = engine::Engine {
+    let found = runtime::Engine {
         exe: "/usr/bin/llama-server".into(),
         gpu: true,
     };

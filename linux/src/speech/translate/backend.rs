@@ -60,7 +60,7 @@ pub enum LocalPlan {
     },
 }
 
-/// Where the engine comes from: the search of [`engine::resolve_llama_here`], and "unavailable" when
+/// Where the engine comes from: the search of [`runtime::resolve_runtime_here`], and "unavailable" when
 /// there is no engine and none that can be downloaded (the Flatpak, or a release not published yet).
 pub fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
     match resolution {

@@ -18,7 +18,6 @@ use lanterna_core::speech::{
     ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
 };
 
-use super::engine::{self, Resolution};
 use super::gpu::{self, Hardware};
 use super::logic::{self, IDLE_STOP_SECS};
 use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
@@ -30,6 +29,7 @@ use super::{
 use crate::i18n;
 use crate::i18n::Key;
 use lanterna_core::speech::coord::{Claim, Feed};
+use lanterna_core::speech::runtime::{self, Resolution, RuntimeKind};
 
 mod backend;
 mod cleanup;

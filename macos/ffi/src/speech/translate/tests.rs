@@ -529,7 +529,7 @@ fn a_line_the_model_cannot_give_back_is_kept_but_not_counted_as_done_and_tried_a
 #[test]
 fn the_local_engine_is_unavailable_without_a_program_or_a_published_download() {
     let models = Path::new("/models");
-    let found = engine::Engine {
+    let found = runtime::Engine {
         exe: "/usr/bin/llama-server".into(),
         gpu: true,
     };
@@ -581,7 +581,7 @@ fn a_local_run_without_an_engine_says_so_and_declines() {
     // installed; the test machine may have one.
     if catalog::llama_runtime().is_none()
         && !matches!(
-            engine::resolve_llama_here(&cfg.dirs.models),
+            runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Llama),
             Resolution::Found(_)
         )
     {

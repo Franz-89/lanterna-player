@@ -20,7 +20,7 @@ use lanterna_core::speech::{
 };
 
 use lanterna_core::speech::coord::{Claim, Feed};
-use super::engine::{self, Resolution};
+use lanterna_core::speech::runtime::{self, Resolution, RuntimeKind};
 use super::logic::{self, IDLE_STOP_SECS};
 use super::models::{self, Capacity, Why};
 use super::procs::{Server, ServerSlot, free_port};
@@ -96,7 +96,7 @@ pub fn check_cache(
 /// Whether the local translation engine or the model `model` must be downloaded (or cannot be had at
 /// all): the answer a run without prompts needs before it starts. Reads the disk.
 pub fn local_missing(root: &Path, model: TranslationModel) -> bool {
-    match local_plan(engine::resolve_llama_here(root), root) {
+    match local_plan(runtime::resolve_runtime_here(root, RuntimeKind::Llama), root) {
         LocalPlan::Ready { download, .. } => {
             !logic::missing_translation_components(root, download, model).is_empty()
         }
@@ -295,7 +295,7 @@ enum LocalPlan {
     },
 }
 
-/// Where the engine comes from: the search of [`engine::resolve_llama_here`], and "unavailable" when
+/// Where the engine comes from: the search of [`runtime::resolve_runtime_here`], and "unavailable" when
 /// there is no engine and none that can be downloaded (the Flatpak, or a release not published yet).
 fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
     match resolution {
@@ -324,7 +324,7 @@ fn run(cfg: &Config) -> TOutcome {
         return TOutcome::Declined;
     };
     let LocalPlan::Ready { exe, download } = local_plan(
-        engine::resolve_llama_here(&cfg.dirs.models),
+        runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Llama),
         &cfg.dirs.models,
     ) else {
         if cfg.silent {
