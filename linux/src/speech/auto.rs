@@ -1,12 +1,15 @@
 //! Decisions for automatic subtitle translation that need no window, process or disk. Same rules
-//! as `windows/src/speech/auto.rs`, without the Windows hardware plan (the local engine here is
-//! either usable or not: see [`Local`]).
+//! as `windows/src/speech/auto.rs`: the local engine is judged from the hardware plan (see
+//! [`Local`], [`engine_ready`], [`calibrates_first`]).
 
 use std::path::Path;
 
 use lanterna_core::speech::{lang::is_same_language, planner::GAP_EPS};
 
-use super::logic::{self, Gpu, is_local_file};
+use lanterna_core::speech::TranslationChoice;
+
+use super::logic::{self, is_local_file};
+use super::models::{self, Capacity, CpuState, Placement, Plan};
 use super::translate::LocalPlan;
 use super::{TFail, TOutcome, TPhase};
 
@@ -122,24 +125,74 @@ pub fn position_covered(covered: &[(f64, f64)], position: f64) -> bool {
 /// What the local translation engine looks like on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Local {
-    /// It cannot translate here at all (no usable graphics card, or no engine to be had).
+    /// It cannot translate here at all (no engine to be had, or no model fits the hardware).
     pub unavailable: bool,
-    /// It can start without a download: the engine and the model are installed.
+    /// It can start without a download: the engine and the model are installed and, on the
+    /// processor, the processor check did not fail.
     pub ready: bool,
+    /// The next run checks the processor first (processor path, no verdict yet).
+    pub calibrates: bool,
 }
 
-/// The state of the local engine from the graphics card, where the engine comes from and what is
-/// installed in `models`.
-pub fn local_state(gpu: Gpu, plan: &LocalPlan, models: &Path) -> Local {
+/// Whether the local translation engine can start without a download prompt: a plan exists, its
+/// model and engine are installed, and on the processor path the verdict is passed or not yet known
+/// (the run then checks the processor first, before translating).
+pub fn engine_ready(plan: Option<Plan>, missing: bool, cpu: CpuState) -> bool {
     match plan {
-        LocalPlan::Ready { download, .. } if gpu == Gpu::Discrete => Local {
-            unavailable: false,
-            ready: logic::missing_translation_components(models, *download).is_empty(),
-        },
-        _ => Local {
-            unavailable: true,
-            ready: false,
-        },
+        Some(Plan {
+            placement: Placement::Gpu,
+            ..
+        }) => !missing,
+        Some(Plan {
+            placement: Placement::Cpu,
+            ..
+        }) => !missing && cpu.usable(),
+        None => false,
+    }
+}
+
+/// Whether a run on this plan checks the processor first (processor path, verdict not yet known).
+pub fn calibrates_first(plan: Option<Plan>, cpu: CpuState) -> bool {
+    matches!(
+        plan,
+        Some(Plan {
+            placement: Placement::Cpu,
+            ..
+        })
+    ) && cpu == CpuState::Untested
+}
+
+/// Whether the end of a run that no opt-in owns turns the option off: a too slow processor found by
+/// the check of the option already on. Debug overrides play no part: this always happens.
+pub fn too_slow_turns_option_off(outcome: TOutcome, option_on: bool, shutting_down: bool) -> bool {
+    outcome == TOutcome::TooSlow && option_on && !shutting_down
+}
+
+/// The state of the local engine from the hardware (`cap`), the model the user chose, where the
+/// engine comes from and what is installed in `models`.
+pub fn local_state(
+    cap: &Capacity,
+    choice: TranslationChoice,
+    plan: &LocalPlan,
+    models: &Path,
+) -> Local {
+    let nothing = Local {
+        unavailable: true,
+        ready: false,
+        calibrates: false,
+    };
+    let LocalPlan::Ready { download, .. } = plan else {
+        return nothing;
+    };
+    let Some(chosen) = models::choose(choice, cap) else {
+        return nothing;
+    };
+    let missing =
+        !logic::missing_translation_components(models, *download, chosen.model).is_empty();
+    Local {
+        unavailable: false,
+        ready: engine_ready(Some(chosen), missing, cap.cpu),
+        calibrates: calibrates_first(Some(chosen), cap.cpu),
     }
 }
 
@@ -239,9 +292,12 @@ pub fn enable_result(
         return EnableResult::Done;
     }
     match outcome {
-        TOutcome::Declined | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => {
+            EnableResult::Disable
+        }
         TOutcome::Cancelled if stopped => EnableResult::Disable,
-        TOutcome::Cancelled => EnableResult::Pending,
+        // Not ready is no refusal: the opt-in goes on and the window looks again.
+        TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
         _ => EnableResult::Done,
     }
 }
@@ -347,7 +403,10 @@ pub fn select_cached(option_on: bool, file: FileState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::Fail;
+    use super::super::gpu::GIB;
+    use super::super::logic::Gpu;
     use super::*;
+    use lanterna_core::speech::TranslationModel;
 
     fn need() -> Need {
         Need {
@@ -738,31 +797,105 @@ mod tests {
         assert!(!position_covered(&[], 0.0));
     }
 
+    fn gpu_cap(vram_gib: u64) -> Capacity {
+        Capacity {
+            gpu: Gpu::Discrete,
+            vram: vram_gib * GIB,
+            cpu: CpuState::Untested,
+        }
+    }
+
+    const CPU_ONLY: Capacity = Capacity {
+        gpu: Gpu::None,
+        vram: 0,
+        cpu: CpuState::Untested,
+    };
+
     #[test]
-    fn the_local_engine_needs_a_discrete_card_and_an_engine_to_be_had() {
+    fn the_local_engine_follows_the_hardware_plan_and_what_is_installed() {
         let nowhere = Path::new("/nonexistent/lanterna-models");
         let ready = LocalPlan::Ready {
             exe: "llama-server".into(),
             download: None,
         };
-        // No card, or no engine: not available at all.
-        for gpu in [Gpu::None, Gpu::Integrated] {
-            assert_eq!(
-                local_state(gpu, &ready, nowhere),
-                Local {
-                    unavailable: true,
-                    ready: false
-                }
-            );
+        let auto = TranslationChoice::Auto;
+        // No engine to be had: not available at all, whatever the hardware.
+        let gone = local_state(&gpu_cap(12), auto, &LocalPlan::Unavailable, nowhere);
+        assert!(gone.unavailable && !gone.ready);
+        // A processor that cannot do it, and no card: not available.
+        let unfit = Capacity {
+            cpu: CpuState::Unfit(models::CpuReason::NoAvx2),
+            ..CPU_ONLY
+        };
+        assert!(local_state(&unfit, auto, &ready, nowhere).unavailable);
+        // A card or a processor that can: available, not ready (the model is not installed).
+        for cap in [gpu_cap(12), gpu_cap(4), CPU_ONLY] {
+            let l = local_state(&cap, auto, &ready, nowhere);
+            assert!(!l.unavailable && !l.ready, "{cap:?}");
         }
-        assert!(local_state(Gpu::Discrete, &LocalPlan::Unavailable, nowhere).unavailable);
-        // A card and an engine, but the model is not installed: available, not ready.
-        assert_eq!(
-            local_state(Gpu::Discrete, &ready, nowhere),
-            Local {
-                unavailable: false,
-                ready: false
+        // Only the processor path with an untested processor checks it first.
+        assert!(local_state(&CPU_ONLY, auto, &ready, nowhere).calibrates);
+        assert!(!local_state(&gpu_cap(4), auto, &ready, nowhere).calibrates);
+        // A saved choice that does not fit acts as automatic.
+        assert!(!local_state(&CPU_ONLY, TranslationChoice::Accurate, &ready, nowhere).unavailable);
+    }
+
+    fn plan(model: TranslationModel, placement: Placement) -> Option<Plan> {
+        Some(Plan { model, placement })
+    }
+
+    #[test]
+    fn engine_ready_needs_a_plan_the_installed_model_and_a_usable_processor() {
+        use super::super::models::CpuReason;
+        let gpu_light = plan(TranslationModel::Light, Placement::Gpu);
+        let gpu_accurate = plan(TranslationModel::Accurate, Placement::Gpu);
+        let cpu_light = plan(TranslationModel::Light, Placement::Cpu);
+        assert!(!engine_ready(None, false, CpuState::Passed));
+        for p in [gpu_light, gpu_accurate] {
+            assert!(!engine_ready(p, true, CpuState::Passed));
+            for cpu in [
+                CpuState::Untested,
+                CpuState::TooSlow,
+                CpuState::Unfit(CpuReason::NoAvx2),
+            ] {
+                assert!(engine_ready(p, false, cpu), "{cpu:?}");
             }
+        }
+        assert!(!engine_ready(cpu_light, true, CpuState::Untested));
+        assert!(engine_ready(cpu_light, false, CpuState::Untested));
+        assert!(engine_ready(cpu_light, false, CpuState::Passed));
+        assert!(!engine_ready(cpu_light, false, CpuState::TooSlow));
+        assert!(!engine_ready(
+            cpu_light,
+            false,
+            CpuState::Unfit(CpuReason::LowFreeRam)
+        ));
+        assert!(calibrates_first(cpu_light, CpuState::Untested));
+        assert!(!calibrates_first(cpu_light, CpuState::Passed));
+        assert!(!calibrates_first(gpu_light, CpuState::Untested));
+    }
+
+    #[test]
+    fn a_too_slow_processor_turns_the_option_off_and_not_ready_is_no_refusal() {
+        assert!(too_slow_turns_option_off(TOutcome::TooSlow, true, false));
+        assert!(!too_slow_turns_option_off(TOutcome::TooSlow, false, false));
+        assert!(!too_slow_turns_option_off(TOutcome::TooSlow, true, true));
+        assert!(!too_slow_turns_option_off(TOutcome::NotReady, true, false));
+        assert_eq!(
+            enable_result(true, TOutcome::TooSlow, false, false),
+            EnableResult::Disable
+        );
+        assert_eq!(
+            enable_result(false, TOutcome::TooSlow, false, false),
+            EnableResult::Done
+        );
+        assert_eq!(
+            enable_result(true, TOutcome::NotReady, false, false),
+            EnableResult::Pending
+        );
+        assert_eq!(
+            enable_result(false, TOutcome::NotReady, false, false),
+            EnableResult::Done
         );
     }
 }

@@ -138,7 +138,12 @@ impl Inner {
         if crate::window::is_pip() {
             return;
         }
-        let rows = settings::rows_for(&self.controller.settings(), self.speech_space());
+        self.hardware_wanted();
+        let rows = settings::rows_with(
+            &self.controller.settings(),
+            self.speech_space(),
+            &self.models_view(),
+        );
         self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
         self.measure_footnote();
     }
@@ -146,9 +151,10 @@ impl Inner {
     /// Builds the rows of the open settings panel again (the space the speech models use changed).
     pub(super) fn refresh_settings_rows(self: &Rc<Self>) {
         let (settings, speech_bytes) = (self.controller.settings(), self.speech_space());
+        let view = self.models_view();
         let refreshed = self.layer.with(|m| {
             if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.refresh(&settings, speech_bytes);
+                s.refresh(&settings, speech_bytes, &view);
                 true
             } else {
                 false
@@ -472,6 +478,10 @@ impl Inner {
             settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
                 self.speech_delete_models()
             }
+            // The button of the processor check: measure it again.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::ProcessorCheck => {
+                self.auto_run_processor_check()
+            }
             // The option of the automatic translation: turning it on opts in (the engine is set up
             // and what is shown may be translated), turning it off ends the opt-in.
             settings::Outcome::Changed(change) if change.row == settings::RowId::TranslateAuto => {
@@ -491,12 +501,18 @@ impl Inner {
                         self.apply_language(current.ui_language.as_deref());
                     }
                     let speech_bytes = self.speech_space();
+                    let view = self.models_view_for(&current);
                     self.layer.with(|m| {
                         if let Some(Panel::Settings(s)) = &mut m.panel {
-                            s.refresh(&current, speech_bytes);
+                            s.refresh(&current, speech_bytes, &view);
                         }
                     });
                     self.controller.update_settings(current);
+                    if change.row == settings::RowId::TranslationModel {
+                        // Another model: what is installed and what is ready must be judged again.
+                        self.auto_refresh_engine();
+                        self.auto_check();
+                    }
                     if change.row == settings::RowId::SubtitleMode {
                         self.auto_recheck_source();
                     }

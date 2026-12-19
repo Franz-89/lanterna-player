@@ -3,10 +3,15 @@
 //! of whisper-server. The translation helpers live here too, for the translation feature.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use lanterna_core::speech::catalog::{self, Component, ModelChoice, WhisperModel};
+use lanterna_core::speech::catalog::{
+    self, Component, ModelChoice, TranslationModel, WhisperModel,
+};
 use lanterna_core::{Track, TrackKind};
+
+use super::gpu::GpuInfo;
+use super::models::Placement;
 
 /// What the PC offers for the recognition, from the Vulkan devices it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,9 +340,10 @@ pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::
     )
 }
 
-/// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: every layer on
-/// the graphics card, a context for a batch of ten lines, no web page.
-pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
+/// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: on the graphics
+/// card, every layer offloaded; on the processor, no offloading (`-ngl 0 --device none`) and the
+/// given thread count; always a context for a batch of ten lines and no web page.
+pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "-m".into(),
         model.as_os_str().to_owned(),
@@ -346,21 +352,96 @@ pub fn llama_args(model: &Path, port: u16) -> Vec<OsString> {
         "--port".into(),
         port.to_string().into(),
     ];
-    args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from));
+    match placement {
+        Placement::Gpu => {
+            args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from))
+        }
+        Placement::Cpu => args.extend(
+            [
+                "-ngl",
+                "0",
+                "--device",
+                "none",
+                "-t",
+                threads.to_string().as_str(),
+                "-c",
+                "4096",
+                "--no-webui",
+            ]
+            .map(OsString::from),
+        ),
+    }
     args
 }
 
-/// The components a local translation needs that are not installed, the engine first (`engine` as
-/// for [`missing_components`]).
+/// Environment overrides for `whisper-server` and `llama-server`: pins `GGML_VK_VISIBLE_DEVICES` to
+/// the Vulkan device the hardware reading chose on the graphics card path, and removes it on the
+/// processor path so the child cannot inherit a setting of the parent.
+pub fn server_env(gpu: &GpuInfo, placement: Placement) -> Vec<(OsString, Option<OsString>)> {
+    let value = match placement {
+        Placement::Gpu if gpu.kind != Gpu::None => Some(OsString::from(gpu.index.to_string())),
+        _ => None,
+    };
+    vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), value)]
+}
+
+/// The components a local translation with `model` needs that are not installed, the engine first
+/// (`engine` as for [`missing_components`]).
 pub fn missing_translation_components(
     root: &Path,
     engine: Option<&'static Component>,
+    model: TranslationModel,
 ) -> Vec<&'static Component> {
     engine
         .into_iter()
-        .chain([&catalog::HY_MT3_LIGHT])
+        .chain([model.component()])
         .filter(|c| !c.installed(root))
         .collect()
+}
+
+/// Existing legacy translation model files (the old Gemma model) under `root/translation/`.
+pub fn legacy_translation_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("translation");
+    catalog::LEGACY_TRANSLATION_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Total size in bytes of any legacy translation model files still on disk.
+pub fn legacy_translation_bytes(root: &Path) -> u64 {
+    legacy_translation_files(root)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Deletes the legacy translation model files, but only when a replacement model has been verified.
+/// Returns the bytes removed; a missing or locked file is logged and skipped, never an error.
+pub fn cleanup_legacy(root: &Path, verified: bool) -> u64 {
+    if !verified {
+        return 0;
+    }
+    let mut freed = 0u64;
+    for path in legacy_translation_files(root) {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!(
+                    "translate: removed legacy model {} ({size} bytes)",
+                    path.display()
+                );
+                freed = freed.saturating_add(size);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!(
+                "translate: could not remove legacy model {}: {e}",
+                path.display()
+            ),
+        }
+    }
+    freed
 }
 
 #[cfg(test)]
@@ -778,24 +859,100 @@ mod tests {
         assert!(!models_busy(None, Some(TPhase::Waiting)));
     }
 
-    #[test]
-    fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
-        let line: Vec<_> = llama_args(Path::new("/m/g.gguf"), 8200)
+    fn args(placement: Placement, threads: u32) -> String {
+        llama_args(Path::new("/m/hy-mt3.gguf"), 8200, placement, threads)
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
-            .collect();
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn llama_args_for_the_graphics_card_offload_every_layer() {
         assert_eq!(
-            line.join(" "),
-            "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
+            args(Placement::Gpu, 6),
+            "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
         );
+    }
+
+    #[test]
+    fn llama_args_for_the_processor_offload_nothing_and_set_the_threads() {
+        assert_eq!(
+            args(Placement::Cpu, thread_count(12)),
+            "-m /m/hy-mt3.gguf --host 127.0.0.1 --port 8200 -ngl 0 --device none -t 6 -c 4096 --no-webui"
+        );
+    }
+
+    fn card(kind: Gpu, index: u32) -> GpuInfo {
+        GpuInfo {
+            kind,
+            name: "card".into(),
+            vram: 8 * super::super::gpu::GIB,
+            index,
+        }
+    }
+
+    #[test]
+    fn the_servers_are_pinned_to_the_chosen_card_and_the_processor_path_hides_every_card() {
+        let pin = |index: &str| {
+            vec![(
+                OsString::from("GGML_VK_VISIBLE_DEVICES"),
+                Some(OsString::from(index)),
+            )]
+        };
+        let unset = vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)];
+        // A hybrid laptop: the integrated card is index 0, the chosen discrete one index 1.
+        assert_eq!(
+            server_env(&card(Gpu::Discrete, 1), Placement::Gpu),
+            pin("1")
+        );
+        assert_eq!(
+            server_env(&card(Gpu::Integrated, 0), Placement::Gpu),
+            pin("0")
+        );
+        assert_eq!(server_env(&card(Gpu::Discrete, 1), Placement::Cpu), unset);
+        assert_eq!(server_env(&card(Gpu::None, 0), Placement::Gpu), unset);
+        assert_eq!(server_env(&card(Gpu::None, 0), Placement::Cpu), unset);
+    }
+
+    #[test]
+    fn the_translation_components_follow_the_model() {
         let dir = tempfile::tempdir().unwrap();
         let engine = Some(&catalog::LLAMA_SERVER);
-        assert_eq!(
-            missing_translation_components(dir.path(), engine)
+        let ids = |model| {
+            missing_translation_components(dir.path(), engine, model)
                 .iter()
                 .map(|c| c.id)
-                .collect::<Vec<_>>(),
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(TranslationModel::Light),
             ["llama-server", "hy-mt3-1.8b-q4_k_m"]
         );
+        assert_eq!(ids(TranslationModel::Accurate).len(), 2);
+        assert_ne!(
+            ids(TranslationModel::Accurate)[1],
+            ids(TranslationModel::Light)[1]
+        );
+    }
+
+    #[test]
+    fn legacy_files_are_listed_measured_and_removed_only_when_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(legacy_translation_files(dir.path()).is_empty());
+        let old = dir.path().join("translation");
+        std::fs::create_dir_all(&old).unwrap();
+        let file = old.join(catalog::LEGACY_TRANSLATION_FILES[0]);
+        std::fs::write(&file, vec![0u8; 1234]).unwrap();
+        assert_eq!(legacy_translation_files(dir.path()), vec![file.clone()]);
+        assert_eq!(legacy_translation_bytes(dir.path()), 1234);
+        assert_eq!(cleanup_legacy(dir.path(), false), 0);
+        assert!(
+            file.is_file(),
+            "an unverified replacement keeps the old model"
+        );
+        assert_eq!(cleanup_legacy(dir.path(), true), 1234);
+        assert!(!file.exists());
+        assert_eq!(cleanup_legacy(dir.path(), true), 0);
     }
 }

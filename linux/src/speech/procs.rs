@@ -55,11 +55,23 @@ pub fn free_port() -> io::Result<u16> {
 }
 
 impl Server {
-    /// Starts `exe` with `args` in its own folder, so that the libraries beside it are found. Its
-    /// output goes to `log` (or nowhere): an unread pipe would stall it.
-    pub fn start(exe: &Path, args: &[OsString], log: Option<File>) -> io::Result<Server> {
+    /// Starts `exe` with `args` and `envs` in its own folder, so that the libraries beside it are
+    /// found. Each entry of `envs` sets the variable when `Some` and removes it from the child's
+    /// environment when `None`. Its output goes to `log` (or nowhere): an unread pipe would stall it.
+    pub fn start(
+        exe: &Path,
+        args: &[OsString],
+        envs: &[(OsString, Option<OsString>)],
+        log: Option<File>,
+    ) -> io::Result<Server> {
         let mut cmd = Command::new(exe);
         cmd.args(args).stdin(Stdio::null());
+        for (key, value) in envs {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
         if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
             cmd.current_dir(dir);
         }
@@ -123,6 +135,13 @@ impl ServerSlot {
         if let Some(server) = server {
             server.kill_detached();
         }
+    }
+
+    /// Takes the server out, kills it and waits until its process has exited, so that the model
+    /// file it had open is free (a file about to be deleted).
+    pub fn stop_and_wait(&self) {
+        let server = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(server);
     }
 
     #[cfg(test)]
@@ -225,7 +244,7 @@ mod tests {
         // A signal the process ignores cannot stop `kill`, but SIGKILL still ends it; the call returns
         // at once whatever the process does.
         let slot = ServerSlot::default();
-        slot.set(Server::start(Path::new("/bin/sleep"), &["30".into()], None).unwrap());
+        slot.set(Server::start(Path::new("/bin/sleep"), &["30".into()], &[], None).unwrap());
         let began = Instant::now();
         slot.kill();
         assert!(began.elapsed() < Duration::from_secs(1));
@@ -277,7 +296,7 @@ mod tests {
         let args: Vec<OsString> = vec!["30".into()];
         let slot = ServerSlot::default();
         assert!(slot.exited(), "an empty slot counts as gone");
-        let server = Server::start(Path::new("/bin/sleep"), &args, None).unwrap();
+        let server = Server::start(Path::new("/bin/sleep"), &args, &[], None).unwrap();
         let pid = server.pid();
         slot.set(server);
         assert!(slot.is_running() && !slot.exited() && alive(pid));
@@ -291,7 +310,7 @@ mod tests {
         assert!(!alive(pid), "the process was killed and reaped");
 
         // A process that ends by itself is seen as exited.
-        slot.set(Server::start(Path::new("/bin/sleep"), &["0".into()], None).unwrap());
+        slot.set(Server::start(Path::new("/bin/sleep"), &["0".into()], &[], None).unwrap());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !slot.exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));

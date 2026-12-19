@@ -371,6 +371,7 @@ impl Controls {
         inner.install_menus();
         inner.install_cast();
         inner.install_speech();
+        inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
             alive(&weak, |i| {

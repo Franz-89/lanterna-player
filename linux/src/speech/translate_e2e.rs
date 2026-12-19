@@ -142,6 +142,11 @@ fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, port: u16
         slot: Arc::new(ServerSlot::default()),
         feed: Arc::new(Feed::default()),
         setup_only: false,
+        silent: false,
+        choice: lanterna_core::speech::TranslationChoice::Auto,
+        hardware: super::gpu::test_hardware(super::logic::Gpu::Discrete, 12),
+        cpu_check: None,
+        force_calibration: false,
     }
 }
 
@@ -374,7 +379,13 @@ fn the_local_engine_starts_and_answers() {
     let slot = ServerSlot::default();
     let began = Instant::now();
     slot.set(
-        super::procs::Server::start(&exe, &super::logic::llama_args(&model, port), None).unwrap(),
+        super::procs::Server::start(
+            &exe,
+            &super::logic::llama_args(&model, port, super::models::Placement::Gpu, 4),
+            &[],
+            None,
+        )
+        .unwrap(),
     );
     let ready = loop {
         match wait_ready(port, Duration::from_millis(500)) {

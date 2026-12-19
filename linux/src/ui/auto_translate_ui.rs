@@ -19,15 +19,19 @@ use gtk::prelude::*;
 use lanterna_core::{Track, TrackKind};
 
 use super::confirm::{self, Buttons};
+use super::settings::ModelsView;
+use super::translate_ui::Launch;
 use super::translate_ui::{SubtitleSource, resolve_track_source};
 use super::{Inner, alive};
 use crate::speech::auto::{
     self, AutoAction, CacheLookup, FileState, FollowAction, Inputs, Local, Need,
 };
 use crate::speech::{
-    Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, engine, gpu, logic, translate,
+    Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, engine, gpu, logic, models, translate,
 };
 use crate::strings::{self, Key};
+use lanterna_core::Settings;
+use lanterna_core::speech::CpuCheck;
 
 /// How often the indicator turns (about 30 frames a second, as on Windows).
 const WORKING_INTERVAL: Duration = Duration::from_millis(33);
@@ -69,6 +73,10 @@ pub(super) struct AutoUi {
     shutting_down: bool,
     /// The timer of the indicator runs.
     working_timer: bool,
+    /// The processor check measured under a debug override: it counts for this session only.
+    session_check: Option<CpuCheck>,
+    /// The hardware is being read.
+    hardware_reading: bool,
 }
 
 impl AutoUi {
@@ -223,8 +231,8 @@ impl Inner {
         auto.local_request += 1;
     }
 
-    /// Looks at the graphics card and what is installed, once, off the window thread. This is the
-    /// place where the choice of the local engine from the hardware plugs in.
+    /// Looks at the hardware, the model the user chose and what is installed, once, off the window
+    /// thread: the choice of the local engine from the hardware plugs in here.
     fn auto_probe(&self) {
         let request = {
             let mut auto = self.auto.borrow_mut();
@@ -234,18 +242,152 @@ impl Inner {
             auto.probing = true;
             auto.local_request
         };
-        let (events, models) = {
+        let settings = self.controller.settings();
+        let choice = settings.translation_choice;
+        let check = self.translation_check(&settings);
+        let (events, models_dir) = {
             let speech = self.speech.borrow();
             (Arc::clone(&speech.events), speech.dirs.models.clone())
         };
         std::thread::spawn(move || {
-            let plan = translate::local_plan(engine::resolve_llama_here(&models), &models);
-            let local = auto::local_state(gpu::detect(), &plan, &models);
+            // Reading the hardware loads the graphics driver: here, not on the window thread.
+            let raw = gpu::hardware();
+            let hardware = models::apply(&models::DebugOverrides::from_env(), &raw);
+            let cap = models::capacity(&hardware, gpu::available_ram(), check.as_ref());
+            let plan = translate::local_plan(engine::resolve_llama_here(&models_dir), &models_dir);
+            let local = auto::local_state(&cap, choice, &plan, &models_dir);
             events.push(SpeechEvent::Translate(TranslateEvent::Local {
                 request,
                 local,
             }));
         });
+    }
+
+    /// Removes, once, the keys that older versions kept in the keyring for the online translation
+    /// services. Off the window thread (the keyring may ask or wait); only a cleanup of the real
+    /// schema is remembered, and one that could not reach the keyring is tried again next start.
+    pub(super) fn install_credentials_cleanup(&self) {
+        if self.controller.settings().credentials_cleaned {
+            return;
+        }
+        let Some(schema) = crate::speech::keyring::schema_to_clean() else {
+            return;
+        };
+        let events = Arc::clone(&self.speech.borrow().events);
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-cred-cleanup".into())
+            .spawn(move || match crate::speech::keyring::clear_all(&schema) {
+                Ok(()) => {
+                    log::info!("credentials cleanup: the old keys are removed");
+                    if crate::speech::keyring::is_real(&schema) {
+                        events.push(SpeechEvent::Translate(TranslateEvent::CredentialsCleaned));
+                    }
+                }
+                Err(e) => log::warn!("credentials cleanup failed ({e}); will retry on next start"),
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the credentials cleanup thread: {e}");
+        }
+    }
+
+    /// The processor check in force: with the calibration-time debug override active a saved
+    /// verdict (from real timing) is not consulted, and the one of this session only is.
+    pub(super) fn translation_check(&self, settings: &Settings) -> Option<CpuCheck> {
+        models::effective_cpu_check(
+            &models::DebugOverrides::from_env(),
+            settings.translation_cpu_check.as_ref(),
+            self.auto.borrow().session_check.as_ref(),
+        )
+        .cloned()
+    }
+
+    /// What the settings show about the graphics card and the processor.
+    pub(super) fn models_view(&self) -> ModelsView {
+        self.models_view_for(&self.controller.settings())
+    }
+
+    pub(super) fn models_view_for(&self, settings: &Settings) -> ModelsView {
+        let check = self.translation_check(settings);
+        ModelsView::from_hardware(
+            models::effective_hardware(),
+            gpu::available_ram(),
+            check.as_ref(),
+        )
+        .with_calibrating(self.translate.borrow().calibrating())
+    }
+
+    /// Reads the hardware off the window thread when that has not been done; the window hears of it
+    /// by an event.
+    pub(super) fn hardware_wanted(&self) {
+        if gpu::known().is_some() {
+            return;
+        }
+        {
+            let mut auto = self.auto.borrow_mut();
+            if auto.hardware_reading {
+                return;
+            }
+            auto.hardware_reading = true;
+        }
+        let events = Arc::clone(&self.speech.borrow().events);
+        std::thread::spawn(move || {
+            let _ = gpu::hardware();
+            events.push(SpeechEvent::Translate(TranslateEvent::Hardware));
+        });
+    }
+
+    /// The hardware was read: the settings show it, the engine is judged from it, and a start that
+    /// waited for it goes on (if the file it was for is still the loaded one).
+    pub(super) fn on_hardware(self: &Rc<Self>) {
+        self.auto.borrow_mut().hardware_reading = false;
+        self.auto_refresh_engine();
+        self.refresh_settings_rows();
+        if let Some((target, source, how)) = self.translate_take_after_hardware() {
+            self.translate_launch(target, source, how);
+        }
+        self.auto_check();
+    }
+
+    /// A processor check ended: a real verdict is saved, one measured under a debug override only
+    /// kept for this session. Only the run that is current may bring one.
+    pub(super) fn on_calibrated(
+        self: &Rc<Self>,
+        session: u64,
+        check: Option<CpuCheck>,
+        persist: bool,
+    ) {
+        if self.translate_session() != Some(session) {
+            return;
+        }
+        self.translate.borrow_mut().set_calibrating(false);
+        match check {
+            Some(check) if persist => {
+                let mut settings = self.controller.settings();
+                settings.translation_cpu_check = Some(check);
+                self.controller.update_settings(settings);
+            }
+            Some(check) => self.auto.borrow_mut().session_check = Some(check),
+            None => {}
+        }
+        self.auto_refresh_engine();
+        self.refresh_settings_rows();
+    }
+
+    /// The button of the processor check in the settings: measures the processor again.
+    pub(super) fn auto_run_processor_check(self: &Rc<Self>) {
+        if self.auto.borrow().shutting_down || self.translate_session().is_some() {
+            return;
+        }
+        let target = self.translation_target();
+        self.translate_launch(
+            target,
+            SubtitleSource::Setup,
+            Launch {
+                announce: false,
+                silent: false,
+                force_calibration: true,
+            },
+        );
     }
 
     pub(super) fn auto_local(self: &Rc<Self>, request: u64, local: Local) {
@@ -694,7 +836,18 @@ impl Inner {
         if self.s.borrow().loading > 0 || !allowed {
             return;
         }
-        self.translate_launch(target, source, false);
+        // A run that checks the processor first is not silent: a too slow processor is told.
+        let calibrates = self.auto.borrow().local.is_some_and(|l| l.calibrates);
+        let silent = (!self.auto.borrow().enabling || self.auto_ready()) && !calibrates;
+        self.translate_launch(
+            target,
+            source,
+            Launch {
+                announce: false,
+                silent,
+                force_calibration: false,
+            },
+        );
         let Some(session) = self.translate_session() else {
             self.auto.borrow_mut().enabling = false;
             return;
@@ -804,6 +957,12 @@ impl Inner {
             auto::EnableResult::Pending => {}
             auto::EnableResult::Done if owns_opt_in => self.auto.borrow_mut().enabling = false,
             auto::EnableResult::Done => {}
+        }
+        // A run of the option already on that found the processor too slow turns the option off, as
+        // an opt-in does.
+        let option_on = self.controller.settings().translate_auto;
+        if !owns_opt_in && auto::too_slow_turns_option_off(outcome, option_on, shutting_down) {
+            self.auto_disable();
         }
         if outcome == TOutcome::Complete {
             self.auto_refresh_engine();

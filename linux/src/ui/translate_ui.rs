@@ -17,6 +17,7 @@ use super::speech_ui::swap_track;
 use crate::menu::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
 use crate::speech::logic::{self, TranslateAvail};
+use crate::speech::models;
 use crate::speech::translate::{self, Config, Source};
 use crate::speech::worker::Handle;
 use crate::speech::{
@@ -47,6 +48,8 @@ struct Run {
     generated: Option<String>,
     /// The run only gets the engine and the model ready.
     setup_only: bool,
+    /// The processor is being checked (the settings row says so).
+    calibrating: bool,
 }
 
 /// The translated subtitle track of the loaded file.
@@ -84,6 +87,39 @@ pub(super) struct TranslateUi {
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<Config>,
     follow: Option<Follow>,
+    /// A start that waits for the hardware to be read (a translation needs to know the card).
+    after_hardware: Option<LaunchRequest>,
+}
+
+/// Everything a start needs, kept while the hardware is being read.
+#[derive(Clone)]
+struct LaunchRequest {
+    target: String,
+    source: SubtitleSource,
+    how: Launch,
+    /// The file load the start was asked for.
+    file: u64,
+}
+
+/// How a start differs from the plain one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Launch {
+    /// Show the starting message (the automatic translation has its own indicator).
+    pub announce: bool,
+    /// A background resumption: it never asks or tells.
+    pub silent: bool,
+    /// Measure the processor again even if a verdict was saved.
+    pub force_calibration: bool,
+}
+
+impl Launch {
+    pub(super) fn plain(announce: bool) -> Launch {
+        Launch {
+            announce,
+            silent: false,
+            force_calibration: false,
+        }
+    }
 }
 
 impl TranslateUi {
@@ -96,7 +132,29 @@ impl TranslateUi {
             target: None,
             pending: None,
             follow: None,
+            after_hardware: None,
         }
+    }
+
+    /// A start that waited for the hardware, if the file it was asked for is still the loaded one.
+    pub(super) fn take_after_hardware(&mut self) -> Option<(String, SubtitleSource, Launch)> {
+        let request = self.after_hardware.take()?;
+        (request.file == speech::file_session()).then_some((
+            request.target,
+            request.source,
+            request.how,
+        ))
+    }
+
+    pub(super) fn set_calibrating(&mut self, on: bool) {
+        if let Some(run) = self.run.as_mut() {
+            run.calibrating = on;
+        }
+    }
+
+    /// The processor is being checked.
+    pub(super) fn calibrating(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.calibrating)
     }
 
     /// A translation is using the model (see [`logic::models_busy`]).
@@ -147,6 +205,7 @@ fn buttons_for(kind: AskKind) -> Buttons {
     match kind {
         AskKind::Download => Buttons::Download,
         AskKind::Ok => Buttons::OkCancel,
+        AskKind::DeleteKeep => Buttons::DeleteKeep,
     }
 }
 
@@ -249,7 +308,7 @@ impl Inner {
             return;
         };
         self.auto_manual_start();
-        self.translate_launch(target, source, true);
+        self.translate_launch(target, source, Launch::plain(true));
     }
 
     /// The subtitles shown, as a translation reads them: the generated ones by their cache entry,
@@ -276,6 +335,10 @@ impl Inner {
 
     pub(super) fn translated_id(&self) -> Option<i64> {
         self.translate.borrow().track.as_ref()?.id
+    }
+
+    pub(super) fn translate_take_after_hardware(&self) -> Option<(String, SubtitleSource, Launch)> {
+        self.translate.borrow_mut().take_after_hardware()
     }
 
     pub(super) fn translate_session(&self) -> Option<u64> {
@@ -307,7 +370,11 @@ impl Inner {
             }
         } else {
             self.auto_manual_start();
-            self.translate_launch(target, SubtitleSource::Generated(follow.key), true);
+            self.translate_launch(
+                target,
+                SubtitleSource::Generated(follow.key),
+                Launch::plain(true),
+            );
         }
     }
 
@@ -330,12 +397,24 @@ impl Inner {
         self: &Rc<Self>,
         target: String,
         source: SubtitleSource,
-        announce: bool,
+        how: Launch,
     ) {
         if self.speech_deleting_notice() {
             return;
         }
+        let announce = how.announce;
         let setup_only = source == SubtitleSource::Setup;
+        // The card decides the model: until it has been read the start waits for it.
+        let Some(hardware) = models::effective_hardware() else {
+            self.translate.borrow_mut().after_hardware = Some(LaunchRequest {
+                target,
+                source,
+                how,
+                file: speech::file_session(),
+            });
+            self.hardware_wanted();
+            return;
+        };
         let (path, duration) = match self.controller.media() {
             Some(info) => (info.path, info.duration),
             None if setup_only => (String::new(), 0.0),
@@ -354,6 +433,7 @@ impl Inner {
                 .position
                 .store(self.controller.state().position.to_bits(), Ordering::SeqCst);
             let speech = self.speech.borrow();
+            let settings = self.controller.settings();
             let config = Config {
                 session,
                 events: Arc::clone(&speech.events),
@@ -372,6 +452,11 @@ impl Inner {
                 slot: Arc::clone(&handle.slot),
                 feed: Arc::clone(&speech.feed),
                 setup_only,
+                silent: how.silent,
+                choice: settings.translation_choice,
+                hardware,
+                cpu_check: self.translation_check(&settings),
+                force_calibration: how.force_calibration,
             };
             (session, config)
         };
@@ -392,6 +477,7 @@ impl Inner {
                     _ => None,
                 },
                 setup_only,
+                calibrating: false,
             });
         }
         if announce && !setup_only {
@@ -463,6 +549,9 @@ impl Inner {
             return;
         };
         run.handle.cancel();
+        if run.calibrating {
+            self.refresh_settings_rows();
+        }
         if notice && self.controller.media().is_some_and(|i| i.path == run.path) {
             self.auto_user_choice(true);
         }
@@ -701,6 +790,7 @@ impl Inner {
                 let automatic = self.auto_session(session);
                 let run = self.translate.borrow_mut().run.take();
                 let run_setup = run.as_ref().is_some_and(|r| r.setup_only);
+                let was_calibrating = run.as_ref().is_some_and(|r| r.calibrating);
                 let setup_only = self.auto_finished(session, outcome, false) || run_setup;
                 let generated = run.and_then(|r| {
                     r.generated.map(|key| Follow {
@@ -709,6 +799,9 @@ impl Inner {
                         automatic,
                     })
                 });
+                if run_setup || was_calibrating {
+                    self.refresh_settings_rows();
+                }
                 match outcome {
                     TOutcome::Complete if setup_only => self.auto_check(),
                     TOutcome::Complete => self.osd(
@@ -718,7 +811,10 @@ impl Inner {
                     // Caught up with generated text that is not growing: starts again when it does.
                     TOutcome::UpTo => self.translate.borrow_mut().follow = generated,
                     TOutcome::Failed(fail) => self.osd_error(move || failure_message(fail)),
-                    TOutcome::Cancelled | TOutcome::Declined => {}
+                    TOutcome::Cancelled
+                    | TOutcome::Declined
+                    | TOutcome::NotReady
+                    | TOutcome::TooSlow => {}
                 }
                 self.refresh_menu_if_closed();
             }
@@ -758,6 +854,28 @@ impl Inner {
                 complete,
             } => self.auto_cached(request, path, target, srt, complete),
             TranslateEvent::Local { request, local } => self.auto_local(request, local),
+            TranslateEvent::Hardware => self.on_hardware(),
+            TranslateEvent::CredentialsCleaned => {
+                let mut settings = self.controller.settings();
+                if !settings.credentials_cleaned {
+                    settings.credentials_cleaned = true;
+                    self.controller.update_settings(settings);
+                }
+            }
+            TranslateEvent::Calibrating { session } if self.translate_run_is(session) => {
+                self.translate.borrow_mut().set_calibrating(true);
+                self.refresh_settings_rows();
+            }
+            TranslateEvent::Calibrated {
+                session,
+                check,
+                persist,
+            } => self.on_calibrated(session, check, persist),
+            TranslateEvent::ModelsChanged => {
+                self.auto_refresh_engine();
+                self.refresh_settings_rows();
+                self.auto_check();
+            }
             TranslateEvent::AutoAnswer {
                 path,
                 yes,
