@@ -53,8 +53,8 @@ impl Inner {
             }
             Update::Opening => {
                 self.speech_opening();
-                // A TV playing the old file stops; the new one plays here.
-                self.cast_leave_for_new_file();
+                // A TV playing the old file keeps playing until the new file has loaded
+                // (`cast_file_loaded`), so a refused open does not drop the cast.
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
                 // again. Reset here, before the open is queued, so a later pick is never overtaken.
                 if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menus::Aspect::Auto {

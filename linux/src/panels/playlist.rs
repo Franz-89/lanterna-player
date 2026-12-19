@@ -161,6 +161,30 @@ impl PlaylistPanel {
         )
     }
 
+    /// The rows the accessibility tree describes: the visible ones with `margin` rows on each side
+    /// (so a screen reader can step a little past the edge), the playing one and the one with the
+    /// keyboard focus. A folder of thousands of files would otherwise make thousands of objects.
+    pub fn described_rows(&self, margin: usize) -> Vec<usize> {
+        let len = self.paths.len();
+        let list = self.list_rect();
+        let first = (self.scroll.max(0.0) / ROW_H) as usize;
+        let last = ((self.scroll.max(0.0) + list.h) / ROW_H) as usize;
+        let mut rows: Vec<usize> = (first.saturating_sub(margin)..=last.saturating_add(margin))
+            .filter(|i| *i < len)
+            .collect();
+        let focused = match self.focus {
+            Part::File(i) if self.focus_visible => Some(i),
+            _ => None,
+        };
+        for extra in [Some(self.current), focused].into_iter().flatten() {
+            if extra < len && !rows.contains(&extra) {
+                rows.push(extra);
+            }
+        }
+        rows.sort_unstable();
+        rows
+    }
+
     /// Bounds of the visible part of a row, for hit testing and the accessibility tree.
     pub fn visible_row_rect(&self, index: usize) -> Option<Rect> {
         let list = self.list_rect();

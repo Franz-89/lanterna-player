@@ -23,7 +23,8 @@ impl App {
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.focus_clear();
-        self.cast_leave_for_new_file();
+        // A TV playing the old file keeps playing until the new file has loaded (`cast_file_loaded`), so a
+        // refused open does not drop the cast.
         if self.win.audio {
             self.clear_cover();
         }

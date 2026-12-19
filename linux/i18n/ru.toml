@@ -10,3 +10,7 @@ cast_no_ffmpeg = "Установите FFmpeg, чтобы транслирова
 
 # Subtitle translation on Linux
 translation_local_unavailable = "Перевод на этом компьютере недоступен в этой версии."
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "Воспроизведение видео"
+inhibit_casting = "Трансляция на телевизор"

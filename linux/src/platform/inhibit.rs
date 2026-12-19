@@ -111,9 +111,11 @@ impl Inner {
         self.refused.set(None);
         self.drop_hold();
         if let Some(flags) = want {
-            let cookie = self
-                .app
-                .inhibit(Some(&self.window), flags, Some("Playing a file"));
+            let cookie = self.app.inhibit(
+                Some(&self.window),
+                flags,
+                Some(crate::i18n::text(crate::i18n::Key::InhibitPlaying)),
+            );
             if cookie != 0 {
                 self.cookie.set(cookie);
                 self.held.set(Some(flags));

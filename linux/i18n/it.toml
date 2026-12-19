@@ -10,3 +10,7 @@ cast_no_ffmpeg = "Installa FFmpeg per trasmettere questo file alla TV"
 
 # Subtitle translation on Linux
 translation_local_unavailable = "La traduzione su questo computer non è disponibile in questa versione."
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "Riproduzione di un video"
+inhibit_casting = "Trasmissione alla TV"

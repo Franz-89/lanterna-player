@@ -94,7 +94,6 @@ impl Inner {
             _ => None,
         });
         let Some(path) = path else { return };
-        self.cast_leave_for_new_file();
         // The loop stays until the new file loads: the request may fail and the old file go on.
         self.begin_loading();
         let at_end = self.controller.state().eof_reached;
