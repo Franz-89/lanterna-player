@@ -408,6 +408,10 @@ jobs:
             exit 1
           fi
 
+      - name: Install the GLSL validator
+        # The 360 shader tests compile the sphere shaders with glslangValidator and fail without it on CI.
+        run: brew install glslang
+
       - name: Swift tests
         working-directory: macos
         # A debug build for the runner's architecture: the tests do not need the universal one. The
