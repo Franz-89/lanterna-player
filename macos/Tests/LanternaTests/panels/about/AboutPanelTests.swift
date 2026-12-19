@@ -201,16 +201,9 @@ final class AboutModelTests: XCTestCase {
 @MainActor
 final class AboutViewTests: XCTestCase {
     private func makePanel() -> (NSWindow, AboutPanelView, () -> [AboutOutcome]) {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
         let content = AboutContent(components: AboutComponents.parse(sampleReadme), hasLicences: true, hasNotices: true)
-        let panel = AboutPanelView(model: AboutPanelModel(version: "0.1.0", content: content, height: 776))
-        panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
-        window.contentView!.addSubview(panel)
-        panel.layoutSubtreeIfNeeded()
-        var seen: [AboutOutcome] = []
-        panel.onOutcome = { seen.append($0) }
-        return (window, panel, { seen })
+        let (window, panel) = mountTestPanel(AboutPanelView(model: AboutPanelModel(version: "0.1.0", content: content, height: 776)))
+        return (window, panel, recordPanelOutcomes(of: panel, \.onOutcome))
     }
 
     func testThePanelIsAGroupWithTheAboutLabel() {

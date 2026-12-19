@@ -50,11 +50,11 @@ struct SettingsPanelModel {
 
     mutating func setHeight(_ newHeight: CGFloat) {
         height = newHeight
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     mutating func scrollBy(_ delta: CGFloat) {
-        scroll = min(max(scroll + delta, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll + delta, maximum: maxScroll)
     }
 
     static var closeRect: CGRect {
@@ -123,7 +123,7 @@ struct SettingsPanelModel {
         } else if top + h - scroll > height - Self.bottomGap {
             scroll = top + h - height + Self.bottomGap
         }
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     private mutating func moveFocus(_ delta: Int) {

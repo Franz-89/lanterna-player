@@ -104,7 +104,7 @@ struct PlaylistPanelModel {
     var maxScroll: CGFloat { max(CGFloat(paths.count) * Self.rowHeight - listRect.height, 0) }
 
     mutating func scrollBy(_ amount: CGFloat) {
-        scroll = min(max(scroll + amount, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll + amount, maximum: maxScroll)
     }
 
     private mutating func revealSelection() {

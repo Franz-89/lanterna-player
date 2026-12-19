@@ -1,14 +1,5 @@
 import AppKit
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-private final class PlaylistElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// What the panel asks its owner to do.
 enum PlaylistOutcome: Equatable {
     case none
@@ -20,8 +11,7 @@ enum PlaylistOutcome: Equatable {
 /// The playlist panel: the same glass layer as the settings, a title, a close button and the files of the
 /// playlist with the one that is playing highlighted. Paints `PlaylistPanelModel`; the model decides everything
 /// else. Port of `PlaylistPanel::draw` in `windows/src/panels/playlist/playlist_panel.rs`. Built on first open, never at launch.
-final class PlaylistPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class PlaylistPanelView: GlassPanelView {
     let content: PlaylistContentView
 
     var onOutcome: ((PlaylistOutcome) -> Void)? {
@@ -34,32 +24,13 @@ final class PlaylistPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: PlaylistPanelModel) {
-        content = PlaylistContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.text(.playlistTitle))
+        let content = PlaylistContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.text(.playlistTitle))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     func setSize(width: CGFloat, height: CGFloat) {
         content.model.setSize(width: width, height: height)
@@ -94,25 +65,11 @@ final class PlaylistPanelView: NSView {
 }
 
 /// The painted part of the panel and its pointer events.
-final class PlaylistContentView: NSView {
-    var model: PlaylistPanelModel
+final class PlaylistContentView: PaintedPanelContentView<PlaylistPanelModel> {
     var onOutcome: ((PlaylistOutcome) -> Void)?
-    private var elements: [PlaylistElement] = []
+    private var elements: [ActionAccessibilityElement] = []
 
     private var bodyFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .regular) }
-
-    override var isFlipped: Bool { true }
-
-    init(model: PlaylistPanelModel) {
-        self.model = model
-        super.init(frame: .zero)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Runs a part: the close button closes; a row other than the playing one is played.
     func apply(_ part: PlaylistPart) {
@@ -126,70 +83,18 @@ final class PlaylistContentView: NSView {
 
     // MARK: Pointer
 
-    private func hit(_ event: NSEvent) -> PlaylistPart? {
-        let p = convert(event.locationInWindow, from: nil)
-        return model.hit(p.x, p.y)
-    }
+    override func pointerWillPress() { model.focusVisible = false }
 
-    override func mouseMoved(with event: NSEvent) {
-        let part = hit(event)
-        guard part != model.hot, model.pressed == nil else { return }
-        model.hot = part
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard model.hot != nil else { return }
-        model.hot = nil
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
+    override func activate(_ part: PlaylistPart) {
+        model.focus(part)
         model.focusVisible = false
-        model.pressed = hit(event)
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        // The pressed part stays pressed; releasing away from it does nothing.
-        let part = hit(event)
-        let hot = part == model.pressed ? part : nil
-        if hot != model.hot {
-            model.hot = hot
-            needsDisplay = true
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let pressed = model.pressed else { return }
-        model.pressed = nil
-        let part = hit(event)
-        model.hot = part
-        if part == pressed {
-            model.focus(pressed)
-            model.focusVisible = false
-            apply(pressed)
-        }
-        needsDisplay = true
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        guard model.maxScroll > 0 else { return }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
-        model.scrollBy(-delta)
-        model.hot = hit(event)
-        needsDisplay = true
-        refreshAccessibility()
+        apply(part)
     }
 
     // MARK: Accessibility
 
-    func refreshAccessibility() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
-    }
-
     override func accessibilityChildren() -> [Any]? {
-        var out: [PlaylistElement] = []
+        var out: [ActionAccessibilityElement] = []
         let close = element(role: .button, label: Strings.text(.playlistClose), rect: model.closeRect)
         close.press = { [weak self] in self?.apply(.close) }
         out.append(close)
@@ -204,28 +109,14 @@ final class PlaylistContentView: NSView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, rect: CGRect) -> PlaylistElement {
-        let element = PlaylistElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityEnabled(true)
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates.
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+    private func element(role: NSAccessibility.Role, label: String, rect: CGRect) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect)
     }
 
     // MARK: Drawing
 
     private func highlight(_ part: PlaylistPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -236,10 +127,7 @@ final class PlaylistContentView: NSView {
             Strings.text(.playlistTitle), in: CGRect(x: x, y: 18, width: max(w - 2 * x - 44, 0), height: 36), font: Theme.titleFont,
             color: Theme.text, alignment: .left)
         let close = model.closeRect
-        PanelPaint.fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        PanelPaint.stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        PanelPaint.symbol(Theme.symbolClose, in: close)
-        if model.focusVisible, model.focus == .close { PanelPaint.focus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
 
         let list = model.listRect
         PanelPaint.fill(ctx, CGRect(x: list.minX, y: list.minY - 10, width: list.width, height: hairline), radius: 0, Theme.buttonBorder)
@@ -267,9 +155,8 @@ final class PlaylistContentView: NSView {
         ctx.restoreGState()
         let max = model.maxScroll
         if max > 0, list.height > 0 {
-            let h = min(Swift.max(list.height * list.height / (list.height + max), Swift.min(12, list.height)), list.height)
-            let y = list.minY + (list.height - h) * model.scroll / max
-            PanelPaint.fill(ctx, CGRect(x: w - 10, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+            PanelPaint.scrollThumb(
+                ctx, x: w - 10, top: list.minY, viewport: list.height, offset: model.scroll, maximum: max, minimumHeight: Swift.min(12, list.height))
         }
     }
 }

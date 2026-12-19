@@ -77,26 +77,26 @@ final class SettingsController: NSObject {
         if isOpen, content == .shortcuts { close() } else { openShortcuts() }
     }
 
-    func open() {
-        guard let host, let settings = player()?.settings else { return }
-        if isOpen, content == .settings { return }
-        content = .settings
-        aboutPanel?.isHidden = true
-        shortcutsPanel?.isHidden = true
-        playlistPanel?.isHidden = true
+    /// Shows the panel of `kind` in `host`, hiding the others: reuses the view kept in `slot` (`reset` gives it the new
+    /// content) or builds one with `make`. The panel slides in when nothing was open; when another panel was open it
+    /// takes its place at once.
+    func presentPanel<View: NSView>(
+        _ kind: Content, in host: NSView, slot: ReferenceWritableKeyPath<SettingsController, View?>, make: () -> View,
+        reset: (View) -> Void
+    ) {
+        let existing = self[keyPath: slot]
+        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
+        content = kind
         isOpen = true
-        let height = SettingsLayout.panelFrame(client: host.bounds.size).height
-        let model = SettingsPanelModel(rows: rows(for: settings), height: height)
-        let view: SettingsPanelView
-        if let panel {
-            view = panel
-            view.reset(model: model)
+        let view: View
+        if let existing {
+            view = existing
+            reset(view)
         } else {
-            view = SettingsPanelView(model: model)
-            view.onOutcome = { [weak self] in self?.apply($0) }
+            view = make()
             host.addSubview(view)
-            panel = view
+            self[keyPath: slot] = view
         }
         view.isHidden = false
         place(view)
@@ -107,6 +107,21 @@ final class SettingsController: NSObject {
             onProgress?(CGFloat(progress))
         }
         window.makeFirstResponder(nil)
+    }
+
+    func open() {
+        guard let host, let settings = player()?.settings else { return }
+        if isOpen, content == .settings { return }
+        let height = SettingsLayout.panelFrame(client: host.bounds.size).height
+        let model = SettingsPanelModel(rows: rows(for: settings), height: height)
+        presentPanel(
+            .settings, in: host, slot: \.panel,
+            make: {
+                let view = SettingsPanelView(model: model)
+                view.onOutcome = { [weak self] in self?.apply($0) }
+                return view
+            },
+            reset: { $0.reset(model: model) })
     }
 
     func close() {

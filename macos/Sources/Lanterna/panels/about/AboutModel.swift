@@ -91,11 +91,6 @@ enum AboutOutcome: Equatable {
     case none, close, openLicences, openNotices
 }
 
-/// Scrolling keys of the panel besides the arrows.
-enum AboutScroll: Equatable {
-    case line(Int), page(Int), home, end
-}
-
 /// The state and layout of the About panel, in panel coordinates (origin top left). Port of `AboutPanel` in
 /// `windows/src/panels/about/about_panel.rs`; the view only paints it.
 struct AboutPanelModel {
@@ -167,20 +162,15 @@ struct AboutPanelModel {
 
     mutating func setHeight(_ newHeight: CGFloat) {
         height = newHeight
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     mutating func scrollBy(_ delta: CGFloat) {
-        scroll = min(max(scroll + delta, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll + delta, maximum: maxScroll)
     }
 
-    mutating func scrollKey(_ key: AboutScroll) {
-        switch key {
-        case .line(let d): scrollBy(CGFloat(d) * Self.line)
-        case .page(let d): scrollBy(CGFloat(d) * max(viewportHeight - Self.line, Self.line))
-        case .home: scroll = 0
-        case .end: scroll = maxScroll
-        }
+    mutating func scrollKey(_ key: PanelScrollKey) {
+        scroll = PanelScroll.position(after: key, from: scroll, maximum: maxScroll, viewport: viewportHeight, line: Self.line)
     }
 
     /// Rectangle of a part, scrolled (the close button is fixed).
@@ -233,7 +223,7 @@ struct AboutPanelModel {
         } else if top + r.height - scroll > height - Self.bottomGap {
             scroll = top + r.height - height + Self.bottomGap
         }
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     private static func activate(_ part: AboutPart) -> AboutOutcome {

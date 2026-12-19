@@ -29,7 +29,7 @@ pub struct RecentHistory {
 
 impl RecentHistory {
     fn locked(&self) -> std::sync::MutexGuard<'_, lc::RecentList> {
-        self.list.lock().unwrap_or_else(|e| e.into_inner())
+        crate::sync::lock_unpoisoned(&self.list)
     }
 }
 

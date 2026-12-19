@@ -360,24 +360,23 @@ final class SettingsModelTests: XCTestCase {
     }
 }
 
+/// The rows of a settings panel for the default settings, as the panel tests need them.
+private func defaultPanelRows() -> [SettingsRow] {
+    SettingsRows.rows(for: Settings(
+        audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
+        volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+        hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
+        autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+        speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false))
+}
+
 /// The painted view in a real (offscreen) window: points and accessibility frames agree with the model.
 @MainActor
 final class SettingsGeometryTests: XCTestCase {
     private func makeWindow() -> (NSWindow, SettingsPanelView) {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
-        let rows = SettingsRows.rows(for: Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
-            hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false))
-        let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
+        let rows = defaultPanelRows()
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
-        panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
-        window.contentView!.addSubview(panel)
-        panel.layoutSubtreeIfNeeded()
-        return (window, panel)
+        return mountTestPanel(SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776)))
     }
 
     func testAPointInARowIsThatRowInPanelSpace() throws {
@@ -409,21 +408,9 @@ final class SettingsGeometryTests: XCTestCase {
 @MainActor
 final class SettingsAccessibilityAndClickTests: XCTestCase {
     private func makePanel() -> (NSWindow, SettingsPanelView, () -> [SettingsOutcome]) {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
-        let rows = SettingsRows.rows(for: Settings(
-            audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
-            hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false))
-        let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
-        panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
-        window.contentView!.addSubview(panel)
-        panel.layoutSubtreeIfNeeded()
-        var seen: [SettingsOutcome] = []
-        panel.onOutcome = { seen.append($0) }
-        return (window, panel, { seen })
+        let rows = defaultPanelRows()
+        let (window, panel) = mountTestPanel(SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776)))
+        return (window, panel, recordPanelOutcomes(of: panel, \.onOutcome))
     }
 
     private func event(_ type: NSEvent.EventType, _ window: NSWindow, at point: NSPoint) -> NSEvent {
