@@ -186,8 +186,18 @@ pub fn load_settings() -> (Settings, PathBuf, bool) {
     let language = session_language();
     let path = config_dir.join("settings.toml");
     match std::fs::read_to_string(&path) {
-        Ok(text) => match toml::from_str::<Settings>(&text) {
-            Ok(settings) => (settings, config_dir, false),
+        Ok(text) => match Settings::parse_lenient(&text, language.as_deref()) {
+            Ok((settings, dropped)) => {
+                if !dropped.is_empty() {
+                    eprintln!(
+                        "lanterna: ignored settings in {}: {}",
+                        path.display(),
+                        dropped.join(", ")
+                    );
+                }
+                // Dropped keys: the first save keeps the original as `.bad`, like the core.
+                (settings, config_dir, !dropped.is_empty())
+            }
             Err(e) => {
                 eprintln!("lanterna: invalid settings file {}: {e}", path.display());
                 (

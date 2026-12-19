@@ -206,19 +206,49 @@ fn window_size_roundtrips_as_lowercase() {
 }
 
 #[test]
-fn unknown_setting_enum_uses_default_recovery() {
+fn one_unknown_setting_value_keeps_the_other_settings() {
     for key in ["window_size", "subtitle_mode", "subtitle_scale"] {
         let dir = tempfile::tempdir().unwrap();
         let text = format!("volume = 80\n{key} = \"unknown\"\n");
         std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!(s.window_size, WindowSize::Original);
-        assert_eq!(s.volume, 100);
+        assert_eq!(s.volume, 80, "{key}: the valid settings stay");
         assert_eq!(
             std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(),
             text
         );
+        assert_eq!(Settings::load(dir.path()).unwrap().volume, 80);
     }
+}
+
+#[test]
+fn a_wrong_type_drops_only_that_key() {
+    let (s, dropped) = Settings::parse_lenient(
+        "volume = 70\nseek_step_secs = \"x\"\nremember_recent = false\n",
+        None,
+    )
+    .unwrap();
+    assert_eq!(dropped, ["seek_step_secs"]);
+    assert_eq!(s.volume, 70);
+    assert_eq!(s.seek_step_secs, 5);
+    assert!(!s.remember_recent);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_settings_file_is_not_replaced_by_a_save() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SETTINGS_FILE);
+    std::fs::write(&path, "volume = 70\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return; // running as root: the file stays readable
+    }
+    assert!(Settings::default().save(dir.path()).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 70\n");
 }
 
 #[test]

@@ -251,6 +251,75 @@ fn corrupt_file_gives_empty_store() {
 }
 
 #[test]
+fn corrupt_file_is_kept_as_bad_before_it_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(RESUME_FILE), "{ not json").unwrap();
+    let mut s = ResumeStore::load(dir.path());
+    s.set("a", 100.0, 3600.0);
+    s.save().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("resume.json.bad")).unwrap(),
+        "{ not json"
+    );
+}
+
+#[test]
+fn one_bad_entry_does_not_lose_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = r#"{"entries":{"good":{"position":50.0,"duration":900.0,"updated_at":7},"bad":{"position":"x"}}}"#;
+    std::fs::write(dir.path().join(RESUME_FILE), text).unwrap();
+    let s = ResumeStore::load(dir.path());
+    assert_eq!(s.len(), 1);
+    assert_eq!(s.get("good").unwrap().position, 50.0);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("resume.json.bad")).unwrap(),
+        text
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_is_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(RESUME_FILE);
+    let text = r#"{"entries":{"a":{"position":50.0,"duration":900.0,"updated_at":7}}}"#;
+    std::fs::write(&path, text).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return; // running as root: the file stays readable
+    }
+    let mut s = ResumeStore::load(dir.path());
+    s.set("b", 10.0, 900.0);
+    assert!(s.save().is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
+fn two_instances_keep_each_others_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut seed = ResumeStore::load(dir.path());
+    seed.set_at("shared", 10.0, 900.0, 100);
+    seed.set_at("gone", 10.0, 900.0, 100);
+    seed.save().unwrap();
+    let mut a = ResumeStore::load(dir.path());
+    let mut b = ResumeStore::load(dir.path());
+    a.set_at("a", 20.0, 900.0, 200);
+    a.set_at("shared", 30.0, 900.0, 300);
+    a.save().unwrap();
+    b.set_at("b", 40.0, 900.0, 250);
+    b.set_at("shared", 15.0, 900.0, 150);
+    b.clear("gone");
+    b.save().unwrap();
+    let all = ResumeStore::load(dir.path());
+    assert_eq!(all.get("a").unwrap().position, 20.0);
+    assert_eq!(all.get("b").unwrap().position, 40.0);
+    assert_eq!(all.get("shared").unwrap().position, 30.0, "newest wins");
+    assert!(all.get("gone").is_none(), "a removal is not undone");
+}
+
+#[test]
 fn file_key_changes_with_content_size() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("v.mkv");

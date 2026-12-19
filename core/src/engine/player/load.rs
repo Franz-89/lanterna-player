@@ -121,6 +121,7 @@ impl Shared {
         f.level_request = None;
         f.seek_flag = false;
         f.eof_notified = false;
+        f.at_end = false;
         if let Some(mut playlist) = playlist {
             // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
             playlist.set_current_path(target);

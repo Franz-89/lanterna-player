@@ -13,11 +13,7 @@ impl Shared {
     }
 
     pub(super) fn record_resume(&self, f: &FileCtx) {
-        if !f.loaded
-            || f.eof_notified
-            || f.guard.is_some()
-            || !lock(&self.settings).remember_position
-        {
+        if f.blocks_resume() || !lock(&self.settings).remember_position {
             return;
         }
         let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else {
@@ -291,7 +287,9 @@ impl Shared {
         }
         if rearm_watch {
             // Playing again after the end (a seek back): the speed watch looks at it again.
-            if let Some(w) = lock(&self.file).watch.as_mut() {
+            let mut f = lock(&self.file);
+            f.playing_again();
+            if let Some(w) = f.watch.as_mut() {
                 w.ended = false;
                 w.window.clear();
             }
@@ -317,6 +315,7 @@ impl Shared {
             if let Some(w) = f.watch.as_mut() {
                 w.ended = true;
             }
+            f.reached_end();
             if f.eof_notified {
                 return;
             }
@@ -380,6 +379,7 @@ impl Shared {
             f.loaded = true;
             f.kind = Some(info.kind);
             f.eof_notified = false;
+            f.at_end = false;
             f.tracks = info.tracks.clone();
             let mut st = lock(&self.state);
             if info.path.is_empty() {
