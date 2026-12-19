@@ -15,6 +15,7 @@ use lanterna_core::cast::{
 };
 
 mod common;
+use common::http::host_port;
 use common::paths::{repo_root, sample};
 use common::poll::poll_until;
 use common::*;
@@ -135,17 +136,22 @@ fn wait_actions(fake: &Fake, what: &str, f: impl Fn(&[String]) -> bool) {
     panic!("timeout waiting for {what}; actions: {:?}", fake.actions());
 }
 
-/// GETs `url`; returns the status and the body.
-fn get(url: &str, range: Option<&str>) -> (u16, Vec<u8>) {
-    let rest = url.strip_prefix("http://").unwrap();
-    let (host, path) = rest.split_once('/').unwrap();
-    let mut s = TcpStream::connect(host).unwrap();
+/// Connects to `url` and sends a `GET` (with the optional `Range`) that asks the server to close afterwards.
+fn send_get(url: &str, range: Option<&str>) -> TcpStream {
+    let (host, path) = host_port(url);
+    let mut s = TcpStream::connect(&host).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let mut req = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     if let Some(r) = range {
         req.push_str(&format!("Range: {r}\r\n"));
     }
     s.write_all(format!("{req}\r\n").as_bytes()).unwrap();
+    s
+}
+
+/// GETs `url`; returns the status and the body.
+fn get(url: &str, range: Option<&str>) -> (u16, Vec<u8>) {
+    let mut s = send_get(url, range);
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let pos = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("no head");
@@ -325,15 +331,7 @@ fn controls_reach_the_tv_and_seek_is_remembered() {
 
 /// GETs the first `n` bytes of `url` (a TV that reads a little and goes away).
 fn get_prefix(url: &str, range: Option<&str>, n: usize) -> (String, Vec<u8>) {
-    let rest = url.strip_prefix("http://").unwrap();
-    let (host, path) = rest.split_once('/').unwrap();
-    let mut s = TcpStream::connect(host).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let mut req = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
-    if let Some(r) = range {
-        req.push_str(&format!("Range: {r}\r\n"));
-    }
-    s.write_all(format!("{req}\r\n").as_bytes()).unwrap();
+    let mut s = send_get(url, range);
     let mut raw = Vec::new();
     let mut chunk = [0u8; 65536];
     loop {

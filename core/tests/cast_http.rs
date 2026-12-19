@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::{CastServer, LiveSource, ServerConfig, SidecarSub};
 
 mod common;
+use common::http::host_port;
 use common::poll::poll_until;
 
 const LO: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -31,12 +32,6 @@ impl Resp {
     fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
-}
-
-fn host_port(url: &str) -> (String, String) {
-    let rest = url.strip_prefix("http://").unwrap();
-    let (hp, path) = rest.split_once('/').unwrap();
-    (hp.to_string(), format!("/{path}"))
 }
 
 fn request(url: &str, method: &str, range: Option<&str>) -> Resp {
@@ -192,10 +187,7 @@ struct FakeReader {
 impl Read for FakeReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = (buf.len() as u64).min(self.left) as usize;
-        for b in &mut buf[..n] {
-            *b = (self.pos % 251) as u8;
-            self.pos += 1;
-        }
+        fill_test_bytes(&mut self.pos, &mut buf[..n]);
         self.left -= n as u64;
         Ok(n)
     }
@@ -222,8 +214,31 @@ fn fake(produce: u64) -> FakeParts {
     (Box::new(Fake { starts: starts.clone(), dropped: dropped.clone(), produce }), starts, dropped)
 }
 
+/// The byte stream every test reader produces: 0, 1, .. 250, 0, 1, .. from the position `pos`, which advances.
+fn fill_test_bytes(pos: &mut u64, buf: &mut [u8]) {
+    for b in buf {
+        *b = (*pos % 251) as u8;
+        *pos += 1;
+    }
+}
+
 fn expected(n: usize) -> Vec<u8> {
-    (0..n).map(|i| (i % 251) as u8).collect()
+    let mut bytes = vec![0; n];
+    fill_test_bytes(&mut 0, &mut bytes);
+    bytes
+}
+
+/// A live stream served with a reader that never ends, and a client that has read the first 4 KiB of it.
+fn start_live_reader_test() -> (CastServer, TcpStream, Arc<AtomicBool>) {
+    let srv = server();
+    let (src, _, dropped) = fake(u64::MAX / 2);
+    let url = srv.set_live(src, "video/mpeg", 1 << 40, 1000.0, None);
+    let (hp, path) = host_port(&url);
+    let mut s = TcpStream::connect(&hp).unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+    let mut buf = [0u8; 4096];
+    s.read_exact(&mut buf).unwrap();
+    (srv, s, dropped)
 }
 
 #[test]
@@ -287,37 +302,17 @@ fn live_tail_probe_does_not_open_source() {
 
 #[test]
 fn live_client_disconnect_drops_reader() {
-    let srv = server();
-    let (src, _, dropped) = fake(u64::MAX / 2);
-    let url = srv.set_live(src, "video/mpeg", 1 << 40, 1000.0, None);
-    let (hp, path) = host_port(&url);
-    let mut s = TcpStream::connect(&hp).unwrap();
-    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
-    let mut buf = [0u8; 4096];
-    s.read_exact(&mut buf).unwrap();
+    let (_srv, s, dropped) = start_live_reader_test();
     drop(s);
-    let t = Instant::now();
-    while !dropped.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(10) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    poll_until(Duration::from_secs(10), Duration::from_millis(20), || dropped.load(Ordering::SeqCst));
     assert!(dropped.load(Ordering::SeqCst), "reader was not dropped");
 }
 
 #[test]
 fn replace_closes_running_stream() {
-    let srv = server();
-    let (src, _, dropped) = fake(u64::MAX / 2);
-    let url = srv.set_live(src, "video/mpeg", 1 << 40, 1000.0, None);
-    let (hp, path) = host_port(&url);
-    let mut s = TcpStream::connect(&hp).unwrap();
-    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
-    let mut buf = [0u8; 4096];
-    s.read_exact(&mut buf).unwrap();
+    let (srv, _s, dropped) = start_live_reader_test();
     srv.clear();
-    let t = Instant::now();
-    while !dropped.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(10) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    poll_until(Duration::from_secs(10), Duration::from_millis(20), || dropped.load(Ordering::SeqCst));
     assert!(dropped.load(Ordering::SeqCst));
 }
 
@@ -390,10 +385,7 @@ impl Read for CountingReader {
         // fill the whole estimated length (EST) into the socket buffers while a test waits.
         std::thread::sleep(Duration::from_millis(2));
         let n = buf.len().min(512);
-        for b in &mut buf[..n] {
-            *b = (self.pos % 251) as u8;
-            self.pos += 1;
-        }
+        fill_test_bytes(&mut self.pos, &mut buf[..n]);
         Ok(n)
     }
 }
@@ -415,10 +407,7 @@ impl LiveSource for CountingSource {
 }
 
 fn wait_for(what: &str, f: impl Fn() -> bool) {
-    let t = Instant::now();
-    while !f() && t.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    poll_until(Duration::from_secs(5), Duration::from_millis(10), &f);
     assert!(f(), "timeout waiting for {what}");
 }
 
