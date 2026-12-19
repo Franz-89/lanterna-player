@@ -5,31 +5,47 @@
 //! that focus, hit testing and screen readers work natively, while the composition layer paints
 //! the visible result above them.
 
-use std::cell::RefCell;
+mod dialog;
+mod draw;
+mod layout;
+mod show;
+
+pub use show::*;
+pub(crate) use layout::label_keys;
+
+use self::dialog::button_proc;
+use self::dialog::with_dialog;
+use self::dialog::track_mouse;
+use self::layout::place;
+use self::layout::pixels;
+use self::layout::layout;
+use self::layout::key_action;
+use self::layout::is_affirmative;
+use self::dialog::dispatch;
+use self::dialog::close_with;
+use self::layout::TEXT_W;
+use self::layout::TEXT_SIZE;
+use self::layout::PRIMARY;
+use self::layout::Layout;
+use self::layout::KeyAction;
+use self::dialog::Dialog;
+use self::dialog::DIALOG;
+use self::draw::CheckBox;
+use self::layout::CHECK;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use lanterna_kit::controls::{draw_control_frame, draw_honey_face};
-use lanterna_kit::gfx::{Align, Canvas, Fonts, Gfx, Panel};
-use lanterna_kit::strings::{self, Key};
-use lanterna_kit::theme::{self, Color};
-use lanterna_kit::util::Rect;
-use lanterna_kit::window::{client_size, dpi_of, load_icon, style_frame};
-use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
+use lanterna_kit::strings::{self};
+use lanterna_kit::window::{dpi_of, load_icon, style_frame};
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, PAINTSTRUCT,
-};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
-};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
+use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, w};
 
@@ -52,355 +68,28 @@ const SS_NOPREFIX: u32 = 0x0080;
 /// `SS_NOTIFY`: the message tells the dialog when it is clicked, which opens the link it contains.
 const SS_NOTIFY: u32 = 0x0100;
 
-// ---- layout, in dip
-/// Width of the message text.
-const TEXT_W: f32 = 372.0;
-const PAD_X: f32 = 24.0;
-const PAD_TOP: f32 = 24.0;
-const PAD_BOTTOM: f32 = 20.0;
-/// Space between the message and the buttons.
-const TEXT_GAP: f32 = 24.0;
-const BUTTON_H: f32 = theme::SETTINGS_CONTROL_H;
-const BUTTON_GAP: f32 = 8.0;
-const BUTTON_MIN_W: f32 = 96.0;
-const BUTTON_PAD_X: f32 = 22.0;
-const TEXT_SIZE: f32 = theme::FONT_BODY + 1.0;
-const CHECK_SIZE: f32 = 18.0;
-const CHECK_PAD: f32 = 4.0;
-const CHECK_GAP: f32 = 9.0;
-/// Background of the installer window, so that the two dialogs of the family match.
-const BACKGROUND: Color = Color::rgba(0.032, 0.036, 0.049, 1.0);
 
-/// Index of the primary button (OK or Yes); the secondary one (Cancel or No) is 1.
-const PRIMARY: usize = 0;
-/// Index following the buttons in the cyclic focus order.
-const CHECK: usize = 2;
 
-/// Where everything goes, in dip.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Layout {
-    /// Client size.
-    size: (f32, f32),
-    text: Rect,
-    check: Option<Rect>,
-    buttons: [Rect; 2],
-}
 
-/// Lays out the message, optional check box and two buttons at the bottom right.
-fn layout(text_h: f32, label_w: [f32; 2], check_w: Option<f32>) -> Layout {
-    let widths = label_w.map(|w| (w + 2.0 * BUTTON_PAD_X).max(BUTTON_MIN_W));
-    let text = Rect::new(PAD_X, PAD_TOP, TEXT_W, text_h.max(1.0));
-    let check = check_w.map(|w| Rect::new(PAD_X, text.bottom() + TEXT_GAP / 2.0, w + CHECK_SIZE + CHECK_GAP + 2.0 * CHECK_PAD, BUTTON_H));
-    let w = TEXT_W.max(widths[0] + widths[1] + BUTTON_GAP).max(check.map_or(0.0, |r| r.w)) + 2.0 * PAD_X;
-    let y = text.bottom() + TEXT_GAP + check.map_or(0.0, |r| r.h);
-    let second = Rect::new(w - PAD_X - widths[1], y, widths[1], BUTTON_H);
-    let first = Rect::new(second.x - BUTTON_GAP - widths[0], y, widths[0], BUTTON_H);
-    Layout { size: (w, y + BUTTON_H + PAD_BOTTOM), text, check, buttons: [first, second] }
-}
 
-/// What a key does in the dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyAction {
-    /// Moves the keyboard focus to a control.
-    Focus(usize),
-    /// Presses a button.
-    Press(usize),
-    /// Toggles the check box.
-    Toggle,
-    /// Closes the dialog without an answer.
-    Dismiss,
-}
 
-/// Maps keys to actions starting from the focused control.
-fn key_action(key: u16, focus: usize, has_check: bool, shift: bool) -> Option<KeyAction> {
-    let stops = if has_check { 3 } else { 2 };
-    match key {
-        k if k == VK_LEFT.0 || (k == VK_TAB.0 && shift) => Some(KeyAction::Focus((focus + stops - 1) % stops)),
-        k if k == VK_RIGHT.0 || k == VK_TAB.0 => Some(KeyAction::Focus((focus + 1) % stops)),
-        k if k == VK_SPACE.0 && focus == CHECK => Some(KeyAction::Toggle),
-        k if k == VK_RETURN.0 && focus == CHECK => Some(KeyAction::Press(PRIMARY)),
-        k if k == VK_RETURN.0 || k == VK_SPACE.0 => Some(KeyAction::Press(focus)),
-        k if k == VK_ESCAPE.0 => Some(KeyAction::Dismiss),
-        _ => None,
-    }
-}
 
-/// The answer of a closed dialog: true only when the primary button was pressed.
-fn is_affirmative(chosen: Option<usize>) -> bool {
-    chosen == Some(PRIMARY)
-}
 
-/// The labels of the buttons, primary first.
-pub(crate) fn label_keys(buttons: Buttons) -> [Key; 2] {
-    match buttons {
-        Buttons::OkCancel => [Key::DialogOk, Key::SetupCancel],
-        Buttons::YesNo => [Key::SettingYes, Key::SettingNo],
-        Buttons::Download => [Key::SpeechDownloadButton, Key::SetupCancel],
-        Buttons::Translate => [Key::TranslateAskYes, Key::TranslateAskNo],
-        Buttons::DeleteKeep => [Key::TranslationDeleteModel, Key::TranslationKeepModel],
-    }
-}
 
-/// Top left of a window of `size` centred on `anchor` and kept inside `work` (both as left, top,
-/// right, bottom in pixels).
-fn place(anchor: [i32; 4], size: (i32, i32), work: [i32; 4]) -> (i32, i32) {
-    let centred = |lo: i32, hi: i32, len: i32| lo + (hi - lo - len) / 2;
-    let x = centred(anchor[0], anchor[2], size.0).min(work[2] - size.0).max(work[0]);
-    let y = centred(anchor[1], anchor[3], size.1).min(work[3] - size.1).max(work[1]);
-    (x, y)
-}
 
-/// Device pixels of a length in dip, rounded up so that the drawing always covers the client area.
-fn pixels(dip: f32, scale: f32) -> i32 {
-    (dip * scale).ceil() as i32
-}
 
-/// How a button is drawn.
-#[derive(Debug, Clone, Copy, Default)]
-struct Look {
-    hot: bool,
-    pressed: bool,
-    focused: bool,
-}
 
-impl Look {
-    fn read(control: HWND, hover: HWND, focus: HWND, keyboard_focus: bool) -> Self {
-        // SAFETY: plain query of a live child window.
-        let state = unsafe { SendMessageW(control, BM_GETSTATE, None, None) }.0 as u32;
-        Self { hot: hover == control, pressed: state & BUTTON_PUSHED != 0, focused: keyboard_focus && focus == control }
-    }
-}
 
-fn draw(
-    c: &Canvas,
-    d: &Layout,
-    text: &str,
-    format: &IDWriteTextFormat,
-    labels: &[String; 2],
-    looks: [Look; 2],
-) -> windows::core::Result<()> {
-    c.fill_rrect(Rect::new(0.0, 0.0, d.size.0 + 1.0, d.size.1 + 1.0), 0.0, BACKGROUND);
-    c.text(text, d.text, format, theme::TEXT);
-    for (i, (r, look)) in d.buttons.iter().zip(looks).enumerate() {
-        if i == PRIMARY {
-            draw_honey_face(c, *r, look.hot, look.pressed)?;
-            c.text(&labels[i], *r, &c.fonts.button, theme::INK);
-            if look.focused {
-                c.focus(*r, r.h / 2.0);
-            }
-        } else {
-            draw_control_frame(c, *r, false);
-            if look.pressed {
-                c.fill_rrect(*r, theme::CONTROL_RADIUS, theme::PRESSED_BG);
-            } else if look.hot {
-                c.fill_rrect(*r, theme::CONTROL_RADIUS, theme::HOVER_BG);
-            }
-            c.text(&labels[i], *r, &c.fonts.button, theme::TEXT);
-            if look.focused {
-                c.focus(*r, theme::CONTROL_RADIUS);
-            }
-        }
-    }
-    Ok(())
-}
 
-fn draw_check(c: &Canvas, r: Rect, label: &str, ticked: bool, look: Look) {
-    let mark = Rect::new(r.x + CHECK_PAD, r.y + (r.h - CHECK_SIZE) / 2.0, CHECK_SIZE, CHECK_SIZE);
-    let radius = 4.0;
-    c.fill_rrect(mark, radius, if ticked { theme::WARM } else { theme::BUTTON_BG });
-    c.stroke_rrect(mark, radius, c.hairline(), theme::BUTTON_BORDER);
-    if look.pressed {
-        c.fill_rrect(mark, radius, theme::PRESSED_BG);
-    } else if look.hot {
-        c.fill_rrect(mark, radius, theme::HOVER_BG);
-    }
-    if ticked {
-        let (x, y) = (mark.x, mark.y);
-        c.line((x + 4.5, y + 9.0), (x + 7.5, y + 12.0), 1.8, theme::INK);
-        c.line((x + 7.5, y + 12.0), (x + 13.5, y + 6.0), 1.8, theme::INK);
-    }
-    let x = mark.right() + CHECK_GAP;
-    c.text(label, Rect::new(x, r.y, r.right() - x, r.h), &c.fonts.body, theme::TEXT);
-    if look.focused {
-        c.focus(r, radius);
-    }
-}
 
-struct CheckBox {
-    hwnd: HWND,
-    label: String,
-}
 
-impl CheckBox {
-    fn ticked(&self) -> bool {
-        // SAFETY: plain query of a live child window.
-        (unsafe { SendMessageW(self.hwnd, BM_GETCHECK, None, None) }).0 == BST_CHECKED.0 as isize
-    }
-}
 
-struct Dialog {
-    hwnd: HWND,
-    owner: HWND,
-    dpi: u32,
-    gfx: Gfx,
-    panel: Panel,
-    text: String,
-    format: IDWriteTextFormat,
-    labels: [String; 2],
-    layout: Layout,
-    message: HWND,
-    buttons: [HWND; 2],
-    check: Option<CheckBox>,
-    /// The control that has the focus, or had it last.
-    focus: usize,
-    /// Whether to paint the keyboard focus ring.
-    keyboard_focus: bool,
-    chosen: Option<usize>,
-    /// The state of the check box at close, saved before the native control is destroyed.
-    ticked: bool,
-    was_foreground: bool,
-    /// The owner was enabled before the dialog disabled it: only then is it enabled again.
-    owner_was_enabled: bool,
-    /// Set by whoever asked when the question is no longer wanted (the run it belongs to was stopped):
-    /// the dialog closes without an answer.
-    withdrawn: Option<Arc<AtomicBool>>,
-}
 
-thread_local! {
-    static DIALOG: RefCell<Option<Dialog>> = const { RefCell::new(None) };
-}
 
-fn with_dialog<T>(f: impl FnOnce(&mut Dialog) -> T) -> Option<T> {
-    DIALOG.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.as_mut().map(f)))
-}
 
-fn dispatch(f: impl FnOnce(&mut Dialog) -> windows::core::Result<()>) {
-    if let Some(Err(e)) = with_dialog(f) {
-        log::warn!("confirm dialog: {e}");
-    }
-}
 
-impl Dialog {
-    fn scale(&self) -> f32 {
-        self.dpi as f32 / 96.0
-    }
 
-    /// Moves the child windows to where the layout puts them at the current density.
-    fn place_children(&self) -> windows::core::Result<()> {
-        let scale = self.scale();
-        let at = |hwnd: HWND, r: Rect| {
-            let (x, y) = (pixels(r.x, scale), pixels(r.y, scale));
-            // SAFETY: plain call on a child window this dialog owns.
-            unsafe {
-                SetWindowPos(
-                    hwnd,
-                    None,
-                    x,
-                    y,
-                    pixels(r.right(), scale) - x,
-                    pixels(r.bottom(), scale) - y,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                )
-            }
-        };
-        at(self.message, self.layout.text)?;
-        if let (Some(check), Some(r)) = (&self.check, self.layout.check) {
-            at(check.hwnd, r)?;
-        }
-        for (hwnd, r) in self.buttons.into_iter().zip(self.layout.buttons) {
-            at(hwnd, r)?;
-        }
-        Ok(())
-    }
 
-    fn paint(&mut self) -> windows::core::Result<()> {
-        let scale = self.scale();
-        let (w, h) = client_size(self.hwnd);
-        if w <= 0 || h <= 0 {
-            return Ok(());
-        }
-        // SAFETY: plain queries.
-        let (focus, hover) = unsafe {
-            let mut point = POINT { x: -32000, y: -32000 };
-            let _ = GetCursorPos(&mut point);
-            (GetFocus(), WindowFromPoint(point))
-        };
-        if let Some(i) = self.control_index(focus) {
-            self.focus = i;
-        }
-        let look = |hwnd| Look::read(hwnd, hover, focus, self.keyboard_focus);
-        let looks = self.buttons.map(look);
-        let check = self.check.as_ref().map(|check| (&check.label, check.ticked(), look(check.hwnd)));
-        let size = (w as f32 / scale, h as f32 / scale);
-        self.panel.paint(&self.gfx, size, scale, true, |c| {
-            draw(c, &self.layout, &self.text, &self.format, &self.labels, looks)?;
-            if let (Some(r), Some((label, ticked, look))) = (self.layout.check, check) {
-                draw_check(c, r, label, ticked, look);
-            }
-            Ok(())
-        })?;
-        self.gfx.commit()
-    }
-
-    fn control_index(&self, hwnd: HWND) -> Option<usize> {
-        self.buttons.iter().position(|b| *b == hwnd)
-            .or_else(|| self.check.as_ref().is_some_and(|check| check.hwnd == hwnd).then_some(CHECK))
-    }
-
-    /// Gives the keyboard focus to a child control instead of the frame.
-    fn focus_control(&mut self, index: usize) {
-        let hwnd = if index == CHECK { self.check.as_ref().map(|check| check.hwnd) } else { self.buttons.get(index).copied() };
-        if let Some(hwnd) = hwnd {
-            self.focus = index;
-            // SAFETY: plain call on a live child window.
-            let _ = unsafe { SetFocus(Some(hwnd)) };
-        }
-    }
-}
-
-/// Ends the dialog: the owner is enabled again first, so that it takes the activation back.
-fn close_with(hwnd: HWND, chosen: Option<usize>) {
-    // SAFETY: plain queries and calls on the dialog's own windows.
-    let Some((owner, enable)) = with_dialog(|d| {
-        d.chosen = chosen;
-        d.ticked = d.check.as_ref().is_some_and(CheckBox::ticked);
-        d.was_foreground = unsafe { GetForegroundWindow() } == hwnd;
-        (d.owner, d.owner_was_enabled)
-    }) else {
-        return;
-    };
-    unsafe {
-        if enable {
-            let _ = EnableWindow(owner, true);
-        }
-        let _ = DestroyWindow(hwnd);
-    }
-}
-
-fn track_mouse(hwnd: HWND) {
-    let mut track =
-        TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-    // SAFETY: valid structure.
-    let _ = unsafe { TrackMouseEvent(&mut track) };
-}
-
-/// Subclass of the buttons: tells the dialog when their look may have changed.
-unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, parent: usize) -> LRESULT {
-    if msg == WM_MOUSEMOVE {
-        track_mouse(hwnd);
-    } else if msg == WM_NCDESTROY {
-        // SAFETY: removes the subclass installed at creation.
-        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(button_proc), id) };
-    }
-    // SAFETY: forwards the message that was received.
-    let value = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
-    if matches!(msg, WM_MOUSEMOVE | MOUSE_LEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED | WM_SETFOCUS | WM_KILLFOCUS)
-    {
-        // SAFETY: posting to the dialog; a destroyed window only makes the call fail.
-        let _ = unsafe { PostMessageW(Some(HWND(parent as *mut _)), CONTROL_EVENT, WPARAM(msg as usize), LPARAM(0)) };
-    }
-    value
-}
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -815,102 +504,10 @@ fn handle_key(msg: &MSG) -> bool {
     true
 }
 
-/// Shows `text` with two buttons over `owner`, and returns true for OK or Yes. Blocks the calling
-/// thread, which must not be the one that owns `owner`'s message loop. An `Err` means that the
-/// dialog could not be shown at all.
-pub fn show(owner: HWND, text: &str, buttons: Buttons) -> windows::core::Result<bool> {
-    show_unless(owner, text, buttons, None)
-}
 
-/// Like [`show`], for a question that belongs to a run: it is not shown when `withdrawn` is already set,
-/// and it closes (as if dismissed) within a quarter of a second after it is set.
-pub fn show_unless(owner: HWND, text: &str, buttons: Buttons, withdrawn: Option<Arc<AtomicBool>>) -> windows::core::Result<bool> {
-    show_modal(owner, text, buttons, None, withdrawn).map(|(answer, _)| answer)
-}
 
-/// Like [`show`], with an initially unticked check box. Returns whether the primary button was
-/// chosen and whether the box was ticked when the dialog closed.
-/// Like [`show_unless`], `withdrawn` closes it (as if dismissed) when it is set.
-pub fn show_with_check(
-    owner: HWND, text: &str, buttons: Buttons, check: &str, withdrawn: Option<Arc<AtomicBool>>,
-) -> windows::core::Result<(bool, bool)> {
-    show_modal(owner, text, buttons, Some(check), withdrawn)
-}
 
-fn show_modal(
-    owner: HWND, text: &str, buttons: Buttons, check: Option<&str>, withdrawn: Option<Arc<AtomicBool>>,
-) -> windows::core::Result<(bool, bool)> {
-    // SAFETY: COM is initialised for this thread, and released after every object created here.
-    unsafe {
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let result = show_dialog(owner, text, buttons, check, withdrawn);
-        if com {
-            CoUninitialize();
-        }
-        result
-    }
-}
 
-/// Shows the dialogs without the conditions that normally lead to them, over a window of its own:
-/// `lanterna.exe --debug-ask [--debug-lang <code>]`. The title of that window tells each answer.
-#[cfg(debug_assertions)]
-pub fn debug_show() {
-    use windows::Win32::System::Threading::GetCurrentThreadId;
-
-    // SAFETY: a plain window of the system STATIC class stands for the player's window; the
-    // answers come from a worker thread, as they do for the casting code.
-    unsafe {
-        let Ok(module) = GetModuleHandleW(None) else {
-            return;
-        };
-        let Ok(owner) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("STATIC"),
-            w!("Dialog check"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            200,
-            150,
-            640,
-            400,
-            None,
-            None,
-            Some(module.into()),
-            None,
-        ) else {
-            return;
-        };
-        let (raw, thread) = (owner.0 as isize, GetCurrentThreadId());
-        let worker = std::thread::spawn(move || {
-            let owner = HWND(raw as *mut _);
-            let long = "A longer message that has to wrap over several lines, with a path that cannot break \
-                C:\\Users\\Someone\\Videos\\A-very-long-folder-name-without-any-space\\and-a-file-name.mkv, and then more \
-                text to check the height of the window and the placement of the buttons below it.";
-            let cases = [
-                ("firewall", strings::text(Key::CastFirewallExplain), Buttons::OkCancel),
-                ("network", strings::text(Key::CastPublicNetwork), Buttons::YesNo),
-                ("download", strings::text(Key::SpeechConfirmDownload), Buttons::Download),
-                ("long", long, Buttons::OkCancel),
-            ];
-            for (name, text, buttons) in cases {
-                let answer = show(owner, text, buttons);
-                let title = wide(&format!("Dialog check: {name} = {answer:?}"));
-                let _ = SetWindowTextW(owner, PCWSTR(title.as_ptr()));
-            }
-            let source = strings::language_name("en").unwrap_or("English");
-            let target = strings::language_name("it").unwrap_or("Italian");
-            let text = strings::text_with(Key::TranslateAskText, &[("source", source), ("target", target)]);
-            crate::dialogs::ask_with_check(owner, &text, Buttons::Translate, strings::text(Key::TranslateAskNever), None);
-            let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
-        });
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        let _ = worker.join();
-        let _ = DestroyWindow(owner);
-    }
-}
 
 #[cfg(test)]
 mod tests;

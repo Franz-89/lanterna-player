@@ -1,5 +1,26 @@
 use super::*;
 
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use lanterna_kit::strings::Key;
+use super::layout::place;
+use super::layout::pixels;
+use super::layout::layout;
+use super::layout::key_action;
+use super::layout::is_affirmative;
+use super::layout::TEXT_W;
+use super::layout::TEXT_GAP;
+use super::layout::PRIMARY;
+use super::layout::PAD_X;
+use super::layout::PAD_BOTTOM;
+use super::layout::KeyAction;
+use super::layout::CHECK;
+use super::layout::BUTTON_MIN_W;
+use super::layout::BUTTON_GAP;
 #[test]
 fn the_first_link_of_a_message_is_found_without_its_punctuation() {
     assert_eq!(first_link("Terms: https://ai.google.dev/gemma/terms\n(click)").as_deref(), Some("https://ai.google.dev/gemma/terms"));
