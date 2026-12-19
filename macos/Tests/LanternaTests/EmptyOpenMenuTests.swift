@@ -133,7 +133,7 @@ import Testing
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("core/src/formats.rs")
+            .appendingPathComponent("core/src/media/formats.rs")
         let source = try String(contentsOf: coreURL, encoding: .utf8)
         func list(_ name: String) throws -> [String] {
             let start = try #require(source.range(of: "\(name): &[&str] ="))

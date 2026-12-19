@@ -5,26 +5,23 @@
 #![deny(unsafe_code)]
 
 pub mod cast;
-pub mod dji;
+mod common;
+mod engine;
 pub mod error;
-pub mod formats;
-pub mod horizon;
-pub mod insta360;
-mod insta360_open;
-mod insta360_speed;
-pub mod mpv;
-pub mod player;
-pub mod playlist;
-pub mod projection;
-pub mod recent;
-pub mod resume;
+mod library;
+mod media;
 pub mod settings;
 pub mod speech;
-pub mod thumbnails;
-pub mod tracks;
-pub mod view360;
-mod util;
+mod video360;
 
+// Old public paths of the modules that now live in feature folders. Phase 2 of the review removes
+// these re-exports and updates the apps to the new paths.
+pub use engine::{mpv, player};
+pub use library::{playlist, recent, resume};
+pub use media::{formats, thumbnails, tracks};
+pub use video360::{dji, horizon, insta360, projection, view360};
+
+use common::util;
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};

@@ -1,0 +1,276 @@
+//! Remembered playback positions and preferences, stored in `<data dir>/resume.json`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::util::{file_key, now_secs, write_atomic};
+
+/// File name inside the data directory.
+pub const RESUME_FILE: &str = "resume.json";
+/// Maximum number of remembered files.
+pub const MAX_ENTRIES: usize = 1000;
+/// Minimum length in seconds for remembering a position in an audio file.
+pub const AUDIO_MIN_RESUME_DURATION: f64 = 1200.0;
+
+/// A manual subtitle choice. An absent choice leaves selection to the language preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleTrackChoice {
+    Off,
+    Track(i64),
+}
+
+/// Manual playback preferences for one file. Remembered track choices take precedence over
+/// automatic language selection. An unavailable track ID falls back to automatic selection.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct FilePrefs {
+    /// Delay in seconds.
+    pub sub_delay: Option<f64>,
+    /// Delay in seconds.
+    pub audio_delay: Option<f64>,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<SubtitleTrackChoice>,
+    /// Rotation in degrees: 0, 90, 180 or 270.
+    pub rotation: Option<u32>,
+}
+
+/// One remembered file. A zero duration means that only preferences are stored.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResumeEntry {
+    pub position: f64,
+    pub duration: f64,
+    pub updated_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_delay: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_delay: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_track: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_track: Option<SubtitleTrackChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<u32>,
+}
+
+impl ResumeEntry {
+    fn preferences(&self) -> FilePrefs {
+        FilePrefs {
+            sub_delay: self.sub_delay,
+            audio_delay: self.audio_delay,
+            audio_track: self.audio_track,
+            subtitle_track: self.subtitle_track,
+            rotation: self.rotation,
+        }
+    }
+
+    fn set_preferences(&mut self, prefs: FilePrefs) {
+        self.sub_delay = prefs.sub_delay;
+        self.audio_delay = prefs.audio_delay;
+        self.audio_track = prefs.audio_track;
+        self.subtitle_track = prefs.subtitle_track;
+        self.rotation = prefs.rotation;
+    }
+}
+
+impl FilePrefs {
+    fn normalized(mut self) -> Self {
+        self.sub_delay = self.sub_delay.filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.audio_delay = self.audio_delay.filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.rotation = self.rotation.filter(|r| matches!(r, 90 | 180 | 270));
+        self
+    }
+}
+
+/// When a stored position is worth resuming. The defaults are the product rules; tests
+/// relax them because the sample files are short.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResumeRules {
+    /// Remember positions only in files at least this many seconds long.
+    pub min_duration: f64,
+    /// Resume only after this many seconds.
+    pub min_position: f64,
+    /// Resume only when at least this many seconds remain.
+    pub end_margin: f64,
+    /// Resume only below this fraction of the duration.
+    pub max_fraction: f64,
+}
+
+impl Default for ResumeRules {
+    fn default() -> Self {
+        ResumeRules { min_duration: 0.0, min_position: 15.0, end_margin: 30.0, max_fraction: 0.95 }
+    }
+}
+
+impl ResumeRules {
+    pub(crate) fn accepts_duration(&self, duration: f64) -> bool {
+        duration.is_finite() && duration > 0.0 && duration >= self.min_duration
+    }
+
+    /// True when `position` of `duration` should be resumed.
+    pub fn should_resume(&self, position: f64, duration: f64) -> bool {
+        position.is_finite() && self.accepts_duration(duration) && position > self.min_position && !self.is_near_end(position, duration)
+    }
+
+    /// True when `position` is so close to the end of `duration` that playing on from it makes no sense
+    /// (less than `end_margin` seconds left, or past `max_fraction`): a resume, or a cast to a TV, starts
+    /// from the beginning instead. False when the duration is unknown.
+    pub fn is_near_end(&self, position: f64, duration: f64) -> bool {
+        duration.is_finite() && duration > 0.0 && (position >= duration - self.end_margin || position >= duration * self.max_fraction)
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Disk {
+    #[serde(default)]
+    entries: HashMap<String, ResumeEntry>,
+}
+
+/// In-memory copy of the resume file plus its location.
+#[derive(Debug)]
+pub struct ResumeStore {
+    path: PathBuf,
+    entries: HashMap<String, ResumeEntry>,
+    dirty: bool,
+}
+
+impl ResumeStore {
+    /// Loads `<dir>/resume.json`; a missing or corrupt file gives an empty store.
+    pub fn load(dir: &Path) -> ResumeStore {
+        let path = dir.join(RESUME_FILE);
+        let mut entries = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Disk>(&b).ok())
+            .map(|d| d.entries)
+            .unwrap_or_default();
+        entries.retain(|_, entry| {
+            let prefs = entry.preferences().normalized();
+            entry.set_preferences(prefs);
+            entry.duration != 0.0 || prefs != FilePrefs::default()
+        });
+        let mut store = ResumeStore { path, entries, dirty: false };
+        store.prune();
+        store
+    }
+
+    pub fn get(&self, key: &str) -> Option<&ResumeEntry> {
+        self.entries.get(key)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Records a position stamped with the current time.
+    pub fn set(&mut self, key: &str, position: f64, duration: f64) {
+        self.set_at(key, position, duration, now_secs());
+    }
+
+    /// Records a position with an explicit timestamp; trims to [`MAX_ENTRIES`], oldest first.
+    pub fn set_at(&mut self, key: &str, position: f64, duration: f64, updated_at: u64) {
+        if !position.is_finite() || !duration.is_finite() {
+            self.clear_position(key);
+            return;
+        }
+        let entry = self.entries.entry(key.to_string()).or_default();
+        entry.position = position;
+        entry.duration = duration;
+        entry.updated_at = updated_at;
+        self.dirty = true;
+        self.prune();
+    }
+
+    /// Reads preferences using the same file identity as playback resume.
+    /// An unreadable or unremembered file returns empty preferences.
+    pub fn preferences(&self, path: &Path) -> FilePrefs {
+        file_key(path).map_or_else(|_| FilePrefs::default(), |key| self.preferences_for_key(&key))
+    }
+
+    /// Replaces the file's preferences in memory. Call [`Self::save`] to persist them.
+    /// Zero delays, non-finite delays, zero rotation and unsupported rotations are treated as unset.
+    pub fn set_preferences(&mut self, path: &Path, prefs: FilePrefs) -> Result<()> {
+        self.set_preferences_for_key(&file_key(path)?, prefs);
+        Ok(())
+    }
+
+    pub(crate) fn preferences_for_key(&self, key: &str) -> FilePrefs {
+        self.get(key).map_or_else(FilePrefs::default, ResumeEntry::preferences)
+    }
+
+    pub(crate) fn set_preferences_for_key(&mut self, key: &str, prefs: FilePrefs) {
+        let prefs = prefs.normalized();
+        if prefs == FilePrefs::default() && self.get(key).is_none_or(|entry| entry.duration == 0.0) {
+            self.clear(key);
+            return;
+        }
+        let entry = self.entries.entry(key.to_string()).or_default();
+        if entry.preferences() == prefs {
+            return;
+        }
+        entry.set_preferences(prefs);
+        entry.updated_at = now_secs();
+        self.dirty = true;
+        self.prune();
+    }
+
+    fn prune(&mut self) {
+        if self.entries.len() > MAX_ENTRIES {
+            let mut by_age: Vec<(u64, String)> =
+                self.entries.iter().map(|(k, v)| (v.updated_at, k.clone())).collect();
+            by_age.sort();
+            let excess = self.entries.len() - MAX_ENTRIES;
+            for (_, k) in by_age.into_iter().take(excess) {
+                self.entries.remove(&k);
+            }
+        }
+    }
+
+    /// Removes an entry; returns true when it existed.
+    pub fn clear(&mut self, key: &str) -> bool {
+        let changed = self.entries.remove(key).is_some();
+        self.dirty |= changed;
+        changed
+    }
+
+    /// Clears the playback position, retaining any file preferences. Returns true if changed.
+    pub fn clear_position(&mut self, key: &str) -> bool {
+        let Some(entry) = self.entries.get_mut(key) else { return false };
+        if entry.preferences() == FilePrefs::default() {
+            return self.clear(key);
+        }
+        let changed = entry.position != 0.0 || entry.duration != 0.0;
+        entry.position = 0.0;
+        entry.duration = 0.0;
+        self.dirty |= changed;
+        changed
+    }
+
+    /// Position to resume at, if the stored one passes `rules`.
+    pub fn resume_position(&self, key: &str, rules: &ResumeRules) -> Option<f64> {
+        self.get(key).filter(|e| rules.should_resume(e.position, e.duration)).map(|e| e.position)
+    }
+
+    /// Writes the file atomically.
+    pub fn save(&self) -> Result<()> {
+        let disk = serde_json::json!({ "entries": &self.entries });
+        let bytes = serde_json::to_vec(&disk).map_err(|e| CoreError::Settings(e.to_string()))?;
+        write_atomic(&self.path, &bytes)
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        if self.dirty {
+            self.save()?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

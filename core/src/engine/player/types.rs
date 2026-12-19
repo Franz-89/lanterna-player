@@ -1,0 +1,163 @@
+//! The public types of the player: configuration, state, media info and the listener traits.
+
+use super::*;
+
+/// Everything needed to start a player.
+#[derive(Debug, Clone)]
+pub struct PlayerConfig {
+    /// Path of `libmpv-2.dll` (or the platform equivalent).
+    pub libmpv_path: PathBuf,
+    /// Native window to render into. `None` runs headless (`vo=null`, `ao=null`).
+    pub wid: Option<i64>,
+    /// Extra mpv options, applied last (they override the defaults).
+    pub mpv_options: Vec<(String, String)>,
+    pub settings: Settings,
+    /// Profile data directory for `resume.json`, `recent.json` and the shader cache.
+    pub data_dir: PathBuf,
+    /// Thresholds for resuming a stored position.
+    pub resume_rules: ResumeRules,
+    /// Draw through libmpv's render API instead of a native window (`vo=libmpv`, no `wid`). The
+    /// host then calls [`Player::attach_gl_renderer`] and [`Player::render_frame`]. Needed on
+    /// macOS, where mpv ignores `wid`. Off by default; `wid` is ignored when this is on.
+    pub render_api: bool,
+}
+
+impl PlayerConfig {
+    pub fn new(libmpv_path: PathBuf, data_dir: PathBuf) -> PlayerConfig {
+        PlayerConfig {
+            libmpv_path,
+            wid: None,
+            mpv_options: Vec::new(),
+            settings: Settings::default(),
+            data_dir,
+            resume_rules: ResumeRules::default(),
+            render_api: false,
+        }
+    }
+}
+
+/// Why playback of a file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndReason {
+    Eof,
+    Error,
+    Quit,
+}
+
+/// Snapshot of the player, delivered to the listener whenever something changes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlaybackState {
+    pub path: Option<String>,
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    pub speed: f64,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub eof_reached: bool,
+    pub buffering: bool,
+    /// Absolute time (seconds) up to which the demuxer has the file buffered. Changes smaller than
+    /// half a second are not reported, so a UI is not woken up for every packet read.
+    pub buffered: f64,
+}
+
+/// A chapter of the current file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+/// Facts about the file that was just loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaInfo {
+    pub path: String,
+    pub duration: f64,
+    pub title: Option<String>,
+    /// Based on the actual tracks. Cover images do not count as video.
+    pub kind: MediaKind,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// 0 when the file has no video.
+    pub video_width: u32,
+    pub video_height: u32,
+    /// Effective orientation (file metadata plus the user's rotation), in clockwise degrees.
+    pub video_rotation: u32,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    /// Set when playback is resuming from a stored position (seconds).
+    pub resume_position: Option<f64>,
+    /// How the video is drawn: [`Projection::flat`] for ordinary videos, the spherical metadata of
+    /// the file for 360 ones (`kind` tells the shell whether the player renders it).
+    pub projection: Projection,
+    /// An Insta360 pair whose other lens file (`_10_` next to the `_00_` one, or the reverse) is not
+    /// on disk or cannot be used: the 360 view shows one lens and black for the other, so a shell
+    /// can name the file.
+    pub insta360_missing_twin: bool,
+    /// A file with two video tracks whose second track cannot be used (a pair with a missing or
+    /// unusable twin file is `insta360_missing_twin`): the 360 view shows one lens and black for the
+    /// other.
+    pub insta360_missing_lens: bool,
+    /// The file is playing as its low-resolution LRV preview because this PC could not play the
+    /// original in real time. `path` (and everything keyed by it) stays the original's.
+    pub insta360_preview: bool,
+    /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
+    /// the time the callback runs on a UI thread) as the real load point.
+    pub loaded_at: Instant,
+}
+
+/// How exact a seek has to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekPrecision {
+    /// mpv's default for absolute seeks (exact whenever it is cheap).
+    Default,
+    /// Nearest keyframe: fast, for scrubbing.
+    Keyframes,
+    /// Frame-exact: slower, for the final position of a scrub.
+    Exact,
+}
+
+impl SeekPrecision {
+    pub(super) fn flags(self) -> &'static str {
+        match self {
+            SeekPrecision::Default => "absolute",
+            SeekPrecision::Keyframes => "absolute+keyframes",
+            SeekPrecision::Exact => "absolute+exact",
+        }
+    }
+}
+
+/// What the host provides to the OpenGL render API (see [`Player::attach_gl_renderer`]).
+/// Methods may be called from any thread.
+pub trait RenderHost: Send + Sync {
+    /// Address of the OpenGL function `name` (for example via `dlsym`), or 0 when it does not
+    /// exist. Called on the thread that attaches the renderer, with the GL context current.
+    fn get_proc_address(&self, name: String) -> u64;
+    /// A new video frame is ready, or the picture must be drawn again without one (the level of a
+    /// 360 view moved, see [`Player::sphere_view`]): schedule a redraw on the GL thread, which then
+    /// calls [`Player::render_frame`]. Called by libmpv or the player from an arbitrary thread; it
+    /// must return quickly and must not render, call into the player, or block on the GL thread.
+    fn on_frame_ready(&self);
+}
+
+/// Receives player events. Methods run on the player's event thread: keep them short and
+/// marshal to the UI thread. A panic inside a method is caught and logged.
+pub trait PlayerListener: Send + Sync {
+    fn on_state_changed(&self, state: PlaybackState);
+    fn on_file_loaded(&self, info: MediaInfo);
+    fn on_end_of_file(&self, reason: EndReason);
+    fn on_error(&self, message: String);
+    /// Playback (re)started after loading or seeking; the first call after `on_file_loaded`
+    /// means the first frame is on screen. Optional.
+    fn on_playback_restarted(&self) {}
+    /// The track list of the loaded file changed (for example after `add_subtitle_file`). Never
+    /// called before `on_file_loaded` for the same file. Optional.
+    fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
+    /// The projection in use changed after loading (`Player::set_projection`). Optional.
+    fn on_projection_changed(&self, _projection: Projection) {}
+    /// An Insta360 file plays slowly on this PC and has no LRV preview to fall back to: it keeps
+    /// playing in full quality. Optional.
+    fn on_slow_playback(&self) {}
+}

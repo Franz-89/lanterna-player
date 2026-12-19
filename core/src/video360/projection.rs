@@ -1,0 +1,38 @@
+//! 360 degree video: projection types and detection of spherical metadata in the container.
+//!
+//! mpv (0.42, checked) exposes only the stereo layout (`video-params/stereo-in`) and nothing about
+//! the projection or the pose, so the container is parsed here, reading only what is needed:
+//!
+//! - MP4/MOV: Spherical Video V2 (`st3d`, `sv3d` > `svhd`/`proj` > `prhd` + `equi`/`cbmp`/`mshp`) in
+//!   the video sample entry, and Google's V1 (`uuid` box with a `GSpherical` XMP packet in the `trak`).
+//!   Boxes are walked by header with seeks, so a `moov` at the end of a large file costs a handful
+//!   of small reads, not a scan.
+//! - Matroska/WebM: `Video` > `StereoMode` and `Projection` (type, private data, pose), found through
+//!   the first `Tracks` element (or the `SeekHead` when the clusters come first).
+//! - Insta360 `.insv` / `.lrv`: always a dual fisheye ([`ProjectionKind::DualFisheye`]), the lens
+//!   geometry built from the calibration in the trailer ([`crate::insta360`], [`DualFisheye`]).
+//!
+//! Every read is bounded and every length is checked: truncated or garbage files give `None`, never
+//! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+use crate::{dji, horizon, insta360};
+
+mod types;
+mod motion;
+mod fisheye;
+mod detection;
+mod mp4;
+mod matroska;
+
+pub use types::*;
+pub use motion::*;
+pub use detection::*;
+pub(crate) use mp4::*;
+use matroska::*;
+
+#[cfg(test)]
+mod tests;

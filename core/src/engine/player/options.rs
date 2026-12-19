@@ -1,0 +1,228 @@
+//! Audio, subtitle, picture and settings controls, and raw mpv access.
+
+use super::*;
+
+impl Player {
+    /// Forces a display aspect ratio (width / height); `None` restores the file's own.
+    pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
+        let s = self.alive()?;
+        match ratio {
+            Some(r) if r.is_finite() && r > 0.0 => {
+                s.mpv.set_property_string("video-aspect-override", &format!("{r:.6}"))
+            }
+            Some(_) => Err(CoreError::InvalidArgument("aspect ratio must be positive".into())),
+            None => s.mpv.set_property_string("video-aspect-override", "no"),
+        }
+    }
+
+    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
+    /// of the first file whatever track is selected.
+    pub fn select_audio(&self, id: i64) -> Result<()> {
+        let s = self.alive()?;
+        if lock(&s.file).insta.merged {
+            return Ok(());
+        }
+        s.change_file_preferences(
+            |mpv| mpv.set_property_i64("aid", id),
+            |prefs| prefs.audio_track = Some(id),
+        )
+    }
+
+    /// `None` turns subtitles off.
+    pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
+        let s = self.alive()?;
+        s.change_file_preferences(
+            |mpv| match id {
+                Some(id) => mpv.set_property_i64("sid", id),
+                None => mpv.set_property_string("sid", "no"),
+            },
+            |prefs| prefs.subtitle_track = Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track)),
+        )
+    }
+
+    /// Hides the original subtitles while their translation is on its way, or shows them again.
+    pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
+        self.alive()?.mpv.set_property_string("sub-visibility", if visible { "yes" } else { "no" })
+    }
+
+    /// The current file's remembered preferences, independent of the resume position setting.
+    pub fn file_preferences(&self) -> FilePrefs {
+        let f = lock(&self.shared.file);
+        self.shared.file_preferences(f.key.as_deref().filter(|_| f.loaded))
+    }
+
+    /// Sets and remembers the current file's subtitle delay, in seconds.
+    pub fn set_subtitle_delay(&self, seconds: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(seconds)?;
+        s.change_file_preferences(
+            |mpv| mpv.set_property_f64("file-local-options/sub-delay", seconds),
+            |prefs| prefs.sub_delay = Some(seconds),
+        )
+    }
+
+    /// Sets and remembers the current file's audio delay, in seconds.
+    pub fn set_audio_delay(&self, seconds: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(seconds)?;
+        s.change_file_preferences(
+            |mpv| mpv.set_property_f64("file-local-options/audio-delay", seconds),
+            |prefs| prefs.audio_delay = Some(seconds),
+        )
+    }
+
+    /// Sets and remembers a clockwise rotation, in degrees, relative to the file's metadata.
+    pub fn set_rotation(&self, degrees: u32) -> Result<()> {
+        let s = self.alive()?;
+        if !matches!(degrees, 0 | 90 | 180 | 270) {
+            return Err(CoreError::InvalidArgument("rotation must be 0, 90, 180 or 270 degrees".into()));
+        }
+        s.change_file_preferences(
+            |mpv| apply_rotation(mpv, degrees),
+            |prefs| prefs.rotation = Some(degrees),
+        )
+    }
+
+    /// Source rotation before any user override.
+    pub fn source_rotation(&self) -> Result<u32> {
+        Ok(source_rotation(&self.alive()?.mpv))
+    }
+
+    /// Sets the session crop. Spherical playback always has panscan off.
+    pub fn set_fill_screen(&self, enabled: bool) -> Result<()> {
+        let s = self.alive()?;
+        let _apply = lock(&s.v360_apply);
+        let fill = enabled && !lock(&s.v360).projection.is_360();
+        s.mpv.set_property_f64("panscan", f64::from(fill))
+    }
+
+    /// Applies a loop to the loaded file only; mpv restores the options when leaving it. Returns
+    /// false, changing nothing, when `path` is not the file that is loaded.
+    pub fn set_ab_loop(&self, path: &str, range: Option<(f64, f64)>) -> Result<bool> {
+        let s = self.alive()?;
+        let mut file = lock(&s.file);
+        if !file.loaded || lock(&s.state).path.as_deref() != Some(path) {
+            return Ok(false);
+        }
+        let a = "file-local-options/ab-loop-a";
+        let b = "file-local-options/ab-loop-b";
+        if let Some((start, end)) = range {
+            check_finite(start)?;
+            check_finite(end)?;
+            if start < 0.0 || start >= end {
+                return Err(CoreError::InvalidArgument("invalid A-B loop range".into()));
+            }
+            s.mpv.set_property_f64(a, start)?;
+            if let Err(e) = s.mpv.set_property_f64(b, end) {
+                let _ = s.mpv.set_property_string(a, "no");
+                return Err(e);
+            }
+        } else {
+            s.mpv.set_property_string(b, "no")?;
+            s.mpv.set_property_string(a, "no")?;
+        }
+        // The loop the preview holds now, for the original if the preview fails.
+        if let Some(p) = file.preview.as_mut() {
+            p.holds.ab_loop = range;
+        }
+        Ok(true)
+    }
+
+    /// Keeps subtitles clear of an overlay (the control bar): `inset_px` is the height, in window
+    /// pixels, of the strip at the bottom of the window that subtitles must stay above; `None`
+    /// (or an inset within mpv's own bottom margin) restores the default placement. Uses `sub-pos`,
+    /// the one option that moves text subtitles and ASS lines placed by their style alike (ASS
+    /// ignores `sub-margin-y`); ASS lines with an explicit `\pos` stay where the author put them.
+    pub fn set_subtitle_bottom_inset(&self, inset_px: Option<u32>, window_height_px: u32) -> Result<()> {
+        let pos = subtitle_pos_for_inset(inset_px, window_height_px);
+        self.alive()?.mpv.set_property_i64("sub-pos", pos)
+    }
+
+    /// Loads an external subtitle file and selects it.
+    pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
+        let p = path_str(path)?;
+        self.alive()?.mpv.command(&["sub-add", p, "select"])
+    }
+
+    /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next
+    /// file, and also re-run the subtitle choice for the current file when the subtitle mode or
+    /// the subtitle languages changed (the current audio track is kept). `remember_position`
+    /// applies immediately and `hardware_decoding` switches mpv's `hwdec` live.
+    pub fn update_settings(&self, new: Settings) -> Result<()> {
+        let s = self.alive()?;
+        let old = std::mem::replace(&mut *lock(&s.settings), new.clone());
+        let mut result = Ok(());
+        let mut apply = |next| {
+            if result.is_ok() {
+                result = next;
+            }
+        };
+        if old.hardware_decoding != new.hardware_decoding {
+            let mut f = lock(&s.file);
+            if f.insta.merged {
+                // The merged file keeps its copy variant (or software decoding) until it ends.
+                f.hwdec_resync = true;
+            } else {
+                apply(s.mpv.set_property_string("hwdec", hwdec_value(new.hardware_decoding)));
+            }
+        }
+        if old.subtitle_scale != new.subtitle_scale {
+            apply(s.mpv.set_property_f64("sub-scale", new.subtitle_scale.scale()));
+        }
+        if old.subtitle_background != new.subtitle_background {
+            apply(s.sub_style.apply(&s.mpv, new.subtitle_background));
+        }
+        if old.level_horizon != new.level_horizon {
+            lock(&s.v360).level = new.level_horizon;
+            // The view thread pushes the new parameters (only while the 360 mode is on).
+            *lock(&s.view_dirty) = true;
+            s.view_cv.notify_one();
+        }
+        let f = lock(&s.file);
+        if old.audio_device != new.audio_device {
+            // Let the new device negotiate its output layout with the full source channel count.
+            apply(s.update_dialogue_filter(false));
+            apply(s.mpv.set_property_string("audio-device", new.audio_device.as_deref().unwrap_or("auto")));
+        } else if old.clearer_dialogue != new.clearer_dialogue {
+            apply(s.update_dialogue_filter(f.loaded));
+        }
+        if f.loaded && (old.subtitle_mode != new.subtitle_mode || old.subtitle_languages != new.subtitle_languages) {
+            apply(s.rechoose_subtitle(f.key.as_deref()));
+        }
+        result
+    }
+
+    /// Reads an mpv property as text, for diagnostics and tests.
+    #[doc(hidden)]
+    pub fn mpv_property(&self, name: &str) -> Result<String> {
+        self.alive()?.mpv.get_property_string(name)
+    }
+
+    /// Sets an mpv property or option at runtime. For output options that depend on the platform
+    /// shell's display (the macOS shell switches the colour output for HDR video on an EDR screen);
+    /// player behaviour belongs in the typed methods above.
+    pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
+        self.alive()?.mpv.set_property_string(name, value)
+    }
+
+    /// What the loaded file looks like to the casting table, read from mpv's properties.
+    /// Call after the file has loaded.
+    pub fn cast_media(&self) -> Result<crate::cast::CastMedia> {
+        self.alive()?.cast_media()
+    }
+
+    /// Audio output devices mpv currently lists, as `(name, description)`. Read from the player's own
+    /// instance, so no second libmpv is needed; an error or an empty list means "unknown".
+    pub fn audio_devices(&self) -> Result<Vec<(String, String)>> {
+        let node = self.alive()?.mpv.get_property_node("audio-device-list")?;
+        Ok(node.as_array().unwrap_or_default().iter().filter_map(|device| {
+            Some((device.get("name")?.as_str()?.to_owned(), device.get("description")?.as_str()?.to_owned()))
+        }).collect())
+    }
+
+    /// Runs an mpv command (for example `screenshot-to-file`), for diagnostics and tests.
+    #[doc(hidden)]
+    pub fn mpv_command(&self, args: &[&str]) -> Result<()> {
+        self.alive()?.mpv.command(args)
+    }
+}
