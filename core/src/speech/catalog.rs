@@ -9,11 +9,11 @@ use crate::util::dir_size;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentKind {
-    /// `whisper-server.exe` and its libraries.
+    /// `whisper-server` (`.exe` on Windows) and its libraries.
     Engine,
     /// A whisper ggml model.
     Model,
-    /// `llama-server.exe` and its libraries.
+    /// `llama-server` (`.exe` on Windows) and its libraries.
     TranslationEngine,
     /// A GGUF chat model for the translation.
     TranslationModel,
@@ -30,7 +30,8 @@ pub struct Component {
     pub size: u64,
     /// Lowercase SHA-256 hex; [`UNPINNED_SHA256`] until pinned.
     pub sha256: &'static str,
-    /// The download is a zip to extract into the install folder.
+    /// The download is an archive to extract into the install folder: a `.zip` on Windows, a
+    /// `.tar.gz` on Linux.
     pub zip: bool,
     /// Folder under the models root.
     pub subdir: &'static str,
@@ -133,6 +134,69 @@ pub const COMPONENTS: [Component; 6] = [
     HY_MT3_ACCURATE,
 ];
 
+// The Linux engines: `whisper-server` and `llama-server` built by the `whisper-runtime` workflow,
+// one `.tar.gz` per processor, the programs at the root of the archive with their libraries beside
+// them. The SHA-256 comes from the `whisper-runtime-3` service release's `SHA256SUMS.txt`, the
+// size from the release's asset metadata. The Flatpak never downloads them: it builds whisper.cpp into the app.
+
+macro_rules! linux_release_url {
+    ($file:literal) => {
+        concat!("https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-3/", $file)
+    };
+}
+
+pub const WHISPER_RUNTIME_LINUX_X86_64: Component = Component {
+    id: "whisper-runtime-linux-x86_64",
+    kind: ComponentKind::Engine,
+    file_name: "whisper-runtime-linux-x86_64.tar.gz",
+    url: linux_release_url!("whisper-runtime-linux-x86_64.tar.gz"),
+    size: 18_689_586,
+    sha256: "6ab95026cc450f8936e06e31faf64e527795a672f2ff6ca1772958c3b89be7b8",
+    zip: true,
+    subdir: "whisper-runtime",
+    marker: Some("whisper-server"),
+};
+
+pub const WHISPER_RUNTIME_LINUX_AARCH64: Component = Component {
+    id: "whisper-runtime-linux-aarch64",
+    kind: ComponentKind::Engine,
+    file_name: "whisper-runtime-linux-aarch64.tar.gz",
+    url: linux_release_url!("whisper-runtime-linux-aarch64.tar.gz"),
+    size: 14_935_323,
+    sha256: "1a7bc8993e5bf9d99acf1daf2be355aebc5e7a29082b51515529aec42b8a13a0",
+    zip: true,
+    subdir: "whisper-runtime",
+    marker: Some("whisper-server"),
+};
+
+pub const LLAMA_SERVER_LINUX_X86_64: Component = Component {
+    id: "llama-runtime-linux-x86_64",
+    kind: ComponentKind::TranslationEngine,
+    file_name: "llama-runtime-linux-x86_64.tar.gz",
+    url: linux_release_url!("llama-runtime-linux-x86_64.tar.gz"),
+    size: 23_653_534,
+    sha256: "77f0cd5e327db434aa20ed4b437d11ee2c51ee490cfeac85eb403ff05764a4e6",
+    zip: true,
+    subdir: "llama-server",
+    marker: Some("llama-server"),
+};
+
+pub const LLAMA_SERVER_LINUX_AARCH64: Component = Component {
+    id: "llama-runtime-linux-aarch64",
+    kind: ComponentKind::TranslationEngine,
+    file_name: "llama-runtime-linux-aarch64.tar.gz",
+    url: linux_release_url!("llama-runtime-linux-aarch64.tar.gz"),
+    size: 18_446_054,
+    sha256: "f1eb376de996117702bcb9afdcc0498e399b9cd6bb5f7b24ecfcf7d79b5eea00",
+    zip: true,
+    subdir: "llama-server",
+    marker: Some("llama-server"),
+};
+
+/// The Linux engines, for every processor.
+pub const LINUX_COMPONENTS: [Component; 4] =
+    [WHISPER_RUNTIME_LINUX_X86_64, WHISPER_RUNTIME_LINUX_AARCH64, LLAMA_SERVER_LINUX_X86_64, LLAMA_SERVER_LINUX_AARCH64];
+
 // The macOS engines (Apple Silicon, Metal): `whisper-server` built by the `whisper-runtime` workflow
 // from the pinned whisper.cpp sources (`macos/tools/build-speech-runtime.sh`), and `llama-server` taken
 // from the official llama.cpp release, which publishes a macOS arm64 build with Metal. Both are
@@ -169,13 +233,16 @@ pub const MACOS_COMPONENTS: [Component; 2] = [WHISPER_RUNTIME_MACOS_ARM64, LLAMA
 
 /// The component with this id.
 pub fn find(id: &str) -> Option<&'static Component> {
-    COMPONENTS.iter().chain(MACOS_COMPONENTS.iter()).find(|c| c.id == id)
+    COMPONENTS.iter().chain(LINUX_COMPONENTS.iter()).chain(MACOS_COMPONENTS.iter()).find(|c| c.id == id)
 }
-
 /// The speech engine to download for this platform and processor, if there is one.
 pub fn whisper_runtime() -> Option<&'static Component> {
     if cfg!(all(windows, target_arch = "x86_64")) {
         Some(&COMPONENTS[0])
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(&LINUX_COMPONENTS[0])
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some(&LINUX_COMPONENTS[1])
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Some(&MACOS_COMPONENTS[0])
     } else {
@@ -187,6 +254,10 @@ pub fn whisper_runtime() -> Option<&'static Component> {
 pub fn llama_runtime() -> Option<&'static Component> {
     if cfg!(all(windows, target_arch = "x86_64")) {
         Some(&COMPONENTS[3])
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(&LINUX_COMPONENTS[2])
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some(&LINUX_COMPONENTS[3])
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Some(&MACOS_COMPONENTS[1])
     } else {
@@ -195,6 +266,7 @@ pub fn llama_runtime() -> Option<&'static Component> {
 }
 
 /// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam);
+/// `~/.local/share/Lanterna/models` on Linux.
 /// `~/Library/Application Support/Lanterna/models` on macOS.
 pub fn default_models_dir() -> PathBuf {
     dirs::data_local_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna")).join("models")
@@ -357,6 +429,18 @@ mod tests {
     }
 
     #[test]
+    fn linux_engines_are_archives_named_after_their_url() {
+        for c in LINUX_COMPONENTS {
+            assert_eq!(find(c.id), Some(&c));
+            assert_eq!(LINUX_COMPONENTS.iter().chain(COMPONENTS.iter()).filter(|o| o.id == c.id).count(), 1);
+            assert!(c.zip && c.file_name.ends_with(".tar.gz") && c.url.ends_with(c.file_name));
+            assert!(c.url.starts_with("https://github.com/Franz-89/lanterna-player/releases/download/"));
+            assert!(matches!(c.kind, ComponentKind::Engine | ComponentKind::TranslationEngine));
+            assert!(!c.marker.unwrap().ends_with(".exe"));
+        }
+    }
+
+    #[test]
     fn macos_engines_are_archives_named_after_their_url() {
         for c in MACOS_COMPONENTS {
             assert_eq!(find(c.id), Some(&c));
@@ -372,7 +456,14 @@ mod tests {
     fn platform_engines() {
         let (whisper, llama) = (whisper_runtime(), llama_runtime());
         if cfg!(windows) {
-            assert_eq!((whisper, llama), (Some(&WHISPER_RUNTIME), Some(&LLAMA_SERVER)));
+            assert_eq!(whisper, Some(&WHISPER_RUNTIME));
+            assert_eq!(llama, Some(&LLAMA_SERVER));
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            assert_eq!(whisper, Some(&WHISPER_RUNTIME_LINUX_AARCH64));
+            assert_eq!(llama, Some(&LLAMA_SERVER_LINUX_AARCH64));
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            assert_eq!(whisper, Some(&WHISPER_RUNTIME_LINUX_X86_64));
+            assert_eq!(llama, Some(&LLAMA_SERVER_LINUX_X86_64));
         } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!((whisper, llama), (Some(&WHISPER_RUNTIME_MACOS_ARM64), Some(&LLAMA_SERVER_MACOS_ARM64)));
         } else {

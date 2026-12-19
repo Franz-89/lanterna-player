@@ -33,6 +33,7 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 | Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI planned for macOS | `core/` |
 | Windows interface | Native, chosen after the prototypes (WinUI 3 or Win32 + DirectComposition) | `windows/` |
 | macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
+| Linux interface (in development on a separate branch) | Rust + GTK4 + libadwaita | `linux/` |
 | Prototypes | Throwaway experiments | `prototypes/` |
 | Website (lanternaplayer.com, published with GitHub Pages) | Static HTML, CSS and JavaScript | `site/` |
 | Site tour video | Remotion | `video/` |
@@ -40,7 +41,7 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 
-The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md).
+The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md), [Linux app](docs/linux-app-spec.md).
 
 ## Development setup
 
@@ -64,6 +65,39 @@ Common to every platform:
 - libmpv: `brew install mpv` provides `/opt/homebrew/lib/libmpv.dylib`, which the core tests find on their own. A self-contained build to ship inside the `.app` will be chosen in phase 4.
 - Build and test only the core: `cargo test -p lanterna-core`. The `windows` crate is Windows-only, so do not build the whole workspace on macOS.
 - The macOS shell (Swift + AppKit) goes in `macos/`; see phase 4 of the plan.
+
+### Linux
+
+The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
+
+Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`linux/tools/vm/`):
+
+1. `brew install --cask utm` and `brew install qemu`.
+2. `linux/tools/vm/create-vm.sh`: downloads Fedora Cloud aarch64 (checksum verified), builds a cloud-init seed with your `~/.ssh/id_ed25519.pub` (user `lanterna`, no password, ssh only) and creates and starts the UTM VM "Lanterna Linux" (QEMU backend, 6 cores, 8 GB, 64 GB disk, OpenGL-accelerated `virtio-gpu-gl-pci` display).
+3. `linux/tools/vm/vm.sh wait`, then `linux/tools/vm/vm.sh provision`: GNOME desktop with automatic login, RPM Fusion ffmpeg, the build dependencies and Rust; the VM reboots into GNOME.
+4. Day to day, from the Mac: `vm.sh run <command>` copies the repository to `~/lanterna` in the VM (build outputs and samples stay in the VM) and runs the command there, for example `vm.sh run cargo test -p lanterna-core -- --test-threads=1`; `vm.sh gui <command>` runs it inside the GNOME session, so windows appear in UTM; `vm.sh ssh` opens a shell.
+
+5. Run the Linux app in the VM: `vm.sh gui 'cd linux && cargo run --release -- <file>'` (the file is optional; without it the window shows the empty state). `--measure` prints the start-up timing line and quits. `LANTERNA_VIDEO=offload` selects the optional dmabuf video path (Wayland only, falls back to the default path on its own). Checks: `vm.sh run 'cd linux && cargo clippy -- -D warnings && cargo test && cargo fmt --check'`.
+
+Install the Linux app for the current user (no root, everything under `~/.local`): `linux/tools/install-local.sh` builds the release binary and installs it as `~/.local/bin/lanterna`, with the desktop file (name, icon and the video file types it opens, so Lanterna appears among the apps and in "Open with") and the icons in `~/.local/share`. `--binary <path>` installs an already built binary instead of building. `linux/tools/install-local.sh --uninstall` removes exactly those files (the binary only if it is a regular file, so a symlink of your own at `~/.local/bin/lanterna` is left alone). The installed app finds the system libmpv (`libmpv.so.2`) on its own; `LANTERNA_MPV_DLL` is only for development builds.
+
+Flatpak (the package meant for Flathub, in `linux/flatpak/`): the manifest `io.github.franz_89.Lanterna.yml` uses the GNOME 51 runtime, builds libass, uchardet, FFmpeg, libplacebo, libdisplay-info and libmpv (LGPL) and the speech engine whisper.cpp (only its `whisper-server`, built with Vulkan so the graphics card can do the recognition; shaderc is built just for its `glslc` shader compiler and removed after the build) from pinned sources, and builds the app offline from the crate list in `cargo-sources.json`. To build and install it for the current user on any distribution:
+
+1. Once: install `flatpak` and `flatpak-builder` (Fedora: `sudo dnf install flatpak-builder`) and add Flathub: `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`.
+2. From the repository root: `flatpak-builder --user --install --force-clean --install-deps-from=flathub --state-dir ~/fp/state ~/fp/build linux/flatpak/io.github.franz_89.Lanterna.yml`. The first build downloads the runtime and SDK and compiles FFmpeg, mpv and whisper.cpp with Vulkan (tens of minutes; shaderc makes it much longer than it was before the speech engine); later builds reuse the cache in `~/fp/state` and only rebuild what changed. Where FUSE is not usable (the VM), add `--disable-rofiles-fuse`.
+3. Run it from the overview or with `flatpak run io.github.franz_89.Lanterna [file]`; `flatpak uninstall --user io.github.franz_89.Lanterna` removes it.
+
+To install it on another PC without building there, make a single-file bundle: build with `--repo ~/fp/repo` instead of `--user --install` (same command otherwise), then `flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo ~/fp/repo lanterna.flatpak io.github.franz_89.Lanterna`. On the other PC, `flatpak install --user lanterna.flatpak` installs it and fetches the GNOME runtime from Flathub if needed (add `--reinstall` to replace an older bundle). A bundle is built for one architecture (the build machine's) and does not update itself. `flatpak uninstall` keeps the settings in `~/.var/app/io.github.franz_89.Lanterna/`; add `--delete-data` to remove them. While the native per-user install is also present, its desktop entry hides the Flatpak's (same app ID) and only one of the two runs at a time.
+
+Not on Flathub yet. A submission still needs: the screenshots named in the AppStream file, an app ID that matches the repository (`io.github.franz_89.Lanterna` points to `github.com/franz-89/lanterna`, now `lanterna-player`), and a `git` source with a release tag in place of the local `dir` source of the app module. Details in the Distribution section of [docs/linux-app-spec.md](docs/linux-app-spec.md).
+
+After a change to `linux/Cargo.lock`, regenerate the crate list with `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo) (needs the Python packages `aiohttp` and `tomlkit`): `python3 flatpak-cargo-generator.py linux/Cargo.lock -o linux/flatpak/cargo-sources.json`. The AppStream file is `linux/data/io.github.franz_89.Lanterna.metainfo.xml` (check it with `appstreamcli validate`).
+
+Continuous integration (`.github/workflows/linux.yml`, x86_64): on pushes and pull requests for `main` and `linux-development` that touch `linux/` or `core/`, one job builds the app in a Fedora container (GTK and libadwaita are newer than Ubuntu runners have) and runs clippy with `-D warnings`, the tests and `cargo fmt --check`; another builds the Flatpak from the manifest with the flatpak-builder cache and uploads the x86_64 bundle (`lanterna.flatpak`) as a downloadable artifact of the run. Tests that need libmpv, sample videos, a display or a GPU are not run there.
+
+The Linux app is integrated with GNOME: the keyboard's media keys and the media controls in the date menu work through MPRIS (title, picture, previous, play/pause, next; `playerctl` too), the screen does not blank and the PC does not sleep while a video plays, 360 videos can be dragged to look around, Picture-in-Picture keeps a small window (on Wayland the app cannot keep it on top: GNOME's Alt+Space menu does), and the controls are described to screen readers such as Orca. HDR videos play tone-mapped to SDR; real HDR output is not available yet (see the HDR section of [docs/linux-app-spec.md](docs/linux-app-spec.md)).
+
+Timings measured in the VM only compare versions with each other: the GPU is virtual and video decoding is software-only there.
 
 ## Contributing
 

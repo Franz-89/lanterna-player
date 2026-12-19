@@ -1,0 +1,12 @@
+# Texts that exist only in the Linux app; the shared ones are in ../windows-kit/i18n.
+menu_button = "メイン メニュー"
+pip_keep_on_top_hint = "Alt+スペース → 常に最前面"
+seek_value = "{duration} のうち {position}"
+
+# Audio output device (English until translated)
+output_device_default = "システムの既定"
+output_device_missing = "オーディオデバイスを使用できません。システムの既定を使用します。"
+cast_no_ffmpeg = "このファイルをテレビにキャストするにはFFmpegをインストールしてください"
+
+# Subtitle translation on Linux
+translation_local_unavailable = "このバージョンでは、このコンピューターでの翻訳は利用できません。"

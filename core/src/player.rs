@@ -182,9 +182,10 @@ pub trait RenderHost: Send + Sync {
     /// Address of the OpenGL function `name` (for example via `dlsym`), or 0 when it does not
     /// exist. Called on the thread that attaches the renderer, with the GL context current.
     fn get_proc_address(&self, name: String) -> u64;
-    /// A new video frame is ready: schedule a redraw on the GL thread, which then calls
-    /// [`Player::render_frame`]. Called by libmpv from an arbitrary thread; it must return quickly
-    /// and must not render, call into the player, or block on the GL thread.
+    /// A new video frame is ready, or the picture must be drawn again without one (the level of a
+    /// 360 view moved, see [`Player::sphere_view`]): schedule a redraw on the GL thread, which then
+    /// calls [`Player::render_frame`]. Called by libmpv or the player from an arbitrary thread; it
+    /// must return quickly and must not render, call into the player, or block on the GL thread.
     fn on_frame_ready(&self);
 }
 
@@ -448,6 +449,12 @@ impl V360 {
         shader_opts(&self.view, &self.shown(), self.level)
     }
 
+    /// The level a host projecting the picture itself applies ([`Player::sphere_view`]): the one
+    /// the shader options carry.
+    fn render_level(&self) -> Option<crate::projection::Rotation> {
+        crate::view360::level_rotation(&self.shown(), self.level)
+    }
+
     /// Follows the track to playback time `t` of the file `generation`: the level becomes the one
     /// of the track's up at `t` when it turned by more than [`LEVEL_PUSH_DEGREES`]. True when that
     /// changed what the shader shows (a levelled dual-fisheye picture on screen), so the view must
@@ -533,6 +540,9 @@ struct Shared {
     // Declared before `mpv`: fields drop in order and libmpv requires the render context to be
     // freed before its mpv handle is destroyed.
     render: Mutex<Option<GlRenderContext>>,
+    /// The host of the attached renderer, asked to draw again when the picture it projects
+    /// changes without a new frame (the continuous level while paused). `None` once detached.
+    render_host: Mutex<Option<Arc<dyn RenderHost>>>,
     render_api: bool,
     mpv: Mpv,
     listener: Arc<dyn PlayerListener>,
@@ -606,7 +616,13 @@ impl Player {
             opt("terminal", "no"),
         ];
         match config.wid {
-            _ if config.render_api => options.push(opt("vo", "libmpv")),
+            _ if config.render_api => {
+                options.push(opt("vo", "libmpv"));
+                // Direct rendering needs `glFenceSync`, which the render API hides from libmpv
+                // (see `no_fence_sync` in `mpv.rs`). It only ever turns on by itself with
+                // OpenGL 4.4 on AMD or NVIDIA when decoding in software.
+                options.push(opt("vd-lavc-dr", "no"));
+            }
             Some(wid) => options.push(opt("wid", &wid.to_string())),
             None => {
                 options.push(opt("vo", "null"));
@@ -663,6 +679,7 @@ impl Player {
         let level = config.settings.level_horizon;
         let shared = Arc::new(Shared {
             render: Mutex::new(None),
+            render_host: Mutex::new(None),
             render_api: config.render_api,
             mpv,
             listener,
@@ -1239,6 +1256,18 @@ impl Player {
         lock(&self.shared.v360).view
     }
 
+    /// The view, the projection and the rotation that levels the picture before the view turns,
+    /// read together, for a host that projects the picture itself (`render_api`). The rotation is
+    /// the camera's levelling of a dual-fisheye picture that carries one while
+    /// [`Settings::level_horizon`] is on, else `None`: the continuous level at the playback time
+    /// last followed when the file has one, else the fixed level, as the shader path applies it.
+    /// When the continuous level moves the host is asked to draw again
+    /// ([`RenderHost::on_frame_ready`]), also while paused.
+    pub fn sphere_view(&self) -> (ViewState, Projection, Option<crate::projection::Rotation>) {
+        let v = lock(&self.shared.v360);
+        (v.view, v.projection, v.render_level())
+    }
+
     /// Looks at `yaw` (to the right, wrapped to -180..=180) and `pitch` (up, clamped to +-90) with a
     /// horizontal field of view of `fov` degrees (clamped to 30..=120). Cheap and non-blocking: it
     /// only stores the value; a worker thread pushes the latest one to mpv, so calls at 60-120 Hz
@@ -1291,11 +1320,13 @@ impl Player {
             return Err(CoreError::InvalidArgument("a renderer is already attached".into()));
         }
         let proc_host = Arc::clone(&host);
+        let update_host = Arc::clone(&host);
         let callbacks = GlRenderCallbacks {
             get_proc_address: Box::new(move |name| proc_host.get_proc_address(name.to_string()) as usize),
-            on_update: Box::new(move || host.on_frame_ready()),
+            on_update: Box::new(move || update_host.on_frame_ready()),
         };
         *slot = Some(GlRenderContext::new(&sh.mpv, callbacks)?);
+        *lock(&sh.render_host) = Some(host);
         Ok(())
     }
 
@@ -1333,7 +1364,14 @@ impl Player {
     /// without a renderer; a new one can be attached afterwards. Must not be called from inside a
     /// `RenderHost` callback.
     pub fn detach_renderer(&self) {
-        let ctx = lock(&self.shared.render).take();
+        // The host goes with the context, under the context's lock (the order attaching takes
+        // them in), so no attach in progress leaves a host behind; a repaint request in progress
+        // ends before this returns.
+        let ctx = {
+            let mut slot = lock(&self.shared.render);
+            lock(&self.shared.render_host).take();
+            slot.take()
+        };
         if let Some(ctx) = ctx {
             ctx.free();
         }
@@ -1356,6 +1394,16 @@ impl Player {
         }
     }
 
+    /// Test hook: the continuous level of the file that plays is built from `track`, as if the
+    /// camera's motion data had just been read.
+    #[doc(hidden)]
+    pub fn simulate_level_track(&self, track: crate::horizon::UpTrack) {
+        if let Ok(s) = self.alive() {
+            let generation = lock(&s.file).generation;
+            s.store_track(generation, Arc::new(track));
+        }
+    }
+
     /// Test hook: counts the files loaded so far (a verdict names the file it is about by it).
     #[doc(hidden)]
     pub fn file_generation(&self) -> u64 {
@@ -1369,6 +1417,15 @@ impl Player {
             let f = lock(&s.file);
             f.loaded && f.watch.as_ref().is_some_and(|w| w.started && !w.ended)
         })
+    }
+
+    /// Writes the current position of the loaded file to the resume store now, with the same
+    /// rules as the periodic save and the one in [`Player::shutdown`], and keeps playing. For a host
+    /// that may be killed soon after (a session about to end) but is not stopping yet.
+    pub fn save_resume_now(&self) {
+        if !self.shared.stop.load(Ordering::SeqCst) {
+            self.shared.save_resume();
+        }
     }
 
     /// Saves the position and stops the event thread. Safe to call more than once. A renderer the
@@ -1592,8 +1649,26 @@ impl Shared {
         if self.render_api {
             // The libmpv OpenGL render API uses mpv's old renderer, which rejects the shader's
             // `//!TYPE DYNAMIC float` parameters: the host projects the picture itself from
-            // `Player::view`. Only the state is kept here (`active` lets the view setters work).
-            lock(&self.v360).active = projection.is_360();
+            // `Player::view`. The state is kept here (`active` lets the view setters work) and the
+            // options a sphere needs (no forced aspect, zoom or pan) are applied and restored like
+            // in the shader path.
+            match (projection.is_360(), was_active) {
+                (true, false) => {
+                    let saved = self.force_360_options();
+                    let mut v = lock(&self.v360);
+                    v.active = true;
+                    v.saved = saved;
+                }
+                (false, true) => {
+                    let saved = {
+                        let mut v = lock(&self.v360);
+                        v.active = false;
+                        std::mem::take(&mut v.saved)
+                    };
+                    restore_options(&self.mpv, &saved);
+                }
+                _ => {}
+            }
             return projection;
         }
         match (projection.is_360(), was_active) {
@@ -1612,7 +1687,8 @@ impl Shared {
         projection
     }
 
-    fn activate_360(&self, opts: &str) {
+    /// Sets the mpv options a sphere needs and returns the values to restore afterwards.
+    fn force_360_options(&self) -> Vec<(&'static str, String)> {
         let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
             .iter()
             // Leaving 360 keeps "Fill screen" off until the next toggle.
@@ -1624,6 +1700,11 @@ impl Shared {
                 log::warn!("cannot set {name}={value} for 360 video: {e}");
             }
         }
+        saved
+    }
+
+    fn activate_360(&self, opts: &str) {
+        let saved = self.force_360_options();
         // Parameters first, so the very first frame already has the right view.
         let result = self
             .mpv
@@ -2268,6 +2349,7 @@ impl Shared {
             *lock(&self.wake) = true;
             self.wake_cv.notify_one();
         }
+        self.repaint();
     }
 
     /// The time hook of the continuous level: follows the track to playback time `t` of the file
@@ -2276,6 +2358,16 @@ impl Shared {
         if lock(&self.v360).follow_track(generation, t) {
             *lock(&self.view_dirty) = true;
             self.view_cv.notify_one();
+            self.repaint();
+        }
+    }
+
+    /// Asks the host of the render API to draw again: the picture it projects changed (the level)
+    /// though mpv has no new frame. The shader path needs nothing (the view thread pushes the
+    /// options and mpv redraws).
+    fn repaint(&self) {
+        if let Some(host) = lock(&self.render_host).as_ref() {
+            guarded("RenderHost::on_frame_ready", || host.on_frame_ready());
         }
     }
 
@@ -2852,6 +2944,34 @@ mod tests {
         v.projection = ProjectionOverride::Equirectangular { stereo: crate::projection::StereoLayout::Mono }.to_projection();
         assert!(!v.follow_track(7, 0.0));
         assert_eq!(level_in(&v.opts()), rows(&crate::projection::IDENTITY));
+    }
+
+    #[test]
+    fn the_render_api_gets_the_level_the_shader_gets() {
+        let tilt = 30f64.to_radians();
+        let track = Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"));
+        let same = |v: &V360| {
+            let host = rows(&v.render_level().unwrap_or(crate::projection::IDENTITY));
+            let shader = level_in(&v.opts());
+            assert!(host.iter().zip(&shader).all(|(a, b)| (a - b).abs() < 1e-6), "{host:?} {shader:?}");
+        };
+        // The fixed level, before the track arrives.
+        let v = levelled_view(None);
+        assert!(v.render_level().is_some());
+        same(&v);
+        // The continuous level, as it moves.
+        let mut v = levelled_view(Some((7, track)));
+        for t in [0.5, 1.0, 0.0] {
+            v.follow_track(7, t);
+            same(&v);
+        }
+        v.follow_track(7, 1.0);
+        let fixed = v.projection.lenses.and_then(|l| l.level).expect("fixed level");
+        assert!(turn_degrees(&v.render_level().expect("level"), &fixed) > 1.0, "the track's level, not the fixed one");
+        // Levelling off: none.
+        v.level = false;
+        assert_eq!(v.render_level(), None);
+        same(&v);
     }
 
     /// A dual fisheye whose first seconds were not still: no fixed level.

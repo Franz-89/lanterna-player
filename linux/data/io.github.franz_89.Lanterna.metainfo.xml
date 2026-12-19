@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.franz_89.Lanterna</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Lanterna</name>
+  <summary>Watch your videos and listen to your music</summary>
+  <summary xml:lang="it">Guarda i tuoi video e ascolta la tua musica</summary>
+  <summary xml:lang="es">Mira tus vídeos y escucha tu música</summary>
+  <summary xml:lang="fr">Regardez vos vidéos et écoutez votre musique</summary>
+  <summary xml:lang="de">Schau dir deine Videos an und höre deine Musik</summary>
+  <summary xml:lang="pt_BR">Assista aos seus vídeos e ouça suas músicas</summary>
+  <summary xml:lang="ru">Смотрите видео и слушайте музыку</summary>
+  <summary xml:lang="zh_CN">观看视频，聆听音乐</summary>
+  <summary xml:lang="ja">動画を見たり、音楽を聴いたり</summary>
+  <summary xml:lang="ko">동영상을 보고 음악을 들어보세요</summary>
+
+  <developer id="io.github.franz_89">
+    <name>Francesco Annunziato</name>
+  </developer>
+
+  <description>
+    <p>
+      Lanterna is a video and music player that opens quickly and stays out of the way. Open a file, drop it on
+      the window or pick it from the file manager, and it plays.
+    </p>
+    <p xml:lang="it">Lanterna è un lettore video e musicale che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e la riproduzione inizia subito.</p>
+    <p xml:lang="es">Lanterna es un reproductor de vídeo y música que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y comenzará a reproducirse.</p>
+    <p xml:lang="fr">Lanterna est un lecteur vidéo et musical qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et la lecture commence.</p>
+    <p xml:lang="de">Lanterna ist ein Video- und Musikplayer, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und die Wiedergabe beginnt.</p>
+    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos e músicas que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e a reprodução começa.</p>
+    <p xml:lang="ru">Lanterna — это проигрыватель видео и музыки, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и воспроизведение начнётся.</p>
+    <p xml:lang="zh_CN">Lanterna 是一款视频和音乐播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可开始播放。</p>
+    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶだけで再生できます。</p>
+    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상 및 음악 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 재생됩니다.</p>
+    <ul>
+      <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
+      <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
+      <li xml:lang="es">Reproduce casi cualquier formato, incluidos HEVC 4K y HDR10 (mostrado en SDR)</li>
+      <li xml:lang="fr">Lit presque tous les formats, dont HEVC 4K et HDR10 (affiché en SDR)</li>
+      <li xml:lang="de">Spielt fast jedes Format ab, darunter HEVC 4K und HDR10 (in SDR dargestellt)</li>
+      <li xml:lang="pt_BR">Reproduz quase todos os formatos, incluindo HEVC 4K e HDR10 (exibido em SDR)</li>
+      <li xml:lang="ru">Воспроизведение почти любых форматов, включая HEVC 4K и HDR10 (с отображением в SDR)</li>
+      <li xml:lang="zh_CN">播放几乎所有格式，包括 4K HEVC 和 HDR10（以 SDR 显示）</li>
+      <li xml:lang="ja">HEVC 4K や HDR10（SDR で表示）を含む、ほとんどの形式を再生</li>
+      <li xml:lang="ko">HEVC 4K와 HDR10(SDR로 표시)을 포함한 거의 모든 형식 재생</li>
+      <li>Music files open in a small player window with the cover, title, artist and album</li>
+      <li xml:lang="it">I file musicali si aprono in una piccola finestra con copertina, titolo, artista e album</li>
+      <li xml:lang="es">Los archivos de música se abren en una pequeña ventana con la portada, el título, el artista y el álbum</li>
+      <li xml:lang="fr">Les fichiers musicaux s’ouvrent dans une petite fenêtre affichant la pochette, le titre, l’artiste et l’album</li>
+      <li xml:lang="de">Musikdateien öffnen sich in einem kleinen Playerfenster mit Cover, Titel, Interpret und Album</li>
+      <li xml:lang="pt_BR">Os arquivos de música são abertos em uma pequena janela com a capa, o título, o artista e o álbum</li>
+      <li xml:lang="ru">Музыкальные файлы открываются в небольшом окне с обложкой, названием, исполнителем и альбомом</li>
+      <li xml:lang="zh_CN">音乐文件会在小巧的播放器窗口中打开，显示封面、标题、艺术家和专辑</li>
+      <li xml:lang="ja">音楽ファイルは、カバー画像、タイトル、アーティスト、アルバムを表示する小さなプレーヤーウィンドウで開きます</li>
+      <li xml:lang="ko">음악 파일은 커버, 제목, 아티스트, 앨범이 표시되는 작은 플레이어 창에서 열립니다</li>
+      <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
+      <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
+      <li xml:lang="es">Subtítulos y pistas de audio, con acceso al archivo siguiente y anterior de la misma carpeta</li>
+      <li xml:lang="fr">Sous-titres et pistes audio, avec accès aux fichiers suivant et précédent du même dossier</li>
+      <li xml:lang="de">Untertitel und Audiospuren sowie Zugriff auf die nächste und vorherige Datei im selben Ordner</li>
+      <li xml:lang="pt_BR">Legendas e faixas de áudio, com acesso aos arquivos seguinte e anterior da mesma pasta</li>
+      <li xml:lang="ru">Субтитры и аудиодорожки, переход к следующему и предыдущему файлам в той же папке</li>
+      <li xml:lang="zh_CN">字幕和音轨，并可切换到同一文件夹中的上一个或下一个文件</li>
+      <li xml:lang="ja">字幕と音声トラックに対応し、同じフォルダー内の次や前のファイルに移動</li>
+      <li xml:lang="ko">자막과 오디오 트랙을 지원하며 같은 폴더의 이전 및 다음 파일로 이동</li>
+      <li>360° videos you can look around in with the mouse or the keyboard</li>
+      <li xml:lang="it">Video a 360° in cui guardarsi intorno con il mouse o la tastiera</li>
+      <li xml:lang="es">Vídeos de 360° que puedes explorar con el ratón o el teclado</li>
+      <li xml:lang="fr">Vidéos à 360° à explorer avec la souris ou le clavier</li>
+      <li xml:lang="de">360°-Videos, in denen Sie sich mit Maus oder Tastatur umsehen können</li>
+      <li xml:lang="pt_BR">Vídeos em 360° que você pode explorar com o mouse ou o teclado</li>
+      <li xml:lang="ru">Видео 360° с обзором с помощью мыши или клавиатуры</li>
+      <li xml:lang="zh_CN">使用鼠标或键盘环视 360° 视频</li>
+      <li xml:lang="ja">マウスやキーボードで周囲を見回せる 360° 動画</li>
+      <li xml:lang="ko">마우스나 키보드로 둘러볼 수 있는 360° 동영상</li>
+      <li>Picture-in-Picture, frame screenshots and media keys</li>
+      <li xml:lang="it">Picture-in-Picture, fotogrammi salvati e tasti multimediali</li>
+      <li xml:lang="es">Imagen en imagen, capturas de fotogramas y teclas multimedia</li>
+      <li xml:lang="fr">Image dans l’image, captures d’images et touches multimédias</li>
+      <li xml:lang="de">Bild-in-Bild, Screenshots von Einzelbildern und Medientasten</li>
+      <li xml:lang="pt_BR">Picture-in-Picture, capturas de quadros e teclas de mídia</li>
+      <li xml:lang="ru">Картинка в картинке, снимки кадров и мультимедийные клавиши</li>
+      <li xml:lang="zh_CN">画中画、视频帧截图和媒体键</li>
+      <li xml:lang="ja">ピクチャ イン ピクチャ、フレームのスクリーンショット、メディア キー</li>
+      <li xml:lang="ko">화면 속 화면, 프레임 스크린샷 및 미디어 키</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.franz_89.Lanterna.desktop</launchable>
+
+  <url type="homepage">https://github.com/Franz-89/lanterna-player</url>
+  <url type="bugtracker">https://github.com/Franz-89/lanterna-player/issues</url>
+  <url type="vcs-browser">https://github.com/Franz-89/lanterna-player</url>
+
+  <!-- The two images are not in the repository yet: add them (taken on a real PC, window only) at
+       linux/data/screenshots/ before submitting to Flathub, and point the URLs at a release tag. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Playing a video</caption>
+      <caption xml:lang="it">Un video in riproduzione</caption>
+      <caption xml:lang="es">Reproduciendo un vídeo</caption>
+      <caption xml:lang="fr">Lecture d’une vidéo</caption>
+      <caption xml:lang="de">Ein Video wird abgespielt</caption>
+      <caption xml:lang="pt_BR">Reproduzindo um vídeo</caption>
+      <caption xml:lang="ru">Воспроизведение видео</caption>
+      <caption xml:lang="zh_CN">正在播放视频</caption>
+      <caption xml:lang="ja">動画を再生中</caption>
+      <caption xml:lang="ko">동영상 재생 중</caption>
+      <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/playing.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Ready to open a file</caption>
+      <caption xml:lang="it">Pronto ad aprire un file</caption>
+      <caption xml:lang="es">Listo para abrir un archivo</caption>
+      <caption xml:lang="fr">Prêt à ouvrir un fichier</caption>
+      <caption xml:lang="de">Bereit zum Öffnen einer Datei</caption>
+      <caption xml:lang="pt_BR">Pronto para abrir um arquivo</caption>
+      <caption xml:lang="ru">Всё готово к открытию файла</caption>
+      <caption xml:lang="zh_CN">准备打开文件</caption>
+      <caption xml:lang="ja">ファイルを開く準備ができました</caption>
+      <caption xml:lang="ko">파일을 열 준비가 되었습니다</caption>
+      <image>https://raw.githubusercontent.com/Franz-89/lanterna-player/linux-development/linux/data/screenshots/empty.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#ffebbd</color>
+    <color type="primary" scheme_preference="dark">#29170a</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+
+  <provides>
+    <binary>lanterna</binary>
+    <dbus type="user">org.mpris.MediaPlayer2.lanterna</dbus>
+    <mediatype>video/matroska</mediatype>
+    <mediatype>video/x-matroska</mediatype>
+    <mediatype>video/matroska-3d</mediatype>
+    <mediatype>video/mp4</mediatype>
+    <mediatype>video/x-m4v</mediatype>
+    <mediatype>video/quicktime</mediatype>
+    <mediatype>video/3gpp</mediatype>
+    <mediatype>video/3gpp2</mediatype>
+    <mediatype>video/vnd.avi</mediatype>
+    <mediatype>video/x-msvideo</mediatype>
+    <mediatype>video/webm</mediatype>
+    <mediatype>video/x-ms-wmv</mediatype>
+    <mediatype>application/vnd.ms-asf</mediatype>
+    <mediatype>video/x-ms-asf</mediatype>
+    <mediatype>video/x-flv</mediatype>
+    <mediatype>video/mp2t</mediatype>
+    <mediatype>video/mpeg</mediatype>
+    <mediatype>video/ogg</mediatype>
+    <mediatype>video/x-ogm+ogg</mediatype>
+    <mediatype>application/mxf</mediatype>
+    <mediatype>application/vnd.rn-realmedia</mediatype>
+    <mediatype>video/dv</mediatype>
+    <mediatype>video/mj2</mediatype>
+    <mediatype>video/x-nsv</mediatype>
+    <mediatype>video/vnd.radgamettools.bink</mediatype>
+    <mediatype>audio/mpeg</mediatype>
+    <mediatype>audio/x-mp3</mediatype>
+    <mediatype>audio/mp2</mediatype>
+    <mediatype>audio/mp4</mediatype>
+    <mediatype>audio/x-m4a</mediatype>
+    <mediatype>audio/x-m4b</mediatype>
+    <mediatype>audio/x-m4r</mediatype>
+    <mediatype>audio/aac</mediatype>
+    <mediatype>audio/flac</mediatype>
+    <mediatype>audio/x-flac</mediatype>
+    <mediatype>audio/vnd.wave</mediatype>
+    <mediatype>audio/x-wav</mediatype>
+    <mediatype>audio/x-aiff</mediatype>
+    <mediatype>audio/x-aifc</mediatype>
+    <mediatype>audio/basic</mediatype>
+    <mediatype>audio/ogg</mediatype>
+    <mediatype>audio/x-vorbis+ogg</mediatype>
+    <mediatype>audio/x-opus+ogg</mediatype>
+    <mediatype>audio/x-speex+ogg</mediatype>
+    <mediatype>audio/x-speex</mediatype>
+    <mediatype>audio/x-ms-wma</mediatype>
+    <mediatype>audio/x-ape</mediatype>
+    <mediatype>audio/x-wavpack</mediatype>
+    <mediatype>audio/x-tta</mediatype>
+    <mediatype>audio/x-tak</mediatype>
+    <mediatype>audio/x-musepack</mediatype>
+    <mediatype>application/x-shorten</mediatype>
+    <mediatype>audio/matroska</mediatype>
+    <mediatype>audio/x-matroska</mediatype>
+    <mediatype>audio/ac3</mediatype>
+    <mediatype>audio/vnd.dts</mediatype>
+    <mediatype>audio/vnd.dts.hd</mediatype>
+    <mediatype>audio/AMR</mediatype>
+    <mediatype>audio/AMR-WB</mediatype>
+    <mediatype>audio/vnd.rn-realaudio</mediatype>
+    <mediatype>audio/x-pn-realaudio</mediatype>
+    <mediatype>audio/x-dsf</mediatype>
+    <mediatype>audio/x-dff</mediatype>
+    <mediatype>audio/webm</mediatype>
+    <mediatype>audio/x-gsm</mediatype>
+    <mediatype>audio/x-voc</mediatype>
+  </provides>
+
+  <releases>
+    <release version="0.7.1" date="2026-12-18">
+      <description>
+        <p>First Linux release, as a Flatpak, with the version number of the Windows app.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-17">
+      <description>
+        <p>First Linux release, as a Flatpak.</p>
+        <p xml:lang="it">Prima versione per Linux, come Flatpak.</p>
+        <p xml:lang="es">Primera versión para Linux, como Flatpak.</p>
+        <p xml:lang="fr">Première version pour Linux, au format Flatpak.</p>
+        <p xml:lang="de">Erste Linux-Version als Flatpak.</p>
+        <p xml:lang="pt_BR">Primeira versão para Linux, como Flatpak.</p>
+        <p xml:lang="ru">Первый выпуск для Linux в формате Flatpak.</p>
+        <p xml:lang="zh_CN">首个 Linux 版本，以 Flatpak 格式发布。</p>
+        <p xml:lang="ja">Flatpak として提供する初の Linux 版。</p>
+        <p xml:lang="ko">Flatpak으로 제공되는 첫 Linux 버전.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,6 +1,7 @@
 /vendor/
 /samples/
 target/
+linux/target/
 bin/
 obj/
 *.user

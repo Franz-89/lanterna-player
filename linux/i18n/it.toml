@@ -1,0 +1,12 @@
+# Texts that exist only in the Linux app; the shared ones are in ../windows-kit/i18n.
+menu_button = "Menu principale"
+pip_keep_on_top_hint = "Alt+Spazio → Sempre in primo piano"
+seek_value = "{position} di {duration}"
+
+# Audio output device (English until translated)
+output_device_default = "Predefinito di sistema"
+output_device_missing = "Uscita audio non disponibile. Uso quella predefinita di sistema."
+cast_no_ffmpeg = "Installa FFmpeg per trasmettere questo file alla TV"
+
+# Subtitle translation on Linux
+translation_local_unavailable = "La traduzione su questo computer non è disponibile in questa versione."

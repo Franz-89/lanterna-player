@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, StereoLayout};
+use crate::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout};
 use crate::util::write_atomic;
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
@@ -68,6 +68,12 @@ pub fn wrap_yaw(yaw: f64) -> f64 {
     if y > 180.0 { y - 360.0 } else { y }
 }
 
+/// The rotation that levels a picture of `p` before the view turns: the camera's levelling of a
+/// dual-fisheye picture that carries one while `level` is on, else `None` (nothing to turn).
+pub fn level_rotation(p: &Projection, level: bool) -> Option<Rotation> {
+    p.lenses.filter(|_| level && p.kind == ProjectionKind::DualFisheye).and_then(|l| l.level)
+}
+
 /// Value of mpv's `glsl-shader-opts` for a view of `p`. With `level` a dual-fisheye picture is
 /// levelled by the camera's motion data ([`crate::projection::DualFisheye::level`]) before the view
 /// turns; every other picture ignores it (the levelling parameters stay the identity).
@@ -96,7 +102,7 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
             opts.push_str(&format!(",eq_l{n}_k{}={k:.10}", j + 1));
         }
     }
-    let rotation = lenses.level.filter(|_| dual && level).unwrap_or(IDENTITY);
+    let rotation = level_rotation(p, level).unwrap_or(IDENTITY);
     for (i, row) in rotation.iter().enumerate() {
         for (j, x) in row.iter().enumerate() {
             opts.push_str(&format!(",eq_lv_{i}{j}={:.6}", x.clamp(-1.0, 1.0)));

@@ -1,0 +1,33 @@
+[package]
+name = "lanterna-linux"
+version = "0.7.1"
+edition = "2024"
+description = "Lanterna for Linux: GTK 4 / libadwaita app around lanterna-core"
+publish = false
+
+# Not part of the root workspace: the Linux build has its own lockfile and target dir.
+[workspace]
+
+[[bin]]
+name = "lanterna"
+path = "src/main.rs"
+
+[dependencies]
+lanterna-core = { path = "../core" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+libc = "0.2"
+# The system keyring (GNOME Keyring or the Secret portal in the Flatpak) holds the API keys of online translation services.
+libsecret = "0.9"
+log = { version = "0.4.35", features = ["std"] }
+toml = "1.2.3"
+sha2 = "0.10"
+# TLS with `ring` and the bundled web roots: ureq's own `rustls` feature would pull aws-lc (a C++/CMake build).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[build-dependencies]
+toml = "1.2.3"

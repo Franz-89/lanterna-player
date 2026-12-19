@@ -111,11 +111,14 @@ impl ResumeRules {
 
     /// True when `position` of `duration` should be resumed.
     pub fn should_resume(&self, position: f64, duration: f64) -> bool {
-        position.is_finite()
-            && self.accepts_duration(duration)
-            && position > self.min_position
-            && position < duration - self.end_margin
-            && position < duration * self.max_fraction
+        position.is_finite() && self.accepts_duration(duration) && position > self.min_position && !self.is_near_end(position, duration)
+    }
+
+    /// True when `position` is so close to the end of `duration` that playing on from it makes no sense
+    /// (less than `end_margin` seconds left, or past `max_fraction`): a resume, or a cast to a TV, starts
+    /// from the beginning instead. False when the duration is unknown.
+    pub fn is_near_end(&self, position: f64, duration: f64) -> bool {
+        duration.is_finite() && duration > 0.0 && (position >= duration - self.end_margin || position >= duration * self.max_fraction)
     }
 }
 
@@ -271,6 +274,19 @@ impl ResumeStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn near_end_is_the_resume_limit() {
+        let r = ResumeRules::default();
+        assert!(!r.is_near_end(600.0, 3600.0));
+        assert!(r.is_near_end(3575.0, 3600.0), "within 30 s of the end");
+        assert!(r.is_near_end(3600.0, 3600.0));
+        // 95 % of a 10 h file comes before the last 30 s.
+        assert!(r.is_near_end(34200.0, 36000.0) && !r.is_near_end(34100.0, 36000.0));
+        assert!(!r.is_near_end(100.0, 0.0) && !r.is_near_end(100.0, f64::NAN), "unknown duration");
+        // should_resume is the same limit seen from the other side.
+        assert!(r.should_resume(3419.0, 3600.0) && !r.should_resume(3420.0, 3600.0));
+    }
+
     use super::*;
 
     #[test]

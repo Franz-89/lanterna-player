@@ -9,6 +9,8 @@ name: Release
 # The macOS app is ad-hoc signed only (no Apple Developer ID yet): it is not
 # notarized, and the release notes say how to open it the first time.
 #
+# The Linux job builds the Flatpak bundles (x86_64 and aarch64) published with it.
+#
 # Dry run from any branch: Actions > Release > Run workflow, leaving "publish" off.
 # The installer and the DMG are attached to the run as artifacts (kept 7 days). Only
 # a run on main can publish.
@@ -47,6 +49,25 @@ jobs:
       release: ${{ steps.check.outputs.release }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check the Linux version
+        shell: bash
+        run: |
+          set -u
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' windows/Cargo.toml | head -n 1)
+          bad=0
+          v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' linux/Cargo.toml | head -n 1)
+          if [ "$v" != "$version" ]; then
+            echo "::error file=linux/Cargo.toml,line=3::linux/Cargo.toml is at version '$v' but windows/Cargo.toml is at $version: bump linux/Cargo.toml too"
+            bad=1
+          fi
+          meta=linux/data/io.github.franz_89.Lanterna.metainfo.xml
+          m=$(grep -m1 -o '<release version="[^"]*"' "$meta" | sed 's/.*"\(.*\)"/\1/')
+          if [ "$m" != "$version" ]; then
+            echo "::error file=$meta::The newest <release> in $meta is '$m' but windows/Cargo.toml is at $version: add a <release version=\"$version\"> entry on top"
+            bad=1
+          fi
+          [ "$bad" = 0 ] || exit 1
 
       - name: Check the version and the release notes
         id: check
@@ -199,6 +220,73 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux:
+    name: Flatpak (${{ matrix.arch }})
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # See linux.yml: a fresh system installation avoids "Invalid cross-device
+      # link" when Flathub has a newer GNOME SDK than the one in the image.
+      FLATPAK_SYSTEM_DIR: /var/lib/flatpak-ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare a fresh Flatpak system installation
+        run: |
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
+          manifest-path: linux/flatpak/io.github.franz_89.Lanterna.yml
+          arch: ${{ matrix.arch }}
+          cache: true
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
+          restore-cache: true
+          upload-artifact: false
+
+      - name: Record the bundle checksum
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          if [ ! -s "$f" ]; then
+            echo "::error::Expected $f but the build produced: $(ls -- *.flatpak 2>&1)"
+            exit 1
+          fi
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          echo "$sha" > "$f.sha256"
+          {
+            echo "### Lanterna $VERSION Flatpak (${{ matrix.arch }})"
+            echo "- File: \`$f\`"
+            echo "- SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-flatpak-${{ matrix.arch }}
+          path: |
+            Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
+            Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak.sha256
+          if-no-files-found: error
+          retention-days: 7
+
   build-macos:
     needs: prepare
     if: needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
@@ -343,7 +431,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [prepare, build, build-macos]
+    needs: [prepare, build, build-macos, linux]
     if: >-
       needs.prepare.outputs.release == 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
@@ -368,6 +456,12 @@ jobs:
         with:
           name: macos-dmg
           path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-flatpak-*
+          merge-multiple: true
+          path: dist-linux
 
       - name: Create the release
         shell: bash
@@ -398,14 +492,29 @@ jobs:
             echo "::error file=macos/Info.plist::Cannot read LSMinimumSystemVersion from macos/Info.plist"
             exit 1
           fi
+          linux_files=()
+          for arch in x86_64 aarch64; do
+            f="dist-linux/Lanterna-$VERSION-$arch.flatpak"
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing from the Linux build artifact"
+              exit 1
+            fi
+            if [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$(cat "$f.sha256")" ]; then
+              echo "::error::$f changed between the build and the publish job"
+              exit 1
+            fi
+            linux_files+=("$f")
+          done
           notes="$RUNNER_TEMP/release-notes.md"
+          # shellcheck disable=SC2016  # the backticks are literal Markdown
           {
             cat "docs/release-notes/v$VERSION.md"
             printf '\n## macOS\n\n'
             printf '%s\n' "- \`Lanterna-$VERSION-macOS-universal.dmg\`: one app for Apple Silicon and Intel Macs, for macOS $min_macos or later. Open the disk image and drag Lanterna to Applications."
             printf '%s\n' "- The app is not notarized by Apple yet, so macOS blocks it the first time. Open Lanterna once, then go to System Settings > Privacy & Security and click \"Open Anyway\"."
+            printf '\n**Linux:** download `Lanterna-%s-x86_64.flatpak` (64-bit PCs) or `Lanterna-%s-aarch64.flatpak` (ARM) and run `flatpak install --user <file>`. It needs Flatpak with Flathub enabled, which provides the GNOME runtime.\n' "$VERSION" "$VERSION"
           } > "$notes"
-          if ! gh release create "v$VERSION" "$exe" "$dmg" \
+          if ! gh release create "v$VERSION" "$exe" "$dmg" "${linux_files[@]}" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Lanterna $VERSION" --notes-file "$notes" --latest; then
             echo "::error::gh release create v$VERSION failed"
@@ -421,6 +530,15 @@ jobs:
             echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_SHA256"
             exit 1
           fi
+          for arch in x86_64 aarch64; do
+            lname="Lanterna-$VERSION-$arch.flatpak"
+            expected=$(cat "dist-linux/$lname.sha256")
+            digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$lname\") | .digest")
+            if [ "$digest" != "sha256:$expected" ]; then
+              echo "::error::Release v$VERSION asset $lname has digest '$digest', expected sha256:$expected"
+              exit 1
+            fi
+          done
           echo "::notice::Published Lanterna $VERSION ($name, sha256:$EXPECTED_SHA256)"
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
 

@@ -917,7 +917,13 @@ mod tests {
     #[test]
     fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let ffmpeg = root.join("vendor/libmpv/ffmpeg.exe");
+        let ffmpeg = if cfg!(windows) {
+            root.join("vendor/libmpv/ffmpeg.exe")
+        } else {
+            std::env::var_os("PATH")
+                .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
+                .unwrap_or_default()
+        };
         let sample = root.join("samples/h264-1080p.mp4");
         if !ffmpeg.is_file() || !sample.is_file() {
             eprintln!("SKIPPED: ffmpeg or the sample is missing");

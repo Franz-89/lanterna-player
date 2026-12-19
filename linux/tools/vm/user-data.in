@@ -1,0 +1,17 @@
+#cloud-config
+# Template: create-vm.sh replaces @SSH_KEY@ with the Mac user's public key.
+hostname: lanterna-vm
+users:
+  - name: lanterna
+    gecos: Lanterna
+    groups: [wheel]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - @SSH_KEY@
+packages:
+  - qemu-guest-agent
+  - rsync
+runcmd:
+  - [systemctl, enable, --now, qemu-guest-agent]
