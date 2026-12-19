@@ -187,3 +187,22 @@ fn write_patiently_stops_on_cancel_and_after_the_stall_limit() {
     let e = write_patiently(&mut w, b"abc", &cancel, Duration::ZERO).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::TimedOut);
 }
+
+#[test]
+fn refusers_are_capped_and_slots_come_back() {
+    let counter = AtomicUsize::new(0);
+    for _ in 0..3 {
+        assert!(try_acquire(&counter, 3));
+    }
+    assert!(
+        !try_acquire(&counter, 3),
+        "over the cap: drop the connection"
+    );
+    assert_eq!(
+        counter.load(Ordering::SeqCst),
+        3,
+        "a refused try takes no slot"
+    );
+    counter.fetch_sub(1, Ordering::SeqCst);
+    assert!(try_acquire(&counter, 3));
+}

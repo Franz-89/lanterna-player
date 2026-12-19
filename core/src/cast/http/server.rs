@@ -279,11 +279,41 @@ impl Drop for CastServer {
     }
 }
 
-/// Refuses on a short-lived thread, so a slow or hostile client never holds the accept loop.
+/// Refusals in flight; above [`MAX_REFUSERS`] a refused connection is just dropped.
+static REFUSERS: AtomicUsize = AtomicUsize::new(0);
+const MAX_REFUSERS: usize = 8;
+
+/// Takes a refuser slot when fewer than `max` are in use.
+pub(super) fn try_acquire(counter: &AtomicUsize, max: usize) -> bool {
+    if counter.fetch_add(1, Ordering::SeqCst) >= max {
+        counter.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    true
+}
+
+/// Gives the slot back when the refuser thread ends (or never starts).
+struct RefuserSlot;
+
+impl Drop for RefuserSlot {
+    fn drop(&mut self) {
+        REFUSERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Refuses on a short-lived thread, so a slow or hostile client never holds the accept loop. At most
+/// [`MAX_REFUSERS`] run at once; beyond that the connection is closed without an answer.
 fn refuse_in_background(stream: TcpStream, status: u16) {
+    if !try_acquire(&REFUSERS, MAX_REFUSERS) {
+        return;
+    }
+    let slot = RefuserSlot;
     let _ = thread::Builder::new()
         .name("cast-http-refuse".into())
-        .spawn(move || refuse(stream, status));
+        .spawn(move || {
+            let _slot = slot;
+            refuse(stream, status);
+        });
 }
 
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
