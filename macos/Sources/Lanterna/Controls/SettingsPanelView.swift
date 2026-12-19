@@ -61,6 +61,16 @@ final class SettingsPanelView: NSView {
     /// Replaces the rows (the panel opens again) and starts at the first row.
     func reset(model: SettingsPanelModel) {
         content.model = model
+        setAccessibilityLabel(Strings.settingsTitle)
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    /// The interface language changed while the panel is open: the rows and the fixed texts are in the new
+    /// language, the scroll position and the focus stay.
+    func refreshLanguage(rows: [SettingsRow]) {
+        content.model.rows = rows
+        setAccessibilityLabel(Strings.settingsTitle)
         content.needsDisplay = true
         content.refreshAccessibility()
     }
@@ -154,6 +164,14 @@ final class SettingsContentView: NSView {
         needsDisplay = true
     }
 
+    #if DEBUG
+    /// `--debug-settings-scroll=<points>`: scrolls the rows, to look at a group below the first screen.
+    func debugScroll(_ delta: CGFloat) {
+        model.scrollBy(delta)
+        needsDisplay = true
+    }
+    #endif
+
     // MARK: Accessibility
 
     func refreshAccessibility() {
@@ -173,21 +191,29 @@ final class SettingsContentView: NSView {
                 out.append(element(role: .staticText, label: model.rows[i].label, value: model.rows[i].selectedLabel, rect: value, part: nil))
                 rect = CGRect(x: rect.maxX - arrow, y: rect.minY, width: arrow, height: rect.height)
             }
-            out.append(element(role: role(of: part), label: label(of: part), value: value(of: part), rect: rect, part: part))
+            var enabled = true
+            if case .segment(let i, let j) = part { enabled = !model.rows[i].isDisabled(j) }
+            out.append(element(role: role(of: part), label: label(of: part), value: value(of: part), rect: rect, part: part, enabled: enabled))
+        }
+        // The graphics card has no control to press: it is text to read.
+        for (i, row) in model.rows.enumerated() {
+            if case .info(let text) = row.control {
+                out.append(element(role: .staticText, label: row.label, value: text, rect: model.controlRect(i), part: nil))
+            }
         }
         elements = out
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: SettingsPart?) -> PartElement {
+    private func element(role: NSAccessibility.Role, label: String, value: Any?, rect: CGRect, part: SettingsPart?, enabled: Bool = true) -> PartElement {
         let element = PartElement()
         element.setAccessibilityParent(self)
         element.setAccessibilityFrame(screenFrame(of: rect))
         element.setAccessibilityRole(role)
         element.setAccessibilityLabel(label)
         element.setAccessibilityValue(value)
-        element.setAccessibilityEnabled(true)
-        if let part {
+        element.setAccessibilityEnabled(enabled)
+        if let part, enabled {
             element.press = { [weak self] in
                 guard let self else { return }
                 self.apply(self.model.click(part))
@@ -220,6 +246,8 @@ final class SettingsContentView: NSView {
         case .previous(let i): "\(model.rows[i].label), \(Strings.previousValue)"
         case .next(let i): "\(model.rows[i].label), \(Strings.nextValue)"
         case .toggle(let i): model.rows[i].label
+        case .action(let i):
+            if case .action(_, let button) = model.rows[i].control { "\(model.rows[i].label), \(button)" } else { model.rows[i].label }
         }
     }
 
@@ -227,7 +255,7 @@ final class SettingsContentView: NSView {
         switch part {
         case .segment(let i, let j): model.rows[i].selected == j ? 1 : 0
         case .toggle(let i): model.rows[i].selected
-        case .previous(let i), .next(let i): model.rows[i].selectedLabel
+        case .previous(let i), .next(let i), .action(let i): model.rows[i].selectedLabel
         case .close: nil
         }
     }
@@ -243,6 +271,12 @@ final class SettingsContentView: NSView {
         ctx.clip(to: CGRect(x: 0, y: Theme.settingsHeaderH, width: Theme.settingsW, height: model.viewportHeight))
         for (i, row) in model.rows.enumerated() {
             let top = model.rowTop(i) - model.scroll
+            if let heading = row.id.heading {
+                let h = row.id.headingHeight
+                drawText(
+                    Strings.text(heading), in: CGRect(x: Theme.settingsPad, y: top - h, width: Theme.settingsW - 2 * Theme.settingsPad, height: h - 4),
+                    font: body, color: Theme.warm, alignment: .left)
+            }
             if top < model.height, top + row.height > Theme.settingsHeaderH { drawRow(ctx, i, row, hairline: hairline) }
         }
         let footTop = model.rowTop(model.rows.count) - model.scroll
@@ -286,6 +320,12 @@ final class SettingsContentView: NSView {
         let radius = Theme.controlRadius
         if case .toggle = row.control {} else {
             drawText(row.label, in: CGRect(x: r.minX, y: top, width: r.width, height: 21), font: body, color: Theme.text, alignment: .left)
+            if let hint = row.hint {
+                // One line each: the reasons a choice is unavailable come one under the other.
+                for (n, line) in hint.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                    drawText(String(line), in: CGRect(x: r.minX, y: top + 21 + 18 * CGFloat(n), width: r.width, height: 18), font: small, color: Theme.textDim, alignment: .left)
+                }
+            }
             fill(ctx, r, radius: radius, Theme.buttonBg)
             stroke(ctx, r, radius: radius, width: hairline, Theme.buttonBorder)
             stroke(ctx, r.insetBy(dx: 1, dy: 1), radius: radius - 1, width: 1, NSColor.black.withAlphaComponent(0.15))
@@ -293,6 +333,15 @@ final class SettingsContentView: NSView {
         }
         switch row.control {
         case .toggle(let on): drawToggle(ctx, i, row, on: on, rect: r, top: top, focused: focused, hairline: hairline)
+        case .action(let value, let label):
+            let b = SettingsPanelModel.actionButton(r)
+            drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - b.width - 14, height: r.height), font: button, color: Theme.text, alignment: .left)
+            let face = b.insetBy(dx: 4, dy: 4)
+            fill(ctx, face, radius: radius - 4, highlight(.action(i)) ?? Theme.buttonBg)
+            stroke(ctx, face, radius: radius - 4, width: hairline, Theme.buttonBorder)
+            drawText(label, in: b, font: button, color: Theme.text, alignment: .center)
+        case .info(let value):
+            drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - 28, height: r.height), font: button, color: Theme.text, alignment: .left)
         case .stepper(let options, let selected):
             let arrow = model.stepperArrowW
             for (part, x, symbol) in [
@@ -317,7 +366,8 @@ final class SettingsContentView: NSView {
                     rim(ctx, face, radius: radius - 3, hairline: hairline)
                 }
                 if let bg = highlight(.segment(i, j)) { fill(ctx, face, radius: radius - 3, bg) }
-                drawText(label, in: seg, font: button, color: j == selected ? Theme.text : Theme.textDim, alignment: .center)
+                let color = row.isDisabled(j) ? Theme.textDim.withAlphaComponent(0.45) : (j == selected ? Theme.text : Theme.textDim)
+                drawText(label, in: seg, font: button, color: color, alignment: .center)
             }
         }
     }

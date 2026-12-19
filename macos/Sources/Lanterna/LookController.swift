@@ -12,13 +12,16 @@ final class LookController: NSObject {
     private let player: () -> PlayerController?
     private let hasMedia: () -> Bool
     private let osd: (String) -> Void
-    private let compass: CompassView
+    private let compass: OrientSphereView
     private let contentSize: () -> CGSize
     private let link: (Any, Selector) -> CADisplayLink?
 
     /// Called when the video becomes (or stops being) a sphere: the window stops (or resumes) keeping the
     /// video's aspect ratio, as on Windows where only the first size follows the video.
     var on360Changed: ((Bool) -> Void)?
+
+    /// A message with a severity icon (the plain `osd` is for changes).
+    var notice: (String, NoticeSeverity) -> Void = { _, _ in }
 
     /// The projection the player reported for the current file.
     private(set) var projection = Look360Defaults.flat
@@ -39,7 +42,7 @@ final class LookController: NSObject {
     private let epoch = ProcessInfo.processInfo.systemUptime
 
     init(
-        compass: CompassView, player: @escaping () -> PlayerController?, hasMedia: @escaping () -> Bool,
+        compass: OrientSphereView, player: @escaping () -> PlayerController?, hasMedia: @escaping () -> Bool,
         osd: @escaping (String) -> Void, contentSize: @escaping () -> CGSize, link: @escaping (Any, Selector) -> CADisplayLink?
     ) {
         self.compass = compass
@@ -53,7 +56,10 @@ final class LookController: NSObject {
     }
 
     /// True when the current video is shown as a sphere.
-    var is360: Bool { hasMedia() && projection.kind == .equirectangular }
+    var is360: Bool { hasMedia() && projection.isSphere }
+
+    /// The current video is one the camera's motion data can level (the "Level horizon" menu item).
+    var canLevel: Bool { hasMedia() && projection.canLevel }
 
     var isDragging: Bool { drag != nil }
 
@@ -64,9 +70,22 @@ final class LookController: NSObject {
         choice = nil
         NotificationCenter.default.post(
             name: .lanternaSphereChanged, object: nil,
+            userInfo: [
+                "videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
+                "levelHorizon": player()?.settings?.levelHorizon ?? true,
+            ])
+        // An audio file has no picture to look around in, whatever its cover says.
+        apply(info.kind == .audio ? Look360Defaults.flat : info.projection)
+        if info.kind == .video, info.projection.kind == .cubemap || info.projection.kind == .mesh { notice(Strings.osd360Unsupported, .warning) }
+    }
+
+    /// The same recording now plays as its low-resolution preview: the view, the menu choice and the session stay,
+    /// only the picture changes size.
+    func previewReplaced(_ info: MediaInfo) {
+        apply(info.projection, resetMotion: false)
+        NotificationCenter.default.post(
+            name: .lanternaSphereChanged, object: nil,
             userInfo: ["videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))])
-        apply(info.projection)
-        if info.projection.kind == .cubemap || info.projection.kind == .mesh { osd(Strings.osd360Unsupported) }
     }
 
     /// No video any more (the file could not be played).
@@ -82,12 +101,14 @@ final class LookController: NSObject {
         if is360 != was360 { osd(is360 ? Strings.osd360On : Strings.osd360Off) }
     }
 
-    private func apply(_ new: Projection) {
-        let was360 = projection.kind == .equirectangular
+    private func apply(_ new: Projection, resetMotion: Bool = true) {
+        let was360 = projection.isSphere
         projection = new
-        if (new.kind == .equirectangular) != was360 { on360Changed?(new.kind == .equirectangular) }
-        endDrag(coast: false)
-        cancelMotion()
+        if new.isSphere != was360 { on360Changed?(new.isSphere) }
+        if resetMotion {
+            endDrag(coast: false)
+            cancelMotion()
+        }
         syncCompass()
     }
 
@@ -97,14 +118,13 @@ final class LookController: NSObject {
         player()?.setProjection(new)
     }
 
-    // MARK: Compass
+    // MARK: Orientation sphere
 
-    /// Pushes the current view to the compass. It only costs a redraw when the compass is showing a
-    /// different heading or field of view.
+    /// Pushes the current view to the orientation sphere. It only costs a redraw when the sphere is showing a
+    /// different direction.
     func syncCompass() {
         NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil)
-        let state = is360 ? player()?.currentView().map { (yaw: $0.yaw, fov: $0.fov) } : nil
-        compass.update(state)
+        compass.update(is360 ? player()?.currentView() : nil)
     }
 
     // MARK: Moving the view
@@ -236,5 +256,5 @@ final class LookController: NSObject {
 /// Values the 360 code starts from.
 enum Look360Defaults {
     static let flat = Projection(
-        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, coverageH: 360, coverageV: 180, source: .none)
+        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, coverageH: 360, coverageV: 180, source: .none, lenses: nil)
 }

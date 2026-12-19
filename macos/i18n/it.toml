@@ -1,0 +1,69 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Trascina qui un video o premi ⌘O"
+windows_default = "Predefinito del sistema"
+audio_device_missing = "Uscita non disponibile. Uso quella del sistema."
+
+# Menu bar: application menu
+mac_hide = "Nascondi Lanterna"
+mac_hide_others = "Nascondi altre"
+mac_show_all = "Mostra tutte"
+mac_quit = "Esci da Lanterna"
+
+# Menu bar: File
+mac_file_menu = "File"
+mac_open = "Apri…"
+mac_open_recent = "Apri recenti"
+mac_clear_recents = "Cancella menu"
+mac_close = "Chiudi"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Riproduzione"
+mac_audio_menu = "Audio"
+mac_video_menu = "Video"
+mac_next_chapter = "Capitolo successivo"
+mac_previous_chapter = "Capitolo precedente"
+mac_speed_up = "Aumenta velocità"
+mac_speed_down = "Riduci velocità"
+mac_speed_normal = "Velocità normale"
+mac_volume_up = "Alza il volume"
+mac_volume_down = "Abbassa il volume"
+mac_mute_item = "Muto"
+mac_seek_forward = "Avanti di {secs} s"
+mac_seek_back = "Indietro di {secs} s"
+mac_screenshot = "Istantanea"
+
+# Menu bar: Window and Help
+mac_window_menu = "Finestra"
+mac_minimize = "Riduci a icona"
+mac_zoom = "Ingrandisci"
+mac_bring_all_to_front = "Porta tutto in primo piano"
+mac_help_menu = "Aiuto"
+
+# Open and subtitle panels
+mac_open_panel_message = "Scegli un file da riprodurre"
+mac_open_filter_label = "Formato:"
+mac_load_subtitles_message = "Scegli un file di sottotitoli"
+
+# Accessibility
+mac_previous_value = "Valore precedente"
+mac_next_value = "Valore successivo"
+mac_remaining = "Tempo rimanente"
+mac_subtitles_active = "attivi"
+mac_subtitles_inactive = "disattivati"
+mac_seek_value = "{position} di {duration}"
+mac_percent_spoken = "{value} per cento"
+mac_video_area = "Video"
+mac_video_area_titled = "Video: {title}"
+
+# La chiave del servizio di traduzione online sta nel Portachiavi, non in Gestione credenziali di Windows
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "La traduzione locale non è disponibile su questo Mac: {reason}."
+translation_needs_gpu = "richiede un Mac con {size} GB di memoria"
+graphics_card_none = "Nessun chip Apple: la traduzione non è disponibile su questo Mac"
+translation_confirm_download = "Per tradurre i sottotitoli su questo Mac, Lanterna scarica:\n{items}\nTotale {total} MB, salvato in\n{folder}\nI sottotitoli non lasciano mai questo Mac."
+setting_translate_auto_hint = "Tutto resta su questo Mac."
+mac_translation_needs_apple_chip = "richiede un Mac con chip Apple"

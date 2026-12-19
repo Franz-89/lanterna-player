@@ -17,6 +17,16 @@ enum KeyAction: Equatable {
     case toggleMute
     case cycleSubtitles
     case cycleAudio
+    /// G / H : subtitle delay by `step` milliseconds.
+    case subtitleDelay(step: Int)
+    /// ⇧G / ⇧H : audio delay by `step` milliseconds.
+    case audioDelay(step: Int)
+    /// D : clearer dialogue on or off.
+    case toggleClearerDialogue
+    /// B : sets the A point, then the B point of the A-B repeat, then clears it.
+    case repeatAb
+    /// Z : fills the window with the picture, cropping the black bars.
+    case toggleFillScreen
     case nextFile
     case previousFile
     /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
@@ -37,7 +47,7 @@ enum KeyAction: Equatable {
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
         default: false
         }
     }
@@ -65,7 +75,14 @@ enum KeyMap {
         case down: return shift ? nil : .volumeStep(direction: -1)
         default: break
         }
-        guard !shift, let key = characters?.lowercased(), key.count == 1 else { return nil }
+        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
+        if shift {
+            switch key {
+            case "g": return .audioDelay(step: -DelayFormat.audioStep)
+            case "h": return .audioDelay(step: DelayFormat.audioStep)
+            default: return nil
+            }
+        }
         switch key {
         case "k": return .togglePause
         case "f": return .toggleFullscreen
@@ -77,6 +94,11 @@ enum KeyMap {
         case "p": return .previousFile
         case "s": return .cycleSubtitles
         case "a": return .cycleAudio
+        case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
+        case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
+        case "d": return .toggleClearerDialogue
+        case "b": return .repeatAb
+        case "z": return .toggleFillScreen
         case "r": return .resetView
         default: return nil
         }
@@ -195,5 +217,16 @@ enum DragRule {
 
     static func isDrag(from start: NSPoint, to now: NSPoint) -> Bool {
         hypot(now.x - start.x, now.y - start.y) >= threshold
+    }
+}
+
+/// What a local event monitor hands back to AppKit. `nil` means "consumed, deliver it to nobody".
+/// The obvious `self?.handle(event) ?? event` cannot do that: optional chaining flattens a consumed (`nil`) answer
+/// into the same `nil` as a missing owner, so `?? event` gave the key back and a key taken by the open settings panel
+/// (Esc) also reached the player shortcuts (Esc left full screen). Only a missing owner passes the event on.
+enum MonitorRouting {
+    static func result<Owner: AnyObject, Event>(owner: Owner?, event: Event, handle: (Owner, Event) -> Event?) -> Event? {
+        guard let owner else { return event }
+        return handle(owner, event)
     }
 }

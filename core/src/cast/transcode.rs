@@ -96,12 +96,12 @@ pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
     probe_cases_on(Host::CURRENT, available)
 }
 
-/// [`probe_cases`] for `host`. Windows never uses the software encoders, even when its ffmpeg has them:
+/// [`probe_cases`] for `host`. Windows and macOS never use the software encoders, even when its ffmpeg has them:
 /// without a GPU encoder a cast there reports [`CastError::NoEncoder`](super::CastError::NoEncoder) as before.
 pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<ProbeCase> {
     let mut cases = Vec::new();
     for encoder in HwEncoder::PREFERRED {
-        if host == Host::Windows && encoder.is_software() {
+        if host != Host::Linux && encoder.is_software() {
             continue;
         }
         for codec in [OutVideo::H264, OutVideo::Hevc] {
@@ -311,17 +311,28 @@ pub enum Pipeline {
     Safe,
 }
 
-/// The system `ffmpeg` runs on: it decides how frames are decoded on the GPU (D3D11VA on Windows; on
-/// Linux VA-API with the VA-API encoder, the first working method with NVENC, the CPU otherwise).
+/// The system `ffmpeg` runs on: it decides how frames are decoded on the GPU (D3D11VA on Windows;
+/// VideoToolbox on a Mac; on Linux VA-API with the VA-API encoder, the first working method with NVENC,
+/// the CPU otherwise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
     Windows,
+    Mac,
     Linux,
 }
 
 impl Host {
-    pub(crate) const CURRENT: Host = if cfg!(windows) { Host::Windows } else { Host::Linux };
+    pub(crate) const CURRENT: Host = if cfg!(windows) {
+        Host::Windows
+    } else if cfg!(target_os = "macos") {
+        Host::Mac
+    } else {
+        Host::Linux
+    };
 }
+
+/// The decoder acceleration `ffmpeg` is asked for on Windows: Direct3D 11.
+pub(crate) const HWACCEL: &str = "d3d11va";
 
 /// Builds `ffmpeg` command lines.
 pub struct FfmpegArgs;
@@ -462,11 +473,12 @@ fn decode_args(host: Host, encoder: Option<HwEncoder>, gpu: bool) -> Vec<String>
     let mut a: Vec<&str> = Vec::new();
     match (host, encoder) {
         (Host::Windows, _) => {
-            a.extend(["-hwaccel", "d3d11va"]);
+            a.extend(["-hwaccel", HWACCEL]);
             if gpu {
                 a.extend(["-hwaccel_output_format", "d3d11"]);
             }
         }
+        (Host::Mac, _) => a.extend(["-hwaccel", "videotoolbox"]),
         (Host::Linux, Some(HwEncoder::Vaapi)) => {
             a.extend(VAAPI_DEVICE);
             a.extend(["-hwaccel", "vaapi", "-hwaccel_device", "va"]);
@@ -597,6 +609,11 @@ fn encoder_args(encoder: HwEncoder, codec: OutVideo, ten_bit: bool, bps: u64, go
         }
         HwEncoder::OpenH264 => {
             push(&["-rc_mode", "bitrate", "-b:v", &rate, "-maxrate", &rate, "-g", &gop.to_string()]);
+        }
+        HwEncoder::VideoToolbox => {
+            // Real time, no software fallback (the probe would otherwise pass on a Mac without the engine).
+            push(&["-b:v", &rate, "-maxrate", &rate, "-bufsize", &buffer, "-g", &gop.to_string(), "-bf", "0"]);
+            push(&["-realtime", "1", "-allow_sw", "0"]);
         }
     }
     if codec == OutVideo::Hevc && ten_bit {
@@ -952,7 +969,7 @@ mod tests {
         let m = media(video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr), vec![audio(1, 1, AudioCodec::Dts, 6, true)], vec![]);
         assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &AMF), Pipeline::Gpu);
         let a = build(&plan, &m, 0.0, &AMF);
-        assert!(has_seq(&a, &["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"]));
+        assert!(has_seq(&a, &["-hwaccel", HWACCEL, "-hwaccel_output_format", "d3d11"]));
         assert_eq!(after(&a, "-vf"), "vpp_amf=w=1920:h=1080:format=nv12:scale_type=bicubic");
         assert!(has_seq(&a, &["-c:v", "h264_amf", "-usage", "lowlatency", "-quality", "speed", "-rc", "cbr", "-b:v", "8000k", "-maxrate", "8000k", "-bufsize", "16000k", "-g", "48", "-bf", "0"]), "{a:?}");
         assert!(!a.contains(&"-color_trc".to_string()), "an SDR picture keeps its own tags");
@@ -979,7 +996,7 @@ mod tests {
             let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::None);
             assert_eq!(FfmpegArgs::preferred_pipeline_on(Host::Windows, &plan, &m, &caps), Pipeline::Safe);
             let a = build(&plan, &m, 0.0, &caps);
-            assert!(has_seq(&a, &["-hwaccel", "d3d11va"]) && !a.contains(&"-hwaccel_output_format".to_string()));
+            assert!(has_seq(&a, &["-hwaccel", HWACCEL]) && !a.contains(&"-hwaccel_output_format".to_string()));
             assert_eq!(after(&a, "-vf"), "scale=1920:1080,format=nv12");
             assert_eq!(after(&a, "-c:v"), name);
             assert!(has_seq(&a, &enc_args), "{name}: {a:?}");
@@ -1244,6 +1261,35 @@ mod tests {
         let nv = caps_from_results(&[(case(HwEncoder::Nvenc, OutVideo::H264, false), true), (case(HwEncoder::MediaFoundation, OutVideo::H264, false), true)]);
         assert_eq!(nv.best(OutVideo::H264, false), Some(HwEncoder::Nvenc), "NVENC before Media Foundation");
         assert_eq!(nv.best(OutVideo::Hevc, false), None);
+    }
+
+    #[test]
+    fn convert_videotoolbox_uses_cpu_filters_and_its_own_encoder_options() {
+        let vt = EncoderCaps::with_videotoolbox(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, HwSupport::FULL);
+        let m = media(video(VideoCodec::H264, 1920, 1080, 8, Hdr::Sdr), vec![audio(1, 1, AudioCodec::Aac, 2, true)], vec![]);
+        let plan = plan_of(encode(OutVideo::H264, 1920, 1080, 8, Hdr::Sdr, false), AudioAction::Copy { track_id: 1 }, SubAction::None);
+        assert_eq!(FfmpegArgs::preferred_pipeline(&plan, &m, &vt), Pipeline::Safe);
+        let a = build(&plan, &m, 0.0, &vt);
+        assert_eq!(after(&a, "-vf"), "scale=1920:1080,format=nv12");
+        assert!(has_seq(&a, &["-c:v", "h264_videotoolbox", "-b:v", "8000k", "-maxrate", "8000k", "-bufsize", "16000k", "-g", "48", "-bf", "0", "-realtime", "1", "-allow_sw", "0"]), "{a:?}");
+        let hdr = media(video(VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10), vec![], vec![]);
+        let plan = plan_of(encode(OutVideo::Hevc, 1920, 1080, 10, Hdr::Hdr10, false), AudioAction::None, SubAction::None);
+        let a = build(&plan, &hdr, 0.0, &vt);
+        assert!(has_seq(&a, &["-c:v", "hevc_videotoolbox"]) && has_seq(&a, &["-profile:v", "main10"]), "{a:?}");
+    }
+
+    #[test]
+    fn videotoolbox_is_probed_and_counted_in_the_caps() {
+        let list = " V....D h264_videotoolbox    VideoToolbox H.264 Encoder (codec h264)\n V....D hevc_videotoolbox    VideoToolbox H.265 Encoder (codec hevc)\n V....D prores_videotoolbox  ProRes\n";
+        let cases = probe_cases(&parse_encoder_list(list));
+        assert_eq!(cases.len(), 3, "h264, hevc and hevc 10-bit");
+        assert!(cases.iter().all(|c| c.encoder == HwEncoder::VideoToolbox));
+        let results: Vec<(ProbeCase, bool)> = cases.iter().map(|c| (*c, true)).collect();
+        let caps = caps_from_results(&results);
+        assert_eq!(caps.vt, HwSupport::FULL);
+        assert_eq!(caps.best(OutVideo::Hevc, true), Some(HwEncoder::VideoToolbox));
+        assert!(caps.h264 && caps.hevc && caps.hevc_10bit);
+        assert_eq!(caps.amf, HwSupport::NONE);
     }
 
     #[test]

@@ -1226,6 +1226,13 @@ impl Player {
         lock(&self.shared.v360).projection
     }
 
+    /// The projection as it must be drawn right now: [`Player::projection`] with the level that
+    /// follows the camera's motion frame by frame when the file has a continuous level. A host that
+    /// projects the picture itself (a `render_api` player) reads this before each frame.
+    pub fn shown_projection(&self) -> Projection {
+        lock(&self.shared.v360).shown()
+    }
+
     /// Forces 360 on or off for the current file (for videos whose metadata is missing or wrong);
     /// `None` goes back to what the file says. The choice lasts until another file is loaded, the
     /// view restarts from the straight-ahead direction, and the listener's `on_projection_changed`

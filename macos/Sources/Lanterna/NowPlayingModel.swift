@@ -7,6 +7,10 @@ struct MediaSnapshot: Equatable {
     var hasMedia = false
     /// The media title, or the file name when the file has none.
     var title = ""
+    /// An audio file: Now Playing shows it as music, with its artist and album.
+    var isAudio = false
+    var artist: String?
+    var album: String?
     var duration = 0.0
     var position = 0.0
     var paused = false
@@ -33,8 +37,10 @@ enum NowPlayingModel {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, s.position),
             MPNowPlayingInfoPropertyPlaybackRate: s.playing ? s.speed : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyMediaType: (s.isAudio ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
         ]
+        if let artist = s.artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
+        if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
         if s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
         return info
     }

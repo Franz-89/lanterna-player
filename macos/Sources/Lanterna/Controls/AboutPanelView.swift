@@ -76,6 +76,14 @@ final class AboutPanelView: NSView {
     /// Replaces the content (the panel opens again) and starts at the top.
     func reset(model: AboutPanelModel) {
         content.model = model
+        setAccessibilityLabel(Strings.about)
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    /// The interface language changed while the panel is open: the texts are painted again in the new language.
+    func refreshLanguage() {
+        setAccessibilityLabel(Strings.about)
         content.needsDisplay = true
         content.refreshAccessibility()
     }
@@ -167,7 +175,7 @@ final class AboutContentView: NSView {
     override func accessibilityChildren() -> [Any]? {
         var out: [AboutElement] = []
         out.append(element(role: .button, label: Strings.aboutClose, value: nil, rect: AboutPanelModel.closeRect, part: .close))
-        out.append(element(role: .staticText, label: "\(Strings.aboutVersion) \(model.version)", value: nil, rect: model.versionRect, part: nil))
+        out.append(element(role: .staticText, label: Strings.aboutVersionLabel(model.version), value: nil, rect: model.versionRect, part: nil))
         for (part, label) in [(AboutPart.licences, Strings.aboutOpenLicences), (.notices, Strings.aboutOpenNotices)] {
             if let rect = model.rect(of: part) { out.append(element(role: .button, label: label, value: nil, rect: rect, part: part)) }
         }
@@ -255,7 +263,7 @@ final class AboutContentView: NSView {
 
         PanelPaint.text(Strings.appName, in: CGRect(x: x, y: 140 - sy, width: iw, height: 44), font: Theme.emptyNameFont, color: Theme.text, alignment: .center)
         PanelPaint.text(
-            "\(Strings.aboutVersion) \(model.version)", in: model.versionRect, font: Theme.emptyHintFont, color: Theme.textDim, alignment: .center)
+            Strings.aboutVersionLabel(model.version), in: model.versionRect, font: Theme.emptyHintFont, color: Theme.textDim, alignment: .center)
         PanelPaint.text(Strings.aboutTagline, in: CGRect(x: x, y: 212 - sy, width: iw, height: 24), font: Theme.emptyHintFont, color: Theme.text, alignment: .center)
 
         let radius = Theme.controlRadius

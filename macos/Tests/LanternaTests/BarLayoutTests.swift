@@ -43,9 +43,9 @@ final class BarLayoutTests: XCTestCase {
 
     func testNarrowBarShedsTheLeastImportantControlsFirst() {
         let items: (CGFloat) -> Set<BarItem> = { Set(BarLayout.frames(width: $0).keys) }
-        XCTAssertEqual(items(960), Set(BarItem.allCases))
-        XCTAssertEqual(items(639), Set(BarItem.allCases).subtracting([.volume]))
-        XCTAssertEqual(items(432), Set(BarItem.allCases).subtracting([.volume]))
+        XCTAssertEqual(items(960), Set(BarItem.allCases).subtracting([.cast]))
+        XCTAssertEqual(items(639), Set(BarItem.allCases).subtracting([.cast, .volume]))
+        XCTAssertEqual(items(432), Set(BarItem.allCases).subtracting([.cast, .volume]))
         XCTAssertEqual(items(431), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
         XCTAssertEqual(items(308), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
         XCTAssertEqual(items(307), [.playPause, .seek, .subtitles, .fullscreen])
