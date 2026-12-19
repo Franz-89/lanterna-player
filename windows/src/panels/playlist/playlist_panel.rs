@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::draw::gfx::{Canvas, Result};
-use crate::draw::widgets::glyph;
 use crate::strings::{self, Key};
+use crate::panels::overlay_draw::{close_rect, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
 
@@ -90,7 +90,7 @@ impl PlaylistPanel {
     }
 
     pub fn close_rect(&self) -> Rect {
-        Rect::new((self.width - theme::SETTINGS_PAD - 36.0).max(0.0), 18.0, 36.0, 36.0)
+        close_rect(self.width, true)
     }
 
     pub fn list_rect(&self) -> Rect {
@@ -179,19 +179,15 @@ impl PlaylistPanel {
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {
         let pad = theme::SETTINGS_PAD;
-        let title = Rect::new(pad, 18.0, (self.width - 2.0 * pad - 44.0).max(0.0), 36.0);
-        c.text(strings::text(Key::PlaylistTitle), title, &c.fonts.title, theme::TEXT);
-        let close = self.close_rect();
-        let close_color = lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close))
-            .unwrap_or(theme::BUTTON_BG);
-        c.fill_rrect(close, close.h / 2.0, close_color);
-        c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
-        c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible && self.focus == Part::Close {
-            c.focus(close, close.h / 2.0);
-        }
+        draw_header(c, OverlayHeader {
+            title: strings::text(Key::PlaylistTitle),
+            title_w: (self.width - 2.0 * pad - 44.0).max(0.0),
+            panel_w: self.width,
+            clamp_close: true,
+            close_fill: lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close)),
+            close_focused: self.focus_visible && self.focus == Part::Close,
+        });
         let list = self.list_rect();
-        c.fill_rrect(Rect::new(list.x, list.y - 10.0, list.w, c.hairline()), 0.0, theme::BUTTON_BORDER);
         let first = (self.scroll / ROW_H).floor() as usize;
         let end = (((self.scroll + list.h) / ROW_H).ceil() as usize).min(self.names.len());
         c.push_clip(list);
@@ -215,9 +211,7 @@ impl PlaylistPanel {
         c.pop_clip();
         let max = self.max_scroll();
         if max > 0.0 && list.h > 0.0 {
-            let h = (list.h * list.h / (list.h + max)).clamp(12.0_f32.min(list.h), list.h);
-            let y = list.y + (list.h - h) * self.scroll / max;
-            c.fill_rrect(Rect::new(self.width - 10.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
+            draw_scrollbar(c, list.y, list.h, self.width - 10.0, self.scroll, max, 12.0);
         }
         Ok(())
     }

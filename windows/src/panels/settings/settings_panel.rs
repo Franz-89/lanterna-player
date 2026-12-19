@@ -15,8 +15,8 @@ pub use values::*;
 
 
 use crate::draw::gfx::{Align, Canvas, Result};
-use crate::draw::widgets::glyph;
 use crate::strings::{self};
+use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
 use crate::platform::util::Rect;
@@ -145,7 +145,7 @@ impl SettingsPanel {
     }
 
     pub fn close_rect() -> Rect {
-        Rect::new(theme::SETTINGS_W - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
+        close_rect(theme::SETTINGS_W, false)
     }
 
     /// Rectangle of the control of row `i` (scrolled), panel-local dip.
@@ -394,28 +394,20 @@ impl SettingsPanel {
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {
         let w = theme::SETTINGS_W;
-        let x = theme::SETTINGS_PAD;
         let head = theme::SETTINGS_HEADER_H;
-        c.text(strings::settings_title(), Rect::new(x, 18.0, 220.0, 36.0), &c.fonts.title, theme::TEXT);
-        let close = Self::close_rect();
-        c.fill_rrect(close, close.h / 2.0, self.highlight(Part::Close).unwrap_or(theme::BUTTON_BG));
-        c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
-        c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible && self.focus == Stop::Close {
-            c.focus(close, close.h / 2.0);
-        }
-        c.fill_rrect(Rect::new(x, head - 10.0, Self::inner_w(), c.hairline()), 0.0, theme::BUTTON_BORDER);
+        draw_header(c, OverlayHeader {
+            title: strings::settings_title(),
+            title_w: 220.0,
+            panel_w: w,
+            clamp_close: false,
+            close_fill: self.highlight(Part::Close),
+            close_focused: self.focus_visible && self.focus == Stop::Close,
+        });
 
         // Always balance the clip, including on a failed brush allocation.
         let viewport = (self.height - head - 8.0).max(0.0);
-        c.push_clip(Rect::new(0.0, head, w, viewport));
-        let result = self.draw_rows(c);
-        c.pop_clip();
-        if self.max_scroll() > 0.0 {
-            let h = viewport * viewport / (viewport + self.max_scroll());
-            let y = head + (viewport - h) * self.scroll / self.max_scroll();
-            c.fill_rrect(Rect::new(w - 9.0, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
-        }
+        let result = draw_clipped(c, Rect::new(0.0, head, w, viewport), || self.draw_rows(c));
+        draw_scrollbar(c, head, viewport, w - 9.0, self.scroll, self.max_scroll(), 0.0);
         result
     }
 
