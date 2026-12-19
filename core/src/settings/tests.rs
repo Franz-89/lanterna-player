@@ -206,19 +206,92 @@ fn window_size_roundtrips_as_lowercase() {
 }
 
 #[test]
-fn unknown_setting_enum_uses_default_recovery() {
+fn one_unknown_setting_value_keeps_the_other_settings() {
     for key in ["window_size", "subtitle_mode", "subtitle_scale"] {
         let dir = tempfile::tempdir().unwrap();
         let text = format!("volume = 80\n{key} = \"unknown\"\n");
         std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!(s.window_size, WindowSize::Original);
-        assert_eq!(s.volume, 100);
+        assert_eq!(s.volume, 80, "{key}: the valid settings stay");
         assert_eq!(
-            std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(),
-            text
+            std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap(),
+            text,
+            "loading does not rewrite the file"
         );
+        assert_eq!(Settings::load(dir.path()).unwrap().volume, 80);
     }
+}
+
+#[test]
+fn values_an_older_version_did_not_understand_survive_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "volume = 80\nwindow_size = \"panorama\"\nfuture_key = \"keep\"\n\n[future_table]\nx = 1\n\n[window]\nx = 5\ny = 6\nwidth = 700\nheight = 400\n";
+    std::fs::write(dir.path().join(SETTINGS_FILE), text).unwrap();
+    let mut s = Settings::load(dir.path()).unwrap();
+    assert_eq!(s.window_size, WindowSize::Original);
+    s.volume = 90;
+    s.save(dir.path()).unwrap();
+    let saved: toml::Table =
+        toml::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["window_size"].as_str(), Some("panorama"));
+    assert_eq!(saved["future_key"].as_str(), Some("keep"));
+    assert_eq!(saved["future_table"]["x"].as_integer(), Some(1));
+    assert_eq!(saved["volume"].as_integer(), Some(90));
+    assert_eq!(saved["window"]["width"].as_integer(), Some(700));
+    // Saving again, and loading it back, changes nothing more.
+    let again = Settings::load(dir.path()).unwrap();
+    assert_eq!(again.volume, 90);
+    again.save(dir.path()).unwrap();
+    let saved2: toml::Table =
+        toml::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved, saved2);
+}
+
+#[test]
+fn a_setting_changed_in_this_session_wins_over_the_preserved_value() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "window_size = \"panorama\"\nsubtitle_mode = \"cinema\"\n",
+    )
+    .unwrap();
+    let mut s = Settings::load(dir.path()).unwrap();
+    s.window_size = WindowSize::Double;
+    s.save(dir.path()).unwrap();
+    let saved: toml::Table =
+        toml::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["window_size"].as_str(), Some("double"));
+    assert_eq!(saved["subtitle_mode"].as_str(), Some("cinema"));
+}
+
+#[test]
+fn a_wrong_type_drops_only_that_key() {
+    let (s, dropped) = Settings::parse_lenient(
+        "volume = 70\nseek_step_secs = \"x\"\nremember_recent = false\n",
+        None,
+    )
+    .unwrap();
+    assert_eq!(dropped, ["seek_step_secs"]);
+    assert_eq!(s.volume, 70);
+    assert_eq!(s.seek_step_secs, 5);
+    assert!(!s.remember_recent);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_settings_file_is_not_replaced_by_a_save() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SETTINGS_FILE);
+    std::fs::write(&path, "volume = 70\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return; // running as root: the file stays readable
+    }
+    assert!(Settings::default().save(dir.path()).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 70\n");
 }
 
 #[test]

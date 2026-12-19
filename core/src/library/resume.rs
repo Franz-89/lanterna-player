@@ -1,11 +1,13 @@
 //! Remembered playback positions and preferences, stored in `<data dir>/resume.json`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::util::{file_key, now_secs, write_atomic};
+use crate::common::util::{
+    StateFile, file_key, now_secs, read_state_file, set_aside_bad, write_atomic,
+};
 use crate::error::{CoreError, Result};
 
 /// File name inside the data directory.
@@ -136,10 +138,44 @@ impl ResumeRules {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Disk {
-    #[serde(default)]
-    entries: HashMap<String, ResumeEntry>,
+/// Reads the entries of a resume file one by one, so one bad entry does not take the others
+/// down. The flag is true when something could not be understood.
+fn parse_entries(bytes: &[u8]) -> (HashMap<String, ResumeEntry>, bool) {
+    let Ok(serde_json::Value::Object(mut root)) = serde_json::from_slice(bytes) else {
+        return (HashMap::new(), true);
+    };
+    let raw = match root.remove("entries") {
+        None => return (HashMap::new(), false),
+        Some(serde_json::Value::Object(raw)) => raw,
+        Some(_) => return (HashMap::new(), true),
+    };
+    let mut skipped = false;
+    let entries = raw
+        .into_iter()
+        .filter_map(|(key, value)| match serde_json::from_value(value) {
+            Ok(entry) => Some((key, entry)),
+            Err(_) => {
+                skipped = true;
+                None
+            }
+        })
+        .collect();
+    (entries, skipped)
+}
+
+/// Drops the oldest entries beyond [`MAX_ENTRIES`].
+fn prune_oldest(entries: &mut HashMap<String, ResumeEntry>) {
+    if entries.len() > MAX_ENTRIES {
+        let mut by_age: Vec<(u64, String)> = entries
+            .iter()
+            .map(|(k, v)| (v.updated_at, k.clone()))
+            .collect();
+        by_age.sort();
+        let excess = entries.len() - MAX_ENTRIES;
+        for (_, k) in by_age.into_iter().take(excess) {
+            entries.remove(&k);
+        }
+    }
 }
 
 /// In-memory copy of the resume file plus its location.
@@ -148,26 +184,47 @@ pub struct ResumeStore {
     path: PathBuf,
     entries: HashMap<String, ResumeEntry>,
     dirty: bool,
+    /// Keys that were in the file when it was read: one missing from memory now was removed by
+    /// this session, one that is only on disk was added by another running instance.
+    loaded_keys: HashSet<String>,
+    /// The file exists but could not be read: saving would replace it with what is in memory.
+    unreadable: bool,
 }
 
 impl ResumeStore {
-    /// Loads `<dir>/resume.json`; a missing or corrupt file gives an empty store.
+    /// Loads `<dir>/resume.json`; a missing file gives an empty store. An entry that cannot be
+    /// read is skipped (the whole file is kept as `resume.json.bad` first). A file that cannot be
+    /// read at all is left alone: nothing is saved over it.
     pub fn load(dir: &Path) -> ResumeStore {
         let path = dir.join(RESUME_FILE);
-        let mut entries = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Disk>(&b).ok())
-            .map(|d| d.entries)
-            .unwrap_or_default();
+        let mut unreadable = false;
+        let mut entries = match read_state_file(&path) {
+            StateFile::Missing => HashMap::new(),
+            StateFile::Unreadable => {
+                unreadable = true;
+                HashMap::new()
+            }
+            StateFile::Bytes(bytes) => {
+                let (entries, damaged) = parse_entries(&bytes);
+                if damaged {
+                    log::warn!("{} has unreadable parts; a copy is kept", path.display());
+                    set_aside_bad(&path);
+                }
+                entries
+            }
+        };
         entries.retain(|_, entry| {
             let prefs = entry.preferences().normalized();
             entry.set_preferences(prefs);
             entry.duration != 0.0 || prefs != FilePrefs::default()
         });
+        let loaded_keys = entries.keys().cloned().collect();
         let mut store = ResumeStore {
             path,
             entries,
             dirty: false,
+            loaded_keys,
+            unreadable,
         };
         store.prune();
         store
@@ -243,18 +300,7 @@ impl ResumeStore {
     }
 
     fn prune(&mut self) {
-        if self.entries.len() > MAX_ENTRIES {
-            let mut by_age: Vec<(u64, String)> = self
-                .entries
-                .iter()
-                .map(|(k, v)| (v.updated_at, k.clone()))
-                .collect();
-            by_age.sort();
-            let excess = self.entries.len() - MAX_ENTRIES;
-            for (_, k) in by_age.into_iter().take(excess) {
-                self.entries.remove(&k);
-            }
-        }
+        prune_oldest(&mut self.entries);
     }
 
     /// Removes an entry; returns true when it existed.
@@ -286,9 +332,32 @@ impl ResumeStore {
             .map(|e| e.position)
     }
 
-    /// Writes the file atomically.
+    /// Writes the file atomically. Entries that another running instance saved since this one
+    /// loaded are kept, and for a file both have, the newest wins.
     pub fn save(&self) -> Result<()> {
-        let disk = serde_json::json!({ "entries": &self.entries });
+        if self.unreadable {
+            return Err(CoreError::Settings(format!(
+                "{} could not be read; it is left as it is",
+                self.path.display()
+            )));
+        }
+        let mut merged = self.entries.clone();
+        if let StateFile::Bytes(bytes) = read_state_file(&self.path) {
+            for (key, theirs) in parse_entries(&bytes).0 {
+                match merged.get(&key) {
+                    Some(ours) if ours.updated_at >= theirs.updated_at => {}
+                    Some(_) => {
+                        merged.insert(key, theirs);
+                    }
+                    None if !self.loaded_keys.contains(&key) => {
+                        merged.insert(key, theirs);
+                    }
+                    None => {}
+                }
+            }
+        }
+        prune_oldest(&mut merged);
+        let disk = serde_json::json!({ "entries": &merged });
         let bytes = serde_json::to_vec(&disk).map_err(|e| CoreError::Settings(e.to_string()))?;
         write_atomic(&self.path, &bytes)
     }

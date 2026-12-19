@@ -47,10 +47,11 @@ impl RecentHistory {
         })
     }
 
-    /// The files, newest first, without those that no longer exist.
+    /// The files, newest first, without those that do not exist right now (they stay in the saved
+    /// list: a drive that is away may come back).
     pub fn entries(&self) -> Vec<RecentEntry> {
         self.locked()
-            .entries_existing()
+            .existing_entries()
             .iter()
             .map(Into::into)
             .collect()
@@ -60,7 +61,6 @@ impl RecentHistory {
     pub fn touch(&self, path: String, position: f64, duration: f64) -> Res<()> {
         let mut list = self.locked();
         list.touch(Path::new(&path), position, duration);
-        list.entries_existing();
         Ok(list.save()?)
     }
 

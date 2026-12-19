@@ -48,14 +48,12 @@ fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
             while let Ok(request) = rx.recv() {
                 let (generation, changed) = match request {
                     Request::Refresh(generation) => {
-                        let before = list.entries().len();
-                        let after = list.entries_existing().len();
-                        (generation, before != after)
+                        // The list itself is not trimmed: files on a drive that is away stay in it.
+                        (generation, false)
                     }
                     Request::Touch(progress, generation) => {
                         let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
                         list.touch(&path, progress.position, progress.duration);
-                        list.entries_existing();
                         (generation, true)
                     }
                     Request::Clear(generation) => {
@@ -69,7 +67,7 @@ fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
                 }
                 events.push(CoreEvent::Recent {
                     generation,
-                    entries: list.entries().to_vec(),
+                    entries: list.existing_entries(),
                 });
             }
             events.push(CoreEvent::RecentStopped);
@@ -195,9 +193,10 @@ impl App {
     }
 
     pub(crate) fn track_recent_progress(&mut self, state: &PlaybackState) {
-        if let Some(progress) = self.recent.tracker.track(state, recent_now())
-            && self.settings.remember_recent
-        {
+        if !self.settings.remember_recent {
+            return;
+        }
+        if let Some(progress) = self.recent.tracker.track(state, recent_now()) {
             self.send_recent(Request::Touch(progress, self.recent.generation));
         }
     }

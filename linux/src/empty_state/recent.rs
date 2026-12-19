@@ -80,14 +80,12 @@ impl Worker {
                 while let Ok(request) = rx.recv() {
                     let (generation, changed) = match request {
                         Request::Refresh(generation) => {
-                            let before = list.entries().len();
-                            let after = list.entries_existing().len();
-                            (generation, before != after)
+                            // The list itself is not trimmed: files on a drive that is away stay in it.
+                            (generation, false)
                         }
                         Request::Touch(progress, generation) => {
                             let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
                             list.touch(&path, progress.position, progress.duration);
-                            list.entries_existing();
                             (generation, true)
                         }
                         Request::Clear(generation) => {
@@ -99,7 +97,7 @@ impl Worker {
                     if changed && let Err(e) = list.save() {
                         eprintln!("lanterna: cannot save recent files: {e}");
                     }
-                    on_list(generation, list.entries().to_vec());
+                    on_list(generation, list.existing_entries());
                 }
             })
             .map_err(|e| eprintln!("lanterna: cannot start the recent-files thread: {e}"))
