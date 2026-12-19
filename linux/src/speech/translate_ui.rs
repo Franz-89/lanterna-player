@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lanterna_core::speech::lang;
-use lanterna_core::speech::source::{TrackSource, track_source};
-use lanterna_core::{MediaInfo, Player, Track, TrackKind};
+use lanterna_core::{MediaInfo, Track, TrackKind};
 
 use super::speech_ui::swap_track;
 use crate::app::state::Inner;
@@ -572,24 +571,7 @@ impl Inner {
     }
 }
 
-/// The stream and cache tag of the subtitle track `id` of the loaded file.
-pub(super) fn resolve_track_source(
-    player: &Player,
-    id: i64,
-) -> Result<(TrackSource, String), String> {
-    let media = player.cast_media().map_err(|e| e.to_string())?;
-    let stream = media
-        .subtitles
-        .iter()
-        .find(|s| s.id == id)
-        .ok_or("the subtitle track is gone")?;
-    let source = track_source(stream)?;
-    let tag = match &source {
-        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
-        TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
-    };
-    Ok((source, tag))
-}
+pub(super) use lanterna_core::speech::source::resolve_track_source;
 
 #[cfg(test)]
 mod tests;

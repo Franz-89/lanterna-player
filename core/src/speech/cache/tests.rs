@@ -228,3 +228,57 @@ fn subtracting_a_range() {
     assert_eq!(subtract(&[(0.0, 30.0)], (0.0, 30.0)), []);
     assert_eq!(subtract(&[(10.0, 50.0)], (0.0, 20.0)), [(20.0, 50.0)]);
 }
+
+#[test]
+fn the_translation_entry_depends_on_target_and_source() {
+    assert_eq!(translation_cache_tag("IT", "gen"), "tr-it-gen");
+    assert_ne!(translation_cache_tag("it", "emb3"), translation_cache_tag("it", "emb4"));
+    // A generated source is told apart by the key of its own entry (spoken language, audio track).
+    assert_ne!(
+        translation_cache_tag("it", "0123456789abcdef"),
+        translation_cache_tag("it", "fedcba9876543210")
+    );
+    assert_ne!(crate::speech::source::external_file_tag(std::path::Path::new("/a.srt")), crate::speech::source::external_file_tag(std::path::Path::new("/b.srt")));
+}
+
+#[test]
+fn an_edited_subtitle_file_is_translated_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.srt");
+    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
+    let first = crate::speech::source::external_file_tag(&file);
+    assert_eq!(
+        first,
+        crate::speech::source::external_file_tag(&file),
+        "stable while the file does not change"
+    );
+    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n").unwrap();
+    assert_ne!(first, crate::speech::source::external_file_tag(&file), "the size changed");
+    // Same size, later modification time.
+    let second = crate::speech::source::external_file_tag(&file);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_ne!(second, crate::speech::source::external_file_tag(&file), "the modification time changed");
+}
+
+#[test]
+fn a_translation_is_found_only_when_its_entry_has_cues_and_says_whether_it_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let (subs, media) = (dir.path().join("subs"), dir.path().join("film.mkv"));
+    std::fs::write(&media, b"video").unwrap();
+    assert_eq!(lookup_translation(&subs, &media, "it", "e3", 60.0), None, "no entry yet");
+    let key = cache_key_for_file(&media, 0, &translation_cache_tag("it", "e3")).unwrap();
+    let mut cache = SubtitleCache::open(&subs, &key, &media);
+    assert_eq!(lookup_translation(&subs, &media, "it", "e3", 60.0), None, "an entry without cues is no hit");
+    cache.add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "Ciao")]).unwrap();
+    let (srt, complete) = lookup_translation(&subs, &media, "it", "e3", 60.0).unwrap();
+    assert!(srt.is_file() && !complete, "half of the file is covered");
+    assert_eq!(lookup_translation(&subs, &media, "it", "e4", 60.0), None, "another source is another entry");
+    assert_eq!(lookup_translation(&subs, &media, "fr", "e3", 60.0), None, "another target is another entry");
+    cache.add_chunk((30.0, 60.0), vec![]).unwrap();
+    assert!(lookup_translation(&subs, &media, "it", "e3", 60.0).unwrap().1, "the whole file is covered");
+}

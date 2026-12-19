@@ -15,7 +15,7 @@ use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellabl
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
+    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key_for_file,
 };
 
 use super::gpu::{self, Hardware};
@@ -92,12 +92,7 @@ pub struct Config {
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
 const MAX_LINE_TRIES: u32 = 2;
 
-/// The cache entry of a translation: the file, the target and the source. For generated subtitles
-/// the source is the key of their own entry, so another spoken language or audio track is another
-/// translation.
-pub fn cache_tag(target: &str, source_tag: &str) -> String {
-    format!("tr-{}-{source_tag}", target.to_ascii_lowercase())
-}
+pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;
 
 /// Finds the saved SRT of this translation when its cache entry has lines, and whether it covers the
 /// whole file. Reads the disk: not for the window thread.
@@ -108,27 +103,13 @@ pub fn check_cache(
     source_tag: &str,
     duration: f64,
 ) -> Option<(PathBuf, bool)> {
-    let key = cache_key_for_file(media, 0, &cache_tag(target, source_tag)).ok()?;
-    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
-    (!cache.cues().is_empty())
-        .then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
-}
-
-/// A tag for an external subtitle file: its path, size and modification time, so that a file that
-/// was edited is translated again. Reads the metadata: not for the window thread.
-pub fn file_tag(path: &Path) -> String {
-    let (size, mtime) = std::fs::metadata(path)
-        .map(|m| {
-            (
-                m.len(),
-                m.modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos()),
-            )
-        })
-        .unwrap_or((0, 0));
-    format!("f{}", cache_key(path, size, mtime, 0, "x"))
+    lanterna_core::speech::cache::lookup_translation(
+        &dirs.subtitles,
+        media,
+        target,
+        source_tag,
+        duration,
+    )
 }
 
 pub fn spawn(cfg: Config) -> std::io::Result<()> {

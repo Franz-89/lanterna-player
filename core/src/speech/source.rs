@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::srt::{self, Cue};
 use crate::cast::controller::{decode_srt, extract_srt_args, run_capture_cancellable};
 use crate::cast::media::{SubCodec, SubtitleStream};
-use crate::{Track, TrackKind};
+use crate::{Player, Track, TrackKind};
 
 /// Where the lines of a subtitle track come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +185,36 @@ pub fn translate_avail(
 /// is cheap enough for the window thread; the player loaded the file, so it is there.
 pub fn is_local_file(path: &str) -> bool {
     path.starts_with('/') && !path.contains("://")
+}
+
+/// A tag for an external subtitle file: its path, size and modification time, so that a file that
+/// was edited is translated again. Reads the metadata: not for the window thread.
+pub fn external_file_tag(path: &Path) -> String {
+    let (size, mtime) = std::fs::metadata(path)
+        .map(|m| {
+            (
+                m.len(),
+                m.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos()),
+            )
+        })
+        .unwrap_or((0, 0));
+    format!("f{}", super::cache::cache_key(path, size, mtime, 0, "x"))
+}
+
+/// The stream and the cache tag of the subtitle track `id` of the loaded file: an embedded stream is
+/// told by its index in the file, an external file by its path, size and modification time.
+pub fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
+    let media = player.cast_media().map_err(|e| e.to_string())?;
+    let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
+    let source = track_source(stream)?;
+    let tag = match &source {
+        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
+        TrackSource::Srt(path) | TrackSource::Convert(path) => external_file_tag(path),
+    };
+    Ok((source, tag))
 }
 
 #[cfg(test)]
