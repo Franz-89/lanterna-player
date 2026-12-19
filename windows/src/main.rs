@@ -259,6 +259,21 @@ fn run(
             },
             settings,
             config_dir: dirs.config_dir,
+            thumb_dir: {
+                let local = if args.profile_dir.is_some() {
+                    None
+                } else {
+                    app::local_app_data()
+                };
+                if local.is_some() {
+                    // The cache used to sit in the roaming folder; it is only a cache, so drop it in the background.
+                    let old = dirs.data_dir.join("thumbnails");
+                    std::thread::spawn(move || {
+                        let _ = std::fs::remove_dir_all(old);
+                    });
+                }
+                app::thumbnails_dir(&dirs.data_dir, local.as_deref())
+            },
             data_dir: dirs.data_dir,
             speech_dirs,
             libmpv,
