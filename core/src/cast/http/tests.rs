@@ -111,3 +111,98 @@ fn tokens_are_distinct_hex() {
     assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(a, b);
 }
+
+#[test]
+fn refuse_gives_up_on_a_client_that_trickles_bytes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = thread::spawn(move || {
+        let mut c = TcpStream::connect(addr).unwrap();
+        // One byte every 50 ms for 5 s: 100 bytes, far under the byte cap.
+        for _ in 0..100 {
+            if c.write_all(b"x").is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let (stream, _) = listener.accept().unwrap();
+    let started = Instant::now();
+    refuse(stream, 403);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the drain has a total deadline: {:?}",
+        started.elapsed()
+    );
+    drop(listener);
+    let _ = client.join();
+}
+
+/// A writer that times out `stalls` times, then takes at most 3 bytes per call.
+struct Stalling {
+    stalls: usize,
+    got: Vec<u8>,
+}
+
+impl Write for Stalling {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.stalls > 0 {
+            self.stalls -= 1;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let n = data.len().min(3);
+        self.got.extend_from_slice(&data[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn write_patiently_survives_a_paused_tv() {
+    let cancel = AtomicBool::new(false);
+    let mut w = Stalling {
+        stalls: 5,
+        got: Vec::new(),
+    };
+    write_patiently(&mut w, b"0123456789", &cancel, Duration::from_secs(60)).unwrap();
+    assert_eq!(w.got, b"0123456789");
+}
+
+#[test]
+fn write_patiently_stops_on_cancel_and_after_the_stall_limit() {
+    let cancel = AtomicBool::new(true);
+    let mut w = Stalling {
+        stalls: 5,
+        got: Vec::new(),
+    };
+    let e = write_patiently(&mut w, b"abc", &cancel, Duration::from_secs(60)).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+    let cancel = AtomicBool::new(false);
+    let mut w = Stalling {
+        stalls: usize::MAX,
+        got: Vec::new(),
+    };
+    let e = write_patiently(&mut w, b"abc", &cancel, Duration::ZERO).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn refusers_are_capped_and_slots_come_back() {
+    let counter = AtomicUsize::new(0);
+    for _ in 0..3 {
+        assert!(try_acquire(&counter, 3));
+    }
+    assert!(
+        !try_acquire(&counter, 3),
+        "over the cap: drop the connection"
+    );
+    assert_eq!(
+        counter.load(Ordering::SeqCst),
+        3,
+        "a refused try takes no slot"
+    );
+    counter.fetch_sub(1, Ordering::SeqCst);
+    assert!(try_acquire(&counter, 3));
+}

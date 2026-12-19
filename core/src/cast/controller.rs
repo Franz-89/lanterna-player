@@ -142,6 +142,9 @@ pub struct CastController {
     /// Something was sent to the TV and not stopped since.
     casting: AtomicBool,
     down: AtomicBool,
+    /// Held by the last step of a cast (epoch check, `casting`, load) and by the first step of a stop,
+    /// so a stop never falls between the check and the load and leaves the TV playing.
+    gate: Mutex<()>,
     /// SRT text extracted from embedded tracks, kept while the controller lives (re-casts, seeks and
     /// track changes do not read the file again).
     sub_cache: Mutex<std::collections::HashMap<SubCacheKey, Vec<u8>>>,
@@ -185,6 +188,7 @@ impl CastController {
             epoch: AtomicU64::new(0),
             casting: AtomicBool::new(false),
             down: AtomicBool::new(false),
+            gate: Mutex::new(()),
             sub_cache: Mutex::new(std::collections::HashMap::new()),
         })
     }
@@ -285,6 +289,7 @@ impl CastController {
             .map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
 
         let start_at = (source.start_at > MIN_START_AT).then_some(source.start_at);
+        let _gate = lock(&self.gate);
         if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
             // Stopped while this was being prepared: do not load it.
             self.server.clear();
@@ -319,10 +324,13 @@ impl CastController {
     /// resume locally from there.
     pub fn stop(&self) -> Option<f64> {
         let position = self.relay.finish();
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        if self.casting.swap(false, Ordering::SeqCst) {
-            self.session.stop();
+        {
+            let _gate = lock(&self.gate);
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            if self.casting.swap(false, Ordering::SeqCst) {
+                self.session.stop();
+            }
         }
         self.server.clear();
         position
@@ -339,9 +347,13 @@ impl CastController {
             return;
         }
         self.relay.finish();
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        if self.casting.swap(false, Ordering::SeqCst) {
+        let was_casting = {
+            let _gate = lock(&self.gate);
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            self.casting.swap(false, Ordering::SeqCst)
+        };
+        if was_casting {
             // Shutting the session down drops queued commands, so the stop goes out directly.
             let mut renderer = self.session.renderer().clone();
             renderer.request_timeout = Duration::from_secs(3);
@@ -390,9 +402,7 @@ impl CastController {
                 .collect()
         };
         let srt = match src {
-            SubSource::ExternalSrt(path) => {
-                decode_srt(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-            }
+            SubSource::ExternalSrt(path) => decode_srt(&read_srt_file(path)?),
             SubSource::ExternalConvert(path) => {
                 let mut args = base(path);
                 args.extend(["-f", "srt", "pipe:1"].map(OsString::from));

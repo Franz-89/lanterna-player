@@ -50,6 +50,25 @@ pub(crate) fn subtitle_source(
     }
 }
 
+/// The largest external `.srt` that is read (a real one is well under 1 MiB): a mis-named huge file
+/// next to the video must not be loaded into memory.
+pub(crate) const MAX_SRT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Reads an external `.srt`, refusing one over [`MAX_SRT_BYTES`].
+pub(crate) fn read_srt_file(path: &std::path::Path) -> std::result::Result<Vec<u8>, String> {
+    use std::io::Read;
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(fail)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SRT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() as u64 > MAX_SRT_BYTES {
+        return Err(format!("{}: subtitle file too large", path.display()));
+    }
+    Ok(bytes)
+}
+
 /// SRT bytes as UTF-8. A UTF-8 byte order mark is dropped and valid UTF-8 is kept as it is. Text with a
 /// UTF-16 byte order mark is decoded as UTF-16. Anything else is an old code page: Windows-1251 when it
 /// is mostly Cyrillic letters (see [`looks_cyrillic_ansi`]), else Windows-1252 (Latin-1 with the

@@ -34,3 +34,10 @@ fn cdata_and_quoted_gt() {
     assert_eq!(text(xml, "b").as_deref(), Some("<x>&"));
     assert!(first(xml, "a").is_some());
 }
+
+#[test]
+fn escape_drops_control_characters_xml_cannot_carry() {
+    assert_eq!(escape("a\u{0}b\u{8}c\u{b}d\u{1f}e"), "abcde");
+    assert_eq!(escape("tab\tnl\ncr\r"), "tab\tnl\ncr\r");
+    assert_eq!(escape("caff\u{e8}"), "caff\u{e8}");
+}

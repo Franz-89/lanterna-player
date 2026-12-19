@@ -220,11 +220,17 @@ impl<J: RecastJob> Recasts<J> {
         }
     }
 
-    /// The start is about to cast: takes the request that came meanwhile, if any, and marks a cast as running.
-    fn begin(&self) -> Option<J> {
+    /// Publishes the connected controller and marks a cast as running in one step, so a request
+    /// cannot see a controller with nothing running and start a second worker beside the start.
+    fn publish(&self, job: &J, controller: &Arc<J::Controller>) {
         let mut inner = self.lock();
+        *job.slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(controller));
         inner.running = true;
-        inner.pending.take()
+    }
+
+    /// The start is about to cast: takes the request that came meanwhile, if any.
+    fn begin(&self) -> Option<J> {
+        self.lock().pending.take()
     }
 
     /// Casts the waiting requests, one after the other, until none is left.
@@ -253,9 +259,14 @@ impl<J: RecastJob> Recasts<J> {
     /// was stopped meanwhile the controller is closed instead. A re-cast requested while connecting
     /// wins over `job`: its choices are the latest. Then the queue is drained.
     pub fn run_connected(&self, job: &J, controller: Arc<J::Controller>) {
-        *job.slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&controller));
+        self.publish(job, &controller);
         if job.cancelled() {
             take_controller(job.slot());
+            {
+                let mut inner = self.lock();
+                inner.pending = None;
+                inner.running = false;
+            }
             controller.disconnect();
             return;
         }
