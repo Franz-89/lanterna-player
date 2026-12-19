@@ -28,9 +28,11 @@ impl Inner {
                     self.s.borrow_mut().seek_shown = Some((t, Instant::now()));
                 }
             }
-            WidgetId::Volume if self.cast_active() => self.cast_set_volume(value.clamp(0.0, 100.0)),
+            WidgetId::Volume if self.cast_active() => {
+                self.cast_set_volume(value.clamp(0.0, super::volume_max(true)))
+            }
             WidgetId::Volume => {
-                let v = value.clamp(0.0, 100.0).round();
+                let v = value.clamp(0.0, super::volume_max(false)).round();
                 self.controller.set_volume(v);
                 // Like the keys and the wheel: a volume above zero unmutes.
                 if v > 0.0 && self.controller.state().muted {

@@ -58,6 +58,8 @@ mod imp {
         pub a11y_window: Cell<bool>,
         /// A screen reader set the value of a slider.
         pub on_value: RefCell<Option<a11y::ValueFn>>,
+        /// A screen reader (or the `activate` action) pressed the focused control.
+        pub on_activate: RefCell<Option<std::rc::Rc<dyn Fn()>>>,
     }
 
     #[glib::object_subclass]
@@ -67,9 +69,35 @@ mod imp {
         type ParentType = gtk::Widget;
         // Re-implemented over the widget's own, for the children that are not widgets.
         type Interfaces = (gtk::Accessible,);
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_activate_signal_from_name("activate");
+        }
     }
 
-    impl ObjectImpl for Layer {}
+    impl ObjectImpl for Layer {
+        fn signals() -> &'static [glib::subclass::Signal] {
+            static SIGNALS: std::sync::OnceLock<Vec<glib::subclass::Signal>> =
+                std::sync::OnceLock::new();
+            SIGNALS.get_or_init(|| {
+                // The widget's activate action: GTK lists it to assistive technology, and
+                // running it presses the control that has the keyboard focus.
+                vec![
+                    glib::subclass::Signal::builder("activate")
+                        .action()
+                        .class_handler(|args| {
+                            let layer = args[0].get::<super::Layer>().expect("the layer");
+                            let f = layer.imp().on_activate.borrow().clone();
+                            if let Some(f) = f {
+                                f();
+                            }
+                            None
+                        })
+                        .build(),
+                ]
+            })
+        }
+    }
 
     impl AccessibleImpl for Layer {
         fn first_accessible_child(&self) -> Option<gtk::Accessible> {
@@ -129,6 +157,12 @@ impl Layer {
     /// whether the value was taken.
     pub fn connect_a11y_value(&self, f: impl Fn(WidgetId, f64) -> bool + 'static) {
         *self.imp().on_value.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// `f` runs when assistive technology activates the layer: it presses the control that has
+    /// the keyboard focus, as Space or Enter would.
+    pub fn connect_a11y_activate(&self, f: impl Fn() + 'static) {
+        *self.imp().on_activate.borrow_mut() = Some(Rc::new(f));
     }
 
     /// Starts describing the controls to assistive technology (once). Called when a screen reader

@@ -45,8 +45,8 @@ pub enum Role {
     Slider,
     /// Text.
     Label,
-    /// CheckBox (Toggle).
-    CheckBox,
+    /// On/off switch of the settings (Toggle; a switch for Orca).
+    Switch,
     /// RadioButton (SelectionItem).
     Radio,
     /// Group and Pane.
@@ -63,7 +63,7 @@ impl Role {
             Role::Button => gtk::AccessibleRole::Button,
             Role::Slider => gtk::AccessibleRole::Slider,
             Role::Label => gtk::AccessibleRole::Label,
-            Role::CheckBox => gtk::AccessibleRole::Checkbox,
+            Role::Switch => gtk::AccessibleRole::Switch,
             Role::Radio => gtk::AccessibleRole::Radio,
             Role::Group => gtk::AccessibleRole::Group,
             Role::List => gtk::AccessibleRole::List,
@@ -281,12 +281,12 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
             let now = if v.muted {
                 0.0
             } else {
-                v.volume.clamp(0.0, 100.0)
+                v.volume.clamp(0.0, volume_max(v.casting))
             };
             // No text: Orca already says the number as a percentage.
             Some(Range {
                 min: 0.0,
-                max: 100.0,
+                max: volume_max(v.casting),
                 now,
                 text: None,
             })
@@ -324,7 +324,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 s.description = Some(value.clone());
             }
             Control::Switch { on } => {
-                s.role = Role::CheckBox;
+                s.role = Role::Switch;
                 s.checked = Some(*on);
                 s.description = row.hint.map(str::to_string);
                 s.focused = focused;
