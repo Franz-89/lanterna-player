@@ -229,6 +229,38 @@ fn the_track_interpolates_and_clamps_and_short_input_gives_none() {
 }
 
 #[test]
+fn a_far_off_last_timestamp_gives_no_track_instead_of_a_huge_allocation() {
+    // 100 samples over 0.1 s, then one a billion seconds later: an unbounded grid would ask for
+    // gigabytes. The input is refused quickly (and a plausible long recording still works).
+    let mut samples = synth(
+        0.0,
+        0.1,
+        1000.0,
+        |_| [0.0, 1.0, 0.0],
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    );
+    let mut last = samples[samples.len() - 1];
+    last.t = 1.0e9;
+    samples.push(last);
+    assert!(fuse(&samples).is_none());
+    last.t = 1.0e300;
+    samples[100] = last;
+    assert!(fuse(&samples).is_none());
+    // Just inside the cap (an hour, sparse samples) still fuses.
+    let mut long = synth(
+        0.0,
+        1.0,
+        10.0,
+        |_| [0.0, 1.0, 0.0],
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    );
+    long.last_mut().unwrap().t = 3600.0;
+    assert!(fuse(&long).is_some());
+}
+
+#[test]
 fn the_fit_residual_prefers_the_gyroscope_that_matches_the_accelerometer() {
     let rate = 30f64.to_radians();
     let good = synth(

@@ -1286,3 +1286,17 @@ fn override_to_projection() {
     let p = ProjectionOverride::Flat.to_projection();
     assert!(!p.is_360() && p.source == ProjectionSource::Override);
 }
+
+#[test]
+fn a_coverage_below_the_shader_minimum_counts_as_the_full_sphere() {
+    use super::detection::finish;
+    let kind = ProjectionKind::Equirectangular;
+    let at = |c: (f64, f64)| {
+        let p = finish(kind, StereoLayout::Mono, (0.0, 0.0, 0.0), c).expect("360");
+        (p.coverage_h, p.coverage_v)
+    };
+    assert_eq!(at((3.0, 3.0)), (360.0, 180.0));
+    assert_eq!(at((9.9, 9.9)), (360.0, 180.0));
+    assert_eq!(at((10.0, 10.0)), (10.0, 10.0));
+    assert_eq!(at((180.0, 90.0)), (180.0, 90.0));
+}

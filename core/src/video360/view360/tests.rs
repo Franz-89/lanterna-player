@@ -204,3 +204,15 @@ fn equirectangular_videos_are_untouched_by_the_levelling() {
         "definition and the dual-fisheye calls"
     );
 }
+
+#[test]
+fn an_unwritable_shader_folder_does_not_stop_the_player_starting() {
+    let dir = std::env::temp_dir().join(format!("lanterna-shader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A plain file where the `shaders` folder should go: the write fails on every platform.
+    std::fs::write(dir.join("shaders"), b"x").unwrap();
+    assert!(install_shader(&dir).is_err());
+    let path = install_shader_or_path(&dir);
+    assert!(path.ends_with("/shaders/equirect.glsl"), "{path}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
