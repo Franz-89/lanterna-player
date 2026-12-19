@@ -10,6 +10,8 @@ import LanternaCore
 final class RecentTracker: @unchecked Sendable {
     /// How often the list is saved while a file plays, so a crash does not lose the session.
     static let saveEvery: TimeInterval = 30
+    /// The longest a closing app waits for the last save.
+    static let quitWait: TimeInterval = 1
 
     /// The file being watched: where it is now, and how long it is.
     struct Progress: Equatable {
@@ -34,7 +36,7 @@ final class RecentTracker: @unchecked Sendable {
 
     private var generation = 0
     private var progress: Progress?
-    private var lastSave: Date?
+    private var lastSave: TimeInterval?
     private var firstTouchPending = false
     private var firstTouchToken = 0
     /// Where a click on "Continue watching" asked the file to start.
@@ -102,7 +104,7 @@ final class RecentTracker: @unchecked Sendable {
         guard isEnabled(), !info.path.isEmpty else { return }
         let from = info.resumePosition ?? manual
         progress = Progress(path: info.path, position: from ?? 0, duration: info.duration, resumeTo: from.flatMap { $0 > 0 ? $0 : nil })
-        lastSave = Date()
+        lastSave = Self.now()
         firstTouchPending = true
         firstTouchToken += 1
         let token = firstTouchToken
@@ -136,10 +138,19 @@ final class RecentTracker: @unchecked Sendable {
             current.position = state.position
         }
         progress = current
-        if let last = lastSave, Date().timeIntervalSince(last) >= Self.saveEvery, !state.paused, isEnabled() {
-            lastSave = Date()
+        if Self.saveDue(last: lastSave, now: Self.now()), !state.paused, isEnabled() {
+            lastSave = Self.now()
             touch(current)
         }
+    }
+
+    /// Seconds on a clock that keeps running steadily, unaffected by changes of the date or time zone.
+    static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Whether the periodic save is due: a file is tracked (`last` set) and `saveEvery` seconds have passed.
+    static func saveDue(last: TimeInterval?, now: TimeInterval) -> Bool {
+        guard let last else { return false }
+        return now - last >= saveEvery
     }
 
     private var knownPath: (state: String, same: Bool)?
@@ -170,10 +181,14 @@ final class RecentTracker: @unchecked Sendable {
         if let state { stateChanged(state) }
         guard isEnabled(), let finished = progress else { return }
         progress = nil
-        // The app is quitting: this one is written before the process ends, behind what is already queued.
-        queue.sync {
+        // The app is quitting: this one is written before the process ends, behind what is already queued. The
+        // wait is bounded: the queue may be stuck on a network volume that is gone, and quitting must not hang.
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
             try? list().touch(path: finished.path, position: finished.position, duration: finished.duration)
+            done.signal()
         }
+        _ = done.wait(timeout: .now() + Self.quitWait)
     }
 
     // MARK: "Continue watching"

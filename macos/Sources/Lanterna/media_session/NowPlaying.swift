@@ -171,8 +171,8 @@ final class NowPlaying: NSObject {
 
     // MARK: Artwork
 
-    /// A thumbnail at 10 % of the duration, made off the main thread with the core's generator (a
-    /// short-lived one: it is released right after, so no extra player stays around).
+    /// A thumbnail at 10 % of the duration, made off the main thread with the shared artwork
+    /// generator.
     private func requestArtwork(_ info: MediaInfo) {
         pendingArtwork = nil
         guard info.kind == .video, info.videoWidth > 0, info.videoHeight > 0,
@@ -195,18 +195,10 @@ final class NowPlaying: NSObject {
     }
 
     private static func thumbnail(path: String, secs: Double) -> CGImage? {
-        guard let generator = try? ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: cacheDir.path),
-            let file = try? generator.thumbnailAt(path: path, secs: secs)
-        else { return nil }
+        guard let file = ArtworkGenerator.shared.thumbnail(path: path, secs: secs) else { return nil }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, options)
-    }
-
-    private static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 
     // MARK: Dock menu

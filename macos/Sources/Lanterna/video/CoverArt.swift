@@ -4,8 +4,7 @@ import LanternaCore
 
 /// Finds the cover of an audio file off the main thread: the picture embedded in the file, else a
 /// `cover`, `folder`, `front` or `albumart` image next to it (the core's `ThumbnailGenerator.coverArt`).
-/// A short-lived generator does the work, like the Now Playing artwork of a video, so no extra player stays
-/// around.
+/// The shared artwork generator does the work, and remembers files without a cover.
 final class CoverArtLoader: @unchecked Sendable {
     /// Largest side of the decoded image: the fullscreen cover on a large retina screen needs about this.
     static let maxPixels = 1600
@@ -33,9 +32,7 @@ final class CoverArtLoader: @unchecked Sendable {
     func cancel() { lock.withLock { generation += 1 } }
 
     private static func cover(path: String) -> CGImage? {
-        guard let generator = try? ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: cacheDir.path),
-            let file = try? generator.coverArt(path: path)
-        else { return nil }
+        guard let file = ArtworkGenerator.shared.cover(path: path) else { return nil }
         return decode(URL(fileURLWithPath: file))
     }
 
@@ -49,11 +46,5 @@ final class CoverArtLoader: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-
-    private static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }
