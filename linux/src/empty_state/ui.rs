@@ -1,0 +1,104 @@
+//! The start screen on the controls side: showing it, leaving it and the Continue watching list.
+
+use crate::app::startup;
+use crate::app::state::Inner;
+use crate::controls::model::AbLoop;
+use crate::controls::thumb::ThumbWorker;
+use crate::draw::anim::Target;
+use crate::empty_state::recent;
+use crate::panels::panel;
+use crate::window;
+use adw::prelude::*;
+use std::rc::Rc;
+
+impl Inner {
+    /// Shows or hides the empty state (the window shows the lantern while nothing is open).
+    pub(crate) fn set_empty(self: &Rc<Self>, shown: bool) {
+        self.empty.set_shown(shown);
+        self.layer.with(|m| m.empty = shown);
+        if shown {
+            self.window.set_title(Some(window::APP_TITLE));
+            self.controller.refresh_recent();
+            self.sync_recent_view();
+        }
+        // Before the first video frame the layer stays undrawn (it would delay that frame), unless
+        // the empty state is what is waiting to be seen.
+        if shown || self.s.borrow().ready || self.is_audio() {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// The file could not be played: back to the empty state, as when the app starts.
+    pub(crate) fn reset_to_empty(self: &Rc<Self>) {
+        // The playlist lists the files of the media that is gone: it does not stay over the empty screen.
+        if self
+            .layer
+            .read(|m| matches!(m.panel, Some(panel::Panel::Playlist(_))))
+        {
+            self.close_panel();
+        }
+        self.leave_audio();
+        self.forget_projection();
+        self.cancel_click();
+        self.hide_tooltip();
+        {
+            let mut s = self.s.borrow_mut();
+            s.wanted = false;
+            s.controls_visible = false;
+            s.anim.cancel(Target::Controls);
+            s.media_path = None;
+            s.folder = None;
+            s.ab_loop = AbLoop::Off;
+            s.loading = 0;
+            s.shuffled = false;
+            s.chapters.clear();
+            s.chapter_titles.clear();
+            s.scrub = None;
+            s.seek_shown = None;
+            s.thumb_wanted = None;
+            if let Some(worker) = &s.thumbs {
+                worker.cancel();
+            }
+        }
+        self.layer.with(|m| {
+            m.wanted = false;
+            m.controls_t = 0.0;
+        });
+        self.apply_controls();
+        self.sync_subtitle_inset();
+        self.show_cursor();
+        self.sync_bar();
+        self.set_empty(true);
+    }
+
+    /// Shows the files to continue on the start screen, and asks for their thumbnails while it is
+    /// on screen.
+    pub(crate) fn sync_recent_view(self: &Rc<Self>) {
+        let entries = recent::continue_entries(&self.controller.recent_entries());
+        self.layer.with(|m| m.recent_count = entries.len());
+        self.empty.set_recent(entries);
+        if self.empty.is_shown() {
+            let missing = self.empty.missing_images();
+            if !missing.is_empty() {
+                let mut s = self.s.borrow_mut();
+                let worker = s.recent_thumbs.get_or_insert_with(|| {
+                    ThumbWorker::spawn(
+                        startup::libmpv_path(),
+                        lanterna_core::default_dirs().data_dir.join("thumbnails"),
+                    )
+                });
+                worker.request_recent(missing);
+            }
+        }
+        self.layer.queue_draw();
+    }
+
+    /// Nothing on the start screen needs the thumbnail maker once a file opens: it goes, with its
+    /// second mpv.
+    pub(crate) fn stop_recent_thumbs(&self) {
+        let worker = self.s.borrow_mut().recent_thumbs.take();
+        if let Some(worker) = worker {
+            worker.cancel_recent();
+        }
+    }
+}

@@ -21,9 +21,10 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
-use super::sphere::{self, SpherePass};
 use super::{Hooks, VideoFrame};
-use crate::gl::GlLoader;
+use crate::video::gl::GlLoader;
+use crate::view360::sphere;
+use crate::view360::sphere::SpherePass;
 use gtk::glib::SignalHandlerId;
 
 /// Test switch: `LANTERNA_OFFLOAD_FAIL=gbm` (no libgbm, see `dmabuf`), `import` (GTK refuses the

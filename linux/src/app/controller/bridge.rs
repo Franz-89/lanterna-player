@@ -1,0 +1,150 @@
+//! How the player's events reach the main loop: the raw events, the bridge and its listener.
+
+use super::*;
+
+// ---------------------------------------------------------------------------------------------
+// Core -> main loop
+
+/// What the core reported, waiting for the main loop.
+pub(crate) enum Raw {
+    /// A request to play another file of the folder or list came to nothing (no file loads).
+    NotOpened,
+    State(PlaybackState),
+    Loaded(MediaInfo),
+    Tracks(Vec<Track>),
+    Ended(EndReason),
+    Error(String),
+    Screenshot(bool),
+    SubtitlesLoaded(bool),
+    Projection(Projection),
+    /// A delay of the file `path` was changed: the new value in milliseconds.
+    Delay {
+        path: String,
+        audio: bool,
+        ms: i64,
+    },
+    /// The delays and tracks the core remembers for `path`, read after it loaded.
+    FilePrefs {
+        path: String,
+        prefs: FilePrefs,
+    },
+    /// The remembered audio device was looked up in a non-empty device list.
+    AudioDevice {
+        name: String,
+        present: bool,
+    },
+    /// The recent-files list changed.
+    Recent {
+        generation: u64,
+        entries: Vec<RecentEntry>,
+    },
+    /// The rotation of the file `path` was set: the user's part and the effective orientation
+    /// (the file's own rotation added), in degrees clockwise.
+    Rotated {
+        path: String,
+        degrees: u32,
+        effective: u32,
+    },
+    /// An A-B loop was refused: the file it was set for is no longer the loaded one.
+    AbLoopRefused {
+        path: String,
+    },
+    /// The playlist or its order changed.
+    Playlist,
+    /// An Insta360 file plays slowly and has no LRV preview to fall back to.
+    SlowPlayback,
+    /// The player has the new horizon levelling setting.
+    LevelApplied,
+}
+
+/// Queue shared between the core's threads and the main loop.
+pub struct Bridge {
+    queue: Mutex<VecDeque<Raw>>,
+    /// A wake-up is already on its way to the main loop.
+    pending: AtomicBool,
+}
+
+thread_local! {
+    /// The controller of the main thread, the one that drains the bridge.
+    pub(crate) static CONTROLLER: RefCell<Weak<Controller>> = const { RefCell::new(Weak::new()) };
+}
+
+impl Bridge {
+    pub fn new() -> Arc<Bridge> {
+        Arc::new(Bridge {
+            queue: Mutex::new(VecDeque::new()),
+            pending: AtomicBool::new(false),
+        })
+    }
+
+    /// The listener to give to the core.
+    pub fn listener(self: &Arc<Self>) -> Arc<dyn PlayerListener> {
+        Arc::new(BridgeListener(self.clone()))
+    }
+
+    pub(crate) fn push(self: &Arc<Self>, raw: Raw) {
+        {
+            let mut queue = lock(&self.queue);
+            // Only the newest playback state matters: replace the one still waiting.
+            match (&raw, queue.back_mut()) {
+                (Raw::State(_), Some(last @ Raw::State(_))) => *last = raw,
+                _ => queue.push_back(raw),
+            }
+        }
+        if !self.pending.swap(true, Ordering::SeqCst) {
+            let bridge = self.clone();
+            glib::MainContext::default().invoke(move || {
+                CONTROLLER.with(|c| {
+                    if let Some(controller) = c.borrow().upgrade() {
+                        controller.drain();
+                    }
+                    // No controller yet: the queue waits, and `Controller::new` drains it.
+                });
+                drop(bridge);
+            });
+        }
+    }
+
+    pub(crate) fn take(&self) -> Vec<Raw> {
+        self.pending.store(false, Ordering::SeqCst);
+        lock(&self.queue).drain(..).collect()
+    }
+}
+
+pub(super) struct BridgeListener(Arc<Bridge>);
+
+impl PlayerListener for BridgeListener {
+    fn on_state_changed(&self, state: PlaybackState) {
+        self.0.push(Raw::State(state));
+    }
+
+    fn on_file_loaded(&self, info: MediaInfo) {
+        // Marked here, not after the hop to the main loop, so the measure does not include the wait.
+        timing::mark_loaded();
+        self.0.push(Raw::Loaded(info));
+    }
+
+    fn on_tracks_changed(&self, tracks: Vec<Track>) {
+        self.0.push(Raw::Tracks(tracks));
+    }
+
+    fn on_projection_changed(&self, projection: Projection) {
+        self.0.push(Raw::Projection(projection));
+    }
+
+    fn on_end_of_file(&self, reason: EndReason) {
+        if let EndReason::Error = reason {
+            self.0
+                .push(Raw::Error("the file could not be played".into()));
+        }
+        self.0.push(Raw::Ended(reason));
+    }
+
+    fn on_error(&self, message: String) {
+        self.0.push(Raw::Error(message));
+    }
+
+    fn on_slow_playback(&self) {
+        self.0.push(Raw::SlowPlayback);
+    }
+}

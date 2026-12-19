@@ -1,27 +1,25 @@
 //! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
 
+mod a11y;
+mod app;
+mod audio_mode;
 mod cast;
-mod controller;
-mod gl;
-mod inhibit;
+mod controls;
+mod dialogs;
+mod draw;
+mod empty_state;
+mod i18n;
 mod input;
-mod logging;
-mod look360;
-mod menu;
-#[cfg(test)]
-mod mime;
-mod mpris;
-mod portal;
-mod recent;
-mod session_end;
+mod media_session;
+mod menus;
+mod panels;
+mod pip;
+mod platform;
 mod speech;
-mod startup;
-mod strings;
 mod theme;
-mod timing;
-mod ui;
-mod util;
+mod tracks;
 mod video;
+mod view360;
 mod window;
 
 use std::cell::RefCell;
@@ -29,8 +27,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::controller::{Bridge, Controller, Update};
-use crate::startup::{Event, Startup};
+use crate::app::controller::{Bridge, Controller, Update};
+use crate::app::startup::{Event, Startup};
+use crate::app::{controller, session_end, startup};
+use crate::platform::{inhibit, logging, portal, timing, util};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -59,7 +59,7 @@ struct Session {
 
 /// The parts that connect the player to the desktop session.
 struct Desktop {
-    mpris: mpris::Mpris,
+    mpris: media_session::Mpris,
     inhibitor: inhibit::Inhibitor,
 }
 
@@ -73,7 +73,7 @@ fn start_desktop(app: &adw::Application, session: &Session) {
         return;
     };
     let desktop = Desktop {
-        mpris: mpris::Mpris::start(&session.controller, &window),
+        mpris: media_session::Mpris::start(&session.controller, &window),
         inhibitor: inhibit::Inhibitor::start(app.upcast_ref(), &window, &session.controller),
     };
     *session.desktop.borrow_mut() = Some(desktop);
@@ -116,7 +116,7 @@ fn main() -> glib::ExitCode {
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
     // Before anything is built: every label is read in the active language.
-    strings::apply_setting(settings.ui_language.as_deref());
+    i18n::apply_setting(settings.ui_language.as_deref());
     let bridge = Bridge::new();
     let startup = Rc::new(Startup::begin(files, settings.clone(), bridge.listener()));
     let controller = Controller::new(
@@ -158,14 +158,14 @@ fn main() -> glib::ExitCode {
         // The TV stops before the process goes. On a normal close it has its own few seconds before
         // the cleanup deadline starts; when the session is ending that deadline already runs, so
         // the TV gets less and the resume position is still saved in time.
-        ui::stop_cast(session_end::deadline_armed());
+        app::state::stop_cast(session_end::deadline_armed());
         // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
         // before the speech cleanup too: a recognizer that does not die must not hold the exit.
         session_end::arm_deadline();
         // The recognizer of generated subtitles goes with the window.
-        ui::stop_speech();
+        app::state::stop_speech();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.
-        ui::stop_previews();
+        app::state::stop_previews();
         if let Some(desktop) = session.desktop.take() {
             desktop.mpris.shutdown();
             desktop.inhibitor.shutdown();
@@ -256,7 +256,7 @@ fn show(
     let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
     let video = VideoView::new(
         move || {
-            ui::first_frame_shown();
+            app::state::first_frame_shown();
             if !measure {
                 let (app, session) = (desktop_app.clone(), desktop_session.clone());
                 glib::idle_add_local_once(move || start_desktop(&app, &session));
@@ -287,13 +287,13 @@ fn show(
     );
     // A music file opens the small player window at once, so the window does not open as a big
     // video window and shrink. A video opened later gets the size the window would have had.
-    let remembered_width = window::set_audio_dir(session.controller.config_dir());
+    let remembered_width = audio_mode::set_audio_dir(session.controller.config_dir());
     let initial = if file
         .and_then(|f| f.path())
         .is_some_and(|p| formats::kind_of_path(&p) == Some(MediaKind::Audio))
     {
-        window::prime_audio(&initial, remembered_width);
-        window::audio_initial(remembered_width, window::first_monitor_size())
+        audio_mode::prime_audio(&initial, remembered_width);
+        audio_mode::audio_initial(remembered_width, window::first_monitor_size())
     } else {
         initial
     };
@@ -329,12 +329,13 @@ fn show(
     }
 
     // The controller keeps the controls alive, so the handle is not needed yet.
-    let _controls = ui::Controls::attach(&window, parts, &session.controller, video.clone());
+    let _controls =
+        app::state::Controls::attach(&window, parts, &session.controller, video.clone());
 
     window.connect_close_request({
         let controller = session.controller.clone();
         move |window| {
-            window::persist_audio_width();
+            audio_mode::persist_audio_width();
             controller.save_on_close(Some(window::capture_geometry(window)));
             glib::Propagation::Proceed
         }
@@ -362,7 +363,7 @@ fn show(
                 }
                 let title = window::media_title(info);
                 window.set_title(Some(&if info.kind == MediaKind::Audio {
-                    strings::audio_window_title(&title, info.artist.as_deref())
+                    i18n::audio_window_title(&title, info.artist.as_deref())
                 } else {
                     title
                 }));
@@ -481,32 +482,4 @@ fn parse_displayed(dw: Option<&str>, dh: Option<&str>, rotate: Option<&str>) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn displayed_size_needs_both_numbers() {
-        assert_eq!(
-            parse_displayed(Some("360"), Some("640"), None),
-            Some((360, 640))
-        );
-        assert_eq!(parse_displayed(Some("0"), Some("640"), None), None);
-        assert_eq!(parse_displayed(Some("x"), Some("640"), None), None);
-        assert_eq!(parse_displayed(None, Some("640"), None), None);
-    }
-
-    #[test]
-    fn a_quarter_turn_swaps_the_displayed_size() {
-        let size = |rotate| parse_displayed(Some("640"), Some("360"), Some(rotate));
-        assert_eq!(size("0"), Some((640, 360)));
-        assert_eq!(size("90"), Some((360, 640)));
-        assert_eq!(size("180"), Some((640, 360)));
-        assert_eq!(size("270"), Some((360, 640)));
-        assert_eq!(size("junk"), Some((640, 360)));
-        // The anamorphic width mpv reports is kept.
-        assert_eq!(
-            parse_displayed(Some("1280"), Some("360"), Some("0")),
-            Some((1280, 360))
-        );
-    }
-}
+mod tests;
