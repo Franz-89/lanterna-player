@@ -7,9 +7,9 @@ use super::ui::Ui;
 use super::STYLE;
 use super::EX_STYLE;
 use std::cell::RefCell;
-use lanterna_kit::window::{client_size, dpi_of};
+use lanterna_kit::window::{client_size, dpi_of, monitor_info};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
@@ -50,13 +50,7 @@ pub(crate) fn frame_size(dpi: u32, work: (i32, i32)) -> windows::core::Result<((
 }
 
 pub(crate) fn work_size(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<RECT> {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe { GetMonitorInfoW(monitor, &mut info) }
-        .as_bool()
-        .then_some(info.rcWork)
+    monitor_info(monitor).map(|info| info.rcWork)
 }
 
 pub(crate) fn client_dips(hwnd: HWND) -> ((f32, f32), f32) {

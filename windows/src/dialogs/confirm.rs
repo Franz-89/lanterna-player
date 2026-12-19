@@ -37,14 +37,13 @@ use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
 use lanterna_kit::strings::{self};
-use lanterna_kit::window::{dpi_of, load_icon, style_frame};
+use lanterna_kit::window::{dpi_of, load_icon, monitor_dpi, monitor_info, style_frame};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use lanterna_kit::window::outer_size_for_client;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -222,14 +221,7 @@ fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
 
 /// Work area of a monitor, as left, top, right, bottom.
 fn work_area(monitor: HMONITOR) -> Option<[i32; 4]> {
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    // SAFETY: valid structure with its size set.
-    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some([
-        info.rcWork.left,
-        info.rcWork.top,
-        info.rcWork.right,
-        info.rcWork.bottom,
-    ])
+    monitor_info(monitor).map(|info| [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom])
 }
 
 /// Outer size in pixels of a window with the client area of `layout` at `dpi`.
@@ -340,8 +332,7 @@ fn show_dialog(
     // SAFETY: window and monitor queries with valid out parameters.
     let (monitor, dpi, ex_style, anchor) = unsafe {
         let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
-        let (mut dpi, mut dpi_y) = (GetDpiForSystem(), 0);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        let dpi = monitor_dpi(monitor);
         // An owned window of a topmost owner (a fullscreen window may be) must stay above it.
         let topmost = GetWindowLongPtrW(owner, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
         let mut rect = RECT::default();

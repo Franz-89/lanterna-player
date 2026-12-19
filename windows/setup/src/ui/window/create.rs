@@ -17,12 +17,11 @@ use std::path::PathBuf;
 use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::strings::{self, text_in};
 use lanterna_kit::util::wide;
-use lanterna_kit::window::{load_icon, style_frame};
+use lanterna_kit::window::{load_icon, monitor_dpi, style_frame};
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{ICC_PROGRESS_CLASS, InitCommonControlsEx, INITCOMMONCONTROLSEX};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::core::{Error, PCWSTR};
 use crate::Engine;
 use super::super::model::{Page, Setup};
@@ -87,9 +86,7 @@ fn create_window(instance: HINSTANCE, title: &str) -> windows::core::Result<HWND
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-        let mut dpi = GetDpiForSystem();
-        let mut dpi_y = dpi;
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        let dpi = monitor_dpi(monitor);
         let work = work_size(monitor);
         let (full, fit) = frame_size(
             dpi,

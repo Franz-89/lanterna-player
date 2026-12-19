@@ -3,9 +3,9 @@
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, HMONITOR, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
@@ -118,5 +118,23 @@ pub fn run_message_loop(mut intercept: impl FnMut(&MSG) -> bool) -> windows::cor
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+}
+
+/// Bounds and work area of `monitor`, or `None` when the query fails.
+pub fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: a valid structure with its size set.
+    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info)
+}
+
+/// Effective DPI of `monitor`; the system DPI when the query fails.
+pub fn monitor_dpi(monitor: HMONITOR) -> u32 {
+    // SAFETY: plain queries with valid out parameters.
+    unsafe {
+        let mut dpi = GetDpiForSystem();
+        let mut dpi_y = dpi;
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        dpi
     }
 }

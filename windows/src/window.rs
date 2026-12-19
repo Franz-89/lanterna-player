@@ -11,9 +11,8 @@ use lanterna_core::WindowGeometry;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-    MonitorFromRect, MonitorFromWindow};
-use lanterna_kit::window::outer_size_for_client;
+    BLACK_BRUSH, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect, MonitorFromWindow};
+use lanterna_kit::window::{monitor_info, outer_size_for_client};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
@@ -136,13 +135,9 @@ pub struct Placement {
 
 /// Work area of the monitor nearest to `rect`.
 pub(crate) fn work_area(rect: &RECT) -> RECT {
-    // SAFETY: MONITORINFO is initialised with its size and filled by the call.
-    unsafe {
-        let mon = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(mon, &mut mi);
-        mi.rcWork
-    }
+    // SAFETY: plain monitor lookup.
+    let mon = unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) };
+    monitor_info(mon).unwrap_or_default().rcWork
 }
 
 /// Where to open: the saved geometry when it is still on a monitor, otherwise a default size.
@@ -240,10 +235,7 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
     // SAFETY: plain Win32 queries with valid pointers.
     unsafe {
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
-            return;
-        }
+        let Some(mi) = monitor_info(mon) else { return };
         let work = mi.rcWork;
         let (fw, fh) = outer_size_for_client((0, 0), MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or_default();
         let avail = ((work.right - work.left) - fw, (work.bottom - work.top) - fh);
@@ -291,8 +283,7 @@ pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometr
         let normal = wp.rcNormalPosition;
         // rcNormalPosition is relative to the work area for windows with a taskbar button.
         let mon = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(mon, &mut mi);
+        let mi = monitor_info(mon).unwrap_or_default();
         let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
         let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
         let (w, h) = (normal.right - normal.left, normal.bottom - normal.top);
@@ -315,9 +306,7 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
             let _ = GetWindowPlacement(hwnd, &mut state.saved_place);
             state.saved_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(mon, &mut mi);
-            let r = mi.rcMonitor;
+            let r = monitor_info(mon).unwrap_or_default().rcMonitor;
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
             let _ = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
             state.fullscreen = true;
