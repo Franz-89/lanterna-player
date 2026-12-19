@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use lanterna_kit::strings::{self, Key};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use lanterna_kit::platform::com::Apartment;
+use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::core::{PCWSTR, w};
 use crate::dialogs::Buttons;
@@ -37,15 +38,11 @@ pub fn show_with_check(
 fn show_modal(
     owner: HWND, text: &str, buttons: Buttons, check: Option<&str>, withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<(bool, bool)> {
-    // SAFETY: COM is initialised for this thread, and released after every object created here.
-    unsafe {
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let result = show_dialog(owner, text, buttons, check, withdrawn);
-        if com {
-            CoUninitialize();
-        }
-        result
-    }
+    // COM is initialised for this thread, and released after every object created here.
+    let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
+    let result = show_dialog(owner, text, buttons, check, withdrawn);
+    drop(apartment);
+    result
 }
 
 /// Shows the dialogs without the conditions that normally lead to them, over a window of its own:
