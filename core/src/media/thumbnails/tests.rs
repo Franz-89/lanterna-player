@@ -1,4 +1,5 @@
 use super::*;
+use crate::video360::test_support::existing_camera_sample;
 
 #[test]
 fn find_frame_accepts_any_frame_number_and_clear_removes_old_frames() {
@@ -92,12 +93,7 @@ fn the_front_lens_is_the_one_looking_nearest_to_yaw_0() {
 
 #[test]
 fn a_real_osmo_360_thumbnail_crops_the_front_lens_from_its_own_track() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"));
-    let p = dir.join("dji-osmo360/CAM_20250715191201_0003_D.OSV");
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return;
-    }
+    let Some(p) = existing_camera_sample("dji-osmo360/CAM_20250715191201_0003_D.OSV") else { return };
     let f = insta360_filter(&p).expect("filter");
     // Track 1 (vid 2) holds the front lens; its circle is centred near (1911, 1916) of 3840 x 3840.
     assert!(f.starts_with("vid=2,vf="), "{f}");
@@ -111,12 +107,7 @@ fn a_real_osmo_360_thumbnail_crops_the_front_lens_from_its_own_track() {
 
 #[test]
 fn a_real_osmo_360_ii_thumbnail_crops_the_front_lens_from_the_first_track() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"));
-    let p = dir.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv");
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return;
-    }
+    let Some(p) = existing_camera_sample("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv") else { return };
     // Track 0 holds the front lens, which is lens 1: no `vid`, the player's default first track.
     let f = insta360_filter(&p).expect("filter");
     assert!(f.starts_with("vf="), "{f}");
