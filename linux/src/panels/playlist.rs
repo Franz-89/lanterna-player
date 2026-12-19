@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::panel::{draw_header, draw_scrollbar, highlight};
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
 use crate::theme;
@@ -259,31 +259,19 @@ impl PlaylistPanel {
 
     pub fn draw(&self, p: &Painter) {
         let pad = theme::SETTINGS_PAD;
-        p.text(
+        let list = self.list_rect();
+        let close_bg = highlight(
+            self.hot == Some(Part::Close),
+            self.pressed == Some(Part::Close),
+        );
+        draw_header(
+            p,
             i18n::text(i18n::Key::PlaylistTitle),
             Rect::new(pad, 18.0, (self.width - 2.0 * pad - 44.0).max(0.0), 36.0),
-            Align::Left,
-            Font::TITLE,
-            theme::TEXT,
-        );
-        let close = self.close_rect();
-        let close_bg = match (self.pressed, self.hot) {
-            (Some(Part::Close), _) => theme::PRESSED_BG,
-            (_, Some(Part::Close)) => theme::HOVER_BG,
-            _ => theme::BUTTON_BG,
-        };
-        p.fill_rrect(close, close.h / 2.0, close_bg);
-        p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
-        let (cx, cy) = close.center();
-        p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
-        if self.focus_visible && self.focus == Part::Close {
-            p.focus(close, close.h / 2.0);
-        }
-        let list = self.list_rect();
-        p.fill_rrect(
+            self.close_rect(),
+            close_bg,
+            self.focus_visible && self.focus == Part::Close,
             Rect::new(list.x, list.y - 10.0, list.w, p.hairline),
-            0.0,
-            theme::BUTTON_BORDER,
         );
         let first = (self.scroll / ROW_H).floor() as usize;
         let end = (((self.scroll + list.h) / ROW_H).ceil() as usize).min(self.names.len());
@@ -322,13 +310,7 @@ impl PlaylistPanel {
         p.pop();
         let max = self.max_scroll();
         if max > 0.0 && list.h > 0.0 {
-            let h = (list.h * list.h / (list.h + max)).clamp(12.0_f32.min(list.h), list.h);
-            let y = list.y + (list.h - h) * self.scroll / max;
-            p.fill_rrect(
-                Rect::new(self.width - 10.0, y, 3.0, h),
-                1.5,
-                theme::SLIDER_BUFFERED,
-            );
+            draw_scrollbar(p, self.width - 10.0, list.y, list.h, self.scroll, max, 12.0);
         }
     }
 }
