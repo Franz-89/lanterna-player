@@ -20,6 +20,8 @@ pub(super) type ProcAddress = unsafe extern "C" fn(*const c_char) -> *mut c_void
 /// EGL entry points for the display of the current context.
 pub(super) struct Egl {
     pub(crate) display: *mut c_void,
+    /// `eglGetError`: tells an already-signalled fence from a failed duplication.
+    pub(crate) get_error: unsafe extern "C" fn() -> i32,
     pub(crate) create_image: CreateImage,
     pub(crate) destroy_image: DestroyImage,
     query_modifiers: QueryModifiers,
@@ -35,7 +37,7 @@ impl Egl {
     pub(crate) fn for_current_context() -> Result<Egl, String> {
         let lib = glfn::open(&[c"libEGL.so.1"]).ok_or("libEGL.so.1 not found")?;
         // SAFETY: core EGL 1.4 prototypes.
-        let (current_context, current_display, query_string, proc_address) = unsafe {
+        let (current_context, current_display, query_string, proc_address, get_error) = unsafe {
             (
                 sym::<unsafe extern "C" fn() -> *mut c_void>(lib, c"eglGetCurrentContext")?,
                 sym::<unsafe extern "C" fn() -> *mut c_void>(lib, c"eglGetCurrentDisplay")?,
@@ -44,6 +46,7 @@ impl Egl {
                     c"eglQueryString",
                 )?,
                 sym::<ProcAddress>(lib, c"eglGetProcAddress")?,
+                sym::<unsafe extern "C" fn() -> i32>(lib, c"eglGetError")?,
             )
         };
         // SAFETY: plain queries of the calling thread's EGL state.
@@ -143,6 +146,7 @@ impl Egl {
             };
         Ok(Egl {
             display,
+            get_error,
             create_image,
             destroy_image,
             query_modifiers,

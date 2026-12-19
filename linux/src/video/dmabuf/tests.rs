@@ -42,3 +42,14 @@ fn modifiers_are_those_gtk_takes_and_egl_can_render_to() {
     assert_eq!(choose_modifiers(&gdk, &[]), vec![MOD_LINEAR, 5, 7]);
     assert!(choose_modifiers(&[(other, MOD_LINEAR)], &egl).is_empty());
 }
+
+#[test]
+fn a_missing_fence_descriptor_is_a_signalled_fence_only_without_an_egl_error() {
+    assert_eq!(targets::fence_fd_outcome(7, EGL_SUCCESS), FenceFd::Fd(7));
+    assert_eq!(
+        targets::fence_fd_outcome(-1, EGL_SUCCESS),
+        FenceFd::Signalled
+    );
+    // EGL_BAD_PARAMETER
+    assert_eq!(targets::fence_fd_outcome(-1, 0x300C), FenceFd::Failed);
+}
