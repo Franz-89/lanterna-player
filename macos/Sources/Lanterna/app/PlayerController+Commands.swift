@@ -127,8 +127,14 @@ extension PlayerController {
     /// Answers from a cache and refreshes it in the background: the enumeration can wait on a sleeping
     /// Bluetooth or AirPlay device, and the menus ask on the main thread.
     func audioDevices() -> [AudioDevice] {
+        // The very first ask (nothing cached yet) reads synchronously once, so the menu is never empty.
+        let cached = lock.withLock { audioDeviceCache }
+        if cached.isEmpty, let list = try? player?.audioDevices(), !list.isEmpty {
+            lock.withLock { audioDeviceCache = list }
+            return list
+        }
         refreshAudioDevices()
-        return lock.withLock { audioDeviceCache }
+        return cached
     }
 
     /// Reads mpv's device list on the command queue and keeps it for the menus.
