@@ -1,5 +1,7 @@
 use lanterna_core as lc;
 
+use crate::mirror::mirror_enum;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ProjectionKind {
     Flat,
@@ -9,29 +11,7 @@ pub enum ProjectionKind {
     DualFisheye,
 }
 
-impl From<lc::ProjectionKind> for ProjectionKind {
-    fn from(k: lc::ProjectionKind) -> Self {
-        match k {
-            lc::ProjectionKind::Flat => ProjectionKind::Flat,
-            lc::ProjectionKind::Equirectangular => ProjectionKind::Equirectangular,
-            lc::ProjectionKind::Cubemap => ProjectionKind::Cubemap,
-            lc::ProjectionKind::Mesh => ProjectionKind::Mesh,
-            lc::ProjectionKind::DualFisheye => ProjectionKind::DualFisheye,
-        }
-    }
-}
-
-impl From<ProjectionKind> for lc::ProjectionKind {
-    fn from(k: ProjectionKind) -> Self {
-        match k {
-            ProjectionKind::Flat => lc::ProjectionKind::Flat,
-            ProjectionKind::Equirectangular => lc::ProjectionKind::Equirectangular,
-            ProjectionKind::Cubemap => lc::ProjectionKind::Cubemap,
-            ProjectionKind::Mesh => lc::ProjectionKind::Mesh,
-            ProjectionKind::DualFisheye => lc::ProjectionKind::DualFisheye,
-        }
-    }
-}
+mirror_enum!(lc::ProjectionKind, ProjectionKind; Flat, Equirectangular, Cubemap, Mesh, DualFisheye);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum StereoLayout {
@@ -40,25 +20,7 @@ pub enum StereoLayout {
     LeftRight,
 }
 
-impl From<lc::StereoLayout> for StereoLayout {
-    fn from(l: lc::StereoLayout) -> Self {
-        match l {
-            lc::StereoLayout::Mono => StereoLayout::Mono,
-            lc::StereoLayout::TopBottom => StereoLayout::TopBottom,
-            lc::StereoLayout::LeftRight => StereoLayout::LeftRight,
-        }
-    }
-}
-
-impl From<StereoLayout> for lc::StereoLayout {
-    fn from(l: StereoLayout) -> Self {
-        match l {
-            StereoLayout::Mono => lc::StereoLayout::Mono,
-            StereoLayout::TopBottom => lc::StereoLayout::TopBottom,
-            StereoLayout::LeftRight => lc::StereoLayout::LeftRight,
-        }
-    }
-}
+mirror_enum!(lc::StereoLayout, StereoLayout; Mono, TopBottom, LeftRight);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ProjectionSource {
@@ -67,25 +29,7 @@ pub enum ProjectionSource {
     Override,
 }
 
-impl From<lc::ProjectionSource> for ProjectionSource {
-    fn from(s: lc::ProjectionSource) -> Self {
-        match s {
-            lc::ProjectionSource::None => ProjectionSource::None,
-            lc::ProjectionSource::Metadata => ProjectionSource::Metadata,
-            lc::ProjectionSource::Override => ProjectionSource::Override,
-        }
-    }
-}
-
-impl From<ProjectionSource> for lc::ProjectionSource {
-    fn from(s: ProjectionSource) -> Self {
-        match s {
-            ProjectionSource::None => lc::ProjectionSource::None,
-            ProjectionSource::Metadata => lc::ProjectionSource::Metadata,
-            ProjectionSource::Override => lc::ProjectionSource::Override,
-        }
-    }
-}
+mirror_enum!(lc::ProjectionSource, ProjectionSource; None, Metadata, Override);
 
 /// Projection of the current video. Angles are degrees.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
