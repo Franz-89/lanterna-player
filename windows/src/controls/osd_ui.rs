@@ -17,7 +17,10 @@ impl App {
 
     /// Like [`App::osd`], staying visible for `hold` before fading out.
     pub(crate) fn osd_for(&mut self, message: impl Into<Osd>, hold: Duration) {
-        self.osd_message = Some(message.into());
+        let message = message.into();
+        // The pill is not in the UI Automation tree: a screen reader hears the text through a notification.
+        self.uia_announce(&message.text());
+        self.osd_message = Some(message);
         self.refresh_osd();
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
         let hold = (theme::OSD_FADE_IN + hold).as_millis() as u32;
