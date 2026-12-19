@@ -1,26 +1,10 @@
 use super::*;
-use lanterna_core::Projection;
-use std::time::Instant;
 
 fn info(path: &str, preview: bool, missing_twin: bool) -> lanterna_core::MediaInfo {
     lanterna_core::MediaInfo {
-        path: path.into(),
-        duration: 3.0,
-        title: None,
-        kind: lanterna_core::MediaKind::Video,
-        artist: None,
-        album: None,
-        video_width: 1920,
-        video_height: 960,
-        video_rotation: 0,
-        tracks: Vec::new(),
-        chapters: Vec::new(),
-        resume_position: None,
-        projection: Projection::flat(),
         insta360_missing_twin: missing_twin,
-        insta360_missing_lens: false,
         insta360_preview: preview,
-        loaded_at: Instant::now(),
+        ..crate::platform::test_support::media_info(path)
     }
 }
 

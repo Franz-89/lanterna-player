@@ -83,13 +83,7 @@ pub(crate) fn render_png(dir: &str) {
 
     i18n::set_language(i18n::Lang::En);
     let render = |node: gtk::gsk::RenderNode, name: &str| {
-        let renderer = gtk::gsk::CairoRenderer::new();
-        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
-        renderer
-            .render_texture(&node, None)
-            .save_to_png(format!("{dir}/{name}-1280x720.png"))
-            .unwrap();
-        renderer.unrealize();
+        crate::platform::test_support::save_png(&node, &format!("{dir}/{name}-1280x720.png"));
     };
 
     // The start screen, inside a real window so that it is laid out.
