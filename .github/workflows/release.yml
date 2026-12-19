@@ -280,6 +280,7 @@ jobs:
         run: |
           f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
           repo="$RUNNER_TEMP/bundle-repo"
+          ostree --repo="$repo" init --mode=archive
           flatpak build-import-bundle "$repo" "$f"
           ref=$(ostree refs --repo="$repo" | grep '^app/' | head -n 1)
           listing=$(ostree ls --repo="$repo" -R "$ref" /files/share)
