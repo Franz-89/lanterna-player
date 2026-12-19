@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::draw::gfx::{Canvas, Result};
 use crate::strings::{self, Key};
+use crate::panels::scroll::clamp_scroll;
 use crate::panels::overlay_draw::{close_rect, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
@@ -130,7 +131,7 @@ impl PlaylistPanel {
     }
 
     pub fn scroll_by(&mut self, amount: f32) {
-        self.scroll = (self.scroll + amount).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, amount, self.max_scroll());
     }
 
     fn reveal_selection(&mut self) {

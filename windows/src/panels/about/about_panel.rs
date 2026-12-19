@@ -7,6 +7,7 @@ use windows_numerics::Matrix3x2;
 use crate::empty_state::empty;
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::strings;
+use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
 use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
@@ -83,14 +84,7 @@ pub enum Outcome {
     OpenNotices,
 }
 
-/// Keys the panel reacts to besides the focus keys of the settings panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scroll {
-    Line(i32),
-    Page(i32),
-    Home,
-    End,
-}
+pub use crate::panels::scroll::Scroll;
 
 const ITEM_H: f32 = 44.0;
 const LINE: f32 = 48.0;
@@ -184,17 +178,12 @@ impl AboutPanel {
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
     }
 
     pub fn scroll_key(&mut self, s: Scroll) {
         let view = (self.height - theme::SETTINGS_HEADER_H - 8.0).max(0.0);
-        match s {
-            Scroll::Line(d) => self.scroll_by(d as f32 * LINE),
-            Scroll::Page(d) => self.scroll_by(d as f32 * (view - LINE).max(LINE)),
-            Scroll::Home => self.scroll = 0.0,
-            Scroll::End => self.scroll = self.max_scroll(),
-        }
+        self.scroll = scroll_key_offset(self.scroll, s, view, self.max_scroll(), LINE);
     }
 
     /// Rectangle of a part, scrolled (the close button is fixed).

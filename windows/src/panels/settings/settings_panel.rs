@@ -16,6 +16,7 @@ pub use values::*;
 
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::strings::{self};
+use crate::panels::scroll::clamp_scroll;
 use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
@@ -137,7 +138,7 @@ impl SettingsPanel {
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
     }
 
     fn inner_w() -> f32 {

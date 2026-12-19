@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::input::{self, Binding, Topic};
 use crate::strings;
+use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
 use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
 use crate::theme;
 use crate::platform::util::Rect;
@@ -83,7 +84,7 @@ pub enum Outcome {
     Close,
 }
 
-pub use crate::panels::about::about_panel::Scroll;
+pub use crate::panels::scroll::Scroll;
 
 /// Which font a width is asked for: the key caps or the descriptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -325,17 +326,11 @@ impl ShortcutsPanel {
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
     }
 
     pub fn scroll_key(&mut self, s: Scroll) {
-        let view = self.viewport_h();
-        match s {
-            Scroll::Line(d) => self.scroll_by(d as f32 * LINE),
-            Scroll::Page(d) => self.scroll_by(d as f32 * (view - LINE).max(LINE)),
-            Scroll::Home => self.scroll = 0.0,
-            Scroll::End => self.scroll = self.max_scroll(),
-        }
+        self.scroll = scroll_key_offset(self.scroll, s, self.viewport_h(), self.max_scroll(), LINE);
     }
 
     fn viewport_h(&self) -> f32 {
