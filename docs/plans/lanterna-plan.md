@@ -919,6 +919,70 @@
 - [ ] Verification: tests and clippy; real-world test of profiles with screenshots; load measured; startup unchanged; 3.O usability test
 - [ ] Website and release notes updated
 
+### 3.AA Control bar laid out like YouTube's
+
+- Request from 2026-12-19: the control bar keeps Lanterna's look (glass, amber accent, shapes) but takes the structure of YouTube's desktop player: same groups, same order, buttons in the same place and icons with similar shapes. An average user then finds everything where they expect it, without learning a new layout.
+- Comes before 3.AB: the image mode bar is built on this layout.
+- This is the one planned exception to the 3.O rule "the control bar does not change". Afterwards the rule applies again to the new layout: new features go in menus; on the bar only the buttons below, plus those that appear only when needed (such as "Salta intro", 3.V).
+- Today (single row, same order on Windows, macOS and Linux): Previous · Play/pause · Next · elapsed time · seek bar · total time · Mute · volume slider · Subtitles · Cast (only with a known TV) · Fullscreen. Icons differ by system: Segoe Fluent Icons on Windows, SF Symbols on the Mac, hand-drawn vectors in Segoe style on Linux. Layout code: `windows/src/controls/bottom_bar.rs`, `macos/Sources/Lanterna/controls/BarLayout.swift`, `linux/src/controls/layout.rs`.
+- Target layout, as on YouTube:
+  - Progress bar across the full width, on its own row above the buttons: chapters as segments, time tooltip and preview on hover (already there), A-B segment (3.Q); it gets thicker on hover.
+  - Left group: Play/pause · Next (only with a playlist or folder; Previous stays on keys and menu, as on YouTube) · Volume (speaker icon that mutes on click, slider that opens on hover or with the keyboard) · time "0:12 / 1:23:45" (a click switches to remaining time) · current chapter name, which opens the chapter list.
+  - Right group: Subtitles (CC icon, turns on the last used track, underlined in amber when active, disabled without subtitles) · Settings (gear: a small panel with Speed, Subtitles, Audio track, Sharper image when 3.Z exists, Sleep timer when 3.V exists; current value on the right of each row, and a row opens its choices in place of the panel, as on YouTube) · Picture-in-Picture (YouTube's miniplayer icon; key I, as on YouTube) · Cast to TV (only with a known TV, as today) · Fullscreen.
+  - The right-click menu stays as reorganized in 3.O; the gear is a quick way to the most used entries, not a replacement.
+  - YouTube's theater mode has no equivalent in a desktop player: not added. In 360° videos the orientation sphere stays on the video, outside the bar.
+- Narrow window: buttons disappear in a fixed order (chapter name, then Next, then Picture-in-Picture, then Cast), never Play, volume, time, Subtitles, Settings or Fullscreen. The compact audio window (3.E) and image mode (3.AB) use the same groups with the items that apply.
+- Icons: shapes close to YouTube's (Material style): play triangle, next with a bar, speaker with waves, "CC" box, gear, miniplayer, cast screen, fullscreen corners. YouTube's own artwork is not copied: use an open icon set in the same style, for example Material Symbols (Apache 2.0), bundled and drawn the same on Windows, macOS and Linux. Before choosing: license, added size, drawing cost, sharpness at every DPI. The choice is recorded here.
+- Tooltips as on YouTube: name and key ("Schermo intero (f)").
+- Keys: Lanterna already has YouTube's K, J, L, M, F, I and arrows. Add YouTube's where the key is free, keeping the current ones: C subtitles on/off (C is among the candidates for "Salta intro" in 3.V: pick another one there), Shift+, and Shift+. for speed (besides [ and ]), 0–9 to jump to 0–90%, , and . frame by frame when paused (besides Shift+arrows). All in the key table, so also in the F1 panel.
+
+- [ ] Study: screenshots of YouTube's bar (normal, narrow window, fullscreen) and of today's bar on the three systems; layout specification with DIP sizes, order, hiding order, states; icon set chosen with license and size. Recorded here and in `docs/windows-app-spec.md`
+- [ ] Windows: new bar layout (progress row on top, groups, Next only with a playlist, volume slider on hover, clickable time, chapter name, CC and Picture-in-Picture buttons), narrow window, audio window
+- [ ] Windows: settings gear panel (Speed, Subtitles, Audio, and the 3.V and 3.Z rows when they exist), keyboard and accessibility (UI Automation)
+- [ ] Windows: new icon set on the bar and wherever the same icons appear, tooltips with the key
+- [ ] Windows: YouTube keys listed above, F1 panel updated
+- [ ] Text in the ten languages (Codex), `docs/windows-app-spec.md`, `docs/user-checks.md`
+- [ ] Verification: tests and clippy; startup unchanged; screenshots before and after, next to YouTube, at 1920×1080, 1366×768 and 200%, narrow window, fullscreen, audio window; 3.O usability test plus: from a playing video, find subtitles, speed, volume, Picture-in-Picture and fullscreen at the first try, where they are on YouTube
+- [ ] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
+- [ ] Linux: same layout and icons
+- [ ] Website (screenshots, demo window) and release notes
+
+### 3.AB Images: every format, 360° photos and animations
+
+- Request from 2026-12-19: open images of any format, including 360° photos and animated GIFs, with the same speed and care as videos.
+- Today no image format can be opened: the lists in `core/src/media/formats.rs`, the "Apri" filters, the installer, `Info.plist` and the Linux `.desktop` file have only video and audio. Images appear only as cover art and thumbnails.
+- Approach: images open in the same window and go through mpv (`image-display-duration=inf`), so zoom, rotation, the 360° shader (3.D), HDR and fullscreen reuse what exists. The study decides which formats mpv cannot read, or reads badly (EXIF orientation, color profiles), and goes through the system decoder instead: WIC on Windows, ImageIO on macOS, glycin or gdk-pixbuf on Linux.
+- Formats to cover (confirmed by the study against the bundled libmpv, as in 3.E with `decoder-list` and `demuxer-lavf-list`):
+  - Common: jpg, jpeg, jfif, png, gif, webp, bmp, tif, tiff, ico, avif, heic, heif (iPhone photos), jxl.
+  - Others: apng, tga, qoi, pnm, pbm, pgm, ppm, exr, hdr, dds, jp2, j2k, svg (needs a renderer), dng and camera raw files (cr2, cr3, nef, arw, raf, orf, rw2: system decoder or LibRaw).
+  - Exclusions are decided with a reason and listed here, as in 3.E. "Any format" means every format a desktop user is likely to have; a file that cannot be read shows a clear message.
+- Animated images (GIF, APNG, animated WebP, AVIF and JXL): loop, with play/pause and frame by frame; seek bar only on long animations (threshold set in the study); no resume, no audio controls.
+- 360° photos: equirectangular JPEG with Google Photo Sphere XMP (`GPano:ProjectionType="equirectangular"` in the APP1 segment: Ricoh Theta, Insta360, phones), Insta360 `.insp` (two lenses, stitched as for `.insv` in 3.S), DJI Osmo 360 photos; manual 360° activation for 2:1 images without metadata, as for videos. Same dragging, zoom, orientation sphere and keys as 3.D. Today detection reads only MP4 and MKV containers and Insta360 names (`core/src/video360/projection/detection.rs`, `applies_to`): it needs a JPEG XMP reader.
+- Image mode in the window:
+  - Window size from the image (3.H rules), fitted to the screen.
+  - Bar with the 3.AA structure: previous and next image in the folder, zoom (fit and 100%), rotate, slideshow, information, fullscreen; no time or volume. It hides as on videos.
+  - Keys: left and right arrows (and P/N) for previous and next image; Z switches between fit and 100%; Space starts and stops the slideshow; zoom with Ctrl+wheel and Ctrl+plus/minus as in 3.D. Whether the plain wheel zooms (there is no volume with images) is decided in the study. R today resets the 360° view: check conflicts with rotation.
+  - Folder playlist: the images in the folder, by name. Whether a camera folder with photos and videos is browsed as one list is decided in the study (proposal: yes, like the phone gallery).
+  - Slideshow: Playback ▸ Slideshow, interval in settings, on-screen message when it starts and stops.
+  - Information: dimensions, format, file size, date taken, camera and lens, GPS present (from EXIF), in a panel opened from the menu and with a key. EXIF orientation is always applied.
+  - Disabled in image mode, as audio does in 3.E: audio and subtitle tracks, speed, A-B repeat, delays, saved position, generated subtitles. Cast of photos (DLNA supports them) stays out for now.
+- Core: `MediaKind::Image` (and, if the study says so, a separate kind for animations), `IMAGE_EXTENSIONS`, `kind_of_path`, 360° photo detection, thumbnails of images (playlist, recent files).
+- Integration: "Apri" filter Images, drag and drop, a third ProgID `Lanterna.ImageFile` in the installer and "Apri con" for images. Lanterna is not proposed as the default image viewer unless the user decides so: question to settle before the installer step.
+- Performance: a 24 MP JPEG on screen in a time set by the study (target around 150 ms); very large images (panoramas beyond the GPU texture limit, 16384 px) are shown scaled down, not refused; memory measured; video startup unchanged.
+
+- [ ] Study: what the bundled libmpv reads (a sample for each format in `tools/make-samples.sh`), EXIF orientation and ICC profiles, HEIC, AVIF, JXL and raw through the system decoders, very large images, opening time and memory. Decisions (formats, decoder per format, wheel, mixed folders, default app) recorded here
+- [ ] Core: image kind and extensions, image playlist, 360° photo detection (GPano XMP, `.insp`), image thumbnails, tests and samples
+- [ ] Windows: image mode (window size, bar, zoom and panning, rotation, previous and next, keys), animated images in a loop
+- [ ] Windows: 360° photos (equirectangular and `.insp`), manual activation
+- [ ] Windows: slideshow and information panel; entries disabled in image mode; accessibility
+- [ ] Windows: formats through the system decoder chosen by the study (HEIC, raw…)
+- [ ] Windows: "Apri" filter, drag and drop, installer ProgID and "Apri con", `test-install.ps1`
+- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, `docs/windows-app-spec.md`, `docs/user-checks.md`
+- [ ] Verification: tests and clippy; every format opened on screen; real 360° photos from the cameras (`C:\WebDev\campioni-360`); times and memory; video startup unchanged; 3.O usability test
+- [ ] macOS: image mode, formats through ImageIO, document types in `Info.plist`
+- [ ] Linux: image mode, formats, `MimeType` in the `.desktop` file, Flatpak permissions
+- [ ] Website (format counts, FAQ) and release notes
+
 ## Phase 4 — macOS interface (`macos/`)
 
 - Requires a Mac to build and test.
