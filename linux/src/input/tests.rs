@@ -1,0 +1,396 @@
+use super::*;
+
+const NONE: Mods = Mods {
+    ctrl: false,
+    shift: false,
+    alt: false,
+};
+const SHIFT: Mods = Mods {
+    ctrl: false,
+    shift: true,
+    alt: false,
+};
+const CTRL: Mods = Mods {
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
+const ALT: Mods = Mods {
+    ctrl: false,
+    shift: false,
+    alt: true,
+};
+
+fn c(ch: char) -> Key {
+    Key::Char(ch)
+}
+
+#[test]
+fn follows_the_specification_table() {
+    assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
+    assert_eq!(map_key(c('k'), NONE, false), Some(Command::TogglePause));
+    assert_eq!(
+        map_key(c('f'), NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(Key::F11, NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(Key::Enter, NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(Key::Enter, ALT, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(Key::Escape, NONE, false),
+        Some(Command::LeaveFullscreen)
+    );
+    assert_eq!(map_key(Key::Left, NONE, false), Some(Command::SeekStep(-1)));
+    assert_eq!(map_key(Key::Right, NONE, false), Some(Command::SeekStep(1)));
+    assert_eq!(
+        map_key(Key::Left, SHIFT, false),
+        Some(Command::FrameOrMinute(-1))
+    );
+    assert_eq!(
+        map_key(Key::Right, SHIFT, false),
+        Some(Command::FrameOrMinute(1))
+    );
+    assert_eq!(map_key(c('j'), NONE, false), Some(Command::SeekSecs(-10.0)));
+    assert_eq!(map_key(c('l'), NONE, false), Some(Command::SeekSecs(10.0)));
+    assert_eq!(map_key(Key::Up, NONE, false), Some(Command::VolumeStep(1)));
+    assert_eq!(
+        map_key(Key::Down, NONE, false),
+        Some(Command::VolumeStep(-1))
+    );
+    assert_eq!(map_key(c('m'), NONE, false), Some(Command::ToggleMute));
+    assert_eq!(map_key(c('['), NONE, false), Some(Command::SpeedStep(-1)));
+    assert_eq!(map_key(c(']'), NONE, false), Some(Command::SpeedStep(1)));
+    assert_eq!(
+        map_key(Key::Backspace, NONE, false),
+        Some(Command::SpeedReset)
+    );
+    assert_eq!(
+        map_key(Key::PageUp, NONE, false),
+        Some(Command::PreviousChapter)
+    );
+    assert_eq!(
+        map_key(Key::PageDown, NONE, false),
+        Some(Command::NextChapter)
+    );
+    assert_eq!(map_key(c('n'), NONE, false), Some(Command::NextFile));
+    assert_eq!(map_key(c('p'), NONE, false), Some(Command::PreviousFile));
+    assert_eq!(map_key(c('s'), NONE, false), Some(Command::CycleSubtitles));
+    assert_eq!(map_key(c('a'), NONE, false), Some(Command::CycleAudio));
+    assert_eq!(map_key(c('o'), CTRL, false), Some(Command::OpenFile));
+    assert_eq!(map_key(c('s'), CTRL, false), Some(Command::Screenshot));
+    assert_eq!(map_key(Key::Print, NONE, false), Some(Command::Screenshot));
+    assert_eq!(map_key(c(','), CTRL, false), Some(Command::OpenSettings));
+}
+
+#[test]
+fn non_latin_layouts_use_the_latin_key_of_the_same_position() {
+    // Russian: the key of Q gives "й", then Latin q in the other group.
+    assert_eq!(
+        first_latin(&[Some('й'), Some('Й'), Some('q'), Some('Q')]),
+        Some('q')
+    );
+    assert_eq!(first_latin(&[Some('ς'), None, Some('W')]), Some('w'));
+    assert_eq!(first_latin(&[Some('й'), None]), None);
+    assert_eq!(first_latin(&[]), None);
+}
+
+#[test]
+fn three_ways_to_quit() {
+    assert_eq!(map_key(c('q'), NONE, false), Some(Command::Quit));
+    assert_eq!(map_key(c('q'), CTRL, false), Some(Command::Quit));
+    assert_eq!(map_key(c('w'), CTRL, false), Some(Command::Quit));
+    assert_eq!(map_key(c('w'), NONE, false), None);
+}
+
+#[test]
+fn view_keys_for_360_video() {
+    assert_eq!(
+        map_key(Key::Left, CTRL, false),
+        Some(Command::LookStep { yaw: -1, pitch: 0 })
+    );
+    assert_eq!(
+        map_key(Key::Right, CTRL, false),
+        Some(Command::LookStep { yaw: 1, pitch: 0 })
+    );
+    assert_eq!(
+        map_key(Key::Up, CTRL, false),
+        Some(Command::LookStep { yaw: 0, pitch: 1 })
+    );
+    assert_eq!(
+        map_key(Key::Down, CTRL, false),
+        Some(Command::LookStep { yaw: 0, pitch: -1 })
+    );
+    assert_eq!(map_key(c('='), CTRL, false), Some(Command::ZoomView(1)));
+    assert_eq!(map_key(c('+'), CTRL, false), Some(Command::ZoomView(1)));
+    assert_eq!(map_key(c('-'), CTRL, false), Some(Command::ZoomView(-1)));
+    assert_eq!(map_key(c('r'), NONE, false), Some(Command::ResetView));
+    // Without Ctrl the arrows keep seeking and the volume.
+    assert_eq!(map_key(Key::Left, NONE, false), Some(Command::SeekStep(-1)));
+}
+
+#[test]
+fn video_and_playlist_keys_map_like_windows() {
+    assert_eq!(map_key(c('b'), NONE, false), Some(Command::RepeatAb));
+    assert_eq!(map_key(c('p'), CTRL, false), Some(Command::ShowPlaylist));
+    assert_eq!(map_key(c('p'), NONE, false), Some(Command::PreviousFile));
+    assert_eq!(
+        map_key(c('z'), NONE, false),
+        Some(Command::ToggleFillScreen)
+    );
+    // They need a file: none of them is in the list of the commands that work without one.
+    for cmd in [
+        Command::RepeatAb,
+        Command::ShowPlaylist,
+        Command::ToggleFillScreen,
+    ] {
+        assert!(!works_without_media(cmd));
+        assert!(!repeats(cmd));
+    }
+}
+
+#[test]
+fn ignores_unmapped_and_modified_keys() {
+    assert_eq!(map_key(c('y'), NONE, false), None);
+    assert_eq!(map_key(c('f'), CTRL, false), None);
+    assert_eq!(map_key(c('k'), CTRL, false), None);
+    assert_eq!(map_key(Key::PageUp, CTRL, false), None);
+    assert_eq!(map_key(c('r'), ALT, false), None);
+    assert_eq!(map_key(c('f'), ALT, false), None);
+    assert_eq!(map_key(Key::Space, ALT, false), None);
+}
+
+#[test]
+fn focus_changes_what_space_and_enter_do() {
+    assert_eq!(
+        map_key(Key::Space, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_key(Key::Enter, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_key(Key::Tab, NONE, false),
+        Some(Command::MoveFocus { backwards: false })
+    );
+    assert_eq!(
+        map_key(Key::Tab, SHIFT, false),
+        Some(Command::MoveFocus { backwards: true })
+    );
+    // Other keys do not depend on the focus.
+    assert_eq!(map_key(c('m'), NONE, true), Some(Command::ToggleMute));
+}
+
+#[test]
+fn i_toggles_picture_in_picture() {
+    let none = Mods::default();
+    assert_eq!(
+        map_key(Key::Char('i'), none, false),
+        Some(Command::TogglePip)
+    );
+    assert_eq!(
+        map_key(Key::Char('i'), Mods { ctrl: true, ..none }, false),
+        None
+    );
+}
+
+#[test]
+fn only_seeking_and_volume_repeat() {
+    for cmd in [
+        Command::SeekStep(1),
+        Command::SeekSecs(-10.0),
+        Command::VolumeStep(-1),
+        Command::FrameOrMinute(1),
+        Command::LookStep { yaw: 1, pitch: 0 },
+        Command::ZoomView(1),
+        Command::SubtitleDelay(100),
+        Command::AudioDelay(-50),
+    ] {
+        assert!(repeats(cmd), "{cmd:?}");
+    }
+    for cmd in [
+        Command::TogglePause,
+        Command::ToggleMute,
+        Command::ToggleFullscreen,
+        Command::TogglePip,
+        Command::CycleSubtitles,
+        Command::CycleAudio,
+        Command::SpeedStep(1),
+        Command::NextFile,
+        Command::Screenshot,
+        Command::Quit,
+        Command::OpenFile,
+        Command::ResetView,
+        Command::CycleRepeat,
+        Command::ToggleClearerDialogue,
+        Command::MoveFocus { backwards: false },
+    ] {
+        assert!(!repeats(cmd), "{cmd:?}");
+    }
+}
+
+#[test]
+fn delay_repeat_and_dialogue_keys_follow_the_windows_table() {
+    for (letter, sub, audio) in [('g', -100, -50), ('h', 100, 50)] {
+        assert_eq!(
+            map_key(c(letter), NONE, false),
+            Some(Command::SubtitleDelay(sub))
+        );
+        assert_eq!(
+            map_key(c(letter), SHIFT, false),
+            Some(Command::AudioDelay(audio))
+        );
+    }
+    assert_eq!(
+        map_key(c('d'), NONE, false),
+        Some(Command::ToggleClearerDialogue)
+    );
+    assert_eq!(map_key(c('r'), CTRL, false), Some(Command::CycleRepeat));
+    assert_eq!(map_key(c('r'), NONE, false), Some(Command::ResetView));
+    assert!(works_without_media(Command::ToggleClearerDialogue));
+    assert!(!works_without_media(Command::CycleRepeat));
+    assert!(!works_without_media(Command::SubtitleDelay(100)));
+}
+
+#[test]
+fn what_works_with_nothing_open() {
+    assert!(works_without_media(Command::OpenFile));
+    assert!(works_without_media(Command::Quit));
+    assert!(works_without_media(Command::VolumeStep(1)));
+    assert!(works_without_media(Command::ToggleMute));
+    assert!(!works_without_media(Command::TogglePause));
+    assert!(!works_without_media(Command::SeekStep(1)));
+    assert!(!works_without_media(Command::Screenshot));
+}
+
+#[test]
+fn speed_and_volume_stepping() {
+    assert_eq!(stepped_speed(1.0, 1), 1.25);
+    assert_eq!(stepped_speed(1.0, -1), 0.75);
+    assert_eq!(stepped_speed(0.25, -1), 0.25);
+    assert_eq!(stepped_speed(4.0, 1), 4.0);
+    assert_eq!(stepped_speed(1.1, 1), 1.25, "snaps to quarter steps");
+    assert_eq!(stepped_volume(100.0, 1, 5), 105.0);
+    assert_eq!(stepped_volume(128.0, 1, 5), 130.0);
+    assert_eq!(stepped_volume(2.0, -1, 5), 0.0);
+}
+
+#[test]
+fn a_wheel_notch_is_one_step() {
+    let mut w = WheelSteps::default();
+    assert_eq!(w.push(-1.0), -1);
+    assert_eq!(w.push(1.0), 1);
+    assert_eq!(w.push(2.0), 2);
+    assert_eq!(w.push(0.0), 0);
+    assert_eq!(w.push(f64::NAN), 0);
+}
+
+#[test]
+fn smooth_scrolling_accumulates_to_steps() {
+    let mut w = WheelSteps::default();
+    let per = SMOOTH_PIXELS_PER_STEP;
+    assert_eq!(w.push(10.0 / per), 0);
+    assert_eq!(w.push(20.0 / per), 0);
+    assert_eq!(w.push(15.0 / per), 1, "45 px is one step");
+    assert_eq!(w.push(35.0 / per), 1, "5 px left over plus 35 px");
+    assert_eq!(w.push(10.0 / per), 0);
+    assert_eq!(
+        w.push(-30.0 / per),
+        0,
+        "the other way drops the 10 px left over"
+    );
+    assert_eq!(w.push(-10.0 / per), -1);
+    w.push(30.0 / per);
+    w.reset();
+    assert_eq!(w.push(30.0 / per), 0);
+}
+
+fn mods_of(m: Modifier) -> Mods {
+    Mods {
+        ctrl: m == Modifier::Ctrl,
+        shift: m == Modifier::Shift,
+        alt: m == Modifier::Alt,
+    }
+}
+
+#[test]
+fn every_table_row_maps_back_to_its_command() {
+    for b in BINDINGS {
+        assert_eq!(
+            map_key(b.key, mods_of(b.modifier), b.when == When::Focused),
+            Some(b.command),
+            "{b:?}"
+        );
+    }
+}
+
+#[test]
+fn no_two_rows_conflict() {
+    for (i, a) in BINDINGS.iter().enumerate() {
+        for b in &BINDINGS[i + 1..] {
+            let same_keys = a.key == b.key && a.modifier == b.modifier;
+            assert!(
+                !(same_keys && a.when.overlaps(b.when)),
+                "{a:?} conflicts with {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn f1_and_ctrl_question_mark_show_the_shortcuts_and_the_menu_keys_the_menu() {
+    for focused in [false, true] {
+        assert_eq!(
+            map_key(Key::F1, NONE, focused),
+            Some(Command::ShowShortcuts)
+        );
+        assert_eq!(map_key(c('?'), CTRL, focused), Some(Command::ShowShortcuts));
+        assert_eq!(map_key(c('/'), CTRL, focused), Some(Command::ShowShortcuts));
+    }
+    assert_eq!(map_key(Key::F1, CTRL, false), None);
+    assert_eq!(map_key(Key::Menu, NONE, false), Some(Command::ShowMenu));
+    assert_eq!(map_key(Key::F10, SHIFT, false), Some(Command::ShowMenu));
+    assert_eq!(map_key(Key::F10, NONE, false), None);
+    assert!(works_without_media(Command::ShowShortcuts));
+    assert!(works_without_media(Command::ShowMenu));
+}
+
+#[test]
+fn every_topic_has_rows_and_every_row_a_topic_in_the_order_list() {
+    for t in Topic::ALL {
+        assert!(BINDINGS.iter().any(|b| b.topic == t), "{t:?} is empty");
+    }
+    assert!(BINDINGS.iter().all(|b| Topic::ALL.contains(&b.topic)));
+}
+
+#[test]
+fn caps_name_the_modifier_first() {
+    strings::set_language(strings::Lang::En);
+    let find = |cmd: Command| BINDINGS.iter().find(|b| b.command == cmd).unwrap();
+    assert_eq!(caps(find(Command::OpenFile), false), ["Ctrl", "O"]);
+    assert_eq!(
+        caps(find(Command::FrameOrMinute(-1)), false),
+        ["Shift", "\u{2190}"]
+    );
+    assert_eq!(
+        caps(find(Command::FrameOrMinute(-1)), true),
+        ["Shift", "Left arrow"]
+    );
+    assert_eq!(caps(find(Command::ShowShortcuts), false), ["F1"]);
+    assert_eq!(caps(find(Command::SpeedStep(1)), false), ["]"]);
+    let zoom: Vec<Vec<String>> = BINDINGS
+        .iter()
+        .filter(|b| b.command == Command::ZoomView(1))
+        .map(|b| caps(b, false))
+        .collect();
+    assert_eq!(zoom[0], zoom[1], "+ and = show the same cap");
+}

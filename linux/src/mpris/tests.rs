@@ -1,0 +1,210 @@
+use super::*;
+
+fn track() -> TrackMeta {
+    TrackMeta {
+        id: track_id(3),
+        title: "clip.mkv".into(),
+        url: "file:///tmp/clip.mkv".into(),
+        length_us: 90_500_000,
+        art_url: Some("file:///tmp/a.jpg".into()),
+        artist: None,
+        album: None,
+    }
+}
+
+#[test]
+fn micros_round_trip_and_clamp() {
+    assert_eq!(to_micros(1.5), 1_500_000);
+    assert_eq!(to_micros(-4.0), 0);
+    assert_eq!(to_micros(f64::NAN), 0);
+    assert_eq!(to_micros(f64::INFINITY), 0);
+    assert!((from_micros(2_250_000) - 2.25).abs() < 1e-9);
+}
+
+#[test]
+fn track_ids_are_valid_object_paths_and_differ() {
+    for n in [1, 2, 99] {
+        assert!(glib::variant::ObjectPath::try_from(track_id(n)).is_ok());
+    }
+    assert_ne!(track_id(1), track_id(2));
+}
+
+#[test]
+fn next_and_previous_follow_the_folder_playlist() {
+    assert_eq!(can_go(None), (false, false));
+    assert_eq!(can_go(Some((0, 1))), (false, false));
+    assert_eq!(can_go(Some((0, 3))), (false, true));
+    assert_eq!(can_go(Some((1, 3))), (true, true));
+    assert_eq!(can_go(Some((2, 3))), (true, false));
+}
+
+#[test]
+fn picture_is_taken_at_ten_percent() {
+    assert_eq!(art_seconds(200.0), Some(20.0));
+    assert_eq!(art_seconds(0.0), None);
+    assert_eq!(art_seconds(f64::NAN), None);
+}
+
+#[test]
+fn status_follows_windows() {
+    assert_eq!(Status::of(false, false, false), Status::Stopped);
+    assert_eq!(Status::of(true, false, false), Status::Playing);
+    assert_eq!(Status::of(true, true, false), Status::Paused);
+    assert_eq!(Status::of(true, false, true), Status::Paused);
+}
+
+#[test]
+fn metadata_has_the_standard_keys() {
+    let m = metadata(Some(&track()));
+    for key in [
+        "mpris:trackid",
+        "mpris:length",
+        "xesam:title",
+        "xesam:artist",
+        "xesam:url",
+        "mpris:artUrl",
+    ] {
+        assert!(m.contains_key(key), "{key}");
+    }
+    assert_eq!(m["mpris:length"].get::<i64>(), Some(90_500_000));
+    assert_eq!(
+        m["xesam:title"].get::<String>().as_deref(),
+        Some("clip.mkv")
+    );
+    assert_eq!(m["mpris:trackid"].type_().as_str(), "o");
+}
+
+#[test]
+fn a_song_names_its_artist_and_album() {
+    let mut t = track();
+    // A video names no artist: an empty list, and no album key.
+    let video = metadata(Some(&t));
+    assert_eq!(video["xesam:artist"].get::<Vec<String>>(), Some(vec![]));
+    assert!(!video.contains_key("xesam:album"));
+    t.artist = Some("Ada".into());
+    t.album = Some("First".into());
+    let song = metadata(Some(&t));
+    assert_eq!(
+        song["xesam:artist"].get::<Vec<String>>(),
+        Some(vec!["Ada".to_owned()])
+    );
+    assert_eq!(
+        song["xesam:album"].get::<String>().as_deref(),
+        Some("First")
+    );
+}
+
+#[test]
+fn cleanup_removes_only_files_made_in_the_cache() {
+    let base = std::env::temp_dir().join(format!("lanterna-mpris-{}", std::process::id()));
+    let cache = base.join("cache");
+    let music = base.join("music");
+    std::fs::create_dir_all(cache.join("key")).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    let cover = music.join("cover.jpg");
+    std::fs::write(&cover, "x").unwrap();
+    std::fs::write(music.join("song.mp3"), "x").unwrap();
+    // A path that starts with the cache's name but climbs out of it, and the folder itself.
+    let sneaky = cache.join("..").join("music").join("cover.jpg");
+    remove_art_in(&cache, &sneaky, None);
+    remove_art_in(&cache, &cover, None);
+    remove_art_in(&cache, &music, None);
+    remove_art_in(&cache, &cache, None);
+    assert!(cover.exists() && music.join("song.mp3").exists() && cache.exists());
+    // The picture in use stays; a made one goes, its folder only when empty.
+    let own = cache.join("key").join("art-1-1.jpg");
+    let other = cache.join("key").join("art-1-2.jpg");
+    std::fs::write(&own, "x").unwrap();
+    std::fs::write(&other, "x").unwrap();
+    remove_art_in(&cache, &own, Some(&own));
+    assert!(own.exists());
+    remove_art_in(&cache, &other, Some(&own));
+    assert!(!other.exists() && cache.join("key").exists());
+    remove_art_in(&cache, &own, None);
+    assert!(!cache.join("key").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_cached_picture_is_renamed_for_its_request_and_a_folder_cover_is_left() {
+    let base = std::env::temp_dir().join(format!("lanterna-claim-{}", std::process::id()));
+    let cache = base.join("cache");
+    std::fs::create_dir_all(cache.join("key")).unwrap();
+    std::fs::create_dir_all(base.join("music")).unwrap();
+    let cached = cache.join("key").join("cover.jpg");
+    std::fs::write(&cached, "x").unwrap();
+    let mine = claim(&cache, &cached, 7).unwrap();
+    assert!(mine.ends_with(format!("art-{}-7.jpg", std::process::id())) && mine.exists());
+    assert!(!cached.exists());
+    let beside = base.join("music").join("cover.jpg");
+    std::fs::write(&beside, "x").unwrap();
+    assert_eq!(claim(&cache, &beside, 8).unwrap(), beside);
+    assert!(beside.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn metadata_without_a_file_names_no_track() {
+    let m = metadata(None);
+    assert_eq!(m.len(), 1);
+    assert_eq!(m["mpris:trackid"].str(), Some(NO_TRACK));
+    let mut no_art = track();
+    no_art.art_url = None;
+    assert!(!metadata(Some(&no_art)).contains_key("mpris:artUrl"));
+}
+
+fn snap() -> Snapshot {
+    Snapshot {
+        status: Status::Playing,
+        track_rev: 1,
+        has_media: true,
+        volume: 100,
+        rate: 1000,
+        can_previous: false,
+        can_next: true,
+    }
+}
+
+#[test]
+fn only_differences_are_reported() {
+    let a = snap();
+    assert!(changed(&a, &a).is_empty());
+    let b = Snapshot {
+        status: Status::Paused,
+        volume: 80,
+        ..a
+    };
+    assert_eq!(changed(&a, &b), ["PlaybackStatus", "Volume"]);
+    let c = Snapshot {
+        has_media: false,
+        track_rev: 2,
+        can_next: false,
+        ..a
+    };
+    assert_eq!(
+        changed(&a, &c),
+        ["Metadata", "CanGoNext", "CanPlay", "CanPause", "CanSeek"]
+    );
+}
+
+#[test]
+fn a_jump_is_a_seek_normal_progress_is_not() {
+    assert!(!is_seek(10.0, true, 1.0, 0.5, 10.5));
+    assert!(!is_seek(10.0, true, 2.0, 1.0, 12.0));
+    assert!(is_seek(10.0, true, 1.0, 0.5, 40.0));
+    assert!(!is_seek(10.0, false, 1.0, 5.0, 10.0));
+    assert!(is_seek(10.0, false, 1.0, 5.0, 15.0));
+    // A stall is not a seek; going back is.
+    assert!(!is_seek(0.0, true, 1.0, 3.0, 0.4));
+    assert!(is_seek(20.0, true, 1.0, 0.5, 5.0));
+    // A stall is not a seek; going back is.
+    assert!(!is_seek(0.0, true, 1.0, 3.0, 0.4));
+    assert!(is_seek(20.0, true, 1.0, 0.5, 5.0));
+}
+
+#[test]
+fn mime_types_come_from_the_desktop_file() {
+    let m = mime_types();
+    assert!(m.iter().any(|t| t == "video/mp4"));
+    assert!(m.iter().all(|t| !t.is_empty() && !t.contains(';')));
+}

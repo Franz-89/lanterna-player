@@ -1,0 +1,107 @@
+use super::*;
+
+fn paths(len: usize) -> Vec<PathBuf> {
+    (0..len)
+        .map(|i| PathBuf::from(format!("folder/file {i}.mp4")))
+        .collect()
+}
+
+#[test]
+fn the_panel_is_never_wider_than_the_window_less_its_insets() {
+    assert_eq!(PlaylistPanel::width_for(1280.0), theme::SETTINGS_W);
+    assert_eq!(
+        PlaylistPanel::width_for(theme::AUDIO_MIN_W as f32),
+        theme::AUDIO_MIN_W as f32 - 2.0 * theme::SETTINGS_INSET
+    );
+    assert_eq!(PlaylistPanel::width_for(10.0), 0.0);
+    let mut p = PlaylistPanel::new(theme::SETTINGS_W, 400.0, paths(3), 0);
+    p.set_size(336.0, 400.0);
+    assert!(p.close_rect().right() <= 336.0);
+    assert!(p.list_rect().right() <= 336.0);
+}
+
+#[test]
+fn clips_rows_to_the_list_and_hits_the_visible_part() {
+    let mut p = PlaylistPanel::new(
+        theme::SETTINGS_W,
+        theme::SETTINGS_HEADER_H + 12.0 + ROW_H * 2.5,
+        paths(8),
+        0,
+    );
+    assert!(p.close_rect().right() <= theme::SETTINGS_W);
+    assert_eq!(p.names()[0], "file 0.mp4");
+    let list = p.list_rect();
+    let x = list.center().0;
+    assert_eq!(p.hit(x, list.y - 1.0), None);
+    assert_eq!(p.hit(x, list.y), Some(Part::File(0)));
+    assert_eq!(p.visible_row_rect(2).unwrap().h, ROW_H / 2.0);
+    assert_eq!(p.hit(x, list.bottom()), None);
+    p.scroll_by(ROW_H);
+    assert_eq!(p.hit(x, list.y), Some(Part::File(1)));
+    assert_eq!(p.visible_row_rect(0), None);
+    let (x, y) = p.close_rect().center();
+    assert_eq!(p.hit(x, y), Some(Part::Close));
+}
+
+#[test]
+fn keyboard_scrolls_and_selects_without_changing_the_current_file() {
+    let mut p = PlaylistPanel::new(
+        360.0,
+        theme::SETTINGS_HEADER_H + 12.0 + ROW_H * 3.0,
+        paths(12),
+        1,
+    );
+    assert!(!p.focus_visible);
+    p.key(PanelKey::Page(1));
+    assert_eq!(p.focus, Part::File(4));
+    assert_eq!(p.visible_row_rect(4).unwrap().h, ROW_H);
+    // Enter plays the row the keyboard is on; the playing row stays as it is.
+    assert_eq!(p.key(PanelKey::Activate), Outcome::Play(4));
+    assert_eq!(p.current, 1);
+    assert!(p.focus_visible);
+    p.key(PanelKey::End);
+    p.key(PanelKey::Line(-1));
+    assert_eq!(p.focus, Part::File(10));
+    p.key(PanelKey::Page(-1));
+    assert_eq!(p.focus, Part::File(7));
+    p.key(PanelKey::Home);
+    assert_eq!((p.focus, p.scroll), (Part::File(0), 0.0));
+    p.key(PanelKey::Tab { backwards: false });
+    assert_eq!(p.key(PanelKey::Activate), Outcome::Close);
+    p.key(PanelKey::Tab { backwards: true });
+    assert_eq!(p.focus, Part::File(0));
+    p.key(PanelKey::Tab { backwards: true });
+    assert_eq!(p.focus, Part::Close);
+    p.key(PanelKey::Tab { backwards: false });
+    assert_eq!(p.focus, Part::File(0));
+}
+
+#[test]
+fn clicking_the_playing_row_does_nothing_and_another_plays_it() {
+    let mut p = PlaylistPanel::new(360.0, 400.0, paths(5), 2);
+    assert_eq!(p.click(Part::File(2)), Outcome::None);
+    assert_eq!(p.click(Part::File(4)), Outcome::Play(4));
+    assert!(!p.focus_visible, "a click does not show the ring");
+    assert_eq!(p.click(Part::Close), Outcome::Close);
+}
+
+#[test]
+fn changing_the_playlist_reveals_its_current_row_and_invalidates_pressed_items() {
+    let mut p = PlaylistPanel::new(360.0, 180.0, paths(4), 0);
+    p.pressed = Some(Part::File(0));
+    assert!(p.replace(paths(12), 10));
+    assert_eq!(p.current, 10);
+    assert_eq!(p.focus, Part::File(10));
+    assert_eq!(p.visible_row_rect(10).unwrap().h, ROW_H);
+    assert_eq!(p.pressed, None);
+    assert!(!p.replace(paths(12), 10));
+}
+
+#[test]
+fn an_empty_list_keeps_the_close_button_as_the_only_stop() {
+    let mut p = PlaylistPanel::new(360.0, 300.0, Vec::new(), 0);
+    p.key(PanelKey::Tab { backwards: false });
+    assert_eq!(p.focus, Part::Close);
+    p.key(PanelKey::End);
+    assert_eq!(p.hit(40.0, 100.0), None);
+}

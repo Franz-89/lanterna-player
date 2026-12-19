@@ -1,0 +1,221 @@
+use std::cell::RefCell;
+
+use super::*;
+use crate::strings::{Key, Lang};
+use crate::ui::model::{AbLoop, BarView};
+use crate::ui::playlist::PlaylistPanel;
+
+/// Draws a frame of the layer (the bar with the A-B repeat, the playlist panel) over a stand-in
+/// for a video into PNG files in `dir`, to look at them. Called by `ui::render_png`, which has
+/// initialised GTK.
+pub(crate) fn render_png(dir: &str) {
+    crate::strings::set_language(crate::strings::Lang::En);
+    let (w, h) = (1280.0_f32, 720.0_f32);
+    let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
+    let view = |ab_loop| BarView {
+        has_media: true,
+        position: 150.0,
+        duration: 600.0,
+        buffered: 330.0,
+        volume: 80.0,
+        has_previous: true,
+        has_next: true,
+        ab_loop,
+        ..BarView::default()
+    };
+    let frame = |name: &str, m: &Model| {
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, w, h),
+        );
+        let cache = RefCell::new(crate::ui::paint::Cache::new());
+        draw(&Painter::new(&snap, &widget, &cache), m, w, h);
+        let node = snap.to_node().expect("something was drawn");
+        let renderer = gtk::gsk::CairoRenderer::new();
+        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+        renderer
+            .render_texture(&node, None)
+            .save_to_png(format!("{dir}/{name}-{}x{}.png", w as i32, h as i32))
+            .unwrap();
+        renderer.unrealize();
+    };
+    let model = |ab_loop| {
+        let mut m = Model {
+            wanted: true,
+            empty: false,
+            controls_t: 1.0,
+            panel_top: 47.0,
+            ..Model::default()
+        };
+        m.sync_geometry(w, h);
+        m.bar.apply_view(&view(ab_loop));
+        m
+    };
+    frame("ab-point", &model(AbLoop::Point(120.0)));
+    frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
+    // The indicator of the automatic translation, with and without the controls.
+    for (name, t) in [("controls", 1.0), ("no-controls", 0.0)] {
+        let mut m = model(AbLoop::Off);
+        m.controls_t = t;
+        m.set_working(Some(crate::strings::text(Key::TranslateWorking)));
+        // The fade-in is over a moment later.
+        std::thread::sleep(theme::WORKING_FADE + std::time::Duration::from_millis(30));
+        m.tick_working();
+        frame(&format!("working-{name}"), &m);
+    }
+    // The longest notices, the Insta360 ones, in the languages where they are longest.
+    for lang in [Lang::En, Lang::De, Lang::Ru] {
+        crate::strings::set_language(lang);
+        for (name, key) in [
+            ("preview", Key::OsdInsta360Preview),
+            ("missing-twin", Key::OsdInsta360MissingTwin),
+        ] {
+            let mut m = model(AbLoop::Off);
+            m.osd_text =
+                crate::strings::text_with(key, &[("file", "VID_20250901_103740_10_015.insv")]);
+            m.osd_alpha = 1.0;
+            m.osd_severity = Severity::Warning;
+            frame(&format!("osd-insta360-{name}-{}", lang.code()), &m);
+        }
+    }
+    crate::strings::set_language(Lang::En);
+    // One notice of each severity, and the icons four times larger.
+    for (name, severity, key) in [
+        ("info", Severity::Info, Key::ScreenshotSaved),
+        ("warning", Severity::Warning, Key::OsdInsta360MissingLens),
+        ("error", Severity::Error, Key::ErrorOpen),
+    ] {
+        let mut m = model(AbLoop::Off);
+        m.osd_text = crate::strings::text(key).to_owned();
+        m.osd_alpha = 1.0;
+        m.osd_severity = severity;
+        frame(&format!("osd-{name}"), &m);
+    }
+    let zoomed = |name: &str, size: f32, scale: f32, paint: &dyn Fn(&Painter)| {
+        let snap = gtk::Snapshot::new();
+        snap.scale(scale, scale);
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, size, size),
+        );
+        let cache = RefCell::new(crate::ui::paint::Cache::new());
+        paint(&Painter::new(&snap, &widget, &cache));
+        let node = snap.to_node().expect("something was drawn");
+        let renderer = gtk::gsk::CairoRenderer::new();
+        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+        renderer
+            .render_texture(&node, None)
+            .save_to_png(format!("{dir}/{name}.png"))
+            .unwrap();
+        renderer.unrealize();
+    };
+    zoomed("notice-icons-x4", 40.0, 4.0, &|p| {
+        let icon = theme::OSD_ICON;
+        p.fill_rrect(Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, theme::FLOATING_GLASS);
+        notice::draw_icon(p, Severity::Warning, Rect::new(3.0, 3.0, icon, icon));
+        notice::draw_icon(p, Severity::Error, Rect::new(23.0, 3.0, icon, icon));
+    });
+    // The orientation sphere at rest, turned (yaw, pitch, roll) and under the pointer.
+    let d = theme::ORIENT_SIZE;
+    for (name, yaw, pitch, roll, hot) in [
+        ("front", 0.0, 0.0, 0.0, false),
+        ("turned", 60.0, 25.0, 10.0, false),
+        ("back-hot", 180.0, -30.0, 0.0, true),
+    ] {
+        let view = OrientView {
+            yaw,
+            pitch,
+            roll,
+            fov: 100.0,
+        };
+        zoomed(&format!("orient-{name}-x4"), d, 4.0, &|p| {
+            let r = Rect::new(0.0, 0.0, d, d);
+            p.glass(r, d / 2.0, theme::GLASS);
+            orient_sphere::draw(p, r, view, hot);
+        });
+    }
+    let mut m = model(AbLoop::Off);
+    m.orient = Some(OrientView {
+        yaw: 60.0,
+        pitch: 25.0,
+        roll: 10.0,
+        fov: 100.0,
+    });
+    frame("orient", &m);
+    let mut m = model(AbLoop::Range(120.0, 300.0));
+    let names = [
+        "Holiday in Lisbon.mp4",
+        "Trailer (final cut).mkv",
+        "A very long file name that does not fit the width of the playlist panel.mp4",
+        "Concert 2024 - part 1.webm",
+        "Concert 2024 - part 2.webm",
+        "Interview.mov",
+        "Rotated phone clip.mp4",
+        "Sunset timelapse.mp4",
+        "Tutorial 01.mp4",
+        "Tutorial 02.mp4",
+        "Tutorial 03.mp4",
+        "Tutorial 04.mp4",
+    ];
+    let at = layout::panel_rect(w, h, m.panel_top, theme::SETTINGS_W);
+    let mut panel = PlaylistPanel::new(
+        at.w,
+        at.h,
+        names
+            .iter()
+            .map(|n| std::path::PathBuf::from(format!("/media/{n}")))
+            .collect(),
+        2,
+    );
+    panel.hot = Some(crate::ui::playlist::Part::File(5));
+    panel.focus_part(crate::ui::playlist::Part::File(3));
+    m.panel = Some(Panel::Playlist(panel));
+    m.panel_open = true;
+    m.panel_t = 1.0;
+    m.sync_geometry(w, h);
+    frame("playlist", &m);
+}
+
+#[test]
+fn the_working_indicator_fades_in_and_is_held_before_it_fades_out() {
+    let mut m = Model::default();
+    assert!(!m.set_working(None));
+    assert!(m.set_working(Some("Translating")));
+    assert!(
+        !m.set_working(Some("Translating")),
+        "same text, nothing to redraw"
+    );
+    // Cleared at once, it still stays for the minimum time.
+    assert!(m.set_working(None));
+    assert!(m.working.is_some());
+    let w = m.working.as_ref().unwrap();
+    assert!(w.fade_out_at.unwrap() >= w.fade_in_at + theme::WORKING_MIN_SHOW);
+    // Wanted again before it is gone: it stays.
+    assert!(m.set_working(Some("Translating")));
+    assert!(m.working.as_ref().unwrap().fade_out_at.is_none());
+}
+
+#[test]
+fn the_working_indicator_sits_above_the_subtitles_and_only_in_a_full_window() {
+    let mut m = Model {
+        wanted: true,
+        empty: false,
+        ..Model::default()
+    };
+    let (w, h) = (1280.0, 720.0);
+    let area = m.working_area(w, h).expect("room in a normal window");
+    assert_eq!(area.h, theme::WORKING_H);
+    assert!(area.bottom() < h - theme::WORKING_SUBTITLE_CLEARANCE);
+    // Raising the controls moves it up above the bar.
+    m.controls_t = 1.0;
+    assert!(m.working_area(w, h).unwrap().y < area.y);
+    // Not in the small window, nor in a window too low or too narrow.
+    assert!(m.working_area(w, 200.0).is_none());
+    assert!(m.working_area(150.0, h).is_none());
+    m.pip = true;
+    assert!(m.working_area(w, h).is_none());
+    m.pip = false;
+    m.wanted = false;
+    assert!(m.working_area(w, h).is_none());
+}
