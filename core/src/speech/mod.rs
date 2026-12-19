@@ -2,6 +2,7 @@
 //! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
 //! local chat server (`llama-server`). Starting processes and downloading belong to the app.
 
+pub mod auto_translate;
 pub mod cache;
 pub mod catalog;
 pub mod coord;
