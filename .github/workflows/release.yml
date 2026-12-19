@@ -43,6 +43,10 @@ env:
   LIBMPV_TAG: libmpv-bin-1
   LIBMPV_ASSET: lanterna-libmpv-bin-1.zip
   LIBMPV_SHA256: 537bd9feafbd091f4a01b2a93932e0b285fc82e39a7234272cb3c2d131a92710
+  # Key that signs the Flatpak commits and bundles (private key in the
+  # FLATPAK_GPG_PRIVATE_KEY secret, public key in linux/flatpak/lanterna-repo.gpg).
+  FLATPAK_GPG_FPR: 68E0187644BFA42C06520C93B92B0CDA0C43446C
+  FLATPAK_REPO_URL: https://lanternaplayer.com/flatpak/repo/
 
 jobs:
   prepare:
@@ -67,7 +71,7 @@ jobs:
             echo "::error file=linux/Cargo.toml,line=3::linux/Cargo.toml is at version '$v' but windows/Cargo.toml is at $version: bump linux/Cargo.toml too"
             bad=1
           fi
-          meta=linux/data/io.github.franz_89.Lanterna.metainfo.xml
+          meta=linux/data/io.github.franz_89.lanterna-player.metainfo.xml
           m=$(grep -m1 -o '<release version="[^"]*"' "$meta" | sed 's/.*"\(.*\)"/\1/')
           if [ "$m" != "$version" ]; then
             echo "::error file=$meta::The newest <release> in $meta is '$m' but windows/Cargo.toml is at $version: add a <release version=\"$version\"> entry on top"
@@ -258,15 +262,48 @@ jobs:
           mkdir -p "$FLATPAK_SYSTEM_DIR"
           flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
+      - name: Import the Flatpak signing key
+        shell: bash
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$FLATPAK_GPG_PRIVATE_KEY" ]; then
+            echo "::error::The FLATPAK_GPG_PRIVATE_KEY secret is missing: the Flatpak cannot be signed"
+            exit 1
+          fi
+          export GNUPGHOME="$HOME/.gnupg"
+          mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10}' | grep -qx "$FLATPAK_GPG_FPR" || {
+            echo "::error::The secret key is not $FLATPAK_GPG_FPR"
+            exit 1
+          }
+
+      # Built on branch "stable" and signed, without the action's own bundle: the
+      # next step makes it with the repository URL and key, so a bundle install
+      # also receives updates from https://lanternaplayer.com/flatpak.
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
-          manifest-path: linux/flatpak/io.github.franz_89.Lanterna.yml
+          build-bundle: false
+          branch: stable
+          gpg-sign: ${{ env.FLATPAK_GPG_FPR }}
+          manifest-path: linux/flatpak/io.github.franz_89.lanterna-player.yml
           arch: ${{ matrix.arch }}
           cache: true
-          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.lanterna-player.yml') }}
           restore-cache: true
           upload-artifact: false
+
+      - name: Make the signed bundle
+        shell: bash
+        run: |
+          flatpak build-bundle --arch=${{ matrix.arch }} \
+            --gpg-sign="$FLATPAK_GPG_FPR" \
+            --repo-url="$FLATPAK_REPO_URL" \
+            --gpg-keys=linux/flatpak/lanterna-repo.gpg \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            repo "Lanterna-$VERSION-${{ matrix.arch }}.flatpak" io.github.franz_89.lanterna-player stable
 
       - name: Record the bundle checksum
         shell: bash
@@ -519,7 +556,7 @@ jobs:
             printf '\n## macOS\n\n'
             printf '%s\n' "- \`Lanterna-$VERSION-macOS-universal.dmg\`: one app for Apple Silicon and Intel Macs, for macOS $min_macos or later. Open the disk image and drag Lanterna to Applications."
             printf '%s\n' "- The app is not notarized by Apple yet, so macOS blocks it the first time. Open Lanterna once, then go to System Settings > Privacy & Security and click \"Open Anyway\"."
-            printf '\n**Linux:** download `Lanterna-%s-x86_64.flatpak` (64-bit PCs) or `Lanterna-%s-aarch64.flatpak` (ARM) and run `flatpak install --user <file>`. It needs Flatpak with Flathub enabled, which provides the GNOME runtime.\n' "$VERSION" "$VERSION"
+            printf '\n**Linux:** install from the signed Lanterna repository, which also brings updates: `flatpak install --user https://lanternaplayer.com/flatpak/lanterna-player.flatpakref`. Or download `Lanterna-%s-x86_64.flatpak` (64-bit PCs) or `Lanterna-%s-aarch64.flatpak` (ARM) and run `flatpak install --user <file>`; it then updates from the same repository. Both need Flatpak with Flathub enabled, which provides the GNOME runtime.\n' "$VERSION" "$VERSION"
           } > "$notes"
           # A draft does not create its tag, so the tag is made first: it marks the
           # version as taken (the prepare job checks it) and pins the exact commit

@@ -45,7 +45,7 @@ const MEASURE_AUDIO_SETTLE: Duration = Duration::from_millis(400);
 /// How long after the window is painted the desktop integrations start if no video frame came.
 const DESKTOP_FALLBACK: Duration = Duration::from_secs(2);
 
-const APP_ID: &str = "io.github.franz_89.Lanterna";
+const APP_ID: &str = "io.github.franz_89.lanterna-player";
 
 /// What the running application shares between its signal handlers (main thread only).
 #[derive(Clone)]

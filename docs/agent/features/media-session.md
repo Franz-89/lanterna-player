@@ -25,7 +25,7 @@ DATA:
 - Timeline: position + duration; OS extrapolates between sends.
 CONTRACT:
 - Windows: `MediaKey` {Play, Pause, Stop, Next, Previous, Seek(secs)}; `key_of(wParam)` decodes; seek position travels in static `SEEK_MS`.
-- Linux: bus name `org.mpris.MediaPlayer2.lanterna` + `/org/mpris/MediaPlayer2`, interfaces Root and Player (XML const in media_session.rs); methods Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition, OpenUri; properties Volume (0-1.3), Rate (0.5-2.0), Position, Can*; signal `Seeked`. Flatpak needs `--own-name=org.mpris.MediaPlayer2.lanterna` in linux/flatpak/io.github.franz_89.Lanterna.yml. Track ids `/io/github/franz_89/Lanterna/track/{n}`.
+- Linux: bus name `org.mpris.MediaPlayer2.lanterna` + `/org/mpris/MediaPlayer2`, interfaces Root and Player (XML const in media_session.rs); methods Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition, OpenUri; properties Volume (0-1.3), Rate (0.5-2.0), Position, Can*; signal `Seeked`. Flatpak needs `--own-name=org.mpris.MediaPlayer2.lanterna` in linux/flatpak/io.github.franz_89.lanterna-player.yml. Track ids `/io/github/franz_89/lanterna_player/track/{n}`.
 - macOS: `MPRemoteCommandCenter` (play, pause, toggle, next, previous, changePlaybackPosition, skip ±10 s) + `MPNowPlayingInfoCenter`.
 - Cover files (Linux): `$XDG_CACHE/Lanterna/mpris/`.
 RULES:

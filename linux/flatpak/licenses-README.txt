@@ -1,5 +1,5 @@
 libmpv for Lanterna (Flatpak), built by flatpak-builder from unmodified source releases (official URLs below,
-SHA-256 or commit checked by the manifest linux/flatpak/io.github.franz_89.Lanterna.yml). Each library is a shared
+SHA-256 or commit checked by the manifest linux/flatpak/io.github.franz_89.lanterna-player.yml). Each library is a shared
 library in /app/lib of the Flatpak; mpv is built with -Dgpl=false and FFmpeg without --enable-gpl and
 --enable-nonfree, so the set is LGPL-2.1-or-later as a whole. You may replace any of them with your own build:
 change the module in the manifest and rebuild, or put your own libmpv.so.2 first in LD_LIBRARY_PATH.

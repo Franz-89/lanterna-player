@@ -28,7 +28,7 @@ RULES:
 - Downloads over HTTPS, archives `.tar.gz` unpacked with `tar`; Linux x86_64 and aarch64 engines are pinned in the catalog.
 - Children die with the app through `PR_SET_PDEATHSIG` (`procs.rs`): fires when the spawning thread exits, so the worker thread that spawned a server must outlive it or kill it first (workers kill their server when they finish).
 - Local server security is the shared one: loopback host, random `--api-key` for llama, `confirm_port_is_ours` (300 ms settle), 3 port attempts; 401/403/404 are final.
-- `keyring.rs` deletes leftover items of schema `io.github.franz_89.Lanterna.TranslationKey` once (`clear_all`); in debug builds only a schema named by `LANTERNA_DEBUG_LEGACY_KEY_SCHEMA` (starting with the real name plus `.Test`) is cleaned.
+- `keyring.rs` deletes leftover items of schema `io.github.franz_89.lanterna-player.TranslationKey` once (`clear_all`); in debug builds only a schema named by `LANTERNA_DEBUG_LEGACY_KEY_SCHEMA` (starting with the real name plus `.Test`) is cleaned.
 GOTCHAS:
 - `e2e.rs` and `translate_e2e.rs` are ignored tests against a real or mock server: run with `cargo test e2e -- --ignored`; they need `LANTERNA_WHISPER_SERVER`/`LANTERNA_LLAMA_SERVER`, `LANTERNA_MODELS_DIR` and a sample file.
 - Dialogs asked from workers wait on a reply channel (`await_reply`) that a stop or a file change cancels; never block the main loop on it.

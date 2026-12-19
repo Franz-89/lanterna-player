@@ -7,7 +7,7 @@ they are licensed under the GNU Lesser General Public License, version 2.1 or (a
 later version (LGPL-2.1-or-later); mpv is built with -Dgpl=false and FFmpeg without any GPL or
 non-free component. The full licence texts are in the "licenses" folder next to this file
 (licenses/README.txt describes them and lists the build flags; the manifest is
-linux/flatpak/io.github.franz_89.Lanterna.yml in Lanterna's repository).
+linux/flatpak/io.github.franz_89.lanterna-player.yml in Lanterna's repository).
 
 Components built into this Flatpak
 ----------------------------------

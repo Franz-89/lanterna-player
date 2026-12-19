@@ -23,7 +23,7 @@ fn sandbox_and_host_mounts_give_the_document_id() {
         ("Cd34", Path::new("clip.mkv"))
     );
     let (id, rest) = document_id(
-        Path::new("/run/user/1000/doc/by-app/io.github.franz_89.Lanterna/Ef56/folder/clip.mkv"),
+        Path::new("/run/user/1000/doc/by-app/io.github.franz_89.lanterna-player/Ef56/folder/clip.mkv"),
         Path::new(RUNTIME),
     )
     .unwrap();
