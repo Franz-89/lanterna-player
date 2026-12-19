@@ -10,6 +10,7 @@ description = "Shared UI foundation for Lanterna on Windows"
 test-support = []
 
 [dependencies]
+lanterna-core = { path = "../../core" }
 log = { version = "0.4.35", features = ["std"] }
 windows-core = "0.101"
 windows-numerics = "0.101"

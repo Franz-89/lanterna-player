@@ -30,6 +30,7 @@ mod recent;
 mod settings;
 mod sync;
 mod thumbnail;
+mod ui_language;
 mod view360;
 
 pub mod cast;
@@ -48,6 +49,7 @@ pub use recent::*;
 pub use settings::*;
 pub use speech_ctl::*;
 pub use thumbnail::*;
+pub use ui_language::*;
 pub use view360::*;
 
 uniffi::setup_scaffolding!();

@@ -273,5 +273,7 @@ pub fn default_dirs() -> Dirs {
     Dirs { config_dir, data_dir }
 }
 
+pub mod ui_language;
+
 #[cfg(test)]
 mod tests;
