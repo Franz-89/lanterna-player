@@ -8,7 +8,7 @@ use super::layout::CHECK_SIZE;
 use super::layout::CHECK_PAD;
 use super::layout::CHECK_GAP;
 use super::layout::BACKGROUND;
-use lanterna_kit::controls::{draw_control_frame, draw_honey_face};
+use lanterna_kit::controls::{draw_control_frame, draw_honey_face, interaction_highlight};
 use lanterna_kit::gfx::Canvas;
 use lanterna_kit::theme::{self};
 use lanterna_kit::util::Rect;
@@ -51,10 +51,8 @@ pub(crate) fn draw(
             }
         } else {
             draw_control_frame(c, *r, false);
-            if look.pressed {
-                c.fill_rrect(*r, theme::CONTROL_RADIUS, theme::PRESSED_BG);
-            } else if look.hot {
-                c.fill_rrect(*r, theme::CONTROL_RADIUS, theme::HOVER_BG);
+            if let Some(bg) = interaction_highlight(look.hot, look.pressed) {
+                c.fill_rrect(*r, theme::CONTROL_RADIUS, bg);
             }
             c.text(&labels[i], *r, &c.fonts.button, theme::TEXT);
             if look.focused {
@@ -70,10 +68,8 @@ pub(crate) fn draw_check(c: &Canvas, r: Rect, label: &str, ticked: bool, look: L
     let radius = 4.0;
     c.fill_rrect(mark, radius, if ticked { theme::WARM } else { theme::BUTTON_BG });
     c.stroke_rrect(mark, radius, c.hairline(), theme::BUTTON_BORDER);
-    if look.pressed {
-        c.fill_rrect(mark, radius, theme::PRESSED_BG);
-    } else if look.hot {
-        c.fill_rrect(mark, radius, theme::HOVER_BG);
+    if let Some(bg) = interaction_highlight(look.hot, look.pressed) {
+        c.fill_rrect(mark, radius, bg);
     }
     if ticked {
         let (x, y) = (mark.x, mark.y);

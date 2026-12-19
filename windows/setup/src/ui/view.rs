@@ -84,13 +84,7 @@ pub(super) struct Interaction {
 
 impl Interaction {
     fn highlight(&self, id: Id) -> Option<Color> {
-        if self.pressed == Some(id) {
-            Some(theme::PRESSED_BG)
-        } else if self.hot == Some(id) {
-            Some(theme::HOVER_BG)
-        } else {
-            None
-        }
+        lanterna_kit::controls::interaction_highlight(self.hot == Some(id), self.pressed == Some(id))
     }
 }
 

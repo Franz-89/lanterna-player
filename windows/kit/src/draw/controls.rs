@@ -5,6 +5,17 @@ use crate::theme::{self, Color};
 use crate::util::Rect;
 use crate::widgets::glyph;
 
+/// The fill of an interactive element: pressed wins over hovered, `None` when neither.
+pub fn interaction_highlight(hot: bool, pressed: bool) -> Option<Color> {
+    if pressed {
+        Some(theme::PRESSED_BG)
+    } else if hot {
+        Some(theme::HOVER_BG)
+    } else {
+        None
+    }
+}
+
 pub fn draw_lantern(c: &Canvas, cx: f32, cy: f32, s: f32) -> Result<()> {
     draw_lantern_with_glow(c, cx, cy, s, 1.0)
 }
