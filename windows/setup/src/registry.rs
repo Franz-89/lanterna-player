@@ -124,7 +124,7 @@ pub struct Registry {
     prefix: String,
 }
 
-struct Key(HKEY);
+pub(crate) struct Key(HKEY);
 
 impl Drop for Key {
     fn drop(&mut self) {
