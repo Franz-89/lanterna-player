@@ -6,25 +6,42 @@ import AppKit
 final class ControlsView: NSView {
     /// What assistive technology sees of the picture; the first subview, so it comes first in reading order.
     let videoArea = VideoAreaView()
+    /// The cover and the text of an audio file; only in the audio window.
+    let audio = AudioView()
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
     let osd = OSDView()
+    /// "Casting to <TV> · state", while the window is a remote control for a TV.
+    let castStatus = CastStatusView()
+    /// "Translating subtitles…", above the subtitle area, while an automatic translation is catching up.
+    let working = WorkingView()
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
-    /// The 360 compass (hidden for flat video), top right.
-    let compass = CompassView()
+    /// The 360 orientation sphere (hidden for flat video), top right. Named `compass` for what it replaced.
+    let compass = OrientSphereView()
 
     /// Whether the bars are shown (the target of the fade, not its current opacity).
     private(set) var isShown = false
     /// How far the settings panel is shown (0 to 1): the bar, messages, tooltip and compass lay out in what
     /// it leaves of the width, and the bar dims.
     private(set) var settingsProgress: CGFloat = 0
+    /// False while the wide shortcuts panel is shown: it covers the video, which keeps its width.
+    private var settingsReservesSpace = true
+    private var layoutProgress: CGFloat { settingsReservesSpace ? settingsProgress : 0 }
 
     /// Whether the compact Picture-in-Picture layout is on: the compact bar, no title, no compass.
     private(set) var isPip = false
 
+    /// Whether an audio file is open: the cover and text replace the picture, the title bar text and the
+    /// compass go, and the bar stays.
+    private(set) var isAudio = false
+    /// Audio in the small window: the bar sits beside the cover (fullscreen keeps the normal bar).
+    private(set) var isAudioCompact = false
+    /// How far below the window's top the audio layout area starts: the title bar's height.
+    private var audioInset: CGFloat = 0
+
     /// Width of the area left of the settings panel.
-    var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: settingsProgress) }
+    var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: layoutProgress) }
 
     private var shownAlpha: CGFloat { isShown ? SettingsLayout.barDim(progress: settingsProgress) : 0 }
 
@@ -33,7 +50,8 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, topBar, bottomBar, compass, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, topBar, bottomBar, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        audio.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
         compass.alphaValue = 0
@@ -52,24 +70,52 @@ final class ControlsView: NSView {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         videoArea.frame = bounds
+        if isAudio {
+            audio.place(client: CGSize(width: w, height: h - audioInset), inset: audioInset, compact: isAudioCompact)
+        }
         bottomBar.frame = barFrame()
-        compass.frame.origin = CompassGeometry.origin(containerWidth: contentWidth)
+        compass.frame.origin = OrientGeometry.origin(containerWidth: contentWidth)
         placeOSD()
+        placeCastStatus()
+        placeWorking()
         glyph.frame.origin = CGPoint(x: ((contentWidth - Theme.glyphSurface) / 2).rounded(), y: ((h - Theme.glyphSurface) / 2).rounded())
     }
 
     func setPip(_ on: Bool) {
         guard on != isPip else { return }
         isPip = on
-        topBar.isHidden = on
-        bottomBar.setMode(on ? .pip : .full)
-        if on { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
+        topBar.isHidden = on || isAudio
+        bottomBar.setMode(on ? .pip : isAudioCompact ? .audio : .full)
+        if on || isAudio { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
         layoutChildren()
     }
 
+    /// Turns the audio layout on or off. `compact` is the small window (the bar beside the cover); `topInset` is
+    /// the height of the title bar, above the layout area.
+    func setAudio(_ on: Bool, compact: Bool, topInset: CGFloat) {
+        guard on != isAudio || compact != isAudioCompact || topInset != audioInset else { return }
+        isAudio = on
+        isAudioCompact = on && compact
+        audioInset = on ? topInset : 0
+        audio.isHidden = !on
+        topBar.isHidden = on || isPip
+        bottomBar.setMode(isPip ? .pip : isAudioCompact ? .audio : .full)
+        if on { compass.alphaValue = 0 } else if isShown && !isPip { compass.alphaValue = 1 }
+        layoutChildren()
+    }
+
+    /// The interface language changed: the accessibility names of the controls are set again.
+    func refreshLanguage() {
+        bottomBar.refreshLanguage()
+        compass.refreshLanguage()
+        videoArea.refreshLanguage()
+    }
+
     /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
-    func setSettingsProgress(_ progress: CGFloat) {
+    func setSettingsProgress(_ progress: CGFloat, reservesSpace: Bool = true) {
         settingsProgress = progress
+        settingsReservesSpace = reservesSpace
+        audio.alphaValue = SettingsLayout.barDim(progress: progress)
         layoutChildren()
         if isShown { bottomBar.alphaValue = shownAlpha }
     }
@@ -83,15 +129,19 @@ final class ControlsView: NSView {
                 x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.pipBarMargin - Theme.pipBarH,
                 width: width, height: Theme.pipBarH)
         }
-        let width = SettingsLayout.barWidth(client: bounds.width, progress: settingsProgress)
+        if isAudioCompact {
+            return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - audioInset))
+                .offsetBy(dx: 0, dy: audioInset)
+        }
+        let width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)
     }
 
     /// Shows a message in the OSD capsule, placed clear of the title.
-    func showOSD(_ text: String, hold: TimeInterval) {
-        osd.show(text, hold: hold, maxWidth: contentWidth - 16)
+    func showOSD(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil) {
+        osd.show(text, severity: severity, hold: hold, maxWidth: contentWidth - 16)
         placeOSD()
     }
 
@@ -100,8 +150,36 @@ final class ControlsView: NSView {
     private func placeOSD() {
         let x = ((contentWidth - Theme.osdW) / 2).rounded()
         let pillLeft = (contentWidth - osd.pillWidth) / 2
-        let collides = isShown && !isPip && topBar.titleEnd + 12 > pillLeft
+        let collides = isShown && !isPip && !isAudio && topBar.titleEnd + 12 > pillLeft
         osd.frame.origin = CGPoint(x: x, y: isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop)
+    }
+
+    /// Sets the permanent cast line (empty hides it).
+    func setCastStatus(_ text: String) {
+        castStatus.set(text, maxWidth: min(contentWidth - 16, Theme.osdW))
+        placeCastStatus()
+    }
+
+    private func placeCastStatus() {
+        guard !castStatus.isHidden else { return }
+        castStatus.set(castStatus.text, maxWidth: min(contentWidth - 16, Theme.osdW))
+        castStatus.frame.origin = CGPoint(
+            x: ((contentWidth - Theme.osdW) / 2).rounded(), y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio))
+    }
+
+    /// The core says whether the translation indicator is needed.
+    func setWorking(_ on: Bool) {
+        working.setText(Strings.text(.translateWorking))
+        working.setWanted(on)
+    }
+
+    /// The indicator goes above the subtitles (and above the bar while it is shown), where the window leaves room for it.
+    private func placeWorking() {
+        working.setText(Strings.text(.translateWorking))
+        working.place(
+            area: WorkingGeometry.area(
+                contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, audio: isAudio,
+                hasMedia: videoArea.hasMedia))
     }
 
     /// Whether `point` (in this view's coordinates) is on the bar, which is also where the pointer
@@ -109,7 +187,7 @@ final class ControlsView: NSView {
     func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
 
     /// Whether `point` is on the compass (which also keeps the controls from hiding).
-    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !isPip && !compass.isHidden && compass.frame.contains(point) }
+    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !isPip && !isAudio && !compass.isHidden && compass.frame.contains(point) }
 
     // MARK: Showing and hiding
 
@@ -118,13 +196,14 @@ final class ControlsView: NSView {
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
+        placeWorking()
         if !shown { tooltip.hide() }
         compass.setControlsShown(shown)
         if osd.isActive { placeOSD() }
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shownAlpha
-            compass.alphaValue = shown && !isPip ? 1 : 0
+            compass.alphaValue = shown && !isPip && !isAudio ? 1 : 0
             return
         }
         let duration = shown ? Theme.fadeIn : Theme.fadeOut
@@ -134,7 +213,7 @@ final class ControlsView: NSView {
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().alphaValue = shownAlpha
-            compass.animator().alphaValue = shown && !isPip ? 1 : 0
+            compass.animator().alphaValue = shown && !isPip && !isAudio ? 1 : 0
         }
         // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.
         let slide = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in

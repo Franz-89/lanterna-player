@@ -121,6 +121,9 @@ pub enum HwEncoder {
     Vaapi,
     /// The Windows Media Foundation encoder of the GPU (`h264_mf`, `hevc_mf`).
     MediaFoundation,
+    /// Apple VideoToolbox, the encoder of the GPU or media engine of a Mac (`h264_videotoolbox`,
+    /// `hevc_videotoolbox`): the only hardware one there.
+    VideoToolbox,
     /// x264 on the CPU (`libx264`, H.264 only): in GPL builds of FFmpeg such as RPM Fusion's.
     Libx264,
     /// Cisco's OpenH264 on the CPU (`libopenh264`, H.264 only): in Fedora's own FFmpeg.
@@ -128,9 +131,17 @@ pub enum HwEncoder {
 }
 
 impl HwEncoder {
-    /// Order of preference: AMF, NVENC, VA-API, Media Foundation, then the software encoders.
-    pub const PREFERRED: [HwEncoder; 6] =
-        [HwEncoder::Amf, HwEncoder::Nvenc, HwEncoder::Vaapi, HwEncoder::MediaFoundation, HwEncoder::Libx264, HwEncoder::OpenH264];
+    /// Order of preference: AMF, NVENC, VA-API, Media Foundation, VideoToolbox, then the software
+    /// encoders (each build of `ffmpeg` has the ones of its own platform only).
+    pub const PREFERRED: [HwEncoder; 7] = [
+        HwEncoder::Amf,
+        HwEncoder::Nvenc,
+        HwEncoder::Vaapi,
+        HwEncoder::MediaFoundation,
+        HwEncoder::VideoToolbox,
+        HwEncoder::Libx264,
+        HwEncoder::OpenH264,
+    ];
 
     /// The FFmpeg encoder name for `codec`. The software encoders only make H.264 ([`HwEncoder::makes`]).
     pub fn ffmpeg_name(self, codec: OutVideo) -> &'static str {
@@ -143,6 +154,8 @@ impl HwEncoder {
             (HwEncoder::Vaapi, OutVideo::Hevc) => "hevc_vaapi",
             (HwEncoder::MediaFoundation, OutVideo::H264) => "h264_mf",
             (HwEncoder::MediaFoundation, OutVideo::Hevc) => "hevc_mf",
+            (HwEncoder::VideoToolbox, OutVideo::H264) => "h264_videotoolbox",
+            (HwEncoder::VideoToolbox, OutVideo::Hevc) => "hevc_videotoolbox",
             (HwEncoder::Libx264, _) => "libx264",
             (HwEncoder::OpenH264, _) => "libopenh264",
         }
@@ -191,35 +204,44 @@ pub struct EncoderCaps {
     pub x264: HwSupport,
     /// `libopenh264` (H.264 only).
     pub openh264: HwSupport,
+    /// Apple VideoToolbox.
+    pub vt: HwSupport,
 }
 
 impl EncoderCaps {
     /// Caps of the Windows encoders; the union fields are worked out here.
     pub const fn new(amf: HwSupport, nvenc: HwSupport, mf: HwSupport) -> EncoderCaps {
-        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE)
+        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE)
     }
 
     /// Caps of the Linux encoders (VA-API and the two software ones).
     pub const fn linux(vaapi: HwSupport, x264: HwSupport, openh264: HwSupport) -> EncoderCaps {
-        EncoderCaps::from_parts(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vaapi, x264, openh264)
+        EncoderCaps::from_parts(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vaapi, x264, openh264, HwSupport::NONE)
+    }
+
+    /// Like [`EncoderCaps::new`] with the VideoToolbox result too (a Mac).
+    pub const fn with_videotoolbox(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vt: HwSupport) -> EncoderCaps {
+        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vt)
     }
 
     /// The same caps with `encoder` set to `support`.
     pub const fn with(self, encoder: HwEncoder, support: HwSupport) -> EncoderCaps {
-        let (mut amf, mut nvenc, mut mf, mut vaapi, mut x264, mut openh264) = (self.amf, self.nvenc, self.mf, self.vaapi, self.x264, self.openh264);
+        let (mut amf, mut nvenc, mut mf, mut vaapi, mut x264, mut openh264, mut vt) =
+            (self.amf, self.nvenc, self.mf, self.vaapi, self.x264, self.openh264, self.vt);
         match encoder {
             HwEncoder::Amf => amf = support,
             HwEncoder::Nvenc => nvenc = support,
             HwEncoder::Vaapi => vaapi = support,
             HwEncoder::MediaFoundation => mf = support,
+            HwEncoder::VideoToolbox => vt = support,
             HwEncoder::Libx264 => x264 = support,
             HwEncoder::OpenH264 => openh264 = support,
         }
-        EncoderCaps::from_parts(amf, nvenc, mf, vaapi, x264, openh264)
+        EncoderCaps::from_parts(amf, nvenc, mf, vaapi, x264, openh264, vt)
     }
 
-    const fn from_parts(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vaapi: HwSupport, x264: HwSupport, openh264: HwSupport) -> EncoderCaps {
-        let all = [amf, nvenc, mf, vaapi, x264, openh264];
+    const fn from_parts(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vaapi: HwSupport, x264: HwSupport, openh264: HwSupport, vt: HwSupport) -> EncoderCaps {
+        let all = [amf, nvenc, mf, vaapi, x264, openh264, vt];
         let (mut h264, mut hevc, mut hevc_10bit) = (false, false, false);
         let mut i = 0;
         while i < all.len() {
@@ -228,7 +250,7 @@ impl EncoderCaps {
             hevc_10bit |= all[i].hevc_10bit;
             i += 1;
         }
-        EncoderCaps { h264, hevc, hevc_10bit, amf, nvenc, mf, vaapi, x264, openh264 }
+        EncoderCaps { h264, hevc, hevc_10bit, amf, nvenc, mf, vaapi, x264, openh264, vt }
     }
 
     pub fn support(&self, encoder: HwEncoder) -> HwSupport {
@@ -237,6 +259,7 @@ impl EncoderCaps {
             HwEncoder::Nvenc => self.nvenc,
             HwEncoder::Vaapi => self.vaapi,
             HwEncoder::MediaFoundation => self.mf,
+            HwEncoder::VideoToolbox => self.vt,
             HwEncoder::Libx264 => self.x264,
             HwEncoder::OpenH264 => self.openh264,
         }

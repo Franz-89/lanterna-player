@@ -3,12 +3,22 @@ import Foundation
 /// The commands of the menu bar that depend on what is loaded.
 enum MenuCommand: CaseIterable {
     case about, settings, open, close
+    /// "Scorciatoie da tastiera" (F1): the panel that lists the keys.
+    case shortcuts
     case playPause, seekForward, seekBack, nextFile, previousFile, nextChapter, previousChapter
     case speedUp, speedDown, speedReset
     case audioTracks, volumeUp, volumeDown, mute
     case loadSubtitles
     /// The "Velocità" and "Rapporto d'aspetto" submenus, "Sempre in primo piano" and File > "Apri recenti".
     case speedMenu, aspectMenu, alwaysOnTop, recentMenu
+    /// The "Trasmetti alla TV" submenu: a TV needs a file to show.
+    case castMenu
+    /// Playback > "Ripetizione" (the submenu) and the key that cycles the modes.
+    case repeatMenu, cycleRepeat
+    /// Playback > the A-B repeat (B), "Casuale" and the playlist panel (⌘P).
+    case repeatAb, shuffle, playlist
+    /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
+    case fillScreen, rotateMenu
     case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
@@ -18,7 +28,7 @@ enum MenuCommand: CaseIterable {
     var usesBareKey: Bool {
         switch self {
         case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
-             .volumeUp, .volumeDown, .resetView, .pictureInPicture:
+             .volumeUp, .volumeDown, .resetView, .pictureInPicture, .shortcuts, .repeatAb, .fillScreen:
             true
         default:
             false
@@ -40,6 +50,12 @@ struct MenuContext: Equatable {
     var playerWindowIsKey = true
     /// Whether the window is the small Picture-in-Picture one.
     var pip = false
+    /// An audio file is open: the features that need a picture are off.
+    var audio = false
+    /// The video has a length, so a stretch of it can loop.
+    var canRepeatAb = false
+    /// Files in the playlist.
+    var playlistCount = 0
 }
 
 enum MenuRules {
@@ -47,11 +63,21 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
         case .alwaysOnTop: return !c.pip
-        case .about, .open, .close, .fullscreen, .recentMenu, .settings: return true
-        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute, .loadSubtitles,
-             .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .speedMenu, .aspectMenu:
+        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
+        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute,
+             .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
-        case .resetView: return c.hasMedia && c.is360
+        // Subtitle files only go on a video (audio files show no subtitles).
+        case .loadSubtitles: return c.hasMedia && !c.audio
+        // Picture-in-Picture, the 360 view, the aspect ratio and the screenshot need a picture.
+        case .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .aspectMenu:
+            return c.hasMedia && !c.audio
+        case .resetView: return c.hasMedia && !c.audio && c.is360
+        // The crop and the rotation are for flat video: a 360 video has its own view.
+        case .fillScreen, .rotateMenu: return c.hasMedia && !c.audio && !c.is360
+        case .repeatAb: return c.hasMedia && c.canRepeatAb
+        case .shuffle: return c.hasMedia && c.playlistCount > 1
+        case .playlist: return c.hasMedia && c.playlistCount > 0 && !c.pip
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0

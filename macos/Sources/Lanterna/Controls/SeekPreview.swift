@@ -21,7 +21,11 @@ final class SeekPreview {
         loader = ThumbnailLoader(queue: DispatchQueue(label: "lanterna.thumbnails", qos: .userInitiated)) { secs in
             try source.image(at: secs)
         }
-        loader.onImage = { [weak tooltip] image in tooltip?.setImage(image) }
+        loader.onImage = { [weak self, weak tooltip] image in
+            // Thumbnails of a 360 camera file are a piece of the picture in their own shape.
+            if image.height > 0 { self?.aspect = CGFloat(image.width) / CGFloat(image.height) }
+            tooltip?.setImage(image)
+        }
         loader.onUnsupported = { [weak self] in self?.dropThumbnails() }
     }
 
@@ -34,9 +38,16 @@ final class SeekPreview {
         tooltip.setImage(nil)
         path = info?.path
         duration = info?.duration ?? 0
-        hasVideo = (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
-        if let info, hasVideo { aspect = CGFloat(info.videoWidth) / CGFloat(info.videoHeight) }
+        // An audio file shows the time only, even with a cover (no frames to preview).
+        hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
+        if let info, hasVideo { aspectChanged(info) }
         sourceBox.path = path
+    }
+
+    /// The picture is shown turned: the thumbnails take its new shape.
+    func aspectChanged(_ info: MediaInfo) {
+        let size = info.displaySize
+        if size.height > 0 { aspect = size.width / size.height }
     }
 
     /// The pointer is at `fraction` of the seek bar; `anchorX` and `barTop` are in the tooltip's

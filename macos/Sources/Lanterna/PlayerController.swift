@@ -19,9 +19,20 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onError: ((String) -> Void)?
     /// The 360 mode of the current file changed after loading (see `setProjection`).
     var onProjection: ((Projection) -> Void)?
+    /// The user asked to seek (the bar, the keys, the menu, a chapter): from here on the position is real progress.
+    var onUserSeek: (() -> Void)?
+    /// An Insta360 file plays slowly and has no LRV preview to fall back to.
+    var onSlow: (() -> Void)?
+    /// The track list of the loaded file changed (a subtitle track was added or removed).
+    var onTracks: (([Track]) -> Void)?
 
     private(set) var player: Player?
     private(set) var settings: Settings?
+    /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
+    weak var cast: CastController?
+    /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
+    var speech: SpeechUI?
+    var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
     private let lock = NSLock()
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
@@ -40,7 +51,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
     func updateSettings(_ new: Settings) {
+        let levelChanged = settings?.levelHorizon != new.levelHorizon
         settings = new
+        speech?.settingsChanged(new)
+        if levelChanged {
+            NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
+        }
         run("update settings") { try $0.updateSettings(settings: new) }
         do {
             try saveSettings(settings: new, dir: defaultDirs().configDir)
@@ -50,6 +66,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func open(_ path: String) throws {
+        // Another file: the TV stops and the new file plays here.
+        cast?.leaveForNewFile()
+        speech?.opening()
         try player?.open(path: path)
     }
 
@@ -81,17 +100,50 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         }
     }
 
-    func togglePause() { run("toggle pause") { try $0.togglePause() } }
-    func setMuted(_ muted: Bool) { run("mute") { try $0.setMuted(muted: muted) } }
-    func setVolume(_ volume: Double) { runKeyed("volume") { try $0.setVolume(volume: volume) } }
+    func togglePause() {
+        if let casting { return casting.togglePause() }
+        run("toggle pause") { try $0.togglePause() }
+    }
+    func play() {
+        if let casting { return casting.play() }
+        run("play") { try $0.setPaused(paused: false) }
+    }
+    func pause() {
+        if let casting { return casting.pause() }
+        run("pause") { try $0.setPaused(paused: true) }
+    }
+    func setMuted(_ muted: Bool) {
+        if let casting { return casting.setMuted(muted) }
+        run("mute") { try $0.setMuted(muted: muted) }
+    }
+    func setVolume(_ volume: Double) {
+        if let casting { return casting.setVolume(volume) }
+        runKeyed("volume") { try $0.setVolume(volume: volume) }
+    }
     func seek(to seconds: Double, precision: SeekPrecision) {
+        if let casting {
+            // The TV jumps once, when the knob is released: the keyframe seeks of a drag stay on the bar.
+            if precision == .exact { casting.seek(to: seconds) }
+            return
+        }
+        onUserSeek?()
         runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
     }
-    func selectSubtitle(_ id: Int64?) { run("subtitle track") { try $0.selectSubtitle(id: id) } }
+    func selectSubtitle(_ id: Int64?) {
+        // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
+        speech?.userChoseSubtitle()
+        run("subtitle track") { try $0.selectSubtitle(id: id) }
+        cast?.tracksChanged()
+    }
     /// Moves to the next or previous file of the folder.
-    func stepFile(forward: Bool) {
+    /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
+    /// folder) must carry on.
+    func stepFile(forward: Bool, play: Bool = false) {
+        cast?.leaveForNewFile()
+        speech?.opening()
         run("change file") { player in
-            _ = forward ? try player.nextInFolder() : try player.previousInFolder()
+            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+            if changed, play { try player.setPaused(paused: false) }
         }
     }
     /// `(index, count)` of the current file in its folder (index from 0), if known.
@@ -148,6 +200,14 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onPlaybackRestarted() {}
+
+    func onSlowPlayback() {
+        DispatchQueue.main.async { [self] in onSlow?() }
+    }
+
+    func onTracksChanged(tracks: [Track]) {
+        DispatchQueue.main.async { [self] in onTracks?(tracks) }
+    }
 
     func onProjectionChanged(projection: Projection) {
         DispatchQueue.main.async { [self] in onProjection?(projection) }

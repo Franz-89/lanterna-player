@@ -22,12 +22,17 @@ fn ffmpeg() -> PathBuf {
     {
         root().join("vendor").join("libmpv").join("ffmpeg.exe")
     }
-    // Outside Windows there is no bundled ffmpeg: use the one on PATH.
-    #[cfg(not(windows))]
+    // On Linux there is no bundled ffmpeg: use the one on PATH. On a Mac these tests skip themselves:
+    // the app ships its own ffmpeg and Homebrew's differs in the subtitle and HDR output they check.
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         std::env::var_os("PATH")
             .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
             .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("ffmpeg-not-used-on-macos")
     }
 }
 

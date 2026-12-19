@@ -39,6 +39,12 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     fileprivate let sphere = SpherePass()
     /// Size of the current video, from the main thread.
     fileprivate var videoSize = CGSize.zero
+    /// The "Level horizon" setting, as the last notification said (read by the dual-fisheye pass).
+    fileprivate var levelHorizon: Bool {
+        get { frameLock.withLock { _levelHorizon } }
+        set { frameLock.withLock { _levelHorizon = newValue } }
+    }
+    private var _levelHorizon = true
     private let frameLock = NSCondition()
     private var frameReady = true
     private var sphereObserver: Any?
@@ -78,6 +84,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         sphereObserver = NotificationCenter.default.addObserver(forName: .lanternaSphereChanged, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
             if let size = note.userInfo?["videoSize"] as? CGSize { videoSize = size }
+            if let level = note.userInfo?["levelHorizon"] as? Bool { levelHorizon = level }
             layer?.setNeedsDisplay()
         }
     }
@@ -331,14 +338,14 @@ final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            let projection = player.projection()
+            let projection = player.shownProjection()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending
             // A frame consumed during the check was not shown: render it (mpv redraws it) now.
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
-            if projection.kind == .equirectangular, renderer.sphere.prepare(video: renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize, float: edr) {
+            if projection.isSphere, renderer.sphere.prepare(video: renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize, float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere
@@ -353,7 +360,9 @@ final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
                     pass.draw(
-                        .init(view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV),
+                        .init(
+                            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
+                            lenses: projection.lenses, level: renderer.levelHorizon),
                         width: width, height: height)
                 }
             } else {

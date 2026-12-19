@@ -40,18 +40,24 @@ macro_rules! require_samples {
     };
 }
 
+/// The `ffmpeg` of the tests: the one `LANTERNA_FFMPEG` names, the one the Windows build ships in
+/// `vendor/libmpv`, else the first `ffmpeg` on `PATH` (Homebrew on a Mac). A path that does not exist when
+/// there is none, so the tests that need it skip themselves.
 fn ffmpeg() -> PathBuf {
-    #[cfg(windows)]
-    {
-        repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
+    if let Some(path) = std::env::var_os("LANTERNA_FFMPEG").map(PathBuf::from).filter(|p| p.is_file()) {
+        return path;
     }
-    // Outside Windows there is no bundled ffmpeg: use the one on PATH.
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("PATH")
-            .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
-            .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+    let vendored = repo_root().join("vendor").join("libmpv").join("ffmpeg.exe");
+    if vendored.is_file() {
+        return vendored;
     }
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .unwrap_or(vendored)
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -24,11 +24,38 @@ import Testing
     }
 
     @Test func contextMenuKeepsTheWindowsOrder() {
-        let titles = MenuModel.contextMenu(playing()).map { $0.title ?? "-" }
-        #expect(titles == [
-            "Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°", "-",
-            "Sempre in primo piano", "Picture-in-Picture", "-", "Apri…", "Impostazioni…", "Informazioni su Lanterna",
+        let menu = MenuModel.contextMenu(playing())
+        #expect(menu.map { $0.title ?? "-" } == [
+            "Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu, "-",
+            "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", "Apri…", "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
         ])
+        // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
+        #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
+            Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
+        ])
+        #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [
+            Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
+        ])
+    }
+
+    @Test func theFirstLevelHasNoMoreEntriesThanBefore() {
+        // Eleven entries, like Windows, in three groups.
+        #expect(MenuModel.contextMenu(playing()).filter { $0 != .separator }.count == 11)
+    }
+
+    @Test func videoEntriesAreOffForAnAudioFileButTheMenuStaysInPlace() {
+        let menu = MenuModel.contextMenu(playing { $0.isAudioFile = true })
+        let video = submenu(menu, Strings.videoMenu)
+        #expect(video?.enabled == false)
+        #expect(video?.items.count == 6)
+        #expect(submenu(menu, Strings.playbackMenu)?.enabled == true)
+    }
+
+    @Test func screenshotShowsItsKey() {
+        let video = submenu(MenuModel.contextMenu(playing()), Strings.videoMenu)
+        guard case .item(.screenshot, _, _, let enabled, let key)? = video?.items.last else { Issue.record("no screenshot entry"); return }
+        #expect(enabled)
+        #expect(key == MenuKey(KeyChord.char("s", [.command, .shift])))
     }
 
     @Test func pictureInPictureNeedsAFileAndLocksTheTopmostEntry() {
@@ -48,19 +75,24 @@ import Testing
 
     @Test func withoutAFileTheTrackSubmenusAreOff() {
         let menu = MenuModel.contextMenu(MenuState())
-        for title in ["Traccia audio", "Sottotitoli", "Velocità", "Rapporto d’aspetto", "Video a 360°"] {
+        for title in [Strings.playbackMenu, Strings.videoMenu] {
             #expect(submenu(menu, title)?.enabled == false, "\(title)")
         }
-        #expect(MenuModel.audio(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])
+        // Audio and Subtitles stay open: the output device and the subtitle size need no file.
+        for title in ["Audio", "Sottotitoli"] {
+            #expect(submenu(menu, title)?.enabled == true, "\(title)")
+        }
+        #expect(MenuModel.audioTracks(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])
         // Opening a file and floating the window need no file.
         #expect(menu.contains { if case .item(.toggleTopmost, _, _, true, _) = $0 { true } else { false } })
         #expect(menu.contains { if case .item(.openFile, _, _, true, _) = $0 { true } else { false } })
     }
 
-    @Test func aFileWithoutAudioTracksDisablesJustTheAudioSubmenu() {
+    @Test func aFileWithoutAudioTracksStillOpensTheAudioSubmenuButCannotDelayIt() {
         let menu = MenuModel.contextMenu(playing { $0.audio = [] })
-        #expect(submenu(menu, "Traccia audio")?.enabled == false)
-        #expect(submenu(menu, "Sottotitoli")?.enabled == true)
+        let audio = submenu(menu, "Audio")
+        #expect(audio?.enabled == true)
+        for case .item(.resetAudioDelay, _, _, let enabled, _) in audio?.items ?? [] { #expect(!enabled) }
     }
 
     @Test func settingsFollowTheirFlag() {
@@ -73,16 +105,22 @@ import Testing
     }
 
     @Test func audioAndSubtitleChecksTrackTheCurrentTrack() {
-        #expect(checked(MenuModel.audio(playing())) == ["Inglese"])
+        #expect(checked(MenuModel.audioTracks(playing())) == ["Inglese"])
         #expect(checked(MenuModel.subtitles(playing())) == ["Disattivati"])
         #expect(checked(MenuModel.subtitles(playing { $0.subtitleCurrent = 3 })) == ["Italiano"])
     }
 
     @Test func subtitlesOffAndLoadNeedAFile() {
-        let entries = MenuModel.subtitles(MenuState())
-        #expect(entries.first == .item(action: .subtitle(nil), title: "Disattivati", checked: false, enabled: false, key: nil))
-        #expect(entries.last == .item(action: .loadSubtitles, title: "Carica sottotitoli…", checked: false, enabled: false, key: nil))
-        #expect(MenuModel.subtitles(playing()).last.map { if case .item(_, _, _, true, _) = $0 { true } else { false } } == true)
+        func entry(_ s: MenuState, _ action: MenuAction) -> MenuEntry? {
+            MenuModel.subtitles(s).first { if case .item(let a, _, _, _, _) = $0 { a == action } else { false } }
+        }
+        #expect(entry(MenuState(), .subtitle(nil)) == .item(action: .subtitle(nil), title: "Disattivati", checked: false, enabled: false, key: nil))
+        #expect(entry(MenuState(), .loadSubtitles) == .item(action: .loadSubtitles, title: "Carica sottotitoli…", checked: false, enabled: false, key: nil))
+        guard case .item(_, _, _, let enabled, _)? = entry(playing(), .loadSubtitles) else { Issue.record("no load entry"); return }
+        #expect(enabled)
+        // Audio files show no subtitles: nothing to load or delay.
+        guard case .item(_, _, _, let audioEnabled, _)? = entry(playing { $0.isAudioFile = true }, .loadSubtitles) else { return }
+        #expect(!audioEnabled)
     }
 
     @Test func speedPresetsCheckTheCurrentSpeed() {
@@ -110,8 +148,58 @@ import Testing
         #expect(reset(playing { $0.is360 = true }) == true)
         #expect(reset(MenuState()) == false)
         // The four modes need a file; the manual choice is the checked one.
-        #expect(checked(MenuModel.projection(playing { $0.projection = .flat })) == ["Disattivato"])
-        #expect(checked(MenuModel.projection(playing())) == ["Automatico"])
+        // ("Level horizon" is checked by default; it is not one of the modes.)
+        func modes(_ s: MenuState) -> [MenuEntry] { MenuModel.projection(s).filter { $0.title != Strings.levelHorizon } }
+        #expect(checked(modes(playing { $0.projection = .flat })) == ["Disattivato"])
+        #expect(checked(modes(playing())) == ["Automatico"])
+    }
+
+    @Test func delaysShowSignedValuesAndResetOnlyWhenNeeded() {
+        var state = playing { $0.subtitleDelay = 0.30000000000000004; $0.audioDelay = -0.05 }
+        func lines(_ entries: [MenuEntry]) -> [String] {
+            entries.compactMap { if case .item(.delayValue, let title, _, false, _) = $0 { title } else { nil } }
+        }
+        #expect(lines(MenuModel.subtitles(state)) == ["Ritardo: +300 ms"])
+        #expect(lines(MenuModel.audioOptions(state)) == ["Ritardo: \u{2212}50 ms"])
+        func reset(_ entries: [MenuEntry], _ action: MenuAction) -> Bool? {
+            for case .item(let a, _, _, let enabled, _) in entries where a == action { return enabled }
+            return nil
+        }
+        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == true)
+        state.subtitleDelay = 0
+        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == false)
+        #expect(reset(MenuModel.audioOptions(state), .resetAudioDelay) == true)
+    }
+
+    @Test func sizeBackgroundRepeatDeviceAndClearerDialogueShowTheCurrentChoice() {
+        var state = playing {
+            $0.subtitleSize = .extraLarge; $0.subtitleBackground = true; $0.repeatMode = .folder; $0.clearerDialogue = true
+            $0.audioDevice = "coreaudio/b"
+            $0.audioDevices = [AudioDevice(name: "auto", description: "Ignored"), AudioDevice(name: "coreaudio/a", description: "Speakers"),
+                               AudioDevice(name: "coreaudio/b", description: "Headphones")]
+        }
+        let subs = MenuModel.subtitles(state)
+        #expect(checked(submenu(subs, "Dimensione")?.items ?? []) == ["Molto grande"])
+        #expect(checked(subs).contains("Sfondo scuro"))
+        #expect(checked(MenuModel.repeatModes(state)) == ["Cartella"])
+        let audio = MenuModel.audio(state)
+        #expect(checked(audio).contains("Dialoghi più chiari"))
+        let devices = submenu(audio, Strings.text(.menuOutputDevice))?.items ?? []
+        #expect(devices.compactMap(\.title) == [Strings.text(.windowsDefault), "Speakers", "Headphones"])
+        #expect(checked(devices) == ["Headphones"])
+        state.audioDevice = nil
+        #expect(checked(submenu(MenuModel.audio(state), Strings.text(.menuOutputDevice))?.items ?? []) == [Strings.text(.windowsDefault)])
+    }
+
+    @Test func recentsFollowTheSettingThatKeepsThem() {
+        var s = MenuState()
+        s.recents = [RecentFile(url: URL(fileURLWithPath: "/v/a.mp4"))]
+        s.rememberRecent = false
+        #expect(MenuModel.recents(s).compactMap(\.title) == ["Cancella menu"])
+        let menu = MenuModel.contextMenu(s)
+        #expect(submenu(menu, "Apri recenti")?.enabled == false)
+        s.rememberRecent = true
+        #expect(submenu(MenuModel.contextMenu(s), "Apri recenti")?.enabled == true)
     }
 
     @Test func recentsMenuEndsWithClearAndDisablesItWhenEmpty() {
@@ -149,5 +237,63 @@ import Testing
         #expect(RecentFiles.list(store) { _ in true }.map(\.title) == ["b.mp4", "a.mp4"])
         store.clear()
         #expect(RecentFiles.list(store) { _ in true }.isEmpty)
+    }
+
+    // MARK: Generated and translated subtitles
+
+    private func speechEntries(_ speech: SpeechMenuState, hasMedia: Bool = true) -> [MenuEntry] {
+        var state = MenuState()
+        state.hasMedia = hasMedia
+        state.speech = speech
+        return MenuModel.subtitles(state).filter {
+            switch $0 {
+            case .item(let action, _, _, _, _): [.speechToggle, .translateToggle].contains(action)
+            case .submenu(let title, _, _): title == Strings.text(.menuSpeechLanguage)
+            case .separator: false
+            }
+        }
+    }
+
+    private func idle(canGenerate: Bool, translate: TranslateAvailability) -> SpeechMenuState {
+        SpeechMenuState(run: .idle, language: nil, canGenerate: canGenerate, translateRun: .idle, translateTarget: "it", translate: translate)
+    }
+
+    @Test func theSubtitlesMenuEndsWithGenerateSpokenLanguageAndTranslate() {
+        let entries = speechEntries(idle(canGenerate: true, translate: .ready))
+        #expect(entries.count == 3)
+        guard case .item(.speechToggle, let generate, false, true, _) = entries[0] else { Issue.record("generate: \(entries[0])"); return }
+        #expect(generate == Strings.text(.menuSpeechGenerate))
+        guard case .submenu(_, true, let languages) = entries[1] else { Issue.record("language"); return }
+        // Automatic, then the ten languages; Automatic is the one that is checked.
+        #expect(languages.count == 11)
+        guard case .item(.spokenLanguage(nil), _, true, _, _) = languages[0] else { Issue.record("automatic"); return }
+        guard case .item(.translateToggle, let translate, false, true, _) = entries[2] else { Issue.record("translate: \(entries[2])"); return }
+        #expect(translate == Strings.format(.menuTranslate, ["language": Strings.languageName("it") ?? ""]))
+    }
+
+    @Test func generatingShowsTheProgressAndStopsThere() {
+        var speech = idle(canGenerate: false, translate: .noSubtitle)
+        speech.run = .generating(percent: 42)
+        guard case .item(.speechToggle, let stop, true, true, _) = speechEntries(speech)[0] else { Issue.record("stop"); return }
+        #expect(stop == Strings.format(.menuSpeechStop, ["percent": "42"]))
+        speech.run = .downloading(percent: 7)
+        guard case .item(.speechToggle, let cancel, true, true, _) = speechEntries(speech)[0] else { Issue.record("cancel"); return }
+        #expect(cancel == Strings.format(.menuSpeechCancelDownload, ["percent": "7"]))
+    }
+
+    @Test func theGenerateEntryIsOffWhenNothingCanBeGenerated() {
+        guard case .item(_, _, _, false, _) = speechEntries(idle(canGenerate: false, translate: .ready))[0] else { Issue.record("enabled"); return }
+    }
+
+    @Test func theTranslateEntryNamesWhyItIsOff() {
+        let name = Strings.languageName("it") ?? ""
+        for (avail, key) in [(TranslateAvailability.sameLanguage, Key.menuTranslateSame), (.pictures, .menuTranslatePictures)] {
+            guard case .item(.translateToggle, let title, _, false, _) = speechEntries(idle(canGenerate: true, translate: avail))[2] else { Issue.record("\(avail)"); return }
+            #expect(title == Strings.format(key, ["language": name]))
+        }
+        var running = idle(canGenerate: true, translate: .ready)
+        running.translateRun = .translating(percent: 30)
+        guard case .item(.translateToggle, let stop, true, true, _) = speechEntries(running)[2] else { Issue.record("stop"); return }
+        #expect(stop == Strings.format(.menuTranslateStop, ["percent": "30"]))
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// What the window shows while no file is playing: the lantern, the name, a hint and the "Apri file"
 /// button, in a 448 × 320 block centred in the window. Same geometry and colours as
@@ -12,11 +13,23 @@ final class EmptyStateView: NSView {
     private let name = NSTextField(labelWithString: Strings.appName)
     private let hint = NSTextField(labelWithString: Strings.emptyHint)
     private let button = EmptyButton()
+    private let rows = RecentRowsView()
+    private let thumbnails = RecentThumbnails()
+    /// The unfinished files offered under the button, newest first (already limited to five).
+    private var recentEntries: [RecentEntry] = []
+    /// How many rows fit in the window now.
+    private var shownRows = 0
 
     /// Called when the "Apri file" button is clicked.
     var onOpen: (() -> Void)? {
         get { button.onClick }
         set { button.onClick = newValue }
+    }
+
+    /// A row of "Continue watching" was chosen.
+    var onOpenRecent: ((RecentEntry) -> Void)? {
+        get { rows.onOpen }
+        set { rows.onOpen = newValue }
     }
 
     override var isFlipped: Bool { true }
@@ -40,11 +53,45 @@ final class EmptyStateView: NSView {
             x: (Theme.emptyW - Theme.emptyButtonW) / 2, y: Theme.emptyH - Theme.emptyButtonH - 40,
             width: Theme.emptyButtonW, height: Theme.emptyButtonH)
         block.addSubview(button)
+        block.addSubview(rows)
         addSubview(lantern)
         addSubview(block)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The interface language changed: the hint and the button take the new text (the name is the same everywhere).
+    func refreshLanguage() {
+        name.stringValue = Strings.appName
+        hint.stringValue = Strings.emptyHint
+        rows.refreshLanguage()
+        button.refreshLanguage()
+        relayout()
+    }
+
+    /// Takes the files to continue (at most five; the window shows the ones that fit).
+    func setRecents(_ entries: [RecentEntry]) {
+        guard entries != recentEntries else { return }
+        recentEntries = entries
+        relayout()
+    }
+
+    /// The window shows a file: the thumbnail maker is not needed until the start screen is back.
+    func stopThumbnails() { thumbnails.stop() }
+
+    /// Asks for the thumbnails of the rows shown that are not on hand yet.
+    func loadThumbnails() {
+        guard !isHidden, shownRows > 0 else { return }
+        let missing = recentEntries.prefix(shownRows).filter { rows.images[rows.thumbKey($0)] == nil }
+        guard !missing.isEmpty else { return }
+        thumbnails.request(missing.map { ($0.path, RecentRules.resumePosition($0) ?? 0) }) { [weak self] path, position, image in
+            self?.rows.images[RecentRowsView.ThumbKey(path: path, position: position)] = image
+        }
+    }
+
+    override var isHidden: Bool {
+        didSet { if !isHidden, oldValue { loadThumbnails() } }
+    }
 
     private func centred(_ rect: CGRect, _ field: NSTextField) -> CGRect {
         let h = ceil(field.intrinsicContentSize.height)
@@ -53,13 +100,41 @@ final class EmptyStateView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let y = ((newSize.height - Theme.emptyH) / 2).rounded()
-        block.frame = CGRect(x: ((newSize.width - Theme.emptyW) / 2).rounded(), y: y, width: Theme.emptyW, height: Theme.emptyH)
+        relayout()
+    }
+
+    /// Places the block: the lantern, the name, the hint and the button as before, or, when files can be continued
+    /// and fit, the name, the button, the heading and the rows (no lantern, as on Windows).
+    private func relayout() {
+        let size = bounds.size
+        shownRows = RecentRules.visibleRows(client: size, entries: recentEntries.count)
+        let rowsShown = shownRows > 0
+        let blockSize = RecentRules.size(client: size, rows: shownRows)
+        let y = ((size.height - blockSize.height) / 2).rounded()
+        block.frame = CGRect(x: ((size.width - blockSize.width) / 2).rounded(), y: y, width: blockSize.width, height: blockSize.height)
+        lantern.isHidden = rowsShown
+        hint.isHidden = rowsShown
+        rows.isHidden = !rowsShown
+        if rowsShown {
+            name.frame = centred(CGRect(x: 0, y: 0, width: blockSize.width, height: RecentRules.titleH), name)
+            let w = min(Theme.emptyButtonW, blockSize.width)
+            button.frame = CGRect(x: (blockSize.width - w) / 2, y: RecentRules.buttonY, width: w, height: RecentRules.buttonH)
+            rows.frame = block.bounds
+            rows.setEntries(Array(recentEntries.prefix(shownRows)))
+            loadThumbnails()
+            return
+        }
+        rows.setEntries([])
+        name.frame = centred(CGRect(x: 0, y: 142, width: Theme.emptyW, height: 48), name)
+        hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
+        button.frame = CGRect(
+            x: (Theme.emptyW - Theme.emptyButtonW) / 2, y: Theme.emptyH - Theme.emptyButtonH - 40,
+            width: Theme.emptyButtonW, height: Theme.emptyButtonH)
         let g = Theme.lanternSize
         let k = Self.lanternScale(blockTop: y)
         lantern.scale = k
         lantern.frame = CGRect(
-            x: ((newSize.width - g) / 2).rounded(), y: (y + (Theme.lanternBase - g / 2) * (1 - k)).rounded(), width: g, height: g)
+            x: ((size.width - g) / 2).rounded(), y: (y + (Theme.lanternBase - g / 2) * (1 - k)).rounded(), width: g, height: g)
     }
 
     /// Scale of the lantern for a block whose top is at `blockTop`: 1 when there is room, down to .55 so
@@ -71,7 +146,7 @@ final class EmptyStateView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        return hit === button ? button : nil
+        return hit === button || hit === rows ? hit : nil
     }
 }
 
@@ -154,6 +229,18 @@ final class EmptyButton: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        layoutContent()
+    }
+
+    /// The label takes the new language; the icon and the label stay centred as a pair.
+    func refreshLanguage() {
+        label.stringValue = Strings.openFile
+        setAccessibilityLabel(Strings.openFile)
+        layoutContent()
+    }
+
+    private func layoutContent() {
+        let newSize = bounds.size
         let textW = ceil(label.intrinsicContentSize.width), h = ceil(label.intrinsicContentSize.height)
         let x = (newSize.width - (textW + 26)) / 2
         icon.frame = CGRect(x: x, y: 0, width: 18, height: newSize.height)

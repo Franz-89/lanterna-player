@@ -65,6 +65,8 @@ impl PlayerListener for Recorder {
         self.cv.notify_all();
     }
     fn on_playback_restarted(&self) {}
+    fn on_slow_playback(&self) {}
+    fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, projection: Projection) {
         self.ev.lock().unwrap().projections.push(projection);
         self.cv.notify_all();
@@ -227,11 +229,100 @@ fn settings_round_trip_through_mirror_types() {
     s.subtitle_mode = SubtitleMode::Always;
     s.volume = 42;
     s.seek_step_secs = 10;
+    s.auto_update = Some(false);
+    s.ui_language = Some("pt-BR".into());
+    s.window_size = WindowSize::Double;
     s.window = Some(WindowGeometry { x: 10, y: 20, width: 800, height: 600, maximized: true });
     save_settings(s.clone(), d.clone()).unwrap();
     assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
     assert!(!os_language().is_empty());
+}
+
+#[test]
+fn the_mirror_carries_the_automatic_translation_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s = load_settings(d.clone(), None).unwrap();
+    assert!(!s.translate_auto && !s.translate_never_ask, "both start off");
+    s.translate_auto = true;
+    s.translate_never_ask = true;
+    save_settings(s, d.clone()).unwrap();
+    let again = load_settings(d.clone(), None).unwrap();
+    assert!(again.translate_auto && again.translate_never_ask);
+    let mut off = again;
+    off.translate_auto = false;
+    save_settings(off, d.clone()).unwrap();
+    let last = load_settings(d, None).unwrap();
+    assert!(!last.translate_auto && last.translate_never_ask, "each one is saved on its own");
+}
+
+#[test]
+fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
+    use lanterna_core as lc;
+    let dir = tempfile::tempdir().unwrap();
+    let stored = lc::Settings {
+        cast_quality: lc::cast::Quality::P720,
+        level_horizon: true,
+        speech_language: Some("it".into()),
+        translate_never_ask: true,
+        ..lc::Settings::default()
+    };
+    stored.save(dir.path()).unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s: Settings = lc::Settings::load(dir.path()).unwrap().into();
+    s.volume = 77;
+    s.subtitle_scale = SubtitleSize::Large;
+    s.subtitle_background = true;
+    s.remember_recent = false;
+    s.clearer_dialogue = true;
+    s.audio_device = Some("coreaudio/speakers".into());
+    save_settings(s.clone(), d.clone()).unwrap();
+    let after = lc::Settings::load(dir.path()).unwrap();
+    assert_eq!(after.cast_quality, lc::cast::Quality::P720);
+    assert!(after.level_horizon);
+    assert_eq!(after.speech_language.as_deref(), Some("it"));
+    assert!(after.translate_never_ask);
+    assert_eq!(after.volume, 77);
+    assert_eq!(after.subtitle_scale, lc::SubtitleSize::Large);
+    assert!(after.subtitle_background && !after.remember_recent && after.clearer_dialogue);
+    assert_eq!(after.audio_device.as_deref(), Some("coreaudio/speakers"));
+    // A fresh process (no settings loaded yet) saving over an existing file keeps the other fields too.
+    assert_eq!(load_settings(d, None).unwrap(), s);
+}
+
+#[test]
+fn recent_history_records_orders_and_clears() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let (a, b) = (sample("h264-1080p.mp4"), sample("multi-audio-subs.mkv"));
+    let history = RecentHistory::new(d.clone());
+    if !Path::new(&a).exists() || !Path::new(&b).exists() {
+        eprintln!("skipping: samples missing");
+        return;
+    }
+    history.touch(a.clone(), 12.0, 60.0).unwrap();
+    history.touch(b.clone(), 0.0, 30.0).unwrap();
+    history.touch(a.clone(), 20.0, 60.0).unwrap();
+    let entries = history.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!((entries[0].path.as_str(), entries[0].position), (a.as_str(), 20.0));
+    assert_eq!(entries[1].path, b);
+    assert_eq!(RecentHistory::new(d.clone()).entries().len(), 2);
+    history.clear().unwrap();
+    assert!(RecentHistory::new(d).entries().is_empty());
+    assert!(resume_end_margin() > 0.0);
+}
+
+#[test]
+fn format_helpers_expose_the_core_lists() {
+    assert!(video_extensions().contains(&"mp4".to_string()));
+    assert!(audio_extensions().contains(&"mp3".to_string()));
+    assert_eq!(media_kind_of_path("/x/clip.MP4".into()), Some(MediaKind::Video));
+    assert_eq!(media_kind_of_path("/x/song.mp3".into()), Some(MediaKind::Audio));
+    assert_eq!(media_kind_of_path("/x/notes.txt".into()), None);
+    assert!(is_media_file("/x/song.mp3".into()));
+    assert!(!is_media_file("/x/notes.txt".into()));
 }
 
 #[test]
@@ -245,8 +336,9 @@ fn initial_view_comes_from_the_projection() {
         coverage_h: 360.0,
         coverage_v: 180.0,
         source: ProjectionSource::None,
+        lenses: None,
     };
-    assert_eq!(initial_view(flat), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+    assert_eq!(initial_view(flat.clone()), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
     let turned = Projection { kind: ProjectionKind::Equirectangular, yaw: 270.0, pitch: 10.0, ..flat };
     let v = initial_view(turned);
     assert_eq!((v.yaw, v.pitch, v.fov), (-90.0, 10.0, 90.0), "yaw wrapped to -180..180");
@@ -278,7 +370,7 @@ fn view_and_projection_api_on_a_360_file() {
     rec.wait("file loaded", |e| !e.loaded.is_empty());
     {
         let e = rec.ev.lock().unwrap();
-        let p = e.loaded[0].projection;
+        let p = e.loaded[0].projection.clone();
         assert_eq!(p.kind, ProjectionKind::Equirectangular);
         assert_eq!(p.source, ProjectionSource::Metadata);
         assert_eq!(p.stereo, StereoLayout::Mono);
