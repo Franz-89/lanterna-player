@@ -18,9 +18,9 @@ sha2 = { version = "0.10", optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 
-# The free space of a volume (`statvfs`), through a safe wrapper.
+# The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [features]
 https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]

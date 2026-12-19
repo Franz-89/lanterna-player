@@ -72,7 +72,7 @@ const RENAME_TRIES: u32 = 8;
 /// temporary name is unique (process id and a counter), so two writers never share it. The rename is
 /// tried a few times: a player may hold the file open without `FILE_SHARE_DELETE`, and so may a virus
 /// scanner, for a moment. The temporary file is removed when the write fails.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -95,6 +95,47 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     Ok(result?)
+}
+
+/// Removes the temporary files a [`write_atomic`] call left in `dir` when the process died before
+/// the rename: names `<file>.<pid>-<n>.tmp` older than `max_age`. A write takes milliseconds, so
+/// anything old is a leftover. Returns how many were removed.
+pub fn sweep_stale_tmp(dir: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_atomic_tmp_name(&name) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// `<file>.<pid>-<n>.tmp`, the name [`write_atomic`] gives its temporary file.
+fn is_atomic_tmp_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    let Some((_, tail)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    matches!(tail.split_once('-'), Some((pid, n))
+        if !pid.is_empty() && !n.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn rename_with_retries(from: &Path, to: &Path, tries: u32, pause: Duration) -> std::io::Result<()> {
@@ -175,7 +216,8 @@ pub(crate) fn dir_size(dir: &Path) -> u64 {
 
 /// The 32 bytes a 64-digit hexadecimal text stands for (a SHA-256 digest), or `None`.
 pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.is_ascii() {
+    // `from_str_radix` takes a leading `+`, so the digits are checked first.
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; 32];

@@ -28,10 +28,10 @@ pub fn load_audio_width(dir: &Path) -> Option<u32> {
         .filter(|&w| w >= theme::AUDIO_MIN_W)
 }
 
-pub fn save_audio_width(dir: &Path, width: u32) -> std::io::Result<()> {
-    let temp = dir.join("audio-width.tmp");
-    std::fs::write(&temp, width.to_string())?;
-    std::fs::rename(temp, dir.join(AUDIO_WIDTH_FILE))
+/// Written through the core's atomic write: a unique temporary file, synced, then renamed, so two
+/// quick saves never leave a half-written number.
+pub fn save_audio_width(dir: &Path, width: u32) -> lanterna_core::error::Result<()> {
+    lanterna_core::common::write_atomic(&dir.join(AUDIO_WIDTH_FILE), width.to_string().as_bytes())
 }
 
 pub fn audio_framed() -> bool {

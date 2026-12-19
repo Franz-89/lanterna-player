@@ -58,6 +58,8 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 ### `thumbnails` — seek previews
 - `ThumbnailGenerator::new(lib, cache_dir)` owns a second, headless mpv (`vo=image`, `vo-image-format=jpg`, `vo-image-jpeg-quality=80`, `ao=null`, `hr-seek=no`, `vf=scale=320:-2`, `frames=1`, output dir under the cache).
 - `thumbnail_at(path, secs) -> Result<PathBuf>`: returns a cached JPEG for (file key, time bucket of 5 s) or produces one. Requests run on a worker thread; a newer request for the same file cancels pending older ones. If producing thumbnails this way does not work with this libmpv build, document why in the module and return `CoreError::Unsupported`.
+- Cache housekeeping: when a generator starts, its worker removes `.work-<pid>-<n>` scratch folders whose process is gone (Linux and macOS ask the system; on Windows a folder untouched for a week counts as left over), drops per-file folders untouched for 90 days, then the oldest ones until the folders hold at most 500 MB. Only folders named like a file key (16 hex digits) are pruned.
+- Screenshot names (`media::formats`): one rule on all platforms. `screenshot_name`/`screenshot_path` give `<title> <yyyy-MM-dd HH-mm-ss>.png` with `<>:"/\|?*` and control characters turned into `_`, no dots or spaces at the ends (a leading dot would hide the file), the title cut to 60 characters and 100 bytes; `screenshot_path` adds ` (2)`, ` (3)` when the name is taken or was just handed out.
 - `ThumbnailGenerator::cover_art`: use embedded cover art if present; otherwise look for sibling `cover`, `folder`, `front` or `albumart` with a `.jpg`, `.jpeg` or `.png` extension; return `None` if none exists.
 
 ### `cast` — sending a video to a TV (DLNA)

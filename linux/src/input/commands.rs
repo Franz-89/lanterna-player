@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
-use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_base};
+use lanterna_core::media::formats::screenshot_path;
 use lanterna_core::media::tracks::next_track_id;
 
 use crate::app::state::Inner;
@@ -445,23 +445,18 @@ impl Inner {
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().into_owned());
-        let base = screenshot_base(
-            title.as_deref().unwrap_or_default(),
-            i18n::app_name(),
-            ScreenshotNamePolicy::WINDOWS_LINUX,
-        );
         let stamp = glib::DateTime::now_local()
             .ok()
             .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())
-            .map(|s| s.to_string());
-        let stamp = stamp.unwrap_or_else(|| "now".to_string());
-        // Two shots in one second must not overwrite each other.
-        let mut path = dir.join(format!("{base} {stamp}.png"));
-        let mut n = 2;
-        while path.exists() {
-            path = dir.join(format!("{base} {stamp} ({n}).png"));
-            n += 1;
-        }
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "now".to_string());
+        // Two shots in one second get two names; the core keeps the name apart from the other.
+        let path = screenshot_path(
+            &dir,
+            title.as_deref().unwrap_or_default(),
+            i18n::app_name(),
+            &stamp,
+        );
         self.controller.screenshot(path);
     }
 

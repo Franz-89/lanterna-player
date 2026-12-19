@@ -75,3 +75,31 @@ fn free_space_is_found_for_a_folder_that_does_not_exist_yet() {
     assert!(free > 0);
     assert!(free_space(dir.path()).is_some_and(|f| f > 0));
 }
+
+#[test]
+fn a_hex_digest_takes_hex_digits_only() {
+    let ok = "0f".repeat(32);
+    assert_eq!(decode_hex_32(&ok), Some([0x0f; 32]));
+    let plus = format!("+f{}", "0f".repeat(31));
+    assert_eq!(plus.len(), 64);
+    assert_eq!(decode_hex_32(&plus), None);
+    assert_eq!(decode_hex_32(&format!("-f{}", "0f".repeat(31))), None);
+    assert_eq!(decode_hex_32(&"0f".repeat(31)), None);
+}
+
+#[test]
+fn old_temporary_files_of_an_interrupted_write_are_swept() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join("settings.toml.4242-7.tmp");
+    let other = dir.path().join("notes.tmp");
+    let keep = dir.path().join("settings.toml");
+    for f in [&tmp, &other, &keep] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    // Fresh files stay (a writer may be at work).
+    assert_eq!(sweep_stale_tmp(dir.path(), Duration::from_secs(3600)), 0);
+    assert!(tmp.exists());
+    // Old ones go, but only the ones with the name `write_atomic` gives.
+    assert_eq!(sweep_stale_tmp(dir.path(), Duration::ZERO), 1);
+    assert!(!tmp.exists() && other.exists() && keep.exists());
+}
