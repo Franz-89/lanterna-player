@@ -1,5 +1,15 @@
 use super::*;
 
+use crate::strings;
+use lanterna_core::SubtitleSize;
+use lanterna_core::StereoLayout;
+use lanterna_core::Repeat;
+use lanterna_core::ProjectionOverride;
+use std::path::PathBuf;
+use crate::strings::Key;
+use crate::panels::settings::preferences::AbLoop;
+use super::build::recent_menu;
+use super::popup::menu_text;
 fn state() -> MenuState {
     MenuState {
         has_media: true,

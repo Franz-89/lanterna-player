@@ -1,0 +1,287 @@
+//! Builds the list of menu entries from the player state.
+
+use super::model::TranslateRun;
+use super::model::SpeechRun;
+use super::model::SUBTITLE_SIZES;
+use super::model::SPEEDS;
+use super::model::ROTATIONS;
+use super::model::REPEAT_MODES;
+use super::model::MenuState;
+use super::model::CastMenu;
+use super::model::Aspect;
+use super::model::Action;
+use lanterna_core::{ProjectionOverride, StereoLayout};
+use crate::empty_state::empty::recent_name;
+use crate::input::{Command, menu_keys};
+use crate::panels::settings::preferences::AbLoop;
+use crate::strings::{self, Key};
+
+/// The choices of the 360 submenu, in display order.
+fn projection_choices() -> [(Option<ProjectionOverride>, &'static str); 4] {
+    let mono = StereoLayout::Mono;
+    [
+        (None, strings::projection_auto()),
+        (Some(ProjectionOverride::Equirectangular { stereo: mono }), strings::projection_on()),
+        (Some(ProjectionOverride::Equirectangular180 { stereo: mono }), strings::projection_on_180()),
+        (Some(ProjectionOverride::Flat), strings::projection_off()),
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Item { action: Action, label: String, checked: bool, radio: bool, enabled: bool },
+    Submenu { label: String, enabled: bool, items: Vec<Entry> },
+    Separator,
+}
+
+fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
+    Entry::Item { action, label: label.into(), checked, radio: true, enabled: true }
+}
+
+fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool) -> Entry {
+    Entry::Item { action, label: label.into(), checked, radio: false, enabled }
+}
+
+pub fn delay_millis(seconds: f64) -> i64 {
+    (seconds * 1000.0).round() as i64
+}
+
+fn delay_items(delay: f64, audio: bool, enabled: bool) -> [Entry; 2] {
+    let ms = delay_millis(delay);
+    let value = strings::text_with(Key::MenuDelay, &[("value", &strings::delay_ms(ms))]);
+    let (keys, reset) = if audio {
+        ([Command::AudioDelay(-50), Command::AudioDelay(50)], Action::ResetAudioDelay)
+    } else {
+        ([Command::SubtitleDelay(-100), Command::SubtitleDelay(100)], Action::ResetSubtitleDelay)
+    };
+    [
+        plain(Action::DelayValue, menu_keys(&value, &keys), false, false),
+        plain(reset, strings::text(Key::ResetDelay), false, enabled && delay != 0.0),
+    ]
+}
+
+fn output_devices(s: &MenuState) -> Vec<Entry> {
+    let mut items = vec![radio(Action::OutputDevice(None), strings::text(Key::WindowsDefault), s.audio_device.is_none())];
+    for device in s.audio_devices.iter().filter(|d| d.name != "auto") {
+        items.push(radio(Action::OutputDevice(Some(device.name.clone())), device.description.clone(),
+            s.audio_device.as_ref() == Some(&device.name)));
+    }
+    items
+}
+
+/// The entry that generates (or stops generating) subtitles, and the language of the speech.
+fn speech_items(s: &MenuState) -> [Entry; 2] {
+    let (label, enabled) = match s.speech.run {
+        SpeechRun::Idle => (strings::text(Key::MenuSpeechGenerate).to_string(), s.can_generate),
+        SpeechRun::Downloading(percent) => {
+            (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true)
+        }
+        SpeechRun::Generating(percent) => {
+            (strings::text_with(Key::MenuSpeechStop, &[("percent", &percent.to_string())]), true)
+        }
+    };
+    let running = s.speech.run != SpeechRun::Idle;
+    let mut languages = vec![radio(Action::SpokenLanguage(None), strings::text(Key::SpeechLanguageAuto), s.speech.language.is_none())];
+    languages.extend(crate::panels::settings::settings_panel::LANGUAGES.iter().map(|(code, key)| {
+        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::text(*key), s.speech.language.as_deref() == Some(*code))
+    }));
+    [
+        plain(Action::SpeechToggle, label, running, enabled),
+        Entry::Submenu { label: strings::text(Key::MenuSpeechLanguage).into(), enabled: true, items: languages },
+    ]
+}
+
+/// The entry that translates the selected subtitles into the target language, or stops that. When
+/// the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate_item(s: &MenuState, video: bool) -> Entry {
+    use crate::speech::logic::TranslateAvail;
+    let t = &s.translate;
+    let language = [("language", t.language.as_str())];
+    let (label, enabled) = match t.run {
+        TranslateRun::Downloading(percent) => (strings::text_with(Key::MenuSpeechCancelDownload, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Translating(percent) => (strings::text_with(Key::MenuTranslateStop, &[("percent", &percent.to_string())]), true),
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready => (strings::text_with(Key::MenuTranslate, &language), video),
+            TranslateAvail::SameLanguage => (strings::text_with(Key::MenuTranslateSame, &language), false),
+            TranslateAvail::Pictures => (strings::text_with(Key::MenuTranslatePictures, &language), false),
+            TranslateAvail::NoSubtitle => (strings::text_with(Key::MenuTranslate, &language), false),
+        },
+    };
+    plain(Action::TranslateToggle, label, t.run != TranslateRun::Idle, enabled)
+}
+
+pub(crate) fn recent_menu(s: &MenuState) -> Entry {
+    let enabled = s.remember_recent && !s.recent.is_empty();
+    let mut items = Vec::new();
+    if enabled {
+        items.extend(s.recent.iter().take(10).map(|path| {
+            plain(Action::OpenRecent(path.clone()), recent_name(path), false, true)
+        }));
+        items.push(Entry::Separator);
+    }
+    items.push(plain(Action::ClearRecent, strings::text(Key::ClearRecent), false, enabled));
+    Entry::Submenu { label: strings::text(Key::MenuOpenRecent).into(), enabled, items }
+}
+
+/// The entries of the cast list: the TVs (or a stop entry while casting), then the search.
+pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if c.casting {
+        entries.push(plain(Action::CastStop, strings::text(strings::Key::MenuCastStop), false, true));
+    } else if c.devices.is_empty() {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastNone), false, false));
+    } else {
+        for d in &c.devices {
+            let label = if d.model.is_empty() { d.name.clone() } else { strings::menu_shortcut(&d.name, &d.model) };
+            entries.push(plain(Action::CastTo(d.id), label, false, true));
+        }
+    }
+    entries.push(Entry::Separator);
+    if c.searching {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastSearching), false, false));
+    } else {
+        entries.push(plain(Action::CastSearch, strings::text(strings::Key::MenuCastSearch), false, true));
+    }
+    entries
+}
+
+/// The entries of the menu for `s`, in display order.
+pub fn build(s: &MenuState) -> Vec<Entry> {
+    let video = s.has_media && !s.audio_mode;
+    let flat_video = video && !s.is_360 && !s.loading;
+    let mut audio: Vec<Entry> = if s.audio.is_empty() {
+        vec![plain(Action::Audio(0), strings::menu_no_tracks(), false, false)]
+    } else {
+        s.audio.iter().map(|t| radio(Action::Audio(t.id), t.label.clone(), s.audio_current == Some(t.id))).collect()
+    };
+    audio.push(Entry::Separator);
+    audio.extend(delay_items(s.prefs.audio_delay.unwrap_or_default(), true, s.has_media && !s.audio.is_empty()));
+    audio.push(Entry::Submenu { label: strings::text(Key::MenuOutputDevice).into(), enabled: true, items: output_devices(s) });
+    audio.push(plain(Action::ToggleClearerDialogue,
+        menu_keys(strings::text(Key::ClearerDialogue), &[Command::ToggleClearerDialogue]), s.clearer_dialogue, true));
+    let mut subtitles = vec![Entry::Item {
+        action: Action::Subtitle(None), label: strings::subtitles_none().into(), checked: s.subtitle_current.is_none(),
+        radio: true, enabled: video,
+    }];
+    subtitles.extend(s.subtitles.iter().map(|t| radio(Action::Subtitle(Some(t.id)), t.label.clone(), s.subtitle_current == Some(t.id))));
+    subtitles.push(Entry::Separator);
+    subtitles.push(plain(Action::LoadSubtitles, strings::load_subtitles(), false, video));
+    subtitles.extend(delay_items(s.prefs.sub_delay.unwrap_or_default(), false, video));
+    subtitles.push(Entry::Submenu {
+        label: strings::text(Key::SubtitleSize).into(),
+        enabled: true,
+        items: SUBTITLE_SIZES.into_iter().map(|(size, key)| {
+            radio(Action::SubtitleSize(size), strings::text(key), size == s.subtitle_size)
+        }).collect(),
+    });
+    subtitles.push(plain(Action::ToggleSubtitleBackground, strings::text(Key::SubtitleBackground), s.subtitle_background, true));
+    if s.sub_style.shown {
+        subtitles.push(if s.sub_style.no_encoder {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyleNoEncoder), false, false)
+        } else {
+            plain(Action::ToggleKeepSubStyle, strings::text(Key::MenuKeepSubStyle), s.sub_style.on, true)
+        });
+    }
+    subtitles.extend(speech_items(s));
+    subtitles.push(translate_item(s, video));
+    let speeds = SPEEDS.iter().map(|v| radio(Action::Speed(*v), strings::speed_label(*v), (s.speed - v).abs() < 0.005)).collect();
+    let aspects = Aspect::ALL.iter().map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a)).collect();
+    let mut spherical: Vec<Entry> = projection_choices()
+        .into_iter()
+        .map(|(choice, label)| radio(Action::Projection(choice), label, s.projection == choice))
+        .collect();
+    spherical.push(Entry::Separator);
+    spherical.push(plain(Action::ToggleLevelHorizon, strings::text(Key::LevelHorizon), s.level_horizon, s.is_360 && s.can_level));
+    spherical.push(plain(
+        Action::ResetView,
+        strings::menu_shortcut(strings::reset_view(), "R"),
+        false,
+        s.is_360,
+    ));
+    let playback = vec![
+        Entry::Submenu { label: strings::menu_speed().into(), enabled: s.has_media, items: speeds },
+        Entry::Submenu {
+            label: menu_keys(strings::text(Key::MenuRepeat), &[Command::CycleRepeat]),
+            enabled: s.has_media,
+            items: REPEAT_MODES.into_iter().map(|(mode, key)| radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)).collect(),
+        },
+        plain(Action::RepeatAb, menu_keys(strings::text(s.ab_loop.menu_key()), &[Command::RepeatAb]),
+            s.ab_loop != AbLoop::Off, s.can_repeat_ab),
+        plain(Action::ToggleShuffle, strings::text(Key::MenuShuffle), s.shuffled,
+            s.has_media && !s.loading && s.playlist_count > 1),
+        plain(Action::OpenPlaylist, menu_keys(strings::text(Key::PlaylistTitle), &[Command::ShowPlaylist]),
+            false, s.has_media && !s.loading && s.playlist_count > 0 && !s.pip),
+    ];
+    let video_items = vec![
+        Entry::Submenu {
+            label: strings::menu_aspect().into(),
+            enabled: video,
+            items: aspects,
+        },
+        plain(Action::ToggleFillScreen, menu_keys(strings::text(Key::MenuFillScreen), &[Command::ToggleFillScreen]),
+            s.fill_screen, flat_video),
+        Entry::Submenu {
+            label: strings::text(Key::MenuRotate).into(),
+            enabled: flat_video,
+            items: ROTATIONS.into_iter().map(|degrees| {
+                Entry::Item {
+                    action: Action::Rotate(degrees), label: format!("{degrees}°"),
+                    checked: s.prefs.rotation.unwrap_or_default() == degrees, radio: true, enabled: flat_video,
+                }
+            }).collect(),
+        },
+        Entry::Submenu {
+            label: strings::menu_360().into(),
+            enabled: video,
+            items: spherical,
+        },
+        Entry::Separator,
+        plain(
+            Action::Screenshot,
+            strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"),
+            false,
+            video,
+        ),
+    ];
+    vec![
+        Entry::Submenu {
+            label: strings::menu_audio().into(),
+            enabled: true,
+            items: audio,
+        },
+        Entry::Submenu {
+            label: strings::menu_subtitles().into(),
+            enabled: true,
+            items: subtitles,
+        },
+        Entry::Submenu {
+            label: strings::menu_playback().into(),
+            enabled: s.has_media,
+            items: playback,
+        },
+        Entry::Submenu {
+            label: strings::menu_video().into(),
+            enabled: video,
+            items: video_items,
+        },
+        Entry::Separator,
+        plain(Action::ToggleTopmost, strings::always_on_top(), s.topmost || s.pip, !s.pip),
+        plain(Action::TogglePip, strings::menu_shortcut(strings::picture_in_picture(), "I"), s.pip, video),
+        Entry::Submenu { label: strings::text(strings::Key::MenuCast).into(), enabled: s.has_media, items: build_cast(&s.cast) },
+        Entry::Separator,
+        plain(
+            Action::OpenFile,
+            strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"),
+            false,
+            true,
+        ),
+        recent_menu(s),
+        plain(
+            Action::OpenSettings,
+            strings::menu_shortcut(strings::menu_settings(), "Ctrl+,"),
+            false,
+            true,
+        ),
+        plain(Action::OpenAbout, strings::menu_about(), false, true),
+    ]
+}
