@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use lanterna_kit::controls::{
-    draw_control_frame, draw_honey_face, draw_lantern_with_glow, draw_stepper, draw_switch,
+    draw_control_frame, draw_lantern_with_glow, draw_primary_button, draw_stepper, draw_switch,
 };
 use lanterna_kit::gfx::{Align, Canvas, Fonts, Result};
 use lanterna_kit::strings::{Key, UI_LANGUAGES, text_in};
@@ -599,11 +599,13 @@ impl Scene {
                 Kind::Button => {
                     let primary = item.id == Id::Primary;
                     if primary {
-                        draw_honey_face(
+                        draw_primary_button(
                             c,
                             r,
+                            &item.name,
                             action.hot == Some(item.id),
                             action.pressed == Some(item.id),
+                            focused,
                         )?;
                     } else {
                         c.fill_rrect(
@@ -612,15 +614,10 @@ impl Scene {
                             action.highlight(item.id).unwrap_or(theme::BUTTON_BG),
                         );
                         c.rim(r, r.h / 2.0)?;
-                    }
-                    c.text(
-                        &item.name,
-                        r,
-                        &c.fonts.button,
-                        if primary { theme::INK } else { theme::TEXT },
-                    );
-                    if focused {
-                        c.focus(r, r.h / 2.0);
+                        c.text(&item.name, r, &c.fonts.button, theme::TEXT);
+                        if focused {
+                            c.focus(r, r.h / 2.0);
+                        }
                     }
                 }
                 Kind::Progress(fraction) => {
