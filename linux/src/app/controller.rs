@@ -195,8 +195,8 @@ pub fn load_settings() -> (Settings, PathBuf, bool) {
                         dropped.join(", ")
                     );
                 }
-                // Dropped keys: the first save keeps the original as `.bad`, like the core.
-                (settings, config_dir, !dropped.is_empty())
+                // The file stays valid: a save writes the dropped values back, like the core.
+                (settings, config_dir, false)
             }
             Err(e) => {
                 eprintln!("lanterna: invalid settings file {}: {e}", path.display());
