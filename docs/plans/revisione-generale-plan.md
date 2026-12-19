@@ -39,7 +39,7 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 
 ### 1.3 Core
 
-- [ ] Riordinare `core/` per funzionalità e dividere i file grandi (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
+- [x] Riordinare `core/` per funzionalità e dividere i file grandi (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
 - [ ] Riordinare `core/tests` e `core/examples` in modo coerente
 
 ### 1.4 Shared
