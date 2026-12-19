@@ -512,6 +512,27 @@ fn records_listed_only_in_the_record_index_are_found() {
     assert!(up_of(&[body.clone(), footer(body.len(), 3)].concat()).is_none());
 }
 
+/// Feeds `try_read` every prefix and every suffix of `bytes` cut at multiples of `step`.
+fn try_truncations(bytes: &[u8], step: usize, mut try_read: impl FnMut(&[u8])) {
+    for cut in (0..bytes.len()).step_by(step) {
+        try_read(&bytes[..cut]);
+        try_read(&bytes[cut..]);
+    }
+}
+
+/// `len` deterministic pseudo-random bytes (xorshift32 from `seed`).
+fn noise_bytes(seed: u32, len: usize) -> Vec<u8> {
+    let mut x = seed;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+
 #[test]
 fn missing_truncated_or_garbage_motion_data_gives_no_up_and_never_panics() {
     let meta = record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32)));
@@ -524,19 +545,10 @@ fn missing_truncated_or_garbage_motion_data_gives_no_up_and_never_panics() {
     // Every truncation of a good file, and garbage samples.
     let good = with_trailer(&[0u8; 32], &[meta.clone(), full], 3);
     assert!(up_of(&good).is_some());
-    for cut in (0..good.len()).step_by(997) {
-        let _ = up_of(&good[..cut]);
-        let _ = up_of(&good[cut..]);
-    }
-    let mut x = 0x1234_5678u32;
-    let noise: Vec<u8> = (0..60_000)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect();
+    try_truncations(&good, 997, |bytes| {
+        let _ = up_of(bytes);
+    });
+    let noise = noise_bytes(0x1234_5678, 60_000);
     let _ = up_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
     let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
     let _ = up_of(&with_trailer(&[], &[doubles, record(3, 0, &noise)], 3));
@@ -654,19 +666,10 @@ fn missing_truncated_or_garbage_motion_records_give_none_and_never_panic() {
     let in_time: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 12_500_000, *a, *g)).collect();
     assert_eq!(motion_of(&with_trailer(&[], &[late, record(3, 0, &raw_motion(&in_time))], 3)).expect("2.5 s late").samples[0].t, 2.5);
     // Every truncation, and noise.
-    for cut in (0..good.len()).step_by(499) {
-        let _ = motion_of(&good[..cut]);
-        let _ = motion_of(&good[cut..]);
-    }
-    let mut x = 0x9e37_79b9u32;
-    let noise: Vec<u8> = (0..40_000)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect();
+    try_truncations(&good, 499, |bytes| {
+        let _ = motion_of(bytes);
+    });
+    let noise = noise_bytes(0x9e37_79b9, 40_000);
     let _ = motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
     let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
     assert!(motion_of(&with_trailer(&[], &[doubles.clone(), record(3, 0, &noise)], 3)).is_none_or(|m| m.samples.iter().all(|s| s.t.is_finite() && s.acc.iter().chain(&s.gyro).all(|v| v.is_finite()))));
