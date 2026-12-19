@@ -182,36 +182,18 @@ pub fn place_around_center(
 // Picture-in-Picture
 // ---------------------------------------------------------------------------------------------
 
-/// How the video aspect (width / height) is made usable before it sizes the compact window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AspectRule {
-    /// At least this value; NaN counts as it (Windows: 0.1).
-    Floor(f64),
-    /// Between the two bounds (Linux: 0.25 to 4).
-    Clamp(f64, f64),
-    /// Not finite or not above `min`: use `fallback` (macOS: 0.1 and 16:9).
-    FallbackBelow { min: f64, fallback: f64 },
-}
+/// Narrowest and widest video shape the compact window follows (width / height).
+const PIP_ASPECT_MIN: f64 = 0.25;
+const PIP_ASPECT_MAX: f64 = 4.0;
 
-impl AspectRule {
-    fn apply(self, aspect: f64) -> f64 {
-        match self {
-            AspectRule::Floor(floor) => {
-                if aspect.is_nan() {
-                    floor
-                } else {
-                    aspect.max(floor)
-                }
-            }
-            AspectRule::Clamp(lo, hi) => aspect.clamp(lo, hi),
-            AspectRule::FallbackBelow { min, fallback } => {
-                if aspect.is_finite() && aspect > min {
-                    aspect
-                } else {
-                    fallback
-                }
-            }
-        }
+/// The video aspect (width / height) as it sizes the compact window, the same on every platform: a
+/// value that is not finite or not above zero (no picture yet, a 360 video) gives 16:9, any other is
+/// kept between 1:4 and 4:1 so the window never becomes a sliver.
+pub fn pip_aspect(aspect: f64) -> f64 {
+    if aspect.is_finite() && aspect > 0.0 {
+        aspect.clamp(PIP_ASPECT_MIN, PIP_ASPECT_MAX)
+    } else {
+        16.0 / 9.0
     }
 }
 
@@ -240,10 +222,9 @@ impl Precision {
     }
 }
 
-/// Limits of the compact window; each app passes its own.
+/// Limits of the compact window; each app passes its own (the aspect rule is shared, see [`pip_aspect`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PipLimits {
-    pub aspect: AspectRule,
     pub precision: Precision,
     /// The width never goes below this (0 for none).
     pub min_width: f64,
@@ -255,7 +236,7 @@ pub struct PipLimits {
 
 /// Size `(width, height)` of the compact window for a video of `aspect`, `width` wide.
 pub fn pip_size(width: f64, aspect: f64, limits: &PipLimits) -> (f64, f64) {
-    let aspect = limits.aspect.apply(aspect);
+    let aspect = pip_aspect(aspect);
     let mut w = width.max(limits.min_width);
     let mut h = limits.precision.divide_round(w, aspect);
     if let Some(max_h) = limits.max_height
@@ -286,9 +267,7 @@ pub fn bottom_right_origin(work: &Rect, size: (f64, f64), margin: f64) -> (f64, 
 pub enum Visibility {
     /// Not checked (Linux: the compositor places the window).
     Ignored,
-    /// The window touches any screen (Windows).
-    Touches,
-    /// At least half of its area is on one screen (macOS).
+    /// At least half of its area is on one screen (macOS, Windows).
     HalfOnOneScreen,
 }
 
@@ -325,21 +304,12 @@ pub fn restore_geometry(
         saved.x as f64 + saved.width as f64,
         saved.y as f64 + saved.height as f64,
     );
-    let seen = |need_half: bool| {
-        let area = frame.width() * frame.height();
-        screens.iter().any(|s| {
-            let overlap = frame.overlap_area(s);
-            if need_half {
-                overlap * 2.0 >= area
-            } else {
-                overlap > 0.0
-            }
-        })
-    };
     let visible = match policy.visibility {
         Visibility::Ignored => true,
-        Visibility::Touches => seen(false),
-        Visibility::HalfOnOneScreen => seen(true),
+        Visibility::HalfOnOneScreen => {
+            let area = frame.width() * frame.height();
+            screens.iter().any(|s| frame.overlap_area(s) * 2.0 >= area)
+        }
     };
     if !visible {
         return None;
@@ -368,31 +338,22 @@ pub struct ModeMemory {
     pub before: Option<WindowGeometry>,
 }
 
-/// Which mode wins when several are active, and what happens when the winner has nothing to give.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RememberPolicy {
-    /// Modes in the order they are consulted.
-    pub priority: &'static [WindowMode],
-    /// When Audio is active but no video window came before it: remember nothing (the saved geometry
-    /// stays) instead of the current window.
-    pub audio_without_video_saves_nothing: bool,
-}
-
-/// The geometry to save when the app closes: the normal video window as it was before the first active
-/// mode of `policy.priority` that knows it, otherwise `current` (the window as it is now).
+/// The geometry to save when the app closes, the same rule on every platform. The normal video window
+/// as it was before the first active mode that knows it, consulted in this order: the audio window,
+/// Picture-in-Picture, full screen. When the audio window is active and no video window came before it,
+/// nothing is saved (`None`: the saved geometry stays). Otherwise `current` (the window as it is now).
 pub fn remember_geometry(
     active: &[ModeMemory],
     current: Option<WindowGeometry>,
-    policy: &RememberPolicy,
 ) -> Option<WindowGeometry> {
-    for mode in policy.priority {
-        let Some(memory) = active.iter().find(|m| m.mode == *mode) else {
+    for mode in [WindowMode::Audio, WindowMode::Pip, WindowMode::Fullscreen] {
+        let Some(memory) = active.iter().find(|m| m.mode == mode) else {
             continue;
         };
         if let Some(before) = memory.before {
             return Some(before);
         }
-        if *mode == WindowMode::Audio && policy.audio_without_video_saves_nothing {
+        if mode == WindowMode::Audio {
             return None;
         }
     }

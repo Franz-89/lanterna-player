@@ -45,8 +45,8 @@ fn generate_i18n() {
     );
     // Each directory is checked against its own Italian file, so an error names the file that
     // holds the problem.
-    i18n_catalog::validate(&shared_dir, &shared, true);
-    i18n_catalog::validate(&own_dir, &own, true);
+    i18n_catalog::validate(&shared_dir, &shared);
+    i18n_catalog::validate(&own_dir, &own);
     let mut languages = BTreeMap::new();
     for (code, mut table) in shared {
         for (key, value) in &own[&code] {

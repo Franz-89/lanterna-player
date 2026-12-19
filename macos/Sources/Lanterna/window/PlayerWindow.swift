@@ -159,13 +159,23 @@ final class PlayerWindow: NSWindow {
         }
     }
 
-    /// What to remember for the next launch: the windowed frame, even when quitting from fullscreen.
+    /// What to remember for the next launch: the windowed frame, even when quitting from fullscreen or
+    /// Picture-in-Picture (the core's order: audio window, Picture-in-Picture, fullscreen).
     /// `nil` when the audio window is open and no video window came before it: the saved frame stays.
     var rememberedGeometry: WindowGeometry? {
-        if isAudio { return videoFrameBeforeAudio.map { WindowMemory.geometry(for: $0, maximized: false) } }
-        // Quitting from Picture-in-Picture remembers the window it came from, not the small one.
-        let windowed = pipSaved?.frame ?? (styleMask.contains(.fullScreen) ? (frameBeforeFullScreen ?? frame) : frame)
-        return WindowMemory.geometry(for: windowed, maximized: isZoomed)
+        var active: [WindowModeMemory] = []
+        if isAudio {
+            active.append(WindowModeMemory(
+                mode: .audio, before: videoFrameBeforeAudio.map { WindowMemory.geometry(for: $0, maximized: false) }))
+        }
+        if let pipSaved {
+            active.append(WindowModeMemory(mode: .pip, before: WindowMemory.geometry(for: pipSaved.frame, maximized: isZoomed)))
+        }
+        if styleMask.contains(.fullScreen) {
+            active.append(WindowModeMemory(
+                mode: .fullscreen, before: frameBeforeFullScreen.map { WindowMemory.geometry(for: $0, maximized: isZoomed) }))
+        }
+        return windowToRemember(active: active, current: WindowMemory.geometry(for: frame, maximized: isZoomed))
     }
 
     var pipReturnsToFullScreen = false

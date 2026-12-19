@@ -28,7 +28,7 @@ fn generate_i18n() {
     let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("../../shared/i18n");
     let languages = i18n_catalog::load_dir(&dir);
-    i18n_catalog::validate(&dir, &languages, false);
+    i18n_catalog::validate(&dir, &languages);
     let out = i18n_catalog::generate(
         &languages,
         "    #[allow(dead_code, reason = \"Language selection is introduced in step 5\")]\n",

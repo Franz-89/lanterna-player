@@ -4,7 +4,7 @@ use crate::theme;
 use crate::window::{SIZING, monitor_size, normal_size};
 use adw::prelude::*;
 use gtk::glib;
-use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision};
+use lanterna_core::common::window_geometry::{self, PipLimits, Precision};
 
 /// Height the compact window never goes below.
 pub const PIP_MIN_H: i32 = 120;
@@ -20,7 +20,6 @@ const PIP_MAX_SCREEN_H: f32 = 0.8;
 /// down to the minimum width).
 pub fn pip_size(aspect: f32, width: i32, max_h: Option<i32>) -> (i32, i32) {
     let limits = PipLimits {
-        aspect: AspectRule::Clamp(0.25, 4.0),
         precision: Precision::F32,
         min_width: f64::from(theme::PIP_MIN_W as i32),
         min_height: f64::from(PIP_MIN_H),

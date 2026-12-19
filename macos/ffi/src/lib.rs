@@ -34,6 +34,7 @@ mod sync;
 mod thumbnail;
 mod ui_language;
 mod view360;
+mod window_rules;
 
 pub mod cast;
 mod speech;
@@ -54,5 +55,6 @@ pub use speech_ctl::*;
 pub use thumbnail::*;
 pub use ui_language::*;
 pub use view360::*;
+pub use window_rules::*;
 
 uniffi::setup_scaffolding!();
