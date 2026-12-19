@@ -39,6 +39,7 @@ impl App {
                 CoreEvent::Projection(p) => self.on_projection(*p),
                 CoreEvent::Ended(reason) => self.on_ended(reason),
                 CoreEvent::Error(msg) => self.on_error(&msg),
+                CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::FirstFrame => {
                     if self.opts.measure {
                         // SAFETY: plain timer call.
@@ -307,6 +308,18 @@ impl App {
                 return;
             }
             self.show_cursor();
+            self.show_controls();
+        }
+    }
+
+    /// An open request was refused while a file plays: that file keeps its title, controls and state;
+    /// only the request is over, and the error is shown. With nothing playing, the empty state returns.
+    fn on_open_refused(&mut self, msg: &str) {
+        log::warn!("open refused: {msg}");
+        self.loading = false;
+        self.osd(Osd::error(Key::ErrorOpen));
+        self.after_media_change();
+        if self.has_media {
             self.show_controls();
         }
     }

@@ -45,8 +45,12 @@ impl App {
 
     pub fn on_file_picked(&mut self) {
         match dialogs::take_picked() {
-            Some((PickKind::Media, p)) => self.open_path(p),
-            Some((PickKind::Subtitles, p)) => self.load_subtitles(p),
+            Some((PickKind::Media, paths)) => self.open_paths(paths),
+            Some((PickKind::Subtitles, paths)) => {
+                if let Some(p) = paths.into_iter().next() {
+                    self.load_subtitles(p)
+                }
+            }
             None => {}
         }
     }

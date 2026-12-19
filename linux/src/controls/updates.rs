@@ -69,10 +69,10 @@ impl Inner {
             // One request came to nothing; another may still be on its way.
             Update::NotOpened => self.end_loading_request(),
             Update::Failed(_) => {
-                self.s.borrow_mut().loading = 0;
                 self.osd_error(|| i18n::error_engine().to_owned());
-                audio_mode::leave_audio(&self.window, &self.header);
-                self.set_empty(true);
+                // The player is gone: the playlist panel, the media path and the key commands go with
+                // it, as after a file that failed to play.
+                self.reset_to_empty();
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {

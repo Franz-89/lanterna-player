@@ -62,6 +62,20 @@ enum MediaFiles {
         }
     }
 
+    /// Why a request cannot start, or `nil`. A folder, a broken alias or a path that vanished is refused
+    /// before anything changes, so the file that plays keeps playing. Reads the file system: not for the
+    /// main thread.
+    static func refusal(for request: OpenRequest) -> String? {
+        func isFile(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        }
+        switch request {
+        case .single(let path): return isFile(path) ? nil : "not a file: \(path)"
+        case .playlist(let paths): return paths.contains(where: isFile) ? nil : "no supported media files"
+        }
+    }
+
     /// The file to open among several dropped or opened ones: the first media file, else the first file
     /// (mpv may still play it); `nil` when there is no file URL at all.
     static func pick(from urls: [URL]) -> URL? {

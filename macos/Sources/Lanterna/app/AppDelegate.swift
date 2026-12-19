@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
+    /// The player could not start: opens have nothing to run on and say so.
+    var engineFailed = false
     /// The recent files: the start screen's "Continue watching" and File > Open Recent.
     lazy var recent = RecentTracker(dataDir: defaultDirs().dataDir)
     private var shutDown = false
@@ -116,11 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// a later one replaces it in the same window.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let request = MediaFiles.request(from: urls) else { return }
-        if controller == nil {
-            pendingFile = request
-        } else {
-            open(request)
-        }
+        open(request)
     }
 
     // MARK: Window and player
@@ -213,7 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch result {
         case .success(let value): ready = value
         case .failure(let error):
-            report("cannot start the player: \(error)")
+            // No normal-looking empty window that ignores every file: say it, here and on each later open.
+            engineFailed = true
+            report("cannot start the player: \(error)", onScreen: true)
             return
         }
         Timing.mark("playerReady")
@@ -221,31 +221,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         renderer = ready.renderer
         let nowPlaying = NowPlaying(controller: ready.controller)
         self.nowPlaying = nowPlaying
-        ready.controller.onFileLoaded = { [weak self] info in
-            guard let self else { return }
-            let audio = info.kind == .audio
-            renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
-            // The low-resolution preview takes over from the original: only the picture changes.
-            if controls.continuesSession(with: info) {
-                controls.fileLoaded(info)
-                return
-            }
-            self.nowPlaying?.fileLoaded(info)
-            // Audio and video switch in the same window: the compact size and the old video size each come back.
-            window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
-            // After leaving the audio window the previous video frame is back, so the size rule applies to it.
-            if !audio {
-                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
-            }
-            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
-            window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
-            showEmptyState(false, audio: audio)
-            controls.fileLoaded(info)
-            loadCover(info)
-            empty.stopThumbnails()
-            if !measure { recent.fileLoaded(info) }
-            noteRecent(info.path)
-        }
         ready.controller.onEndOfFile = { [weak self] reason in
             guard let self else { return }
             switch reason {
@@ -282,6 +257,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.terminate(nil)
         }
         videoView.show(renderer: ready.renderer)
+        // Last: setting it replays a file that loaded before this point, and the controls must be connected by then.
+        ready.controller.onFileLoaded = { [weak self] info in
+            guard let self else { return }
+            let audio = info.kind == .audio
+            renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            // The low-resolution preview takes over from the original: only the picture changes.
+            if controls.continuesSession(with: info) {
+                controls.fileLoaded(info)
+                return
+            }
+            self.nowPlaying?.fileLoaded(info)
+            // Audio and video switch in the same window: the compact size and the old video size each come back.
+            window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+            // After leaving the audio window the previous video frame is back, so the size rule applies to it.
+            if !audio {
+                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+            }
+            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+            showEmptyState(false, audio: audio)
+            controls.fileLoaded(info)
+            loadCover(info)
+            empty.stopThumbnails()
+            if !measure { recent.fileLoaded(info) }
+            noteRecent(info.path)
+        }
         if let error = ready.openError { openFailed("\(Strings.cannotOpen): \(error)") }
         if let file = pendingFile { open(file) }
         if !measure { recent.refresh() }
@@ -290,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).
     private func report(_ message: String, onScreen: Bool = false) {
         Log.error(message)
-        if onScreen { controls?.showError(Strings.cannotOpen) }
+        if onScreen { controls?.showError(Strings.text(.errorEngine)) }
     }
 
     /// The renderer must be freed with the GL context current, before the player is shut down.

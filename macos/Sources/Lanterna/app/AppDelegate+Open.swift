@@ -14,15 +14,15 @@ extension AppDelegate {
         }
     }
 
+    /// Opens a request. While the player is still starting the request waits (`pendingFile`); when it
+    /// could not start, there is nothing to open with and the error is shown.
     func open(_ request: MediaFiles.OpenRequest) {
-        do {
-            switch request {
-            case .single(let path): try controller?.open(path)
-            case .playlist(let paths): try controller?.openFiles(paths)
-            }
-        } catch {
-            openFailed("\(Strings.cannotOpen): \(error)")
+        guard let controller else {
+            if engineFailed { controls.showError(Strings.text(.errorEngine)) } else { pendingFile = request }
+            return
         }
+        controller.open(request, refused: { [weak self] message in self?.openRefused(message) },
+                        failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
     }
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
@@ -30,6 +30,13 @@ extension AppDelegate {
     func noteRecent(_ path: String) {
         guard !measure, controller?.settings?.rememberRecent ?? true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
+    }
+
+    /// The request was refused before anything changed: what plays keeps playing, with its title and controls;
+    /// the error pill says why nothing opened. With nothing playing the empty state is already showing.
+    func openRefused(_ message: String) {
+        Log.error(message)
+        controls.showError(Strings.cannotOpen)
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
@@ -56,7 +63,7 @@ extension AppDelegate {
 
     func openDropped(_ urls: [URL]) {
         guard let request = MediaFiles.request(from: urls) else { return }
-        if controller == nil { pendingFile = request } else { open(request) }
+        open(request)
         window.makeKeyAndOrderFront(nil)
     }
 

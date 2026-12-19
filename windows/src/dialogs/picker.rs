@@ -4,6 +4,8 @@ use crate::platform::util::wide;
 use crate::strings;
 use lanterna_core::media::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
 use lanterna_kit::platform::com::Apartment;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -12,15 +14,17 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog,
+    SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
 
-/// Path picked in the dialog, waiting for the UI thread to collect it.
-static PICKED: Mutex<Option<(PickKind, PathBuf)>> = Mutex::new(None);
+/// Paths picked in the dialog, waiting for the UI thread to collect them. Several media files make
+/// one playlist, as on macOS; a subtitle pick is always one file.
+static PICKED: Mutex<Option<(PickKind, Vec<PathBuf>)>> = Mutex::new(None);
 
-pub fn take_picked() -> Option<(PickKind, PathBuf)> {
+pub fn take_picked() -> Option<(PickKind, Vec<PathBuf>)> {
     PICKED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
@@ -32,14 +36,14 @@ pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
         .spawn(move || {
             let owner = HWND(raw as *mut _);
             match show(owner, kind) {
-                Ok(Some(path)) => {
-                    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, path));
+                Ok(paths) if !paths.is_empty() => {
+                    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, paths));
                     // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
                     unsafe {
                         let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
                     }
                 }
-                Ok(None) => {}
+                Ok(_) => {}
                 Err(e) => log::warn!("open dialog failed: {e}"),
             }
         });
@@ -48,7 +52,7 @@ pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
     }
 }
 
-fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
+fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
     // SAFETY: COM is initialised for this thread and released before returning; all strings
     // handed to the dialog outlive the calls that use them.
     unsafe {
@@ -95,19 +99,33 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
             });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
-            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+            let multiple = if kind == PickKind::Media {
+                FOS_ALLOWMULTISELECT
+            } else {
+                Default::default()
+            };
+            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | multiple)?;
             if dialog.Show(Some(owner)).is_err() {
-                return Ok(None); // cancelled
+                return Ok(Vec::new()); // cancelled
             }
-            let item = dialog.GetResult()?;
-            let name = item.GetDisplayName(SIGDN_FILESYSPATH)?;
-            let path = name.to_string().ok().map(PathBuf::from);
-            CoTaskMemFree(Some(name.0 as *const _));
-            Ok(path)
+            let items = dialog.GetResults()?;
+            let mut paths = Vec::new();
+            for i in 0..items.GetCount()? {
+                let name = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                paths.push(path_from_wide(name.as_wide()));
+                CoTaskMemFree(Some(name.0 as *const _));
+            }
+            Ok(paths)
         })();
         drop(apartment);
         result
     }
+}
+
+/// A path as the file system holds it. NTFS allows unpaired surrogates in names, which a `String`
+/// cannot carry: converting through UTF-8 would drop the file.
+fn path_from_wide(wide: &[u16]) -> PathBuf {
+    PathBuf::from(OsString::from_wide(wide))
 }
 
 /// What the open dialog is for.
@@ -115,4 +133,20 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
 pub enum PickKind {
     Media,
     Subtitles,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[test]
+    fn a_name_with_an_unpaired_surrogate_is_kept() {
+        let mut wide: Vec<u16> = "C:/v/".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend("x.mkv".encode_utf16());
+        let path = path_from_wide(&wide);
+        assert!(String::from_utf16(&wide).is_err());
+        assert_eq!(path.as_os_str().encode_wide().collect::<Vec<_>>(), wide);
+    }
 }

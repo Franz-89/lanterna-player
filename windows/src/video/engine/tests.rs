@@ -77,3 +77,16 @@ fn a_request_stamped_before_the_previous_one_still_joins() {
     let plan = plan_open(&mut burst, Some(t0), OPEN_BURST_WINDOW, paths(&["b.mkv"]));
     assert_eq!(plan, OpenPlan::Merge(paths(&["a.mkv", "b.mkv"])));
 }
+
+#[test]
+fn a_refused_open_is_not_reported_as_a_lost_file() {
+    use lanterna_core::CoreError;
+    assert!(matches!(
+        open_failure(&CoreError::OpenRefused("not a file: d".into())),
+        CoreEvent::OpenRefused(_)
+    ));
+    assert!(matches!(
+        open_failure(&CoreError::Io("disk".into())),
+        CoreEvent::Error(_)
+    ));
+}

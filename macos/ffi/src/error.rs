@@ -15,6 +15,9 @@ pub enum LanternaError {
     InvalidArgument { message: String },
     #[error("unsupported: {message}")]
     Unsupported { message: String },
+    /// An open request was refused while the previous media stayed loaded.
+    #[error("cannot open: {message}")]
+    OpenRefused { message: String },
     #[error("request cancelled")]
     Cancelled,
     #[error("already shut down")]
@@ -31,6 +34,7 @@ impl From<lc::CoreError> for LanternaError {
             C::Settings(message) => LanternaError::Settings { message },
             C::InvalidArgument(message) => LanternaError::InvalidArgument { message },
             C::Unsupported(message) => LanternaError::Unsupported { message },
+            C::OpenRefused(message) => LanternaError::OpenRefused { message },
             C::Cancelled => LanternaError::Cancelled,
             C::Shutdown => LanternaError::Shutdown,
         }

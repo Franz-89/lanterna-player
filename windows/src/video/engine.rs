@@ -41,7 +41,11 @@ pub enum CoreEvent {
     /// The loaded file's track list changed (an external subtitle was added, ...).
     TracksChanged(Vec<Track>),
     Ended(EndReason),
+    /// The file that was playing is gone (it failed to play) or nothing started.
     Error(String),
+    /// An open request was refused before the playing file was touched (a folder, a path that
+    /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
+    OpenRefused(String),
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
@@ -384,7 +388,7 @@ fn worker_main(
     if !params.files.is_empty()
         && let Err(e) = open_selection(&player, &shared.burst, Some(Instant::now()), params.files)
     {
-        events.push(CoreEvent::Error(e.to_string()));
+        events.push(open_failure(&e));
     }
     log::debug!("first file requested");
     *lock(&shared.player) = Some(Arc::clone(&player));
@@ -508,7 +512,7 @@ impl Engine {
             Box::new(move |p| match open_selection(p, &shared.burst, at, paths) {
                 Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
                 Ok(false) => {}
-                Err(e) => events.push(CoreEvent::Error(e.to_string())),
+                Err(e) => events.push(open_failure(&e)),
             }),
         );
     }
@@ -537,6 +541,15 @@ impl Engine {
     pub fn shutdown(&self) {
         lock(&self.shared.queue).closed = true;
         self.shared.cv.notify_all();
+    }
+}
+
+/// The event for a failed open: a refusal keeps the playing file, any other failure means nothing plays.
+fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
+    if e.is_open_refused() {
+        CoreEvent::OpenRefused(e.to_string())
+    } else {
+        CoreEvent::Error(e.to_string())
     }
 }
 
