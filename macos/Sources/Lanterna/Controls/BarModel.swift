@@ -1,0 +1,26 @@
+import Foundation
+
+/// What the bottom bar shows; built by the controls controller from the playback state
+/// (`BarView` in `windows/src/ui/bottom_bar.rs`).
+struct BarModel: Equatable {
+    var hasMedia = false
+    var position = 0.0
+    var duration = 0.0
+    var buffered = 0.0
+    var paused = false
+    var volume = 100.0
+    var muted = false
+    var hasPrevious = false
+    var hasNext = false
+    var subtitlesOn = false
+    /// A TV is known: the cast button is shown.
+    var castAvailable = false
+    /// The window is a remote control for a TV.
+    var casting = false
+    var fullscreen = false
+    var showRemaining = false
+    /// Chapter start times in seconds.
+    var chapters: [Double] = []
+    /// The A-B repeat, drawn on the seek bar.
+    var abLoop = AbLoop.off
+}

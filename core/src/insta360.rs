@@ -1254,9 +1254,10 @@ mod tests {
 
     #[test]
     fn an_lrv_preview_maps_to_its_full_quality_recording() {
-        let original = PathBuf::from(r"C:\clips\VID_20220625_140410_00_008.insv");
-        assert_eq!(lrv_original_of(Path::new(r"C:\clips\LRV_20220625_140410_11_008.insv")), Some(original.clone()));
-        assert_eq!(lrv_original_of(Path::new(r"C:\clips\LRV_20220625_140410_11_008.lrv")), Some(original));
+        let dir = Path::new("clips");
+        let original = dir.join("VID_20220625_140410_00_008.insv");
+        assert_eq!(lrv_original_of(dir.join("LRV_20220625_140410_11_008.insv").as_path()), Some(original.clone()));
+        assert_eq!(lrv_original_of(dir.join("LRV_20220625_140410_11_008.lrv").as_path()), Some(original));
         assert_eq!(lrv_original_of(Path::new("lrv_1_2_11_3.LRV")), Some(PathBuf::from("VID_1_2_00_3.insv")));
         assert_eq!(lrv_original_of(Path::new("VID_20220625_140410_00_008.insv")), None);
         assert_eq!(lrv_original_of(Path::new("LRV_20220625_140410_10_008.insv")), None);

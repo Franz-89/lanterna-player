@@ -1,0 +1,67 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Перетащите видео сюда или нажмите ⌘O"
+windows_default = "По умолчанию в системе"
+audio_device_missing = "Аудиовыход недоступен. Используется системный."
+
+# Menu bar: application menu
+mac_hide = "Скрыть Lanterna"
+mac_hide_others = "Скрыть остальные"
+mac_show_all = "Показать все"
+mac_quit = "Завершить Lanterna"
+
+# Menu bar: File
+mac_file_menu = "Файл"
+mac_open = "Открыть…"
+mac_open_recent = "Открыть недавние"
+mac_clear_recents = "Очистить меню"
+mac_close = "Закрыть"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Воспроизведение"
+mac_audio_menu = "Аудио"
+mac_video_menu = "Видео"
+mac_next_chapter = "Следующая глава"
+mac_previous_chapter = "Предыдущая глава"
+mac_speed_up = "Увеличить скорость"
+mac_speed_down = "Уменьшить скорость"
+mac_speed_normal = "Обычная скорость"
+mac_volume_up = "Увеличить громкость"
+mac_volume_down = "Уменьшить громкость"
+mac_mute_item = "Выключить звук"
+mac_seek_forward = "Вперёд на {secs} с"
+mac_seek_back = "Назад на {secs} с"
+mac_screenshot = "Снимок кадра"
+
+# Menu bar: Window and Help
+mac_window_menu = "Окно"
+mac_minimize = "Свернуть"
+mac_zoom = "Увеличить"
+mac_bring_all_to_front = "Переместить все окна вперёд"
+mac_help_menu = "Справка"
+
+# Open and subtitle panels
+mac_open_panel_message = "Выберите файл для воспроизведения"
+mac_open_filter_label = "Формат:"
+mac_load_subtitles_message = "Выберите файл субтитров"
+
+# Accessibility
+mac_previous_value = "Предыдущее значение"
+mac_next_value = "Следующее значение"
+mac_remaining = "Оставшееся время"
+mac_subtitles_active = "включены"
+mac_subtitles_inactive = "выключены"
+mac_seek_value = "{position} из {duration}"
+mac_percent_spoken = "{value} процентов"
+mac_video_area = "Видео"
+mac_video_area_titled = "Видео: {title}"
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "Локальный перевод недоступен на этом Mac: {reason}."
+translation_needs_gpu = "нужен Mac с {size} ГБ памяти"
+graphics_card_none = "Нет чипа Apple: перевод недоступен на этом Mac"
+translation_confirm_download = "Чтобы переводить субтитры на этом Mac, Lanterna загрузит:\n{items}\nВсего {total} МБ, сохранится в\n{folder}\nСубтитры не покидают этот Mac."
+setting_translate_auto_hint = "Всё остаётся на этом Mac."
+mac_translation_needs_apple_chip = "нужен Mac с чипом Apple"

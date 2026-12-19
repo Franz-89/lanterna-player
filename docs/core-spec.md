@@ -55,8 +55,20 @@ Shared Rust library used by the Windows shell (directly) and later by the macOS 
 ### `thumbnails` — seek previews
 - `ThumbnailGenerator::new(lib, cache_dir)` owns a second, headless mpv (`vo=image`, `vo-image-format=jpg`, `vo-image-jpeg-quality=80`, `ao=null`, `hr-seek=no`, `vf=scale=320:-2`, `frames=1`, output dir under the cache).
 - `thumbnail_at(path, secs) -> Result<PathBuf>`: returns a cached JPEG for (file key, time bucket of 5 s) or produces one. Requests run on a worker thread; a newer request for the same file cancels pending older ones. If producing thumbnails this way does not work with this libmpv build, document why in the module and return `CoreError::Unsupported`.
-
 - `ThumbnailGenerator::cover_art`: use embedded cover art if present; otherwise look for sibling `cover`, `folder`, `front` or `albumart` with a `.jpg`, `.jpeg` or `.png` extension; return `None` if none exists.
+
+## Render API (macOS)
+
+mpv ignores `wid` on macOS (only X11, Windows and Android handle it), so the Mac shell draws through libmpv's render API with OpenGL. The mode is additive and off by default; the Windows shell is unaffected.
+
+- `PlayerConfig::render_api: bool` (default `false`). When `true` the player uses `vo=libmpv`, applies no `wid`, and still opens audio normally. `mpv_options` can override as usual.
+- `RenderHost` (trait, `Send + Sync`, implemented by the shell): `get_proc_address(name) -> u64` (address of an OpenGL function, 0 if missing) and `on_frame_ready()`. `on_frame_ready` is called by libmpv from any thread: it only schedules a redraw and never renders, calls the player or blocks on the GL thread.
+- `Player::attach_gl_renderer(host)`: creates the render context. Call it on the GL thread with the GL context current, before `open`. Errors with `InvalidArgument` when `render_api` is off or a renderer is already attached. Without a renderer mpv holds the video output back, but the file still opens and reports `FileLoaded`.
+- `Player::render_frame(fbo, width, height, flip_y) -> Result<bool>`: on the GL thread with the GL context current. Always draws into the framebuffer (`flip_y` flips it vertically, chosen by the host): when mpv has no new frame it redraws the last one (black before any file is loaded), so the host can repaint on resize or when its surface hands out a fresh buffer. Returns `true` when mpv reported a new frame since the previous call; the shell then swaps and calls `Player::report_swap()`. mpv may change GL state (including the bound framebuffer), so rebind what the shell needs afterwards.
+- `Player::set_mpv_property(name, value)` / `Player::mpv_property(name)`: sets or reads an mpv property or option at runtime, as text. For output options that depend on the shell's display (the macOS shell switches `target-trc`, `target-prim`, `target-peak` and `dither-depth` for HDR on an EDR screen, and reads `video-params/gamma`); player behaviour stays in the typed methods. Tested by `mpv_property_can_be_set_at_runtime`.
+- `Player::detach_renderer()`: frees the render context. Call it on the GL thread with the GL context current, before `shutdown`. Once it returns, `RenderHost` is never called again. It must not be called from inside a `RenderHost` callback.
+- Lifetime: libmpv requires the render context to be freed before the mpv handle is destroyed. `shutdown` (and so `Drop`) frees a renderer the shell forgot to detach, but without a current GL context: always detach first. Implementation: the update callback is unregistered (waits for a running callback), then a gate flag is cleared, then the context is freed; `Shared` declares the render slot before the mpv handle so field drop order also respects the rule.
+- Tests: `render_mode_loads_file_without_renderer`, `renderer_needs_render_api_mode`, and on macOS an offscreen CGL OpenGL context test that renders into an FBO and checks detach and shutdown.
 
 ## Tests
 - Unit tests for `tracks`, `resume`, `playlist`, `settings` (no libmpv needed).

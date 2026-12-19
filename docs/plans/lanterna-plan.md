@@ -120,6 +120,8 @@
 - [x] Nucleo: applicare le impostazioni senza riavviare (`Player::update_settings`; la lingua audio vale dal video successivo)
 - [x] Nucleo: aggiornare l'elenco delle tracce dopo il caricamento di un sottotitolo esterno (`on_tracks_changed`)
 - [x] Nucleo: tracce scelte nell'hook `on_preloaded` di mpv, ripresa con `start=` al caricamento (niente salto dopo), avviso immediato all'interfaccia
+- [x] Nucleo: sottotitoli sopra la barra dei controlli (`Player::set_subtitle_bottom_inset`, la funzione di Windows: sposta `sub-pos` di mpv; i cartelli ASS posizionati con `\pos` restano fermi; la funzione solo-Mac `set_subtitle_bottom_reserve` è stata tolta al passo 27)
+- [ ] Sottotitoli sopra la barra: chiamare `Player::set_subtitle_bottom_inset(inset_px, altezza_finestra_px)` quando la barra appare o scompare (seguendo la sua animazione) e al ridimensionamento; inset = altezza della barra + margine inferiore + un piccolo spazio, in pixel di backing, `nil` quando è nascosta
 - [x] Nome dell'app nel pannello "in riproduzione" (AppUserModelID `Lanterna.Player` nel programma e nel collegamento)
 - [x] Ridotto il ritardo sul 4K HDR rispetto al prototipo da ~43 a ~12 ms
 - [x] Scarto d'avvio rispetto al prototipo: con la libmpv LGPL l'app è a 180 ms (1080p) e 185 ms (4K HDR) contro 172 e 178 del prototipo; i 7–10 ms vengono dalla finestra che si adatta alla dimensione del video (senza adattamento 164 contro 168), non dall'interfaccia. Lasciato così: è una funzione
@@ -925,19 +927,165 @@
 - Richiede il Mac per compilare e provare.
 - Si sviluppa in parallelo su un ramo dedicato, partendo da `initial-development`; il lavoro Windows continua sul suo ramo. Il nucleo `core/` è condiviso: le modifiche al nucleo fatte su un ramo vanno portate sull'altro.
 - Prima di iniziare: setup macOS nel README (Rust, ffmpeg, `brew install mpv`, `bash tools/make-samples.sh`, `cargo test -p lanterna-core`).
-- Prerequisito dalla fase 2: binding UniFFI per Swift.
+- Prerequisito dalla fase 2: binding UniFFI per Swift. Si fanno in 4.A dentro `macos/ffi/`, una crate separata che avvolge il nucleo senza modificarlo.
+- Specifica in [docs/macos-app-spec.md](../macos-app-spec.md). Stessa disposizione e stesse funzioni di Windows. Cornice e integrazione di sistema da Mac (semafori, barra dei menu, schermo intero nativo); dentro la finestra la stessa grafica di Windows (colori, forme, misure, animazioni, lanterna ambra), per riconoscere l'app su entrambi i sistemi (scelto il 2026-12-16).
+- Ramo `macos-development`; ogni passo ha un suo ramo `macos-development-stepN-…` e una PR verso `macos-development`. Gli aggiornamenti di `initial-development` vengono uniti con un merge (mai rebase).
+- Ambiente Mac verificato il 2026-12-16: macOS 27.2 su Apple Silicon, Xcode con Swift 6.4, Rust 1.100 (rustup di Homebrew, `/opt/homebrew/opt/rustup/bin` nel PATH), mpv 0.42 di Homebrew con `macvk`. Il nucleo passa tutti i test sul Mac (29 unitari + 20 di integrazione).
+- Tutto il codice Mac sta in `macos/`: niente modifiche a `core/`, al `Cargo.toml` o al `Cargo.lock` della radice, salvo necessità (da segnalare nella PR).
 
-- [ ] Progetto Swift + AppKit che usa il nucleo tramite UniFFI
-- [ ] Video di mpv in un livello grafico nativo
-- [ ] Controlli sovrapposti, barra dei menu, schermo intero nativo
-- [ ] Now Playing, Picture-in-Picture, gesti del trackpad
-- [ ] Associazione dei formati, firma e notarizzazione
-- [ ] AirPlay verso Apple TV e televisori compatibili con le API di sistema (AVKit), riusando server HTTP, tabella di compatibilità e spezzoni HLS della 3.L e della 3.N; DLNA e Google Cast come su Windows
+### 4.0 Prototipo del video e scelta
+
+- [x] Prototipo in `prototypes/macos-video/` (Swift + AppKit, libmpv chiamata direttamente): video con `wid` + `gpu-next` + `macvk` e, a confronto, l'API di rendering OpenGL in un `CAOpenGLLayer`
+- [x] Misurare finestra visibile, file caricato e primo fotogramma (H.264 1080p e HEVC 4K HDR, prima esecuzione e mediana di 7 a cache calda)
+- [x] Verificare una barra sfocata (`NSVisualEffectView`) sopra il video, il ridimensionamento e lo schermo intero nativo
+- [x] Verificare l'uscita HDR sullo schermo del Mac
+- [x] Scegliere la strada e annotare qui la decisione con i numeri
+
+- Misure (2026-12-16, ms dall'avvio del processo, `tools/measure.sh`; prima esecuzione a cache vuota, poi mediana di 7 a cache calda; modalità alternate). Riferimento Windows (app): primo fotogramma a cache calda 226 ms (1080p) e 290 ms (4K HDR).
+
+| Modalità | File | Esecuzione | Finestra | File caricato | Primo fotogramma |
+|---|---|---|---|---|---|
+| `wid` | H.264 1080p | prima | 155 | 182 | 373 |
+| `wid` | H.264 1080p | mediana | 157 | 180 | 349 |
+| `render` | H.264 1080p | prima | 149 | 193 | 354 |
+| `render` | H.264 1080p | mediana | 144 | 175 | 338 |
+| `wid` | HEVC 10 bit HDR 4K | prima | 152 | 174 | 409 |
+| `wid` | HEVC 10 bit HDR 4K | mediana | 142 | 163 | 282 |
+| `render` | HEVC 10 bit HDR 4K | prima | 142 | 172 | 280 |
+| `render` | HEVC 10 bit HDR 4K | mediana | 134 | 163 | 275 |
+
+- Mac con Apple Silicon, macOS 27.2, mpv 0.42 di Homebrew. La cache degli shader pesa poco: la prima esecuzione è di poco più lenta (a Windows costava +200 ms). Con `ao=null` il primo fotogramma 1080p in `render` scende da ~350 a ~300 ms: l'apertura di CoreAudio costa ~50 ms.
+- Primo fotogramma: in `wid` è il primo `PLAYBACK_RESTART` dopo `FILE_LOADED` (come su Windows); in `render` è la prima chiamata di `mpv_render_context_render` che ha disegnato un fotogramma nuovo, dopo `glFlush`.
+- **`wid` non incorpora il video**: mpv 0.42 su macOS ignora l'opzione `wid` (con `macvk` e con `cocoa`) e apre una finestra propria "<file> - mpv" (960x540); nella nostra vista non compare nessuna sottovista né sottolivello. I tempi `wid` sono quindi quelli di una finestra separata e il criterio "barra sfocata sopra il video" non è verificabile: la nostra finestra resta nera sotto la barra.
+- `render` (OpenGL in `CAOpenGLLayer`): la barra `NSVisualEffectView` (`.hudWindow`, `.withinWindow`) sfoca davvero il video sotto; ridimensionamento in tempo reale (120 passi in 2 s) e schermo intero nativo (dentro e fuori) senza fotogrammi neri, stiramenti né arresti. Avvisi: API OpenGL deprecate (avvisi di compilazione) e un errore di mpv `INVALID_FRAMEBUFFER_OPERATION` alla creazione della prima texture, senza effetto visibile.
+- Input: `hitTest` al centro della finestra restituisce la vista radice e sulla barra il pulsante; con eventi iniettati in `NSWindow.sendEvent` clic e tasto arrivano alla vista radice e alla finestra, mai a mpv (il primo clic su finestra non attiva può essere assorbito). I clic reali con CGEvent non sono stati provati: manca il permesso Accessibilità.
+- HDR: schermo con `maximumPotentialExtendedDynamicRangeColorComponentValue` = 16 (`maximumExtendedDynamicRangeColorComponentValue` = 1,2 a riposo). In `wid` il campione 4K è PQ/BT.2020 e con `target-colorspace-hint=yes` mpv emette PQ/BT.2020 (EDR) nella sua finestra; senza, tone mapping a SDR (gamma 2.2/BT.709). Non verificato a occhio che l'EDR si accenda. In `render` (OpenGL 8 bit) l'uscita è solo SDR con tone mapping.
+- File troncato (`truncated.mp4`): nessun arresto, evento `END_FILE` con errore -17 (formato non riconosciuto) in entrambe le modalità.
+- Proposta del prototipo: API di rendering, per i motivi sopra.
+- **Decisione (2026-12-16): API di rendering OpenGL in un `CAOpenGLLayer`** (la stessa strada di IINA). Nel sorgente di mpv (`mpv-player/mpv`) `wid` è gestito solo su X11, Windows e Android: su macOS non esiste un altro modo per mettere il video dentro la nostra finestra.
+- Tempi: il prototipo collega libmpv al lancio, quindi il sistema carica libmpv e tutte le sue librerie prima di `main`; per questo la finestra compare a ~140 ms (Windows ~50 ms). Nell'app libmpv si carica in parallelo, dopo che la finestra è partita: l'obiettivo di 4.A resta il primo fotogramma nella fascia di Windows, da misurare lì, provando anche ad aprire l'audio senza bloccare il primo fotogramma.
+- HDR: con OpenGL a 8 bit no; da provare in 4.B un `CAOpenGLLayer` con pixel a 16 bit in virgola mobile e contenuto EDR (`wantsExtendedDynamicRangeContent`), come fa IINA.
+- Conseguenza: serve una modifica del nucleo (contesto di rendering di mpv), primo passo di 4.A, in una PR a sé da portare anche sul ramo Windows.
+
+### 4.A Base dell'app
+
+- [x] Nucleo: contesto di rendering OpenGL di mpv (`mpv_render_context`) in `core/src/mpv.rs` e modalità "render" del `Player` (`vo=libmpv`), indipendente dalla piattaforma e coperta da test; PR separata, da unire anche in `initial-development`
+- [x] Crate `macos/ffi` (`lanterna-ffi`) con i binding UniFFI del nucleo, test Rust e generazione del codice Swift
+- [x] Pacchetto Swift e `macos/build.sh` che produce `Lanterna.app`; una prova Swift apre un campione tramite il ponte
+- [x] Avvio rapido: libmpv caricata in parallelo, finestra nera senza lampi, `--measure`; tempi nella stessa fascia di Windows
+- Tempi misurati con il passo 4.A (release, mediana di 7 a cache calda; finestra / file caricato / primo fotogramma): H.264 1080p 177 / 182 / 360 ms, HEVC 4K HDR 172 / 177 / 291 ms (Windows: primo fotogramma 226 / 290 ms). Da ridurre nel passo di avvio rapido: il tempo tra file caricato e primo fotogramma (~170 ms con H.264).
+- Avvio rapido (passo 5 della fase 4, release, mediana di 7 a cache calda; finestra / file caricato / primo fotogramma): H.264 1080p 180 / 185 / 360 -> 149 / 115 / 220 ms, HEVC 4K HDR 177 / 181 / 294 -> 138 / 115 / 216 ms (Windows: primo fotogramma 226 / 290 ms). Prima esecuzione dopo la ricompilazione (cache fredda): 1080p 325 / 263 / 433, 4K 113 / 82 / 282. Nessuna modifica del nucleo.
+- Dove andavano i millisecondi (prima): `main` a ~12 ms; `NSApplication.shared` ~65-90 ms (con libmpv che si carica in parallelo, il blocco del loader dyld lo rallenta di ~15-25 ms); da lì alla finestra ~55 ms (avvio AppKit, menu, finestra); creazione del player ~10 ms ma sul thread principale; poi dal file caricato al primo fotogramma ~170 ms: avvio VideoToolbox (~45 ms per aprire la sessione e ~50 ms per il primo fotogramma decodificato), apertura di CoreAudio (~50 ms, in serie dopo il video, bloccante) e primo disegno di mpv (~40 ms di shader e texture, non anticipabile: un disegno a vuoto subito dopo il collegamento non lo riduce).
+- Cosa ha guadagnato ogni modifica: player, collegamento del renderer e apertura del file su un thread in background dalla prima riga di `main` (`Startup`), in parallelo con AppKit: ~-65 ms sul primo fotogramma; finestra creata prima di `app.run()` invece che in `applicationDidFinishLaunching`: finestra -25/-30 ms; apertura anticipata di un'unità HAL di CoreAudio su un thread (`Prewarm`): ~-45 ms; sessione hardware H.264 e HEVC di VideoToolbox creata e scartata su un thread: ~-25 ms (1080p) e ~-5 ms (4K, dopo la prima). Il `GLVideoLayer` ora si crea quando il player è pronto (`VideoView.show`), il contesto OpenGL vive in `GLRenderer`.
+- Provato e scartato (nessun guadagno misurabile, ±10 ms di rumore): `hwdec=videotoolbox` o `videotoolbox-copy` al posto di `auto-safe`, `cache=no`, `vd-lavc-threads`, `initial-audio-sync=no`, `audio-buffer`, `audio-wait-open`, `video-sync`. `hwdec=no` guadagna ~35 ms sul 1080p ma costerebbe molto sul 4K HEVC. `ao=null` guadagna ~50 ms ma toglie l'audio: l'alternativa `ao` cambiata a caldo (funziona in mpv 0.42) richiederebbe una modifica del nucleo, non necessaria dopo il pre-riscaldamento di CoreAudio.
+- Resta: la finestra a ~150 ms (Windows ~50): il pavimento è `NSApplication.shared` (~65 ms da solo, ~90 con libmpv in parallelo); ritardare il thread del player la porterebbe a ~120 ms ma farebbe perdere ~60 ms al primo fotogramma. "Finestra" è misurata al ritorno di `makeKeyAndOrderFront`, prima dell'avvio del run loop.
+- Note per i passi seguenti: il nucleo capovolge l'immagine solo con `fbo == 0`, mentre il framebuffer del `CAOpenGLLayer` non lo è: `VideoView` mette il `GLVideoLayer` come sotto-livello con trasformazione di scala (1, -1). `render_frame` restituisce `false` senza nuovo fotogramma, quindi un ridisegno da ridimensionamento in pausa non ridisegna: il livello tiene l'ultima immagine (serve nel nucleo un modo per forzare il ridisegno, es. un parametro). `swift test` richiede `macos/ffi/generate-swift.sh --debug` (libreria debug). Il pacchetto usa la modalità linguaggio Swift 5 e `unsafeFlags` per collegare la libreria statica.
+- [x] Finestra principale: barra del titolo trasparente con i semafori, proporzioni del video, dimensione iniziale, schermo intero nativo
+- [x] `Theme.swift` allineato a `windows/src/theme.rs` e controlli con la grafica di Windows: barra inferiore, titolo in alto accanto ai semafori, OSD, simbolo play/pausa centrale, comparsa e scomparsa automatiche
+- [x] Icona dell'app: il disegno Windows (lanterna ambra) ridisegnato a 1024 px per `Lanterna.icns`
+- [x] Barra di avanzamento con capitoli, tooltip del tempo e miniatura di anteprima
+- [x] Aspetto "vetro" di Windows su barra, messaggi, simbolo centrale e titolo
+- [x] Video a 360°: bussola, trascinamento per guardarsi intorno, zoom e menu "Video a 360°" come su Windows
+- [x] Scorciatoie da tastiera, rotella e gesti del trackpad (scorrimento orizzontale per cercare, pizzico per lo schermo intero)
+- [x] Schermata vuota con la lanterna disegnata come su Windows, apertura file (⌘O), trascinamento, apertura dal Finder e con `open -a`
+- [x] Barra dei menu di base con le scorciatoie
+- [x] Spostamento della finestra trascinando il video; dimensioni e volume ricordati
+- [ ] Verifica con input reale, catture e misure di avvio
+
+- Binding Swift (4.A): UniFFI `=0.33.0`, tipi specchio con `From` nei due versi (non `uniffi::remote`), errore `LanternaError`. `macos/ffi/generate-swift.sh [--debug]` scrive in `macos/Generated/` (`lanterna_ffi.swift`, `lanterna_ffiFFI.h`, `module.modulemap`); il bindgen va con `--no-format` perché `swift-format` si blocca sul file generato. Si collega `liblanterna_ffi.a` con `-framework CoreFoundation -framework Security -framework SystemConfiguration`; `tools/swift-smoke.sh` ne è l'esempio funzionante (durata del campione 1080p letta da Swift). Il `RenderHost` e l'`fbo` di `render_frame` vanno chiamati sul thread del contesto GL; nelle app AppKit l'`fbo` del `CAOpenGLLayer` va letto dal framebuffer legato (non è 0).
+- Controlli Mac (4.A, passo 7): `Controls/` ha barra, barra superiore, OSD, simbolo centrale e `ControlsController`, che collega `PlayerController` alle viste e decide quando mostrarle (`AutoHide.decide`, timer a colpo singolo). La barra di avanzamento ha già tracce, capitoli, ingrandimento al passaggio, clic e trascinamento (keyframe, esatto al rilascio, posizione tenuta 1200 ms). Per tooltip e miniature: `SliderView.onHover` dà la frazione sotto il puntatore (nil all'uscita), `BottomBarView.seek` è la vista, `Theme.tooltip*` e `thumbDebounce` ci sono già. Il comando `PlayerController.run`/`runKeyed` esegue i comandi su una coda, mai sul main.
+- Per le scorciatoie: `ControlsController.handle(_:)` vede già i tasti (solo Spazio per ora) e chiama `activity()`; il pannello impostazioni deve impostare `AutoHide.Situation.settingsOpen` (oggi sempre false). L'OSD si usa con `ControlsController.osd(_:hold:)`.
+- Differenza accettata: l'OSD sta come su Windows (pannello 56 a 24 dal bordo, pillola da 40 al centro, quindi 32 dal bordo) e non a 24 come dice la specifica; il titolo è centrato in altezza sui semafori invece che a y 18.
+
+### 4.B Integrazioni macOS e menu
+
+- [x] Menu completi e menu contestuale (tracce, sottotitoli, velocità, rapporto d'aspetto, sempre in primo piano), file recenti
+- [x] Now Playing e tasti multimediali
+- [x] Picture-in-Picture (prima una ricerca: il PiP nativo vuole `AVSampleBufferDisplayLayer`; alternativa una finestra piccola sempre in primo piano)
+- [x] Pannello delle impostazioni come su Windows (⌘,), con modifiche applicate subito
+- [x] Accessibilità: etichette VoiceOver e barra di avanzamento accessibile
+- [x] Menu del Dock
+- [x] HDR con l'API di rendering: `CAOpenGLLayer` a 16 bit in virgola mobile con EDR
+- HDR (passo 19): video HDR (PQ o HLG) su schermo EDR -> layer a 16 bit in virgola mobile, spazio colore Display P3 PQ, mpv con `target-trc=pq`, `target-prim=display-p3`, `target-peak` = margine x 100 nit; stesso contesto OpenGL. Decisione al primo fotogramma (mpv conosce i colori solo allora), senza lampo SDR. Primo fotogramma a cache calda: 4K HDR ~207 -> ~240 ms, 1080p SDR invariato (~217 ms). Aggiunto `Player::set_mpv_property` nel nucleo (le opzioni dipendono dallo schermo, note solo a runtime). Non verificato: spostamento tra due schermi (uno solo disponibile).
+- [x] Sottotitoli sopra la barra dei controlli mentre è visibile, che salgono e scendono con la sua animazione
+- Sottotitoli sopra la barra (passo 25, passo 27): `Controls/SubtitleLift.swift` passa al nucleo `set_subtitle_bottom_inset` (funzione condivisa con Windows) con inset = barra 60 + margine 16 + spazio 8 pt (PiP: 48 + 8 + 8) moltiplicato per l'avanzamento della dissolvenza (stessa curva ease-out, 220 / 240 ms, display link solo durante l'animazione), in pixel di backing con l'altezza della vista negli stessi pixel; `nil` a 0; di nuovo a ogni ridimensionamento, schermo intero e cambio PiP, saltando i valori arrotondati uguali. Con il pannello impostazioni la barra resta e l'inset pure. Primo fotogramma h264 1080p mediana 201 ms.
+- [x] Pannello «Informazioni su Lanterna» come su Windows (lanterna, versione, due pulsanti per le licenze, elenco dei componenti), nello stesso spazio delle impostazioni
+- Informazioni (passo 26): `Controls/AboutModel.swift` (modello, layout e lettura di `Contents/Resources/Licenses/README.txt`), `AboutPanelView.swift` (disegno e accessibilità), `SettingsController` ospita entrambi i pannelli (aprirne uno chiude l'altro, senza nuova animazione). Voce del menu Lanterna e ultima voce del menu contestuale; `build.sh` genera `Licenses/THIRD-PARTY-NOTICES.txt` dal README.
+
+### 4.C Distribuzione
+
+- [x] libmpv e le sue librerie dentro `Lanterna.app`
+- libmpv in `Lanterna.app` (passo 21): `macos/tools/bundle-libmpv.py` copia libmpv e le 49 librerie da cui dipende (50 dylib, 63 MB in `Contents/Frameworks`), le ricollega a `@rpath` e firma ad hoc; `build.sh release` lo esegue, il debug no. Avvio invariato (mediana primo fotogramma h264 1080p 226 -> 223 ms). Build Homebrew di mpv 0.42 e FFmpeg con `--enable-gpl --enable-version3`: l'app che la contiene va distribuita come GPL (da trattare in fase 5).
+- [x] Decidere Intel o app universale: app universale
+- App universale (passo 23): eseguibile e tutte le dylib in `Contents/Frameworks` contengono `arm64` e `x86_64`. `macos/tools/build-deps.sh` compila da sorgenti ufficiali con versione e SHA-256 fissati (x86_64 in cross-compilazione sul Mac arm64) mpv 0.42.0, FFmpeg 9.1, libplacebo 7.387.0, libass 0.17.5, FreeType 2.15.0, HarfBuzz 15.2.0, FriBidi 1.0.18 e dav1d 1.5.5, e unisce ogni dylib con `lipo`; anche pkgconf, meson, ninja e nasm sono compilati nella cache (`~/Library/Caches/lanterna-deps`), niente Homebrew. Prima compilazione 3 min 36 s (14 core), poi idempotente (circa 1 s). `build.sh release` la usa; la libmpv di Homebrew resta solo per i debug. 13 dylib invece di 50: bundle 66,5 MB (prima 68,4 MB solo arm64). mpv senza Lua: il core salta `osc=no` se l'opzione non esiste. Primo fotogramma h264 1080p mediana 198-217 ms (build Homebrew misurata insieme: 244-250 ms), decodifica hardware attiva; sotto Rosetta mediana 268 ms.
+- [x] Associazione dei formati video
+- Associazioni (passo 22): `Info.plist` dichiara un tipo di documento «Video» (ruolo Viewer, rango Alternate: Lanterna compare in «Apri con» e si può scegliere come predefinita, senza prendersi i file da sola) per i 14 formati di `VideoFiles.extensions` (stessa lista del core e del pannello Apri). Tutti hanno già un UTI di sistema; mkv, webm e ogv sono dichiarati anche come tipi importati per le versioni di macOS che non li conoscono. Verificato con `lsregister -f` e `NSWorkspace.urlsForApplications(toOpen:)`: Lanterna compare per tutte e 14. Un secondo file aperto con Finder o `open -a` sostituisce quello in riproduzione nella stessa finestra. Avvio invariato (mediana 233 ms). Windows non registra associazioni (nessun installer ancora).
+- [ ] Firma Developer ID e notarizzazione (rimandata: niente account sviluppatore per ora; il DMG firmato ad hoc è fatto, passo 48)
+
+### 4.D Novità portate da Windows (dicembre 2026)
+
+- Richiesta del 2026-12-17: portare sul Mac le novità Windows di 3.E (audio e altri formati), 3.H (dimensione della finestra) e 3.I (lingue). Restano fuori 3.F (aggiornamenti automatici: il Mac non ha ancora una release distribuita né la firma Developer ID, vedi 4.C) e 3.J/3.K (installer e release Windows).
+- Tutto ciò che è disegnato dentro la finestra usa gli stessi valori di Windows; cornice, menu, scorciatoie e dialoghi di sistema restano da Mac.
+- Ordine: prima l'unione (serve il nucleo nuovo), poi dimensione della finestra e audio in parallelo, per ultime le lingue (toccano tutti i testi, anche quelli nuovi).
+
+- [x] Unione di `initial-development` e nucleo esposto via FFI (tipo di media, artista, album, copertina, formati, `window_size`, `ui_language`, `auto_update`)
+- [x] Dimensione della finestra all'apertura di un video (Metà, Originale, Doppia, Personalizzata)
+- [x] Audio: finestra compatta, copertina, schermo intero audio, funzioni video disattivate, Now Playing come musica, filtri di «Apri», tipi di documento audio e nuovi formati video
+- [x] Lingue dell'interfaccia: 10 lingue dagli stessi file di Windows, scelta all'avvio e cambio immediato dalle impostazioni
+- [x] Voci di sistema (menu aggiunti da macOS, pannello «Apri») nella lingua scelta, dal riavvio successivo
+- [x] Esc con il pannello impostazioni aperto lo chiude soltanto, anche a schermo intero (come su Windows)
+
+### 4.E Secondo allineamento con Windows (0.4.0 → 0.7.1 e Insta360)
+
+- Richiesta del 2026-12-18: allineare il Mac a Windows, che nel frattempo ha aggiunto molte funzioni. Confronto fatto lo stesso giorno: 143 commit di `initial-development` dopo l'ultima unione (`bcea915`, 2026-12-17).
+- Da portare: trasmissione alla TV via DLNA (3.L, con lo stile dei sottotitoli ASS), posizione di ripresa salvata a fine sessione, interfaccia 3.O, funzioni di uso comune 3.P, funzioni video 3.Q, sottotitoli generati e tradotti in locale 3.R, file Insta360 3.S con i seguiti e i file DJI Osmo 360 `.osv` (la parte fatta della 3.T).
+- Solo Windows, niente da portare: installer e release Windows, regola del firewall di Windows (sul Mac c'è il permesso di rete locale), registro ed Esplora risorse, SMTC (sul Mac c'è Now Playing), UI Automation (sul Mac c'è VoiceOver), percorsi GPU AMF/D3D12 per HDR e Insta360, sito. Gli aggiornamenti automatici restano rimandati alla 4.C.
+- Si porteranno quando Windows li finisce: traduzione automatica dei sottotitoli (3.U, PR aperta), Google Cast (3.N), 3.V–3.Z.
+- Stessa regola della 4.D: dentro la finestra gli stessi valori di Windows; cornice, menu, scorciatoie e dialoghi di sistema da Mac. I testi nuovi vengono dagli stessi file `windows-kit/i18n/*.toml`.
+- Ordine: prima l'unione, poi un passo alla volta perché quasi tutti toccano menu, impostazioni e `PlayerController`; DLNA, sottotitoli generati e Insta360 si possono fare in parallelo in cartelle di lavoro separate.
+- [x] Passo 35: unione di `initial-development` in `macos-development`; nucleo, FFI e app Mac compilano, test del nucleo e Swift passano
+- Fatto il 2026-12-18 (passo 35): unione senza modifiche a `windows/`. Conflitti risolti in `core/src/player.rs` e `core/tests/integration.rs` (tenuti il rendering OpenGL e `set_mpv_property` del Mac insieme alle novità di Windows) e nel piano. Il ponte ora ha `ProjectionKind::DualFisheye` e lascia i campi nuovi di `Settings` (e `lenses`) ai valori predefiniti; `Info.plist` dichiara `.insv` e `.osv`; il menu usa il nuovo titolo «Audio». Un test di `core/src/insta360.rs` usava un percorso Windows e ora è portabile. Quattro test di integrazione e due del casting restano rossi sul Mac solo per campioni o `ffmpeg.exe` mancanti.
+- [x] Passo 36: posizione di ripresa salvata quando la sessione finisce (uscita, spegnimento, fine sessione, `SIGTERM`/`SIGHUP`/`SIGINT`)
+- [x] Passo 37: interfaccia 3.O (menu contestuale riordinato con i sottomenu come Windows, pannello dei tasti generato dalla tabella dei tasti, conferme più chiare)
+- [x] Passo 38: funzioni di uso comune 3.P (ritardi di sottotitoli e audio salvati per file, dimensione e sfondo dei sottotitoli, ripetizione file e cartella, uscita audio, file recenti nella schermata vuota, più file trascinati come playlist, impostazioni in gruppi)
+- [x] Passo 39: funzioni video 3.Q (riempi lo schermo, rotazione con adattamento della finestra, ripetizione A-B con il tratto sulla barra, deinterlacciamento automatico, ordine casuale, pannello playlist)
+- [x] Passo 40: trasmissione alla TV via DLNA (pulsante, sottomenu, telecomando, qualità, TV ricordate, sottotitoli; `ffmpeg` con VideoToolbox; permesso di rete locale)
+- [x] Passo 40b: `ffmpeg` da riga di comando dentro `Lanterna.app` (FFmpeg LGPL con codificatori aac/ac3, muxer mpegts/adts e VideoToolbox, compilato da `macos/tools/build-deps.sh`), così anche la build release converte per la TV i file che non riproduce così come sono
+- [x] Passo 41: sottotitoli generati e tradotti in locale 3.R (whisper.cpp e llama.cpp con Metal, generazione avanti rispetto alla riproduzione, avanzamento, annullamento, traduzione, impostazioni)
+- [x] Passo 41b: pubblicare il runtime whisper per macOS (tag `whisper-runtime-4`, lavoro `build-macos` di `whisper-runtime.yml`) e fissarne dimensione e SHA-256 in `WHISPER_RUNTIME_MACOS_ARM64` di `core/src/speech/catalog.rs`
+- [x] Passo 42: file Insta360 e DJI Osmo 360 (lenti unite in vista 360, ripiego sull'anteprima LRV, avvisi con icone, miniature, playlist, livellamento dell'orizzonte, sfera di orientamento al posto della bussola)
+- [x] Passo 43: verifica finale della 4.E sul Mac: build release universale, giro completo a schermo con le funzioni nuove, test, documentazione
+- [x] Passo 44: lavoro Windows del 18-12 (cucitura DJI Osmo 360 e 360 II con la calibrazione della camera, raddrizzamento continuo dell'orizzonte per Insta360 X3, X4, ONE RS 1 pollice e ONE X2)
+- [ ] Prova a schermo del passo 44 sul Mac con i file veri delle camere (sul PC Windows in `C:\WebDev\campioni-360`, da copiare sul Mac e indicare con `LANTERNA_CAMPIONI`): unione delle lenti DJI senza giunture visibili e orizzonte dritto mentre la camera si muove
+- Verifica finale (passo 43): `cargo test -p lanterna-core` passa tranne i 3 test noti sui campioni 360 (`integration.rs`); clippy nucleo e FFI senza avvisi; test FFI (110 + 2 + 16), `test_gen_strings.py` (8) e `swift test` (101) passano; `build.sh release` universale (eseguibile e `ffmpeg` incluso `x86_64 arm64`), l'app release riproduce un campione; giro a schermo con catture della sola finestra (schermata vuota con «Continua a guardare», pannello impostazioni, scorciatoie, playlist, tratto A-B, traduzione online, campione Insta360, tedesco senza troncature), nessuna differenza da correggere
+- Stringhe: tutte le chiavi sono presenti nelle 10 lingue (shared e `macos/i18n`); nessun segnaposto inglese nei file non inglesi (solo parole uguali come «Audio», «Video», «Format:»)
+- Da fare dopo: nessuna TV vera provata (il pulsante di trasmissione compare solo con una TV nota); firma Developer ID ancora da fare (4.C); portare 3.U, 3.N e 3.V–3.Z quando Windows le finisce
+
+### 4.F Terzo allineamento con Windows e release automatica per macOS
+
+- Richiesta del 2026-12-18: portare il Mac in pari con Windows e unire `macos-development` in `initial-development`; la release che parte da sola con l'unione su `main` (oggi solo l'installer Windows) deve pubblicare anche l'app Mac.
+- Da portare (45 commit di `initial-development` dopo l'ultima unione): traduzione automatica dei sottotitoli 3.U, modelli Hy-MT3 con verifiche del PC e traduzione solo locale 3.V, correzioni del nucleo per Insta360 e «riproduci di nuovo a fine file». 3.N e 3.W–3.Z non sono ancora iniziate su Windows: restano fuori.
+- Release Mac senza account sviluppatore (vedi 4.C): app universale firmata ad hoc in un DMG, non notarizzata; al primo avvio va aperta da Impostazioni di Sistema > Privacy e sicurezza > «Apri comunque». La firma Developer ID si aggiunge quando c'è l'account.
+- Stessa versione per Windows e Mac: il controllo della release confronta anche `macos/Info.plist` e `macos/ffi/Cargo.toml`. Una release viene pubblicata solo se entrambe le build passano.
+- Ordine: prima l'unione, poi 3.U e 3.V una dopo l'altra (toccano gli stessi file); la release automatica in parallelo, in una cartella di lavoro separata.
+
+- [x] Passo 45: unione di `initial-development` in `macos-development`; nucleo, FFI e app Mac compilano, test del nucleo, FFI e Swift passano
+  - Fatto il 2026-12-18 (passo 45): unione senza conflitti di testo (nemmeno nel piano, che tiene insieme la 4.F del Mac e la 3.U/3.V di Windows) e senza modifiche a `windows/` oltre a quelle portate dall'unione. Il ponte FFI segue il nucleo nuovo: `set_info` della cache sostituito dalla logica di lingua di Windows (`set_model`, `lock_language`, `note_heard`), `GEMMA_TRANSLATION` sostituito da `HY_MT3_LIGHT`, link dei termini di Gemma tolto. Il nucleo non ha più il servizio di traduzione online: per non toccare Swift, `speech/service.rs` (copia dell'elenco servizi tolto dal nucleo) e `speech/legacy.rs` (motore, servizio, indirizzo, modello e avvisi online tenuti in memoria per la sessione, non più su disco; `KeyedTransport` aggiunge la chiave API al client del nucleo) tengono vivo il dialogo online. I testi online tolti da `windows-kit/i18n` sono stati spostati in `macos/i18n/*.toml` con prefisso `mac_` e le chiavi Swift/Rust rinominate. Per il passo 47: rimuovere tutto questo (dialogo online, righe motore/servizio delle impostazioni, `legacy.rs`, `service.rs`, `keyring.rs`, chiavi `mac_translation_*`) e portare i modelli Hy-MT3 locali; il link dei termini del modello non c'è più.
+- [x] Passo 46: traduzione automatica dei sottotitoli 3.U sul Mac (domanda e avvio automatico, indicatore di traduzione, interruttore, sottotitoli nascosti solo durante la traduzione)
+  - Fatto il 2026-12-18 (passo 46): portata la 3.U di Windows. Logica pura in `macos/ffi/src/speech/auto.rs` (copia di `windows/src/speech/auto.rs` di allora, con la risposta ritirata di da59944), stato per file e flusso in `macos/ffi/src/speech_ctl/auto_flow.rs`; il motore resta il ponte `legacy.rs`/`service.rs` (passo 47). Domanda con casella «Non chiedere più» (NSAlert nativo scuro, chiusa dal nucleo se non vale più), avvio automatico, sottotitoli originali nascosti solo durante l'attesa, traduzioni già salvate all'apertura, indicatore «Traduzione dei sottotitoli…» (`WorkingView`, stessi valori di Windows) e interruttore nelle impostazioni dopo il servizio. `translate_auto` e `translate_never_ask` ora passano dal ponte. Provato a schermo la domanda e l'indicatore (con un gancio di debug); una traduzione vera non provata: il Mac non ha motore né modelli installati.
+- [x] Passo 47: modelli Hy-MT3 e traduzione solo locale 3.V sul Mac (scelta del modello dall'hardware, verifica del processore, servizi online rimossi con pulizia delle chiavi salvate, impostazioni)
+  - Fatto il 2026-12-18 (passo 47): sul Mac la traduzione e solo locale con i modelli Hy-MT3 (Leggero e Accurato), scelti dalla memoria del Mac (soglie 2 e 7,5 GiB, Automatico da 10 GiB; Intel senza motore); rimossi servizi online, ponte temporaneo e dialogo; pulizia una tantum delle chiavi nel Portachiavi (`credentials_cleaned`); impostazioni con scheda grafica e modello di traduzione. Verifica del processore, calibrazione e blocco della GPU non portati (nessun motore CPU, solo Metal).
+- [x] Passo 48: release automatica per macOS: `release.yml` costruisce, prova e impacchetta l'app universale in un DMG su un runner macOS e la allega alla stessa release dell'installer Windows
+  - Fatto il 2026-12-19 (passo 48): PR #143: job `build-macos` sul runner `xcode-27`, DMG universale `Lanterna-<versione>-macOS-universal.dmg` firmato ad hoc nella stessa release dell'installer Windows, versioni Mac portate a 0.7.1 e controllate da `prepare`, `FileAssociationTests` saltato in CI perché dipende dal database dei tipi del runner, primo build a cache fredda circa 24 min.
+- [x] Passo 49: verifica finale della 4.F (build release universale, giro a schermo delle funzioni nuove, test) e PR `macos-development` → `initial-development`
+  - Fatto il 2026-12-19 (passo 49): controlli completi sul ramo con i passi 45-48: clippy `-D warnings` pulito su nucleo e ponte FFI; test del nucleo 400+15+17+9+12 ok e integrazione 78 ok / 3 falliti (i 3 noti sui 360 di esempio); test del ponte FFI 150 ok (il test `cast` ha fallito una volta per timeout nella corsa completa e passa 2 volte su 2 da solo); `test_gen_strings.py` 8 ok; `swift test` 229 test senza errori, `FileAssociationTests` compresi; `macos/build.sh release` ok: eseguibile e ffmpeg inclusi `x86_64 arm64`, `codesign --verify --deep --strict` ok. Giro a schermo con HOME usa e getta: l'app release si apre e riproduce un video 360 con la bussola; impostazioni e menu contestuale non provati a schermo perché l'accesso al computer non era approvabile da remoto.
 
 ## Fase 5 — Rilascio
 
 - [x] Verificare gli obblighi di licenza di libmpv (LGPL) e FFmpeg
 - Fatto il 2026-12-18: sorgenti corrispondenti pubblicati nella release di servizio `libmpv-sources-1` (i 22 archivi fissati dallo script, verificati con SHA-256, lo script e le istruzioni; 71 MB); `THIRD-PARTY-NOTICES.txt` e `licenses/README.txt` con URL del progetto e del sito, dove sono i sorgenti, offerta scritta valida 3 anni e i componenti scaricati a richiesta (motore whisper.cpp, modelli whisper, llama.cpp, Gemma con i suoi termini d'uso). Entrano nell'installer dalla prossima versione dopo la 0.7.0. Per il Mac resta da fare lo stesso con la sua build.
+- Informazioni (passo 26): i crediti nel pannello «Informazioni su Lanterna» sono fatti sul Mac (elenco dei componenti dal README delle licenze, pulsanti per la cartella `Licenses` e per `THIRD-PARTY-NOTICES.txt`); resta da verificare il resto degli obblighi.
+- Fatti (passo 23): la libmpv dell'app macOS è ora LGPL-2.1 o successiva nel complesso: mpv con `-Dgpl=false`, FFmpeg senza `--enable-gpl`, `--enable-version3` e `--enable-nonfree` (lo script si ferma se configure riporta un'altra licenza), libplacebo e FriBidi LGPL-2.1+, libass ISC, HarfBuzz MIT, FreeType FTL, dav1d BSD-2. Librerie dinamiche separate (sostituibili). Testi delle licenze e README con versioni e URL dei sorgenti in `Contents/Resources/Licenses`. Mancano: sorgenti (o offerta scritta) distribuiti con i binari, crediti nella finestra Informazioni, riga di credito FTL nella documentazione; la libmpv di Windows (build shinchiro) non è stata esaminata.
 - Windows (fatto): libmpv LGPL compilata dai sorgenti con `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versioni fissate e verificate con SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). DLL da 51,6 MB invece di 123, avvio più rapido (1080p 191 contro 205 ms, 4K HDR 194 contro 229) e meno memoria; installer da 17,8 MB invece di 34,7, con i testi delle licenze e `THIRD-PARTY-NOTICES.txt`. Pannello "Informazioni su Lanterna" (menu contestuale) con versione, componenti e licenze lette da `licenses/README.txt`, pulsanti per aprire licenze e note. Mancano, come sul Mac: sorgenti o offerta scritta con i binari e URL pubblico del progetto nelle note.
 - [ ] Prima versione pubblica Windows
 - [ ] Prima versione pubblica macOS

@@ -1,0 +1,67 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in windows-kit/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Video hierher ziehen oder ⌘O drücken"
+windows_default = "Systemstandard"
+audio_device_missing = "Audioausgabe nicht verfügbar. Systemstandard wird verwendet."
+
+# Menu bar: application menu
+mac_hide = "Lanterna ausblenden"
+mac_hide_others = "Andere ausblenden"
+mac_show_all = "Alle einblenden"
+mac_quit = "Lanterna beenden"
+
+# Menu bar: File
+mac_file_menu = "Ablage"
+mac_open = "Öffnen…"
+mac_open_recent = "Benutzte Objekte"
+mac_clear_recents = "Menü löschen"
+mac_close = "Schließen"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Wiedergabe"
+mac_audio_menu = "Audio"
+mac_video_menu = "Video"
+mac_next_chapter = "Nächstes Kapitel"
+mac_previous_chapter = "Vorheriges Kapitel"
+mac_speed_up = "Schneller"
+mac_speed_down = "Langsamer"
+mac_speed_normal = "Normale Geschwindigkeit"
+mac_volume_up = "Lauter"
+mac_volume_down = "Leiser"
+mac_mute_item = "Stumm"
+mac_seek_forward = "{secs} Sek. vorwärts"
+mac_seek_back = "{secs} Sek. zurück"
+mac_screenshot = "Bildschirmfoto"
+
+# Menu bar: Window and Help
+mac_window_menu = "Fenster"
+mac_minimize = "Im Dock ablegen"
+mac_zoom = "Zoomen"
+mac_bring_all_to_front = "Alle nach vorne bringen"
+mac_help_menu = "Hilfe"
+
+# Open and subtitle panels
+mac_open_panel_message = "Wähle eine Datei zur Wiedergabe"
+mac_open_filter_label = "Format:"
+mac_load_subtitles_message = "Wähle eine Untertiteldatei"
+
+# Accessibility
+mac_previous_value = "Vorheriger Wert"
+mac_next_value = "Nächster Wert"
+mac_remaining = "Verbleibende Zeit"
+mac_subtitles_active = "aktiviert"
+mac_subtitles_inactive = "deaktiviert"
+mac_seek_value = "{position} von {duration}"
+mac_percent_spoken = "{value} Prozent"
+mac_video_area = "Video"
+mac_video_area_titled = "Video: {title}"
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "Lokale Übersetzung ist auf diesem Mac nicht verfügbar: {reason}."
+translation_needs_gpu = "erfordert einen Mac mit {size} GB Arbeitsspeicher"
+graphics_card_none = "Kein Apple Chip: Übersetzung ist auf diesem Mac nicht verfügbar"
+translation_confirm_download = "Um Untertitel auf diesem Mac zu übersetzen, lädt Lanterna herunter:\n{items}\nInsgesamt {total} MB, gespeichert in\n{folder}\nDie Untertitel verlassen diesen Mac nie."
+setting_translate_auto_hint = "Alles bleibt auf diesem Mac."
+mac_translation_needs_apple_chip = "erfordert einen Mac mit Apple Chip"

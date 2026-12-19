@@ -32,7 +32,7 @@ pub use cast::{CastError, CastMedia, CastMode, CastPlan, CastPrefs, DeviceProfil
 pub use error::{CoreError, Result};
 pub use formats::MediaKind;
 pub use player::{
-    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
+    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
 };
 pub use playlist::{FolderPlaylist, Repeat};
 pub use projection::{DualFisheye, FisheyeLens, Projection, ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout};

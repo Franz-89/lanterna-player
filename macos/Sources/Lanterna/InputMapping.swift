@@ -1,0 +1,232 @@
+import AppKit
+
+/// What a key press asks the player to do. The table is the one in `docs/macos-app-spec.md` (Input).
+enum KeyAction: Equatable {
+    case togglePause
+    case toggleFullscreen
+    case leaveFullscreen
+    case togglePip
+    /// ← / → : the configured seek step, in the given direction.
+    case seekStep(direction: Int)
+    /// J / L : a fixed number of seconds.
+    case seekSeconds(Double)
+    /// ⇧← / ⇧→ : one frame when paused, a minute otherwise.
+    case frameOrMinute(forward: Bool)
+    /// ↑ / ↓ : the configured volume step.
+    case volumeStep(direction: Int)
+    case toggleMute
+    case cycleSubtitles
+    case cycleAudio
+    /// G / H : subtitle delay by `step` milliseconds.
+    case subtitleDelay(step: Int)
+    /// ⇧G / ⇧H : audio delay by `step` milliseconds.
+    case audioDelay(step: Int)
+    /// D : clearer dialogue on or off.
+    case toggleClearerDialogue
+    /// B : sets the A point, then the B point of the A-B repeat, then clears it.
+    case repeatAb
+    /// Z : fills the window with the picture, cropping the black bars.
+    case toggleFillScreen
+    case nextFile
+    case previousFile
+    /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
+    case look(yaw: Int, pitch: Int)
+    /// ⌘+ / ⌘− (360 video only): narrower (+1) or wider (−1) field of view.
+    case zoomView(steps: Int)
+    /// R (360 video only): back to the initial view.
+    case resetView
+
+    /// Whether the action belongs to 360 video: elsewhere the key is left alone.
+    var needs360: Bool {
+        switch self {
+        case .look, .zoomView, .resetView: true
+        default: false
+        }
+    }
+
+    /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
+    var repeats: Bool {
+        switch self {
+        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
+        default: false
+        }
+    }
+}
+
+/// Key press to action. Pure: no AppKit state, so the table can be tested.
+enum KeyMap {
+    static let returnKey: UInt16 = 36, keypadEnter: UInt16 = 76, escape: UInt16 = 53
+    static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+
+    /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
+    /// and system ones) except the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
+    /// Control's spaces); ⇧ only changes the arrows.
+    static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
+        let mods = modifiers.intersection([.command, .control, .option, .shift])
+        if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
+        let shift = mods == [.shift]
+        guard mods.isEmpty || shift else { return nil }
+        switch keyCode {
+        case returnKey, keypadEnter: return shift ? nil : .toggleFullscreen
+        case escape: return shift ? nil : .leaveFullscreen
+        case left: return shift ? .frameOrMinute(forward: false) : .seekStep(direction: -1)
+        case right: return shift ? .frameOrMinute(forward: true) : .seekStep(direction: 1)
+        case up: return shift ? nil : .volumeStep(direction: 1)
+        case down: return shift ? nil : .volumeStep(direction: -1)
+        default: break
+        }
+        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
+        if shift {
+            switch key {
+            case "g": return .audioDelay(step: -DelayFormat.audioStep)
+            case "h": return .audioDelay(step: DelayFormat.audioStep)
+            default: return nil
+            }
+        }
+        switch key {
+        case "k": return .togglePause
+        case "f": return .toggleFullscreen
+        case "i": return .togglePip
+        case "j": return .seekSeconds(-10)
+        case "l": return .seekSeconds(10)
+        case "m": return .toggleMute
+        case "n": return .nextFile
+        case "p": return .previousFile
+        case "s": return .cycleSubtitles
+        case "a": return .cycleAudio
+        case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
+        case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
+        case "d": return .toggleClearerDialogue
+        case "b": return .repeatAb
+        case "z": return .toggleFillScreen
+        case "r": return .resetView
+        default: return nil
+        }
+    }
+
+    /// The keys with modifiers that only 360 video uses. ⌘+ may arrive as ⌘⇧= on some layouts.
+    private static func view360Action(
+        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
+    ) -> KeyAction? {
+        if mods == [.option] {
+            switch keyCode {
+            case left: return .look(yaw: -1, pitch: 0)
+            case right: return .look(yaw: 1, pitch: 0)
+            case up: return .look(yaw: 0, pitch: 1)
+            case down: return .look(yaw: 0, pitch: -1)
+            default: return nil
+            }
+        }
+        guard mods == [.command] || mods == [.command, .shift], let key = characters else { return nil }
+        switch key {
+        case "+", "=": return .zoomView(steps: 1)
+        case "-", "_": return .zoomView(steps: -1)
+        default: return nil
+        }
+    }
+}
+
+/// Next track when cycling with S or A: subtitles go off → first → … → last → off, audio goes round.
+enum TrackCycle {
+    /// The id to select next, or `nil` for "off". `ids` must not be empty.
+    static func next(ids: [Int64], current: Int64?, allowOff: Bool) -> Int64? {
+        guard let first = ids.first else { return nil }
+        guard let current, let index = ids.firstIndex(of: current) else { return first }
+        if index + 1 < ids.count { return ids[index + 1] }
+        return allowOff ? nil : first
+    }
+}
+
+/// Two-finger scrolling: which axis the gesture is on, and how far it has gone.
+/// Directions are already corrected for natural scrolling: up and forward (right) are positive.
+struct ScrollTracker {
+    enum Axis { case vertical, horizontal }
+
+    /// Points of vertical travel per volume step.
+    static let pointsPerVolumeStep: CGFloat = 24
+    /// Seconds of seek per point: proportional to the length of the file, within limits.
+    static func secondsPerPoint(duration: Double) -> Double { min(max(duration / 1200, 0.05), 2) }
+
+    private(set) var axis: Axis?
+    private(set) var seekPoints: CGFloat = 0
+    private var volumeRemainder: CGFloat = 0
+
+    mutating func reset() {
+        axis = nil
+        seekPoints = 0
+        volumeRemainder = 0
+    }
+
+    /// Adds a movement. The first one decides the axis for the whole gesture. Returns the whole volume
+    /// steps now due (zero on the horizontal axis, where `seekPoints` grows instead).
+    mutating func add(forward: CGFloat, up: CGFloat) -> Int {
+        if axis == nil {
+            guard forward != 0 || up != 0 else { return 0 }
+            axis = abs(forward) > abs(up) ? .horizontal : .vertical
+        }
+        switch axis {
+        case .horizontal:
+            seekPoints += forward
+            return 0
+        default:
+            volumeRemainder += up
+            let steps = Int((volumeRemainder / Self.pointsPerVolumeStep).rounded(.towardZero))
+            volumeRemainder -= CGFloat(steps) * Self.pointsPerVolumeStep
+            return steps
+        }
+    }
+
+    /// Where a seek gesture lands: the start plus the scroll distance, kept inside the file.
+    func seekTarget(from start: Double, duration: Double) -> Double {
+        min(max(start + Double(seekPoints) * Self.secondsPerPoint(duration: duration), 0), duration)
+    }
+}
+
+/// Pinch: out enters fullscreen, in leaves it, once per gesture, after a small threshold so that a
+/// brush of the trackpad does nothing.
+struct PinchTracker {
+    enum Result: Equatable { case enterFullscreen, leaveFullscreen }
+
+    static let threshold: CGFloat = 0.25
+    private var total: CGFloat = 0
+    private var fired = false
+
+    mutating func reset() {
+        total = 0
+        fired = false
+    }
+
+    mutating func add(_ magnification: CGFloat) -> Result? {
+        guard !fired else { return nil }
+        total += magnification
+        if total >= Self.threshold {
+            fired = true
+            return .enterFullscreen
+        }
+        if total <= -Self.threshold {
+            fired = true
+            return .leaveFullscreen
+        }
+        return nil
+    }
+}
+
+/// A press on the video that becomes a drag of the window once the pointer has moved far enough.
+enum DragRule {
+    static let threshold: CGFloat = 4
+
+    static func isDrag(from start: NSPoint, to now: NSPoint) -> Bool {
+        hypot(now.x - start.x, now.y - start.y) >= threshold
+    }
+}
+
+/// What a local event monitor hands back to AppKit. `nil` means "consumed, deliver it to nobody".
+/// The obvious `self?.handle(event) ?? event` cannot do that: optional chaining flattens a consumed (`nil`) answer
+/// into the same `nil` as a missing owner, so `?? event` gave the key back and a key taken by the open settings panel
+/// (Esc) also reached the player shortcuts (Esc left full screen). Only a missing owner passes the event on.
+enum MonitorRouting {
+    static func result<Owner: AnyObject, Event>(owner: Owner?, event: Event, handle: (Owner, Event) -> Event?) -> Event? {
+        guard let owner else { return event }
+        return handle(owner, event)
+    }
+}

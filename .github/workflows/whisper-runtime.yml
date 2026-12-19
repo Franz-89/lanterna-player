@@ -106,3 +106,26 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "Whisper runtime $n (service build, not a Lanterna release)" \
             --notes "Service build of whisper.cpp ${WHISPER_TAG} (${WHISPER_SHA}) with the Vulkan backend (SDK ${VULKAN_SDK_VERSION}) for Windows x64, downloaded at runtime by Lanterna for local subtitle generation. Not a Lanterna release."
+
+  # Apple Silicon build with Metal (whisper.cpp ships no macOS binaries). The script
+  # pins the same tag and commit, embeds the Metal shaders and packs
+  # whisper-runtime-macos-arm64.tar.gz; its size and SHA-256 go into the catalog.
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and package
+        run: bash macos/tools/build-speech-runtime.sh "$RUNNER_TEMP/whisper-out"
+
+      - name: Publish prerelease asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/whisper-out/whisper-runtime-macos-arm64.tar.gz"
+          [ -f "$archive" ] || { echo "archive not found"; exit 1; }
+          shasum -a 256 "$archive" | tee SHA256SUMS-macos.txt
+          # The Windows job creates the release; wait for it, then add the macOS files.
+          for i in $(seq 1 60); do gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$GITHUB_REF_NAME" "$archive" SHA256SUMS-macos.txt --repo "$GITHUB_REPOSITORY" --clobber

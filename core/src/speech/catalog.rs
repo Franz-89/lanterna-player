@@ -133,12 +133,69 @@ pub const COMPONENTS: [Component; 6] = [
     HY_MT3_ACCURATE,
 ];
 
+// The macOS engines (Apple Silicon, Metal): `whisper-server` built by the `whisper-runtime` workflow
+// from the pinned whisper.cpp sources (`macos/tools/build-speech-runtime.sh`), and `llama-server` taken
+// from the official llama.cpp release, which publishes a macOS arm64 build with Metal. Both are
+// `.tar.gz`; the llama archive keeps everything in one folder, which the app strips when unpacking.
+
+pub const WHISPER_RUNTIME_MACOS_ARM64: Component = Component {
+    id: "whisper-runtime-macos-arm64",
+    kind: ComponentKind::Engine,
+    file_name: "whisper-runtime-macos-arm64.tar.gz",
+    url: "https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-4/whisper-runtime-macos-arm64.tar.gz",
+    // Built by the `build-macos` job of `whisper-runtime.yml` for the `whisper-runtime-4` service
+    // release; size and SHA-256 from its `SHA256SUMS-macos.txt`.
+    size: 2_760_078,
+    sha256: "5d3a1a4b092779d2b2fb6895efa774ddd478a58b087489648c6aff5179846613",
+    zip: true,
+    subdir: "whisper-runtime",
+    marker: Some("whisper-server"),
+};
+
+pub const LLAMA_SERVER_MACOS_ARM64: Component = Component {
+    id: "llama-runtime-macos-arm64",
+    kind: ComponentKind::TranslationEngine,
+    file_name: "llama-b13435-bin-macos-arm64.tar.gz",
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13435/llama-b13435-bin-macos-arm64.tar.gz",
+    size: 17_775_148,
+    sha256: "b8fc9481304339d3cc5f65765c15a586ac23685a889e7f1c0d72a2e3218240b4",
+    zip: true,
+    subdir: "llama-server",
+    marker: Some("llama-server"),
+};
+
+/// The macOS engines (Apple Silicon only).
+pub const MACOS_COMPONENTS: [Component; 2] = [WHISPER_RUNTIME_MACOS_ARM64, LLAMA_SERVER_MACOS_ARM64];
+
 /// The component with this id.
 pub fn find(id: &str) -> Option<&'static Component> {
-    COMPONENTS.iter().find(|c| c.id == id)
+    COMPONENTS.iter().chain(MACOS_COMPONENTS.iter()).find(|c| c.id == id)
 }
 
-/// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam).
+/// The speech engine to download for this platform and processor, if there is one.
+pub fn whisper_runtime() -> Option<&'static Component> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some(&COMPONENTS[0])
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some(&MACOS_COMPONENTS[0])
+    } else {
+        None
+    }
+}
+
+/// The translation engine to download for this platform and processor, if there is one.
+pub fn llama_runtime() -> Option<&'static Component> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some(&COMPONENTS[3])
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some(&MACOS_COMPONENTS[1])
+    } else {
+        None
+    }
+}
+
+/// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam);
+/// `~/Library/Application Support/Lanterna/models` on macOS.
 pub fn default_models_dir() -> PathBuf {
     dirs::data_local_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna")).join("models")
 }
@@ -297,6 +354,30 @@ mod tests {
     #[test]
     fn every_component_is_pinned() {
         assert!(COMPONENTS.iter().all(Component::is_pinned));
+    }
+
+    #[test]
+    fn macos_engines_are_archives_named_after_their_url() {
+        for c in MACOS_COMPONENTS {
+            assert_eq!(find(c.id), Some(&c));
+            assert!(c.zip && c.file_name.ends_with(".tar.gz") && c.url.ends_with(c.file_name));
+            assert!(c.url.starts_with("https://github.com/"));
+            assert!(matches!(c.kind, ComponentKind::Engine | ComponentKind::TranslationEngine));
+        }
+        // The llama.cpp build is the official one and pinned; the whisper build waits for its release.
+        assert!(LLAMA_SERVER_MACOS_ARM64.is_pinned() && LLAMA_SERVER_MACOS_ARM64.url.contains("/ggml-org/llama.cpp/releases/download/b13435/"));
+    }
+
+    #[test]
+    fn platform_engines() {
+        let (whisper, llama) = (whisper_runtime(), llama_runtime());
+        if cfg!(windows) {
+            assert_eq!((whisper, llama), (Some(&WHISPER_RUNTIME), Some(&LLAMA_SERVER)));
+        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!((whisper, llama), (Some(&WHISPER_RUNTIME_MACOS_ARM64), Some(&LLAMA_SERVER_MACOS_ARM64)));
+        } else {
+            assert!(whisper.is_none() && llama.is_none());
+        }
     }
 
     #[test]
