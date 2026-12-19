@@ -1201,8 +1201,8 @@
 - [x] Passo 36: unione di initial-development (traduzione automatica, Hy-MT3, correzioni del core)
 - [x] Passo 37: traduzione automatica dei sottotitoli (3.U) su Linux
 - [x] Passo 38: traduzione solo locale con Hy-MT3, scelta del modello dall'hardware, rimozione dei servizi online (3.V) su Linux
-- [ ] Passo 39: release automatica Linux (Flatpak x86_64 e aarch64 allegati alla release creata dal merge su main)
-- [ ] Passo 40: verifica finale e PR verso initial-development
+- [x] Passo 39: release automatica Linux (Flatpak x86_64 e aarch64 allegati alla release creata dal merge su main)
+- [x] Passo 40: verifica finale e PR verso initial-development
 
 ### 6.E In attesa dell'utente
 
