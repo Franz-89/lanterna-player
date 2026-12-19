@@ -57,6 +57,7 @@ pub fn rows_with(
         options,
         selected,
         disabled: Vec::new(),
+        stored: None,
     };
 
     let (speech_selected, speech_disabled, speech_detail) = match &models.hardware {
@@ -276,6 +277,10 @@ pub fn rows_with(
                     .collect(),
                 selected: speech_selected,
                 disabled: speech_disabled,
+                stored: SPEECH_MODELS
+                    .iter()
+                    .position(|(c, _)| *c == s.speech_model)
+                    .filter(|&i| i != speech_selected),
             },
         },
         Row {
@@ -297,6 +302,10 @@ pub fn rows_with(
                     .collect(),
                 selected: tr_selected,
                 disabled: tr_disabled,
+                stored: TRANSLATION_MODELS
+                    .iter()
+                    .position(|(c, _)| *c == s.translation_choice)
+                    .filter(|&i| i != tr_selected),
             },
         },
     ];

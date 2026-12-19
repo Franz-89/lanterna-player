@@ -16,7 +16,8 @@ use crate::draw::gfx::{Align, Canvas, Result};
 use crate::panels::overlay_draw::{
     OverlayHeader, close_rect, draw_clipped, draw_header, draw_scrollbar,
 };
-use crate::panels::scroll::clamp_scroll;
+use crate::panels::scroll::{Scroll, clamp_scroll, scroll_key_offset};
+use crate::panels::settings::settings_ui::WHEEL_STEP;
 use crate::platform::util::Rect;
 use crate::strings::{self};
 use crate::theme;
@@ -59,9 +60,14 @@ impl SettingsPanel {
             Stop::Close => None,
             Stop::Row(i) => Some((i, self.rows.get(i).map(|r| r.id))),
         };
+        // A hover or a held press stays on the same control when its row is still there, even if
+        // the rebuild moved it; otherwise it is dropped.
+        let (hot, pressed) = (self.hot, self.pressed);
+        let hot = hot.and_then(|part| self.remap_part(part, &rows));
+        let pressed = pressed.and_then(|part| self.remap_part(part, &rows));
         self.rows = rows;
-        self.hot = None;
-        self.pressed = None;
+        self.hot = hot;
+        self.pressed = pressed;
         self.focus = match prev_focus {
             None => Stop::Close,
             Some((old_i, Some(id))) => {
@@ -95,6 +101,36 @@ impl SettingsPanel {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
+    /// `part` of the current rows, named by the same row in `new_rows`; `None` when that row is gone
+    /// or no longer has such a part.
+    fn remap_part(&self, part: Part, new_rows: &[Row]) -> Option<Part> {
+        let old = match part {
+            Part::Close => return Some(Part::Close),
+            Part::Segment(i, _) | Part::Previous(i) | Part::Next(i) | Part::Toggle(i) => i,
+        };
+        let id = self.rows.get(old)?.id;
+        let new = new_rows.iter().position(|r| r.id == id)?;
+        let row = &new_rows[new];
+        let mapped = match part {
+            Part::Close => Part::Close,
+            Part::Segment(_, j) => Part::Segment(new, j),
+            Part::Previous(_) => Part::Previous(new),
+            Part::Next(_) => Part::Next(new),
+            Part::Toggle(_) => Part::Toggle(new),
+        };
+        let fits = match (mapped, &row.control) {
+            (Part::Segment(_, j), Control::Segmented { options, .. }) => {
+                j < options.len() && !row.is_disabled(j)
+            }
+            (Part::Previous(_), Control::Stepper { .. }) => true,
+            (Part::Next(_), Control::Stepper { .. }) => true,
+            (Part::Next(_), Control::Action { enabled, .. }) => *enabled,
+            (Part::Toggle(_), Control::Switch { .. }) => true,
+            _ => false,
+        };
+        fits.then_some(mapped)
+    }
+
     pub fn row_top(&self, i: usize) -> f32 {
         theme::SETTINGS_HEADER_H
             + self.rows[..i]
@@ -116,6 +152,12 @@ impl SettingsPanel {
     pub fn set_height(&mut self, height: f32) {
         self.height = height;
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    /// Page Up, Page Down, Home and End: a page is the visible rows, a line one wheel notch.
+    pub fn scroll_key(&mut self, key: Scroll) {
+        let view = (self.height - theme::SETTINGS_HEADER_H - 8.0).max(0.0);
+        self.scroll = scroll_key_offset(self.scroll, key, view, self.max_scroll(), WHEEL_STEP);
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
@@ -290,13 +332,20 @@ impl SettingsPanel {
             return Outcome::None;
         }
         let index = index.min(count - 1);
-        if row.is_disabled(index) || index == row.selected() {
+        // A saved value that differs from the one shown still counts as a change to the shown one.
+        let saved_differs =
+            matches!(row.control, Control::Segmented { stored: Some(s), .. } if s != index);
+        if row.is_disabled(index) || (index == row.selected() && !saved_differs) {
             return Outcome::None;
         }
         match &mut row.control {
-            Control::Stepper { selected, .. } | Control::Segmented { selected, .. } => {
-                *selected = index
+            Control::Segmented {
+                selected, stored, ..
+            } => {
+                *selected = index;
+                *stored = None;
             }
+            Control::Stepper { selected, .. } => *selected = index,
             Control::Switch { on } => *on = index == 1,
             Control::Action { .. } | Control::Info { .. } => {}
         }

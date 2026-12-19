@@ -240,7 +240,11 @@ pub fn create_child(
     if spec.subclass.is_some()
         && !unsafe { SetWindowSubclass(hwnd, spec.subclass, 1, parent.0 as usize) }.as_bool()
     {
-        return Err(Error::from_thread());
+        // Capture the error first: destroying the window may overwrite the thread's last error.
+        let error = Error::from_thread();
+        // SAFETY: `hwnd` was created above and nothing else owns it yet.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
+        return Err(error);
     }
     Ok(hwnd)
 }

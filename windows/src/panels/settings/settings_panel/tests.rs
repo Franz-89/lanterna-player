@@ -683,6 +683,7 @@ fn disabled_accessor_is_bounds_safe() {
         options: vec!["A".into(), "B".into()],
         selected: 0,
         disabled: Vec::new(),
+        stored: None,
     };
     assert!(!empty.is_disabled(0) && !empty.is_disabled(1) && !empty.is_disabled(99));
 
@@ -690,6 +691,7 @@ fn disabled_accessor_is_bounds_safe() {
         options: vec!["A".into(), "B".into(), "C".into()],
         selected: 0,
         disabled: vec![false, true],
+        stored: None,
     };
     assert!(!partial.is_disabled(0));
     assert!(partial.is_disabled(1));
@@ -1252,4 +1254,99 @@ fn focus_is_restored_by_row_id_after_a_rebuild() {
     if let Stop::Row(i) = p.focus {
         assert!(!matches!(p.rows[i].control, Control::Info { .. }));
     }
+}
+
+#[test]
+fn height_cache_measures_each_text_once_per_width_and_language() {
+    let mut cache = model::HeightCache::default();
+    let calls = std::cell::Cell::new(0u32);
+    let ask = |cache: &mut model::HeightCache, lang, text: &str, width| {
+        cache.get_or_measure(lang, text, width, || {
+            calls.set(calls.get() + 1);
+            20.0 + calls.get() as f32
+        })
+    };
+    let first = ask(&mut cache, Lang::En, "a hint", 300.0);
+    assert_eq!(ask(&mut cache, Lang::En, "a hint", 300.0), first);
+    assert_eq!(
+        calls.get(),
+        1,
+        "a repeated question is answered from the cache"
+    );
+    ask(&mut cache, Lang::En, "another hint", 300.0);
+    ask(&mut cache, Lang::En, "a hint", 250.0);
+    assert_eq!(calls.get(), 3, "a new text or a new width is measured");
+    ask(&mut cache, Lang::Fr, "a hint", 300.0);
+    assert_eq!(calls.get(), 4, "a language change drops what was measured");
+    ask(&mut cache, Lang::En, "a hint", 300.0);
+    assert_eq!(calls.get(), 5);
+}
+
+#[test]
+fn a_rebuild_keeps_the_press_and_the_hover_on_the_same_row() {
+    let s = Settings::default();
+    let rows = rows_for(&s, true);
+    let mut p = SettingsPanel::new(rows.clone(), 700.0);
+    let toggle = rows
+        .iter()
+        .position(|r| matches!(r.control, Control::Switch { .. }))
+        .unwrap();
+    p.pressed = Some(Part::Toggle(toggle));
+    p.hot = Some(Part::Toggle(toggle));
+    p.set_rows(rows.clone());
+    assert_eq!(p.pressed, Some(Part::Toggle(toggle)));
+    assert_eq!(p.hot, Some(Part::Toggle(toggle)));
+
+    // A row inserted before it moves the control: the press follows the row, not the index.
+    let mut shifted = rows.clone();
+    shifted.insert(0, shifted[toggle].clone());
+    shifted[0].id = RowId::ProcessorCheck;
+    p.set_rows(shifted);
+    assert_eq!(p.pressed, Some(Part::Toggle(toggle + 1)));
+    assert_eq!(p.hot, Some(Part::Toggle(toggle + 1)));
+
+    // The row is gone: nothing stays pressed.
+    let without: Vec<Row> = p
+        .rows
+        .iter()
+        .filter(|r| r.id != rows[toggle].id)
+        .cloned()
+        .collect();
+    p.set_rows(without);
+    assert_eq!(p.pressed, None);
+    assert_eq!(p.hot, None);
+}
+
+#[test]
+fn choosing_the_shown_value_replaces_a_saved_one_that_cannot_run() {
+    let mut s = Settings {
+        speech_model: ModelChoice::Accurate,
+        ..Settings::default()
+    };
+    let no_gpu = view_for(hw(Gpu::None, "", 0, true, 12, 16 * GIB), 8 * GIB, None);
+    let rows = rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &no_gpu);
+    let i = row_index(&rows, RowId::SpeechModel);
+    let mut p = SettingsPanel::new(rows, 700.0);
+    assert_eq!(p.rows[i].selected(), 0, "the saved Accurate shows as Auto");
+
+    let outcome = p.choose(i, 0);
+    let Outcome::Changed(change) = outcome else {
+        panic!("choosing the shown option must report a change, got {outcome:?}");
+    };
+    assert!(apply_change(&mut s, change));
+    assert_eq!(s.speech_model, ModelChoice::Auto);
+    assert_eq!(p.choose(i, 0), Outcome::None, "now it really is unchanged");
+}
+
+#[test]
+fn page_and_home_end_keys_scroll_the_rows() {
+    let mut p = panel();
+    p.set_height(300.0);
+    assert!(p.max_scroll() > 0.0);
+    p.scroll_key(Scroll::Page(1));
+    assert!(p.scroll > 0.0);
+    p.scroll_key(Scroll::End);
+    assert_eq!(p.scroll, p.max_scroll());
+    p.scroll_key(Scroll::Home);
+    assert_eq!(p.scroll, 0.0);
 }

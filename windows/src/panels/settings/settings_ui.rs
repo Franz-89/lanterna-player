@@ -3,20 +3,65 @@
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_OEM_COMMA};
 
+use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::anim::Target;
 use crate::input::Mods;
 use crate::panels::overlay::OverlayKind;
-use crate::panels::overlay_input::{OverlayModel, nav_key};
+use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
 use crate::theme;
 use crate::video::engine::CoreEvent;
 
 /// Dip scrolled per wheel notch.
 pub(crate) const WHEEL_STEP: f32 = 48.0;
+
+/// Remembers the size of the speech models folder so that rebuilding the rows (after every
+/// change and on every progress event) does not walk the folder on the window thread each time.
+///
+/// The size is measured again when the panel opens, when it is older than [`Self::FRESH`], and
+/// at every rebuild for [`Self::WATCH`] after a delete was asked for (the delete finishes on
+/// another thread, so the rebuild that follows must see the new size).
+#[derive(Default)]
+pub(super) struct SpaceCache {
+    measured: Option<(Instant, u64)>,
+    watch_until: Option<Instant>,
+}
+
+impl SpaceCache {
+    const FRESH: Duration = Duration::from_secs(3);
+    const WATCH: Duration = Duration::from_secs(120);
+
+    pub(super) fn get(&mut self, now: Instant, measure: impl FnOnce() -> u64) -> u64 {
+        let watching = self.watch_until.is_some_and(|until| now < until);
+        if !watching
+            && let Some((at, bytes)) = self.measured
+            && now.duration_since(at) < Self::FRESH
+        {
+            return bytes;
+        }
+        let bytes = measure();
+        self.measured = Some((now, bytes));
+        bytes
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.measured = None;
+    }
+
+    pub(super) fn watch_from(&mut self, now: Instant) {
+        self.forget();
+        self.watch_until = Some(now + Self::WATCH);
+    }
+}
+
+thread_local! {
+    static SPACE: RefCell<SpaceCache> = RefCell::new(SpaceCache::default());
+}
 
 impl OverlayModel for SettingsPanel {
     type Part = Part;
@@ -48,6 +93,7 @@ impl App {
             return;
         }
         self.show_overlay(OverlayKind::Settings, |app| {
+            SPACE.with(|c| c.borrow_mut().forget());
             app.hardware_probe();
             let rows = app.settings_rows();
             app.with_ui(|ui| ui.open_settings(rows));
@@ -64,6 +110,7 @@ impl App {
         self.release_playlist_capture();
         self.playlist_open = false;
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
+        self.notify_overlay_closed();
         self.auto_check();
         self.schedule_idle();
         self.flush();
@@ -83,7 +130,7 @@ impl App {
         settings_panel::rows_with(
             &self.settings,
             self.auto_update_enabled(),
-            self.speech_space(),
+            SPACE.with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
             &self.update_check,
             &self.models_view(),
         )
@@ -102,6 +149,7 @@ impl App {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
+                SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
                 self.speech_delete_models()
             }
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
@@ -189,6 +237,11 @@ impl App {
             if let Some(panel) = self.settings_model() {
                 panel.set_rows(rows);
                 self.dirty_settings = true;
+                // Rows may have moved under a still pointer: hover what is there now.
+                if self.mouse_inside {
+                    let (x, y) = self.mouse;
+                    self.overlay_hover(x, y, Ui::settings_hit, Self::settings_model);
+                }
             }
         }
     }
@@ -303,10 +356,22 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            _ => match nav_key(vk, mods) {
-                Some(key) => key,
-                None => return false,
-            },
+            _ => {
+                if !mods.ctrl
+                    && !mods.alt
+                    && let Some(scroll) = scroll_key(vk)
+                {
+                    if let Some(m) = self.settings_model() {
+                        m.scroll_key(scroll);
+                    }
+                    self.dirty_settings = true;
+                    return true;
+                }
+                match nav_key(vk, mods) {
+                    Some(key) => key,
+                    None => return false,
+                }
+            }
         };
         if mods.ctrl || mods.alt {
             return false;
@@ -316,5 +381,58 @@ impl App {
         }
         self.notify_focus_changed();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_models_folder_is_not_walked_again_while_the_size_is_fresh() {
+        let mut cache = SpaceCache::default();
+        let t0 = Instant::now();
+        let walks = std::cell::Cell::new(0u64);
+        let ask = |cache: &mut SpaceCache, at: Instant| {
+            cache.get(at, || {
+                walks.set(walks.get() + 1);
+                walks.get() * 100
+            })
+        };
+        assert_eq!(ask(&mut cache, t0), 100);
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(1)), 100);
+        assert_eq!(
+            walks.get(),
+            1,
+            "a rebuild right after the first reads the cache"
+        );
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(4)), 200);
+        cache.forget();
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(5)), 300);
+    }
+
+    #[test]
+    fn after_a_delete_every_rebuild_measures_until_the_watch_ends() {
+        let mut cache = SpaceCache::default();
+        let t0 = Instant::now();
+        let walks = std::cell::Cell::new(0u64);
+        let ask = |cache: &mut SpaceCache, at: Instant| {
+            cache.get(at, || {
+                walks.set(walks.get() + 1);
+                walks.get()
+            })
+        };
+        ask(&mut cache, t0);
+        cache.watch_from(t0);
+        ask(&mut cache, t0);
+        ask(&mut cache, t0 + Duration::from_millis(10));
+        assert_eq!(walks.get(), 3);
+        ask(&mut cache, t0 + SpaceCache::WATCH + Duration::from_secs(1));
+        ask(&mut cache, t0 + SpaceCache::WATCH + Duration::from_secs(2));
+        assert_eq!(
+            walks.get(),
+            4,
+            "once the watch is over the cache is used again"
+        );
     }
 }
