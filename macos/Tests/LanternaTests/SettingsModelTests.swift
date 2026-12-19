@@ -9,8 +9,7 @@ final class SettingsModelTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
-            translationAddress: nil, translationModel: nil, translationNotice: [], translateAuto: false, translateNeverAsk: false)
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false)
         edit(&s)
         return s
     }
@@ -38,38 +37,143 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(row(.volumeStep).selectedLabel, "2 %")
     }
 
-    /// The speech rows: a choice of model, a choice of translation engine, and two rows with a value and a button.
-    func testSpeechRowsChooseTheModelAndOfferTheButtons() {
+    // MARK: Hardware fixtures
+
+    private func hardware(
+        chip: String = "Apple M2 Pro", memoryGb: UInt32 = 16, hasGpu: Bool = true,
+        light: ModelAvailability = .available, accurate: ModelAvailability = .available,
+        slow: Bool = false, speechFits: Bool = true
+    ) -> HardwareState {
+        HardwareState(
+            chip: chip, memoryGb: memoryGb, hasGpu: hasGpu, light: light, accurate: accurate, accurateMaySlowDown: slow,
+            speechAccurateFits: speechFits)
+    }
+
+    private var apple16: HardwareState { hardware() }
+    private var apple8: HardwareState { hardware(chip: "Apple M1", memoryGb: 8, accurate: .needsMemory(ramGib: 16)) }
+    private var intel: HardwareState {
+        hardware(chip: "", memoryGb: 32, hasGpu: false, light: .noAppleChip, accurate: .noAppleChip, speechFits: false)
+    }
+
+    /// The speech and translation rows: the model of the speech, the graphics card, the translation model, the
+    /// switch, and the space with its button.
+    func testSpeechRowsChooseTheModelsShowTheCardAndOfferTheButton() {
         var s = settings()
-        let rows = SettingsRows.rows(for: s, serviceSummary: "OpenAI", speechBytes: 574_041_195)
+        let rows = SettingsRows.rows(for: s, hardware: apple16, speechBytes: 574_041_195)
         func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
         XCTAssertEqual(row(.speechModel).selectedLabel, Strings.text(.speechModelAuto))
-        XCTAssertEqual(row(.translationEngine).selectedLabel, Strings.text(.macTranslationEngineLocal))
-        XCTAssertEqual(row(.translationService).control, .action(value: "OpenAI", button: Strings.text(.macTranslationServiceSetup)))
+        XCTAssertEqual(row(.graphicsCard).control, .info(value: "Apple M2 Pro · 16 GB"))
+        XCTAssertEqual(row(.translationModel).selectedLabel, Strings.text(.translationModelAuto))
+        XCTAssertEqual(
+            row(.translationModel).control,
+            .segmented(
+                options: [Strings.text(.translationModelAuto), Strings.text(.translationModelLight), Strings.text(.translationModelAccurate)],
+                selected: 0))
         XCTAssertEqual(
             row(.speechSpace).control,
             .action(value: Strings.format(.speechSpaceValue, ["size": "574"]), button: Strings.text(.speechSpaceDelete)))
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .speechModel, index: 1), to: &s))
         XCTAssertEqual(s.speechModel, .accurate)
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationEngine, index: 1), to: &s))
-        XCTAssertEqual(s.translationEngine, .online)
-        // The buttons change no setting.
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationModel, index: 2), to: &s))
+        XCTAssertEqual(s.translationChoice, .accurate)
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationModel, index: 1), to: &s))
+        XCTAssertEqual(s.translationChoice, .light)
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationModel, index: 9), to: &s), "out of range acts as Automatic")
+        XCTAssertEqual(s.translationChoice, .auto)
+        // The card is shown only and the button changes no setting.
+        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .graphicsCard, index: 1), to: &s))
         XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .speechSpace, index: 1), to: &s))
-        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .translationService, index: 1), to: &s))
     }
 
-    /// The automatic translation switch follows the service row, shows its hint, and maps both values.
-    func testTheAutomaticTranslationSwitchFollowsTheServiceAndMapsBothValues() {
+    /// What a Mac with 16 GB, one with 8 GB and an Intel one are told about the translation models.
+    func testTheTranslationRowTellsWhatEachMacCanRun() {
+        let s = settings()
+        func row(_ hw: HardwareState, _ settings: Settings? = nil) -> SettingsRow {
+            let rows = SettingsRows.rows(for: settings ?? s, hardware: hw)
+            return rows[index(.translationModel, in: rows)]
+        }
+        let big = row(apple16)
+        XCTAssertEqual(big.hint, Strings.text(.translationModelHintGpu))
+        XCTAssertEqual(big.disabled, [false, false, false])
+        let small = row(apple8)
+        XCTAssertEqual(small.disabled, [false, false, true])
+        let reason = Strings.format(.translationNeedsGpu, ["size": "16"])
+        XCTAssertEqual(
+            small.hint,
+            [Strings.text(.translationModelHintLightGpu),
+             Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelAccurate), "reason": reason])].joined(separator: "\n"))
+        XCTAssertEqual(row(hardware(slow: true)).hint, Strings.text(.translationModelHint8gb))
+        let none = row(intel)
+        XCTAssertEqual(none.disabled, [false, true, true])
+        let apple = Strings.text(.macTranslationNeedsAppleChip)
+        XCTAssertEqual(
+            none.hint,
+            [Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelLight), "reason": apple]),
+             Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelAccurate), "reason": apple])].joined(separator: "\n"))
+        // A saved choice that cannot run here shows as Automatic, and the setting is left as it is.
+        var accurate = s
+        accurate.translationChoice = .accurate
+        XCTAssertEqual(row(apple8, accurate).selected, 0)
+        XCTAssertEqual(row(apple16, accurate).selected, 2)
+        XCTAssertEqual(accurate.translationChoice, .accurate)
+        // The card line, with and without a chip.
+        let rows = SettingsRows.rows(for: s, hardware: intel)
+        XCTAssertEqual(rows[index(.graphicsCard, in: rows)].control, .info(value: Strings.text(.graphicsCardNone)))
+    }
+
+    /// The speech Accurate model needs a GPU with 2 GB: without one it is dimmed, explained, and acts as Automatic.
+    func testTheSpeechAccurateModelIsDimmedWithoutAGpu() {
         var s = settings()
-        let rows = SettingsRows.rows(for: s)
+        s.speechModel = .accurate
+        let rows = SettingsRows.rows(for: s, hardware: intel)
+        let row = rows[index(.speechModel, in: rows)]
+        XCTAssertEqual(row.disabled, [false, true, false])
+        XCTAssertEqual(row.hint, Strings.text(.speechAccurateNeedsGpu))
+        XCTAssertEqual(row.selected, 0)
+        XCTAssertEqual(s.speechModel, .accurate)
+        let fits = SettingsRows.rows(for: s, hardware: apple16)
+        XCTAssertEqual(fits[index(.speechModel, in: fits)].selected, 1)
+        XCTAssertEqual(fits[index(.speechModel, in: fits)].hint, Strings.text(.settingSpeechModelHint))
+    }
+
+    /// A dimmed choice cannot be clicked, and the arrow keys and Return pass over it; the card line takes no focus.
+    func testDimmedChoicesAndTheCardLineAreSkipped() {
+        let rows = SettingsRows.rows(for: settings(), hardware: apple8)
+        var panel = SettingsPanelModel(rows: rows, height: 2000)
+        let t = index(.translationModel, in: rows), g = index(.graphicsCard, in: rows)
+        XCTAssertEqual(panel.click(.segment(t, 2)), .none, "Accurate does not fit this Mac")
+        XCTAssertEqual(panel.click(.segment(t, 1)), .changed(SettingsChange(row: .translationModel, index: 1)))
+        panel.focus = .row(t)
+        XCTAssertEqual(panel.key(.right), .none, "the next choice is dimmed, and there is none after it")
+        XCTAssertEqual(panel.key(.left), .changed(SettingsChange(row: .translationModel, index: 0)))
+        XCTAssertEqual(panel.key(.activate), .changed(SettingsChange(row: .translationModel, index: 1)), "Return goes to the next that can be picked")
+        XCTAssertEqual(panel.key(.activate), .changed(SettingsChange(row: .translationModel, index: 0)), "and wraps over the dimmed one")
+        XCTAssertFalse(panel.stops.contains(.row(g)))
+        XCTAssertTrue(panel.stops.contains(.row(t)))
+        XCTAssertNil(panel.parts().first { $0.rect == panel.controlRect(g) })
+        XCTAssertEqual(panel.click(.segment(index(.speechModel, in: rows), 2)), .changed(SettingsChange(row: .speechModel, index: 2)))
+    }
+
+    /// A hint of several lines takes a line of room each.
+    func testAHintTakesALineForEachOfItsLines() {
+        let row = SettingsRow(id: .translationModel, label: "x", hint: "a\nb", control: .segmented(options: ["1", "2"], selected: 0))
+        XCTAssertEqual(row.hintHeight, 36)
+        XCTAssertEqual(row.height, Theme.settingsRowH + 36)
+        XCTAssertEqual(SettingsRow(id: .translationModel, label: "x", hint: nil, control: .info(value: "v")).height, Theme.settingsRowH)
+    }
+
+    /// The automatic translation switch follows the translation model row, shows its hint, and maps both values.
+    func testTheAutomaticTranslationSwitchFollowsTheModelAndMapsBothValues() {
+        var s = settings()
+        let rows = SettingsRows.rows(for: s, hardware: apple16)
         let i = index(.translateAuto, in: rows)
-        XCTAssertEqual(i, index(.translationService, in: rows) + 1)
+        XCTAssertEqual(i, index(.translationModel, in: rows) + 1)
         XCTAssertEqual(rows[i].control, .toggle(on: false))
         XCTAssertEqual(rows[i].label, Strings.text(.settingTranslateAuto))
         XCTAssertEqual(rows[i].hint, Strings.text(.settingTranslateAutoHint))
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translateAuto, index: 1), to: &s))
         XCTAssertTrue(s.translateAuto)
-        XCTAssertEqual(SettingsRows.rows(for: s)[i].control, .toggle(on: true))
+        XCTAssertEqual(SettingsRows.rows(for: s, hardware: apple16)[i].control, .toggle(on: true))
         XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .translateAuto, index: 1), to: &s), "nothing changed")
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translateAuto, index: 0), to: &s))
         XCTAssertFalse(s.translateAuto)
@@ -101,7 +205,7 @@ final class SettingsModelTests: XCTestCase {
             .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .castQuality,
             .audioLanguage, .clearerDialogue, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
-            .speechModel, .translationEngine, .translationService, .translateAuto, .speechSpace,
+            .speechModel, .graphicsCard, .translationModel, .translateAuto, .speechSpace,
             .uiLanguage, .windowSize,
         ])
         XCTAssertEqual(rows.compactMap(\.id.heading), [.menuPlayback, .menuAudio, .menuSubtitles, .shortcutsWindow])
@@ -155,8 +259,7 @@ final class SettingsModelTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
-            translationAddress: nil, translationModel: nil, translationNotice: [], translateAuto: false, translateNeverAsk: false)
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -268,8 +371,7 @@ final class SettingsGeometryTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
-            translationAddress: nil, translationModel: nil, translationNotice: [], translateAuto: false, translateNeverAsk: false))
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         // The window's content view is not flipped: the panel sits 12 from the top and the right.
         panel.frame = NSRect(x: 1000 - 372, y: 12, width: 360, height: 776)
@@ -314,8 +416,7 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationEngine: .local, translationService: nil,
-            translationAddress: nil, translationModel: nil, translationNotice: [], translateAuto: false, translateNeverAsk: false))
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false))
         let panel = SettingsPanelView(model: SettingsPanelModel(rows: rows, height: 776))
         panel.frame = NSRect(x: 628, y: 12, width: 360, height: 776)
         window.contentView!.addSubview(panel)

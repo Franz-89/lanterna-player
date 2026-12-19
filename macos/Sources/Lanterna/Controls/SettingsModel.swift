@@ -10,7 +10,7 @@ import LanternaCore
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
-    case speechModel, translationEngine, translationService, translateAuto, speechSpace
+    case speechModel, graphicsCard, translationModel, translateAuto, speechSpace
 
     /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
     var heading: Key? {
@@ -33,8 +33,10 @@ enum SettingsControl: Equatable {
     /// All choices side by side (short lists).
     case segmented(options: [String], selected: Int)
     case toggle(on: Bool)
-    /// A value shown as text, with a button that does something (opens the service dialog, deletes the models).
+    /// A value shown as text, with a button that does something (deletes the models).
     case action(value: String, button: String)
+    /// A value shown as text, nothing to do with it (the graphics card).
+    case info(value: String)
 }
 
 struct SettingsRow: Equatable {
@@ -42,11 +44,14 @@ struct SettingsRow: Equatable {
     var label: String
     var hint: String?
     var control: SettingsControl
+    /// The choices of a segmented row that cannot be picked (shown dimmed, the reason is in the hint).
+    var disabled: [Bool] = []
 
     var optionCount: Int {
         switch control {
         case .stepper(let options, _), .segmented(let options, _): options.count
         case .toggle, .action: 2
+        case .info: 0
         }
     }
 
@@ -54,8 +59,23 @@ struct SettingsRow: Equatable {
         switch control {
         case .stepper(_, let selected), .segmented(_, let selected): selected
         case .toggle(let on): on ? 1 : 0
-        case .action: 0
+        case .action, .info: 0
         }
+    }
+
+    func isDisabled(_ j: Int) -> Bool { disabled.indices.contains(j) && disabled[j] }
+
+    /// The next choice from `at` in `delta` direction that can be picked, or nil when there is none.
+    func enabledOption(from at: Int, delta: Int, wrap: Bool) -> Int? {
+        let n = optionCount
+        guard n > 0 else { return nil }
+        var j = at
+        for _ in 0..<n {
+            j += delta
+            if wrap { j = (j % n + n) % n } else if j < 0 || j >= n { return nil }
+            if !isDisabled(j) { return j }
+        }
+        return nil
     }
 
     var selectedLabel: String {
@@ -63,7 +83,7 @@ struct SettingsRow: Equatable {
         case .stepper(let options, let selected), .segmented(let options, let selected):
             options.indices.contains(selected) ? options[selected] : ""
         case .toggle(let on): on ? Strings.settingOn : Strings.settingOff
-        case .action(let value, _): value
+        case .action(let value, _), .info(let value): value
         }
     }
 
@@ -72,8 +92,9 @@ struct SettingsRow: Equatable {
         return Theme.settingsRowH + hintHeight
     }
 
-    /// A hint under the label of a stepper or segmented row takes a line of its own.
-    var hintHeight: CGFloat { hint == nil ? 0 : 18 }
+    /// A hint under the label of a stepper or segmented row takes a line of its own (one for each line of its
+    /// text: the reasons a choice is unavailable come one under the other).
+    var hintHeight: CGFloat { hint.map { 18 * CGFloat($0.split(separator: "\n", omittingEmptySubsequences: false).count) } ?? 0 }
 }
 
 /// A clickable part of the panel.
@@ -129,9 +150,55 @@ enum SettingsRows {
     static let speechModels: [(model: SpeechModel, key: Key)] = [
         (.auto, .speechModelAuto), (.accurate, .speechModelAccurate), (.fast, .speechModelFast),
     ]
-    static let translationEngines: [(mode: TranslationMode, key: Key)] = [
-        (.local, .macTranslationEngineLocal), (.online, .macTranslationEngineOnline),
+    static let translationModels: [(choice: TranslationChoice, key: Key)] = [
+        (.auto, .translationModelAuto), (.light, .translationModelLight), (.accurate, .translationModelAccurate),
     ]
+
+    /// Why a translation model cannot run on this Mac, in words.
+    static func reason(_ availability: ModelAvailability) -> String? {
+        switch availability {
+        case .available: nil
+        case .noAppleChip: Strings.text(.macTranslationNeedsAppleChip)
+        case .needsMemory(let ramGib): Strings.format(.translationNeedsGpu, ["size": "\(ramGib)"])
+        }
+    }
+
+    /// What the translation model row says under its label: the sizes of the two models, or what the Mac
+    /// cannot run and why.
+    static func translationHint(_ hardware: HardwareState) -> String {
+        if hardware.light == .available, hardware.accurate == .available {
+            return Strings.text(hardware.accurateMaySlowDown ? .translationModelHint8gb : .translationModelHintGpu)
+        }
+        var lines: [String] = []
+        if let why = reason(hardware.light) {
+            lines.append(Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelLight), "reason": why]))
+        } else {
+            lines.append(Strings.text(.translationModelHintLightGpu))
+        }
+        if let why = reason(hardware.accurate) {
+            lines.append(Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelAccurate), "reason": why]))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The choice a saved one acts as on this Mac: one that cannot run here acts as Automatic.
+    static func effectiveTranslationChoice(_ saved: TranslationChoice, _ hardware: HardwareState) -> TranslationChoice {
+        switch saved {
+        case .light where hardware.light != .available, .accurate where hardware.accurate != .available: .auto
+        default: saved
+        }
+    }
+
+    /// The speech model a saved one acts as: Accurate needs a GPU with 2 GB, else it acts as Automatic.
+    static func effectiveSpeechModel(_ saved: SpeechModel, _ hardware: HardwareState) -> SpeechModel {
+        saved == .accurate && !hardware.speechAccurateFits ? .auto : saved
+    }
+
+    /// The graphics card line: the chip and the memory it shares with the Mac, or why there is none.
+    static func graphicsCardValue(_ hardware: HardwareState) -> String {
+        guard hardware.hasGpu, !hardware.chip.isEmpty, hardware.memoryGb > 0 else { return Strings.text(.graphicsCardNone) }
+        return Strings.format(.graphicsCardValue, ["name": hardware.chip, "size": "\(hardware.memoryGb)"])
+    }
 
     /// The interface language row: "Automatica", then every language in its own name. The selected option is the
     /// language the setting stands for (none, or one that matches nothing, is "Automatica").
@@ -171,7 +238,7 @@ enum SettingsRows {
     }
 
     /// The rows for the current settings, in the groups of the Windows panel: Playback, Audio, Subtitles, Window.
-    static func rows(for s: Settings, serviceSummary: String = "", speechBytes: UInt64 = 0) -> [SettingsRow] {
+    static func rows(for s: Settings, hardware: HardwareState = hardwareState(), speechBytes: UInt64 = 0) -> [SettingsRow] {
         let audio = languageOptions(current: s.audioLanguages.first)
         let subs = languageOptions(current: s.subtitleLanguages.first)
         return [
@@ -218,16 +285,21 @@ enum SettingsRows {
             SettingsRow(
                 id: .subtitleBackground, label: Strings.text(.subtitleBackground), hint: nil, control: .toggle(on: s.subtitleBackground)),
             SettingsRow(
-                id: .speechModel, label: Strings.text(.settingSpeechModel), hint: Strings.text(.settingSpeechModelHint),
-                control: .segmented(options: speechModels.map { Strings.text($0.key) }, selected: speechModels.firstIndex { $0.model == s.speechModel } ?? 0)),
-            SettingsRow(
-                id: .translationEngine, label: Strings.text(.macSettingTranslationEngine), hint: Strings.text(.macSettingTranslationEngineHint),
+                id: .speechModel, label: Strings.text(.settingSpeechModel),
+                hint: hardware.speechAccurateFits ? Strings.text(.settingSpeechModelHint) : Strings.text(.speechAccurateNeedsGpu),
                 control: .segmented(
-                    options: translationEngines.map { Strings.text($0.key) },
-                    selected: translationEngines.firstIndex { $0.mode == s.translationEngine } ?? 0)),
+                    options: speechModels.map { Strings.text($0.key) },
+                    selected: speechModels.firstIndex { $0.model == effectiveSpeechModel(s.speechModel, hardware) } ?? 0),
+                disabled: speechModels.map { $0.model == .accurate && !hardware.speechAccurateFits }),
             SettingsRow(
-                id: .translationService, label: Strings.text(.macSettingTranslationService), hint: nil,
-                control: .action(value: serviceSummary, button: Strings.text(.macTranslationServiceSetup))),
+                id: .graphicsCard, label: Strings.text(.settingGraphicsCard), hint: nil,
+                control: .info(value: graphicsCardValue(hardware))),
+            SettingsRow(
+                id: .translationModel, label: Strings.text(.settingTranslationModel), hint: translationHint(hardware),
+                control: .segmented(
+                    options: translationModels.map { Strings.text($0.key) },
+                    selected: translationModels.firstIndex { $0.choice == effectiveTranslationChoice(s.translationChoice, hardware) } ?? 0),
+                disabled: [false, hardware.light != .available, hardware.accurate != .available]),
             SettingsRow(
                 id: .translateAuto, label: Strings.text(.settingTranslateAuto), hint: Strings.text(.settingTranslateAutoHint),
                 control: .toggle(on: s.translateAuto)),
@@ -268,10 +340,10 @@ enum SettingsRows {
         case .clearerDialogue: s.clearerDialogue = change.index == 1
         case .speechModel: s.speechModel = speechModels.indices.contains(change.index) ? speechModels[change.index].model : .auto
         case .translateAuto: s.translateAuto = change.index == 1
-        case .translationEngine:
-            s.translationEngine = translationEngines.indices.contains(change.index) ? translationEngines[change.index].mode : .local
-        // The buttons act (open the dialog, delete the models); they change no setting.
-        case .translationService, .speechSpace: break
+        case .translationModel:
+            s.translationChoice = translationModels.indices.contains(change.index) ? translationModels[change.index].choice : .auto
+        // The graphics card is only shown; the button of the space row deletes the models and changes no setting.
+        case .graphicsCard, .speechSpace: break
         }
         return s != before
     }
@@ -355,6 +427,8 @@ struct SettingsPanelModel {
             switch row.control {
             case .toggle:
                 out.append((.toggle(i), r))
+            case .info:
+                break
             case .action:
                 out.append((.action(i), Self.actionButton(r)))
             case .stepper:
@@ -377,7 +451,10 @@ struct SettingsPanelModel {
         return parts().first { $0.rect.contains(point) && ($0.part == .close || inRows) }?.part
     }
 
-    var stops: [SettingsStop] { [.close] + rows.indices.map { .row($0) } }
+    /// The keyboard goes through the controls; the graphics card line has none.
+    var stops: [SettingsStop] {
+        [.close] + rows.indices.filter { if case .info = rows[$0].control { false } else { true } }.map { .row($0) }
+    }
 
     private mutating func scrollToFocus() {
         guard case .row(let i) = focus else { return }
@@ -401,13 +478,14 @@ struct SettingsPanelModel {
     /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
     mutating func choose(_ i: Int, _ index: Int) -> SettingsOutcome {
         if case .action = rows[i].control { return .changed(SettingsChange(row: rows[i].id, index: 1)) }
+        if case .info = rows[i].control { return .none }
         let clamped = min(max(index, 0), rows[i].optionCount - 1)
-        guard clamped != rows[i].selected else { return .none }
+        guard clamped != rows[i].selected, !rows[i].isDisabled(clamped) else { return .none }
         switch rows[i].control {
         case .stepper(let options, _): rows[i].control = .stepper(options: options, selected: clamped)
         case .segmented(let options, _): rows[i].control = .segmented(options: options, selected: clamped)
         case .toggle: rows[i].control = .toggle(on: clamped == 1)
-        case .action: break
+        case .action, .info: break
         }
         return .changed(SettingsChange(row: rows[i].id, index: clamped))
     }
@@ -417,7 +495,13 @@ struct SettingsPanelModel {
             // The arrow keys only move through the rows; the button is pressed with Return or Space.
             return delta > 0 && wrap ? choose(i, 1) : .none
         }
+        if case .info = rows[i].control { return .none }
         let n = rows[i].optionCount, at = rows[i].selected
+        if rows[i].disabled.contains(true) {
+            // A choice that cannot be picked is passed over.
+            guard let next = rows[i].enabledOption(from: at, delta: delta, wrap: wrap) else { return .none }
+            return choose(i, next)
+        }
         let next = wrap ? ((at + delta) % n + n) % n : min(max(at + delta, 0), n - 1)
         return choose(i, next)
     }

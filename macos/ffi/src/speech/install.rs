@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lanterna_core::speech::catalog::{Component, ComponentKind};
 
-use super::download::{FetchError, fetch_verified, remove_stale_parts};
+use super::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
 use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
 
@@ -34,6 +34,25 @@ fn outcome_of(e: FetchError) -> Outcome {
 /// Where an archive is downloaded: next to its folder, never inside the folder it unpacks into.
 fn archive_path(c: &Component, root: &Path) -> PathBuf {
     root.join(c.file_name)
+}
+
+/// Verifies that an already-installed single-file component matches both its pinned byte size and
+/// its pinned SHA-256 digest. Never trusts size alone.
+pub fn verify_component(root: &Path, component: &Component) -> bool {
+    if !component.is_pinned() || component.zip {
+        return false;
+    }
+    let Some(expected) = decode_hex_32(component.sha256) else {
+        return false;
+    };
+    let path = component.main_file(root);
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != component.size {
+        return false;
+    }
+    sha256_file(&path).is_ok_and(|digest| digest == expected)
 }
 
 /// Downloads every component in turn into `root`, verifies it and unpacks archives. `report(part,

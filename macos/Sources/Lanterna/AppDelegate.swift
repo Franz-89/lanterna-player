@@ -59,6 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Timing.mark("didFinishLaunching")
         NSApp.activate()
+        // The API keys of the online translation services (gone from the app) are removed from the Keychain once,
+        // on a thread of its own: the Keychain can wait for the user. Never while measuring the start-up.
+        if !measure {
+            DispatchQueue.global(qos: .utility).async {
+                _ = cleanSavedKeys(dir: defaultDirs().configDir)
+            }
+        }
         sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
         sessionEnd?.install()
         #if DEBUG
@@ -66,9 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--debug-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleSettings() }
         }
-        // `--debug-translation-setup`: opens the dialog of the online translation service once the window is up.
-        if CommandLine.arguments.contains("--debug-translation-setup") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.showTranslationSetup() }
+        if let scroll = CommandLine.arguments.first(where: { $0.hasPrefix("--debug-settings-scroll=") }),
+           let points = Double(scroll.dropFirst("--debug-settings-scroll=".count)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in self?.controls.debugScrollSettings(CGFloat(points)) }
         }
         // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
         if CommandLine.arguments.contains("--debug-shortcuts") {
@@ -173,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .clearerDialogue: controls.clearerDialogueNotice()
         case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
         case .subtitleMode: controls.speech.subtitleModeChanged()
-        case .translationEngine: controls.speech.translationEngineChanged()
+        case .translationModel: controls.speech.translationChoiceChanged()
         default: break
         }
     }

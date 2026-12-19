@@ -16,11 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core as lc;
 
-use super::{Inner, Shared, configured_form, lc_track, lock, resolve_track_source, subtitle_source};
+use super::{Inner, Shared, SpeechMessage, lc_track, lock, resolve_track_source, subtitle_source};
 use crate::speech::auto::{self, AutoAction, CacheLookup, EnableAction, FileState, FollowAction, Inputs, Need};
-use crate::speech::form;
-use crate::speech::legacy;
-use crate::speech::{self, SpeechEvent, TOutcome, TPhase, TranslateEvent, gpu, logic, service, translate};
+use crate::speech::models;
+use crate::speech::{self, SpeechEvent, TOutcome, TPhase, TranslateEvent, logic, translate};
 
 /// The subtitles a translation reads, as they are told apart across the file's life. The source
 /// survives the selection of a partly translated track.
@@ -283,21 +282,6 @@ impl Shared {
         self.withdraw(withdraw);
     }
 
-    /// The online service dialog ended: `saved` says whether a service was set up.
-    pub(super) fn auto_setup_done(&self, saved: bool) {
-        let _gate = lock(&self.auto_gate);
-        if saved {
-            self.auto_refresh_engine();
-            // A remote service may still need the user's consent to send text.
-            if self.auto_ready() {
-                lock(&self.inner).auto.enabling = false;
-            }
-            self.check();
-        } else if lock(&self.inner).auto.enabling {
-            self.auto_disable();
-        }
-    }
-
     pub(super) fn auto_answer(&self, id: u64, yes: bool, never: bool, withdrawn: bool) {
         let _gate = lock(&self.auto_gate);
         let answered = {
@@ -414,9 +398,11 @@ impl Shared {
             inner.auto.probing = true;
             inner.auto.probe
         };
-        let (events, models) = (Arc::clone(&self.events), self.dirs.models.clone());
+        let (events, root) = (Arc::clone(&self.events), self.dirs.models.clone());
+        let model = self.translation_model();
         let spawned = std::thread::Builder::new().name("lanterna-translate-probe".into()).spawn(move || {
-            let missing = translate::local_missing(&models);
+            // A Mac that cannot translate locally has nothing to look for: it is never ready.
+            let missing = model.is_none_or(|model| translate::local_missing(&root, model));
             events.push(SpeechEvent::Translate(TranslateEvent::Readiness { request, missing }));
         });
         if let Err(e) = spawned {
@@ -437,15 +423,25 @@ impl Shared {
         self.check();
     }
 
-    /// The engine can start without a download, a setup or a question.
+    /// The model the translation setting picks on this Mac; `None` when it cannot translate locally.
+    fn translation_model(&self) -> Option<lanterna_core::speech::TranslationModel> {
+        models::choose(self.settings().translation_choice, &models::capacity())
+    }
+
+    /// The engine can start without a download or a question.
     fn auto_ready(&self) -> bool {
-        let online = legacy::online();
-        let form = configured_form(&online);
-        let notice_ok = form
-            .as_ref()
-            .is_some_and(|f| service::is_local_address(&f.address) || online.notice.contains(&form::notice_id(f)));
         let missing = lock(&self.inner).auto.missing.unwrap_or(true);
-        auto::engine_ready(online.engine, Some(gpu::detect()), missing, form.is_some(), notice_ok)
+        auto::engine_ready(self.translation_model(), missing)
+    }
+
+    /// The switch was turned on but this Mac cannot translate locally: say why and turn it off.
+    fn auto_unavailable(&self) {
+        let why = models::availability(lanterna_core::speech::TranslationModel::Light, &models::capacity())
+            .err()
+            .unwrap_or(models::Why::NoAppleChip);
+        self.error(SpeechMessage::TranslateUnavailable { reason: translate::unavailable_reason_text(why) });
+        self.auto_disable();
+        self.host.settings_changed();
     }
 
     fn auto_available(&self, inner: &Inner, st: &lc::PlaybackState) -> bool {
@@ -465,7 +461,7 @@ impl Shared {
         {
             let inner = lock(&self.inner);
             let auto = &inner.auto;
-            if auto.shutting_down || auto.loading || inner.setting_up || inner.t_run.is_some() {
+            if auto.shutting_down || auto.loading || inner.t_run.is_some() {
                 return;
             }
             // mpv can publish the new track number before the track is known as generated.
@@ -531,10 +527,8 @@ impl Shared {
             if lock(&self.inner).auto.missing.is_none() {
                 return;
             }
-            let online = legacy::online();
-            match auto::enable_action(online.engine, Some(gpu::detect()), configured_form(&online).is_some()) {
-                EnableAction::Wait => {}
-                EnableAction::Setup => self.setup_online(),
+            match auto::enable_action(self.translation_model()) {
+                EnableAction::Unavailable => self.auto_unavailable(),
                 EnableAction::Start => {
                     let took_over = lock(&self.inner).auto.file.took_over;
                     if needed && !took_over {
@@ -554,11 +548,11 @@ impl Shared {
             let inner = lock(&self.inner);
             Inputs {
                 needed,
+                unavailable: self.translation_model().is_none(),
                 option_on: settings.translate_auto,
                 never_ask: settings.translate_never_ask,
                 engine_ready: false,
                 dialog_open: inner.auto.asking
-                    || inner.setting_up
                     || inner.auto.settings_open
                     || inner.deleting
                     || inner.run.as_ref().is_some_and(|r| r.phase == speech::Phase::Preparing),

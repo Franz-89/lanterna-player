@@ -13,16 +13,13 @@ pub mod auto;
 pub mod coord;
 pub mod download;
 pub mod engine;
-pub mod form;
 pub mod gpu;
 pub mod install;
-pub mod keyring;
-pub mod legacy;
+pub mod keychain;
 pub mod logic;
+pub mod models;
 pub mod procs;
-pub mod service;
 pub mod translate;
-pub mod transport;
 pub mod worker;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -107,8 +104,6 @@ pub enum Outcome {
 pub enum AskKind {
     /// "Download" and "Cancel".
     Download,
-    /// "Continue" and "Cancel".
-    Continue,
     /// "OK" and "Cancel".
     Ok,
 }
@@ -214,12 +209,10 @@ pub enum TFail {
     Download(Fail),
     /// The local translation engine did not start.
     Engine,
-    /// The service answered with an error, or did not answer.
+    /// The local translation server answered with an error, or did not answer.
     Service(logic::TranslateFail),
     /// The subtitles cannot be read.
     Source,
-    /// No online service is set up.
-    Setup,
     /// `ffmpeg` is missing: an embedded subtitle cannot be read.
     MissingFfmpeg,
     Unknown,
@@ -233,7 +226,7 @@ pub enum TOutcome {
     /// translation ends here and is started again when more text comes.
     UpTo,
     Cancelled,
-    /// The user said no to a question, or this computer cannot translate locally.
+    /// The user said no to a question, or this Mac cannot translate locally.
     Declined,
     Failed(TFail),
 }
@@ -272,11 +265,6 @@ pub enum TranslateEvent {
     Track {
         session: u64,
         srt: PathBuf,
-    },
-    /// The user accepted that the text goes to this online service.
-    NoticeAccepted {
-        session: u64,
-        notice: String,
     },
     Finished {
         session: u64,

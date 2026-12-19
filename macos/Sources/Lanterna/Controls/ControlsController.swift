@@ -28,7 +28,6 @@ final class ControlsController: NSObject {
     private(set) lazy var speech: SpeechUI = {
         let speech = SpeechUI(controls: self)
         speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
-        speech.onSetupOnline = { [weak self] in self?.showTranslationSetup() }
         return speech
     }()
     private(set) var info: MediaInfo?
@@ -586,26 +585,6 @@ final class ControlsController: NSObject {
         if settings != before { player.updateSettings(settings) }
     }
 
-    /// The dialog of the online translation service. Until it is drawn the service cannot be set up here.
-    func showTranslationSetup() {
-        let speech = speech
-        // The saved key is read from the Keychain, which can wait for the user: not on the main thread.
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let initial = speech.savedForm()
-            let services = speech.services
-            DispatchQueue.main.async {
-                guard let self, let initial else { speech.dialogClosed(); return }
-                let dialog = TranslationDialogController(speech: speech, services: services, initial: initial)
-                self.translationDialog = dialog
-                dialog.run(over: self.view.window)
-                self.translationDialog = nil
-            }
-        }
-    }
-
-    /// The open dialog of the online service, kept alive while it runs.
-    var translationDialog: TranslationDialogController?
-
     // MARK: TV casting
 
     /// The player the cast commands and the resume go through.
@@ -690,6 +669,10 @@ final class ControlsController: NSObject {
     var settingsOpen: Bool { settingsPanel?.isOpen ?? false }
 
     /// ⌘, and the menu item: opens the panel, or closes it when it is open (over the About panel it swaps).
+    #if DEBUG
+    func debugScrollSettings(_ delta: CGFloat) { overlay().debugScroll(delta) }
+    #endif
+
     func toggleSettings() {
         guard !window.isPip else { return }
         overlay().toggle()
@@ -725,12 +708,10 @@ final class ControlsController: NSObject {
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
         created.speechRows = { [weak self] in
-            guard let speech = self?.speech else { return ("", 0) }
-            return (speech.serviceSummary, speech.spaceUsed)
+            self?.speech.spaceUsed ?? 0
         }
         created.onAction = { [weak self] row in
-            guard let self else { return }
-            if row == .speechSpace { speech.deleteModels() } else { showTranslationSetup() }
+            if row == .speechSpace { self?.speech.deleteModels() }
         }
         settingsPanel = created
         return created
