@@ -1276,7 +1276,8 @@
 - [x] `linux/flatpak/build-repo.sh`: import the bundles into a signed repository with AppStream data, write `.flatpakrepo` and `.flatpakref`
 - [x] `pages.yml`: build the repository into the site on release publication, dry run from branches (no deploy) with bundles from a release-workflow run, verify the GPG signature by installing from the built repository
 - [x] Install instructions in the README and in the release notes (the site has no Linux section yet: add one with the first release that includes Linux)
-- [ ] Verification: release-workflow dry run on the branch, then `pages.yml` dry run with its bundles; commit and PR
+- [x] Verification: release-workflow dry run on the branch, then `pages.yml` dry run with its bundles; commit and PR
+  - Note: release dry run 50505074776, both Flatpak jobs green with signed commits and bundles (build-macos failed on `ShaderSourceTests` GLSL validation, unrelated). Pages dry run 50508405775: repository 64 MB, x86_64 and aarch64 verify with the key, a wrong key is rejected, `flatpak install --no-deps` from the repository succeeds. Not yet exercised: the real deploy and its `check` job, which run on the first published release with Linux bundles.
 
 ### 6.E Waiting for the user
 
