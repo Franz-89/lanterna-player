@@ -183,7 +183,11 @@ jobs:
   # pins the same tag and commit, embeds the Metal shaders and packs
   # whisper-runtime-macos-arm64.tar.gz; its size and SHA-256 go into the catalog.
   build-macos:
+    # Tags only, like the Windows build: a pull request tests the Linux engines alone.
+    if: github.event_name == 'push'
     runs-on: macos-15
+    permissions:
+      contents: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
