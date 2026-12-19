@@ -1,0 +1,67 @@
+//! Opening and replacing the overlay that the settings, About, shortcuts and playlist panels share.
+
+use crate::app::App;
+use crate::draw::gfx::Result;
+use crate::draw::anim::Target;
+use crate::draw::{SettingsUi, Ui};
+use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::theme;
+
+/// The panel the overlay shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverlayKind {
+    Settings,
+    About,
+    Shortcuts,
+    Playlist,
+}
+
+impl SettingsUi {
+    /// An overlay with only `model` (the settings, or an empty one behind another panel), at animation progress `t`.
+    pub(crate) fn bare(model: SettingsPanel, t: f32) -> SettingsUi {
+        SettingsUi { model, about: None, shortcuts: None, playlist: None, t }
+    }
+}
+
+impl Ui {
+    /// Installs the overlay `build` makes from the one shown now (if any) and the current animation progress, so
+    /// that a switch between panels keeps the fade where it is. Re-lays out when the content width changed.
+    pub(crate) fn replace_overlay(&mut self, build: impl FnOnce(Option<SettingsUi>, f32) -> SettingsUi) -> Result<()> {
+        let t = self.settings_t();
+        let before = self.content_width_px();
+        self.settings = Some(build(self.settings.take(), t));
+        if self.content_width_px() != before {
+            self.layout();
+        }
+        self.draw_settings()
+    }
+}
+
+impl App {
+    /// Switches the overlay to `kind` and runs the opening sequence the panels share: flags, held pointer press
+    /// of the panel being replaced, focus, `open` (which installs the panel in the compositor), hover, tooltip,
+    /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
+    pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
+        self.settings_open = true;
+        self.about_open = kind == OverlayKind::About;
+        self.shortcuts_open = kind == OverlayKind::Shortcuts;
+        if kind == OverlayKind::Playlist {
+            self.release_panel_capture();
+            self.playlist_open = true;
+        } else {
+            self.release_playlist_capture();
+            self.playlist_open = false;
+        }
+        self.focus_clear();
+        open(self);
+        self.set_hover(None);
+        self.update_tooltip();
+        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
+        self.dirty_settings = true;
+        self.show_controls();
+        if kind == OverlayKind::Playlist {
+            self.notify_focus_changed();
+        }
+        self.flush();
+    }
+}

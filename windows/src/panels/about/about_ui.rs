@@ -12,11 +12,10 @@ use windows::core::{PCWSTR, w};
 
 use crate::app::App;
 use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{nav_key, scroll_key, OverlayModel};
 use crate::input::Mods;
-use crate::theme;
 use crate::panels::about::about_panel::{self, AboutPanel, Component, Outcome, Part};
-use crate::draw::anim::Target;
 use crate::platform::util::wide;
 
 /// Name of the third-party notices file installed next to the executable.
@@ -65,19 +64,9 @@ impl App {
         let components = read_components(&dir);
         let has_licences = dir.join("licenses").is_dir();
         let has_notices = dir.join(NOTICES_FILE).is_file();
-        self.settings_open = true;
-        self.about_open = true;
-        self.shortcuts_open = false;
-        self.release_playlist_capture();
-        self.playlist_open = false;
-        self.focus_clear();
-        self.with_ui(|ui| ui.open_about(components, has_licences, has_notices));
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.flush();
+        self.show_overlay(OverlayKind::About, |app| {
+            app.with_ui(|ui| ui.open_about(components, has_licences, has_notices));
+        });
     }
 
     pub(super) fn about_model(&mut self) -> Option<&mut AboutPanel> {

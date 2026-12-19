@@ -6,10 +6,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F1, VK_OEM_COMMA
 
 use crate::app::App;
 use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{nav_key, scroll_key, OverlayModel};
 use crate::input::Mods;
-use crate::theme;
-use crate::draw::anim::Target;
 use crate::panels::shortcuts::shortcuts_panel::{Outcome, Part, ShortcutsPanel};
 
 impl OverlayModel for ShortcutsPanel {
@@ -39,19 +38,7 @@ impl App {
         if (self.settings_open && self.shortcuts_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
-        self.settings_open = true;
-        self.about_open = false;
-        self.shortcuts_open = true;
-        self.release_playlist_capture();
-        self.playlist_open = false;
-        self.focus_clear();
-        self.with_ui(|ui| ui.open_shortcuts());
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.flush();
+        self.show_overlay(OverlayKind::Shortcuts, |app| app.with_ui(|ui| ui.open_shortcuts()));
     }
 
     pub(super) fn shortcuts_model(&mut self) -> Option<&mut ShortcutsPanel> {

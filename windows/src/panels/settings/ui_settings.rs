@@ -15,19 +15,7 @@ impl Ui {
 
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
-        let t = self.settings_t();
-        let before = self.content_width_px();
-        self.settings = Some(SettingsUi {
-            model: SettingsPanel::new(rows, height),
-            about: None,
-            shortcuts: None,
-            playlist: None,
-            t,
-        });
-        if self.content_width_px() != before {
-            self.layout();
-        }
-        self.draw_settings()
+        self.replace_overlay(|_, t| SettingsUi::bare(SettingsPanel::new(rows, height), t))
     }
 
     pub fn close_settings(&mut self) -> Result<()> {

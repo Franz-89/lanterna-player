@@ -6,11 +6,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::app::App;
 use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::OverlayModel;
 use crate::input::Mods;
 use crate::strings::Key;
-use crate::theme;
-use crate::draw::anim::Target;
 use crate::panels::playlist::playlist_panel::{PanelKey, Part, PlaylistPanel};
 
 impl OverlayModel for PlaylistPanel {
@@ -42,20 +41,8 @@ impl App {
         let Some(list) = self.engine.player().and_then(|p| p.playlist()).filter(|list| !list.items().is_empty()) else {
             return;
         };
-        self.settings_open = true;
-        self.about_open = false;
-        self.shortcuts_open = false;
-        self.release_panel_capture();
-        self.playlist_open = true;
-        self.focus_clear();
-        self.with_ui(|ui| ui.open_playlist(list.items().to_vec(), list.index()));
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.notify_focus_changed();
-        self.flush();
+        let (items, index) = (list.items().to_vec(), list.index());
+        self.show_overlay(OverlayKind::Playlist, |app| app.with_ui(|ui| ui.open_playlist(items, index)));
     }
 
     pub(crate) fn sync_playlist(&mut self) {
@@ -149,7 +136,7 @@ impl App {
     }
 
     /// Releases a pointer press held by the settings, About or shortcuts panel that the playlist replaces.
-    fn release_panel_capture(&mut self) {
+    pub(crate) fn release_panel_capture(&mut self) {
         let Some(ui) = self.ui.as_mut() else { return };
         let held = if self.about_open {
             ui.about_mut().is_some_and(|m| m.pressed.take().is_some())

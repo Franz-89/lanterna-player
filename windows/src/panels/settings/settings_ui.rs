@@ -10,6 +10,7 @@ use crate::video::engine::CoreEvent;
 use crate::input::Mods;
 use crate::theme;
 use crate::draw::Ui;
+use crate::panels::overlay::OverlayKind;
 use crate::draw::anim::Target;
 use crate::panels::overlay_input::{nav_key, OverlayModel};
 use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
@@ -46,21 +47,11 @@ impl App {
         {
             return;
         }
-        self.settings_open = true;
-        self.about_open = false;
-        self.shortcuts_open = false;
-        self.release_playlist_capture();
-        self.playlist_open = false;
-        self.focus_clear();
-        self.hardware_probe();
-        let rows = self.settings_rows();
-        self.with_ui(|ui| ui.open_settings(rows));
-        self.set_hover(None);
-        self.update_tooltip();
-        self.animate(Target::Settings, 1.0, theme::SETTINGS_FADE);
-        self.dirty_settings = true;
-        self.show_controls();
-        self.flush();
+        self.show_overlay(OverlayKind::Settings, |app| {
+            app.hardware_probe();
+            let rows = app.settings_rows();
+            app.with_ui(|ui| ui.open_settings(rows));
+        });
     }
 
     pub(crate) fn close_settings(&mut self) {

@@ -11,28 +11,10 @@ impl Ui {
     pub fn open_about(&mut self, components: Vec<about_panel::Component>, has_licences: bool, has_notices: bool) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         let panel = AboutPanel::new(components, has_licences, has_notices, height);
-        let t = self.settings_t();
-        let before = self.content_width_px();
-        match self.settings.as_mut() {
-            Some(s) => {
-                s.about = Some(panel);
-                s.shortcuts = None;
-                s.playlist = None;
-            }
-            None => {
-                self.settings = Some(SettingsUi {
-                    model: SettingsPanel::new(Vec::new(), height),
-                    about: Some(panel),
-                    shortcuts: None,
-                    playlist: None,
-                    t,
-                })
-            }
-        }
-        if self.content_width_px() != before {
-            self.layout();
-        }
-        self.draw_settings()
+        self.replace_overlay(|prev, t| match prev {
+            Some(s) => SettingsUi { about: Some(panel), shortcuts: None, playlist: None, ..s },
+            None => SettingsUi { about: Some(panel), ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t) },
+        })
     }
 
     pub fn about_mut(&mut self) -> Option<&mut AboutPanel> {
