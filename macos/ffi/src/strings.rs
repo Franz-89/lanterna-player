@@ -74,11 +74,7 @@ pub fn text(key: Key) -> &'static str {
 
 /// The text of `key` with every `{name}` replaced by its value in `values`.
 pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
-    let mut out = text(key).to_string();
-    for (name, value) in values {
-        out = out.replace(&format!("{{{name}}}"), value);
-    }
-    out
+    lanterna_core::text::format_template(text(key), values, lanterna_core::text::TemplateMode::Sequential)
 }
 
 #[cfg(test)]

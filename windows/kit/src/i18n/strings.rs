@@ -110,28 +110,7 @@ pub fn delay_ms(ms: i64) -> String {
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
-    let mut rest = text(key);
-    let mut output = String::with_capacity(rest.len());
-    while let Some((literal, placeholder)) = rest.split_once('{') {
-        output.push_str(literal);
-        let Some((name, tail)) = placeholder.split_once('}') else {
-            debug_assert!(false, "unclosed placeholder in {key:?}");
-            output.push('{');
-            output.push_str(placeholder);
-            return output;
-        };
-        if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
-            output.push_str(value);
-        } else {
-            debug_assert!(false, "missing value for {key:?} placeholder {name:?}");
-            output.push('{');
-            output.push_str(name);
-            output.push('}');
-        }
-        rest = tail;
-    }
-    output.push_str(rest);
-    output
+    lanterna_core::text::format_template(text(key), values, lanterna_core::text::TemplateMode::SinglePass)
 }
 
 macro_rules! text_functions {
