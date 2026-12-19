@@ -1,10 +1,15 @@
 //! Generated subtitles on Windows: the worker threads (download, recognition) and the plain data
-//! they report to the window. The window side lives in `app/speech_ui.rs`; everything that needs
+//! they report to the window. The window side lives in `speech/speech_ui.rs`; everything that needs
 //! no process or disk is in [`logic`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub mod credential;
+pub mod speech_ui;
+pub mod translate_ui;
+pub mod auto_translate_ui;
 
 pub mod auto;
 pub mod coord;
@@ -200,19 +205,4 @@ impl Dirs {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_debug_profile_keeps_the_folders_inside_it() {
-        let data = Path::new("C:/profile");
-        let normal = Dirs::resolve(data, false, None);
-        assert_eq!(normal.models, lanterna_core::speech::default_models_dir());
-        assert_eq!(normal.subtitles, lanterna_core::speech::default_subtitles_dir());
-        let profile = Dirs::resolve(data, true, None);
-        assert_eq!((profile.models, profile.subtitles), (data.join("models"), data.join("subtitles")));
-        let custom = Dirs::resolve(data, true, Some("D:/models".into()));
-        assert_eq!(custom.models, Path::new("D:/models"));
-        assert_eq!(custom.subtitles, data.join("subtitles"));
-    }
-}
+mod tests;

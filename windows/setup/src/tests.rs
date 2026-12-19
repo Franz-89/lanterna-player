@@ -1,4 +1,14 @@
 use std::collections::BTreeSet;
+use super::registry::Value;
+use super::registry::UNINSTALL_KEY;
+use super::fs_ops::Scratch;
+use super::registry::Removal;
+use super::registry::PRODUCT_KEY;
+use super::ownership::Owned;
+use lanterna_kit::strings::{Key, Lang, text_in};
+use super::registry::INNO_KEY;
+use super::options::choose_silent;
+use super::options::PreviousChoices;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;

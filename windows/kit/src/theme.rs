@@ -1,6 +1,8 @@
 //! Every colour, size, duration and font of the interface, in one place.
 //! Sizes are device-independent pixels (1 dip = 1/96 inch) unless stated otherwise.
 
+pub mod notice;
+
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

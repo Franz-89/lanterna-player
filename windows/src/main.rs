@@ -9,29 +9,27 @@
 
 #![windows_subsystem = "windows"]
 
+mod a11y;
 mod app;
+mod audio_mode;
 mod cast;
-mod confirm;
-mod credential;
+mod controls;
 mod dialogs;
-mod download;
-mod engine;
-mod firewall;
+mod draw;
+mod empty_state;
+mod i18n;
 mod input;
-mod logging;
-mod look360;
-mod menu;
-mod single;
-mod smtc;
+mod media_session;
+mod menus;
+mod panels;
+mod pip;
+mod platform;
 mod speech;
-mod taskbar;
-mod timing;
-mod ui;
-mod uia;
-mod update;
-mod util;
+mod tracks;
+mod updates;
+mod video;
+mod view360;
 mod window;
-mod wndproc;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,7 +47,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 
 use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
-use crate::engine::{BootParams, CoreEvent, Engine, Events};
+use crate::app::single;
+use crate::dialogs::confirm;
+use crate::platform::{logging, taskbar, timing, util};
+use crate::speech::credential;
+use crate::updates::update;
+use crate::window::wndproc;
+use crate::video::engine::{BootParams, CoreEvent, Engine, Events};
 
 #[derive(Default)]
 struct Args {
@@ -132,7 +136,7 @@ fn main() {
         .and_then(|p| p.parent().map(|d| d.join("libmpv-2.dll")))
         .unwrap_or_else(|| PathBuf::from("libmpv-2.dll"));
     let events = Events::new();
-    let (engine, boot_tx) = engine::start(libmpv.clone(), Arc::clone(&events));
+    let (engine, boot_tx) = crate::video::engine::start(libmpv.clone(), Arc::clone(&events));
 
     let dirs = match &args.profile_dir {
         Some(d) => Dirs { config_dir: d.clone(), data_dir: d.clone() },
@@ -264,26 +268,4 @@ fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_all_media_arguments_in_order() {
-        let args = Args::parse(["z.mp4", "--dpi", "192", "a file.mkv", "b.flac"].map(Into::into).into_iter());
-        assert_eq!(args.files, ["z.mp4", "a file.mkv", "b.flac"].map(PathBuf::from));
-        assert_eq!(args.dpi, Some(192));
-    }
-
-    #[test]
-    fn credential_cleanup_sends_event_only_on_success() {
-        let events = Events::new();
-        run_credential_cleanup(&events, true, || Err(5));
-        assert!(events.drain().is_empty());
-
-        run_credential_cleanup(&events, true, || Ok(2));
-        assert!(matches!(events.drain().as_slice(), [CoreEvent::CredentialsCleaned]));
-
-        run_credential_cleanup(&events, false, || Ok(1));
-        assert!(events.drain().is_empty(), "a test-prefix cleanup is never remembered");
-    }
-}
+mod tests;

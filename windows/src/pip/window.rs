@@ -1,0 +1,186 @@
+//! Picture-in-picture window: compact frame, aspect-locked resizing and edge hit testing.
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use lanterna_kit::window::dpi_of;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, MONITORINFO};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE};
+use crate::theme;
+use crate::window::{WindowState, is_topmost};
+
+/// The window as it was before Picture-in-Picture.
+pub(crate) struct PipSaved {
+    pub(crate) style: isize,
+    pub(crate) place: WINDOWPLACEMENT,
+    pub(crate) topmost: bool,
+}
+
+/// Mirrors `WindowState::is_pip` for the window procedure, which must answer `WM_NCCALCSIZE`
+/// and `WM_GETMINMAXINFO` without touching the application state.
+static PIP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Width / height the Picture-in-Picture window keeps while it is resized (`f32` bits).
+static PIP_ASPECT: AtomicU32 = AtomicU32::new(0);
+
+pub fn pip_active() -> bool {
+    PIP_ACTIVE.load(Ordering::Relaxed)
+}
+
+pub fn pip_aspect() -> f32 {
+    let a = f32::from_bits(PIP_ASPECT.load(Ordering::Relaxed));
+    if a.is_finite() && a > 0.1 { a } else { 16.0 / 9.0 }
+}
+
+fn set_pip_aspect(aspect: f32) {
+    PIP_ASPECT.store(aspect.clamp(0.25, 4.0).to_bits(), Ordering::Relaxed);
+}
+
+const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
+
+const DWMWCP_DEFAULT: i32 = 0;
+
+const DWMWCP_ROUND: i32 = 2;
+
+fn set_corner_preference(hwnd: HWND, preference: i32) {
+    // SAFETY: the value pointer is valid for the stated size; older systems reject the attribute.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE),
+            (&raw const preference).cast::<c_void>(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+/// Outer size in pixels of the compact window for a video of `aspect` (width / height).
+pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32) -> (i32, i32) {
+    let w = (width_dip * dpi as f32 / 96.0).round();
+    (w as i32, (w / aspect.max(0.1)).round().max(1.0) as i32)
+}
+
+/// Switches to the compact, borderless, always-on-top window in the bottom-right corner of the
+/// work area. The previous style, placement and z-order band are kept for [`leave_pip`].
+pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
+    if state.pip.is_some() {
+        return;
+    }
+    let dpi = dpi_of(hwnd);
+    // SAFETY: standard window style/placement manipulation on our own window.
+    unsafe {
+        let mut place = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let _ = GetWindowPlacement(hwnd, &mut place);
+        state.pip = Some(PipSaved { style: GetWindowLongPtrW(hwnd, GWL_STYLE), place, topmost: is_topmost(hwnd) });
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        let work = mi.rcWork;
+        set_pip_aspect(aspect);
+        PIP_ACTIVE.store(true, Ordering::Relaxed);
+        let (w, h) = pip_size(dpi, aspect, theme::PIP_W);
+        let margin = (theme::PIP_MARGIN * dpi as f32 / 96.0).round() as i32;
+        let (x, y) = (work.right - margin - w, work.bottom - margin - h);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
+        set_corner_preference(hwnd, DWMWCP_ROUND);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+/// Returns to the window as it was before [`enter_pip`].
+pub fn leave_pip(hwnd: HWND, state: &mut WindowState) {
+    let Some(saved) = state.pip.take() else { return };
+    PIP_ACTIVE.store(false, Ordering::Relaxed);
+    // SAFETY: standard window style/placement manipulation on our own window.
+    unsafe {
+        set_corner_preference(hwnd, DWMWCP_DEFAULT);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, saved.style);
+        let _ = SetWindowPlacement(hwnd, &saved.place);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(if saved.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+    state.user_shaped = true;
+}
+
+/// Keeps the compact window's width and anchors its bottom-right corner while the height follows
+/// a new video aspect.
+pub fn refit_pip(hwnd: HWND, aspect: f32) {
+    set_pip_aspect(aspect);
+    let mut r = RECT::default();
+    // SAFETY: valid out pointer; moving our own window.
+    unsafe {
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        let w = r.right - r.left;
+        let h = (w as f32 / aspect.max(0.1)).round().max(1.0) as i32;
+        let _ = SetWindowPos(hwnd, None, r.right - w, r.bottom - h, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+const WMSZ_LEFT: u32 = 1;
+
+const WMSZ_TOP: u32 = 3;
+
+const WMSZ_TOPLEFT: u32 = 4;
+
+const WMSZ_TOPRIGHT: u32 = 5;
+
+const WMSZ_BOTTOM: u32 = 6;
+
+const WMSZ_BOTTOMLEFT: u32 = 7;
+
+/// Adjusts a rectangle being resized so it keeps `aspect` (width / height) and at least `min_w`
+/// wide. The edge being dragged decides which side moves.
+pub fn constrain_aspect(r: &mut RECT, edge: u32, aspect: f32, min_w: i32) {
+    let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+    let target_w = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM { (h * aspect).round() } else { w }.max(min_w as f32);
+    let (tw, th) = (target_w as i32, (target_w / aspect).round() as i32);
+    if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+        r.left = r.right - tw;
+    } else {
+        r.right = r.left + tw;
+    }
+    if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+        r.top = r.bottom - th;
+    } else {
+        r.bottom = r.top + th;
+    }
+}
+
+/// Resize zone under a point of the borderless window (`x`, `y` relative to its top-left corner).
+pub fn pip_hit(w: i32, h: i32, x: i32, y: i32, edge: i32, corner: i32) -> u32 {
+    let (l, r, t, b) = (x < edge, x >= w - edge, y < edge, y >= h - edge);
+    let (cl, cr, ct, cb) = (x < corner, x >= w - corner, y < corner, y >= h - corner);
+    // A corner is a point within `corner` of two sides that is also within `edge` of one of them.
+    if cl && ct && (l || t) {
+        HTTOPLEFT
+    } else if cr && ct && (r || t) {
+        HTTOPRIGHT
+    } else if cl && cb && (l || b) {
+        HTBOTTOMLEFT
+    } else if cr && cb && (r || b) {
+        HTBOTTOMRIGHT
+    } else if l {
+        HTLEFT
+    } else if r {
+        HTRIGHT
+    } else if t {
+        HTTOP
+    } else if b {
+        HTBOTTOM
+    } else {
+        HTCLIENT
+    }
+}
+
+#[cfg(test)]
+mod tests;

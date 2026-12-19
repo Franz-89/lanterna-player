@@ -1,0 +1,452 @@
+//! Compile-time UI string tables and formatting for the active interface language.
+
+#[cfg(not(any(test, feature = "test-support")))]
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use crate::util::fmt_time;
+
+include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
+
+#[cfg(not(any(test, feature = "test-support")))]
+static ACTIVE: AtomicU8 = AtomicU8::new(Lang::It as u8);
+
+// Tests run in parallel threads: each keeps its own active language so that
+// switching it in one test cannot affect the others.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static ACTIVE: std::cell::Cell<u8> = const { std::cell::Cell::new(Lang::It as u8) };
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn set_language(lang: Lang) {
+    ACTIVE.store(lang as u8, Ordering::Relaxed);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_language(lang: Lang) {
+    ACTIVE.with(|active| active.set(lang as u8));
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn language() -> Lang {
+    Lang::ALL[usize::from(ACTIVE.load(Ordering::Relaxed))]
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn language() -> Lang {
+    Lang::ALL[usize::from(ACTIVE.with(std::cell::Cell::get))]
+}
+
+/// Where the interface language came from, for the startup log.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LanguageSource {
+    Setting,
+    Installer,
+    System,
+    Default,
+}
+
+impl LanguageSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Setting => "setting",
+            Self::Installer => "installer",
+            Self::System => "Windows display language",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
+/// Case-insensitive, `_` counts as `-`. An exact code wins; otherwise the primary language decides.
+/// Traditional Chinese (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant*`) is not Simplified and never matches.
+pub fn match_language(tag: &str) -> Option<Lang> {
+    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
+    if let Some(&lang) = Lang::ALL.iter().find(|lang| lang.code().to_ascii_lowercase() == tag) {
+        return Some(lang);
+    }
+    let mut parts = tag.split('-');
+    let primary = parts.next().unwrap_or_default();
+    if primary == "zh" {
+        let traditional = parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant"));
+        return if traditional { None } else { Lang::from_code("zh-Hans") };
+    }
+    match primary {
+        "pt" => Lang::from_code("pt-BR"),
+        _ => Lang::ALL.iter().copied().find(|lang| lang.code().to_ascii_lowercase() == primary),
+    }
+}
+
+/// Picks the interface language: the user's setting, then the installer's choice, then the first
+/// Windows display language that is bundled, then English. Values that match nothing are skipped.
+pub fn choose_language(setting: Option<&str>, installer: Option<&str>, system: &[String]) -> (Lang, LanguageSource) {
+    if let Some(lang) = setting.and_then(match_language) {
+        return (lang, LanguageSource::Setting);
+    }
+    if let Some(lang) = installer.and_then(match_language) {
+        return (lang, LanguageSource::Installer);
+    }
+    if let Some(lang) = system.iter().find_map(|tag| match_language(tag)) {
+        return (lang, LanguageSource::System);
+    }
+    (Lang::En, LanguageSource::Default)
+}
+
+#[cfg(test)]
+pub fn resolve_language(setting: Option<&str>, installer: Option<&str>, system: &[String]) -> Lang {
+    choose_language(setting, installer, system).0
+}
+
+pub fn text(key: Key) -> &'static str {
+    text_in(language(), key)
+}
+
+pub fn text_in(lang: Lang, key: Key) -> &'static str {
+    TEXT[lang as usize][key as usize]
+}
+
+/// The text of `key` with its `{name}` placeholders replaced by `values`.
+pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
+    format_text(key, values)
+}
+
+/// Formats a signed delay with the current language's millisecond unit.
+pub fn delay_ms(ms: i64) -> String {
+    let signed = match ms.cmp(&0) {
+        std::cmp::Ordering::Less => format!("\u{2212}{}", ms.unsigned_abs()),
+        std::cmp::Ordering::Equal => "0".into(),
+        std::cmp::Ordering::Greater => format!("+{ms}"),
+    };
+    text_with(Key::DelayMs, &[("value", &signed)])
+}
+
+fn format_text(key: Key, values: &[(&str, &str)]) -> String {
+    let mut rest = text(key);
+    let mut output = String::with_capacity(rest.len());
+    while let Some((literal, placeholder)) = rest.split_once('{') {
+        output.push_str(literal);
+        let Some((name, tail)) = placeholder.split_once('}') else {
+            debug_assert!(false, "unclosed placeholder in {key:?}");
+            output.push('{');
+            output.push_str(placeholder);
+            return output;
+        };
+        if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
+            output.push_str(value);
+        } else {
+            debug_assert!(false, "missing value for {key:?} placeholder {name:?}");
+            output.push('{');
+            output.push_str(name);
+            output.push('}');
+        }
+        rest = tail;
+    }
+    output.push_str(rest);
+    output
+}
+
+macro_rules! text_functions {
+    ($($name:ident => $key:ident),* $(,)?) => {
+        $(
+            pub fn $name() -> &'static str {
+                text(Key::$key)
+            }
+        )*
+    };
+}
+
+text_functions! {
+    app_name => AppName,
+    empty_hint => EmptyHint,
+    open_file => OpenFile,
+    open_dialog_title => OpenDialogTitle,
+    media_files => MediaFiles,
+    video_files => VideoFiles,
+    audio_files => AudioFiles,
+    all_files => AllFiles,
+    menu_screenshot => MenuScreenshot,
+    menu_audio => MenuAudio,
+    menu_subtitles => MenuSubtitles,
+    menu_speed => MenuSpeed,
+    menu_aspect => MenuAspect,
+    menu_360 => Menu360,
+    menu_playback => MenuPlayback,
+    menu_video => MenuVideo,
+    projection_auto => ProjectionAuto,
+    projection_on => ProjectionOn,
+    projection_on_180 => ProjectionOn180,
+    projection_off => ProjectionOff,
+    reset_view => ResetView,
+    menu_no_tracks => MenuNoTracks,
+    subtitles_none => SubtitlesNone,
+    load_subtitles => LoadSubtitles,
+    speed_normal => SpeedNormal,
+    aspect_auto => AspectAuto,
+    always_on_top => AlwaysOnTop,
+    picture_in_picture => PictureInPicture,
+    menu_open_file => MenuOpenFile,
+    menu_settings => MenuSettings,
+    menu_about => MenuAbout,
+    subtitle_files => SubtitleFiles,
+    load_subtitles_title => LoadSubtitlesTitle,
+    settings_title => SettingsTitle,
+    settings_close => SettingsClose,
+    setting_audio_language => SettingAudioLanguage,
+    setting_subtitle_language => SettingSubtitleLanguage,
+    setting_subtitle_mode => SettingSubtitleMode,
+    setting_remember => SettingRemember,
+    setting_remember_hint => SettingRememberHint,
+    setting_hwdec => SettingHwdec,
+    setting_hwdec_hint => SettingHwdecHint,
+    setting_window_size => SettingWindowSize,
+    setting_window_size_hint => SettingWindowSizeHint,
+    window_size_half => WindowSizeHalf,
+    window_size_original => WindowSizeOriginal,
+    window_size_double => WindowSizeDouble,
+    window_size_custom => WindowSizeCustom,
+    setting_seek_step => SettingSeekStep,
+    setting_volume_step => SettingVolumeStep,
+    setting_auto_update => SettingAutoUpdate,
+    setting_auto_update_hint => SettingAutoUpdateHint,
+    settings_footnote => SettingsFootnote,
+    no_language => NoLanguage,
+    mode_auto => ModeAuto,
+    mode_always => ModeAlways,
+    mode_never => ModeNever,
+    about_close => AboutClose,
+    about_version => AboutVersion,
+    about_tagline => AboutTagline,
+    about_components => AboutComponents,
+    about_no_licenses => AboutNoLicenses,
+    about_open_licenses => AboutOpenLicenses,
+    about_open_notices => AboutOpenNotices,
+    pip_restore => PipRestore,
+    pip_close => PipClose,
+    acc_play => AccPlay,
+    acc_pause => AccPause,
+    acc_previous => AccPrevious,
+    acc_next => AccNext,
+    acc_elapsed => AccElapsed,
+    acc_total => AccTotal,
+    acc_seek => AccSeek,
+    acc_mute => AccMute,
+    acc_unmute => AccUnmute,
+    acc_volume => AccVolume,
+    acc_subtitles => AccSubtitles,
+    acc_fullscreen => AccFullscreen,
+    acc_windowed => AccWindowed,
+    shortcuts_title => ShortcutsTitle,
+    shortcuts_close => ShortcutsClose,
+    shortcuts_spoken_or => ShortcutsSpokenOr,
+}
+
+/// The title and application name, or just the application name without a title.
+pub fn window_title(title: Option<&str>) -> String {
+    match title {
+        Some(title) if !title.is_empty() => format_text(Key::WindowTitle, &[("title", title), ("app_name", app_name())]),
+        _ => app_name().to_string(),
+    }
+}
+
+pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
+    match artist.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(artist) => format_text(Key::AudioWindowTitle, &[("title", title), ("artist", artist)]),
+        None => window_title(Some(title)),
+    }
+}
+
+pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
+    let artist = artist.unwrap_or_default().trim();
+    let album = album.unwrap_or_default().trim();
+    match (artist, album) {
+        ("", part) | (part, "") => part.to_string(),
+        _ => format_text(Key::AudioDetails, &[("artist", artist), ("album", album)]),
+    }
+}
+
+/// OSD text for the field of view of a 360 video.
+pub fn field_of_view(degrees: u32) -> String {
+    format_text(Key::FieldOfView, &[("degrees", &degrees.to_string())])
+}
+
+/// Accessibility value of the compass: where the view points.
+pub fn heading(degrees: u32) -> String {
+    format_text(Key::Heading, &[("degrees", &degrees.to_string())])
+}
+
+/// Help text of the compass: heading and field of view.
+pub fn compass_help(heading: u32, fov: u32) -> String {
+    format_text(Key::CompassHelp, &[("heading", &heading.to_string()), ("fov", &fov.to_string())])
+}
+
+pub fn volume(percent: f64) -> String {
+    let value = percent.round() as i64;
+    format_text(Key::Volume, &[("value", &value.to_string())])
+}
+
+pub fn seek_offset(secs: f64) -> String {
+    let value = secs.round() as i64;
+    if value >= 0 {
+        format_text(Key::SeekOffset, &[("value", &value.to_string())])
+    } else {
+        format_text(Key::SeekOffsetNegative, &[("value", &(-value).to_string())])
+    }
+}
+
+fn speed_value(factor: f64) -> String {
+    let value = format!("{factor:.2}");
+    let value = value.trim_end_matches('0').trim_end_matches('.');
+    value.replace('.', text(Key::DecimalSeparator))
+}
+
+pub fn speed(factor: f64) -> String {
+    format_text(Key::Speed, &[("value", &speed_value(factor))])
+}
+
+pub fn speed_label(factor: f64) -> String {
+    if (factor - 1.0).abs() < 1e-9 {
+        return speed_normal().to_string();
+    }
+    format_text(Key::SpeedLabel, &[("value", &speed_value(factor))])
+}
+
+pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
+    format_text(Key::MenuShortcut, &[("label", label), ("shortcut", shortcut)])
+}
+
+pub fn resume(secs: f64) -> String {
+    format_text(Key::Resume, &[("time", &fmt_time(secs))])
+}
+
+pub fn chapter(index: usize, title: &str) -> String {
+    let number = (index + 1).to_string();
+    if title.is_empty() {
+        format_text(Key::Chapter, &[("number", &number)])
+    } else {
+        format_text(Key::ChapterWithTitle, &[("number", &number), ("title", title)])
+    }
+}
+
+pub fn chapter_tooltip(time: &str, chapter: &str) -> String {
+    format_text(Key::ChapterTooltip, &[("time", time), ("chapter", chapter)])
+}
+
+pub fn remaining_time(secs: f64) -> String {
+    format_text(Key::RemainingTime, &[("time", &fmt_time(secs))])
+}
+
+pub fn accessibility_time(label: &str, time: &str) -> String {
+    format_text(Key::AccTime, &[("label", label), ("time", time)])
+}
+
+pub fn seek_step(seconds: u32) -> String {
+    format_text(Key::SeekStep, &[("value", &seconds.to_string())])
+}
+
+pub fn volume_step(percent: u32) -> String {
+    format_text(Key::VolumeStep, &[("value", &percent.to_string())])
+}
+
+pub fn about_version_label(version: &str) -> String {
+    format_text(Key::AboutVersionLabel, &[("label", about_version()), ("version", version)])
+}
+
+pub fn about_component_detail(version: &str, licence: &str) -> String {
+    format_text(Key::AboutComponentDetail, &[
+        ("version", version),
+        ("separator", text(Key::AboutComponentSeparator)),
+        ("licence", licence),
+    ])
+}
+
+pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> String {
+    let parts: Vec<&str> = [version, licence].into_iter().filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        name.to_string()
+    } else {
+        format_text(Key::AboutComponentSpoken, &[("name", name), ("detail", &parts.join(text(Key::AboutSpokenSeparator)))])
+    }
+}
+
+/// Spoken name of a shortcut line: the keys, then what they do.
+pub fn shortcut_spoken(keys: &str, description: &str) -> String {
+    format_text(Key::ShortcutsSpoken, &[("keys", keys), ("description", description)])
+}
+
+pub fn subtitle_track(label: &str) -> String {
+    format_text(Key::SubtitleTrack, &[("label", label)])
+}
+
+pub fn aspect_ratio(label: &str) -> String {
+    format_text(Key::AspectRatio, &[("label", label)])
+}
+
+pub fn audio_track(label: &str) -> String {
+    format_text(Key::AudioTrack, &[("label", label)])
+}
+
+/// OSD notice shown on the first launch after an update.
+pub fn updated_to(version: &str) -> String {
+    format_text(Key::UpdatedTo, &[("version", version)])
+}
+
+/// The interface languages in selector order, written in their own languages.
+pub const UI_LANGUAGES: [(Lang, &str); 10] = [
+    (Lang::It, "Italiano"),
+    (Lang::En, "English"),
+    (Lang::Es, "Español"),
+    (Lang::Fr, "Français"),
+    (Lang::De, "Deutsch"),
+    (Lang::PtBr, "Português (Brasil)"),
+    (Lang::Ru, "Русский"),
+    (Lang::ZhHans, "简体中文"),
+    (Lang::Ja, "日本語"),
+    (Lang::Ko, "한국어"),
+];
+
+/// Localised name of an ISO 639-1/639-2 language code, when known.
+pub fn language_name(code: &str) -> Option<&'static str> {
+    let key = match code.to_ascii_lowercase().as_str() {
+        "it" | "ita" => Key::LangIt,
+        "en" | "eng" => Key::LangEn,
+        "fr" | "fre" | "fra" => Key::LangFr,
+        "de" | "ger" | "deu" => Key::LangDe,
+        "es" | "spa" => Key::LangEs,
+        "pt" | "por" => Key::LangPt,
+        "ja" | "jpn" => Key::LangJa,
+        "zh" | "chi" | "zho" => Key::LangZh,
+        "ru" | "rus" => Key::LangRu,
+        "ko" | "kor" => Key::LangKo,
+        "nl" | "dut" | "nld" => Key::LangNl,
+        "pl" | "pol" => Key::LangPl,
+        "sv" | "swe" => Key::LangSv,
+        "tr" | "tur" => Key::LangTr,
+        "ar" | "ara" => Key::LangAr,
+        "hi" | "hin" => Key::LangHi,
+        "el" | "gre" | "ell" => Key::LangEl,
+        "cs" | "cze" | "ces" => Key::LangCs,
+        "uk" | "ukr" => Key::LangUk,
+        "ro" | "rum" | "ron" => Key::LangRo,
+        _ => return None,
+    };
+    Some(text(key))
+}
+
+/// Label of a track for the OSD, with a fallback based on its ID.
+pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
+    if let Some(l) = lang {
+        let name = language_name(l).map_or_else(|| l.to_uppercase(), str::to_string);
+        return match title {
+            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) =>
+                format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", t)]),
+            _ => name,
+        };
+    }
+    match title {
+        Some(t) => t.to_string(),
+        None => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
+    }
+}
+
+#[cfg(test)]
+mod tests;
