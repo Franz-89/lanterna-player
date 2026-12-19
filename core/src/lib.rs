@@ -19,12 +19,13 @@ mod video360;
 pub use engine::{mpv, player};
 pub use library::{playlist, recent, recent_tracker, resume};
 pub use media::{formats, thumbnails, tracks};
-pub use video360::{dji, horizon, insta360, projection, view360};
+pub use video360::{dji, horizon, insta360, look, projection, view360};
 
 pub use common::time_format;
 #[cfg(feature = "https-download")]
 pub use common::download;
 use common::util;
+pub use common::window_geometry;
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
