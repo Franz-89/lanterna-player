@@ -12,7 +12,7 @@ fn audio(id: i64, ff: i64, codec: AudioCodec, channels: u8, default: bool) -> Au
 fn sub(id: i64, ff: Option<i64>, codec: SubCodec, path: Option<&str>) -> SubtitleStream {
     SubtitleStream { id, ff_index: ff, codec, external: path.is_some(), external_path: path.map(PathBuf::from), default: false }
 }
-fn media(v: VideoStream, a: Vec<AudioStream>, s: Vec<SubtitleStream>) -> CastMedia {
+pub(super) fn media(v: VideoStream, a: Vec<AudioStream>, s: Vec<SubtitleStream>) -> CastMedia {
     CastMedia { container: Container::Matroska, duration: Some(100.0), video: Some(v), audio: a, subtitles: s }
 }
 fn plan_of(video: VideoAction, audio: AudioAction, subtitles: SubAction) -> CastPlan {
