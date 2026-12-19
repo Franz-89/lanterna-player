@@ -78,6 +78,4 @@ pub(super) fn safe_ext(path: &Path, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+pub(super) use crate::common::util::lock;

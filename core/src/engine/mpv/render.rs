@@ -121,7 +121,7 @@ unsafe extern "C" fn render_update_trampoline(ctx: *mut c_void) {
     // SAFETY: `ctx` is the `RenderShared` kept alive by `GlRenderContext`; the update callback is
     // unregistered (which waits for a running callback) before it is dropped.
     let shared = unsafe { &*(ctx as *const RenderShared) };
-    let active = shared.active.lock().unwrap_or_else(|e| e.into_inner());
+    let active = lock(&shared.active);
     if *active {
         // A panic must not unwind into C.
         let _ = catch_unwind(AssertUnwindSafe(|| (shared.callbacks.on_update)()));
@@ -228,7 +228,7 @@ impl GlRenderContext {
         // SAFETY: unregistering waits for a running update callback, so afterwards libmpv no
         // longer touches `shared`; the context is freed exactly once (pointer nulled below).
         unsafe { (r.set_update_callback)(self.ctx, None, std::ptr::null_mut()) };
-        *self.shared.active.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        *lock(&self.shared.active) = false;
         // SAFETY: see above; no other call into this context can run (we own it by value / `&mut`).
         unsafe { (r.free)(self.ctx) };
         self.ctx = std::ptr::null_mut();
