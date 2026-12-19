@@ -513,7 +513,14 @@ speedBtns.forEach(btn => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.metaKey || e.altKey || e.shiftKey || !isPlayerContextActive() || document.querySelector('.nav.is-open')) return;
+  if (e.defaultPrevented || e.metaKey || e.altKey || !isPlayerContextActive() || document.querySelector('.nav.is-open')) return;
+  // Shift+Left/Right steps one frame, as in the app; every other Shift combination is left to the browser
+  if (e.shiftKey) {
+    if (e.ctrlKey || e.target.closest('[role="slider"]')) return;
+    if (e.code === 'ArrowRight') { e.preventDefault(); triggerAction('Frame', 1); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); triggerAction('Frame', -1); }
+    return;
+  }
   const tag = (e.target && e.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
 
@@ -530,10 +537,8 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'KeyM') triggerAction('KeyM');
   else if (e.code === 'KeyF') triggerAction('KeyF');
   else if (e.code === 'KeyI') triggerAction('KeyI');
-  else if (e.code === 'KeyN') triggerAction('KeyN');
-  else if (e.code === 'KeyP') triggerAction('KeyP');
-  else if (e.key === '.') { e.preventDefault(); triggerAction('Frame', 1); }
-  else if (e.key === ',') { e.preventDefault(); triggerAction('Frame', -1); }
+  else if (e.code === 'PageDown') { e.preventDefault(); triggerAction('KeyN'); }
+  else if (e.code === 'PageUp') { e.preventDefault(); triggerAction('KeyP'); }
   else if (e.code === 'ArrowRight' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowRight'); }
   else if (e.code === 'ArrowLeft' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('ArrowLeft'); }
   else if (e.code === 'ArrowUp' && !e.target.closest('[role="slider"]')) { e.preventDefault(); triggerAction('VolumeUp'); }
@@ -553,10 +558,12 @@ playlistRows.forEach((row, idx) => {
     playlistRows.forEach(r => {
       r.classList.remove('is-active');
       r.setAttribute('aria-pressed', 'false');
-      r.querySelector('[data-st]').textContent = 'Queued';
+      r.querySelector('[data-st]').textContent = '';
+      r.querySelector('[data-st]').classList.remove('is-you');
     });
     row.setAttribute('aria-pressed', 'true');
-    row.querySelector('[data-st]').textContent = 'Selected';
+    row.querySelector('[data-st]').textContent = 'Playing';
+    row.querySelector('[data-st]').classList.add('is-you');
     row.classList.add('is-active');
     const ch = CHAPTERS[idx % CHAPTERS.length];
     if (ch) seekTo(ch.time, `${ch.code} · ${ch.name}`);
@@ -569,7 +576,7 @@ document.querySelectorAll('.ui-switch').forEach(sw => {
     sw.setAttribute('aria-checked', String(checked));
     const list = sw.closest('.ui-toggles');
     const count = list.querySelector('[data-tg-count]');
-    count.textContent = `${list.querySelectorAll('.ui-switch.is-on').length} of ${list.querySelectorAll('.ui-switch').length} on`;
+    if (count) count.textContent = `${list.querySelectorAll('.ui-switch.is-on').length} of ${list.querySelectorAll('.ui-switch').length} on`;
   });
 });
 

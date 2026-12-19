@@ -149,7 +149,7 @@
             <div class="lp-sub-overlay" id="lp-sub-overlay" hidden></div>
 
             <div class="lp-pip" id="lp-pip" hidden>
-              <span>PiP · Always on top</span>
+              <span>Picture-in-Picture</span>
               <span class="mono">Preview</span>
             </div>
 
@@ -215,42 +215,33 @@
       <div class="grid">
         <h2 class="span-5" id="playback-h">Player settings and playlists</h2>
         <div class="span-6 start-7 stack-4">
-          <p class="t-lead muted">Open a video or a song and Lanterna queues the rest of its folder in name order. Settings open with Ctrl+, or ⌘, on a Mac.</p>
+          <p class="t-lead muted">Open a video or a song and its folder becomes the playlist: every video, or every song, in natural order, so episode 2 comes before episode 10. Settings open with Ctrl+, or ⌘, on a Mac.</p>
           <a class="link" href="#features">See all features</a>
         </div>
       </div>
 
       <div class="ui app fill" data-visual role="region" aria-label="Playlist and settings demo with English labels">
         <div class="app__pane app__pane--list" id="playlist">
-          <div class="ui ui-panel ui-win ui-win--compact" data-ui="window">
+          <div class="ui ui-panel ui-win ui-win--compact lt-playlist" data-ui="window">
             <div class="ui-win__bar">
               <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb">Videos <i>/</i> <b>Reels</b></span>
+              <span class="ui-win__crumb"><b>Playlist</b></span>
               <span class="ui-spacer"></span>
-              <span class="ui-win__search" aria-hidden="true"><span class="ui-win__ph">Playlist</span><span class="ui-kbd">N</span></span>
+              <span class="ui-kbd" aria-hidden="true">Ctrl+P</span>
             </div>
             <div class="ui-win__body">
-              <nav class="ui-win__side" aria-hidden="true">
-                <span class="ui-win__nav is-on">Folder<em>9</em></span>
-                <span class="ui-win__nav">Resumed<em>4</em></span>
-                <span class="ui-win__nav">Subtitles<em>6</em></span>
-                <span class="ui-win__label">Extensions</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">.</span>mkv / mp4</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">.</span>m4v / mov</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">.</span>webm / ts</span>
-              </nav>
               <div class="ui-win__main">
-                <div class="ui-win__cols" aria-hidden="true"><span>File</span><span>Tracks</span><span>State</span><span>Time</span></div>
-                <ul class="ui-win__rows" id="playlist-rows">
-                  <li class="ui-win__row is-active" data-row><span class="ui-avatar" data-tone="1">MK</span><span class="ui-win__who">Projector_Study.mkv</span><span class="ui-win__sub">1080p · EN + forced</span><span class="ui-win__st is-you" data-st>Selected</span><span class="ui-win__age">28:14</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MP</span><span class="ui-win__who">Night_Train_4K.mp4</span><span class="ui-win__sub">4K HDR · External subs</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">41:18</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">MO</span><span class="ui-win__who">Workshop_Reel.mov</span><span class="ui-win__sub">1080p · 6 chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">12:40</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">WB</span><span class="ui-win__who">Lens_Assembly.webm</span><span class="ui-win__sub">Audio EN</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">09:05</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">TS</span><span class="ui-win__who">Broadcast_Clip.m2ts</span><span class="ui-win__sub">H.264 · Dual audio</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">54:12</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MV</span><span class="ui-win__who">Archive_Scan.m4v</span><span class="ui-win__sub">1080p · External subs</span><span class="ui-win__st is-done" data-st>Resumed</span><span class="ui-win__age">19:33</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">AV</span><span class="ui-win__who">Camera_Roll_07.avi</span><span class="ui-win__sub">720p · Stereo</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">04:51</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">MP</span><span class="ui-win__who">Final_Cut_Draft.mp4</span><span class="ui-win__sub">4K · 10 chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">36:08</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">MK</span><span class="ui-win__who">Sound_Check.mkv</span><span class="ui-win__sub">Audio · Chapters</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">07:22</span></li>
+                <ul class="ui-win__rows" id="playlist-rows" aria-label="Playlist in playing order">
+                  <li class="ui-win__row" data-row><span class="ui-win__num">1</span><span class="ui-win__who">Holiday_Ep01.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">2</span><span class="ui-win__who">Holiday_Ep02.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row is-active" data-row><span class="ui-win__num">3</span><span class="ui-win__who">Holiday_Ep03.mkv</span><span class="ui-win__st is-you" data-st>Playing</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">4</span><span class="ui-win__who">Holiday_Ep04.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">5</span><span class="ui-win__who">Holiday_Ep05.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">6</span><span class="ui-win__who">Holiday_Ep06.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">7</span><span class="ui-win__who">Holiday_Ep07.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">8</span><span class="ui-win__who">Holiday_Ep08.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">9</span><span class="ui-win__who">Holiday_Ep09.mkv</span><span class="ui-win__st" data-st></span></li>
+                  <li class="ui-win__row" data-row><span class="ui-win__num">10</span><span class="ui-win__who">Holiday_Ep10.mkv</span><span class="ui-win__st" data-st></span></li>
                 </ul>
               </div>
             </div>
@@ -267,18 +258,16 @@
             <div class="lt-set-row">
               <div class="lt-set-row__copy">
                 <strong>Preferred audio language</strong>
-                <span>Choose a track on open</span>
               </div>
               <span class="lt-val-pill">English, Italian</span>
             </div>
 
             <div class="lt-set-row">
               <div class="lt-set-row__copy">
-                <strong>Subtitle mode</strong>
-                <span>Auto includes forced subtitles</span>
+                <strong>Subtitles</strong>
               </div>
-              <div class="lt-seg" role="group" aria-label="Subtitle mode">
-                <button type="button" aria-pressed="true" data-seg>Auto</button>
+              <div class="lt-seg" role="group" aria-label="Subtitles">
+                <button type="button" aria-pressed="true" data-seg>Automatic</button>
                 <button type="button" aria-pressed="false" data-seg>Always</button>
                 <button type="button" aria-pressed="false" data-seg>Never</button>
               </div>
@@ -286,26 +275,32 @@
 
             <div class="lt-set-row">
               <div class="lt-set-row__copy">
-                <strong>Remember playback position</strong>
-                <span>Resume away from either end</span>
+                <strong>Remember position</strong>
+                <span>Resume where you left off</span>
               </div>
-              <button class="lt-switch" type="button" role="switch" aria-checked="true" aria-label="Remember playback position" data-lt-switch><i></i></button>
+              <button class="lt-switch" type="button" role="switch" aria-checked="true" aria-label="Remember position" data-lt-switch><i></i></button>
             </div>
 
             <div class="lt-set-row">
               <div class="lt-set-row__copy">
                 <strong>Hardware decoding</strong>
-                <span>Use hardware when available</span>
+                <span>Use GPU when available</span>
               </div>
               <button class="lt-switch" type="button" role="switch" aria-checked="true" aria-label="Hardware decoding" data-lt-switch><i></i></button>
             </div>
 
             <div class="lt-set-row">
               <div class="lt-set-row__copy">
-                <strong>Seek and volume steps</strong>
-                <span>Saved in %APPDATA%\Lanterna</span>
+                <strong>Arrow key seek</strong>
               </div>
-              <span class="lt-val-pill">5 s · 5%</span>
+              <span class="lt-val-pill">5 s</span>
+            </div>
+
+            <div class="lt-set-row">
+              <div class="lt-set-row__copy">
+                <strong>Volume step</strong>
+              </div>
+              <span class="lt-val-pill">5 %</span>
             </div>
           </div>
         </div>
@@ -325,7 +320,7 @@
             <li><span class="rows__name">Level horizon</span><span class="rows__value">ONE X2, X3, X4, X5 and ONE RS 1-Inch</span></li>
             <li><span class="rows__name">DJI .osv</span><span class="rows__value">Osmo 360, Osmo 360 II, Osmo 360 Air, Avata360</span></li>
             <li><span class="rows__name">Tagged 360° video</span><span class="rows__value">MP4, MOV, MKV and WebM open as a 360° view</span></li>
-            <li><span class="rows__name">Look around</span><span class="rows__value">Drag, zoom with the wheel, R to reset</span></li>
+            <li><span class="rows__name">Look around</span><span class="rows__value">Drag to look around, Ctrl+wheel to zoom (⌘ on a Mac), R to reset</span></li>
           </ul>
           <a class="link" href="formats.html#cameras">See every camera model</a>
         </div>
@@ -358,8 +353,7 @@
           <h2 id="subtitles-h">Lanterna writes subtitles from the audio</h2>
           <p class="t-lead muted">No subtitle file? Choose Subtitles, then Generate subtitles. The lines are written on your computer, and the audio never leaves it.</p>
           <ul class="rows sub-rows" aria-label="How generated subtitles work">
-            <li><span class="rows__name">First lines</span><span class="rows__value">Within seconds, and it keeps ahead while you watch</span></li>
-            <li><span class="rows__name">Languages</span><span class="rows__value">Understands 99 spoken languages</span></li>
+            <li><span class="rows__name">Languages</span><span class="rows__value">Recognises many spoken languages, or pick the one spoken</span></li>
             <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, on your computer too (not in the Linux Flatpak)</span></li>
             <li><span class="rows__name">Where</span><span class="rows__value">Windows, Linux and Macs with Apple Silicon</span></li>
             <li><span class="rows__name">Downloads</span><span class="rows__value">Only when you ask, with the size shown first</span></li>
@@ -406,7 +400,7 @@
           <p class="t-lead muted">Pick a TV from the list and the Lanterna window becomes its remote. Stop casting and the video carries on at home where the TV left off.</p>
           <ul class="rows cast-rows" aria-label="How casting works">
             <li><span class="rows__name">TVs</span><span class="rows__value">DLNA and UPnP TVs on your home network</span></li>
-            <li><span class="rows__name">Files the TV refuses</span><span class="rows__value">Converted while you watch, up to 4K</span></li>
+            <li><span class="rows__name">Files the TV refuses</span><span class="rows__value">Converted while you watch: Auto up to 1080p, 4K when chosen in Settings</span></li>
             <li><span class="rows__name">Subtitles</span><span class="rows__value">Sent beside the video or drawn into the picture</span></li>
             <li><span class="rows__name">Not yet</span><span class="rows__value">Google Cast and AirPlay</span></li>
           </ul>
@@ -437,7 +431,7 @@
                 <div class="ui ui-panel ui-slider">
                   <div class="ui-slider__head">
                     <span class="ui-slider__ico" aria-hidden="true"><svg viewBox="0 0 16 16" style="fill:none;stroke:currentColor;stroke-width:1.5"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg></span>
-                    <span class="ui-slider__name"><span class="ui-title">TV conversion</span><span class="ui-meta">Only when the TV needs it</span></span>
+                    <span class="ui-slider__name"><span class="ui-title">Settings · TV casting quality</span><span class="ui-meta">Used when the video must be converted</span></span>
                   </div>
                   <div class="ui-slider__seg" style="grid-template-columns:repeat(4,1fr)" role="group" aria-label="Quality">
                     <span class="is-on">Auto</span><span>1080p</span><span>720p</span><span>4K</span>
@@ -522,7 +516,7 @@
         <div class="grid">
           <article class="card card--row m-nolift span-6">
             <h3>Picks your audio and subtitle tracks</h3>
-            <p>Your languages first, and forced subtitles in Auto.</p>
+            <p>Your languages first; forced subtitles show in Automatic.</p>
             <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="11" data-fx-params='{"speed":0,"tone":1,"folds":0.65,"sheen":0.55,"calm":0.55,"calmY":0.85}'>
               <div class="stage">
                 <div class="at-center" data-ui-loop>
@@ -531,20 +525,17 @@
                       <svg class="ui-icon ui-toggles__ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9"/></svg>
                       <div class="ui-title">Track rules</div>
                       <span class="ui-spacer"></span>
-                      <div class="ui-meta" data-tg-count>3 of 3 on</div>
+                      <div class="ui-meta">Settings</div>
                     </div>
                     <ul class="ui-toggles__list">
                       <li class="ui-tg">
                         <span class="ui-tg__text"><span class="ui-tg__label">Preferred audio language</span><span class="ui-tg__sub">English, Italian</span></span>
-                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Preferred audio language"><i></i></button>
                       </li>
                       <li class="ui-tg">
-                        <span class="ui-tg__text"><span class="ui-tg__label">Forced subtitles rule</span><span class="ui-tg__sub">Use forced tracks</span></span>
-                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Forced subtitles rule"><i></i></button>
+                        <span class="ui-tg__text"><span class="ui-tg__label">Preferred subtitle language</span><span class="ui-tg__sub">English</span></span>
                       </li>
                       <li class="ui-tg">
-                        <span class="ui-tg__text"><span class="ui-tg__label">External subtitles</span><span class="ui-tg__sub">Scans folder and subfolders</span></span>
-                        <button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="External subtitles"><i></i></button>
+                        <span class="ui-tg__text"><span class="ui-tg__label">Subtitles</span><span class="ui-tg__sub">Automatic: forced tracks show on their own</span></span>
                       </li>
                     </ul>
                   </div>
@@ -561,8 +552,8 @@
                 <div class="at-center">
                   <div class="ui ui-notify" data-ui="notify">
                     <ul class="ui-notify__list" data-notify-list>
-                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Resumed at 41:18<time>OSD</time></span><span class="ui-note__body">Night_Train_4K.mp4</span></span></li>
-                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 6.5h2.5L9 3.5v9l-3.5-3H3z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Volume 75% · Speed 1.25x<time>1 s</time></span><span class="ui-note__body">Playback controls</span></span></li>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Resumed from 41:18<time>OSD</time></span><span class="ui-note__body">Night_Train_4K.mp4</span></span></li>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 6.5h2.5L9 3.5v9l-3.5-3H3z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Volume 75 % · Speed 1.25×<time>1 s</time></span><span class="ui-note__body">Playback controls</span></span></li>
                       <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Screenshot saved<time>Ctrl+S</time></span><span class="ui-note__body">Video frame</span></span></li>
                     </ul>
                   </div>
@@ -728,7 +719,7 @@
             <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw .insv and .osv stitched; VLC needs another tool</span></li>
             <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Built in, with translation; VLC needs add-ons</span></li>
             <li><span class="rows__name">Seek bar</span><span class="rows__value">Frame thumbnails; VLC 3 shows time and chapters</span></li>
-            <li><span class="rows__name">TV casting</span><span class="rows__value">One button, with conversion and subtitles</span></li>
+            <li><span class="rows__name">DLNA TVs</span><span class="rows__value">A list of TVs, conversion and subtitles; VLC 3 streams to them by hand</span></li>
             <li><span class="rows__name">Resume</span><span class="rows__value">Automatic, with tracks, delays and Continue watching</span></li>
           </ul>
         </div>
@@ -797,15 +788,15 @@
             <span class="kbd-cap">I</span>
             <span class="kbd-desc">Picture-in-Picture</span>
           </button>
-          <button class="kbd-key" type="button" title="N and P change files in the app" data-key="KeyN">
+          <button class="kbd-key" type="button" data-key="KeyN">
             <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14l11-7z M19 5v14"/></svg>
-            <span class="kbd-cap">N / P</span>
-            <span class="kbd-desc">Tour chapters</span>
+            <span class="kbd-cap">PgUp / PgDn</span>
+            <span class="kbd-desc">Chapter back or forward</span>
           </button>
           <button class="kbd-key" type="button" data-key="Frame">
             <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z M8 5v14 M16 5v14"/></svg>
-            <span class="kbd-cap">. / ,</span>
-            <span class="kbd-desc">Step one frame</span>
+            <span class="kbd-cap">Shift+← / →</span>
+            <span class="kbd-desc">One frame, while paused</span>
           </button>
           <button class="kbd-key" type="button" data-key="CtrlO">
             <svg class="key-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18V5h7l2 3h10v3 M2 19l3-8h17l-3 8z"/></svg>

@@ -121,7 +121,7 @@
       <div class="hero__art span-6 start-7" role="img" aria-label="Lanterna's seek bar showing a frame thumbnail and chapter ticks, beside a card comparing it with VLC 3.0.24">
         <div class="ly-piece ly-piece--main cmp-win" aria-hidden="true">
           <div class="cmp-win__bar"><span class="cmp-win__dots"><i></i><i></i><i></i></span><span>Golden_Swell.mkv — Lanterna</span></div>
-          <img src="media/frame-seek.jpg" alt="" width="1280" height="604">
+          <img src="media/frame-seek.jpg" alt="" width="1280" height="720">
         </div>
         <div class="ly-piece ly-piece--note cmp-card" aria-hidden="true" data-ly-steps="700">
           <h5>Seek bar previews</h5>
@@ -133,19 +133,19 @@
   </section>
 
   <!-- WHERE LANTERNA IS AHEAD (dealt moment: line-carries-colour, from the base ground) -->
-  <section class="section ground-surface" id="ahead" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="ahead-h">
+  <section class="section ground-surface fit" id="ahead" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="ahead-h">
     <div class="wrap">
       <div class="grid grid--top">
-        <div class="span-4 stack-4">
+        <div class="span-5 stack-4">
           <h2 id="ahead-h">Where Lanterna is ahead</h2>
           <p class="t-lead muted">Only what VLC 3.0.24 and the VLC 4 test builds do not do out of the box.</p>
         </div>
-        <div class="span-7 start-6">
+        <div class="span-6 start-7">
           <ul class="rows cmp-rows" aria-label="Where Lanterna is ahead of VLC">
             <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw Insta360 .insv and DJI .osv files play stitched with the camera’s calibration, and supported Insta360 models are levelled. VLC needs a separate stitching tool and manual rotation.</span></li>
-            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Made and translated on your computer from Lanterna’s own menu. VLC showed a demo in January 2025; today it takes third-party add-ons.</span></li>
-            <li><span class="rows__name">Seek bar previews</span><span class="rows__value">Frame thumbnails with time and chapter ticks. VLC 3 shows the time and chapter titles; thumbnails need a separate helper.</span></li>
-            <li><span class="rows__name">Smart TVs</span><span class="rows__value">One button, a list of TVs, conversion when needed and subtitles. VLC 3 streams to UPnP by hand; VLC 4 adds TV output.</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Made and translated on your computer from Lanterna’s own menu (on a Mac, Apple Silicon; the Linux Flatpak makes subtitles but does not translate). VLC showed a demo in January 2025; today it takes third-party add-ons.</span></li>
+            <li><span class="rows__name">Seek bar previews</span><span class="rows__value">Frame thumbnails with time and chapter ticks; chapter titles show on Windows and Linux, ticks only on a Mac. VLC 3 shows the time and chapter titles; thumbnails need a separate helper.</span></li>
+            <li><span class="rows__name">DLNA TVs</span><span class="rows__value">A list of TVs, conversion when needed and subtitles in one place. VLC 3 streams and converts to UPnP TVs by hand (it casts to Chromecast in one click); VLC 4 adds DLNA output.</span></li>
             <li><span class="rows__name">Resume and tracks</span><span class="rows__value">Automatic resume, Continue watching, delays and rotation kept per file, and subtitle rules that read the audio language.</span></li>
             <li><span class="rows__name">Startup speed</span><span class="rows__value">518 against 674 ms to the first frame of a 1080p H.264 file, and 722 against 953 ms for 4K HDR10 HEVC: median of nine runs on one Windows 10 PC.</span></li>
           </ul>
@@ -155,14 +155,14 @@
   </section>
 
   <!-- WHERE VLC IS AHEAD -->
-  <section class="section" id="vlc-ahead" aria-labelledby="vlc-ahead-h">
+  <section class="section fit" id="vlc-ahead" aria-labelledby="vlc-ahead-h">
     <div class="wrap">
       <div class="grid grid--top">
-        <div class="span-4 stack-4">
+        <div class="span-5 stack-4">
           <h2 id="vlc-ahead-h">Features where VLC is ahead</h2>
-          <p class="t-lead muted">VLC does much more. Lanterna leaves most of these out on purpose, to stay small.</p>
+          <p class="t-lead muted">VLC has twenty years of features. Lanterna leaves most of these out on purpose, to stay small.</p>
         </div>
-        <div class="span-7 start-6">
+        <div class="span-6 start-7">
           <ul class="rows cmp-rows" aria-label="Where VLC is ahead of Lanterna">
             <li><span class="rows__name">Discs and capture</span><span class="rows__value">DVD, Blu-ray, Audio CD and VCD, capture devices and desktop recording.</span></li>
             <li><span class="rows__name">Network</span><span class="rows__value">Links and streams, NAS and UPnP sources, and Chromecast.</span></li>
@@ -178,11 +178,11 @@
   </section>
 
   <!-- FEATURE TABLE, PART 1 -->
-  <section class="section" id="playback" style="--h: 2" aria-labelledby="playback-h">
+  <section class="section fit" id="playback" aria-labelledby="playback-h">
     <div class="wrap">
       <div class="section-head">
         <h2 id="playback-h">Playback, audio and subtitle features</h2>
-        <p>VLC 3.0.24 is the current stable version. The Lanterna column is the current code for Windows, macOS and Linux.</p>
+        <p>VLC 3.0.24 is the current stable version. Lanterna as built today on Windows, macOS and Linux.</p>
       </div>
       <div class="fm-table-wrap" role="region" aria-labelledby="playback-h" tabindex="0">
         <table class="fm-table cmp-table">
@@ -214,7 +214,7 @@
             <tr><th scope="row">Size and background</th><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Lifted above the controls</th><td>Margin setting</td><td>Automatic</td></tr>
             <tr><th scope="row">Made from the speech</th><td>Add-ons only</td><td>Built in</td></tr>
-            <tr><th scope="row">Translated</th><td>Add-ons only</td><td>Built in, on your computer</td></tr>
+            <tr><th scope="row">Translated</th><td>Add-ons only</td><td>Built in, on your computer; Apple Silicon on a Mac, not in the Linux Flatpak</td></tr>
             <tr><th scope="row">Downloaded from the internet</th><td>VLSub extension</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Two subtitles at once</th><td>VLC 4 test builds</td><td class="is-no">No</td></tr>
           </tbody>
@@ -224,7 +224,7 @@
   </section>
 
   <!-- FEATURE TABLE, PART 2 -->
-  <section class="section" id="more" style="--h: 2" aria-labelledby="more-h">
+  <section class="section fit" id="more" aria-labelledby="more-h">
     <div class="wrap">
       <div class="section-head">
         <h2 id="more-h">Video, window, network and TV</h2>
@@ -239,11 +239,11 @@
             <tr><th scope="row">Picture filters and effects</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">360° and 180° video</th><td>Viewpoint controls</td><td>Inertia and an orientation widget</td></tr>
             <tr><th scope="row">Raw Insta360 and DJI files</th><td>Separate stitching tools</td><td>Stitched as they play</td></tr>
-            <tr><th scope="row">Seek bar previews</th><td>Time and chapter titles</td><td>Frame thumbnails</td></tr>
+            <tr><th scope="row">Seek bar previews</th><td>Time and chapter titles</td><td>Frame thumbnails; chapter titles on Windows and Linux</td></tr>
           </tbody>
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Window and system</th></tr>
-            <tr><th scope="row">Picture-in-Picture</th><td>Minimal window and Always on top</td><td>One key</td></tr>
+            <tr><th scope="row">Picture-in-Picture</th><td>Minimal window and Always on top</td><td>One key; kept on top except on Linux with Wayland</td></tr>
             <tr><th scope="row">List of shortcuts</th><td>In the settings</td><td>F1 overlay</td></tr>
             <tr><th scope="row">Custom keys, mouse gestures</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Interface languages</th><td>Many</td><td>10</td></tr>
@@ -253,7 +253,7 @@
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Network and TV</th></tr>
             <tr><th scope="row">Open a link or a stream</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">NAS and network shares</th><td>Yes</td><td>Shared-folder paths only</td></tr>
-            <tr><th scope="row">DLNA smart TVs</th><td>By hand in VLC 3</td><td>One button, conversion, subtitles</td></tr>
+            <tr><th scope="row">DLNA smart TVs</th><td>By hand in VLC 3</td><td>A list of TVs, conversion, subtitles</td></tr>
             <tr><th scope="row">Chromecast</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Discs, conversion, recording, capture</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Extensions, skins, web remote</th><td>Yes</td><td class="is-no">No</td></tr>
@@ -264,14 +264,14 @@
   </section>
 
   <!-- SOURCES -->
-  <section class="section ground-surface" id="sources" aria-labelledby="sources-h">
+  <section class="section ground-surface fit" id="sources" aria-labelledby="sources-h">
     <div class="wrap">
       <div class="grid grid--top">
-        <div class="span-4 stack-4">
+        <div class="span-5 stack-4">
           <h2 id="sources-h">Source pages for the VLC claims</h2>
           <p class="t-lead muted">Read on 19 December 2026. Lanterna’s side comes from its own code; the startup figures come from the project’s benchmark on one PC.</p>
         </div>
-        <div class="span-7 start-6">
+        <div class="span-6 start-7">
           <ul class="cmp-sources">
             <li><a class="link" href="https://get.videolan.org/vlc/" rel="noopener">VLC stable downloads</a></li>
             <li><a class="link" href="https://raw.githubusercontent.com/videolan/vlc/3.0.x/NEWS" rel="noopener">VLC 3.0.x changelog</a></li>

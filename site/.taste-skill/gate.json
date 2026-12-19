@@ -1,94 +1,53 @@
 {
- "start": "2026-12-19T16:52:11.022Z",
- "round": 3,
+ "start": "2026-12-19T17:50:09.148Z",
+ "round": 2,
  "idle": 0,
  "errors": 0,
- "status": "open",
+ "status": "fail",
  "history": [
   {
-   "at": "2026-12-19T17:06:19.546Z",
+   "at": "2026-12-19T17:51:55.179Z",
    "mode": "manual",
    "status": "fail",
-   "fails": 13,
+   "fails": 23,
    "round": 1,
    "reused": false,
    "stopHookActive": false
   },
   {
-   "at": "2026-12-19T17:13:30.042Z",
+   "at": "2026-12-19T17:55:28.726Z",
    "mode": "manual",
    "status": "fail",
-   "fails": 4,
+   "fails": 20,
    "round": 2,
-   "reused": false,
-   "stopHookActive": false
-  },
-  {
-   "at": "2026-12-19T17:25:51.278Z",
-   "mode": "manual",
-   "status": "open",
-   "fails": 3,
-   "round": 3,
    "reused": false,
    "stopHookActive": false
   }
  ],
  "max": 3,
  "marker": {
-  "page": "index.html",
+  "page": "compare.html",
   "url": null,
   "root": null,
   "kind": "software",
   "category": "free video and music player for Windows, Mac and Linux",
   "primary": "Download Lanterna",
   "rounds": 3,
-  "start": "2026-12-19T16:52:11.022Z",
+  "start": "2026-12-19T17:50:09.148Z",
   "by": "gate.mjs --start"
  },
  "manual": true,
- "roundKey": "bc0d72edec62c27b:0b7be7df",
+ "roundKey": "757a3f658da93cb6:be55f971",
  "roundFree": false,
  "idleFree": false,
  "blockKey": null,
- "fp": "bc0d72edec62c27b",
- "page": "index.html",
+ "fp": "757a3f658da93cb6",
+ "page": "compare.html",
  "found": {
   "fails": [
    {
-    "check": "scroll-reveal",
-    "where": "div.grid.grid--top > div.span-6.start-7 > div.panel.panel--flush > div.dg \"VID_00_001.insv Lanterna Stitch Level Lo\"",
-    "msg": "starts \"color\" (0.9 s) the moment it is scrolled into view (an IntersectionObserver) on div.dg-node.dg-node--pill:nth-of-type(1)",
-    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "scroll-reveal"
-    ],
-    "wheres": [
-     "div.grid.grid--top > div.span-6.start-7 > div.panel.panel--flush > div.dg \"VID_00_001.insv Lanterna Stitch Level Lo\""
-    ]
-   },
-   {
-    "check": "scroll-reveal",
-    "where": "div.grid:nth-of-type(2) > article.card.card--row:nth-of-type(2) > div.panel.panel--flush > div.dg \"Lanterna Windows macOS Linux\"",
-    "msg": "starts \"border-bottom-color\" (0.9 s) the moment it is scrolled into view (an IntersectionObserver) on div.dg-node.dg-node--pill:nth-of-type(2)",
-    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "scroll-reveal"
-    ],
-    "wheres": [
-     "div.grid:nth-of-type(2) > article.card.card--row:nth-of-type(2) > div.panel.panel--flush > div.dg \"Lanterna Windows macOS Linux\""
-    ]
-   },
-   {
     "check": "no-visual",
-    "where": "section#vlc \"Where Lanterna and VLC differ\"",
+    "where": "section#vlc-ahead \"Features where VLC is ahead\"",
     "msg": "no picture, effect or mock in this section; a feature section needs a visual",
     "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
     "widths": [
@@ -100,32 +59,380 @@
      "no-visual"
     ],
     "wheres": [
-     "section#vlc \"Where Lanterna and VLC differ\""
+     "section#vlc-ahead \"Features where VLC is ahead\""
     ]
    },
    {
-    "check": "button-styles",
-    "where": "(the page)",
-    "msg": "3 button styles on the page: pill, fill #ffc263, outline #805326 x6 (\"Download Lanterna\"); pill, fill #1a1c22, outline #83838a x3 (\"See supported cameras\"); soft, fill gradient x10 (\"Space Play or pause\")",
-    "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+    "check": "no-visual",
+    "where": "section#playback \"Playback, audio and subtitle features\"",
+    "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "no-visual"
+    ],
+    "wheres": [
+     "section#playback \"Playback, audio and subtitle features\""
+    ]
+   },
+   {
+    "check": "no-visual",
+    "where": "section#more \"Video, window, network and TV\"",
+    "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "no-visual"
+    ],
+    "wheres": [
+     "section#more \"Video, window, network and TV\""
+    ]
+   },
+   {
+    "check": "text-only",
+    "where": "section#sources \"Source pages for the VLC claims\"",
+    "msg": "the closing section is only text: no picture, icon, mock or effect in it",
+    "fix": "give the section a visual: a photograph that fits, the real icons, or a UI fragment on a ground",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "text-only"
+    ],
+    "wheres": [
+     "section#sources \"Source pages for the VLC claims\""
+    ]
+   },
+   {
+    "check": "section-tile",
+    "where": "section#vlc-ahead \"Features where VLC is ahead\"",
+    "msg": "the section is 666px tall (0.74 screens at 1440x900), shorter than the screen: its tile (the screen from its top) shows 594px of it and 234px of the next section, its heading \"Playback, audio and subtitle f\" on screen",
+    "fix": "set every section after the hero to one screen or two (height: calc(var(--h,1) * 100vh)) and fit its content above --padb",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-tile"
+    ],
+    "wheres": [
+     "section#vlc-ahead \"Features where VLC is ahead\""
+    ]
+   },
+   {
+    "check": "section-height",
+    "where": "section#playback \"Playback, audio and subtitle features VL\"",
+    "msg": "the section is 1369px tall (1.5 screens), 431px short of two screens (1800px): every section after the hero is one screen or two, 2px either way (SR-2)",
+    "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-height",
+     "screen-height"
+    ],
+    "wheres": [
+     "section#playback \"Playback, audio and subtitle features VL\"",
+     "#playback section.section.fit \"Playback, audio and subtitle fea\""
+    ]
+   },
+   {
+    "check": "section-height",
+    "where": "section#sources \"Source pages for the VLC claims Read on \"",
+    "msg": "the section is 608px tall (0.7 screens), 292px short of one screen (900px): every section after the hero is one screen or two, 2px either way (SR-2)",
+    "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-height",
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "section#sources \"Source pages for the VLC claims Read on \"",
+     "#sources section.section.ground-surface \"Source pages for the VLC claims \""
+    ]
+   },
+   {
+    "check": "section-height",
+    "where": "section#more \"Video, window, network and TV VLC 4 will\"",
+    "msg": "the section is 1138px tall (1.3 screens), 238px over one screen (900px): every section after the hero is one screen or two, 2px either way (and 2 more like it: \"Features where VLC is ah\", \"Where Lanterna is ahead \") (SR-2)",
+    "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-height",
+     "screen-height"
+    ],
+    "wheres": [
+     "section#more \"Video, window, network and TV VLC 4 will\"",
+     "#more section.section.fit \"Video, window, network and TV VL\""
+    ]
+   },
+   {
+    "check": "one-section",
+    "where": "h2#playback-h \"Playback, audio and subtitle features\"",
+    "msg": "the screen at scroll 1800px (stride 2) shows 334px of section 4 and the heading of section 4 whole and the content of 2 sections, over 24px each beside section 3: a screen shows one section (another may peek 8px, 24px WARN) (SR-4)",
+    "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-section"
+    ],
+    "wheres": [
+     "h2#playback-h \"Playback, audio and subtitle features\""
+    ]
+   },
+   {
+    "check": "one-section",
+    "where": "section#more \"Video, window, network and TV VLC 4 will\"",
+    "msg": "the screen at scroll 4500px (stride 5) shows 301px of section 5 and the content of 2 sections, over 24px each beside section 6: a screen shows one section (another may peek 8px, 24px WARN) (SR-4)",
+    "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-section"
+    ],
+    "wheres": [
+     "section#more \"Video, window, network and TV VLC 4 will\"",
+     "section#more > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Video Fill, ro\""
+    ]
+   },
+   {
+    "check": "one-section",
+    "where": "h2#close-h \"Play your next video or album\"",
+    "msg": "the screen at scroll 4873px (the top of section 6) shows 292px of section 7 and the heading of section 7 whole and the content of 2 sections, over 24px each beside section 6: a screen shows one section (another may peek 8px, 24px WARN) (and 4 more like it: scroll 1700px, scroll 900px, scroll 3600px) (SR-4)",
+    "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-section"
+    ],
+    "wheres": [
+     "h2#close-h \"Play your next video or album\""
+    ]
+   },
+   {
+    "check": "one-section",
+    "where": "section#playback > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Playback Forma\"",
+    "msg": "a band: a box 89% of the section wide on a ground of its own that holds only text: the section's own ground is the band (SR-4)",
+    "fix": "put every block of <main> in a <section>, and give a band its own section instead of a ground inside one",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-section",
+     "neighbour"
+    ],
+    "wheres": [
+     "section#playback > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Playback Forma\"",
+     "#playback section.section.fit \"Playback, audio and subtitle fea\""
+    ]
+   },
+   {
+    "check": "one-heading",
+    "where": "h2#playback-h \"Playback, audio and subtitle features\"",
+    "msg": "headings of two sections show whole on one screen at 5 of 110 scroll positions (4.5%; at scroll 1650, 1700, 4800, 4850px), here with \"Features where VLC is ahead\": at most 3% on a desktop (SR-5)",
+    "fix": "make the sections one screen tall so their headings sit a screen apart and two never share one",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-heading"
+    ],
+    "wheres": [
+     "h2#playback-h \"Playback, audio and subtitle features\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "section#ahead > div.mo-lc__stage",
+    "msg": "a child of section 2 beside its .wrap is no valid background layer: not img, picture, video or canvas; does not span the screen from 0 to 1440px; z-index 20, not 0 (SR-6)",
+    "fix": "build the page as header.nav, a main of sections (each one in-flow .wrap plus background layers) and footer.closing",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "section#ahead > div.mo-lc__stage"
+    ]
+   },
+   {
+    "check": "no-visual",
+    "where": "section#sources \"Source pages for the VLC claims\"",
+    "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
     "widths": [
      390
     ],
     "from": "consistency",
     "ids": [
-     "button-styles"
+     "no-visual"
     ],
     "wheres": [
-     "(the page)"
+     "section#sources \"Source pages for the VLC claims\""
+    ]
+   },
+   {
+    "check": "contrast",
+    "where": "div.span-6.start-7 > ul.cmp-sources > li:nth-of-type(2) > a.link \"VLC 3.0.x changelog\"",
+    "msg": "body text over a effect reads at 1.6:1 at its worst tenth (needs 4.5:1)",
+    "fix": "put the text on a calm part of the picture, or on a solid panel",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "contrast"
+    ],
+    "wheres": [
+     "div.span-6.start-7 > ul.cmp-sources > li:nth-of-type(2) > a.link \"VLC 3.0.x changelog\""
+    ]
+   },
+   {
+    "check": "screen-short",
+    "where": "#ahead section.section.ground-surface \"Where Lanterna is ahead Only wha\"",
+    "msg": "800px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "#ahead section.section.ground-surface \"Where Lanterna is ahead Only wha\""
+    ]
+   },
+   {
+    "check": "screen-short",
+    "where": "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \"",
+    "msg": "666px tall; one screen under the nav is 900px",
+    "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "screen-short",
+     "screen-height"
+    ],
+    "wheres": [
+     "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \""
+    ]
+   },
+   {
+    "check": "neighbour",
+    "where": "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \"",
+    "msg": "framed, 53px of #playback section.section.fit \"Playback, audio and subtitle fea\" shows",
+    "fix": "keep the next section's heading and picture out of this screen",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "neighbour"
+    ],
+    "wheres": [
+     "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \""
+    ]
+   },
+   {
+    "check": "neighbour",
+    "where": "#sources section.section.ground-surface \"Source pages for the VLC claims \"",
+    "msg": "framed, 292px of the footer shows",
+    "fix": "keep the next section's heading and picture out of this screen",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "neighbour"
+    ],
+    "wheres": [
+     "#sources section.section.ground-surface \"Source pages for the VLC claims \""
+    ]
+   },
+   {
+    "check": "hero-lines",
+    "where": "section.hero h1",
+    "msg": "the check fills the h1 to 48 characters (this hero's maxChars in heroes.json), not the page's own: it takes 4 lines at 1440, 3 at most",
+    "fix": "the check fills the h1 to this hero's maxChars, not your own: take the next type pairing the deal printed (start.mjs); when the h1 is final and fits, waive it (target: section.hero h1)",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "hero-lines"
+    ],
+    "wheres": [
+     "section.hero h1"
+    ]
+   },
+   {
+    "check": "hero-maxchars",
+    "where": "#top section.hero.hero--collage \"Lanterna and VLC media player co\"",
+    "msg": "with a 48-character h1 (heroes.json maxChars): ends at y 856, past the fold (844): 1.01 screens tall",
+    "fix": "shorten the h1 or give the hero room for the longest headline",
+    "widths": [
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "hero-maxchars"
+    ],
+    "wheres": [
+     "#top section.hero.hero--collage \"Lanterna and VLC media player co\""
     ]
    }
   ],
   "warns": [
    {
-    "check": "scroll-reveal",
-    "where": "section#speed > div.wrap > p.mo-wh__text \"Lanterna reached the first frame faster \"",
-    "msg": "starts \"color\" (0.2 s) the moment it is scrolled into view (an IntersectionObserver) on span.mo-w:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
-    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
+    "check": "flush",
+    "where": "section#ahead > div.mo-lc__stage > div.mo-lc__cover",
+    "msg": "its first line sits 17px under the top edge of section#ahead, where the ground changes",
+    "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cta",
+    "where": "section#playback \"Playback, audio and subtitle features\"",
+    "msg": "a section over 1.5 screens long with no link or button in it",
+    "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
     "widths": [
      1440,
      390
@@ -133,19 +440,9 @@
     "from": "consistency"
    },
    {
-    "check": "scroll-reveal",
-    "where": "section#controls \"Player keyboard shortcuts Try a key or t\"",
-    "msg": "starts \"color\" (0.1 s) the moment it is scrolled into view (an IntersectionObserver) on button.kbd-speed-btn:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
-    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
     "check": "copy-headings",
-    "where": "div.group:nth-of-type(1) > div.grid > article.card.card--row:nth-of-type(1) > h3 \"Picks your audio and subtitle tracks\"",
-    "msg": "the card title \"Picks your audio and subtitle tracks\" names no product, part, place or section (4 card titles like it) (and 3 more like it: \"Resumes where you stoppe\", \"Shrinks to Picture-in-Pi\", \"Where VLC is ahead\")",
+    "where": "h2#sources-h \"Source pages for the VLC claims\"",
+    "msg": "\"Source pages for the VLC claims\" names no product, part, place or section (the one brand line a page may have)",
     "fix": "name the thing in every heading: the product, a part, the place or a section noun",
     "widths": [
      1440
@@ -153,18 +450,8 @@
     "from": "consistency"
    },
    {
-    "check": "col-edge",
-    "where": "section#playback > div.wrap > div.ui.app > div.app__pane.app__pane--open \"Settings Ctrl+, Preferred audio language\"",
-    "msg": "the second column starts at 3 places: 614px (section#playback), 732px (section#cameras, section#subtitles, section#cast, section#speed, section#features, section#faq), 1104px (section#vlc)",
-    "fix": "start the second column of every split on the same one or two grid columns",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
     "check": "section-gaps",
-    "where": "section#top / section#playback",
+    "where": "section#top / section#ahead",
     "msg": "uneven space at the edge of a band: 116px outside its edge, 64px inside it (the space on either side of a change of ground reads as one gap only when the two match)",
     "fix": "use one gap between sections (all within 25% of each other)",
     "widths": [
@@ -176,7 +463,7 @@
    {
     "check": "nav-labels",
     "where": "header.nav.nav--centre > div.wrap.nav__bar > a.skip-link \"Skip to content\"",
-    "msg": "\"Skip to content\" opens a section headed \"Free video player for Windows, Mac and Linux\"",
+    "msg": "\"Skip to content\" opens a section headed \"Lanterna and VLC media player compared\"",
     "fix": "name each nav link after the heading of the section it opens",
     "widths": [
      1440
@@ -186,7 +473,7 @@
    {
     "check": "label-centre",
     "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"Download Lanterna\"",
-    "msg": "its label sits 18px off-centre (23px of room at the left, 41px at the right)",
+    "msg": "its label sits 18px off-centre (23px of room at the left, 41px at the right) (and 1 more like it: \"Download Lanterna\")",
     "fix": "centre the label in its button, or fill the empty side with an icon",
     "widths": [
      1440
@@ -194,20 +481,9 @@
     "from": "consistency"
    },
    {
-    "check": "orphan",
-    "where": "div.wrap > div.race-box > ul.speed-grid > li.speed-card:nth-of-type(1) \"1080p H.264 30% faster than VLC Lanterna\"",
-    "msg": "its last line holds only \"VLC\" (inside a held section or scroll scene, whose motion --quick does not check) (and 1 more like it: \"4K HDR10 HEVC 32% faster\")",
-    "fix": "rebalance the text (text-wrap: pretty, or a shorter line) so the last line holds more than one short word",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency"
-   },
-   {
     "check": "copy-length",
-    "where": "section#faq \"Questions about Lanterna\"",
-    "msg": "4 sections over 90 words a screen outside the UI mocks (\"Questions about Lanterna\" 224, \"Download Lanterna\" 174, \"Where Lanterna and VLC d\" 131); 89 words a screen across the page (1072 words in 12 screens): a tech page says it in about 80 or fewer",
+    "where": "section#ahead \"Where Lanterna is ahead\"",
+    "msg": "5 sections over 90 words a screen outside the UI mocks (\"Where Lanterna is ahead\" 218, \"Video, window, network a\" 137, \"Playback, audio and subt\" 128); 125 words a screen across the page (850 words in 6.8 screens): a tech page says it in about 80 or fewer",
     "fix": "cut every section to its heading, one line and the product UI: the UI says the rest; no second paragraph, no list of feature sentences",
     "widths": [
      1440
@@ -215,31 +491,10 @@
     "from": "consistency"
    },
    {
-    "check": "nav-current",
-    "where": "header.nav.nav--centre",
-    "msg": "the nav stays on screen with 3 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)",
-    "fix": "mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "visual-caption",
-    "where": "div.span-6.start-7 > div.sub-demo__menus > div.lt-menu:nth-of-type(1) > div.lt-menu__item:nth-of-type(1) \"Off\"",
-    "msg": "a muted 14px line of 2 rows sits 21px under the picture subtitles-still.jpg: it reads as a caption: \"Off\"; no caption or description under any image, render or visual (house rule)",
-    "fix": "take the line away: no caption or description under, over or on any image, render or visual; a licence credit goes in one footer line",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "empty-area",
-    "where": "section#top \"Free video player for Windows, Mac and L\"",
-    "msg": "36% of the section is empty: 37% beside content that covers under half the container, in its 728px of rows (WARN over 35%, FAIL over 50%)",
-    "fix": "fill the section: a picture or a second column beside the words, or more of its own content; the section stays one or two screens tall (T-height)",
+    "check": "one-screen",
+    "where": "section#vlc-ahead \"Features where VLC is ahead\"",
+    "msg": "2 sections are shorter than the screen, so the next one's heading or picture shows with them: \"Features where VLC is ahead\" is 666px of the 828px under the nav, and \"Playback, audio and subtitle f\" shows below it (\"Source pages for the\")",
+    "fix": "give each section the screen (min-height: 100svh less the nav, its content centred), or join two short ones into one",
     "widths": [
      1440
     ],
@@ -256,6 +511,16 @@
     "from": "consistency"
    },
    {
+    "check": "container-edges",
+    "where": "section#ahead > div.mo-lc__stage > div.mo-lc__cover",
+    "msg": "a box runs 17-1422px, outside the container lines of section 2 at 80-1360px: full width is for background layers and grounds only (it is in a scroll scene: told as a WARN) (SR-6)",
+    "fix": "keep it inside the container lines (.wrap): full width is for background layers and grounds only",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
     "check": "nav",
     "where": "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle",
     "msg": "the nav is lopsided: its last item ends 13px inside the content's edge (366px), while its first starts on the other edge",
@@ -266,20 +531,10 @@
     "from": "consistency"
    },
    {
-    "check": "section-gaps",
-    "where": "section#download / section#faq",
-    "msg": "148px between these sections, -28% against the median 206px",
-    "fix": "use one gap between sections (all within 25% of each other)",
-    "widths": [
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "stranded-action",
-    "where": "div.wrap > div.kbd-deck.ui > div.kbd-grid > button.kbd-key:nth-of-type(5) \"I Picture-in-Picture\"",
-    "msg": "stands 283px down from the nearest text of its block (\"Try a key or tap a shortcut. F\") (inside a held section or scroll scene, whose motion --quick does not check) (and 5 more like it: \"N / P Tour chapters\", \". / , Step one frame\", \"Ctrl+O Open file\", \"Ctrl+S Screenshot\", ...)",
-    "fix": "put the button under or beside the text it belongs to",
+    "check": "cta",
+    "where": "section#more \"Video, window, network and TV\"",
+    "msg": "a section over 1.5 screens long with no link or button in it",
+    "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
     "widths": [
      390
     ],
@@ -290,16 +545,6 @@
     "where": "div.grid > div.span-4.footer__col:nth-of-type(2) > ul > li:nth-of-type(2) \"Lanterna and VLC\"",
     "msg": "its last line holds only \"VLC\"",
     "fix": "rebalance the text (text-wrap: pretty, or a shorter line) so the last line holds more than one short word",
-    "widths": [
-     390
-    ],
-    "from": "consistency"
-   },
-   {
-    "check": "grounds",
-    "where": "section#vlc > div.wrap > div.grid.grid--top > div.span-6.card:nth-of-type(1) \"Where Lanterna is ahead 360° camera file\"",
-    "msg": "4 flat grounds across the page (#0b0d13 section x8, #1c1813 band, #12151d band x3, #d9ccb7 footer): three at most (the base, a surface, an inverse)",
-    "fix": "three flat grounds at most (the base, one surface, one inverse): lay the other bands on one of them",
     "widths": [
      390
     ],
@@ -317,46 +562,14 @@
   ],
   "crashed": [],
   "seconds": {
-   "consistency": 178,
+   "consistency": 104,
    "layout": 3
   }
  },
  "open": [
   {
-   "check": "scroll-reveal",
-   "where": "div.grid.grid--top > div.span-6.start-7 > div.panel.panel--flush > div.dg \"VID_00_001.insv Lanterna Stitch Level Lo\"",
-   "msg": "starts \"color\" (0.9 s) the moment it is scrolled into view (an IntersectionObserver) on div.dg-node.dg-node--pill:nth-of-type(1)",
-   "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "scroll-reveal"
-   ],
-   "wheres": [
-    "div.grid.grid--top > div.span-6.start-7 > div.panel.panel--flush > div.dg \"VID_00_001.insv Lanterna Stitch Level Lo\""
-   ]
-  },
-  {
-   "check": "scroll-reveal",
-   "where": "div.grid:nth-of-type(2) > article.card.card--row:nth-of-type(2) > div.panel.panel--flush > div.dg \"Lanterna Windows macOS Linux\"",
-   "msg": "starts \"border-bottom-color\" (0.9 s) the moment it is scrolled into view (an IntersectionObserver) on div.dg-node.dg-node--pill:nth-of-type(2)",
-   "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "scroll-reveal"
-   ],
-   "wheres": [
-    "div.grid:nth-of-type(2) > article.card.card--row:nth-of-type(2) > div.panel.panel--flush > div.dg \"Lanterna Windows macOS Linux\""
-   ]
-  },
-  {
    "check": "no-visual",
-   "where": "section#vlc \"Where Lanterna and VLC differ\"",
+   "where": "section#vlc-ahead \"Features where VLC is ahead\"",
    "msg": "no picture, effect or mock in this section; a feature section needs a visual",
    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
    "widths": [
@@ -368,30 +581,368 @@
     "no-visual"
    ],
    "wheres": [
-    "section#vlc \"Where Lanterna and VLC differ\""
+    "section#vlc-ahead \"Features where VLC is ahead\""
    ]
-  }
- ],
- "waived": [
+  },
   {
-   "check": "button-styles",
-   "where": "(the page)",
-   "msg": "3 button styles on the page: pill, fill #ffc263, outline #805326 x6 (\"Download Lanterna\"); pill, fill #1a1c22, outline #83838a x3 (\"See supported cameras\"); soft, fill gradient x10 (\"Space Play or pause\")",
-   "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+   "check": "no-visual",
+   "where": "section#playback \"Playback, audio and subtitle features\"",
+   "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+   "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "no-visual"
+   ],
+   "wheres": [
+    "section#playback \"Playback, audio and subtitle features\""
+   ]
+  },
+  {
+   "check": "no-visual",
+   "where": "section#more \"Video, window, network and TV\"",
+   "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+   "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "no-visual"
+   ],
+   "wheres": [
+    "section#more \"Video, window, network and TV\""
+   ]
+  },
+  {
+   "check": "text-only",
+   "where": "section#sources \"Source pages for the VLC claims\"",
+   "msg": "the closing section is only text: no picture, icon, mock or effect in it",
+   "fix": "give the section a visual: a photograph that fits, the real icons, or a UI fragment on a ground",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "text-only"
+   ],
+   "wheres": [
+    "section#sources \"Source pages for the VLC claims\""
+   ]
+  },
+  {
+   "check": "section-tile",
+   "where": "section#vlc-ahead \"Features where VLC is ahead\"",
+   "msg": "the section is 666px tall (0.74 screens at 1440x900), shorter than the screen: its tile (the screen from its top) shows 594px of it and 234px of the next section, its heading \"Playback, audio and subtitle f\" on screen",
+   "fix": "set every section after the hero to one screen or two (height: calc(var(--h,1) * 100vh)) and fit its content above --padb",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-tile"
+   ],
+   "wheres": [
+    "section#vlc-ahead \"Features where VLC is ahead\""
+   ]
+  },
+  {
+   "check": "section-height",
+   "where": "section#playback \"Playback, audio and subtitle features VL\"",
+   "msg": "the section is 1369px tall (1.5 screens), 431px short of two screens (1800px): every section after the hero is one screen or two, 2px either way (SR-2)",
+   "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-height",
+    "screen-height"
+   ],
+   "wheres": [
+    "section#playback \"Playback, audio and subtitle features VL\"",
+    "#playback section.section.fit \"Playback, audio and subtitle fea\""
+   ]
+  },
+  {
+   "check": "section-height",
+   "where": "section#sources \"Source pages for the VLC claims Read on \"",
+   "msg": "the section is 608px tall (0.7 screens), 292px short of one screen (900px): every section after the hero is one screen or two, 2px either way (SR-2)",
+   "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-height",
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "section#sources \"Source pages for the VLC claims Read on \"",
+    "#sources section.section.ground-surface \"Source pages for the VLC claims \""
+   ]
+  },
+  {
+   "check": "section-height",
+   "where": "section#more \"Video, window, network and TV VLC 4 will\"",
+   "msg": "the section is 1138px tall (1.3 screens), 238px over one screen (900px): every section after the hero is one screen or two, 2px either way (and 2 more like it: \"Features where VLC is ah\", \"Where Lanterna is ahead \") (SR-2)",
+   "fix": "set the section to one screen or two (height: calc(var(--h,1) * 100vh), --h 1 or 2) and cut or split its content to fit",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-height",
+    "screen-height"
+   ],
+   "wheres": [
+    "section#more \"Video, window, network and TV VLC 4 will\"",
+    "#more section.section.fit \"Video, window, network and TV VL\""
+   ]
+  },
+  {
+   "check": "one-section",
+   "where": "h2#playback-h \"Playback, audio and subtitle features\"",
+   "msg": "the screen at scroll 1800px (stride 2) shows 334px of section 4 and the heading of section 4 whole and the content of 2 sections, over 24px each beside section 3: a screen shows one section (another may peek 8px, 24px WARN) (SR-4)",
+   "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-section"
+   ],
+   "wheres": [
+    "h2#playback-h \"Playback, audio and subtitle features\""
+   ]
+  },
+  {
+   "check": "one-section",
+   "where": "section#more \"Video, window, network and TV VLC 4 will\"",
+   "msg": "the screen at scroll 4500px (stride 5) shows 301px of section 5 and the content of 2 sections, over 24px each beside section 6: a screen shows one section (another may peek 8px, 24px WARN) (SR-4)",
+   "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-section"
+   ],
+   "wheres": [
+    "section#more \"Video, window, network and TV VLC 4 will\"",
+    "section#more > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Video Fill, ro\""
+   ]
+  },
+  {
+   "check": "one-section",
+   "where": "h2#close-h \"Play your next video or album\"",
+   "msg": "the screen at scroll 4873px (the top of section 6) shows 292px of section 7 and the heading of section 7 whole and the content of 2 sections, over 24px each beside section 6: a screen shows one section (another may peek 8px, 24px WARN) (and 4 more like it: scroll 1700px, scroll 900px, scroll 3600px) (SR-4)",
+   "fix": "make each section exactly one screen or two, so a screen shows one section and no neighbour peeks",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-section"
+   ],
+   "wheres": [
+    "h2#close-h \"Play your next video or album\""
+   ]
+  },
+  {
+   "check": "one-section",
+   "where": "section#playback > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Playback Forma\"",
+   "msg": "a band: a box 89% of the section wide on a ground of its own that holds only text: the section's own ground is the band (SR-4)",
+   "fix": "put every block of <main> in a <section>, and give a band its own section instead of a ground inside one",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-section",
+    "neighbour"
+   ],
+   "wheres": [
+    "section#playback > div.wrap > div.fm-table-wrap \"FeatureVLC 3.0.24Lanterna Playback Forma\"",
+    "#playback section.section.fit \"Playback, audio and subtitle fea\""
+   ]
+  },
+  {
+   "check": "one-heading",
+   "where": "h2#playback-h \"Playback, audio and subtitle features\"",
+   "msg": "headings of two sections show whole on one screen at 5 of 110 scroll positions (4.5%; at scroll 1650, 1700, 4800, 4850px), here with \"Features where VLC is ahead\": at most 3% on a desktop (SR-5)",
+   "fix": "make the sections one screen tall so their headings sit a screen apart and two never share one",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-heading"
+   ],
+   "wheres": [
+    "h2#playback-h \"Playback, audio and subtitle features\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "section#ahead > div.mo-lc__stage",
+   "msg": "a child of section 2 beside its .wrap is no valid background layer: not img, picture, video or canvas; does not span the screen from 0 to 1440px; z-index 20, not 0 (SR-6)",
+   "fix": "build the page as header.nav, a main of sections (each one in-flow .wrap plus background layers) and footer.closing",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "section#ahead > div.mo-lc__stage"
+   ]
+  },
+  {
+   "check": "no-visual",
+   "where": "section#sources \"Source pages for the VLC claims\"",
+   "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+   "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
    "widths": [
     390
    ],
    "from": "consistency",
    "ids": [
-    "button-styles"
+    "no-visual"
    ],
    "wheres": [
-    "(the page)"
+    "section#sources \"Source pages for the VLC claims\""
+   ]
+  },
+  {
+   "check": "contrast",
+   "where": "div.span-6.start-7 > ul.cmp-sources > li:nth-of-type(2) > a.link \"VLC 3.0.x changelog\"",
+   "msg": "body text over a effect reads at 1.6:1 at its worst tenth (needs 4.5:1)",
+   "fix": "put the text on a calm part of the picture, or on a solid panel",
+   "widths": [
+    390
    ],
-   "reason": "At 390px the checker counts the ten physical keycap demos (Space, M, Ctrl+O and others) as a third CTA style. They control the tour or show shortcut previews. All page actions use the same primary and secondary pills."
+   "from": "consistency",
+   "ids": [
+    "contrast"
+   ],
+   "wheres": [
+    "div.span-6.start-7 > ul.cmp-sources > li:nth-of-type(2) > a.link \"VLC 3.0.x changelog\""
+   ]
+  },
+  {
+   "check": "screen-short",
+   "where": "#ahead section.section.ground-surface \"Where Lanterna is ahead Only wha\"",
+   "msg": "800px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "#ahead section.section.ground-surface \"Where Lanterna is ahead Only wha\""
+   ]
+  },
+  {
+   "check": "screen-short",
+   "where": "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \"",
+   "msg": "666px tall; one screen under the nav is 900px",
+   "fix": "make the section one full screen (--h: 1, layout-v4.md section 2)",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "screen-short",
+    "screen-height"
+   ],
+   "wheres": [
+    "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \""
+   ]
+  },
+  {
+   "check": "neighbour",
+   "where": "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \"",
+   "msg": "framed, 53px of #playback section.section.fit \"Playback, audio and subtitle fea\" shows",
+   "fix": "keep the next section's heading and picture out of this screen",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "neighbour"
+   ],
+   "wheres": [
+    "#vlc-ahead section.section.fit \"Features where VLC is ahead VLC \""
+   ]
+  },
+  {
+   "check": "neighbour",
+   "where": "#sources section.section.ground-surface \"Source pages for the VLC claims \"",
+   "msg": "framed, 292px of the footer shows",
+   "fix": "keep the next section's heading and picture out of this screen",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "neighbour"
+   ],
+   "wheres": [
+    "#sources section.section.ground-surface \"Source pages for the VLC claims \""
+   ]
   }
  ],
- "warnCount": 19,
- "at": "2026-12-19T17:25:51.279Z",
- "openTold": true
+ "waived": [
+  {
+   "check": "hero-lines",
+   "where": "section.hero h1",
+   "msg": "the check fills the h1 to 48 characters (this hero's maxChars in heroes.json), not the page's own: it takes 4 lines at 1440, 3 at most",
+   "fix": "the check fills the h1 to this hero's maxChars, not your own: take the next type pairing the deal printed (start.mjs); when the h1 is final and fits, waive it (target: section.hero h1)",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "hero-lines"
+   ],
+   "wheres": [
+    "section.hero h1"
+   ],
+   "reason": "The formats.html h1 is final ('Video, music and 360° camera files Lanterna plays') and takes three lines at 390; the check pads it to the hero's 49-character maximum."
+  },
+  {
+   "check": "hero-maxchars",
+   "where": "#top section.hero.hero--collage \"Lanterna and VLC media player co\"",
+   "msg": "with a 48-character h1 (heroes.json maxChars): ends at y 856, past the fold (844): 1.01 screens tall",
+   "fix": "shorten the h1 or give the hero room for the longest headline",
+   "widths": [
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "hero-maxchars"
+   ],
+   "wheres": [
+    "#top section.hero.hero--collage \"Lanterna and VLC media player co\""
+   ],
+   "reason": "compare.html's h1 is final at 38 characters and its hero fits the 390 screen; only the padded 48-character test headline runs 12px past the fold."
+  }
+ ],
+ "warnCount": 14,
+ "at": "2026-12-19T17:55:28.727Z"
 }

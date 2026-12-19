@@ -1192,7 +1192,7 @@
     #features .stage > .at-center { width: calc(100% - 50px); }
     #features .ui-head { height: 34px; min-height: 34px; padding: 0 12px; }
     #features .ui-tg { min-height: 44px; padding: 4px 14px; }
-    #features .ui-tg__sub { display: none; }
+    #features .ui-tg__sub { white-space: normal; }
     #features .ui-note { min-height: 50px; padding: 7px 10px; gap: 8px; align-items: center; }
     #features .ui-note time { display: none; }
     #features .ui-note__body { line-height: 16px; }
@@ -1534,5 +1534,33 @@
   }
   @media (max-width: 639px) {
     .cmp-win { max-width: 100%; }
-    #sources .cmp-sources { background: #12151d; border-radius: var(--r-md); padding: 4px 16px; }
+    #sources .cmp-sources { position: relative; z-index: 2; background: #12151d; border-radius: var(--r-md); padding: 4px 16px; }
   }
+
+  /* reference sections on formats.html and compare.html end with their content: a table or a list
+     shorter than a screen leaves no empty band below it */
+  main > section.section.fit:not(.hero) { height: auto; min-height: 0; }
+
+  /* formats.html hero: text and buttons on the left, the rotating collage on the right */
+  .fm-hero h1 { font-size: var(--ly-h1-col); }
+  .fm-hero .hero__lead { max-width: 40ch; font-size: var(--t-lead); }
+  .fm-hero .btn-row { margin-top: var(--s-6); }
+  @media (min-width: 1024px) {
+    .fm-hero .hero__grid { grid-template-rows: auto; align-items: start; align-content: center; }
+    .fm-hero .hero__grid > .hero__text { grid-column: 1 / span 5; grid-row: 1; align-self: start; }
+    .fm-hero .ly-collage { grid-column: 7 / span 6; grid-row: 1; align-self: start; height: min(64vh, 580px); }
+    .fm-hero .hero__text > h1:first-child { text-box: trim-start cap alphabetic; }
+  }
+  /* the loop pause discs sit on light pictures: a solid amber ring keeps their keyboard focus visible */
+  .loop-pause:focus-visible, .ui-pause:focus-visible { outline: 3px solid #0b0d13 !important; outline-offset: 2px !important; box-shadow: 0 0 0 7px #ffc263 !important; }
+  #files .group + .group { margin-top: clamp(64px, 8vw, 120px); }
+  /* the collage's first piece sits 6% down its box: lift the box so the picture's top meets the headline's */
+  @media (min-width: 1024px) { .fm-hero .ly-collage { margin-top: calc(min(64vh, 580px) * -0.06); } }
+  /* the playlist panel as in the app: one plain list in playing order, the current file marked */
+  .lt-playlist .ui-win__body { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .lt-playlist .ui-win__main { width: 100%; min-width: 0; }
+  .lt-playlist .ui-win__row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+  .lt-playlist .ui-win__num { font-family: var(--font-mono); font-size: 12px; color: #8a8f9c; }
+  .lt-playlist .ui-win__who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lt-playlist .ui-win__st:empty { display: none; }
+  .lt-playlist .ui-win__row > * { align-self: center; margin: 0; }

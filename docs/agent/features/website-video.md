@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T18:10:31+01:00
+timestamp: 2026-12-19T18:42:38+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
-src_hash: 847f78d69a83
+src_hash: 1293e6a025f9
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, subtitles from speech, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus two detail pages (formats and cameras; Lanterna and VLC). The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
@@ -26,7 +26,7 @@ CONTRACT:
 - Canonical URL and social tags use `https://lanternaplayer.com/` (`formats.html`, `compare.html` for the detail pages, all with share.jpg); the domain points at GitHub Pages of the public repository Franz-89/lanterna-player.
 RULES:
 - The whole `site/` folder is published: nothing private or large goes there.
-- Copy states only facts true of the player code; benchmark claims keep their footnote (single PC, VLC version, median of 9 runs). Platform limits stay visible where they apply: HDR output only on macOS, subtitle generation on a Mac needs Apple Silicon, the Linux Flatpak has no translation, levelling only on Insta360 ONE X2, X3, X4, X5 and ONE RS 1-Inch (X5 fixed), DJI stitched only, no `.insp` photos. VLC claims come from docs/vlc-comparison.md and keep the "where VLC is ahead" side and the VLC version and check date.
+- Copy states only facts true of the player code; benchmark claims keep their footnote (single PC, VLC version, median of 9 runs). Platform limits stay visible where they apply: HDR output only on macOS, subtitle generation on a Mac needs Apple Silicon, the Linux Flatpak has no translation, levelling only on Insta360 ONE X2, X3, X4, X5 and ONE RS 1-Inch (X5 fixed), DJI stitched only, no `.insp` photos. VLC claims come from docs/vlc-comparison.md and keep the "where VLC is ahead" side and the VLC version and check date. Demo panels and keycaps copy the app: setting labels from shared/i18n/en.toml, OSD wording ("Resumed from", "Volume 75 %"), real keys (PageUp/PageDown chapters, Shift+arrows frame step while paused, Ctrl+wheel 360° zoom), the playlist as a plain list in playing order. Further limits shown: chapter titles in the seek tooltip only on Windows and Linux, PiP stays on top except on Linux with Wayland, cast quality Auto up to 1080p (4K only when chosen in Settings).
 - Fonts are self-hosted (site/fonts, Instrument Sans and DM Mono, OFL); the only network call is the GitHub API request.
 - Motion respects `prefers-reduced-motion` (`motionPreference` in lanterna.js).
 GOTCHAS:
