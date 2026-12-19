@@ -15,13 +15,12 @@ pub use lanterna_core::speech::catalog::{
     megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
-pub use lanterna_core::speech::planner::{coverage_percent, done_ranges, gaps, realtime_factor};
-pub use lanterna_core::speech::process::{IDLE_STOP_SECS, server_args, thread_count};
+pub use lanterna_core::speech::process::{server_args, thread_count};
 pub use lanterna_core::speech::source::{
     TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec, is_local_file,
-    shows_cached, spoken_tag, translate_avail, translation_target,
+    shows_cached, translate_avail, translation_target,
 };
-pub use lanterna_core::speech::translate::{TranslateFail, translate_failure};
+pub use lanterna_core::speech::translate::TranslateFail;
 
 /// The components a run needs that are not installed, the engine first. `engine` is the engine
 /// component when the engine has to be downloaded (none was found on this system), else `None`.

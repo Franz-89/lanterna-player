@@ -1,5 +1,7 @@
 use super::*;
 use crate::i18n::Lang;
+use lanterna_core::speech::{SubtitleCache, cache_key_for_file};
+use std::time::Instant;
 
 #[test]
 fn the_confirmation_lists_the_parts_the_total_and_the_folder() {
@@ -177,13 +179,13 @@ fn a_server_that_quits_on_the_processor_is_not_started_again() {
     // Already on the processor: one start, and its failure is the run's.
     let cfg = server_config(dir.path());
     let started = start_server(&cfg, &engine, WhisperModel::Small, Gpu::None);
-    assert_eq!(started, Err(Outcome::Failed(Fail::Engine)));
+    assert_eq!(started, Err(StartFailure::Failed));
     let first = calls(dir.path());
     assert!(matches!(first.as_slice(), [c] if has_ng(c)), "{first:?}");
     // On the card: the retry on the processor fails too, and there is no third start.
     std::fs::remove_file(dir.path().join("calls")).unwrap();
     let started = start_server(&cfg, &engine, WhisperModel::Small, Gpu::Discrete);
-    assert_eq!(started, Err(Outcome::Failed(Fail::Engine)));
+    assert_eq!(started, Err(StartFailure::Failed));
     let both = calls(dir.path());
     assert_eq!(both.len(), 2, "{both:?}");
     assert!(!has_ng(&both[0]) && has_ng(&both[1]), "{both:?}");

@@ -58,6 +58,19 @@ pub(crate) struct Backend {
     pub(crate) fixed_port: bool,
 }
 
+impl Backend {
+    /// The server died: the next request starts it again.
+    pub(crate) fn forget_if_exited(&mut self, slot: &ServerSlot) {
+        #[cfg(test)]
+        if self.fixed_port {
+            return;
+        }
+        if slot.exited() {
+            self.port = None;
+        }
+    }
+}
+
 pub(crate) fn ensure_server(
     cfg: &Config,
     plan: Plan,

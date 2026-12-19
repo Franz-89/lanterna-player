@@ -7,6 +7,7 @@ pub mod cache;
 pub mod catalog;
 pub mod coord;
 pub mod events;
+pub mod generation;
 pub mod http;
 pub mod install;
 pub mod lang;
@@ -18,6 +19,7 @@ pub mod runtime;
 pub mod source;
 pub mod srt;
 pub mod translate;
+pub mod translation;
 pub mod whisper;
 
 use thiserror::Error;

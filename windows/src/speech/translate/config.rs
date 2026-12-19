@@ -4,7 +4,6 @@ use super::run::run;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 use lanterna_core::speech::catalog::{CpuCheck, TranslationChoice};
 use lanterna_core::speech::source::TrackSource;
 use crate::video::engine::{CoreEvent, Events};
@@ -53,9 +52,6 @@ pub struct Config {
     pub feed: Arc<Feed>,
 }
 
-/// A line that could not be translated is tried this many times in one run, then left for a later one.
-pub(crate) const MAX_LINE_TRIES: u32 = 2;
-
 pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;
 #[cfg(test)]
 pub use lanterna_core::speech::source::external_file_tag as file_tag;
@@ -86,11 +82,4 @@ pub(crate) fn phase(cfg: &Config, phase: TPhase) {
 
 pub(crate) fn stopped(cfg: &Config) -> bool {
     cfg.stop.load(Ordering::SeqCst)
-}
-
-pub(crate) fn nap(cfg: &Config, total: Duration) {
-    let until = Instant::now() + total;
-    while Instant::now() < until && !stopped(cfg) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }

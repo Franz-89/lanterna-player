@@ -12,12 +12,11 @@ pub use lanterna_core::speech::catalog::{
     cleanup_legacy, legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
-pub use lanterna_core::speech::planner::{coverage_percent, done_ranges, gaps, realtime_factor};
 pub use lanterna_core::speech::process::server_env;
-pub use lanterna_core::speech::process::{IDLE_STOP_SECS, llama_args, server_args, thread_count};
+pub use lanterna_core::speech::process::{llama_args, server_args, thread_count};
 pub use lanterna_core::speech::source::{
     TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec,
-    is_local_file, shows_cached, spoken_tag, translate_avail, translation_target,
+    is_local_file, shows_cached, translate_avail, translation_target,
 };
 pub use lanterna_core::speech::translate::{TranslateFail, translate_failure};
 

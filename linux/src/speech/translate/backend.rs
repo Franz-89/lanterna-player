@@ -19,23 +19,31 @@ pub(super) enum Backend {
 impl Backend {
     /// A client of the running server, starting one when there is none (or it died).
     pub(crate) fn ensure_client(&mut self, cfg: &Config) -> Result<ChatClient, TOutcome> {
+        self.ensure_client_started(cfg).map(|(client, _)| client)
+    }
+
+    /// Like [`Self::ensure_client`], saying whether a server was started now.
+    pub(crate) fn ensure_client_started(
+        &mut self,
+        cfg: &Config,
+    ) -> Result<(ChatClient, bool), TOutcome> {
         match self {
             #[cfg(test)]
-            Backend::Fixed(client) => Ok(client.clone()),
+            Backend::Fixed(client) => Ok((client.clone(), false)),
             Backend::Local { exe, plan, port } => {
-                let p = match *port {
-                    Some(p) if !cfg.slot.exited() => p,
+                let (p, started) = match *port {
+                    Some(p) if !cfg.slot.exited() => (p, false),
                     _ => {
                         let p = start_llama(cfg, exe, *plan)?;
                         *port = Some(p);
-                        p
+                        (p, true)
                     }
                 };
                 let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
                 let mut client =
                     ChatClient::new(transport, &format!("http://127.0.0.1:{p}"), plan.model.id());
                 client.timeout = Duration::from_secs(180);
-                Ok(client)
+                Ok((client, started))
             }
         }
     }

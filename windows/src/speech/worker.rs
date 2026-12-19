@@ -5,17 +5,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lanterna_core::speech::catalog::{self, Component, WhisperModel};
-use lanterna_core::speech::planner::{self, PlanRequest};
-use lanterna_core::speech::whisper::{transcribe, wait_ready};
-use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
+use lanterna_core::speech::generation::{
+    GenerationConfig, GenerationEvent, GenerationFailure, GenerationOutcome, GenerationPhase, GenerationRuntime, SERVER_READY_TIMEOUT, StartFailure, await_ready,
+    lookup_generation_cache, run_generation,
+};
+use lanterna_core::speech::whisper::wait_ready;
 use windows::Win32::Foundation::HWND;
 
-use lanterna_core::speech::coord::{Claim, Feed};
+use lanterna_core::speech::coord::Feed;
 use super::gpu::{self, GpuInfo};
-use super::logic::{self, Gpu, IDLE_STOP_SECS};
+use super::logic::{self, Gpu};
 use super::models::{self, Placement};
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, install};
@@ -153,11 +155,33 @@ fn run(cfg: &Config) -> Outcome {
     generate(cfg, model, &gpu)
 }
 
+/// What the generation loop in core needs from the Windows app: the server in its job object, ffmpeg
+/// without a window, and the slot the window can kill.
+struct Runtime<'a> {
+    cfg: &'a Config,
+    model: WhisperModel,
+    gpu: &'a GpuInfo,
+}
+
+impl GenerationRuntime for Runtime<'_> {
+    fn start_server(&mut self) -> Result<u16, StartFailure> {
+        start_server(self.cfg, self.model, self.gpu)
+    }
+
+    fn stop_server(&mut self) {
+        self.cfg.slot.kill();
+    }
+
+    fn extract(&mut self, start: f64, length: f64, timeout: Duration) -> Result<Vec<u8>, ExtractError> {
+        extract_chunk(&self.cfg.ffmpeg, &self.cfg.media, start, length, self.cfg.audio_index, &self.cfg.stop, timeout)
+    }
+}
+
 /// Starts whisper-server and waits until the model is loaded.
-fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16, Outcome> {
+fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16, StartFailure> {
     let exe = catalog::WHISPER_RUNTIME.main_file(&cfg.dirs.models);
     let model_file = model.component().main_file(&cfg.dirs.models);
-    let port = free_port().map_err(|_| Outcome::Failed(Fail::Engine))?;
+    let port = free_port().map_err(|_| StartFailure::Failed)?;
     let threads = logic::thread_count(std::thread::available_parallelism().map_or(4, usize::from));
     let placement = if gpu.kind == Gpu::None { Placement::Cpu } else { Placement::Gpu };
     let args = logic::server_args(&model_file, port, threads, placement == Placement::Cpu);
@@ -165,205 +189,54 @@ fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16,
     let log = std::fs::File::create(cfg.dirs.data.join("whisper-server.log")).ok();
     let server = Server::start(&exe, &args, &envs, log).map_err(|e| {
         log::warn!("speech: cannot start {}: {e}", exe.display());
-        Outcome::Failed(Fail::Engine)
+        StartFailure::Failed
     })?;
     cfg.slot.set(server);
-    let deadline = Instant::now() + Duration::from_secs(180);
-    loop {
-        if stopped(cfg) {
-            return Err(Outcome::Cancelled);
-        }
-        match wait_ready(port, Duration::from_millis(500)) {
-            Ok(()) => return Ok(port),
-            Err(_) if cfg.slot.exited() || Instant::now() >= deadline => {
-                log::warn!("speech: whisper-server did not become ready");
-                return Err(if stopped(cfg) { Outcome::Cancelled } else { Outcome::Failed(Fail::Engine) });
-            }
-            Err(_) => {}
-        }
-    }
-}
-
-/// Sleeps `total`, waking early when the run is stopped.
-fn nap(cfg: &Config, total: Duration) {
-    let until = Instant::now() + total;
-    while Instant::now() < until && !stopped(cfg) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited(), false)
+        .map(|()| port)
+        .map_err(|(failure, _)| failure)
 }
 
 fn generate(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Outcome {
-    let tag = logic::spoken_tag(cfg.language.as_deref());
-    let key = match cache_key_for_file(&cfg.media, i64::from(cfg.audio_index), &tag) {
-        Ok(key) => key,
-        Err(e) => {
-            log::warn!("speech: no cache key for {}: {e}", cfg.media.display());
-            return Outcome::Failed(Fail::Unknown);
-        }
+    let generation = GenerationConfig {
+        subtitles_dir: &cfg.dirs.subtitles,
+        media: &cfg.media,
+        duration: cfg.duration,
+        audio_index: cfg.audio_index,
+        language: cfg.language.as_deref(),
+        model,
+        position: &cfg.position,
+        stop: &cfg.stop,
+        feed: &cfg.feed,
+        feed_run: cfg.feed_run,
     };
-    if let Err(e) = std::fs::create_dir_all(&cfg.dirs.subtitles) {
-        log::warn!("speech: cannot create {}: {e}", cfg.dirs.subtitles.display());
-        return Outcome::Failed(Fail::Disk);
-    }
-    // From here on this run is the only writer of the entry (a run that was stopped can no longer write).
-    let claim = Claim::new(&key);
-    cfg.feed.entry(cfg.feed_run, &key);
-    let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
-    let duration = cfg.duration;
-    send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Generating });
-    send(cfg, SpeechEvent::Progress { session: cfg.session, percent: logic::coverage_percent(cache.covered(), duration) });
-    if !cache.cues().is_empty() {
-        send(cfg, SpeechEvent::Track { session: cfg.session, srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
-    }
-    let model_name = model.component().id;
-    let mut port: Option<u16> = None;
-    let mut idle_since: Option<Instant> = None;
-    let mut failures = 0u32;
-    let mut chunks = 0u32;
-    let mut last_percent = logic::coverage_percent(cache.covered(), duration);
-    loop {
-        if stopped(cfg) {
-            return Outcome::Cancelled;
-        }
-        let position = f64::from_bits(cfg.position.load(Ordering::SeqCst));
-        // Ahead of the playback first; once that is covered, the rest of the file, so the cache ends complete.
-        let request = PlanRequest::new(position, duration, cache.covered());
-        let Some((start, end)) = planner::next_chunk(&request) else {
-            if cache.is_complete(duration) {
-                match claim.write(&cfg.stop, || cache.mark_complete()) {
-                    None => return Outcome::Cancelled,
-                    Some(Err(e)) => log::warn!("speech: cannot mark the subtitles complete: {e}"),
-                    Some(Ok(())) => cfg.feed.grew(),
-                }
-                send(cfg, SpeechEvent::Progress { session: cfg.session, percent: 100 });
-                return Outcome::Complete;
-            }
-            // The window ahead is done: wait for the position to move, and let the server go after a minute.
-            if idle_since.is_none() {
-                send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Waiting });
-            }
-            let since = *idle_since.get_or_insert_with(Instant::now);
-            if port.is_some() && since.elapsed() >= Duration::from_secs(IDLE_STOP_SECS) {
-                log::info!("speech: idle, stopping whisper-server");
-                cfg.slot.kill();
-                port = None;
-            }
-            nap(cfg, Duration::from_millis(250));
-            continue;
-        };
-        if idle_since.take().is_some() {
-            send(cfg, SpeechEvent::Phase { session: cfg.session, phase: Phase::Generating });
-        }
-        let server_port = match port {
-            Some(p) => p,
-            None => match start_server(cfg, model, gpu) {
-                Ok(p) => *port.insert(p),
-                Err(outcome) => return outcome,
-            },
-        };
-        let wav = match extract_chunk(&cfg.ffmpeg, &cfg.media, start, end - start, cfg.audio_index, &cfg.stop, Duration::from_secs(120)) {
-            Ok(wav) => wav,
-            Err(ExtractError::Stopped) => return Outcome::Cancelled,
-            Err(ExtractError::Failed(why)) => {
-                log::warn!("speech: {why}");
-                return Outcome::Failed(Fail::Unknown);
-            }
-            // Nothing to hear here: it counts as done, so that the planner moves on.
-            Err(ExtractError::Empty) => {
-                match claim.write(&cfg.stop, || cache.add_chunk((start, end), Vec::new())) {
-                    None => return Outcome::Cancelled,
-                    Some(Err(e)) => {
-                        log::warn!("speech: cannot save the subtitles: {e}");
-                        return Outcome::Failed(Fail::Disk);
-                    }
-                    Some(Ok(())) => cfg.feed.grew(),
-                }
-                continue;
-            }
-        };
-        // Whisper detects the language until the user chose one or enough chunks agreed on it.
-        let language = cfg.language.as_deref().or(cache.locked_language()).map(str::to_string);
-        let began = Instant::now();
-        let transcript = match transcribe(server_port, &wav, language.as_deref(), Duration::from_secs(300)) {
-            Ok(t) => t,
-            Err(_) if stopped(cfg) => return Outcome::Cancelled,
-            Err(e) => {
-                failures += 1;
-                log::warn!("speech: recognition failed ({failures}): {}", describe(&e));
-                if failures >= 2 {
-                    return Outcome::Failed(Fail::Engine);
-                }
-                // Start the server again for the second try.
-                cfg.slot.kill();
-                port = None;
-                continue;
-            }
-        };
-        failures = 0;
-        chunks += 1;
-        let took = began.elapsed().as_secs_f64();
-        if chunks == 2 && model == WhisperModel::Turbo && let Some(rtf) = logic::realtime_factor(end - start, took) {
-            send(cfg, SpeechEvent::Measured { session: cfg.session, rtf });
-        }
-        log::debug!(
-            "speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines, language {} (p {})",
-            transcript.segments.len(),
-            transcript.language.as_deref().unwrap_or("-"),
-            transcript.language_probability.map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
-        );
-        // A language counts only when whisper was sure and there was speech to judge it by, and it is fixed
-        // only when several chunks agree: one chunk of a name and noise must not decide the whole film.
-        let detected = transcript.confident_language().map(str::to_string);
-        let cues = planner::clip_to_chunk(transcript.segments, start, end);
-        let had_lines = !cues.is_empty();
-        cache.set_model(model_name);
-        match (cfg.language.as_deref(), language) {
-            (Some(chosen), _) => cache.lock_language(chosen),
-            (None, None) => {
-                let redo = cache.note_heard((start, end), detected.as_deref(), had_lines);
-                if let Some(settled) = cache.locked_language() {
-                    log::info!("speech: language settled as {settled}; {} chunk(s) heard otherwise are done again", redo.len());
-                }
-            }
-            (None, Some(_)) => {}
-        }
-        match claim.write(&cfg.stop, || cache.add_chunk((start, end), cues)) {
-            None => return Outcome::Cancelled,
-            Some(Err(e)) => {
-                log::warn!("speech: cannot save the subtitles: {e}");
-                return Outcome::Failed(Fail::Disk);
-            }
-            Some(Ok(())) => cfg.feed.grew(),
-        }
-        let percent = logic::coverage_percent(cache.covered(), duration);
-        if percent != last_percent {
-            last_percent = percent;
-            send(cfg, SpeechEvent::Progress { session: cfg.session, percent });
-        }
-        if had_lines {
-            send(cfg, SpeechEvent::Track { session: cfg.session, srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
-        }
+    let outcome = run_generation(&generation, &mut Runtime { cfg, model, gpu }, |event| send(cfg, speech_event(cfg.session, event)));
+    match outcome {
+        GenerationOutcome::Complete => Outcome::Complete,
+        GenerationOutcome::Cancelled => Outcome::Cancelled,
+        GenerationOutcome::Failed(GenerationFailure::Engine) => Outcome::Failed(Fail::Engine),
+        GenerationOutcome::Failed(GenerationFailure::Disk) => Outcome::Failed(Fail::Disk),
+        GenerationOutcome::Failed(GenerationFailure::Unknown) => Outcome::Failed(Fail::Unknown),
     }
 }
 
-fn describe(e: &SpeechError) -> String {
-    e.to_string()
+/// What the loop reports, as the event of this run.
+fn speech_event(session: u64, event: GenerationEvent) -> SpeechEvent {
+    match event {
+        GenerationEvent::Phase(GenerationPhase::Generating) => SpeechEvent::Phase { session, phase: Phase::Generating },
+        GenerationEvent::Phase(GenerationPhase::Waiting) => SpeechEvent::Phase { session, phase: Phase::Waiting },
+        GenerationEvent::Progress(percent) => SpeechEvent::Progress { session, percent },
+        GenerationEvent::Track { srt, language } => SpeechEvent::Track { session, srt, language },
+        GenerationEvent::Measured(rtf) => SpeechEvent::Measured { session, rtf },
+    }
 }
 
 /// Looks for generated subtitles of a file that was just opened and tells the window about them.
 /// Only runs when the folder of the cache exists, i.e. the feature has been used.
 pub fn check_cache(events: &Arc<Events>, dirs: &Dirs, media: &Path, path: &str, audio_index: u32, language: Option<&str>) {
     // The folder only exists once the feature was used; this runs on a thread of its own, not on the window's.
-    if !dirs.subtitles.is_dir() {
-        return;
-    }
-    let tag = logic::spoken_tag(language);
-    let Ok(key) = cache_key_for_file(media, i64::from(audio_index), &tag) else { return };
-    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
-    if cache.cues().is_empty() {
-        return;
-    }
-    let event = SpeechEvent::Cached { path: path.to_string(), srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string), audio_index };
+    let Some(found) = lookup_generation_cache(&dirs.subtitles, media, audio_index, language) else { return };
+    let event = SpeechEvent::Cached { path: path.to_string(), srt: found.srt, language: found.language, audio_index };
     events.push(CoreEvent::Speech(event));
 }
 
