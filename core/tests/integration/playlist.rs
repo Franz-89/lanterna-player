@@ -1,19 +1,27 @@
 //! Folder navigation and explicit playlists.
 
+use std::path::PathBuf;
 
 use crate::common::mpv::run_mpv;
 use crate::common::paths::sample;
 use crate::support::*;
 
+/// Copies the sample under each episode name into a fresh folder (kept alive by the returned guard).
+fn copy_episode_samples<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = names.map(|name| dir.path().join(name));
+    for path in &paths {
+        std::fs::copy(sample("multi-audio-subs.mkv", true), path).unwrap();
+    }
+    (dir, paths)
+}
+
 #[test]
 fn folder_navigation_walks_natural_order() {
     run_mpv(120, |dll| {
-        let dir = tempfile::tempdir().unwrap();
-        for n in ["ep2.mkv", "ep10.mkv"] {
-            std::fs::copy(sample("multi-audio-subs.mkv", true), dir.path().join(n)).unwrap();
-        }
+        let (_dir, [ep2, _ep10]) = copy_episode_samples(["ep2.mkv", "ep10.mkv"]);
         let f = start(&dll, |_| {});
-        f.player.open(&dir.path().join("ep2.mkv")).unwrap();
+        f.player.open(&ep2).unwrap();
         wait_for(20, "ep2 loaded", || f.rec.loaded.lock().unwrap().len() == 1);
         assert!(!f.player.previous_in_folder().unwrap());
         assert!(f.player.next_in_folder().unwrap());
@@ -29,11 +37,7 @@ fn folder_navigation_walks_natural_order() {
 #[test]
 fn explicit_playlist_replaces_folder_order_and_can_repeat() {
     run_mpv(90, |dll| {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
-        for path in &paths {
-            std::fs::copy(sample("multi-audio-subs.mkv", true), path).unwrap();
-        }
+        let (_dir, paths) = copy_episode_samples(["ep1.mkv", "ep2.mkv", "ep10.mkv"]);
         let f = start(&dll, |_| {});
         f.player.set_repeat(lanterna_core::Repeat::Folder).unwrap();
         f.player.open_files([&paths[2], &paths[0]]).unwrap();
@@ -53,11 +57,7 @@ fn explicit_playlist_replaces_folder_order_and_can_repeat() {
 #[test]
 fn playlist_jump_keeps_playback_order_and_ignores_a_stale_row() {
     run_mpv(60, |dll| {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = ["ep1.mkv", "ep2.mkv", "ep10.mkv"].map(|name| dir.path().join(name));
-        for path in &paths {
-            std::fs::copy(sample("multi-audio-subs.mkv", true), path).unwrap();
-        }
+        let (_dir, paths) = copy_episode_samples(["ep1.mkv", "ep2.mkv", "ep10.mkv"]);
         let f = start(&dll, |_| {});
         f.player.open_files([&paths[2], &paths[0], &paths[1]]).unwrap();
         wait_for(20, "first playlist file loaded", || f.rec.loaded.lock().unwrap().len() == 1);

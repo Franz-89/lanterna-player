@@ -131,15 +131,23 @@ fn assert_merged_and_playing(f: &Fixture, info: &MediaInfo) {
     assert!(f.rec.errors.lock().unwrap().is_empty(), "{:?}", f.rec.errors.lock().unwrap());
 }
 
-#[test]
-fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
+/// Starts a player, opens the sample, checks it plays merged and seeks, then hands the player to `test`.
+/// Skips the test when the synthetic samples are missing.
+fn run_merged_sample(secs: u64, name: &'static str, test: impl FnOnce(Fixture, MediaInfo) + Send + 'static) {
     if !insta_samples_present() {
         return;
     }
-    run_mpv(60, |dll| {
+    run_mpv(secs, move |dll| {
         let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_PAIR);
+        let info = open_and_wait(&f, name);
         assert_merged_and_playing(&f, &info);
+        test(f, info);
+    });
+}
+
+#[test]
+fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
+    run_merged_sample(60, INSTA_PAIR, |f, info| {
         assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Audio), "{:?}", info.tracks);
         assert_eq!(f.player.mpv_property("lavfi-complex").unwrap(), "[vid1][vid2]hstack[vo];[aid1]anull[ao]");
         assert_eq!(f.player.mpv_property("hwdec").unwrap(), "d3d12va-copy,auto-copy-safe");
@@ -150,13 +158,7 @@ fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
 
 #[test]
 fn opening_the_second_file_of_a_pair_plays_the_first_with_the_same_identity() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_PAIR_SECOND);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_PAIR_SECOND, |f, info| {
         assert_eq!(Path::new(&info.path), sample(INSTA_PAIR, true), "mpv plays the _00_ file");
         // The playlist holds the pair once, as the _00_ file.
         let list = f.player.playlist().expect("playlist");
@@ -168,13 +170,7 @@ fn opening_the_second_file_of_a_pair_plays_the_first_with_the_same_identity() {
 
 #[test]
 fn a_file_with_two_video_tracks_opens_merged() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_TWO_TRACKS, |f, _| {
         assert_eq!(f.player.mpv_property("external-files").unwrap_or_default(), "");
         f.player.shutdown();
     });
@@ -199,13 +195,7 @@ fn a_dji_osv_file_opens_merged_with_audio_and_seeking() {
 
 #[test]
 fn an_insta360_preview_opens_without_a_filter_graph() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_LRV);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_LRV, |f, _| {
         assert_eq!(f.player.mpv_property("lavfi-complex").unwrap_or_default(), "");
         assert_eq!(f.player.mpv_property("hwdec").unwrap(), "auto-safe");
         f.player.shutdown();
@@ -405,13 +395,7 @@ fn a_pair_whose_second_file_is_unreadable_plays_one_lens_with_the_matching_geome
 
 #[test]
 fn a_slow_pc_switches_to_the_lrv_next_to_the_file_and_keeps_the_original_identity() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_PAIR);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_PAIR, |f, info| {
         assert!(!info.insta360_preview);
         f.player.set_view(40.0, 10.0, 80.0).unwrap();
         let view = f.player.view();
@@ -494,13 +478,7 @@ fn a_preview_that_cannot_load_falls_back_to_the_original_at_the_same_position_an
 
 #[test]
 fn a_slow_verdict_about_a_file_that_was_replaced_is_dropped() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_PAIR);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_PAIR, |f, _| {
         let old = f.player.file_generation();
         let next = open_and_wait(&f, INSTA_TWO_TRACKS);
         assert_merged_and_playing(&f, &next);
@@ -517,13 +495,7 @@ fn a_slow_verdict_about_a_file_that_was_replaced_is_dropped() {
 
 #[test]
 fn casting_describes_the_original_while_the_preview_plays() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_PAIR);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_PAIR, |f, _| {
         let original = f.player.cast_media().unwrap();
         f.player.simulate_slow_playback();
         wait_for(20, "preview loaded", || f.rec.loaded.lock().unwrap().len() == 2);
@@ -543,13 +515,7 @@ fn casting_describes_the_original_while_the_preview_plays() {
 
 #[test]
 fn the_speed_watch_looks_again_when_playback_resumes_after_the_end() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_TWO_TRACKS, |f, _| {
         wait_for(10, "watching", || f.player.speed_watch_running());
         wait_for(20, "the end of the file", || !f.rec.eof.lock().unwrap().is_empty());
         wait_for(5, "the watch rests at the end", || !f.player.speed_watch_running());
@@ -645,13 +611,7 @@ fn the_preview_keeps_the_a_b_loop_and_the_added_subtitles() {
 
 #[test]
 fn a_slow_pc_without_an_lrv_keeps_playing_the_full_file_and_says_so() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_TWO_TRACKS);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_TWO_TRACKS, |f, _| {
         f.player.simulate_slow_playback();
         wait_for(10, "notice", || f.rec.slow_notices.load(Ordering::SeqCst) == 1);
         std::thread::sleep(Duration::from_millis(500));
@@ -663,13 +623,7 @@ fn a_slow_pc_without_an_lrv_keeps_playing_the_full_file_and_says_so() {
 
 #[test]
 fn files_that_are_not_merged_are_never_judged_slow() {
-    if !insta_samples_present() {
-        return;
-    }
-    run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
-        let info = open_and_wait(&f, INSTA_LRV);
-        assert_merged_and_playing(&f, &info);
+    run_merged_sample(60, INSTA_LRV, |f, _| {
         f.player.simulate_slow_playback();
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(f.rec.slow_notices.load(Ordering::SeqCst), 0);

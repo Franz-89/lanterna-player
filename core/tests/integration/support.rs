@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Settings, Track,
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, ResumeRules, Settings, Track,
 };
 use crate::common::poll::poll_until;
 use crate::common::paths::sample;
@@ -98,4 +98,20 @@ pub fn wait_for(secs: u64, what: &str, cond: impl FnMut() -> bool) {
     if !poll_until(Duration::from_secs(secs), Duration::from_millis(20), cond) {
         panic!("timed out waiting for: {what}");
     }
+}
+
+/// Resume rules of most resume tests: a position past 5 s is kept until 3 s before the end.
+pub const TEST_RESUME_RULES: ResumeRules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+
+/// A config over `data` that saves and restores positions under `rules`.
+pub fn resume_config(dll: &Path, data: &Path, rules: ResumeRules) -> PlayerConfig {
+    let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.to_path_buf());
+    cfg.resume_rules = rules;
+    cfg
+}
+
+/// A player over `cfg` with a fresh recorder.
+pub fn start_player(cfg: PlayerConfig) -> (Arc<Player>, Arc<Recorder>) {
+    let rec = Arc::new(Recorder::default());
+    (Player::new(cfg, rec.clone()).unwrap(), rec)
 }

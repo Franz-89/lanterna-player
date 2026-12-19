@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
-    CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, ResumeRules, SeekPrecision,
+    CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
     ThumbnailGenerator, TrackKind,
 };
 use crate::common::mpv::run_mpv;
@@ -364,9 +364,8 @@ fn folder_position_and_resume_position_are_reported() {
     run_mpv(90, |dll| {
         let data = tempfile::tempdir().unwrap();
         let config = |dll: &Path| {
-            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
+            let mut cfg = resume_config(dll, data.path(), TEST_RESUME_RULES);
             cfg.settings.audio_languages = vec!["en".into()];
-            cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
             cfg
         };
         let rec = Arc::new(Recorder::default());

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lanterna_core::mpv::MpvLib;
 use lanterna_core::{
-    CoreError, MediaKind, Player, PlayerConfig, ResumeRules, ResumeStore, Settings, SubtitleMode,
+    CoreError, MediaKind, Player, PlayerConfig, ResumeStore, Settings, SubtitleMode,
     SubtitleSize,
     ThumbnailGenerator, TrackKind,
 };
@@ -389,10 +389,7 @@ fn update_settings_reapplies_subtitle_choice_on_current_file() {
 fn update_settings_remember_position_applies_immediately() {
     run_mpv(90, |dll| {
         let data = tempfile::tempdir().unwrap();
-        let mut cfg = PlayerConfig::new(dll.clone(), data.path().to_path_buf());
-        cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
-        let rec = Arc::new(Recorder::default());
-        let p = Player::new(cfg, rec.clone()).unwrap();
+        let (p, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
         let s = Settings { remember_position: false, ..Settings::default() };
         p.update_settings(s).unwrap();
         p.open(&sample("h264-1080p.mp4", true)).unwrap();

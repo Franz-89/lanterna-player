@@ -2,11 +2,10 @@
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::Duration;
 
 use lanterna_core::{
-    EndReason, Player, PlayerConfig, ResumeRules, ResumeStore,
+    EndReason, ResumeRules, ResumeStore,
 };
 use crate::common::mpv::run_mpv;
 use crate::common::paths::sample;
@@ -16,13 +15,7 @@ use crate::support::*;
 fn resume_is_written_and_applied_on_reopen() {
     run_mpv(120, |dll| {
         let data = tempfile::tempdir().unwrap();
-        let rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
-        let make = |dll: &Path| {
-            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
-            cfg.resume_rules = rules;
-            let rec = Arc::new(Recorder::default());
-            (Player::new(cfg, rec.clone()).unwrap(), rec)
-        };
+        let make = |dll: &Path| start_player(resume_config(dll, data.path(), TEST_RESUME_RULES));
 
         let (p, rec) = make(&dll);
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
@@ -52,10 +45,7 @@ fn resume_is_written_and_applied_on_reopen() {
 fn save_resume_now_writes_the_current_position_and_keeps_playing() {
     run_mpv(120, |dll| {
         let data = tempfile::tempdir().unwrap();
-        let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
-        cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
-        let rec = Arc::new(Recorder::default());
-        let p = Player::new(cfg, rec.clone()).unwrap();
+        let (p, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         p.seek_absolute(12.0).unwrap();
@@ -78,10 +68,8 @@ fn save_resume_now_writes_the_current_position_and_keeps_playing() {
 fn reaching_the_end_clears_the_resume_entry() {
     run_mpv(120, |dll| {
         let data = tempfile::tempdir().unwrap();
-        let mut cfg = PlayerConfig::new(dll.clone(), data.path().to_path_buf());
-        cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 2.0, end_margin: 1.0, max_fraction: 0.95 };
-        let rec = Arc::new(Recorder::default());
-        let p = Player::new(cfg, rec.clone()).unwrap();
+        let rules = ResumeRules { min_duration: 0.0, min_position: 2.0, end_margin: 1.0, max_fraction: 0.95 };
+        let (p, rec) = start_player(resume_config(&dll, data.path(), rules));
         p.open(&sample("multi-audio-subs.mkv", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         p.seek_absolute(10.0).unwrap();
@@ -130,13 +118,8 @@ fn resuming_at_the_end_plays_again_from_the_start() {
 fn resume_uses_start_option_without_a_seek() {
     run_mpv(120, |dll| {
         let data = tempfile::tempdir().unwrap();
-        let config = |dll: &Path| {
-            let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
-            cfg.resume_rules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
-            cfg
-        };
-        let rec = Arc::new(Recorder::default());
-        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        let config = |dll: &Path| resume_config(dll, data.path(), TEST_RESUME_RULES);
+        let (p, rec) = start_player(config(&dll));
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         p.seek_absolute(20.0).unwrap();
@@ -145,8 +128,7 @@ fn resume_uses_start_option_without_a_seek() {
         p.shutdown();
         drop(p);
 
-        let rec = Arc::new(Recorder::default());
-        let p = Player::new(config(&dll), rec.clone()).unwrap();
+        let (p, rec) = start_player(config(&dll));
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         let info = rec.loaded.lock().unwrap()[0].clone();
@@ -164,10 +146,9 @@ fn resume_uses_start_option_without_a_seek() {
         p.shutdown();
 
         // With remember_position off the file starts from the beginning.
-        let rec = Arc::new(Recorder::default());
         let mut cfg = config(&dll);
         cfg.settings.remember_position = false;
-        let p = Player::new(cfg, rec.clone()).unwrap();
+        let (p, rec) = start_player(cfg);
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         assert_eq!(rec.loaded.lock().unwrap()[0].resume_position, None);
