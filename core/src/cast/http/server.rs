@@ -68,15 +68,17 @@ impl Inner {
         }
     }
 
-    /// Registers connection `id` as running a live producer and closes the older ones: a seek opens a
-    /// new connection before the old one is closed, and two encodes at once can exceed the session
-    /// limit of a GPU encoder or overload a weak CPU. The returned guard unregisters it.
+    /// Registers connection `id` as running a live producer and, when more than `MAX_LIVE` run, closes
+    /// the oldest: a seek opens a new connection before the old one is closed, and many encodes at
+    /// once can exceed the session limit of a GPU encoder or overload a weak CPU. Two may overlap
+    /// (some renderers probe with a second GET while the first still plays). The returned guard
+    /// unregisters it.
     pub(super) fn begin_live(self: &Arc<Self>, id: u64) -> LiveGuard {
         let older = {
             let mut live = lock(&self.live);
-            let older: Vec<u64> = live.drain(..).collect();
             live.push(id);
-            older
+            let excess = live.len().saturating_sub(MAX_LIVE);
+            live.drain(..excess).collect::<Vec<u64>>()
         };
         if !older.is_empty() {
             let conns = lock(&self.conns);
@@ -102,6 +104,9 @@ impl Inner {
         format!("{}/{kind}/{n}.{ext}", self.token)
     }
 }
+
+/// Live producers (encoders) that may run at once for the media.
+const MAX_LIVE: usize = 2;
 
 /// Keeps a connection in the list of live producers until dropped.
 pub(super) struct LiveGuard {

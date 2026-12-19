@@ -625,7 +625,7 @@ fn a_seek_into_the_last_part_of_the_stream_uses_its_hint_without_waiting() {
 }
 
 #[test]
-fn a_new_live_request_closes_the_older_producer_of_the_same_media() {
+fn at_most_two_live_producers_run_and_a_third_request_closes_the_oldest() {
     let srv = server();
     let counting = Arc::new(Counting::default());
     let url = srv.set_live(
@@ -635,21 +635,26 @@ fn a_new_live_request_closes_the_older_producer_of_the_same_media() {
         1000.0,
         None,
     );
-    // The TV seeks: it opens a new connection before it closes the old one.
     let mut first = open_request(&url, "bytes=0-");
     read_head_and_body(&mut first, 4096);
     let mut second = open_request(&url, "bytes=100000-");
     read_head_and_body(&mut second, 4096);
-    wait_for("the first producer to be dropped", || {
+    // Two overlap: nothing is closed.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(counting.closes.load(Ordering::SeqCst), 0);
+    let mut third = open_request(&url, "bytes=200000-");
+    read_head_and_body(&mut third, 4096);
+    wait_for("the oldest producer to be dropped", || {
         counting.closes.load(Ordering::SeqCst) == 1
     });
-    assert_eq!(counting.opens.load(Ordering::SeqCst), 2);
-    // The newer one keeps streaming.
+    // The newer two keep streaming.
     let mut more = [0u8; 4096];
     second.read_exact(&mut more).unwrap();
+    third.read_exact(&mut more).unwrap();
     assert_eq!(counting.closes.load(Ordering::SeqCst), 1);
-    drop(second);
-    wait_for("the second producer to be dropped", || {
-        counting.closes.load(Ordering::SeqCst) == 2
+    drop((second, third));
+    wait_for("the other producers to be dropped", || {
+        counting.closes.load(Ordering::SeqCst) == 3
     });
 }
