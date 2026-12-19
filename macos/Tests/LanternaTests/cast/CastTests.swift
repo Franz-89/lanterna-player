@@ -80,7 +80,7 @@ import Testing
 
     @Test func theStatusCapsuleIsCenteredAndKeepsClearOfTheMessageLine() {
         #expect(CastStatusView.pillWidth(textWidth: 100, maxWidth: 520) == 100 + 2 * Theme.osdPadX + 4)
-        #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: 520) == Theme.osdW)
+        #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: Theme.osdW + 100) == Theme.osdW)
         #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: 300) == 300)
         let below = Theme.osdTop + Theme.osdPillH + 8
         #expect(CastStatusView.top(areaHeight: 600, pip: false, audio: false) == (600 - Theme.osdPillH) / 2)
