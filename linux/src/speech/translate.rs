@@ -3,23 +3,24 @@
 //! playback position onwards, ten lines at a time, into a second cache entry that the window shows
 //! as a track. Like the generation it never touches the player; it only sends [`TranslateEvent`]s.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use lanterna_core::speech::catalog::{self, Component, CpuCheck, TranslationChoice};
-use lanterna_core::speech::planner::{self, PlanRequest, merge_ranges};
-use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellable};
-use lanterna_core::speech::translate::CONTEXT_LINES;
-use lanterna_core::speech::whisper::wait_ready;
-use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key_for_file,
+use lanterna_core::speech::generation::StartFailure;
+use lanterna_core::speech::source::TrackSource;
+use lanterna_core::speech::translate::TranslateFail;
+use lanterna_core::speech::translation::{
+    CalibrationRun, TranslationConfig, TranslationEvent, TranslationFailure, TranslationOutcome,
+    TranslationPhase, TranslationRuntime, TranslationSource, run_cpu_calibration, run_translation,
 };
+use lanterna_core::speech::whisper::wait_ready;
+use lanterna_core::speech::{ChatClient, HttpTransport, LocalHttp, SpeechError};
 
 use super::gpu::{self, Hardware};
-use super::logic::{self, IDLE_STOP_SECS};
+use super::logic;
 use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
 use super::procs::{Server, ServerSlot, free_port};
 use super::{
@@ -28,7 +29,7 @@ use super::{
 };
 use crate::i18n;
 use crate::i18n::Key;
-use lanterna_core::speech::coord::{Claim, Feed};
+use lanterna_core::speech::coord::Feed;
 use lanterna_core::speech::runtime::{self, Resolution, RuntimeKind};
 
 mod backend;
@@ -89,9 +90,7 @@ pub struct Config {
     pub force_calibration: bool,
 }
 
-/// A line that could not be translated is tried this many times in one run, then left for a later one.
-const MAX_LINE_TRIES: u32 = 2;
-
+#[cfg(test)]
 pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;
 
 /// Finds the saved SRT of this translation when its cache entry has lines, and whether it covers the
@@ -145,13 +144,6 @@ fn phase(cfg: &Config, phase: TPhase) {
 
 fn stopped(cfg: &Config) -> bool {
     cfg.stop.load(Ordering::SeqCst)
-}
-
-fn nap(cfg: &Config, total: Duration) {
-    let until = Instant::now() + total;
-    while Instant::now() < until && !stopped(cfg) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 /// A question of this run: `true` when the user agreed.

@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod source;
 pub mod srt;
 pub mod translate;
+pub mod translation;
 pub mod whisper;
 
 use thiserror::Error;

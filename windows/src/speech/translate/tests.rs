@@ -571,8 +571,8 @@ fn calibration_reuses_the_server_on_success() {
 
     let cal_reply = (1..=10).map(|i| format!("{i}. Riga {i}")).collect::<Vec<_>>().join("\n");
     let (port, served) = chat_server(2, move |request| {
-        if request.contains(models::CALIBRATION_LINES[0]) {
-            assert!(request.contains(models::CALIBRATION_LINES[9]), "all 10 calibration lines must be sent");
+        if request.contains(lanterna_core::speech::model_policy::CALIBRATION_LINES[0]) {
+            assert!(request.contains(lanterna_core::speech::model_policy::CALIBRATION_LINES[9]), "all 10 calibration lines must be sent");
             assert!(request.contains(TranslationModel::Light.id()));
             cal_reply.clone()
         } else {

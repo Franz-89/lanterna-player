@@ -17,8 +17,9 @@ use super::config::cache_tag;
 use super::config::Config;
 use super::backend::Backend;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use lanterna_core::speech::catalog::TranslationModel;
+use lanterna_core::speech::translation::{CalibrationRun, run_cpu_calibration};
 use lanterna_core::speech::{cache_key_for_file, ChatClient, HttpTransport, LocalHttp, SubtitleCache};
 use windows::Win32::Foundation::HWND;
 use crate::dialogs::{self, Buttons};
@@ -155,21 +156,17 @@ fn calibrate_cpu(
 ) -> Result<(), TOutcome> {
     send(cfg, TranslateEvent::Calibrating { session: cfg.session });
     let (port, _) = ensure_server(cfg, plan, backend, start_server)?;
-    let lines: Vec<String> = models::CALIBRATION_LINES.iter().map(|s| (*s).to_string()).collect();
     let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
     let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), plan.model.id());
     client.timeout = Duration::from_secs(180);
-    let began = Instant::now();
-    let result = client.translate_batch(&[], &lines, &cfg.target_name);
-    let elapsed = began.elapsed();
-    if stopped(cfg) {
-        return Err(TOutcome::Cancelled);
-    }
-    if let Err(e) = result {
-        log::warn!("translate: CPU calibration aborted: {}", logic::describe_failure(&e));
-        return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(&e))));
-    }
-    let outcome = models::classify(elapsed, limit);
+    let outcome = match run_cpu_calibration(&client, &cfg.target_name, limit, &cfg.stop) {
+        CalibrationRun::Cancelled => return Err(TOutcome::Cancelled),
+        CalibrationRun::Failed(e) => {
+            log::warn!("translate: CPU calibration aborted: {}", logic::describe_failure(&e));
+            return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(&e))));
+        }
+        CalibrationRun::Measured(outcome) => outcome,
+    };
     // An overridden check still gives a verdict, but the window keeps it for this session only.
     let check = models::to_save(outcome, &cfg.hardware.cpu.name, plan.model.id(), limit, false);
     send(cfg, TranslateEvent::Calibrated { session: cfg.session, check, persist: !overridden });

@@ -187,26 +187,19 @@ pub(super) fn calibrate_cpu(
         },
     );
     let client = backend.ensure_client(cfg)?;
-    let lines: Vec<String> = models::CALIBRATION_LINES
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    let began = Instant::now();
-    let result = client.translate_batch(&[], &lines, &cfg.target_name);
-    let elapsed = began.elapsed();
-    if stopped(cfg) {
-        return Err(TOutcome::Cancelled);
-    }
-    if let Err(e) = result {
-        log::warn!(
-            "translate: processor check aborted: {}",
-            logic::describe_failure(&e)
-        );
-        return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(
-            &e,
-        ))));
-    }
-    let outcome = models::classify(elapsed, limit);
+    let outcome = match run_cpu_calibration(&client, &cfg.target_name, limit, &cfg.stop) {
+        CalibrationRun::Cancelled => return Err(TOutcome::Cancelled),
+        CalibrationRun::Failed(e) => {
+            log::warn!(
+                "translate: processor check aborted: {}",
+                logic::describe_failure(&e)
+            );
+            return Err(TOutcome::Failed(TFail::Service(logic::translate_failure(
+                &e,
+            ))));
+        }
+        CalibrationRun::Measured(outcome) => outcome,
+    };
     // A verdict under the calibration-time override still counts for this session, but is not saved.
     let check = models::to_save(
         outcome,
@@ -250,37 +243,6 @@ pub(super) fn calibrate_cpu(
             Err(TOutcome::TooSlow)
         }
         CalibrationOutcome::Aborted => Err(TOutcome::Cancelled),
-    }
-}
-
-/// The lines to translate and the stretches of time they cover.
-pub(super) struct Text {
-    pub(crate) cues: Vec<Cue>,
-    pub(crate) covered: Vec<(f64, f64)>,
-    /// No more lines will come.
-    pub(crate) finished: bool,
-}
-
-pub(super) fn read_source(cfg: &Config, fixed: Option<&Vec<Cue>>) -> Text {
-    match (&cfg.source, fixed) {
-        (Source::Generated { key }, _) => {
-            let cache = SubtitleCache::open(&cfg.dirs.subtitles, key, &cfg.media);
-            Text {
-                cues: cache.cues().to_vec(),
-                covered: cache.covered().to_vec(),
-                finished: cache.is_complete(cfg.duration),
-            }
-        }
-        (Source::Track(_), Some(cues)) => Text {
-            cues: cues.clone(),
-            covered: vec![(0.0, cfg.duration)],
-            finished: true,
-        },
-        (Source::Track(_), None) => Text {
-            cues: Vec::new(),
-            covered: vec![(0.0, cfg.duration)],
-            finished: true,
-        },
     }
 }
 

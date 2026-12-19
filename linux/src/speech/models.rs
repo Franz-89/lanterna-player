@@ -6,9 +6,9 @@ use lanterna_core::speech::model_policy::{self, TranslationPolicy};
 use lanterna_core::speech::{TranslationChoice, TranslationModel};
 
 pub use lanterna_core::speech::model_policy::{
-    AUTO_ACCURATE_VRAM, CALIBRATION_LINES, CalibrationOutcome, Capacity, CpuFacts, CpuReason,
-    CpuState, DebugOverrides, LIGHT_MIN_VRAM, Placement, Plan, Why, apply, calibration_limit,
-    capacity, classify, cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
+    AUTO_ACCURATE_VRAM, CalibrationOutcome, Capacity, CpuFacts, CpuReason, CpuState,
+    DebugOverrides, LIGHT_MIN_VRAM, Placement, Plan, Why, apply, calibration_limit, capacity,
+    cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
     speech_accurate_fits, to_save,
 };
 

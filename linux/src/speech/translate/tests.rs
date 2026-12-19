@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n::Lang;
 use crate::speech::logic::Gpu;
+use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
