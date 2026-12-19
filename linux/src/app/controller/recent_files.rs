@@ -81,11 +81,7 @@ impl Controller {
         if !self.settings.borrow().remember_recent {
             return;
         }
-        let due = self
-            .recent
-            .borrow_mut()
-            .tracker
-            .track(state, recent::now());
+        let due = self.recent.borrow_mut().tracker.track(state, recent::now());
         if let Some(progress) = due {
             self.touch_recent(progress);
         }

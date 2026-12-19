@@ -24,7 +24,11 @@ pub fn audio_suffixes() -> &'static [&'static str] {
 /// unplayable, as the Windows app does for a file it cannot open). Folders are skipped: only a
 /// file can be played.
 pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let policy = OpenSelectionPolicy { media_first: true, skip_directories: true, ..OpenSelectionPolicy::default() };
+    let policy = OpenSelectionPolicy {
+        media_first: true,
+        skip_directories: true,
+        ..OpenSelectionPolicy::default()
+    };
     prepare_open(paths.to_vec(), policy).into_paths()
 }
 

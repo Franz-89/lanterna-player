@@ -66,7 +66,10 @@ impl Controller {
         self.run("open", None, move |p| {
             let selection = prepare_open(
                 paths,
-                OpenSelectionPolicy { prune_missing: true, ..OpenSelectionPolicy::default() },
+                OpenSelectionPolicy {
+                    prune_missing: true,
+                    ..OpenSelectionPolicy::default()
+                },
             );
             let first = match &selection {
                 OpenSelection::Single(path) => Some(path.display().to_string()),

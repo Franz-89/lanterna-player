@@ -33,6 +33,9 @@ fn the_audio_filter_lists_the_core_audio_extensions() {
 #[test]
 fn a_drop_keeps_media_in_order_and_skips_folders() {
     let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
-    assert_eq!(files_to_open(&p), paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]));
+    assert_eq!(
+        files_to_open(&p),
+        paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"])
+    );
     assert!(files_to_open(&[std::env::temp_dir()]).is_empty());
 }
