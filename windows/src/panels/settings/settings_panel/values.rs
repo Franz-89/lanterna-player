@@ -3,6 +3,7 @@
 use lanterna_core::SubtitleMode;
 use lanterna_core::cast::Quality;
 use lanterna_core::settings::WindowSize;
+use lanterna_core::tracks::{apply_preferred_language, preferred_language_options};
 use lanterna_core::speech::{ModelChoice, TranslationChoice};
 pub use lanterna_kit::strings::UI_LANGUAGES;
 use crate::strings::{self, Key};
@@ -15,18 +16,7 @@ pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
 }
 
 /// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
-pub const LANGUAGES: [(&str, Key); 10] = [
-    ("it", Key::LangIt),
-    ("en", Key::LangEn),
-    ("fr", Key::LangFr),
-    ("de", Key::LangDe),
-    ("es", Key::LangEs),
-    ("pt", Key::LangPt),
-    ("ja", Key::LangJa),
-    ("ko", Key::LangKo),
-    ("zh", Key::LangZh),
-    ("ru", Key::LangRu),
-];
+pub use lanterna_core::tracks::PREFERRED_LANGUAGES as LANGUAGES;
 
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 
@@ -67,34 +57,15 @@ pub(crate) const CAST_QUALITIES: [(Quality, Key); 4] = [
 /// Choices of a language row (the languages, then the option for no preference) and the one matching `current`
 /// (the first preferred language). An unknown current language is listed first.
 pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
-    let mut options: Vec<String> = LANGUAGES.iter().map(|(_, key)| strings::text(*key).to_string()).collect();
+    let core = preferred_language_options(current);
+    let mut options: Vec<String> =
+        core.codes.iter().map(|code| strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string)).collect();
     options.push(strings::no_language().to_string());
-    let Some(code) = current.map(str::to_ascii_lowercase).filter(|c| !c.is_empty()) else {
-        return (options, LANGUAGES.len());
-    };
-    if let Some(i) = LANGUAGES.iter().position(|(c, _)| *c == code) {
-        return (options, i);
-    }
-    options.insert(0, strings::language_name(&code).map_or_else(|| code.to_uppercase(), str::to_string));
-    (options, 0)
+    (options, core.selected)
 }
 
 /// Preferred-language list after choosing option `index` of a row built by [`language_options`]
 /// for `list`: the choice goes first, the other entries stay as fall-backs.
 pub fn language_choice(list: &[String], index: usize) -> Vec<String> {
-    let first = list.first().map(String::as_str);
-    let unknown_first = first.is_some_and(|c| !LANGUAGES.iter().any(|(l, _)| *l == c));
-    let offset = usize::from(unknown_first);
-    let mut out: Vec<String> = Vec::new();
-    if index >= offset && index - offset < LANGUAGES.len() {
-        out.push(LANGUAGES[index - offset].0.to_string());
-    } else if index < offset {
-        out.extend(first.map(str::to_string));
-    }
-    for l in list {
-        if !out.contains(l) && out.len() < 3 && index != offset + LANGUAGES.len() {
-            out.push(l.clone());
-        }
-    }
-    out
+    apply_preferred_language(list, index)
 }

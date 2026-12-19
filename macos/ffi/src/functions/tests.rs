@@ -42,3 +42,37 @@ fn an_empty_prefix_touches_nothing() {
     assert_eq!(clean_saved_keys_with(&dir, "", |_| panic!("must not run")), 0);
     assert!(!cleaned(&dir));
 }
+
+#[test]
+fn track_cycling_and_language_choices_reach_the_core_rules() {
+    assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
+    assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
+    assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
+    assert_eq!(preferred_languages().len(), 10);
+    let sv = preferred_language_options(Some("sv".into()));
+    assert_eq!((sv.selected, sv.codes[0].as_str(), sv.codes.len()), (0, "sv", 11));
+    assert_eq!(preferred_language_options(None).selected, 10);
+    assert_eq!(apply_preferred_language(vec!["it".into(), "en".into()], 1), vec!["en", "it"]);
+}
+
+#[test]
+fn macos_screenshot_names_use_hyphens_and_the_given_timestamp() {
+    assert_eq!(screenshot_file_name("a/b:c".into(), "Lanterna".into(), "2026-01-02 03.04.05".into()), "a-b-c 2026-01-02 03.04.05.png");
+    assert_eq!(screenshot_file_name("  ".into(), "Lanterna".into(), "t".into()), "Lanterna t.png");
+}
+
+#[test]
+fn the_bridged_rules_follow_core() {
+    assert_eq!(repeat_next(Repeat::Folder), Repeat::Off);
+    assert!(can_step_in_folder(2, 3, true, Repeat::Folder));
+    assert!(!can_step_in_folder(2, 3, true, Repeat::Off));
+    let entry = RecentEntry { path: "/v/a.mkv".into(), position: 94.99999999, duration: 100.0, opened_at: 1 };
+    assert!(!recent_is_finished(entry.clone(), 0.0), "Swift compares the fraction in double precision");
+    assert_eq!(recent_continue_position(entry.clone(), 0.0), Some(94.99999999));
+    assert_eq!(recent_continue_entries(vec![entry.clone()], 0.0), vec![entry]);
+    assert_eq!(
+        prepare_open_files(vec!["/v/b.mp4".into(), "/v/notes.txt".into(), "/v/a.mkv".into()]),
+        OpenSelection::Playlist { paths: vec!["/v/b.mp4".into(), "/v/a.mkv".into()] }
+    );
+    assert_eq!(prepare_open_files(vec!["/v/notes.txt".into()]), OpenSelection::Single { path: "/v/notes.txt".into() });
+}

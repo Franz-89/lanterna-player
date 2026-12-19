@@ -17,8 +17,10 @@
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
-//!   `isMediaFile(path:)`, `insta360TwinOf(path:)`.
+//!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
+//!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
+mod about;
 mod error;
 mod functions;
 mod listener;
@@ -30,6 +32,7 @@ mod recent;
 mod settings;
 mod sync;
 mod thumbnail;
+mod ui_language;
 mod view360;
 
 pub mod cast;
@@ -37,6 +40,7 @@ mod speech;
 mod speech_ctl;
 mod strings;
 
+pub use about::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;
@@ -48,6 +52,7 @@ pub use recent::*;
 pub use settings::*;
 pub use speech_ctl::*;
 pub use thumbnail::*;
+pub use ui_language::*;
 pub use view360::*;
 
 uniffi::setup_scaffolding!();

@@ -14,11 +14,11 @@ use crate::app::state::{Inner, alive};
 use crate::controls::layout;
 use crate::controls::layout::Rect;
 use crate::draw::anim::Target;
-use crate::view360::look360;
-use crate::view360::look360::{Inertia, Sample};
 use crate::view360::orient_sphere;
 use crate::view360::orient_sphere::OrientView;
 use crate::{i18n, theme};
+use lanterna_core::look as look360;
+use lanterna_core::look::{Inertia, Sample};
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
 const SAMPLE_KEEP: f64 = 0.25;

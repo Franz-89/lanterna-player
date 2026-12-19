@@ -82,8 +82,8 @@ fn speech_items(s: &MenuState) -> [Entry; 2] {
     };
     let running = s.speech.run != SpeechRun::Idle;
     let mut languages = vec![radio(Action::SpokenLanguage(None), strings::text(Key::SpeechLanguageAuto), s.speech.language.is_none())];
-    languages.extend(crate::panels::settings::settings_panel::LANGUAGES.iter().map(|(code, key)| {
-        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::text(*key), s.speech.language.as_deref() == Some(*code))
+    languages.extend(crate::panels::settings::settings_panel::LANGUAGES.iter().map(|code| {
+        radio(Action::SpokenLanguage(Some((*code).to_string())), strings::language_name(code).unwrap_or(code), s.speech.language.as_deref() == Some(*code))
     }));
     [
         plain(Action::SpeechToggle, label, running, enabled),
@@ -147,8 +147,15 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
-    let video = s.has_media && !s.audio_mode;
-    let flat_video = video && !s.is_360 && !s.loading;
+    let can = lanterna_core::commands::capabilities(&lanterna_core::commands::CommandContext {
+        has_media: s.has_media,
+        audio_file: s.audio_mode,
+        is_360: s.is_360,
+        loading: s.loading,
+        pip: s.pip,
+        playlist_count: s.playlist_count,
+    });
+    let (video, flat_video) = (can.video, can.flat_video);
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), strings::menu_no_tracks(), false, false)]
     } else {
@@ -205,12 +212,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: s.has_media,
             items: REPEAT_MODES.into_iter().map(|(mode, key)| radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)).collect(),
         },
-        plain(Action::RepeatAb, menu_keys(strings::text(s.ab_loop.menu_key()), &[Command::RepeatAb]),
+        plain(Action::RepeatAb, menu_keys(strings::text(crate::panels::settings::preferences::ab_menu_key(s.ab_loop)), &[Command::RepeatAb]),
             s.ab_loop != AbLoop::Off, s.can_repeat_ab),
         plain(Action::ToggleShuffle, strings::text(Key::MenuShuffle), s.shuffled,
-            s.has_media && !s.loading && s.playlist_count > 1),
+            can.shuffle),
         plain(Action::OpenPlaylist, menu_keys(strings::text(Key::PlaylistTitle), &[Command::ShowPlaylist]),
-            false, s.has_media && !s.loading && s.playlist_count > 0 && !s.pip),
+            false, can.playlist),
     ];
     let video_items = vec![
         Entry::Submenu {

@@ -55,10 +55,11 @@ enum MediaFiles {
 
     static func request(from urls: [URL]) -> OpenRequest? {
         let files = urls.filter(\.isFileURL)
-        let media = files.filter(isMedia)
-        if media.count > 1 { return .playlist(media.map(\.path)) }
-        guard let url = media.first ?? files.first else { return nil }
-        return .single(url.path)
+        if files.isEmpty { return nil }
+        switch prepareOpenFiles(paths: files.map(\.path)) {
+        case .single(let path): return .single(path)
+        case .playlist(let paths): return .playlist(paths)
+        }
     }
 
     /// The file to open among several dropped or opened ones: the first media file, else the first file
@@ -84,13 +85,10 @@ enum WindowTitle {
 /// File name of a screenshot: "<title> <yyyy-MM-dd HH.mm.ss>.png" (no characters a file name cannot hold).
 enum ScreenshotName {
     static func make(title: String, date: Date, timeZone: TimeZone = .current) -> String {
-        let cleaned = String(title.map { "/:\\\0".contains($0) ? "-" : $0 })
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = cleaned.isEmpty ? Strings.appName : cleaned
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "\(base) \(formatter.string(from: date)).png"
+        return screenshotFileName(title: title, fallback: Strings.appName, timestamp: formatter.string(from: date))
     }
 }

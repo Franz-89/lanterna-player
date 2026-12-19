@@ -17,13 +17,15 @@ mod video360;
 // Old public paths of the modules that now live in feature folders. Phase 2 of the review removes
 // these re-exports and updates the apps to the new paths.
 pub use engine::{mpv, player};
-pub use library::{playlist, recent, resume};
-pub use media::{formats, thumbnails, tracks};
-pub use video360::{dji, horizon, insta360, projection, view360};
+pub use library::{playlist, recent, recent_tracker, resume};
+pub use media::{commands, formats, thumbnails, tracks};
+pub use video360::{dji, horizon, insta360, look, projection, view360};
 
+pub use common::{components, text, time_format};
 #[cfg(feature = "https-download")]
 pub use common::download;
 use common::util;
+pub use common::window_geometry;
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};

@@ -3,6 +3,9 @@
 use super::*;
 use crate::audio_mode::AUDIO;
 use crate::pip::PIP;
+use lanterna_core::window_geometry::{
+    self, ModeMemory, RememberPolicy, RestorePolicy, Visibility, WindowMode,
+};
 
 /// Size the window opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +21,14 @@ pub struct Initial {
 /// default 1280x720, shrunk (same aspect) to 70 % of `screen` when the screen is small: GNOME
 /// maximizes new windows that cover most of the screen, which would hide the video-fit size.
 pub fn initial_size(saved: Option<&WindowGeometry>, screen: Option<(i32, i32)>) -> Initial {
-    const LARGEST: u32 = 16384;
-    if let Some(g) = saved
-        && (theme::MIN_CLIENT_W as u32..=LARGEST).contains(&g.width)
-        && (theme::MIN_CLIENT_H as u32..=LARGEST).contains(&g.height)
-    {
+    // Position and screens do not matter on Wayland: only the size is checked.
+    let policy = RestorePolicy {
+        min_size: (theme::MIN_CLIENT_W as u32, theme::MIN_CLIENT_H as u32),
+        max_size: Some((16384, 16384)),
+        visibility: Visibility::Ignored,
+        fit_into: None,
+    };
+    if let Some(g) = saved.and_then(|g| window_geometry::restore_geometry(g, &[], &policy)) {
         return Initial {
             width: g.width as i32,
             height: g.height as i32,
@@ -78,9 +84,24 @@ pub fn geometry_to_save(size: (i32, i32), maximized: bool) -> WindowGeometry {
 pub fn capture_geometry(window: &adw::ApplicationWindow) -> WindowGeometry {
     // The default size is the last size of the window while it was neither maximized nor fullscreen.
     // The compact windows (Picture-in-Picture, audio) are never persisted: the video window is.
-    let (size, maximized) = PIP
-        .with(|p| p.borrow().saved_geometry())
-        .or_else(|| AUDIO.with(|a| a.borrow().video.map(|v| (v.size, v.maximized))))
-        .unwrap_or_else(|| (window.default_size(), window.is_maximized()));
-    geometry_to_save(size, maximized)
+    let remembered = |saved: Option<((i32, i32), bool)>| {
+        saved.map(|(size, maximized)| geometry_to_save(size, maximized))
+    };
+    let active = [
+        ModeMemory {
+            mode: WindowMode::Pip,
+            before: remembered(PIP.with(|p| p.borrow().saved_geometry())),
+        },
+        ModeMemory {
+            mode: WindowMode::Audio,
+            before: remembered(AUDIO.with(|a| a.borrow().video.map(|v| (v.size, v.maximized)))),
+        },
+    ];
+    let current = geometry_to_save(window.default_size(), window.is_maximized());
+    // Both modes keep the video window's geometry; the compact windows are never persisted.
+    const POLICY: RememberPolicy = RememberPolicy {
+        priority: &[WindowMode::Pip, WindowMode::Audio],
+        audio_without_video_saves_nothing: false,
+    };
+    window_geometry::remember_geometry(&active, Some(current), &POLICY).unwrap_or(current)
 }

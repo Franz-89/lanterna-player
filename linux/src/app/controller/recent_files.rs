@@ -81,11 +81,7 @@ impl Controller {
         if !self.settings.borrow().remember_recent {
             return;
         }
-        let due = self
-            .recent
-            .borrow_mut()
-            .tracker
-            .track(state, Instant::now());
+        let due = self.recent.borrow_mut().tracker.track(state, recent::now());
         if let Some(progress) = due {
             self.touch_recent(progress);
         }
@@ -97,7 +93,7 @@ impl Controller {
             .recent
             .borrow_mut()
             .tracker
-            .loaded(info, remember, Instant::now());
+            .loaded(info, remember, recent::now());
         for progress in [loaded.previous, loaded.current].into_iter().flatten() {
             self.touch_recent(progress);
         }

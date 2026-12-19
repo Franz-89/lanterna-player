@@ -40,11 +40,7 @@ impl Inner {
 
     /// Ctrl+R: off, the file, the folder, off again.
     pub(crate) fn cycle_repeat(self: &Rc<Self>) {
-        self.controller.set_repeat(match self.controller.repeat() {
-            Repeat::Off => Repeat::File,
-            Repeat::File => Repeat::Folder,
-            Repeat::Folder => Repeat::Off,
-        });
+        self.controller.set_repeat(self.controller.repeat().next());
     }
 
     pub(crate) fn repeat_notice(self: &Rc<Self>, mode: Repeat) {

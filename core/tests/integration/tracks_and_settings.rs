@@ -411,6 +411,34 @@ fn update_settings_remember_position_applies_immediately() {
 }
 
 #[test]
+fn external_subtitle_replacement_keeps_the_selection_rules() {
+    run_mpv(90, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::copy(sample("subs.ass", true), &p).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (a, b, c) = (path("a.ass"), path("b.ass"), path("c.ass"));
+        let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(f.player.external_subtitle_tracks(&a).is_empty());
+        // Nothing selected and not asked to select: the new track stays unselected.
+        let first = f.player.replace_external_subtitle(&[], &a, "A", false).unwrap().expect("track id");
+        assert_eq!(f.player.external_subtitle_tracks(&a), vec![(first, false)]);
+        assert_eq!(f.player.state().subtitle_track, None);
+        // Asked to select: it is selected.
+        f.player.replace_external_subtitle(&[], &b, "B", true).unwrap().expect("track id");
+        wait_for(10, "B selected", || f.player.external_subtitle_tracks(&b).iter().any(|t| t.1));
+        // Replacing the selected B: its replacement is selected, B is gone.
+        let replaced = f.player.replace_external_subtitle(std::slice::from_ref(&b), &c, "C", false).unwrap().expect("track id");
+        assert!(f.player.external_subtitle_tracks(&b).is_empty());
+        assert_eq!(f.player.external_subtitle_tracks(&c), vec![(replaced, true)]);
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn track_list_refresh_after_external_subtitle() {
     run_mpv(90, |dll| {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);

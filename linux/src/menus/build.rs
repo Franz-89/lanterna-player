@@ -322,9 +322,16 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
-    let video = s.has_media && !s.audio_file;
     // Fill screen and rotation do not apply to a sphere, which has its own view.
-    let flat_video = video && !s.is_360 && !s.loading;
+    let can = lanterna_core::commands::capabilities(&lanterna_core::commands::CommandContext {
+        has_media: s.has_media,
+        audio_file: s.audio_file,
+        is_360: s.is_360,
+        loading: s.loading,
+        pip: s.pip,
+        playlist_count: s.playlist_count,
+    });
+    let (video, flat_video) = (can.video, can.flat_video);
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), i18n::menu_no_tracks(), false, None)]
     } else {
@@ -468,7 +475,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         toggle(
             Action::RepeatAb,
-            i18n::text(s.ab_loop.menu_key()),
+            i18n::text(crate::controls::model::ab_menu_key(s.ab_loop)),
             s.ab_loop != AbLoop::Off,
             s.can_repeat_ab,
             Some("b"),
@@ -477,13 +484,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Action::ToggleShuffle,
             i18n::text(i18n::Key::MenuShuffle),
             s.shuffled,
-            s.has_media && !s.loading && s.playlist_count > 1,
+            can.shuffle,
             None,
         ),
         plain(
             Action::OpenPlaylist,
             i18n::text(i18n::Key::PlaylistTitle),
-            s.has_media && !s.loading && s.playlist_count > 0 && !s.pip,
+            can.playlist,
             Some("<Control>p"),
         ),
     ];

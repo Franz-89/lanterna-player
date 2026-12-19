@@ -10,6 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
+use lanterna_core::formats::SUBTITLE_EXTENSIONS;
 
 use crate::app::state::{Inner, alive};
 use crate::controls::model::AbLoop;
@@ -21,9 +22,6 @@ use crate::{i18n, theme};
 
 mod actions;
 mod popover;
-
-/// Subtitle formats mpv reads.
-const SUBTITLE_SUFFIXES: [&str; 8] = ["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
 /// Applies a choice; false when it was refused (the radio state then stays as it was).
 type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
@@ -195,7 +193,7 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
 }
 
 fn subtitles_dialog() -> gtk::FileDialog {
-    let subs = open::filter(i18n::subtitle_files(), &[&SUBTITLE_SUFFIXES[..]]);
+    let subs = open::filter(i18n::subtitle_files(), &[SUBTITLE_EXTENSIONS]);
     let all = open::all_files_filter();
     open::file_dialog(i18n::load_subtitles_title(), &[&subs, &all])
 }

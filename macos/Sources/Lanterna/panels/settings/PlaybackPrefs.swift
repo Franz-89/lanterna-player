@@ -47,13 +47,7 @@ enum RepeatModes {
 
     static func label(_ mode: Repeat) -> String { Strings.text(all.first { $0.mode == mode }?.key ?? .repeatOff) }
 
-    static func next(after mode: Repeat) -> Repeat {
-        switch mode {
-        case .off: .file
-        case .file: .folder
-        case .folder: .off
-        }
-    }
+    static func next(after mode: Repeat) -> Repeat { repeatNext(mode: mode) }
 
     static func message(_ mode: Repeat) -> String { Strings.format(.osdRepeat, ["value": label(mode)]) }
 }
@@ -86,18 +80,17 @@ enum RecentRules {
 
     /// A file watched to the end has nothing to continue: it stays in the menu only.
     static func isFinished(_ entry: RecentEntry, endMargin: Double = resumeEndMargin()) -> Bool {
-        progress(entry) >= 0.95
-            || (entry.position > 0 && entry.duration.isFinite && entry.position.isFinite && entry.duration - entry.position < endMargin)
+        recentIsFinished(entry: entry, endMargin: endMargin)
     }
 
     /// Where "Continue watching" resumes, `nil` for a file never started or finished.
     static func resumePosition(_ entry: RecentEntry, endMargin: Double = resumeEndMargin()) -> Double? {
-        progress(entry) > 0 && !isFinished(entry, endMargin: endMargin) ? entry.position : nil
+        recentContinuePosition(entry: entry, endMargin: endMargin)
     }
 
     /// The rows of "Continue watching": unfinished files, newest first.
     static func continueEntries(_ entries: [RecentEntry], endMargin: Double = resumeEndMargin()) -> [RecentEntry] {
-        Array(entries.filter { !isFinished($0, endMargin: endMargin) }.prefix(continueLimit))
+        recentContinueEntries(entries: entries, endMargin: endMargin)
     }
 
     /// How many of `entries` rows fit in a window this big; 0 shows the plain start screen.

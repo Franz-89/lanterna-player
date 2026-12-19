@@ -2,39 +2,13 @@
 
 use super::*;
 use crate::audio_mode::is_audio;
-
-/// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
-/// its aspect ratio. `available` is the largest size the screen allows.
-pub fn fit_client_size(
-    video: (u32, u32),
-    available: (i32, i32),
-    fraction: f32,
-    min: (i32, i32),
-) -> (i32, i32) {
-    let (vw, vh) = (video.0.max(1) as f32, video.1.max(1) as f32);
-    let k = ((available.0 as f32 * fraction) / vw).min((available.1 as f32 * fraction) / vh);
-    let mut w = (vw * k).round() as i32;
-    let mut h = (vh * k).round() as i32;
-    // Very small windows: raise to the minimum on the limiting side while keeping the aspect.
-    if w < min.0 || h < min.1 {
-        let up = (min.0 as f32 / vw).max(min.1 as f32 / vh);
-        w = (vw * up).round() as i32;
-        h = (vh * up).round() as i32;
-    }
-    (w.min(available.0.max(1)), h.min(available.1.max(1)))
-}
+use lanterna_core::window_geometry::{self, DeviceSnap};
 
 /// Scale of a window-size choice in logical pixels per video pixel, or `None` for Custom (the window
 /// stays as the user left it). Original is one video pixel per physical screen pixel, so it is
 /// `1 / device_scale` logical pixels (a 1080p video takes 960 logical pixels on a 200 % screen).
 pub fn size_scale(mode: WindowSize, device_scale: f64) -> Option<f64> {
-    let physical = match mode {
-        WindowSize::Half => 0.5,
-        WindowSize::Original => 1.0,
-        WindowSize::Double => 2.0,
-        WindowSize::Custom => return None,
-    };
-    Some(physical / sane_scale(device_scale))
+    window_geometry::physical_scale(mode).map(|physical| physical / sane_scale(device_scale))
 }
 
 pub(super) fn sane_scale(device_scale: f64) -> f64 {
@@ -43,21 +17,6 @@ pub(super) fn sane_scale(device_scale: f64) -> f64 {
     } else {
         1.0
     }
-}
-
-/// The whole logical size whose buffer (`size * device_scale`, rounded) is nearest to the `exact`
-/// logical size's: on a 150 % screen 1067 logical would give 1601 device pixels for a 1600 px
-/// video, so 1066 (1599) is taken instead, and sizes with an exact mapping (1920 -> 1280) keep it.
-pub(super) fn snap_to_device(exact: f64, device_scale: f64) -> i32 {
-    let wanted = (exact * device_scale).round();
-    let low = (wanted / device_scale).floor();
-    let miss = |logical: f64| ((logical * device_scale).round() - wanted).abs();
-    let best = if miss(low + 1.0) < miss(low) {
-        low + 1.0
-    } else {
-        low
-    };
-    best as i32
 }
 
 /// Scales video pixels to window pixels, subject to the minimum size and the available area. The
@@ -71,20 +30,14 @@ pub fn scaled_client_size(
     available: (i32, i32),
     min: (i32, i32),
 ) -> (i32, i32) {
-    let device_scale = sane_scale(device_scale);
-    let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
-    let (aw, ah) = (available.0.max(0), available.1.max(0));
-    let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
-    let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
-    let limited = scale.max(minimum).min(maximum);
-    if (limited - scale).abs() > f64::EPSILON {
-        // Held by the minimum or the area: the nearest whole logical size, not device-exact.
-        return ((vw * limited).round() as i32, (vh * limited).round() as i32);
-    }
-    (
-        snap_to_device(vw * limited, device_scale).min(aw.max(1)),
-        snap_to_device(vh * limited, device_scale).min(ah.max(1)),
-    )
+    let (w, h) = window_geometry::scaled_size(
+        (f64::from(video.0), f64::from(video.1)),
+        scale,
+        (f64::from(available.0), f64::from(available.1)),
+        (f64::from(min.0), f64::from(min.1)),
+        DeviceSnap::Device(sane_scale(device_scale)),
+    );
+    (w as i32, h as i32)
 }
 
 pub(super) type Size = (i32, i32);
@@ -214,7 +167,7 @@ impl Sizing {
                 let Some(area) = monitor_size(window) else {
                     return;
                 };
-                fit_client_size(video, area, theme::FIT_FRACTION, min)
+                window_geometry::fit_fraction_size(video, area, theme::FIT_FRACTION, min)
             }
             Some(scale) => {
                 let Some(area) = self.work_area(window) else {

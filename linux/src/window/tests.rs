@@ -1,44 +1,5 @@
 use super::*;
 
-const MIN: (i32, i32) = (480, 270);
-
-#[test]
-fn fits_a_video_to_seventy_percent() {
-    // 1080p on a 1920x1080 monitor: 70 % of each side.
-    assert_eq!(
-        fit_client_size((1920, 1080), (1920, 1080), 0.7, MIN),
-        (1344, 756)
-    );
-    // Portrait video: 425 wide would be under the minimum, so it is raised to 480 (as on Windows).
-    assert_eq!(
-        fit_client_size((1080, 1920), (1920, 1080), 0.7, MIN),
-        (480, 853)
-    );
-    // Ultra wide video: limited by the width.
-    assert_eq!(
-        fit_client_size((2560, 1080), (1920, 1080), 0.7, MIN),
-        (1344, 567)
-    );
-}
-
-#[test]
-fn small_video_is_not_enlarged_beyond_the_screen_share_but_not_below_the_minimum() {
-    // A 320x180 clip still opens at 70 % of the screen (the fit scales up).
-    assert_eq!(
-        fit_client_size((320, 180), (1920, 1080), 0.7, MIN),
-        (1344, 756)
-    );
-    // A tiny screen: raised to the minimum on the limiting side, then capped by the screen.
-    assert_eq!(
-        fit_client_size((1920, 1080), (600, 340), 0.7, MIN),
-        (480, 270)
-    );
-    assert_eq!(
-        fit_client_size((1920, 1080), (400, 200), 0.7, MIN),
-        (400, 200)
-    );
-}
-
 #[test]
 fn scaled_video_fits_with_its_aspect_ratio() {
     let min = (480, 270);

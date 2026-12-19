@@ -8,6 +8,7 @@ pub mod wndproc;
 use std::sync::atomic::Ordering;
 
 use lanterna_core::WindowGeometry;
+use lanterna_core::window_geometry::{self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels, WindowMode};
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -134,12 +135,18 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
     if let Some(g) = saved {
         let rect = RECT { left: g.x, top: g.y, right: g.x + g.width as i32, bottom: g.y + g.height as i32 };
         // SAFETY: plain query.
-        let on_screen = unsafe { !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() };
+        let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
+        // The monitor the saved window touches, if any: the rule then only checks the size limits.
+        let screens: Vec<Rect> = if monitor.is_invalid() { Vec::new() } else { monitor_info(monitor).map(|mi| core_rect(mi.rcMonitor)).into_iter().collect() };
         let work = work_area(&rect);
-        let (ww, wh) = (work.right - work.left, work.bottom - work.top);
-        let size = ((g.width as i32).clamp(1, ww.max(1)), (g.height as i32).clamp(1, wh.max(1)));
-        if on_screen && g.width >= 200 && g.height >= 150 {
-            return Placement { pos: Some((g.x, g.y)), size, maximized: g.maximized };
+        let policy = RestorePolicy {
+            min_size: (200, 150),
+            max_size: None,
+            visibility: Visibility::Touches,
+            fit_into: Some((work.right - work.left, work.bottom - work.top)),
+        };
+        if let Some(r) = window_geometry::restore_geometry(g, &screens, &policy) {
+            return Placement { pos: Some((g.x, g.y)), size: (r.width as i32, r.height as i32), maximized: g.maximized };
         }
     }
     let client = ((theme::DEFAULT_CLIENT_W as f32 * scale) as i32, (theme::DEFAULT_CLIENT_H as f32 * scale) as i32);
@@ -183,38 +190,31 @@ pub fn min_outer_size(dpi: u32) -> (i32, i32) {
     outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
 
-/// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
-/// its aspect ratio. `available` is the largest client size the screen allows.
-pub fn fit_client_size(video: (u32, u32), available: (i32, i32), fraction: f32, min: (i32, i32)) -> (i32, i32) {
-    let (vw, vh) = (video.0.max(1) as f32, video.1.max(1) as f32);
-    let k = ((available.0 as f32 * fraction) / vw).min((available.1 as f32 * fraction) / vh);
-    let mut w = (vw * k).round() as i32;
-    let mut h = (vh * k).round() as i32;
-    // Very small windows: raise to the minimum on the limiting side while keeping the aspect.
-    if w < min.0 || h < min.1 {
-        let up = (min.0 as f32 / vw).max(min.1 as f32 / vh);
-        w = (vw * up).round() as i32;
-        h = (vh * up).round() as i32;
-    }
-    (w.min(available.0.max(1)), h.min(available.1.max(1)))
+/// Scales video pixels to client pixels, subject to the minimum size and available work area.
+pub fn scaled_client_size(video: (u32, u32), scale: f64, available: (i32, i32), min: (i32, i32)) -> (i32, i32) {
+    let (w, h) = window_geometry::scaled_size(
+        (f64::from(video.0), f64::from(video.1)),
+        scale,
+        (f64::from(available.0), f64::from(available.1)),
+        (f64::from(min.0), f64::from(min.1)),
+        DeviceSnap::None,
+    );
+    (w as i32, h as i32)
 }
 
-/// Scales video pixels to client pixels, subject to the minimum size and available work area.
-pub fn scaled_client_size(video: (u32, u32), scale: f32, available: (i32, i32), min: (i32, i32)) -> (i32, i32) {
-    let (vw, vh) = (f64::from(video.0.max(1)), f64::from(video.1.max(1)));
-    let (aw, ah) = (available.0.max(0), available.1.max(0));
-    let minimum = (f64::from(min.0) / vw).max(f64::from(min.1) / vh);
-    let maximum = (f64::from(aw) / vw).min(f64::from(ah) / vh);
-    // The work area takes precedence if the minimum cannot fit at the video's aspect ratio.
-    let scale = f64::from(scale).max(minimum).min(maximum);
-    ((vw * scale).round() as i32, (vh * scale).round() as i32)
+fn core_rect(r: RECT) -> Rect {
+    Rect::new(f64::from(r.left), f64::from(r.top), f64::from(r.right), f64::from(r.bottom))
 }
 
 /// Places an outer window around a centre while keeping it inside the work area.
 pub fn place_around_center(center: (i32, i32), outer: (i32, i32), work: RECT) -> (i32, i32) {
-    let x = (center.0 - outer.0 / 2).clamp(work.left, (work.right - outer.0).max(work.left));
-    let y = (center.1 - outer.1 / 2).clamp(work.top, (work.bottom - outer.1).max(work.top));
-    (x, y)
+    let (x, y) = window_geometry::place_around_center(
+        (f64::from(center.0), f64::from(center.1)),
+        (f64::from(outer.0), f64::from(outer.1)),
+        &core_rect(work),
+        WholePixels::Truncate,
+    );
+    (x as i32, y as i32)
 }
 
 /// Resizes the normal window for a video, using the work area of its current monitor.
@@ -231,19 +231,15 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
             (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,
             (theme::MIN_CLIENT_H as f32 * dpi as f32 / 96.0) as i32,
         );
-        let scale = match mode {
-            WindowSize::Half => Some(0.5),
-            WindowSize::Original => Some(1.0),
-            WindowSize::Double => Some(2.0),
-            WindowSize::Custom => None,
-        };
+        let scale = window_geometry::physical_scale(mode);
         let (cw, ch) = match scale {
             Some(scale) => scaled_client_size(video, scale, avail, min),
-            None => fit_client_size(video, avail, theme::FIT_FRACTION, min),
+            None => window_geometry::fit_fraction_size(video, avail, theme::FIT_FRACTION, min),
         };
         let (ow, oh) = (cw + fw, ch + fh);
         let (x, y) = if center_on_monitor || mode == WindowSize::Custom {
-            (work.left + ((work.right - work.left) - ow) / 2, work.top + ((work.bottom - work.top) - oh) / 2)
+            let (x, y) = window_geometry::centered_origin(&core_rect(work), (f64::from(ow), f64::from(oh)), WholePixels::Truncate);
+            (x as i32, y as i32)
         } else {
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_err() {
@@ -256,31 +252,42 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
     }
 }
 
-/// Position and size to remember: the normal (restored) rectangle, in screen pixels.
+/// The normal (restored) rectangle of a window placement, in screen pixels.
+fn placement_geometry(wp: &WINDOWPLACEMENT) -> Option<WindowGeometry> {
+    let normal = wp.rcNormalPosition;
+    // rcNormalPosition is relative to the work area for windows with a taskbar button.
+    // SAFETY: plain monitor lookup.
+    let mon = unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) };
+    let mi = monitor_info(mon).unwrap_or_default();
+    let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+    let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
+    let (w, h) = (normal.right - normal.left, normal.bottom - normal.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some(WindowGeometry { x: normal.left + dx, y: normal.top + dy, width: w as u32, height: h as u32, maximized })
+}
+
+/// Position and size to remember: the normal (restored) rectangle, in screen pixels. Full screen and
+/// Picture-in-Picture give back the placement saved when they began.
 pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometry> {
     let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    // SAFETY: valid out pointers; the placement of a fullscreen window was saved when entering.
-    unsafe {
-        if state.fullscreen {
-            wp = state.saved_place;
-        } else if let Some(p) = &state.pip {
-            wp = p.place;
-        } else if GetWindowPlacement(hwnd, &mut wp).is_err() {
-            return None;
-        }
-        let normal = wp.rcNormalPosition;
-        // rcNormalPosition is relative to the work area for windows with a taskbar button.
-        let mon = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
-        let mi = monitor_info(mon).unwrap_or_default();
-        let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
-        let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
-        let (w, h) = (normal.right - normal.left, normal.bottom - normal.top);
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        Some(WindowGeometry { x: normal.left + dx, y: normal.top + dy, width: w as u32, height: h as u32, maximized })
+    // SAFETY: valid out pointer.
+    let current = unsafe { GetWindowPlacement(hwnd, &mut wp) }.is_ok().then(|| placement_geometry(&wp)).flatten();
+    let mut active = Vec::new();
+    if state.fullscreen {
+        // The placement of a fullscreen window was saved when entering.
+        active.push(ModeMemory { mode: WindowMode::Fullscreen, before: placement_geometry(&state.saved_place) });
     }
+    if let Some(p) = &state.pip {
+        active.push(ModeMemory { mode: WindowMode::Pip, before: placement_geometry(&p.place) });
+    }
+    window_geometry::remember_geometry(&active, current, &REMEMBER)
 }
+
+/// Full screen wins over Picture-in-Picture; the audio window is left to the caller, which does not save then.
+const REMEMBER: RememberPolicy =
+    RememberPolicy { priority: &[WindowMode::Fullscreen, WindowMode::Pip], audio_without_video_saves_nothing: false };
 
 /// Switches between fullscreen (borderless, covering the monitor) and the previous placement.
 pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {

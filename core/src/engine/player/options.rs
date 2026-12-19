@@ -144,6 +144,55 @@ impl Player {
         self.alive()?.mpv.command(&["sub-add", p, "select"])
     }
 
+    /// The external subtitle tracks that were loaded from the file `path`: each id and whether it is
+    /// the selected track, read from mpv's track list when called.
+    pub fn external_subtitle_tracks(&self, path: &str) -> Vec<(i64, bool)> {
+        let Some(count) = self.mpv_property("track-list/count").ok().and_then(|c| c.trim().parse::<usize>().ok()) else {
+            return Vec::new();
+        };
+        (0..count)
+            .filter_map(|i| {
+                let property = |name: &str| self.mpv_property(&format!("track-list/{i}/{name}")).ok();
+                if property("type")? != "sub" || property("external-filename")? != path {
+                    return None;
+                }
+                Some((property("id")?.trim().parse().ok()?, property("selected").is_some_and(|s| s.trim() == "yes")))
+            })
+            .collect()
+    }
+
+    /// Puts the subtitle file `add` into the player as a track titled `title` and takes out the earlier
+    /// tracks made from the files in `remove`. What is selected stays as it was: the new track is
+    /// selected when one of the removed ones was, or when `select_new`; otherwise the selection (a track
+    /// of the video, or none) is put back, because mpv's own `auto` would pick the new track when nothing
+    /// is selected. Returns the id of the new track. Blocks on the player: call it from a thread of its own.
+    pub fn replace_external_subtitle(&self, remove: &[String], add: &str, title: &str, select_new: bool) -> Result<Option<i64>> {
+        let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
+        let mut was_selected = false;
+        for path in remove {
+            for (id, selected) in self.external_subtitle_tracks(path) {
+                was_selected |= selected;
+                let _ = self.mpv_command(&["sub-remove", &id.to_string()]);
+            }
+        }
+        self.mpv_command(&["sub-add", add, "auto", title])?;
+        let id = self.external_subtitle_tracks(add).first().map(|t| t.0);
+        log::debug!("subtitle track swap: sid before {before:?}, was selected {was_selected}, select new {select_new}, new id {id:?}");
+        match (id, was_selected || select_new) {
+            (Some(id), true) => {
+                let _ = self.mpv_command(&["set", "sid", &id.to_string()]);
+            }
+            (_, false) => {
+                // Back to what was there. Set without looking first: mpv may pick the new track a moment
+                // after `sub-add` returns, so what `sid` says right now proves nothing.
+                let restore = before.filter(|s| s != "auto").unwrap_or_else(|| "no".to_string());
+                let _ = self.mpv_command(&["set", "sid", &restore]);
+            }
+            (None, true) => {}
+        }
+        Ok(id)
+    }
+
     /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next
     /// file, and also re-run the subtitle choice for the current file when the subtitle mode or
     /// the subtitle languages changed (the current audio track is kept). `remember_position`

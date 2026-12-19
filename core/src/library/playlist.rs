@@ -82,6 +82,116 @@ pub enum Repeat {
     Folder,
 }
 
+impl Repeat {
+    /// The next mode of the repeat command: off, the file, the folder, off again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::File,
+            Self::File => Self::Folder,
+            Self::Folder => Self::Off,
+        }
+    }
+}
+
+/// Whether a file can be stepped to from place `(index, count)` of the folder playlist. Inside a
+/// folder, [`Repeat::Folder`] always allows it because the playlist wraps round; otherwise the
+/// ends have no neighbour. Callers that never wrap (media-session controls) pass [`Repeat::Off`].
+pub fn can_step(position: Option<(usize, usize)>, forward: bool, repeat: Repeat) -> bool {
+    position.is_some_and(|(i, n)| repeat == Repeat::Folder || if forward { i + 1 < n } else { i > 0 })
+}
+
+/// The A-B repeat of the open file: nothing, a first point waiting for the second, or the range
+/// that loops. Seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AbLoop {
+    #[default]
+    Off,
+    Point(f64),
+    Range(f64, f64),
+}
+
+impl AbLoop {
+    /// What pressing the A-B key does at `position`: the first press sets A, the second sets B (in
+    /// either order), the third clears. An empty range (points less than 1 ms apart) and a
+    /// position that is not a time are ignored; an active range clears whatever the position.
+    pub fn advance(self, position: f64) -> Self {
+        if matches!(self, Self::Range(_, _)) {
+            return Self::Off;
+        }
+        if !position.is_finite() || position < 0.0 {
+            return self;
+        }
+        match self {
+            Self::Off => Self::Point(position),
+            Self::Point(a) if (position - a).abs() >= 0.001 => Self::Range(a.min(position), a.max(position)),
+            _ => self,
+        }
+    }
+
+    /// The range mpv loops over, once both points are set.
+    pub fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Range(a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+}
+
+/// What an open request does with a set of files that must keep the order they came in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenSelection {
+    /// One file: it plays and its folder is the playlist.
+    Single(PathBuf),
+    /// An explicit playlist of the files, in the order received (also the empty selection).
+    Playlist(Vec<PathBuf>),
+}
+
+impl OpenSelection {
+    /// One path is a [`Single`](Self::Single) file, anything else a playlist.
+    pub fn from_paths(mut paths: Vec<PathBuf>) -> Self {
+        if paths.len() == 1 { Self::Single(paths.remove(0)) } else { Self::Playlist(paths) }
+    }
+
+    pub fn into_paths(self) -> Vec<PathBuf> {
+        match self {
+            Self::Single(path) => vec![path],
+            Self::Playlist(paths) => paths,
+        }
+    }
+}
+
+/// How [`prepare_open`] filters a set of files. The default keeps everything as given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenSelectionPolicy {
+    /// Leave out files that do not exist, unless that leaves nothing: the original set is kept so
+    /// the failure is reported for its first file.
+    pub prune_missing: bool,
+    /// Open only the media files (video and audio) when there are any, else the first file.
+    pub media_first: bool,
+    /// Directories are not files: skip them (before looking for media).
+    pub skip_directories: bool,
+}
+
+/// Decides what to open from `paths`, keeping their order: first the directories and (with
+/// `media_first`) the non-media files are left out, then (with `prune_missing`) the missing ones.
+pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSelection {
+    let mut paths = paths;
+    if policy.skip_directories {
+        paths.retain(|p| !p.is_dir());
+    }
+    if policy.media_first {
+        let media: Vec<PathBuf> = paths.iter().filter(|p| is_media_file(p)).cloned().collect();
+        paths = if media.is_empty() { paths.into_iter().take(1).collect() } else { media };
+    }
+    if policy.prune_missing {
+        let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+        if !existing.is_empty() {
+            paths = existing;
+        }
+    }
+    OpenSelection::from_paths(paths)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shuffle {
     rng: u64,

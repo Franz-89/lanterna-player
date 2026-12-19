@@ -7,11 +7,12 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
+use lanterna_core::formats::{ScreenshotNamePolicy, screenshot_base};
+use lanterna_core::tracks::next_track_id;
 
 use crate::app::state::Inner;
 use crate::i18n;
 use crate::input::{self, Command, Key, Mods};
-use crate::platform::util;
 use crate::theme;
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
@@ -331,7 +332,7 @@ impl Inner {
     /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
     /// playlist wraps round.
     pub(crate) fn can_step_file(&self, forward: bool) -> bool {
-        can_step(self.s.borrow().folder, self.controller.repeat(), forward)
+        lanterna_core::playlist::can_step(self.s.borrow().folder, forward, self.controller.repeat())
     }
 
     fn step_file(self: &Rc<Self>, forward: bool) {
@@ -368,15 +369,11 @@ impl Inner {
         }
         let current = self.controller.state().subtitle_track;
         self.auto_user_chose_subtitle();
-        let position = current.and_then(|id| subs.iter().position(|t| t.id == id));
-        let next = match position {
-            None => Some(0),
-            Some(i) if i + 1 < subs.len() => Some(i + 1),
-            Some(_) => None,
-        };
+        let ids: Vec<i64> = subs.iter().map(|t| t.id).collect();
+        let next =
+            next_track_id(&ids, current, true).and_then(|id| subs.iter().find(|t| t.id == id));
         let render: Box<dyn Fn() -> String> = match next {
-            Some(i) => {
-                let t = &subs[i];
+            Some(t) => {
                 self.controller.select_subtitle(Some(t.id));
                 self.s.borrow_mut().last_subtitle = Some(t.id);
                 Box::new(crate::tracks::subtitles::track_osd(i18n::subtitle_track, t))
@@ -400,12 +397,11 @@ impl Inner {
             self.osd(|| i18n::no_audio_tracks().to_owned(), theme::OSD_HOLD);
             return;
         }
-        let current = self
-            .controller
-            .state()
-            .audio_track
-            .and_then(|id| audio.iter().position(|t| t.id == id));
-        let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
+        let ids: Vec<i64> = audio.iter().map(|t| t.id).collect();
+        let next = next_track_id(&ids, self.controller.state().audio_track, false);
+        let t = next
+            .and_then(|id| audio.iter().find(|t| t.id == id))
+            .unwrap_or(&audio[0]);
         self.controller.select_audio(t.id);
         self.cast_tracks_changed();
         self.osd(
@@ -427,12 +423,11 @@ impl Inner {
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().into_owned());
-        let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
-        let base = if base.is_empty() {
-            i18n::app_name().to_string()
-        } else {
-            base
-        };
+        let base = screenshot_base(
+            title.as_deref().unwrap_or_default(),
+            i18n::app_name(),
+            ScreenshotNamePolicy::WINDOWS_LINUX,
+        );
         let stamp = glib::DateTime::now_local()
             .ok()
             .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())
@@ -502,13 +497,3 @@ fn screenshots_dir() -> Option<PathBuf> {
     })?;
     Some(pictures.join(i18n::app_name()))
 }
-
-/// Whether a file can be stepped to from place `(index, count)` of the folder.
-fn can_step(folder: Option<(usize, usize)>, repeat: lanterna_core::Repeat, forward: bool) -> bool {
-    folder.is_some_and(|(i, n)| {
-        repeat == lanterna_core::Repeat::Folder || if forward { i + 1 < n } else { i > 0 }
-    })
-}
-
-#[cfg(test)]
-mod tests;

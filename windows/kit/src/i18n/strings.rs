@@ -3,6 +3,7 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use lanterna_core::tracks::{TrackLabelParts, TrackLanguage, track_label_parts, track_language_key};
 use crate::util::fmt_time;
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
@@ -57,39 +58,28 @@ impl LanguageSource {
     }
 }
 
+fn bundled_codes() -> Vec<&'static str> {
+    Lang::ALL.iter().map(|lang| lang.code()).collect()
+}
+
 /// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
-/// Case-insensitive, `_` counts as `-`. An exact code wins; otherwise the primary language decides.
-/// Traditional Chinese (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant*`) is not Simplified and never matches.
+/// The rules (case, `_`, primary language, Traditional Chinese) are the core's `match_ui_language`.
 pub fn match_language(tag: &str) -> Option<Lang> {
-    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-    if let Some(&lang) = Lang::ALL.iter().find(|lang| lang.code().to_ascii_lowercase() == tag) {
-        return Some(lang);
-    }
-    let mut parts = tag.split('-');
-    let primary = parts.next().unwrap_or_default();
-    if primary == "zh" {
-        let traditional = parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant"));
-        return if traditional { None } else { Lang::from_code("zh-Hans") };
-    }
-    match primary {
-        "pt" => Lang::from_code("pt-BR"),
-        _ => Lang::ALL.iter().copied().find(|lang| lang.code().to_ascii_lowercase() == primary),
-    }
+    lanterna_core::settings::ui_language::match_ui_language(tag, &bundled_codes()).and_then(Lang::from_code)
 }
 
 /// Picks the interface language: the user's setting, then the installer's choice, then the first
 /// Windows display language that is bundled, then English. Values that match nothing are skipped.
 pub fn choose_language(setting: Option<&str>, installer: Option<&str>, system: &[String]) -> (Lang, LanguageSource) {
-    if let Some(lang) = setting.and_then(match_language) {
-        return (lang, LanguageSource::Setting);
-    }
-    if let Some(lang) = installer.and_then(match_language) {
-        return (lang, LanguageSource::Installer);
-    }
-    if let Some(lang) = system.iter().find_map(|tag| match_language(tag)) {
-        return (lang, LanguageSource::System);
-    }
-    (Lang::En, LanguageSource::Default)
+    use lanterna_core::settings::ui_language::{LanguageSource as Core, choose_ui_language};
+    let (code, source) = choose_ui_language(setting, installer, system, &bundled_codes(), Lang::En.code());
+    let source = match source {
+        Core::Setting => LanguageSource::Setting,
+        Core::Installer => LanguageSource::Installer,
+        Core::System => LanguageSource::System,
+        Core::Default => LanguageSource::Default,
+    };
+    (Lang::from_code(code).unwrap_or(Lang::En), source)
 }
 
 #[cfg(test)]
@@ -121,28 +111,7 @@ pub fn delay_ms(ms: i64) -> String {
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
-    let mut rest = text(key);
-    let mut output = String::with_capacity(rest.len());
-    while let Some((literal, placeholder)) = rest.split_once('{') {
-        output.push_str(literal);
-        let Some((name, tail)) = placeholder.split_once('}') else {
-            debug_assert!(false, "unclosed placeholder in {key:?}");
-            output.push('{');
-            output.push_str(placeholder);
-            return output;
-        };
-        if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
-            output.push_str(value);
-        } else {
-            debug_assert!(false, "missing value for {key:?} placeholder {name:?}");
-            output.push('{');
-            output.push_str(name);
-            output.push('}');
-        }
-        rest = tail;
-    }
-    output.push_str(rest);
-    output
+    lanterna_core::text::format_template(text(key), values, lanterna_core::text::TemplateMode::SinglePass)
 }
 
 macro_rules! text_functions {
@@ -406,45 +375,40 @@ pub const UI_LANGUAGES: [(Lang, &str); 10] = [
 
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
-    let key = match code.to_ascii_lowercase().as_str() {
-        "it" | "ita" => Key::LangIt,
-        "en" | "eng" => Key::LangEn,
-        "fr" | "fre" | "fra" => Key::LangFr,
-        "de" | "ger" | "deu" => Key::LangDe,
-        "es" | "spa" => Key::LangEs,
-        "pt" | "por" => Key::LangPt,
-        "ja" | "jpn" => Key::LangJa,
-        "zh" | "chi" | "zho" => Key::LangZh,
-        "ru" | "rus" => Key::LangRu,
-        "ko" | "kor" => Key::LangKo,
-        "nl" | "dut" | "nld" => Key::LangNl,
-        "pl" | "pol" => Key::LangPl,
-        "sv" | "swe" => Key::LangSv,
-        "tr" | "tur" => Key::LangTr,
-        "ar" | "ara" => Key::LangAr,
-        "hi" | "hin" => Key::LangHi,
-        "el" | "gre" | "ell" => Key::LangEl,
-        "cs" | "cze" | "ces" => Key::LangCs,
-        "uk" | "ukr" => Key::LangUk,
-        "ro" | "rum" | "ron" => Key::LangRo,
-        _ => return None,
+    let key = match track_language_key(code)? {
+        TrackLanguage::Italian => Key::LangIt,
+        TrackLanguage::English => Key::LangEn,
+        TrackLanguage::French => Key::LangFr,
+        TrackLanguage::German => Key::LangDe,
+        TrackLanguage::Spanish => Key::LangEs,
+        TrackLanguage::Portuguese => Key::LangPt,
+        TrackLanguage::Japanese => Key::LangJa,
+        TrackLanguage::Chinese => Key::LangZh,
+        TrackLanguage::Russian => Key::LangRu,
+        TrackLanguage::Korean => Key::LangKo,
+        TrackLanguage::Dutch => Key::LangNl,
+        TrackLanguage::Polish => Key::LangPl,
+        TrackLanguage::Swedish => Key::LangSv,
+        TrackLanguage::Turkish => Key::LangTr,
+        TrackLanguage::Arabic => Key::LangAr,
+        TrackLanguage::Hindi => Key::LangHi,
+        TrackLanguage::Greek => Key::LangEl,
+        TrackLanguage::Czech => Key::LangCs,
+        TrackLanguage::Ukrainian => Key::LangUk,
+        TrackLanguage::Romanian => Key::LangRo,
     };
     Some(text(key))
 }
 
 /// Label of a track for the OSD, with a fallback based on its ID.
 pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
-    if let Some(l) = lang {
-        let name = language_name(l).map_or_else(|| l.to_uppercase(), str::to_string);
-        return match title {
-            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) =>
-                format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", t)]),
-            _ => name,
-        };
-    }
-    match title {
-        Some(t) => t.to_string(),
-        None => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
+    match track_label_parts(title, lang, id, lang.and_then(language_name)) {
+        TrackLabelParts::NameWithTitle { name, title } => {
+            format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", &title)])
+        }
+        TrackLabelParts::Name(name) => name,
+        TrackLabelParts::Title(title) => title,
+        TrackLabelParts::Numbered(id) => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
     }
 }
 

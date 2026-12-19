@@ -41,8 +41,8 @@ impl Aspect {
     }
 }
 
-/// Speeds offered by the menu.
-pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/// Speeds and rotations offered by the menu (the core owns the lists).
+pub use lanterna_core::commands::{ROTATIONS, SPEEDS};
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq)]
@@ -235,7 +235,6 @@ pub const REPEAT_MODES: [(Repeat, Key); 3] = [
     (Repeat::Folder, Key::RepeatFolder),
 ];
 
-pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
 
 pub fn repeat_label(repeat: Repeat) -> &'static str {
     strings::text(match repeat {

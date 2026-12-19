@@ -1,5 +1,7 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
+use lanterna_core::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+
 use super::*;
 
 impl Controller {
@@ -62,14 +64,22 @@ impl Controller {
     pub fn open_now(&self, paths: Vec<PathBuf>) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
-            let existing: Vec<PathBuf> = paths.iter().filter(|f| f.is_file()).cloned().collect();
-            let usable = if existing.is_empty() { paths } else { existing };
-            let result = match usable.as_slice() {
-                [path] => p.open(path),
-                _ => p.open_files(&usable),
+            let selection = prepare_open(
+                paths,
+                OpenSelectionPolicy {
+                    prune_missing: true,
+                    ..OpenSelectionPolicy::default()
+                },
+            );
+            let first = match &selection {
+                OpenSelection::Single(path) => Some(path.display().to_string()),
+                OpenSelection::Playlist(paths) => paths.first().map(|f| f.display().to_string()),
+            };
+            let result = match &selection {
+                OpenSelection::Single(path) => p.open(path),
+                OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                let first = usable.first().map(|f| f.display().to_string());
                 bridge.push(Raw::Error(format!(
                     "cannot open {}: {e}",
                     first.unwrap_or_default()

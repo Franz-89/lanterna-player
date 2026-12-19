@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// A bundled library as listed in `Contents/Resources/Licenses/README.txt`.
 struct AboutComponent: Equatable {
@@ -24,34 +25,12 @@ struct AboutComponent: Equatable {
 }
 
 /// Reads the component lines of the licence README: `name version (licence)  source-url`. Lines without a URL
-/// (the introduction, the notes) are ignored. Port of `parse_components` in `windows/src/panels/about/about_panel.rs`.
+/// (the introduction, the notes) are ignored. The parsing is the core's (`parse_components`).
 enum AboutComponents {
     static func parse(_ readme: String) -> [AboutComponent] {
-        readme.split(whereSeparator: \.isNewline).compactMap { parseLine(String($0)) }
-    }
-
-    private static func parseLine(_ raw: String) -> AboutComponent? {
-        let line = raw.trimmingCharacters(in: .whitespaces)
-        guard let urlAt = line.range(of: "http://") ?? line.range(of: "https://") else { return nil }
-        var head = String(line[..<urlAt.lowerBound])
-        while head.last?.isWhitespace == true { head.removeLast() }
-        guard let open = head.range(of: " ("), let close = head.range(of: ")", options: .backwards),
-            close.lowerBound > open.lowerBound
-        else { return nil }
-        let before = head[..<open.lowerBound].trimmingCharacters(in: .whitespaces)
-        let inside = String(head[open.upperBound..<close.lowerBound])
-        var name = before
-        var version = ""
-        if let space = before.lastIndex(where: \.isWhitespace) {
-            name = before[..<space].trimmingCharacters(in: .whitespaces)
-            version = before[before.index(after: space)...].trimmingCharacters(in: .whitespaces)
+        parseLicenceComponents(readme: readme).map {
+            AboutComponent(name: $0.name, version: $0.version, licence: $0.licence)
         }
-        guard !name.isEmpty else { return nil }
-        // A commit id is too long to read: keep its start.
-        if version.count >= 20, version.allSatisfy(\.isHexDigit) { version = String(version.prefix(7)) }
-        // "LGPL-2.1-or-later, built with -Dgpl=false" is long: the first licence says enough.
-        let licence = inside.split(whereSeparator: { ",;".contains($0) }).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        return AboutComponent(name: name, version: version, licence: licence)
     }
 }
 

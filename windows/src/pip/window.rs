@@ -5,6 +5,7 @@ use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE};
+use lanterna_core::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
 use crate::theme;
 use crate::window::{WindowState, is_topmost};
 
@@ -48,7 +49,22 @@ fn set_corner_preference(hwnd: HWND, preference: i32) {
 /// Outer size in pixels of the compact window for a video of `aspect` (width / height).
 pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32) -> (i32, i32) {
     let w = (width_dip * dpi as f32 / 96.0).round();
-    (w as i32, (w / aspect.max(0.1)).round().max(1.0) as i32)
+    fit_height(f64::from(w), aspect)
+}
+
+/// Size of the compact window `width` pixels wide for a video of `aspect`: aspects below 0.1 count as 0.1.
+fn fit_height(width: f64, aspect: f32) -> (i32, i32) {
+    const LIMITS: PipLimits =
+        PipLimits { aspect: AspectRule::Floor(0.1), precision: Precision::F32, min_width: 0.0, min_height: 1.0, max_height: None };
+    let (w, h) = window_geometry::pip_size(width, f64::from(aspect), &LIMITS);
+    (w as i32, h as i32)
+}
+
+/// Top left corner of a `size` window whose bottom right corner is `margin` inside that of `area`.
+fn corner_origin(area: RECT, size: (i32, i32), margin: i32) -> (i32, i32) {
+    let area = Rect::new(f64::from(area.left), f64::from(area.top), f64::from(area.right), f64::from(area.bottom));
+    let (x, y) = window_geometry::bottom_right_origin(&area, (f64::from(size.0), f64::from(size.1)), f64::from(margin));
+    (x as i32, y as i32)
 }
 
 /// Switches to the compact, borderless, always-on-top window in the bottom-right corner of the
@@ -69,7 +85,7 @@ pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
         PIP_ACTIVE.store(true, Ordering::Relaxed);
         let (w, h) = pip_size(dpi, aspect, theme::PIP_W);
         let margin = (theme::PIP_MARGIN * dpi as f32 / 96.0).round() as i32;
-        let (x, y) = (work.right - margin - w, work.bottom - margin - h);
+        let (x, y) = corner_origin(work, (w, h), margin);
         SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
         set_corner_preference(hwnd, DWMWCP_ROUND);
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -108,9 +124,9 @@ pub fn refit_pip(hwnd: HWND, aspect: f32) {
         if GetWindowRect(hwnd, &mut r).is_err() {
             return;
         }
-        let w = r.right - r.left;
-        let h = (w as f32 / aspect.max(0.1)).round().max(1.0) as i32;
-        let _ = SetWindowPos(hwnd, None, r.right - w, r.bottom - h, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        let (w, h) = fit_height(f64::from(r.right - r.left), aspect);
+        let (x, y) = corner_origin(r, (w, h), 0);
+        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 

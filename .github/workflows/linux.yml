@@ -3,10 +3,10 @@ name: Linux
 on:
   push:
     branches: [main, linux-development]
-    paths: ["linux/**", "core/**", "shared/i18n/**", ".github/workflows/linux.yml"]
+    paths: ["linux/**", "core/**", "shared/i18n/**", "shared/build/**", ".github/workflows/linux.yml"]
   pull_request:
     branches: [main, linux-development]
-    paths: ["linux/**", "core/**", "shared/i18n/**", ".github/workflows/linux.yml"]
+    paths: ["linux/**", "core/**", "shared/i18n/**", "shared/build/**", ".github/workflows/linux.yml"]
   workflow_dispatch:
 
 permissions:

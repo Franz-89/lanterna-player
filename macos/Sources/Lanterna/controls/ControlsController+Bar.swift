@@ -128,7 +128,7 @@ extension ControlsController {
     /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.
     func canStep(forward: Bool) -> Bool {
         guard let folder else { return false }
-        return repeatMode == .folder || (forward ? folder.index + 1 < folder.count : folder.index > 0)
+        return canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: forward, repeat: repeatMode)
     }
 
     func stepFile(forward: Bool, play: Bool = false) {

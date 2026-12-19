@@ -299,6 +299,7 @@ dependencies = [
 name = "lanterna-kit"
 version = "0.7.1"
 dependencies = [
+ "lanterna-core",
  "log",
  "toml",
  "windows",
