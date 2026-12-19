@@ -60,6 +60,10 @@ pub enum Control {
         options: Vec<String>,
         selected: usize,
         disabled: Vec<bool>,
+        /// The saved choice when it differs from the one shown (a saved model the hardware cannot
+        /// run shows as Automatic). Choosing the shown option then still counts as a change, so
+        /// the user can replace the saved value.
+        stored: Option<usize>,
     },
     Switch {
         on: bool,
@@ -168,15 +172,66 @@ impl Row {
     }
 }
 
-/// Measures wrapped small-note height in dip using DirectWrite (matching [`Canvas`]'s `note_wrap`),
-/// falling back to a conservative line estimate if DirectWrite is unavailable.
-fn measure_note_height(text: &str, width: f32) -> f32 {
-    thread_local! {
-        static CACHE: std::cell::RefCell<Option<(crate::strings::Lang, crate::draw::gfx::Fonts)>> =
-            const { std::cell::RefCell::new(None) };
+/// Remembers measured text heights so a hit test or a repaint, which ask for the height of every
+/// row, build a DirectWrite layout only the first time a text is seen at a given width and
+/// language. The key holds the text, the width and the language, so a changed text, width or
+/// language is measured again; heights are in dip, so the display scale does not matter.
+#[derive(Default)]
+pub(super) struct HeightCache {
+    lang: Option<crate::strings::Lang>,
+    /// Width (bit pattern) -> text -> measured height.
+    heights: std::collections::HashMap<u32, std::collections::HashMap<String, f32>>,
+    len: usize,
+}
+
+impl HeightCache {
+    /// Progress texts change often; past this many entries the cache starts over.
+    const MAX_ENTRIES: usize = 512;
+
+    pub(super) fn get_or_measure(
+        &mut self,
+        lang: crate::strings::Lang,
+        text: &str,
+        width: f32,
+        measure: impl FnOnce() -> f32,
+    ) -> f32 {
+        if self.lang != Some(lang) || self.len >= Self::MAX_ENTRIES {
+            self.heights.clear();
+            self.len = 0;
+            self.lang = Some(lang);
+        }
+        let by_text = self.heights.entry(width.to_bits()).or_default();
+        if let Some(&h) = by_text.get(text) {
+            return h;
+        }
+        let h = measure();
+        by_text.insert(text.to_owned(), h);
+        self.len += 1;
+        h
     }
+}
+
+thread_local! {
+    static FONTS: std::cell::RefCell<Option<(crate::strings::Lang, crate::draw::gfx::Fonts)>> =
+        const { std::cell::RefCell::new(None) };
+    static HEIGHTS: std::cell::RefCell<HeightCache> =
+        std::cell::RefCell::new(HeightCache::default());
+}
+
+/// Measures wrapped small-note height in dip using DirectWrite (matching [`Canvas`]'s `note_wrap`),
+/// falling back to a conservative line estimate if DirectWrite is unavailable. Results are cached
+/// per text, width and language.
+fn measure_note_height(text: &str, width: f32) -> f32 {
     let lang = strings::language();
-    let measured = CACHE.with(|cell| {
+    HEIGHTS.with(|cache| {
+        cache
+            .borrow_mut()
+            .get_or_measure(lang, text, width, || measure_uncached(lang, text, width))
+    })
+}
+
+fn measure_uncached(lang: crate::strings::Lang, text: &str, width: f32) -> f32 {
+    let measured = FONTS.with(|cell| {
         let mut slot = cell.borrow_mut();
         if !slot.as_ref().is_some_and(|(cached, _)| *cached == lang) {
             *slot = crate::draw::gfx::Fonts::for_language(lang)
