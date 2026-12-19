@@ -35,6 +35,36 @@ pub(crate) fn canonical_media_path(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|p| normalize_media_separators(&p))
 }
 
+/// What reading one of the app's state files found.
+pub(crate) enum StateFile {
+    Missing,
+    /// The file exists but could not be read (a drive that is away, a lock): it must not be
+    /// replaced by what the session has in memory.
+    Unreadable,
+    Bytes(Vec<u8>),
+}
+
+pub(crate) fn read_state_file(path: &Path) -> StateFile {
+    match std::fs::read(path) {
+        Ok(bytes) => StateFile::Bytes(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StateFile::Missing,
+        Err(e) => {
+            log::warn!("cannot read {}: {e}", path.display());
+            StateFile::Unreadable
+        }
+    }
+}
+
+/// Keeps a copy of a state file that could not be understood in full, as `<name>.bad`, before the
+/// next save replaces it.
+pub(crate) fn set_aside_bad(path: &Path) {
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    if let Err(e) = std::fs::copy(path, PathBuf::from(bad)) {
+        log::warn!("cannot keep a copy of {}: {e}", path.display());
+    }
+}
+
 /// How often the rename of [`write_atomic`] is tried when the target is busy.
 const RENAME_TRIES: u32 = 8;
 
@@ -153,6 +183,26 @@ pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
     }
     Some(out)
+}
+
+/// The bytes a normal user can still write on the volume that holds `path` (or, when `path` is
+/// not there yet, its nearest existing parent). `None` when the system does not say.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let existing = path.ancestors().find(|p| p.exists())?;
+    free_space_of(existing)
+}
+
+#[cfg(unix)]
+fn free_space_of(dir: &Path) -> Option<u64> {
+    let stat = rustix::fs::statvfs(dir).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// No portable way without `unsafe`: an application that can ask the system overrides the install
+/// backend's `free_space`.
+#[cfg(not(unix))]
+fn free_space_of(_: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]

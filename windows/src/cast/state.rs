@@ -5,7 +5,7 @@ use super::discovery::KnownDevice;
 use super::job::ControllerSlot;
 use super::job::Recasts;
 use super::machine::Machine;
-use crate::platform::sleep_guard::SleepGuard;
+use crate::platform::sleep_guard::{Hold, SleepGuard};
 use lanterna_core::cast::EncoderCaps;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,7 +58,7 @@ impl Active {
             started_once: false,
             was_paused,
             recasts: Recasts::new(),
-            _sleep: SleepGuard::new(),
+            _sleep: SleepGuard::new(Hold::System),
         }
     }
 }

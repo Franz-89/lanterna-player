@@ -166,3 +166,22 @@ fn the_translation_engine_is_searched_by_its_own_name_and_variable() {
     assert_eq!(resolve(&src), Resolution::Unavailable);
     assert_eq!(ENV_LLAMA, "LANTERNA_LLAMA_SERVER");
 }
+
+#[test]
+fn an_empty_or_relative_path_entry_never_names_the_engine() {
+    // A relative entry would run a program from whatever folder Lanterna was started in.
+    let here = tempfile::tempdir_in(".").unwrap();
+    program(here.path(), WHISPER);
+    let relative = here.path().file_name().unwrap().to_owned();
+    let models = tempfile::tempdir().unwrap();
+    let path_var = std::env::join_paths([OsString::new(), relative, ".".into()]).unwrap();
+    assert_eq!(
+        resolve(&sources(models.path(), &path_var)),
+        Resolution::Download(&COMPONENT)
+    );
+    let absolute = std::env::join_paths([here.path().canonicalize().unwrap()]).unwrap();
+    assert!(matches!(
+        resolve(&sources(models.path(), &absolute)),
+        Resolution::Found(_)
+    ));
+}

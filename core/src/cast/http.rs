@@ -28,7 +28,15 @@ const BUF_SIZE: usize = 256 * 1024;
 pub const HINT_WINDOW: Duration = Duration::from_secs(3);
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// One write attempt to the TV waits this long; on a timeout the copy checks for cancel and tries
+/// again (a paused TV stops reading, which must not end the connection).
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// A TV that reads nothing for this long is given up on (a pause longer than this ends the stream).
+const WRITE_STALL_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// The refusal of a connection waits at most this long for the client to finish sending.
+const REFUSE_DRAIN_LIMIT: Duration = Duration::from_millis(250);
+/// Pause after a failed `accept`, so a persistent failure (no free descriptors) does not spin.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 pub(crate) const FEATURES_FILE: &str =
     "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";

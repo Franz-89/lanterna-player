@@ -154,16 +154,22 @@ impl Taskbar {
         // SAFETY: plain query.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
         let icon = |g: char| render_icon(g, size).ok_or_else(windows::core::Error::from_thread);
-        let t = Taskbar {
+        // The struct exists before the icons do, so `Drop` destroys the ones already made when a later
+        // one (or `ThumbBarAddButtons`) fails; destroying a null icon is harmless.
+        let mut t = Taskbar {
             hwnd,
             list,
-            previous: icon(glyph::PREVIOUS)?,
-            next: icon(glyph::NEXT)?,
-            play: icon(glyph::PLAY)?,
-            pause: icon(glyph::PAUSE)?,
+            previous: HICON::default(),
+            next: HICON::default(),
+            play: HICON::default(),
+            pause: HICON::default(),
             last: None,
             gate: ProgressGate::default(),
         };
+        t.previous = icon(glyph::PREVIOUS)?;
+        t.next = icon(glyph::NEXT)?;
+        t.play = icon(glyph::PLAY)?;
+        t.pause = icon(glyph::PAUSE)?;
         // The buttons start disabled, until the first `update` brings them in line with the player.
         let buttons = t.buttons(ThumbState::default());
         // SAFETY: the array outlives the call.
@@ -230,11 +236,6 @@ impl Taskbar {
         }
     }
 
-    /// The shell recreated the taskbar button: the progress must be sent again.
-    pub fn invalidate_progress(&mut self) {
-        self.gate.reset();
-    }
-
     /// Brings the buttons in line with `state` (only when something changed).
     pub fn update(&mut self, state: ThumbState) {
         let current = (state, strings::language());
@@ -293,6 +294,9 @@ fn pick_face(
             let n = GetTextFaceW(hdc, Some(&mut got)).max(1) as usize - 1;
             SelectObject(hdc, old);
             if String::from_utf16_lossy(&got[..n]).eq_ignore_ascii_case(name) {
+                if !fallback.is_invalid() {
+                    let _ = DeleteObject(HGDIOBJ(fallback.0));
+                }
                 return font;
             }
             if fallback.is_invalid() {

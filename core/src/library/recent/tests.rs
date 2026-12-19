@@ -12,8 +12,8 @@ fn keeps_twenty_and_moves_matches_to_the_front_with_new_progress() {
     let path = dir.path().join("1.mkv");
     list.touch(&path, 30.0, 120.0);
     list.save().unwrap();
-    let mut list = RecentList::load(dir.path());
-    let entries = list.entries_existing();
+    let list = RecentList::load(dir.path());
+    let entries = list.existing_entries();
     assert_eq!(entries.len(), MAX_RECENT_ENTRIES);
     assert_eq!(entries[0].path, path);
     assert_eq!(entries[0].position, 30.0);
@@ -60,7 +60,7 @@ fn canonicalizes_existing_paths_for_touch_and_load() {
 }
 
 #[test]
-fn missing_files_are_pruned_and_clear_persists_atomically() {
+fn missing_files_are_hidden_but_kept_and_clear_persists_atomically() {
     let dir = tempfile::tempdir().unwrap();
     let mut list = RecentList::load(dir.path());
     let file = dir.path().join("exists.mkv");
@@ -69,11 +69,16 @@ fn missing_files_are_pruned_and_clear_persists_atomically() {
     list.touch(&dir.path().join("missing.mkv"), 0.0, 0.0);
     list.touch(dir.path(), 0.0, 0.0);
     assert_eq!(list.entries().len(), 3);
-    assert_eq!(list.entries_existing().len(), 1);
+    assert_eq!(list.existing_entries().len(), 1);
+    assert_eq!(
+        list.entries().len(),
+        3,
+        "an unmounted drive keeps its history"
+    );
     list.save().unwrap();
     let mut list = RecentList::load(dir.path());
-    assert_eq!(list.entries.len(), 1);
-    assert_eq!(list.entries[0].path, file);
+    assert_eq!(list.entries.len(), 3);
+    assert_eq!(list.existing_entries()[0].path, file);
     list.clear();
     list.save().unwrap();
     assert!(RecentList::load(dir.path()).entries.is_empty());
@@ -173,4 +178,93 @@ fn continue_watching_skips_finished_files_and_stops_at_five() {
         .map(|e| e.path.to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["0.mkv", "2.mkv", "3.mkv", "4.mkv", "5.mkv"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_that_is_not_text_does_not_stop_the_list_from_saving() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.touch(Path::new("/media/good.mkv"), 1.0, 10.0);
+    list.touch(
+        Path::new(std::ffi::OsStr::from_bytes(b"/media/bad-\xff.mkv")),
+        2.0,
+        10.0,
+    );
+    list.touch(Path::new("/media/other.mkv"), 3.0, 10.0);
+    list.save().unwrap();
+    let reloaded = RecentList::load(dir.path());
+    let names: Vec<_> = reloaded.entries().iter().map(|e| e.path.clone()).collect();
+    assert_eq!(
+        names,
+        [Path::new("/media/other.mkv"), Path::new("/media/good.mkv")]
+    );
+}
+
+#[test]
+fn corrupt_file_is_kept_as_bad_and_one_bad_entry_loses_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(RECENT_FILE);
+    std::fs::write(&file, "[ not json").unwrap();
+    let list = RecentList::load(dir.path());
+    assert!(list.entries().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("recent.json.bad")).unwrap(),
+        "[ not json"
+    );
+    let text = r#"[{"path":"/a.mkv","position":1.0,"duration":2.0,"opened_at":5},{"path":7}]"#;
+    std::fs::write(&file, text).unwrap();
+    let list = RecentList::load(dir.path());
+    assert_eq!(list.entries().len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("recent.json.bad")).unwrap(),
+        text
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_is_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(RECENT_FILE);
+    let text = r#"[{"path":"/a.mkv","position":1.0,"duration":2.0,"opened_at":5}]"#;
+    std::fs::write(&file, text).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        return; // running as root: the file stays readable
+    }
+    let mut list = RecentList::load(dir.path());
+    list.touch(Path::new("/b.mkv"), 0.0, 0.0);
+    assert!(list.save().is_err());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn two_instances_keep_each_others_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut seed = RecentList::load(dir.path());
+    seed.touch(Path::new("/m/old.mkv"), 1.0, 9.0);
+    seed.touch(Path::new("/m/gone.mkv"), 1.0, 9.0);
+    seed.save().unwrap();
+    let mut a = RecentList::load(dir.path());
+    let mut b = RecentList::load(dir.path());
+    a.touch(Path::new("/m/a.mkv"), 2.0, 9.0);
+    a.save().unwrap();
+    b.touch(Path::new("/m/b.mkv"), 3.0, 9.0);
+    b.save().unwrap();
+    let all: Vec<_> = RecentList::load(dir.path())
+        .entries()
+        .iter()
+        .map(|e| e.path.to_string_lossy().into_owned())
+        .collect();
+    assert!(all.contains(&"/m/a.mkv".to_string()), "{all:?}");
+    assert!(all.contains(&"/m/b.mkv".to_string()), "{all:?}");
+    assert_eq!(all.len(), 4);
+    let mut c = RecentList::load(dir.path());
+    c.clear();
+    c.save().unwrap();
+    assert!(RecentList::load(dir.path()).entries().is_empty());
 }

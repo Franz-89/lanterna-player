@@ -1,7 +1,8 @@
 //! Minimal XML handling: enough to read UPnP descriptions and SOAP messages (no DTD, no validation).
 //! Element names are matched without their namespace prefix.
 
-/// Escapes text for an element body or an attribute value.
+/// Escapes text for an element body or an attribute value. Control characters that XML 1.0 cannot
+/// carry (the TV rejects the whole document) are dropped.
 pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
@@ -11,6 +12,8 @@ pub(crate) fn escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if c.is_control() && (c as u32) < 0x20 => {}
             c => out.push(c),
         }
     }

@@ -12,13 +12,46 @@ use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::util::Rect;
 use lanterna_kit::window::{client_size, forward_control_event};
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// The dialogs open on each owner window: (owner, number of dialogs, owner was enabled before the first
+/// one). Dialogs on one owner come from different worker threads, so the owner is disabled by the first
+/// and enabled again only when the last one closes, and only if it was enabled before.
+static OWNERS: Mutex<Vec<(isize, u32, bool)>> = Mutex::new(Vec::new());
+
+/// Registers a dialog on `owner`; `enabled` is the owner's state now. True for the first dialog, which
+/// is the one that disables the owner.
+pub(crate) fn owner_enter(owner: isize, enabled: bool) -> bool {
+    let mut owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = owners.iter_mut().find(|e| e.0 == owner) {
+        entry.1 += 1;
+        false
+    } else {
+        owners.push((owner, 1, enabled));
+        true
+    }
+}
+
+/// Unregisters a dialog of `owner`. True when it was the last one and the owner was enabled before the
+/// first: then the owner is enabled again.
+pub(crate) fn owner_leave(owner: isize) -> bool {
+    let mut owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(at) = owners.iter().position(|e| e.0 == owner) else {
+        return false;
+    };
+    owners[at].1 -= 1;
+    if owners[at].1 == 0 {
+        owners.remove(at).2
+    } else {
+        false
+    }
+}
 
 pub(crate) struct Dialog {
     pub(crate) hwnd: HWND,
@@ -41,8 +74,8 @@ pub(crate) struct Dialog {
     /// The state of the check box at close, saved before the native control is destroyed.
     pub(crate) ticked: bool,
     pub(crate) was_foreground: bool,
-    /// The owner was enabled before the dialog disabled it: only then is it enabled again.
-    pub(crate) owner_was_enabled: bool,
+    /// The dialog is counted in the owner gate: it must leave it once, when it closes.
+    pub(crate) owner_held: bool,
     /// Set by whoever asked when the question is no longer wanted (the run it belongs to was stopped):
     /// the dialog closes without an answer.
     pub(crate) withdrawn: Option<Arc<AtomicBool>>,
@@ -168,16 +201,16 @@ impl Dialog {
 /// Ends the dialog: the owner is enabled again first, so that it takes the activation back.
 pub(crate) fn close_with(hwnd: HWND, chosen: Option<usize>) {
     // SAFETY: plain queries and calls on the dialog's own windows.
-    let Some((owner, enable)) = with_dialog(|d| {
+    let Some((owner, held)) = with_dialog(|d| {
         d.chosen = chosen;
         d.ticked = d.check.as_ref().is_some_and(CheckBox::ticked);
         d.was_foreground = unsafe { GetForegroundWindow() } == hwnd;
-        (d.owner, d.owner_was_enabled)
+        (d.owner, std::mem::take(&mut d.owner_held))
     }) else {
         return;
     };
     unsafe {
-        if enable {
+        if held && owner_leave(owner.0 as isize) {
             let _ = EnableWindow(owner, true);
         }
         let _ = DestroyWindow(hwnd);

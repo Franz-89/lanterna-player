@@ -9,7 +9,7 @@ fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
         .collect();
     assert_eq!(
         line.join(" "),
-        "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
+        "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 -np 1 --no-webui"
     );
     let dir = tempfile::tempdir().unwrap();
     let engine = Some(&catalog::LLAMA_SERVER);

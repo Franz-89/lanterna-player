@@ -267,6 +267,7 @@ impl Inner {
                 {
                     eprintln!("lanterna: cannot turn the video back on: {e}");
                 }
+                self.redraw_pending.store(false, Ordering::Release);
                 self.schedule_render();
                 (self.hooks.attached)();
             }
@@ -386,8 +387,10 @@ impl Inner {
         let buffer = targets.buffer(index);
         let builder = builder(&self.picture.display(), &buffer.memory);
         let held = buffer.hold();
+        let released = Arc::new(AtomicBool::new(false));
         let release = Release {
             held: held.clone(),
+            released: released.clone(),
             frame: self.frame.clone().into(),
             starved: self.starved.clone(),
         };
@@ -395,8 +398,9 @@ impl Inner {
         // ring frees no memory (descriptors included) that is still counted.
         let texture =
             unsafe { builder.build_with_release_func(move || release.run()) }.map_err(|e| {
-                // No texture, so GTK will never call the release function.
-                held.fetch_sub(1, Ordering::AcqRel);
+                // No texture, so GTK should not call the release function; if it does anyway,
+                // the count is lowered only once.
+                release_hold(&held, &released);
                 format!("GTK refuses the buffer: {e}")
             })?;
 
@@ -419,6 +423,9 @@ impl Inner {
     }
 
     fn release(&self) {
+        // The idle draw that would have cleared it may never run now (its handler is gone): a
+        // flag left set would make every later `schedule_render` return at once.
+        self.redraw_pending.store(false, Ordering::Release);
         self.picture.set_paintable(None::<&gdk::Paintable>);
         let context = self.context.borrow_mut().take();
         let Some(context) = context else { return };
@@ -471,18 +478,28 @@ fn builder(display: &gdk::Display, memory: &Memory) -> gdk::DmabufTextureBuilder
     builder
 }
 
+/// Lowers the buffer's user count once, however many times it is asked.
+fn release_hold(held: &AtomicIsize, released: &AtomicBool) {
+    if !released.swap(true, Ordering::AcqRel) {
+        held.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// What GTK's release function does, on whatever thread GTK runs it: one user less for the
 /// buffer (the memory itself is freed later, on the main thread), and a redraw if the ring had no
 /// free buffer.
 struct Release {
     held: Arc<AtomicIsize>,
+    /// Set by the first lowering of `held`, so that a texture that failed to build and GTK's
+    /// release function cannot both lower it.
+    released: Arc<AtomicBool>,
     frame: SendWeakRef<VideoFrame>,
     starved: Arc<AtomicBool>,
 }
 
 impl Release {
     fn run(self) {
-        self.held.fetch_sub(1, Ordering::AcqRel);
+        release_hold(&self.held, &self.released);
         if self.starved.swap(false, Ordering::AcqRel) {
             redraw_later(self.frame);
         }
@@ -518,5 +535,19 @@ impl RenderHost for Host {
             return;
         }
         redraw_later(self.frame.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hold_is_lowered_once() {
+        let held = AtomicIsize::new(1);
+        let released = AtomicBool::new(false);
+        release_hold(&held, &released);
+        release_hold(&held, &released);
+        assert_eq!(held.load(Ordering::Acquire), 0);
     }
 }

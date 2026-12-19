@@ -83,6 +83,31 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
+/// What this version could not understand in the settings file, kept so that a save writes it back.
+/// Opening the file in an older version and going back to a newer one then loses nothing. Not part
+/// of the file format itself, and two settings are equal whatever they carry.
+#[derive(Debug, Clone, Default)]
+pub struct Preserved {
+    /// Keys this version does not know, as they were in the file.
+    unknown: toml::Table,
+    /// Keys whose value did not fit: the raw value, and the default that replaced it (`None` when
+    /// the key is absent by default). The raw value is written back unless the user changed that
+    /// setting since.
+    dropped: Vec<(String, toml::Value, Option<toml::Value>)>,
+}
+
+impl PartialEq for Preserved {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Preserved {
+    fn is_empty(&self) -> bool {
+        self.unknown.is_empty() && self.dropped.is_empty()
+    }
+}
+
 /// Application settings. Missing keys take their defaults, unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -146,6 +171,9 @@ pub struct Settings {
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowGeometry>,
+    /// Parts of the file this version did not understand, written back by [`Settings::save`].
+    #[serde(skip)]
+    pub preserved: Preserved,
 }
 
 impl Default for Settings {
@@ -189,6 +217,7 @@ impl Settings {
             cast_known_tvs: Vec::new(),
             translation_cpu_check: None,
             window: None,
+            preserved: Preserved::default(),
         }
     }
 }
@@ -217,8 +246,19 @@ impl Settings {
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
         let path = dir.join(SETTINGS_FILE);
         match std::fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str::<Settings>(&text) {
-                Ok(s) => Ok(s),
+            Ok(text) => match Settings::parse_lenient(&text, language) {
+                Ok((s, dropped)) => {
+                    if !dropped.is_empty() {
+                        // The file is left as it is: a save writes those values back (see
+                        // `Preserved`), so another version still finds them.
+                        log::warn!(
+                            "settings file {}: using defaults for {}",
+                            path.display(),
+                            dropped.join(", ")
+                        );
+                    }
+                    Ok(s)
+                }
                 Err(e) => {
                     log::warn!("invalid settings file {}: {e}", path.display());
                     let _ = std::fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
@@ -236,10 +276,85 @@ impl Settings {
         }
     }
 
+    /// Reads settings text without letting one bad value reset the rest. A file that is not TOML
+    /// at all is an error. Otherwise each key is applied on top of the defaults for `language`, and
+    /// a key whose value does not fit (a wrong type, or a choice written by a newer version) is
+    /// left at its default; the names of those keys are returned.
+    pub fn parse_lenient(
+        text: &str,
+        language: Option<&str>,
+    ) -> std::result::Result<(Settings, Vec<String>), toml::de::Error> {
+        if let Ok(settings) = toml::from_str::<Settings>(text) {
+            return Ok((settings, Vec::new()));
+        }
+        let file: toml::Table = toml::from_str(text)?;
+        let defaults = Settings::for_language(language);
+        let Ok(toml::Value::Table(mut merged)) = toml::Value::try_from(&defaults) else {
+            return Ok((defaults, file.keys().cloned().collect()));
+        };
+        let mut dropped = Vec::new();
+        let mut preserved = Preserved::default();
+        for (key, value) in file {
+            let mut trial = merged.clone();
+            trial.insert(key.clone(), value.clone());
+            let Ok(parsed) = toml::Value::Table(trial.clone()).try_into::<Settings>() else {
+                preserved
+                    .dropped
+                    .push((key.clone(), value, merged.get(&key).cloned()));
+                dropped.push(key);
+                continue;
+            };
+            // A key that does not come back when the settings are written is not one of ours.
+            let known = matches!(
+                toml::Value::try_from(&parsed),
+                Ok(toml::Value::Table(t)) if t.contains_key(&key)
+            );
+            if known {
+                merged = trial;
+            } else {
+                preserved.unknown.insert(key, value);
+            }
+        }
+        let mut settings = toml::Value::Table(merged)
+            .try_into::<Settings>()
+            .unwrap_or(defaults);
+        settings.preserved = preserved;
+        Ok((settings, dropped))
+    }
+
+    /// The file text: the settings, plus what [`Preserved`] holds. Unknown keys go back as they
+    /// were; a key whose value did not fit goes back raw unless the user changed it since.
+    fn to_toml(&self) -> Result<String> {
+        let err = |e: toml::ser::Error| CoreError::Settings(e.to_string());
+        if self.preserved.is_empty() {
+            return toml::to_string_pretty(self).map_err(err);
+        }
+        let toml::Value::Table(mut table) = toml::Value::try_from(self).map_err(err)? else {
+            return toml::to_string_pretty(self).map_err(err);
+        };
+        for (key, raw) in &self.preserved.unknown {
+            table.entry(key.clone()).or_insert_with(|| raw.clone());
+        }
+        for (key, raw, substituted) in &self.preserved.dropped {
+            if table.get(key) == substituted.as_ref() {
+                table.insert(key.clone(), raw.clone());
+            }
+        }
+        toml::to_string_pretty(&table).map_err(err)
+    }
+
     /// Writes `<dir>/settings.toml` atomically (temporary file, then rename).
     pub fn save(&self, dir: &Path) -> Result<()> {
-        let text = toml::to_string_pretty(self).map_err(|e| CoreError::Settings(e.to_string()))?;
-        write_atomic(&dir.join(SETTINGS_FILE), text.as_bytes())
+        let text = self.to_toml()?;
+        let path = dir.join(SETTINGS_FILE);
+        // A file that exists but cannot be read may hold settings that failed to load: do not
+        // replace it with this session's defaults.
+        if let Err(e) = std::fs::File::open(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        write_atomic(&path, text.as_bytes())
     }
 }
 

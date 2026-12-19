@@ -4,7 +4,7 @@ use crate::app::integrations;
 use crate::app::{
     App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH,
     TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT,
-    TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action,
+    TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action,
 };
 use crate::draw::Ui;
 use crate::draw::anim::Animator;
@@ -34,6 +34,7 @@ impl App {
             settings,
             config_dir,
             data_dir,
+            thumb_dir,
             speech_dirs,
             libmpv,
             engine,
@@ -51,7 +52,7 @@ impl App {
             config_dir,
             data_dir: data_dir.clone(),
             libmpv,
-            thumb_dir: data_dir.join("thumbnails"),
+            thumb_dir,
             registry_auto_update: OnceCell::new(),
             startup_version_checked: false,
             update_checked: false,
@@ -61,6 +62,7 @@ impl App {
             events,
             ui: None,
             rebuild_pending: false,
+            rebuild_attempts: 0,
             needs_commit: false,
             dirty_bar: true,
             dirty_empty: true,
@@ -116,6 +118,7 @@ impl App {
             drag: Drag::None,
             press: None,
             ignore_next_up: false,
+            wheel_rest: Default::default(),
             focus: None,
             scrub: None,
             seek_shown: None,
@@ -179,9 +182,24 @@ impl App {
         self.ui = None;
         let client = self.client();
         match Ui::new(self.hwnd, self.scale, client) {
-            Ok(ui) => self.ui = Some(ui),
+            Ok(ui) => {
+                self.ui = Some(ui);
+                self.rebuild_attempts = 0;
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_REBUILD);
+                }
+            }
             Err(e) => {
-                log::error!("cannot rebuild the UI layer: {e}");
+                // The GPU may still be resetting (typical right after a resume): try again later.
+                let delay = rebuild_retry_delay_ms(self.rebuild_attempts);
+                log::error!("cannot rebuild the UI layer ({e}); retrying in {delay} ms");
+                self.rebuild_pending = true;
+                self.rebuild_attempts = self.rebuild_attempts.saturating_add(1);
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_REBUILD, delay, None);
+                }
                 return;
             }
         }
@@ -195,7 +213,31 @@ impl App {
         if self.empty_visible() {
             self.sync_recent_view();
         }
+        // The new layer has no panel: close whatever the app believed was open, so both agree.
+        self.close_settings();
         self.redraw_all();
+    }
+
+    /// The retry timer of a failed rebuild.
+    pub fn on_rebuild_timer(&mut self) {
+        if self.rebuild_pending {
+            self.rebuild_ui();
+        } else {
+            // SAFETY: plain timer call on our own window.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_REBUILD);
+            }
+        }
+    }
+
+    /// The system resumed from sleep or the displays changed: draw once so a lost graphics device is
+    /// noticed now instead of at the next input.
+    pub fn on_display_or_power_change(&mut self) {
+        self.dirty_bar = true;
+        self.dirty_empty = true;
+        self.dirty_settings = true;
+        self.needs_commit = true;
+        self.flush();
     }
 
     pub(crate) fn gfx_failed(&mut self, e: windows::core::Error) {
@@ -236,6 +278,7 @@ impl App {
                 TIMER_CAST_TICK,
                 TIMER_CAST_RECAST,
                 TIMER_WORKING,
+                TIMER_REBUILD,
             ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -287,6 +330,7 @@ impl App {
                     TIMER_INTEGRATE,
                     TIMER_UPDATE,
                     TIMER_WORKING,
+                    TIMER_REBUILD,
                 ] {
                     let _ = KillTimer(Some(self.hwnd), id);
                 }
@@ -362,11 +406,41 @@ impl App {
     }
 }
 
+/// Where the thumbnail cache lives: `%LOCALAPPDATA%\Lanterna\thumbnails`, so a roaming profile does not
+/// carry it around. A run with `--profile-dir` keeps it inside the profile.
+pub fn thumbnails_dir(
+    data_dir: &std::path::Path,
+    local_app_data: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    match local_app_data {
+        Some(local) => local.join("Lanterna").join("thumbnails"),
+        None => data_dir.join("thumbnails"),
+    }
+}
+
+/// `%LOCALAPPDATA%` (the non-roaming data folder), when the shell knows it.
+pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: the returned string is copied and freed with CoTaskMemFree.
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.map(std::path::PathBuf::from)
+    }
+}
+
+/// Delay before the next try after `attempts` failed rebuilds in a row: 0.5 s, doubling up to 8 s.
+fn rebuild_retry_delay_ms(attempts: u32) -> u32 {
+    500u32.saturating_mul(1 << attempts.min(4))
+}
+
 fn is_device_lost(code: windows::core::HRESULT) -> bool {
-    // DXGI_ERROR_DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET and D2DERR_RECREATE_TARGET.
+    // DXGI_ERROR_DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET, DRIVER_INTERNAL_ERROR and D2DERR_RECREATE_TARGET.
     matches!(
         code.0 as u32,
-        0x887A0005 | 0x887A0006 | 0x887A0007 | 0x8899000C
+        0x887A0005 | 0x887A0006 | 0x887A0007 | 0x887A0020 | 0x8899000C
     )
 }
 

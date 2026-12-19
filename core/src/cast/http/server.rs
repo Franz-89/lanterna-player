@@ -279,6 +279,43 @@ impl Drop for CastServer {
     }
 }
 
+/// Refusals in flight; above [`MAX_REFUSERS`] a refused connection is just dropped.
+static REFUSERS: AtomicUsize = AtomicUsize::new(0);
+const MAX_REFUSERS: usize = 8;
+
+/// Takes a refuser slot when fewer than `max` are in use.
+pub(super) fn try_acquire(counter: &AtomicUsize, max: usize) -> bool {
+    if counter.fetch_add(1, Ordering::SeqCst) >= max {
+        counter.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    true
+}
+
+/// Gives the slot back when the refuser thread ends (or never starts).
+struct RefuserSlot;
+
+impl Drop for RefuserSlot {
+    fn drop(&mut self) {
+        REFUSERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Refuses on a short-lived thread, so a slow or hostile client never holds the accept loop. At most
+/// [`MAX_REFUSERS`] run at once; beyond that the connection is closed without an answer.
+fn refuse_in_background(stream: TcpStream, status: u16) {
+    if !try_acquire(&REFUSERS, MAX_REFUSERS) {
+        return;
+    }
+    let slot = RefuserSlot;
+    let _ = thread::Builder::new()
+        .name("cast-http-refuse".into())
+        .spawn(move || {
+            let _slot = slot;
+            refuse(stream, status);
+        });
+}
+
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
     for conn in listener.incoming() {
         if inner.stopping.load(Ordering::SeqCst) {
@@ -288,6 +325,7 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
             Ok(s) => s,
             Err(e) => {
                 log::debug!("cast http accept failed: {e}");
+                thread::sleep(ACCEPT_ERROR_PAUSE);
                 continue;
             }
         };
@@ -297,14 +335,14 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         if !peer_allowed(&inner.allowed, peer.ip()) {
             log::warn!("cast http: refused connection from {} (403)", peer.ip());
-            refuse(stream, 403);
+            refuse_in_background(stream, 403);
             continue;
         }
         inner.requests.fetch_add(1, Ordering::SeqCst);
         if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             inner.active.fetch_sub(1, Ordering::SeqCst);
             log::warn!("cast http: too many connections, {} gets 503", peer.ip());
-            refuse(stream, 503);
+            refuse_in_background(stream, 503);
             continue;
         }
         let id = inner.next_id.fetch_add(1, Ordering::SeqCst);

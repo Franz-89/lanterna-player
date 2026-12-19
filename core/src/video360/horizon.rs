@@ -47,6 +47,11 @@ pub const ONE_G_BAND: f64 = 0.1;
 /// Shortest span of samples that makes a track.
 const MIN_SPAN: f64 = 2.0 * GRID_STEP;
 
+/// Most grid entries one track may have (2 million: 5.5 hours at [`GRID_STEP`]). The grid spans
+/// the first to the last sample, and those timestamps come from the file: a damaged or crafted
+/// one must not be able to ask for gigabytes.
+const MAX_GRID_LEN: f64 = 2_000_000.0;
+
 /// The camera's up direction (a unit vector in the frame of the 360 view) over time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpTrack {
@@ -110,6 +115,9 @@ pub(crate) fn fuse_with(samples: &[ImuSample], tau: f64) -> Option<UpTrack> {
     if !(first.is_finite() && last.is_finite() && last - first >= MIN_SPAN)
         || samples.iter().any(|s| !s.t.is_finite())
     {
+        return None;
+    }
+    if (last - first) / GRID_STEP >= MAX_GRID_LEN {
         return None;
     }
     let n = ((last - first) / GRID_STEP).floor() as usize + 1;

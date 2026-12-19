@@ -174,7 +174,7 @@ fn read_exact_capped<R: Read>(
     out: &mut Vec<u8>,
     len: usize,
 ) -> Result<(), SpeechError> {
-    if out.len() + len > MAX_BODY_BYTES {
+    if len > MAX_BODY_BYTES.saturating_sub(out.len()) {
         return Err(SpeechError::Http("body too large".into()));
     }
     let start = out.len();

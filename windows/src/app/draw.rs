@@ -34,7 +34,8 @@ impl App {
 
     /// Draws what changed and commits the composition once.
     pub fn flush(&mut self) {
-        if self.rebuild_pending {
+        // After a failed rebuild the retry timer decides when to try again.
+        if self.rebuild_pending && self.rebuild_attempts == 0 {
             self.rebuild_ui();
         }
         self.sync_working();

@@ -61,18 +61,19 @@ struct FeedState {
     /// A generation is alive; `key` names its cache entry once it knows it.
     running: bool,
     key: Option<String>,
+    /// Stretches of generated text that were thrown away to be transcribed again (the entry's key and
+    /// the range), oldest first. Kept across runs: a translation counts how many it has seen.
+    redone: Vec<(String, f64, f64)>,
 }
 
 impl Feed {
     /// A generation run begins (its entry is not known yet). The number identifies the run.
     pub fn started(&self) -> u64 {
         let mut s = lock(&self.state);
-        *s = FeedState {
-            version: s.version + 1,
-            run: s.run + 1,
-            running: true,
-            key: None,
-        };
+        s.version += 1;
+        s.run += 1;
+        s.running = true;
+        s.key = None;
         self.changed.notify_all();
         s.run
     }
@@ -101,6 +102,37 @@ impl Feed {
             s.version += 1;
             self.changed.notify_all();
         }
+    }
+
+    /// The generation threw away the text of `ranges` of the entry `key` and will transcribe them
+    /// again (it settled the spoken language). A translation of that text must translate them again too.
+    pub fn redone(&self, key: &str, ranges: &[(f64, f64)]) {
+        if ranges.is_empty() {
+            return;
+        }
+        let mut s = lock(&self.state);
+        s.redone
+            .extend(ranges.iter().map(|&(a, b)| (key.to_string(), a, b)));
+        s.version += 1;
+        self.changed.notify_all();
+    }
+
+    /// How many ranges have been reported by [`Self::redone`] so far.
+    pub fn redone_len(&self) -> usize {
+        lock(&self.state).redone.len()
+    }
+
+    /// The ranges of the entry `key` reported after the first `seen`, and the new count to pass next time.
+    pub fn redone_since(&self, seen: usize, key: &str) -> (Vec<(f64, f64)>, usize) {
+        let s = lock(&self.state);
+        let ranges = s
+            .redone
+            .iter()
+            .skip(seen)
+            .filter(|(k, _, _)| k == key)
+            .map(|&(_, a, b)| (a, b))
+            .collect();
+        (ranges, s.redone.len())
     }
 
     pub fn version(&self) -> u64 {

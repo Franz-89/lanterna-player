@@ -128,10 +128,19 @@ pub fn extract_chunk_cancellable(
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = spawn(&mut cmd).map_err(|e| {
         ExtractError::Failed(format!("cannot run {}: {e}", request.ffmpeg.display()))
     })?;
+    // What ffmpeg complains about, for the log; read to the end so that it never blocks on a full pipe.
+    let diagnostics = child.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut err).take(64 * 1024).read_to_end(&mut text);
+            let _ = io::copy(&mut err, &mut io::sink());
+            text
+        })
+    });
     let mut out = child
         .stdout
         .take()
@@ -162,8 +171,16 @@ pub fn extract_chunk_cancellable(
         }
     };
     let wav = reader.join().unwrap_or_default();
+    let complaint = diagnostics
+        .and_then(|d| d.join().ok())
+        .map(|text| first_line(&text))
+        .unwrap_or_default();
     if !status.success() {
-        return Err(ExtractError::Failed(format!("ffmpeg failed ({status})")));
+        return Err(ExtractError::Failed(if complaint.is_empty() {
+            format!("ffmpeg failed ({status})")
+        } else {
+            format!("ffmpeg failed ({status}): {complaint}")
+        }));
     }
     // A WAV header alone is 44 bytes.
     if wav.len() <= 44 {
@@ -171,6 +188,16 @@ pub fn extract_chunk_cancellable(
     } else {
         Ok(wav)
     }
+}
+
+/// The first non-empty line of what a program printed, cut to a length that suits a log line.
+fn first_line(text: &[u8]) -> String {
+    String::from_utf8_lossy(text)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| l.chars().take(200).collect())
+        .unwrap_or_default()
 }
 
 /// Silence after which whisper-server is stopped, seconds.
@@ -200,7 +227,8 @@ pub fn server_args(model: &Path, port: u16, threads: u32, cpu_only: bool) -> Vec
 
 /// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: on the graphics
 /// card, every layer offloaded; on the processor, no offloading (`-ngl 0 --device none`) and the
-/// given thread count; always a context for a batch of ten lines and no web page.
+/// given thread count; always a context for a batch of ten lines (one slot, so the context is not shared between parallel
+/// requests whatever the build's default) and no web page.
 pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "-m".into(),
@@ -212,7 +240,7 @@ pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -
     ];
     match placement {
         Placement::Gpu => {
-            args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from))
+            args.extend(["-ngl", "99", "-c", "4096", "-np", "1", "--no-webui"].map(OsString::from))
         }
         Placement::Cpu => args.extend(
             [
@@ -224,6 +252,8 @@ pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -
                 threads.to_string().as_str(),
                 "-c",
                 "4096",
+                "-np",
+                "1",
                 "--no-webui",
             ]
             .map(OsString::from),

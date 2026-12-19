@@ -16,6 +16,11 @@ use crate::menus::menu::{self, Action, Anchor, Entry, MenuState, TrackItem};
 use crate::strings::{self, Key};
 use crate::window;
 
+/// True when `tracks` holds a track of this kind with this id.
+fn track_listed(tracks: &[Track], kind: TrackKind, id: i64) -> bool {
+    tracks.iter().any(|t| t.kind == kind && t.id == id)
+}
+
 impl App {
     fn post_menu_request(&mut self, anchor: Anchor) {
         self.pending_menu = Some(anchor);
@@ -182,8 +187,18 @@ impl App {
         self.flush();
     }
 
+    /// True when the current file has a track of this kind and id. The menu runs a modal loop in which the
+    /// playlist can move on, so an id picked from the menu may belong to the previous file.
+    fn has_track(&self, kind: TrackKind, id: i64) -> bool {
+        self.info
+            .as_ref()
+            .is_some_and(|info| track_listed(&info.tracks, kind, id))
+    }
+
     fn on_menu_action(&mut self, action: Action) {
         match action {
+            Action::Audio(id) if !self.has_track(TrackKind::Audio, id) => {}
+            Action::Subtitle(Some(id)) if !self.has_track(TrackKind::Subtitle, id) => {}
             Action::Audio(id) => {
                 self.st.audio_track = Some(id);
                 self.engine.run("audio track", move |p| p.select_audio(id));
@@ -266,3 +281,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

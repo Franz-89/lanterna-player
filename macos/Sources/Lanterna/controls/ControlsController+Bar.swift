@@ -83,6 +83,11 @@ extension ControlsController {
         let volume = (fraction * 100).rounded()
         localState.volume = volume
         player?.setVolume(volume)
+        // Moving the slider unmutes, like the keys and the wheel (all three apps).
+        if localState.muted && volume > 0 {
+            localState.muted = false
+            player?.setMuted(false)
+        }
         syncBar()
         osd(Strings.volume(volume), announce: !volumeDragging)
     }

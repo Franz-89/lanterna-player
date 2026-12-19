@@ -129,6 +129,10 @@ pub(super) fn be_i32(b: &[u8], at: usize) -> Option<i32> {
     be32(b, at).map(|v| v as i32)
 }
 
+/// Smallest coverage, degrees, the 360 shader accepts (its `eq_cov_h`/`eq_cov_v` minimum); a
+/// smaller one in a file is nonsense and counts as the full sphere.
+const MIN_COVERAGE: f64 = 10.0;
+
 /// Builds the result for a spherical video; flat results become `None`.
 pub(super) fn finish(
     kind: ProjectionKind,
@@ -147,7 +151,7 @@ pub(super) fn finish(
         }
     };
     let cov = |v: f64, full: f64| {
-        if v.is_finite() && v >= 1.0 && v <= full {
+        if v.is_finite() && v >= MIN_COVERAGE && v <= full {
             v
         } else {
             full

@@ -43,6 +43,7 @@ const GBM_BO_USE_RENDERING: u32 = 1 << 2;
 
 // EGL.
 const EGL_NONE: i32 = 0x3038;
+const EGL_SUCCESS: i32 = 0x3000;
 const EGL_EXTENSIONS: i32 = 0x3055;
 const EGL_WIDTH: i32 = 0x3057;
 const EGL_HEIGHT: i32 = 0x3056;

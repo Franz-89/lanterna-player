@@ -121,6 +121,7 @@ impl Shared {
         f.level_request = None;
         f.seek_flag = false;
         f.eof_notified = false;
+        f.at_end = false;
         if let Some(mut playlist) = playlist {
             // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
             playlist.set_current_path(target);
@@ -316,7 +317,15 @@ impl Shared {
             (f.generation, f.detect.take())
         };
         let detected = detect
-            .and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok())
+            .and_then(|rx| {
+                let r = rx.recv_timeout(DETECT_TIMEOUT);
+                if matches!(r, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                    log::warn!(
+                        "360 detection took longer than {DETECT_TIMEOUT:?}; playing as flat video"
+                    );
+                }
+                r.ok()
+            })
             .flatten();
         let mut f = lock(&self.file);
         if f.generation != generation {

@@ -12,6 +12,12 @@ pub(super) const ROWS_Y: f32 = 134.0;
 pub(super) const ROW_PITCH: f32 = 46.0;
 pub(super) const BOTTOM_PAD: f32 = 6.0;
 
+/// The focused part (0 is the button, `n` is row `n - 1`) kept inside the `rows` shown now: a
+/// window that shrank after the focus moved must not leave it on a row that is gone.
+pub fn clamp_focus(item: usize, rows: usize) -> usize {
+    item.min(rows)
+}
+
 /// How many of `entries` rows fit in a window of this size; 0 shows the plain start screen.
 pub fn visible_rows(client: (f32, f32), entries: usize) -> usize {
     let room = client.1 - 16.0 - ROWS_Y - BOTTOM_PAD;

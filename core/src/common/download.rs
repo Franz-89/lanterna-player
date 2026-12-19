@@ -54,7 +54,10 @@ pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
 /// The address a redirect from `current` to `location` leads to; only `https` is allowed, whatever
 /// the first address was.
 fn redirect_target(current: &str, location: &str) -> Result<String, FetchError> {
-    let absolute = if location.starts_with('/') {
+    let absolute = if let Some(rest) = location.strip_prefix("//") {
+        // Protocol-relative: another host, same scheme (only https passes below).
+        format!("https://{rest}")
+    } else if location.starts_with('/') {
         let scheme_end = current.find("://").map_or(0, |i| i + 3);
         let host_end = current[scheme_end..]
             .find('/')
@@ -242,6 +245,10 @@ pub fn fetch_verified(
             }
         }
         file.flush().map_err(|e| FetchError::Disk(e.to_string()))?;
+        // On disk before the rename publishes it: after a power cut a file of the right size must
+        // not hold zero-filled blocks.
+        file.sync_all()
+            .map_err(|e| FetchError::Disk(e.to_string()))?;
         drop(file);
         if done != size || hasher.finalize().as_slice() != expected {
             return Err(FetchError::Corrupt);

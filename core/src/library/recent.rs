@@ -1,12 +1,14 @@
 //! Recently opened media, stored in `<data dir>/recent.json` alongside the resume table.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::common::util::{
-    canonical_media_path, normalize_media_separators, now_secs, write_atomic,
+    StateFile, canonical_media_path, normalize_media_separators, now_secs, read_state_file,
+    set_aside_bad, write_atomic,
 };
 use crate::error::{CoreError, Result};
 
@@ -29,9 +31,34 @@ pub struct RecentEntry {
 pub struct RecentList {
     path: PathBuf,
     entries: Vec<RecentEntry>,
+    /// Keys that were in the file when it was read: one missing from memory now was removed by
+    /// this session, one that is only on disk was added by another running instance.
+    loaded_keys: HashSet<OsString>,
+    /// The file exists but could not be read: saving would replace it with what is in memory.
+    unreadable: bool,
 }
 
-fn recent_key(path: &Path) -> std::ffi::OsString {
+/// Reads the entries of a recent file one by one, so one bad entry does not take the others
+/// down. The flag is true when something could not be understood.
+fn parse_entries(bytes: &[u8]) -> (Vec<RecentEntry>, bool) {
+    let Ok(raw) = serde_json::from_slice::<Vec<serde_json::Value>>(bytes) else {
+        return (Vec::new(), true);
+    };
+    let mut skipped = false;
+    let entries = raw
+        .into_iter()
+        .filter_map(|value| match serde_json::from_value(value) {
+            Ok(entry) => Some(entry),
+            Err(_) => {
+                skipped = true;
+                None
+            }
+        })
+        .collect();
+    (entries, skipped)
+}
+
+fn recent_key(path: &Path) -> OsString {
     let path = canonical_media_path(path).unwrap_or_else(|_| normalize_media_separators(path));
     #[cfg(windows)]
     return path.to_string_lossy().to_lowercase().into();
@@ -118,20 +145,39 @@ pub fn continue_entries(entries: &[RecentEntry], policy: ContinuePolicy) -> Vec<
 
 impl RecentList {
     /// Loads the list from the same profile data directory used by [`crate::ResumeStore::load`].
-    /// A missing or corrupt file gives an empty list. Canonicalization can block on network paths.
+    /// A missing file gives an empty list; an entry that cannot be read is skipped (the whole file
+    /// is kept as `recent.json.bad` first). A file that cannot be read at all is left alone:
+    /// nothing is saved over it. Canonicalization can block on network paths.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join(RECENT_FILE);
-        let entries = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<RecentEntry>>(&bytes).ok())
-            .unwrap_or_default();
+        let mut unreadable = false;
+        let entries = match read_state_file(&path) {
+            StateFile::Missing => Vec::new(),
+            StateFile::Unreadable => {
+                unreadable = true;
+                Vec::new()
+            }
+            StateFile::Bytes(bytes) => {
+                let (entries, damaged) = parse_entries(&bytes);
+                if damaged {
+                    log::warn!("{} has unreadable parts; a copy is kept", path.display());
+                    set_aside_bad(&path);
+                }
+                entries
+            }
+        };
         let mut seen = HashSet::new();
-        let entries = entries
+        let entries: Vec<RecentEntry> = entries
             .into_iter()
             .filter(|entry| seen.insert(recent_key(&entry.path)))
             .take(MAX_RECENT_ENTRIES)
             .collect();
-        Self { path, entries }
+        Self {
+            path,
+            entries,
+            loaded_keys: seen,
+            unreadable,
+        }
     }
 
     /// Moves a file to the front, comparing canonical paths when available and ignoring case on
@@ -156,11 +202,15 @@ impl RecentList {
         &self.entries
     }
 
-    /// Drops paths that no longer point to a file and returns the remaining entries.
+    /// The entries whose file still exists, for display. The list itself is left whole: a file on
+    /// a drive that is not connected right now keeps its place and its history.
     /// Call this off the UI thread, since checking a network path can block.
-    pub fn entries_existing(&mut self) -> &[RecentEntry] {
-        self.entries.retain(|entry| entry.path.is_file());
-        &self.entries
+    pub fn existing_entries(&self) -> Vec<RecentEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.path.is_file())
+            .cloned()
+            .collect()
     }
 
     /// Empties the list. Call [`Self::save`] to persist the change.
@@ -168,10 +218,41 @@ impl RecentList {
         self.entries.clear();
     }
 
-    /// Writes the list atomically.
+    /// Writes the list atomically. Files another running instance added since this one loaded
+    /// are kept, and for a file both have, the newest wins. A path that is not valid text cannot
+    /// be written to the file: that entry is left out instead of failing the whole save.
     pub fn save(&self) -> Result<()> {
+        if self.unreadable {
+            return Err(CoreError::Settings(format!(
+                "{} could not be read; it is left as it is",
+                self.path.display()
+            )));
+        }
+        let mut merged = self.entries.clone();
+        if let StateFile::Bytes(bytes) = read_state_file(&self.path) {
+            let mut have: HashSet<OsString> = merged.iter().map(|e| recent_key(&e.path)).collect();
+            for theirs in parse_entries(&bytes).0 {
+                let key = recent_key(&theirs.path);
+                if have.contains(&key) {
+                    if let Some(ours) = merged.iter_mut().find(|e| recent_key(&e.path) == key)
+                        && ours.opened_at < theirs.opened_at
+                    {
+                        *ours = theirs;
+                    }
+                } else if !self.loaded_keys.contains(&key) {
+                    have.insert(key);
+                    merged.push(theirs);
+                }
+            }
+            merged.sort_by_key(|e| std::cmp::Reverse(e.opened_at));
+            merged.truncate(MAX_RECENT_ENTRIES);
+        }
+        let writable: Vec<&RecentEntry> = merged
+            .iter()
+            .filter(|entry| entry.path.to_str().is_some())
+            .collect();
         let bytes =
-            serde_json::to_vec(&self.entries).map_err(|e| CoreError::Settings(e.to_string()))?;
+            serde_json::to_vec(&writable).map_err(|e| CoreError::Settings(e.to_string()))?;
         write_atomic(&self.path, &bytes)
     }
 }

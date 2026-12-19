@@ -13,6 +13,7 @@ use crate::app::{App, TIMER_INTEGRATE};
 use crate::app::single;
 use crate::input::Command;
 use crate::media_session::smtc::{MediaKey, Smtc, Status};
+use crate::platform::sleep_guard::{SleepGuard, hold_for};
 use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
 
@@ -25,6 +26,8 @@ const SEEK_TOLERANCE: f64 = 1.5;
 pub struct Integrations {
     smtc: Option<Smtc>,
     taskbar: Option<Taskbar>,
+    /// Keeps the PC (and, for video, the screen) awake while a file plays.
+    sleep: Option<SleepGuard>,
     started: bool,
     button_created: bool,
     title_sent: Option<String>,
@@ -84,9 +87,9 @@ impl App {
     pub fn on_taskbar_button_created(&mut self) {
         self.integrations.button_created = true;
         if self.integrations.started {
-            if let Some(t) = self.integrations.taskbar.as_mut() {
-                t.invalidate_progress();
-            }
+            // A new taskbar button (Explorer restarted) has no thumbnail buttons: build the whole
+            // toolbar again instead of reusing the one registered for the old button.
+            self.integrations.taskbar = None;
             self.create_taskbar();
             self.sync_integrations();
         }
@@ -108,6 +111,11 @@ impl App {
             return;
         }
         let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
+        let has_video = self.info.as_ref().is_some_and(|i| i.video_width > 0);
+        let want = hold_for(playing, has_video);
+        if self.integrations.sleep.as_ref().map(SleepGuard::hold) != want {
+            self.integrations.sleep = want.map(SleepGuard::new);
+        }
         let (can_previous, can_next) = (self.can_step_file(false), self.can_step_file(true));
         if let Some(t) = self.integrations.taskbar.as_mut() {
             t.update(ThumbState {

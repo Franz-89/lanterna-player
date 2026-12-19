@@ -16,22 +16,25 @@ use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
-    IDC_SIZEALL, LoadCursorW, MINMAXINFO, PostMessageW, PostQuitMessage, SC_MAXIMIZE,
-    SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor, SetWindowPos,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY,
-    WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    IDC_SIZEALL, LoadCursorW, MINMAXINFO, MNC_CLOSE, PBT_APMRESUMEAUTOMATIC, PostMessageW,
+    PostQuitMessage, SC_KEYMENU, SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
+    SendMessageW, SetCursor, SetWindowPos, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
+    WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_GETOBJECT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCHAR,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
 
 use crate::a11y::uia;
 use crate::app::single;
 use crate::app::{
-    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK,
-    TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD,
-    TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED,
-    WM_MENU_REQUEST, WM_RECENT_THUMBS, WM_THUMB, with_app,
+    self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST,
+    TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING,
+    Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_RECENT_THUMBS, WM_THUMB,
+    with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::menus::menu;
@@ -118,6 +121,21 @@ fn call(f: impl FnOnce(&mut app::App)) {
     let _ = with_app(f);
 }
 
+/// Runs `f`; when the state is busy the work is deferred to the end of the running handler, so a
+/// wake-up that clears its own "pending" flag is never lost.
+fn call_or_defer(flag: u32, f: impl FnOnce(&mut app::App)) {
+    if with_app(f) == Err(Unavailable::Busy) {
+        app::defer(flag);
+    }
+}
+
+/// `WM_SYSCOMMAND` with `SC_KEYMENU` and no mnemonic: a bare Alt tap, which would start the
+/// keyboard menu mode and swallow the next keys. Alt+Space (which carries the space) still opens the
+/// system menu.
+fn is_bare_alt_tap(wp: usize, lp: isize) -> bool {
+    (wp as u32 & 0xFFF0) == SC_KEYMENU && lp == 0
+}
+
 pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: every unsafe call below operates on this window with arguments taken from the message.
     unsafe {
@@ -175,6 +193,19 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE =>
             {
                 LRESULT(0)
+            }
+            WM_SYSCOMMAND if is_bare_alt_tap(wp.0, lp.0) => LRESULT(0),
+            // Alt+letter has no menu mnemonic to find: close the (absent) menu instead of beeping.
+            WM_MENUCHAR => LRESULT((MNC_CLOSE as isize) << 16),
+            // Alt+Enter was handled on key down; its character message would beep.
+            WM_SYSCHAR if wp.0 as u16 == VK_RETURN.0 => LRESULT(0),
+            WM_POWERBROADCAST if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+                call(app::App::on_display_or_power_change);
+                LRESULT(1)
+            }
+            WM_DISPLAYCHANGE => {
+                call(app::App::on_display_or_power_change);
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
@@ -234,7 +265,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_CORE => {
-                call(app::App::on_core_events);
+                call_or_defer(DEFER_CORE, app::App::on_core_events);
                 LRESULT(0)
             }
             WM_FILE_PICKED => {
@@ -250,7 +281,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_EXTERNAL_REQUEST => {
-                call(app::App::on_external_requests);
+                call_or_defer(DEFER_EXTERNAL, app::App::on_external_requests);
                 LRESULT(0)
             }
             WM_MENU_REQUEST => {
@@ -300,6 +331,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 match wp.0 {
                     TIMER_ANIM => call(app::App::on_anim_timer),
                     TIMER_WORKING => call(app::App::on_working_timer),
+                    TIMER_REBUILD => call(app::App::on_rebuild_timer),
                     TIMER_IDLE => call(app::App::on_idle_timer),
                     TIMER_CLICK => call(app::App::on_click_timer),
                     TIMER_OSD => call(app::App::on_osd_timer),
@@ -386,7 +418,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {
-                    call(|a| a.on_char(c));
+                    let repeat = lp.0 & (1 << 30) != 0;
+                    call(|a| a.on_char(c, repeat));
                 }
                 LRESULT(0)
             }
@@ -414,8 +447,13 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_CLOSE => {
-                if with_app(app::App::close_requested).is_err() {
-                    let _ = DestroyWindow(hwnd);
+                match with_app(app::App::close_requested) {
+                    Ok(()) => {}
+                    // A handler is running: close right after it, with the usual save.
+                    Err(Unavailable::Busy) => app::defer(DEFER_CLOSE),
+                    Err(Unavailable::NotInstalled) => {
+                        let _ = DestroyWindow(hwnd);
+                    }
                 }
                 LRESULT(0)
             }
@@ -423,11 +461,15 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_QUERYENDSESSION => LRESULT(1),
             WM_ENDSESSION => {
                 if wp.0 != 0 {
-                    let _ = with_app(|a| a.end_session(lp.0 as u32));
+                    let flags = lp.0 as u32;
+                    if with_app(|a| a.end_session(flags)) == Err(Unavailable::Busy) {
+                        app::defer_end_session(flags);
+                    }
                 }
                 LRESULT(0)
             }
             WM_DESTROY => {
+                uia::disconnect(hwnd);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -437,5 +479,20 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bare_alt_tap_is_swallowed() {
+        assert!(is_bare_alt_tap(SC_KEYMENU as usize, 0));
+        // The low four bits of wParam belong to the system.
+        assert!(is_bare_alt_tap(SC_KEYMENU as usize | 0x2, 0));
+        // Alt+Space carries the space as the mnemonic: the system menu must still open.
+        assert!(!is_bare_alt_tap(SC_KEYMENU as usize, 0x20));
+        assert!(!is_bare_alt_tap(0xF020, 0));
     }
 }

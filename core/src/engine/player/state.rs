@@ -15,7 +15,10 @@ pub(super) struct FileCtx {
     /// Resume target just applied; saves are skipped until the position gets there.
     pub(super) guard: Option<(f64, Instant)>,
     pub(super) seek_flag: bool,
+    /// The listener has been told about the end of this file (it hears of the first end only).
     pub(super) eof_notified: bool,
+    /// The file is parked on its last frame: no position is saved until it plays again.
+    pub(super) at_end: bool,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
     pub(super) pending: Option<MediaInfo>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
@@ -162,8 +165,10 @@ pub(super) struct Shared {
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,
     pub(super) sub_style: SubStyle,
-    pub(super) wake: Mutex<bool>,
-    pub(super) wake_cv: Condvar,
+    /// Event-thread wake flag and its condition variable; shared with libmpv's wakeup callback,
+    /// which must not own the rest of the state.
+    pub(super) wake: Arc<Mutex<bool>>,
+    pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
@@ -178,4 +183,42 @@ pub(super) struct Shared {
     pub(super) projection_notice: Mutex<Option<(u64, Projection)>>,
     /// The thread building the continuous level of the current file, if any (one at a time).
     pub(super) level_loader: Mutex<Option<LevelLoader>>,
+}
+
+impl FileCtx {
+    /// Playback reached the end: positions stop being recorded until [`Self::playing_again`].
+    pub(super) fn reached_end(&mut self) {
+        self.at_end = true;
+    }
+
+    /// Playback left the end (a seek back after `keep-open` parked the file there): positions are
+    /// recorded again. `eof_notified` stays set, so the listener still hears of the first end only.
+    pub(super) fn playing_again(&mut self) {
+        self.at_end = false;
+    }
+
+    /// True when the current position must not be recorded.
+    pub(super) fn blocks_resume(&self) -> bool {
+        !self.loaded || self.at_end || self.guard.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_are_recorded_again_after_replaying_a_finished_file() {
+        let mut f = FileCtx {
+            loaded: true,
+            ..FileCtx::default()
+        };
+        assert!(!f.blocks_resume());
+        f.reached_end();
+        f.eof_notified = true;
+        assert!(f.blocks_resume());
+        f.playing_again();
+        assert!(!f.blocks_resume(), "a replay must save its position");
+        assert!(f.eof_notified, "the listener still hears of one end only");
+    }
 }

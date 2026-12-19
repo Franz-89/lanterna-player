@@ -237,12 +237,16 @@ impl Targets {
             }
             // The fence only gets a descriptor once it is submitted.
             (self.gl.flush)();
+            // Cleared first, so that the error read after the call is this call's.
+            (self.egl.get_error)();
             let fd = dup(self.egl.display, sync);
+            let error = (self.egl.get_error)();
             destroy(self.egl.display, sync);
-            if fd < 0 {
-                return false;
+            match fence_fd_outcome(fd, error) {
+                FenceFd::Fd(fd) => OwnedFd::from_raw_fd(fd),
+                FenceFd::Signalled => return true,
+                FenceFd::Failed => return false,
             }
-            OwnedFd::from_raw_fd(fd)
         };
         let request = SyncFile {
             flags: DMA_BUF_SYNC_WRITE,
@@ -362,4 +366,25 @@ pub(super) fn first_render_node() -> Option<CString> {
         .map(|n| CString::new(format!("/dev/dri/renderD{n}")).expect("no NUL in the path"))
         // SAFETY: `path` is NUL-terminated.
         .find(|path| unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::W_OK) } == 0)
+}
+
+/// What `eglDupNativeFenceFDANDROID` gave.
+#[derive(Debug, PartialEq)]
+pub(super) enum FenceFd {
+    Fd(RawFd),
+    /// -1 with no error: the fence had already signalled, so there is nothing to wait for.
+    Signalled,
+    /// -1 with an error: the descriptor could not be made.
+    Failed,
+}
+
+/// Reads the result of the duplication and the `eglGetError` value right after it.
+pub(super) fn fence_fd_outcome(fd: i32, egl_error: i32) -> FenceFd {
+    if fd >= 0 {
+        FenceFd::Fd(fd)
+    } else if egl_error == EGL_SUCCESS {
+        FenceFd::Signalled
+    } else {
+        FenceFd::Failed
+    }
 }

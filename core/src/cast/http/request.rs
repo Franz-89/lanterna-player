@@ -210,6 +210,43 @@ fn is_disconnect(e: &io::Error) -> bool {
     )
 }
 
+/// Writes all of `data`. A write that times out (the TV stopped reading, for example paused) is
+/// tried again until `stall_limit` passes without a single byte going out or the media is cancelled
+/// (cancel also shuts the socket down, which ends a blocked write).
+pub(super) fn write_patiently<W: Write>(
+    out: &mut W,
+    mut data: &[u8],
+    cancel: &AtomicBool,
+    stall_limit: Duration,
+) -> io::Result<()> {
+    let mut stalled_since: Option<Instant> = None;
+    while !data.is_empty() {
+        match out.write(data) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                data = &data[n..];
+                stalled_since = None;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err(e);
+                }
+                if stalled_since.get_or_insert_with(Instant::now).elapsed() >= stall_limit {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Copies at most `len` bytes; returns the bytes sent. A client disconnect is normal (debug log).
 fn copy_body(out: &mut TcpStream, reader: &mut dyn Read, len: u64, cancel: &AtomicBool) -> u64 {
     let mut buf = vec![0u8; BUF_SIZE];
@@ -225,7 +262,7 @@ fn copy_body(out: &mut TcpStream, reader: &mut dyn Read, len: u64, cancel: &Atom
                 break;
             }
         };
-        if let Err(e) = out.write_all(&buf[..n]) {
+        if let Err(e) = write_patiently(out, &buf[..n], cancel, WRITE_STALL_LIMIT) {
             if is_disconnect(&e) {
                 log::debug!("cast http: client disconnected: {e}");
             } else {
