@@ -1,6 +1,6 @@
 [package]
 name = "lanterna-ffi"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 description = "UniFFI bridge exposing lanterna-core to the macOS app (Swift)"
 publish = false

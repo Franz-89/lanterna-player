@@ -212,6 +212,11 @@
   </provides>
 
   <releases>
+    <release version="0.8.0" date="2026-12-19">
+      <description>
+        <p>First release for Windows, macOS and Linux together. Installs and updates come from the signed Flatpak repository at lanternaplayer.com/flatpak; the app ID changed, so earlier test builds must be reinstalled. Screen reader support through Orca, local-only subtitle translation, safer settings, recent files and updates, and many fixes to playback, 360 degree video, casting and subtitles.</p>
+      </description>
+    </release>
     <release version="0.7.1" date="2026-12-18">
       <description>
         <p>First Linux release, as a Flatpak, with the version number of the Windows app.</p>
