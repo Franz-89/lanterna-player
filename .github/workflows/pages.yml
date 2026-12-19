@@ -1,32 +1,126 @@
 name: Deploy site to GitHub Pages
 
+# Deploys site/ and, under /flatpak, the GPG-signed Flatpak repository of the
+# latest published release (built from its .flatpak bundles by
+# linux/flatpak/build-repo.sh, which also checks the signatures). It runs when
+# the site changes and when a release is published (sign-release.ps1 publishes
+# the draft with the owner's token, which fires the release event). A latest
+# release without Linux bundles deploys the site without the repository.
+#
+# Dry run from any branch: Actions > Deploy site > Run workflow with the id of a
+# Release workflow run: its linux-flatpak-* artifacts are used instead of the
+# latest release, nothing is deployed and the built site is kept as an artifact.
 on:
   push:
     branches: [main, initial-development]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+      - "linux/flatpak/build-repo.sh"
+      - "linux/flatpak/lanterna-repo.gpg"
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      bundles_run_id:
+        description: "Dry run: id of a Release workflow run to take the Flatpak bundles from (nothing is deployed)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ inputs.bundles_run_id || 'deploy' }}
   cancel-in-progress: true
+
+env:
+  FLATPAK_GPG_FPR: 68E0187644BFA42C06520C93B92B0CDA0C43446C
+  FLATPAK_BASE_URL: https://lanternaplayer.com/flatpak
+  DRY_RUN_ID: ${{ inputs.bundles_run_id }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+
       - uses: actions/configure-pages@v6
+        if: env.DRY_RUN_ID == ''
+
+      - name: Install Flatpak and OSTree
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak ostree
+
+      - name: Get the Flatpak bundles
+        shell: bash
+        run: |
+          mkdir -p bundles
+          if [ -n "$DRY_RUN_ID" ]; then
+            gh run download "$DRY_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'linux-flatpak-*' --dir dl
+            find dl -name '*.flatpak' -exec mv -t bundles {} +
+          elif tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null); then
+            echo "Latest release: $tag"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.flatpak' --dir bundles || true
+          else
+            echo "No published release yet"
+          fi
+          ls -l bundles
+
+      - name: Import the Flatpak signing key
+        shell: bash
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$FLATPAK_GPG_PRIVATE_KEY" ]; then
+            echo "::error::The FLATPAK_GPG_PRIVATE_KEY secret is missing: the Flatpak repository cannot be signed"
+            exit 1
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+
+      - name: Build the site with the signed Flatpak repository
+        shell: bash
+        run: |
+          cp -r site _site
+          status=0
+          bash linux/flatpak/build-repo.sh --bundles bundles --out _site/flatpak \
+            --url "$FLATPAK_BASE_URL" --key-id "$FLATPAK_GPG_FPR" \
+            --public-key linux/flatpak/lanterna-repo.gpg --gpg-homedir "$GNUPGHOME" --verify || status=$?
+          if [ "$status" = 3 ]; then
+            echo "::notice::The release has no Flatpak bundles: the site is deployed without the Flatpak repository"
+            rm -rf _site/flatpak
+          elif [ "$status" != 0 ]; then
+            exit "$status"
+          else
+            echo "Flatpak repository: $FLATPAK_BASE_URL/lanterna-player.flatpakref" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -rf "$GNUPGHOME"
+
       - uses: actions/upload-pages-artifact@v5
+        if: env.DRY_RUN_ID == ''
         with:
-          path: site
+          path: _site
+
+      - uses: actions/upload-artifact@v7
+        if: env.DRY_RUN_ID != ''
+        with:
+          name: site-dry-run
+          path: _site
+          retention-days: 3
 
   deploy:
     needs: build
+    if: inputs.bundles_run_id == ''
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -34,3 +128,27 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  check:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install Flatpak
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak
+
+      # The published repository, as a user would add it.
+      - name: Check the published Flatpak repository
+        shell: bash
+        run: |
+          code=$(curl -s -o lanterna-player.flatpakref -w '%{http_code}' "$FLATPAK_BASE_URL/lanterna-player.flatpakref")
+          if [ "$code" = 404 ]; then
+            echo "::notice::No Flatpak repository published (the latest release has no Linux bundles)"
+            exit 0
+          fi
+          [ "$code" = 200 ] || { echo "::error::$FLATPAK_BASE_URL/lanterna-player.flatpakref returned HTTP $code"; exit 1; }
+          export FLATPAK_USER_DIR="$RUNNER_TEMP/flatpak"
+          flatpak remote-add --user --from lanterna "$FLATPAK_BASE_URL/lanterna.flatpakrepo"
+          flatpak remote-info --user lanterna io.github.franz_89.lanterna-player//stable

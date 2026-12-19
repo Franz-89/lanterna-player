@@ -6,7 +6,7 @@
 # the runtime's own FFmpeg is the patent-free subset, and the codecs-extra extension is not something
 # an app can depend on for libavcodec's full decoder set. GTK, HarfBuzz, FreeType, FriBidi, dav1d,
 # libva, libdrm, Mesa and PipeWire/PulseAudio come from the runtime.
-app-id: io.github.franz_89.Lanterna
+app-id: io.github.franz_89.lanterna-player
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
@@ -312,17 +312,17 @@ modules:
     build-commands:
       - cargo --offline build --release --locked --manifest-path linux/Cargo.toml
       - install -Dm755 linux/target/release/lanterna /app/bin/lanterna
-      - install -Dm644 linux/data/io.github.franz_89.Lanterna.desktop -t /app/share/applications
-      - install -Dm644 linux/data/io.github.franz_89.Lanterna.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 linux/data/io.github.franz_89.lanterna-player.desktop -t /app/share/applications
+      - install -Dm644 linux/data/io.github.franz_89.lanterna-player.metainfo.xml -t /app/share/metainfo
       - |
         for d in linux/data/icons/hicolor/*/apps; do
-          install -Dm644 "$d/io.github.franz_89.Lanterna.png" "/app/share/icons/hicolor/${d#linux/data/icons/hicolor/}/io.github.franz_89.Lanterna.png"
+          install -Dm644 "$d/io.github.franz_89.lanterna-player.png" "/app/share/icons/hicolor/${d#linux/data/icons/hicolor/}/io.github.franz_89.lanterna-player.png"
         done
       # What the About panel lists and opens (it looks in ../share/lanterna next to the executable).
       - install -Dm644 linux/flatpak/licenses-README.txt /app/share/lanterna/licenses/README.txt
       - install -Dm644 linux/flatpak/THIRD-PARTY-NOTICES.txt /app/share/lanterna/THIRD-PARTY-NOTICES.txt
       # Lanterna's own licence (GPL-3.0-or-later), where Flatpak apps keep theirs.
-      - install -Dm644 LICENSE /app/share/licenses/io.github.franz_89.Lanterna/LICENSE
+      - install -Dm644 LICENSE /app/share/licenses/io.github.franz_89.lanterna-player/LICENSE
       # The copyright notices and licence texts of the Rust crates linked into the executable, read from the
       # vendored sources of cargo-sources.json. The build fails if the file is not written or is empty.
       - python3 -I tools/gen-rust-notices.py --offline --manifest-path linux/Cargo.toml --target "$(uname -m)-unknown-linux-gnu" --out linux/target/THIRD-PARTY-RUST.txt

@@ -8,7 +8,7 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 
 **Website:** https://lanternaplayer.com
 
-**Download:** the latest installers (Windows `.exe`, macOS `.dmg`) are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
+**Download:** the latest installers (Windows `.exe`, macOS `.dmg`, Linux `.flatpak`) are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
 
 ## Requirements
 
@@ -17,7 +17,7 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 - Windows 10 (version 1809 or later) or Windows 11, 64-bit.
 - No administrator rights: the installer installs for the current user only.
 
-The installer is not code-signed yet, so Windows SmartScreen may warn on first run: choose **More info**, then **Run anyway**.
+The installer and the program are code-signed (publisher "Open Source Developer Francesco Annunziato"). While the certificate is new, Windows SmartScreen may still warn on first run: choose **More info**, then **Run anyway**.
 
 ### macOS
 
@@ -25,6 +25,14 @@ The installer is not code-signed yet, so Windows SmartScreen may warn on first r
 - Open the `.dmg` and drag Lanterna to Applications.
 
 The app is not notarized by Apple yet, so macOS blocks it on first launch: open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**.
+
+### Linux
+
+- 64-bit PC (x86_64) or ARM (aarch64), any distribution with Flatpak and the Flathub remote, which provides the GNOME runtime.
+- Install from the signed Lanterna repository, which also brings updates (`flatpak update` or the software center): `flatpak install --user https://lanternaplayer.com/flatpak/lanterna-player.flatpakref`.
+- Or download the `.flatpak` file of your architecture from the release and run `flatpak install --user <file>`: it then updates from the same repository.
+
+Packages and repository are signed with the Lanterna repository key (fingerprint `68E0 1876 44BF A42C 0652 0C93 B92B 0CDA 0C43 446C`), which Flatpak checks on every install and update. The repository is available from the first release that includes Linux.
 
 ## Architecture
 
@@ -81,17 +89,19 @@ Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`l
 
 Install the Linux app for the current user (no root, everything under `~/.local`): `linux/tools/install-local.sh` builds the release binary and installs it as `~/.local/bin/lanterna`, with the desktop file (name, icon and the video file types it opens, so Lanterna appears among the apps and in "Open with") and the icons in `~/.local/share`. `--binary <path>` installs an already built binary instead of building. `linux/tools/install-local.sh --uninstall` removes exactly those files (the binary only if it is a regular file, so a symlink of your own at `~/.local/bin/lanterna` is left alone). The installed app finds the system libmpv (`libmpv.so.2`) on its own; `LANTERNA_MPV_DLL` is only for development builds.
 
-Flatpak (the package meant for Flathub, in `linux/flatpak/`): the manifest `io.github.franz_89.Lanterna.yml` uses the GNOME 51 runtime, builds libass, uchardet, FFmpeg, libplacebo, libdisplay-info and libmpv (LGPL) and the speech engine whisper.cpp (only its `whisper-server`, built with Vulkan so the graphics card can do the recognition; shaderc is built just for its `glslc` shader compiler and removed after the build) from pinned sources, and builds the app offline from the crate list in `cargo-sources.json`. To build and install it for the current user on any distribution:
+Flatpak (the package meant for Flathub, in `linux/flatpak/`): the manifest `io.github.franz_89.lanterna-player.yml` uses the GNOME 51 runtime, builds libass, uchardet, FFmpeg, libplacebo, libdisplay-info and libmpv (LGPL) and the speech engine whisper.cpp (only its `whisper-server`, built with Vulkan so the graphics card can do the recognition; shaderc is built just for its `glslc` shader compiler and removed after the build) from pinned sources, and builds the app offline from the crate list in `cargo-sources.json`. To build and install it for the current user on any distribution:
 
 1. Once: install `flatpak` and `flatpak-builder` (Fedora: `sudo dnf install flatpak-builder`) and add Flathub: `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`.
-2. From the repository root: `flatpak-builder --user --install --force-clean --install-deps-from=flathub --state-dir ~/fp/state ~/fp/build linux/flatpak/io.github.franz_89.Lanterna.yml`. The first build downloads the runtime and SDK and compiles FFmpeg, mpv and whisper.cpp with Vulkan (tens of minutes; shaderc makes it much longer than it was before the speech engine); later builds reuse the cache in `~/fp/state` and only rebuild what changed. Where FUSE is not usable (the VM), add `--disable-rofiles-fuse`.
-3. Run it from the overview or with `flatpak run io.github.franz_89.Lanterna [file]`; `flatpak uninstall --user io.github.franz_89.Lanterna` removes it.
+2. From the repository root: `flatpak-builder --user --install --force-clean --install-deps-from=flathub --state-dir ~/fp/state ~/fp/build linux/flatpak/io.github.franz_89.lanterna-player.yml`. The first build downloads the runtime and SDK and compiles FFmpeg, mpv and whisper.cpp with Vulkan (tens of minutes; shaderc makes it much longer than it was before the speech engine); later builds reuse the cache in `~/fp/state` and only rebuild what changed. Where FUSE is not usable (the VM), add `--disable-rofiles-fuse`.
+3. Run it from the overview or with `flatpak run io.github.franz_89.lanterna-player [file]`; `flatpak uninstall --user io.github.franz_89.lanterna-player` removes it.
 
-To install it on another PC without building there, make a single-file bundle: build with `--repo ~/fp/repo` instead of `--user --install` (same command otherwise), then `flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo ~/fp/repo lanterna.flatpak io.github.franz_89.Lanterna`. On the other PC, `flatpak install --user lanterna.flatpak` installs it and fetches the GNOME runtime from Flathub if needed (add `--reinstall` to replace an older bundle). A bundle is built for one architecture (the build machine's) and does not update itself. `flatpak uninstall` keeps the settings in `~/.var/app/io.github.franz_89.Lanterna/`; add `--delete-data` to remove them. While the native per-user install is also present, its desktop entry hides the Flatpak's (same app ID) and only one of the two runs at a time.
+To install it on another PC without building there, make a single-file bundle: build with `--repo ~/fp/repo` instead of `--user --install` (same command otherwise), then `flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo ~/fp/repo lanterna.flatpak io.github.franz_89.lanterna-player`. On the other PC, `flatpak install --user lanterna.flatpak` installs it and fetches the GNOME runtime from Flathub if needed (add `--reinstall` to replace an older bundle). A bundle is built for one architecture (the build machine's) and does not update itself. `flatpak uninstall` keeps the settings in `~/.var/app/io.github.franz_89.lanterna-player/`; add `--delete-data` to remove them. While the native per-user install is also present, its desktop entry hides the Flatpak's (same app ID) and only one of the two runs at a time.
 
-Not on Flathub yet. A submission still needs: the screenshots named in the AppStream file, an app ID that matches the repository (`io.github.franz_89.Lanterna` points to `github.com/franz-89/lanterna`, now `lanterna-player`), and a `git` source with a release tag in place of the local `dir` source of the app module. Details in the Distribution section of [docs/linux-app-spec.md](docs/linux-app-spec.md).
+Releases are distributed through a signed Flatpak repository of our own at `https://lanternaplayer.com/flatpak`: the Release workflow builds the bundles on branch `stable`, signs the commits and the bundles with the key `FLATPAK_GPG_FPR` (private key in the `FLATPAK_GPG_PRIVATE_KEY` secret, public key in `linux/flatpak/lanterna-repo.gpg`) and points them at the repository; when the release is published, `.github/workflows/pages.yml` runs `linux/flatpak/build-repo.sh`, which imports the bundles into a signed repository with AppStream data, writes `lanterna.flatpakrepo` and `lanterna-player.flatpakref`, checks that the right key is accepted and a wrong one rejected, and deploys it with the site. Dry run: run "Deploy site to GitHub Pages" by hand with the id of a Release workflow run.
 
-After a change to `linux/Cargo.lock`, regenerate the crate list with `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo) (needs the Python packages `aiohttp` and `tomlkit`): `python3 flatpak-cargo-generator.py linux/Cargo.lock -o linux/flatpak/cargo-sources.json`. The AppStream file is `linux/data/io.github.franz_89.Lanterna.metainfo.xml` (check it with `appstreamcli validate`).
+Not on Flathub: its policy does not accept AI-generated or AI-assisted manifests or submission pull requests and generally rejects very young projects. A submission would also need the screenshots named in the AppStream file and a `git` source with a release tag in place of the local `dir` source of the app module. Details in the Distribution section of [docs/linux-app-spec.md](docs/linux-app-spec.md).
+
+After a change to `linux/Cargo.lock`, regenerate the crate list with `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo) (needs the Python packages `aiohttp` and `tomlkit`): `python3 flatpak-cargo-generator.py linux/Cargo.lock -o linux/flatpak/cargo-sources.json`. The AppStream file is `linux/data/io.github.franz_89.lanterna-player.metainfo.xml` (check it with `appstreamcli validate`).
 
 Continuous integration (`.github/workflows/linux.yml`, x86_64): on pushes and pull requests for `main` and `linux-development` that touch `linux/` or `core/`, one job builds the app in a Fedora container (GTK and libadwaita are newer than Ubuntu runners have) and runs clippy with `-D warnings`, the tests and `cargo fmt --check`; another builds the Flatpak from the manifest with the flatpak-builder cache and uploads the x86_64 bundle (`lanterna.flatpak`) as a downloadable artifact of the run. Tests that need libmpv, sample videos, a display or a GPU are not run there.
 

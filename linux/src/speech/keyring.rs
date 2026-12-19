@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-/// The schema the old keys were stored under (one item per service and host).
+/// The schema the old keys were stored under (one item per service and host). It keeps the app
+/// ID those versions had, `io.github.franz_89.Lanterna`, since renamed to `...lanterna-player`.
 pub const LEGACY_SCHEMA: &str = "io.github.franz_89.Lanterna.TranslationKey";
 
 /// The schema to clean: always the real one in a release build; a debug build cleans a test schema

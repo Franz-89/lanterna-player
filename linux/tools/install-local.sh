@@ -8,7 +8,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LINUX="$(cd "$HERE/.." && pwd)"
-APP_ID=io.github.franz_89.Lanterna
+APP_ID=io.github.franz_89.lanterna-player
 BIN_DIR="$HOME/.local/bin"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPS_DIR="$DATA_DIR/applications"

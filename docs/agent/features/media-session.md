@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T21:01:23+01:00
 covers: [windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: d96ff31944ac
+src_hash: eb1545210f03
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs; no core code, each app feeds its own state.
 ENTRY:
@@ -25,7 +25,7 @@ DATA:
 - Timeline: position + duration; OS extrapolates between sends.
 CONTRACT:
 - Windows: `MediaKey` {Play, Pause, Stop, Next, Previous, Seek(secs)}; `key_of(wParam)` decodes; seek position travels in static `SEEK_MS`.
-- Linux: bus name `org.mpris.MediaPlayer2.lanterna` + `/org/mpris/MediaPlayer2`, interfaces Root and Player (XML const in media_session.rs); methods Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition, OpenUri; properties Volume (0-1.3), Rate (0.5-2.0), Position, Can*; signal `Seeked`. Flatpak needs `--own-name=org.mpris.MediaPlayer2.lanterna` in linux/flatpak/io.github.franz_89.Lanterna.yml. Track ids `/io/github/franz_89/Lanterna/track/{n}`.
+- Linux: bus name `org.mpris.MediaPlayer2.lanterna` + `/org/mpris/MediaPlayer2`, interfaces Root and Player (XML const in media_session.rs); methods Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition, OpenUri; properties Volume (0-1.3), Rate (0.5-2.0), Position, Can*; signal `Seeked`. Flatpak needs `--own-name=org.mpris.MediaPlayer2.lanterna` in linux/flatpak/io.github.franz_89.lanterna-player.yml. Track ids `/io/github/franz_89/lanterna_player/track/{n}`.
 - macOS: `MPRemoteCommandCenter` (play, pause, toggle, next, previous, changePlaybackPosition, skip ±10 s) + `MPNowPlayingInfoCenter`.
 - Cover files (Linux): `$XDG_CACHE/Lanterna/mpris/`.
 RULES:

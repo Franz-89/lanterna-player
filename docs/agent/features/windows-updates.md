@@ -5,11 +5,11 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-19T21:01:23+01:00
 covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
 src_hash: 608a0eccb401
 ---
-PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (Flatpak/package manager) have no updater by design.
+PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (the Flatpak updates from Lanterna's signed Flatpak repository through `flatpak update` or the software center) have no updater in the app by design.
 ENTRY: windows/src/app/lifecycle.rs sets TIMER_UPDATE 10 s after start (only when no file is opened at launch) → App::on_update_timer → App::trigger_update_tasks → thread `lanterna-update` → update::check_startup_version, update::check_and_download(data_dir, false)
 - manual: Settings "Check now" → App::update_check_now (windows/src/panels/settings/settings_ui.rs) → check_and_download(data_dir, true) → CoreEvent::UpdateCheck → App::on_update_check (sets `manual_update_ready`)
 - exit: windows/src/main.rs after the message loop → App::exit_update_info → update::install_on_exit(data_dir, enabled)
@@ -25,7 +25,7 @@ DATA: `<data dir>/updates/state.toml` (`last_check`, `last_version`, `pending`, 
 CONTRACT:
 - Feed = GitHub Releases API; the release workflow (.github/workflows/release.yml) must publish the installer under the exact name and GitHub must expose its `digest`. See features/windows-installer for the file and the `/VERYSILENT` switches the installer accepts.
 - Enabled = `is_enabled(setting, registry)`: user setting, else installer registry value, else on. Settings row "Automatic updates" changes only the setting.
-- No code signature: the only integrity check is the SHA-256 the GitHub API reports for the asset, fetched over HTTPS from the same repository. Neither `lanterna.exe` nor the installer is Authenticode-signed yet (SmartScreen warns on a manual first install). Anyone who can alter the release assets or the API answer can push code to every installed player.
+- The updater checks no code signature: its only integrity check is the SHA-256 the GitHub API reports for the asset, fetched over HTTPS from the same repository. Released installers and `lanterna.exe` are Authenticode-signed (windows/installer/sign-release.ps1 replaces the draft's unsigned asset before publishing, so the digest the updater sees is the signed file's), but the updater does not verify that signature. Anyone who can alter the release assets or the API answer can push code to every installed player.
 RULES:
 - Only the registered install may update: `updates_allowed` = no `--profile-dir` and the running exe sits directly in the folder named by `HKCU\...\Uninstall\Lanterna\InstallLocation` (`exe_in_install_folder`, case-insensitive, `\\?\` stripped). A portable, extracted, developer or sandbox copy never checks, downloads or installs, and Settings "Check now" reports failure.
 - Updates only move forward: `version <= running` is ignored; pre-releases and drafts never match.

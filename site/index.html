@@ -844,7 +844,7 @@
           <div class="btn-row">
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases" data-download-os="windows">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
           </div>
-          <p class="dl-note">The installer is unsigned. If SmartScreen says “Windows protected your PC”, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+          <p class="dl-note">The installer is signed by Open Source Developer Francesco Annunziato. While the certificate is new, SmartScreen may still say “Windows protected your PC”: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
         </div>
         <div class="span-4 dl-card card m-nolift" data-platform="mac">
           <h3>macOS</h3>
@@ -879,7 +879,7 @@
             <a class="btn btn--primary" href="https://github.com/Franz-89/lanterna-player/releases" data-download-os="linux-x86_64">Download for x86_64<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="https://github.com/Franz-89/lanterna-player/releases" data-download-os="linux-aarch64">Download for ARM</a>
           </div>
-          <p class="dl-note">Install with <code data-dl-cmd>flatpak install --user Lanterna-*-x86_64.flatpak</code>. Updates come from this page.</p>
+          <p class="dl-note">Install from the signed Lanterna repository, which also brings updates: open <a class="link" href="https://lanternaplayer.com/flatpak/lanterna-player.flatpakref">lanterna-player.flatpakref</a> or run <code>flatpak install --user https://lanternaplayer.com/flatpak/lanterna-player.flatpakref</code>. A downloaded bundle installs with <code data-dl-cmd>flatpak install --user Lanterna-*-x86_64.flatpak</code> and updates from the same repository. Flathub must be enabled for the GNOME runtime.</p>
         </div>
       </div>
     </div>
@@ -909,7 +909,7 @@
           </div>
           <div class="faq__item">
             <h3>Does Lanterna update itself?</h3>
-            <p>On Windows, yes: once a day it looks for a new version and installs it when you close Lanterna, and you can turn this off in Settings. On macOS and Linux, download the new file from this page.</p>
+            <p>On Windows, yes: once a day it looks for a new version and installs it when you close Lanterna, and you can turn this off in Settings. On Linux, the Flatpak updates from the signed Lanterna repository with GNOME Software or <code>flatpak update</code>. On macOS, download the new file from this page.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna remember my files?</h3>

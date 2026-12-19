@@ -36,7 +36,7 @@ const ROOT_IFACE: &str = "org.mpris.MediaPlayer2";
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
-const APP_ID: &str = "io.github.franz_89.Lanterna";
+const APP_ID: &str = "io.github.franz_89.lanterna-player";
 
 /// Changes are sent at most this often (a volume drag or a state burst becomes one signal).
 const FLUSH_AFTER: Duration = Duration::from_millis(80);

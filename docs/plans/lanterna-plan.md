@@ -153,7 +153,7 @@
 - [x] Automated test (`installer/test-install.ps1`): installation, launch with the registered command, update over the running app, uninstall
 - [x] Test the interactive wizard (text, desktop shortcut, "Avvia Lanterna", question about data on uninstall with Yes and No)
 - [x] Optional signing in `installer/build.ps1` (`-CertThumbprint` or `-PfxPath`; signs program, setup and uninstaller with timestamp), tested with a temporary certificate
-- [ ] Purchase a code-signing certificate and sign the first public release
+- [x] Purchase a code-signing certificate and sign the first public release (Certum Open Source Code Signing in the Cloud, valid until 2027-12-19; v0.7.1 setup replaced with a signed rebuild of the tag on 2026-12-19)
 
 ### 3.E Audio and other formats
 
@@ -1263,6 +1263,21 @@
 - [x] Step 38: local-only translation with Hy-MT3, model selection based on hardware, removal of online services (3.V) on Linux
 - [x] Step 39: automatic Linux release (Flatpak x86_64 and aarch64 attached to the release created by the merge to main)
 - [x] Step 40: final verification and PR to initial-development
+
+### 6.F Signed Flatpak repository
+
+- Requested on 2026-12-19. Flathub was ruled out for now: its policy forbids AI-generated or AI-assisted manifests and AI-written submission PRs, requires disclosure of AI-generated app code, and generally rejects very young projects. Revisit when the project has a longer history, with a manifest written by the owner.
+- Decisions: app ID aligned with the repository, `io.github.franz_89.lanterna-player` (Flathub rule: the last component is the repository name). No Linux release was ever published with the old ID, so no migration is needed. Flatpak branch `stable`.
+- Repository at `https://lanternaplayer.com/flatpak/repo`, deployed with the site by `pages.yml` and rebuilt from the Flatpak bundles of the latest published release whenever a release is published (the `release: published` event fires when `sign-release.ps1` publishes the draft). Users add it with `lanterna-player.flatpakref`; release bundles carry `--repo-url` and the public key, so a bundle install also updates from the repository.
+- Signing key: dedicated GPG key `68E0187644BFA42C06520C93B92B0CDA0C43446C` (RSA 4096, no expiry) without passphrase, private key only in the `FLATPAK_GPG_PRIVATE_KEY` secret (plus the owner's backup), public key committed as `linux/flatpak/lanterna-repo.gpg`. Unlike the Windows certificate, it signs unattended in CI.
+- [x] Rename the app ID to `io.github.franz_89.lanterna-player` everywhere (files, code, docs, workflows) and build the Flatpak on branch `stable`
+- [x] Create the signing key, store the secret in GitHub, commit the public key, give the owner the private key backup
+- [x] Sign the release bundles in the release workflow (`build-sign`, `build-bundle --gpg-sign --repo-url --gpg-keys --runtime-repo`)
+- [x] `linux/flatpak/build-repo.sh`: import the bundles into a signed repository with AppStream data, write `.flatpakrepo` and `.flatpakref`
+- [x] `pages.yml`: build the repository into the site on release publication, dry run from branches (no deploy) with bundles from a release-workflow run, verify the GPG signature by installing from the built repository
+- [x] Install instructions in the README and in the release notes (the site has no Linux section yet: add one with the first release that includes Linux)
+- [x] Verification: release-workflow dry run on the branch, then `pages.yml` dry run with its bundles; commit and PR
+  - Note: release dry run 50505074776, both Flatpak jobs green with signed commits and bundles (build-macos failed on `ShaderSourceTests` GLSL validation, unrelated). Pages dry run 50508405775: repository 64 MB, x86_64 and aarch64 verify with the key, a wrong key is rejected, `flatpak install --no-deps` from the repository succeeds. Not yet exercised: the real deploy and its `check` job, which run on the first published release with Linux bundles.
 
 ### 6.E Waiting for the user
 

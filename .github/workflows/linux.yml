@@ -90,9 +90,9 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: lanterna.flatpak
-          manifest-path: linux/flatpak/io.github.franz_89.Lanterna.yml
+          manifest-path: linux/flatpak/io.github.franz_89.lanterna-player.yml
           arch: x86_64
           cache: true
-          cache-key: flatpak-builder-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
+          cache-key: flatpak-builder-${{ hashFiles('linux/flatpak/io.github.franz_89.lanterna-player.yml') }}
           restore-cache: true
           upload-artifact: true

@@ -4,8 +4,9 @@ use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use super::*;
 
-const DESKTOP: &str = include_str!("../../../data/io.github.franz_89.Lanterna.desktop");
-const METAINFO: &str = include_str!("../../../data/io.github.franz_89.Lanterna.metainfo.xml");
+const DESKTOP: &str = include_str!("../../../data/io.github.franz_89.lanterna-player.desktop");
+const METAINFO: &str =
+    include_str!("../../../data/io.github.franz_89.lanterna-player.metainfo.xml");
 
 fn table_types() -> BTreeSet<&'static str> {
     MIME_BY_EXTENSION

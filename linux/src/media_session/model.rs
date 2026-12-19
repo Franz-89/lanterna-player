@@ -20,7 +20,7 @@ pub fn from_micros(us: i64) -> f64 {
 
 /// The object path naming the `n`th file of this run.
 pub fn track_id(n: u64) -> String {
-    format!("/io/github/franz_89/Lanterna/track/{n}")
+    format!("/io/github/franz_89/lanterna_player/track/{n}")
 }
 
 /// `(can_go_previous, can_go_next)` for the file's place in its folder playlist.
@@ -152,7 +152,7 @@ pub fn is_seek(last_position: f64, playing: bool, speed: f64, elapsed: f64, posi
 
 /// The MIME types of the desktop file, which is also what the file manager offers for "Open with".
 pub(super) fn mime_types() -> Vec<String> {
-    include_str!("../../data/io.github.franz_89.Lanterna.desktop")
+    include_str!("../../data/io.github.franz_89.lanterna-player.desktop")
         .lines()
         .find_map(|l| l.strip_prefix("MimeType="))
         .map(|v| {
