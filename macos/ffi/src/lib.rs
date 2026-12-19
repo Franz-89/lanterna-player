@@ -19,6 +19,7 @@
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`.
 
+mod about;
 mod error;
 mod functions;
 mod listener;
@@ -38,6 +39,7 @@ mod speech;
 mod speech_ctl;
 mod strings;
 
+pub use about::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;

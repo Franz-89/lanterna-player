@@ -21,7 +21,7 @@ pub use library::{playlist, recent, resume};
 pub use media::{formats, thumbnails, tracks};
 pub use video360::{dji, horizon, insta360, projection, view360};
 
-pub use common::text;
+pub use common::{components, text};
 #[cfg(feature = "https-download")]
 pub use common::download;
 use common::util;

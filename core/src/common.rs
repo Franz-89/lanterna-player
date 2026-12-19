@@ -1,5 +1,6 @@
 //! Helpers shared by several features.
 
+pub mod components;
 pub mod text;
 pub(crate) mod util;
 
