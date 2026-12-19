@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 // Dependency-free source shared with the player and Setup.
 #[path = "../kit/src/platform/hex.rs"]
 mod hex;
+#[path = "payload_format.rs"]
+mod payload_format;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LANTERNA_PAYLOAD");
@@ -65,9 +67,8 @@ fn fixture_payload() -> Vec<u8> {
         }))
         .collect();
     let manifest = json!({"version": "0.0.0", "files": entries}).to_string();
-    let mut payload = b"LNTPAY01".to_vec();
-    payload.extend_from_slice(&u32::try_from(manifest.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(manifest.as_bytes());
+    let mut payload = Vec::new();
+    payload_format::write_payload_header(&mut payload, manifest.as_bytes()).unwrap();
     let mut encoder = XzWriter::new(&mut payload, XzOptions::with_preset(0)).unwrap();
     for (_, data) in files {
         encoder.write_all(data).unwrap();

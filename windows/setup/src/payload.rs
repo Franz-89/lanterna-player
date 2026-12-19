@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::fs_ops::{Scratch, is_reparse_point};
 
-const MAGIC: &[u8; 8] = b"LNTPAY01";
+use crate::payload_format::{MAGIC, write_payload_header};
 const MAX_MANIFEST: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -161,9 +161,7 @@ pub fn pack(root: &Path, output: &Path, version: &str) -> io::Result<Manifest> {
     let scratch = Scratch::new(&parent, "Lanterna.pack-")?;
     let temporary = scratch.path().join("payload");
     let mut out = BufWriter::new(File::create(&temporary)?);
-    out.write_all(MAGIC)?;
-    out.write_all(&u32::try_from(json.len()).unwrap().to_le_bytes())?;
-    out.write_all(&json)?;
+    write_payload_header(&mut out, &json)?;
 
     let mut options = XzOptions::with_preset(9);
     // Match XZ's extreme preset and normalize x86 CALL/JMP offsets before LZMA2.
