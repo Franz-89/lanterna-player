@@ -150,8 +150,8 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 - Most information stays on the home page without cluttering it; add new pages only where needed (e.g. 360° details, supported formats, cast, comparison).
 - Interface work: use the `design-taste-frontend` skill; start from the `docs/agent/` cards and the phase 4 parity matrix; take `docs/plans/site-plan.md` into account.
 
-- [ ] Complete list of features and strengths compared with VLC, from the cards and parity matrix (verify what VLC actually cannot do)
-- [ ] Site structure: what goes on the home page (compact sections, links) and which new pages are needed
-- [ ] Downloads: latest Windows, macOS and Linux releases, linked to GitHub releases and updated automatically where possible
-- [ ] Content and pages: text, images and videos of features, supported formats (Insta360, DJI…), platform requirements
-- [ ] Browser verification (desktop and mobile), site translations if planned, publication
+- [x] Complete list of features and strengths compared with VLC, from the cards and parity matrix (verify what VLC actually cannot do)
+- [x] Site structure: what goes on the home page (compact sections, links) and which new pages are needed
+- [x] Downloads: latest Windows, macOS and Linux releases, linked to GitHub releases and updated automatically where possible
+- [x] Content and pages: text, images and videos of features, supported formats (Insta360, DJI…), platform requirements
+- [x] Browser verification (desktop and mobile) and publication; the site stays in English (no translations planned)
