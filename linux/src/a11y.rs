@@ -10,9 +10,12 @@
 //! Nothing is built until assistive technology asks for the layer's children or the keyboard moves
 //! the focus ring (see `Layer::start_a11y`), so a session without a screen reader pays nothing.
 //!
-//! GTK only offers AT-SPI actions ("click") to widgets, not to these objects: a screen reader user
-//! activates the focused control with Space or Enter, as on the keyboard. Values can be set: the
-//! seek and volume sliders implement `GtkAccessibleRange`.
+//! GTK only offers AT-SPI actions ("click") to widgets, not to these objects. The layer itself is a
+//! widget with an `activate` action that presses the control that has the focus (see
+//! `Layer::connect_a11y_activate`), and a screen reader user also activates it with Space or Enter,
+//! as on the keyboard. Switches, radio buttons and playlist rows tell their state (checked,
+//! selected). Values can be set: the seek and volume sliders implement `GtkAccessibleRange`.
+//! Messages are spoken with `announce` (see `announce.rs`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -36,11 +39,13 @@ use crate::panels::shortcuts::ShortcutsPanel;
 use crate::platform::util::fmt_time;
 use crate::view360::orient_sphere;
 
+mod announce;
 mod nodes;
 mod spec;
 mod tree;
 mod value;
 
+pub(crate) use announce::*;
 pub(crate) use nodes::*;
 pub(crate) use spec::*;
 pub(crate) use tree::*;

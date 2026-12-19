@@ -59,6 +59,21 @@ impl Inner {
                 taken
             }
         });
+        self.layer.connect_a11y_activate({
+            let weak = weak.clone();
+            move || {
+                alive(&weak, |i| {
+                    // An open panel has the keyboard; the bar behind it is not pressed.
+                    if i.layer.read(|m| m.panel_open) {
+                        return;
+                    }
+                    let focus = i.s.borrow().focus;
+                    if let Some(id) = focus {
+                        i.activate(id);
+                    }
+                })
+            }
+        });
         self.layer.connect_resized({
             let weak = weak.clone();
             move || {
