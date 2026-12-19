@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T16:46:29+01:00
+timestamp: 2026-12-19T21:01:23+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -25,7 +25,7 @@ GOTCHAS:
   - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. Wheel with Ctrl (⌘ on macOS) zooms 360 everywhere.
   - Open URL and "open a folder as a playlist" exist nowhere: file pickers only, dropped folders are skipped (Linux `files_to_open` skips directories; macOS `canChooseDirectories = false`); siblings of the opened file form the playlist. 360 "look by pointer position" and Google Cast are not built (DLNA is).
 - Differences by design:
-  - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg, Linux a Flatpak/package; the auto-update setting and rows exist only on Windows.
+  - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
