@@ -172,13 +172,13 @@ impl Inner {
         match cmd {
             Command::TogglePause => self.controller.toggle_pause(),
             // In the compact window full screen is not offered: the key takes the window back.
-            Command::ToggleFullscreen if crate::window::is_pip() => self.leave_pip(),
+            Command::ToggleFullscreen if crate::pip::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
             // A cover has no picture to put in a small window, and nothing to take a picture of.
             Command::TogglePip if self.is_audio() => {}
             Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
-                if crate::window::is_pip() {
+                if crate::pip::is_pip() {
                     self.leave_pip();
                 } else if self.s.borrow().focus.is_some() {
                     self.focus_clear();

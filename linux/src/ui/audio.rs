@@ -14,6 +14,7 @@ use lanterna_core::{MediaInfo, MediaKind};
 
 use super::Inner;
 use crate::app::startup;
+use crate::audio_mode;
 use crate::controls::layer::AudioView;
 use crate::controls::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
 use crate::draw::anim::Target;
@@ -50,7 +51,7 @@ impl Inner {
             self.layer.with(|m| m.glyph_progress = 1.0);
             // No video frame will ever come: the controls may draw as soon as there is a file.
             self.s.borrow_mut().ready = true;
-            window::enter_audio(&self.window, &self.header);
+            audio_mode::enter_audio(&self.window, &self.header);
             self.show_cursor();
         }
         let details = i18n::audio_details(info.artist.as_deref(), info.album.as_deref());
@@ -80,7 +81,7 @@ impl Inner {
                 m.bar.set_audio(false);
             });
         }
-        window::leave_audio(&self.window, &self.header);
+        audio_mode::leave_audio(&self.window, &self.header);
         if was_audio {
             self.sync_audio_view();
             self.apply_controls();
@@ -91,9 +92,9 @@ impl Inner {
     /// The compact bar and the content area follow the window: full screen has the big cover and
     /// the normal bar, the window has the small one under the header bar.
     pub(super) fn sync_audio_view(&self) {
-        let compact = window::audio_compact(&self.window);
+        let compact = audio_mode::audio_compact(&self.window);
         let top = if compact {
-            window::header_height(&self.header) as f32
+            audio_mode::header_height(&self.header) as f32
         } else {
             0.0
         };
@@ -113,13 +114,13 @@ impl Inner {
 
     /// Full screen or maximizing started or ended: the compact size (or the big layout) follows.
     pub(super) fn audio_window_changed(&self) {
-        window::settle_audio(&self.window, &self.header);
+        audio_mode::settle_audio(&self.window, &self.header);
         self.sync_audio_view();
     }
 
     /// The window was given a new size: only its width may change in the compact window.
     pub(super) fn audio_resized(&self) {
-        window::hold_audio_size(&self.window, &self.header);
+        audio_mode::hold_audio_size(&self.window, &self.header);
         if self.is_audio() {
             self.sync_audio_view();
         }

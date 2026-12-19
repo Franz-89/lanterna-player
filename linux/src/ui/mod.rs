@@ -5,6 +5,8 @@
 //! shows, hit-tests the pointer against the bar, runs the fades from the frame clock (only while
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
+use crate::audio_mode;
+
 mod audio;
 mod auto_translate_ui;
 mod cast_ui;
@@ -802,7 +804,7 @@ impl Inner {
         self.header
             .set_opacity(if wanted { f64::from(t) } else { 1.0 });
         self.header.set_can_target(!wanted || visible);
-        let header_visible = !self.window.is_fullscreen() && !crate::window::is_pip();
+        let header_visible = !self.window.is_fullscreen() && !crate::pip::is_pip();
         self.layer.with(|m| m.header_visible = header_visible);
         self.sync_panel_geometry();
     }
@@ -952,7 +954,7 @@ impl Inner {
             Update::Failed(_) => {
                 self.s.borrow_mut().loading = 0;
                 self.osd_error(|| i18n::error_engine().to_owned());
-                window::leave_audio(&self.window, &self.header);
+                audio_mode::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
@@ -961,7 +963,7 @@ impl Inner {
                 self.osd_error(|| i18n::error_open().to_owned());
                 if !self.s.borrow().wanted {
                     // The window may have been made the audio one for a file that did not open.
-                    window::leave_audio(&self.window, &self.header);
+                    audio_mode::leave_audio(&self.window, &self.header);
                     self.set_empty(true);
                 }
             }

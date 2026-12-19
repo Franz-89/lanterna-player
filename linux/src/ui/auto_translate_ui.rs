@@ -1003,7 +1003,7 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
         } && !self.is_audio()
-            && !crate::window::is_pip()
+            && !crate::pip::is_pip()
             && self.auto_working();
         let text = show.then(|| i18n::text(Key::TranslateWorking).to_string());
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);

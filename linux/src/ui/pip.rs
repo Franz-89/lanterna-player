@@ -12,7 +12,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::Inner;
-use crate::{i18n, theme, window};
+use crate::audio_mode;
+use crate::pip;
+use crate::{i18n, theme};
 
 impl Inner {
     /// Display aspect ratio of the video (width / height), honouring the aspect chosen in the menu.
@@ -28,7 +30,7 @@ impl Inner {
     }
 
     pub(super) fn toggle_pip(self: &Rc<Self>) {
-        if window::is_pip() {
+        if pip::is_pip() {
             self.leave_pip();
         } else {
             self.enter_pip();
@@ -36,12 +38,12 @@ impl Inner {
     }
 
     fn enter_pip(self: &Rc<Self>) {
-        if !self.s.borrow().wanted || window::is_pip() {
+        if !self.s.borrow().wanted || pip::is_pip() {
             return;
         }
         self.close_panel();
         self.focus_clear();
-        window::enter_pip(&self.window, &self.header, self.display_aspect());
+        pip::enter_pip(&self.window, &self.header, self.display_aspect());
         self.pip_changed(true);
         let first = !std::mem::replace(&mut self.s.borrow_mut().pip_hint_shown, true);
         if first {
@@ -53,20 +55,20 @@ impl Inner {
     }
 
     pub(super) fn leave_pip(self: &Rc<Self>) {
-        if !window::is_pip() {
+        if !pip::is_pip() {
             return;
         }
-        window::leave_pip(&self.window, &self.header);
+        pip::leave_pip(&self.window, &self.header);
         self.pip_changed(false);
     }
 
     /// An audio file opens while the compact video window is on: it ends without giving the window
     /// back (the audio window does, later, from the same saved geometry).
     pub(super) fn leave_pip_for_audio(self: &Rc<Self>) {
-        if !window::is_pip() {
+        if !pip::is_pip() {
             return;
         }
-        window::pip_into_audio(&self.window, &self.header);
+        audio_mode::pip_into_audio(&self.window, &self.header);
         self.pip_changed(false);
     }
 
@@ -74,8 +76,8 @@ impl Inner {
     /// keeps its width and follows.
     pub(super) fn refit_pip(&self) {
         // Audio only has no shape to follow.
-        if window::is_pip() && self.s.borrow().video_size != (0, 0) {
-            window::refit_pip(&self.window, self.display_aspect());
+        if pip::is_pip() && self.s.borrow().video_size != (0, 0) {
+            pip::refit_pip(&self.window, self.display_aspect());
         }
     }
 

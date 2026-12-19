@@ -140,7 +140,7 @@ impl Inner {
     }
 
     pub(super) fn open_settings(self: &Rc<Self>) {
-        if crate::window::is_pip() {
+        if crate::pip::is_pip() {
             return;
         }
         self.hardware_wanted();
@@ -200,7 +200,7 @@ impl Inner {
     }
 
     pub(super) fn open_shortcuts(self: &Rc<Self>) {
-        if crate::window::is_pip() {
+        if crate::pip::is_pip() {
             return;
         }
         // The widths come from Pango, once, so the long texts of other languages fit.
@@ -214,7 +214,7 @@ impl Inner {
     }
 
     pub(super) fn open_about(self: &Rc<Self>) {
-        if crate::window::is_pip() {
+        if crate::pip::is_pip() {
             return;
         }
         // Looked up once: the files do not change while the app runs.

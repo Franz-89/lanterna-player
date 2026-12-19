@@ -623,7 +623,7 @@ impl Inner {
             is_360,
             level_horizon: settings.level_horizon,
             can_level,
-            pip: crate::window::is_pip(),
+            pip: crate::pip::is_pip(),
             audio_file: self.is_audio(),
             sub_delay: prefs.sub_delay.unwrap_or_default(),
             audio_delay: prefs.audio_delay.unwrap_or_default(),

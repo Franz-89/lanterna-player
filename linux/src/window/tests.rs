@@ -179,68 +179,6 @@ fn uses_the_saved_size_when_usable() {
 }
 
 #[test]
-fn pip_is_400_wide_at_the_video_aspect() {
-    assert_eq!(pip_size(16.0 / 9.0, 400, None), (400, 225));
-    assert_eq!(pip_size(4.0 / 3.0, 400, None), (400, 300));
-    assert_eq!(pip_size(1.0, 400, None), (400, 400));
-}
-
-#[test]
-fn pip_width_never_goes_below_the_minimum() {
-    assert_eq!(pip_size(16.0 / 9.0, 100, None), (240, 135));
-    assert_eq!(pip_size(16.0 / 9.0, 240, None), (240, 135));
-}
-
-#[test]
-fn portrait_pip_is_tall_but_fits_the_screen() {
-    assert_eq!(pip_size(9.0 / 16.0, 400, None), (400, 711));
-    // Capped to 864 px (80 % of 1080): still the same aspect, narrower.
-    let (w, h) = pip_size(9.0 / 16.0, 400, Some(500));
-    assert_eq!((w, h), (281, 500));
-    // The cap never pushes the width below the minimum.
-    let (w, _) = pip_size(9.0 / 16.0, 400, Some(100));
-    assert_eq!(w, 240);
-}
-
-#[test]
-fn absurd_aspects_are_clamped() {
-    // Very wide videos keep a usable height (the picture is letterboxed).
-    assert_eq!(pip_size(100.0, 400, None), (400, PIP_MIN_H));
-    assert_eq!(pip_size(4.0, 400, None), (400, PIP_MIN_H));
-    assert_eq!(pip_size(0.0, 400, None), (400, 1600));
-}
-
-#[test]
-fn pip_remembers_the_normal_window_and_gives_it_back() {
-    let mut pip = PipState::default();
-    assert!(pip.saved_geometry().is_none());
-    assert!(pip.begin((1280, 720), true));
-    // A second enter changes nothing.
-    assert!(!pip.begin((400, 225), false));
-    // While on, the geometry to save is the normal one, never the compact one.
-    assert_eq!(pip.saved_geometry(), Some(((1280, 720), true)));
-    let back = pip.end().unwrap();
-    assert_eq!((back.size, back.maximized), ((1280, 720), true));
-    assert!(pip.saved_geometry().is_none());
-    assert!(pip.end().is_none());
-    assert!(pip.begin((900, 500), false));
-    assert_eq!(pip.end().unwrap().size, (900, 500));
-}
-
-#[test]
-fn each_pip_session_has_its_own_number() {
-    let mut pip = PipState::default();
-    let before = pip.session;
-    pip.begin((900, 500), false);
-    let during = pip.session;
-    pip.end();
-    pip.begin((900, 500), false);
-    assert!(during != before && pip.session != during);
-    // A settling that started in an earlier session sees the number change and stops.
-    assert!(pip.session > during);
-}
-
-#[test]
 fn saves_size_without_a_position() {
     let g = geometry_to_save((1000, 600), false);
     assert_eq!(
@@ -248,39 +186,4 @@ fn saves_size_without_a_position() {
         (0, 0, 1000, 600, false)
     );
     assert_eq!(geometry_to_save((0, -5), true).width, 1);
-}
-
-#[test]
-fn the_audio_window_is_fixed_in_height_and_remembers_its_width() {
-    assert_eq!(audio_window_size(440, 47), (440, 207));
-    assert_eq!(audio_width(None, None), theme::AUDIO_CLIENT_W);
-    // Never narrower than the minimum, never wider than the monitor.
-    assert_eq!(audio_width(Some(100), None), theme::AUDIO_MIN_W);
-    assert_eq!(audio_width(Some(900), Some(700)), 700);
-    assert_eq!(audio_width(Some(500), Some(1920)), 500);
-    assert_eq!(audio_width(Some(500), Some(200)), theme::AUDIO_MIN_W);
-}
-
-#[test]
-fn a_music_file_opens_the_compact_window_at_once() {
-    let g = audio_initial(Some(520), Some((1920, 1080)));
-    assert_eq!((g.width, g.height), (520, HEADER_MIN_H + 160));
-    assert!(!g.maximized && g.restored);
-    let default = audio_initial(None, None);
-    assert_eq!(default.width, theme::AUDIO_CLIENT_W as i32);
-}
-
-#[test]
-fn the_audio_width_survives_a_restart_and_ignores_bad_files() {
-    let dir = std::env::temp_dir().join(format!("lanterna-audio-width-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    save_audio_width(&dir, 512).unwrap();
-    assert_eq!(load_audio_width(&dir), Some(512));
-    // Too narrow or not a number: ignored.
-    std::fs::write(dir.join("audio-width"), "200").unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    std::fs::write(dir.join("audio-width"), "wide").unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2,6 +2,7 @@
 
 mod a11y;
 mod app;
+mod audio_mode;
 mod cast;
 mod controls;
 mod dialogs;
@@ -12,6 +13,7 @@ mod input;
 mod media_session;
 mod menus;
 mod panels;
+mod pip;
 mod platform;
 mod speech;
 mod theme;
@@ -285,13 +287,13 @@ fn show(
     );
     // A music file opens the small player window at once, so the window does not open as a big
     // video window and shrink. A video opened later gets the size the window would have had.
-    let remembered_width = window::set_audio_dir(session.controller.config_dir());
+    let remembered_width = audio_mode::set_audio_dir(session.controller.config_dir());
     let initial = if file
         .and_then(|f| f.path())
         .is_some_and(|p| formats::kind_of_path(&p) == Some(MediaKind::Audio))
     {
-        window::prime_audio(&initial, remembered_width);
-        window::audio_initial(remembered_width, window::first_monitor_size())
+        audio_mode::prime_audio(&initial, remembered_width);
+        audio_mode::audio_initial(remembered_width, window::first_monitor_size())
     } else {
         initial
     };
@@ -332,7 +334,7 @@ fn show(
     window.connect_close_request({
         let controller = session.controller.clone();
         move |window| {
-            window::persist_audio_width();
+            audio_mode::persist_audio_width();
             controller.save_on_close(Some(window::capture_geometry(window)));
             glib::Propagation::Proceed
         }
