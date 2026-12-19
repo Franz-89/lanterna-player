@@ -1,5 +1,5 @@
 libmpv-2.dll, the FFmpeg DLLs (avcodec, avformat, avutil, avfilter, swscale, swresample) and ffmpeg.exe for Lanterna
-(Windows x64), built by windows/tools/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
+(Windows x64), built by libmpv/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
 checked by the script). libmpv-2.dll has every library except FFmpeg linked in; FFmpeg is in the separate DLLs, which
 libmpv-2.dll and ffmpeg.exe use, so you can replace FFmpeg with your own build (same major version, or relink libmpv).
 Everything depends only on Windows system DLLs and on each other. The set is LGPL-2.1-or-later as a whole: you may
@@ -7,7 +7,7 @@ replace any library with your own build by re-running the script with a modified
 in the script) and relinking.
 
 How to rebuild: MSYS2 (UCRT64 shell) with  pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,binutils,meson,ninja,
-nasm,pkgconf,cmake,python} make curl tar patch diffutils xz bzip2  then  windows/tools/build-libmpv.sh [--jobs N]
+nasm,pkgconf,cmake,python} make curl tar patch diffutils xz bzip2  then  libmpv/build-libmpv.sh [--jobs N]
 (output: %LOCALAPPDATA%\lanterna-deps\out). Libraries come only from the sources below, never from MSYS2.
 
 Component (licence)                                      Source

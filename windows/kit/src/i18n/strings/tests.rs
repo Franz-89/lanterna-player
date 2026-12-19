@@ -58,49 +58,6 @@ fn about_spoken_label() {
     assert_eq!(about_component_spoken("x", "1", "A \u{b7} B"), "x, 1, A \u{b7} B");
 }
 
-fn code(tag: &str) -> Option<&'static str> {
-    match_language(tag).map(Lang::code)
-}
-
-#[test]
-fn language_tags_match_case_insensitively_and_exactly() {
-    assert_eq!(code("pt-BR"), Some("pt-BR"));
-    assert_eq!(code("PT_br"), Some("pt-BR"));
-    assert_eq!(code("zh-Hans"), Some("zh-Hans"));
-    assert_eq!(code("DE"), Some("de"));
-    assert_eq!(code(" it "), Some("it"));
-}
-
-#[test]
-fn language_tags_match_by_primary_language() {
-    for (tag, expected) in [
-        ("de-AT", "de"),
-        ("en-GB", "en"),
-        ("es-MX", "es"),
-        ("fr-CA", "fr"),
-        ("pt-PT", "pt-BR"),
-        ("pt", "pt-BR"),
-        ("ru-RU", "ru"),
-        ("ja-JP", "ja"),
-        ("ko-KR", "ko"),
-        ("it-CH", "it"),
-    ] {
-        assert_eq!(code(tag), Some(expected), "{tag}");
-    }
-}
-
-#[test]
-fn chinese_matches_only_simplified() {
-    for tag in ["zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh", "zh_cn"] {
-        assert_eq!(code(tag), Some("zh-Hans"), "{tag}");
-    }
-    for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "zh_tw"] {
-        assert_eq!(code(tag), None, "{tag}");
-    }
-    assert_eq!(code("xx"), None);
-    assert_eq!(code(""), None);
-}
-
 fn list(tags: &[&str]) -> Vec<String> {
     tags.iter().map(|t| (*t).to_string()).collect()
 }

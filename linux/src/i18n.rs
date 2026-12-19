@@ -49,34 +49,15 @@ pub enum LanguageSource {
     Default,
 }
 
+fn bundled_codes() -> Vec<&'static str> {
+    Lang::ALL.iter().map(|lang| lang.code()).collect()
+}
+
 /// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
-/// Case-insensitive, `_` counts as `-`. An exact code wins; otherwise the primary language decides.
-/// Traditional Chinese (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant*`) is not Simplified and never matches.
+/// The rules (case, `_`, primary language, Traditional Chinese) are the core's `match_ui_language`.
 pub fn match_language(tag: &str) -> Option<Lang> {
-    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-    if let Some(&lang) = Lang::ALL
-        .iter()
-        .find(|lang| lang.code().to_ascii_lowercase() == tag)
-    {
-        return Some(lang);
-    }
-    let mut parts = tag.split('-');
-    let primary = parts.next().unwrap_or_default();
-    if primary == "zh" {
-        let traditional = parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant"));
-        return if traditional {
-            None
-        } else {
-            Lang::from_code("zh-Hans")
-        };
-    }
-    match primary {
-        "pt" => Lang::from_code("pt-BR"),
-        _ => Lang::ALL
-            .iter()
-            .copied()
-            .find(|lang| lang.code().to_ascii_lowercase() == primary),
-    }
+    lanterna_core::settings::ui_language::match_ui_language(tag, &bundled_codes())
+        .and_then(Lang::from_code)
 }
 
 /// Language tags of a POSIX locale value (`it_IT.UTF-8`, `sr_RS@latin`, `de`): the encoding and the
@@ -136,13 +117,15 @@ pub fn system_languages() -> Vec<String> {
 /// Picks the interface language: the user's setting, then the first system language that is
 /// bundled, then English. Values that match nothing are skipped.
 pub fn choose_language(setting: Option<&str>, system: &[String]) -> (Lang, LanguageSource) {
-    if let Some(lang) = setting.and_then(match_language) {
-        return (lang, LanguageSource::Setting);
-    }
-    if let Some(lang) = system.iter().find_map(|tag| match_language(tag)) {
-        return (lang, LanguageSource::System);
-    }
-    (Lang::En, LanguageSource::Default)
+    use lanterna_core::settings::ui_language::{LanguageSource as Core, choose_ui_language};
+    let (code, source) =
+        choose_ui_language(setting, None, system, &bundled_codes(), Lang::En.code());
+    let source = match source {
+        Core::Setting | Core::Installer => LanguageSource::Setting,
+        Core::System => LanguageSource::System,
+        Core::Default => LanguageSource::Default,
+    };
+    (Lang::from_code(code).unwrap_or(Lang::En), source)
 }
 
 /// Chooses the interface language from the saved setting (`None` is Automatic) and the system
@@ -162,28 +145,11 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
-    let mut rest = text(key);
-    let mut output = String::with_capacity(rest.len());
-    while let Some((literal, placeholder)) = rest.split_once('{') {
-        output.push_str(literal);
-        let Some((name, tail)) = placeholder.split_once('}') else {
-            debug_assert!(false, "unclosed placeholder in {key:?}");
-            output.push('{');
-            output.push_str(placeholder);
-            return output;
-        };
-        if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
-            output.push_str(value);
-        } else {
-            debug_assert!(false, "missing value for {key:?} placeholder {name:?}");
-            output.push('{');
-            output.push_str(name);
-            output.push('}');
-        }
-        rest = tail;
-    }
-    output.push_str(rest);
-    output
+    lanterna_core::text::format_template(
+        text(key),
+        values,
+        lanterna_core::text::TemplateMode::SinglePass,
+    )
 }
 
 macro_rules! text_functions {

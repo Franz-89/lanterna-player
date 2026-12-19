@@ -38,42 +38,16 @@ impl Component {
     }
 }
 
-/// Reads the component lines of `licenses\README.txt`: `name version (licence)  source-url`. Lines
-/// without a URL (the introduction, the table header) are ignored.
+/// Reads the component lines of `licenses\README.txt` with the core's parser (`name version (licence)  source-url`).
 pub fn parse_components(readme: &str) -> Vec<Component> {
-    readme.lines().filter_map(parse_line).collect()
-}
-
-fn parse_line(line: &str) -> Option<Component> {
-    let line = line.trim();
-    let url_at = line.find("http://").or_else(|| line.find("https://"))?;
-    let head = line[..url_at].trim_end();
-    let open = head.find(" (")?;
-    let close = head.rfind(')')?;
-    if close <= open {
-        return None;
-    }
-    let (before, inside) = (head[..open].trim(), &head[open + 2..close]);
-    let (name, version) = match before.rsplit_once(char::is_whitespace) {
-        Some((n, v)) => (n.trim(), v.trim()),
-        None => (before, ""),
-    };
-    if name.is_empty() {
-        return None;
-    }
-    // A commit id is too long to read: keep its start.
-    let version = if version.len() >= 20 && version.chars().all(|c| c.is_ascii_hexdigit()) {
-        &version[..7]
-    } else {
-        version
-    };
-    // "MIT; Rust crates ..." and "LGPL-2.1-or-later, -Dgpl=false" are long: the first licence says enough.
-    let licence = inside.split([',', ';']).next().unwrap_or(inside).trim();
-    Some(Component {
-        name: name.to_string(),
-        version: version.to_string(),
-        licence: licence.to_string(),
-    })
+    lanterna_core::components::parse_components(readme)
+        .into_iter()
+        .map(|c| Component {
+            name: c.name,
+            version: c.version,
+            licence: c.licence,
+        })
+        .collect()
 }
 
 /// A clickable part of the panel.

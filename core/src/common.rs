@@ -1,5 +1,7 @@
 //! Helpers shared by several features.
 
+pub mod components;
+pub mod text;
 pub mod time_format;
 pub(crate) mod util;
 pub mod window_geometry;

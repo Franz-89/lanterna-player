@@ -1,8 +1,8 @@
 import Foundation
 import LanternaCore
 
-/// Which interface language to use and how the languages are listed. Port of `choose_language` and
-/// `match_language` in `windows/kit/src/i18n/strings.rs` (the Mac has no installer, so there is no second source).
+/// Which interface language to use and how the languages are listed. Uses the core's
+/// `settings::ui_language` rules (the Mac has no installer, so there is no second source).
 enum InterfaceLanguage {
     /// Where the language came from: the saved choice, the macOS preferred languages, or the English default.
     enum Source { case setting, system, fallback }
@@ -26,28 +26,27 @@ enum InterfaceLanguage {
         }
     }
 
-    /// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or nil. Case-insensitive,
-    /// `_` counts as `-`. An exact code wins; otherwise the primary language decides (every `pt-*` is Brazilian
-    /// Portuguese). Traditional Chinese (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant*`) is not Simplified and never matches.
+    /// The codes of the bundled languages, as the core's matching rules want them.
+    private static var bundledCodes: [String] { Lang.allCases.map(\.code) }
+
+    private static func lang(code: String) -> Lang? { Lang.allCases.first { $0.code == code } }
+
+    /// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or nil. The rules (case, `_`,
+    /// primary language, every `pt-*` is Brazilian Portuguese, Traditional Chinese never matches) are the core's.
     static func match(_ tag: String) -> Lang? {
-        let tag = tag.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "-").lowercased()
-        if let exact = Lang.allCases.first(where: { $0.code.lowercased() == tag }) { return exact }
-        var parts = tag.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-        let primary = parts.removeFirst()
-        if primary == "zh" {
-            let traditional = parts.contains { ["tw", "hk", "mo", "hant"].contains($0) }
-            return traditional ? nil : .zhHans
-        }
-        if primary == "pt" { return .ptBR }
-        return Lang.allCases.first { $0.code.lowercased() == primary }
+        matchUiLanguage(tag: tag, bundled: bundledCodes).flatMap(lang(code:))
     }
 
     /// The language to start with: the user's setting, then the first macOS preferred language that is bundled,
     /// then English. Values that match nothing are skipped.
     static func choose(setting: String?, system: [String]) -> (lang: Lang, source: Source) {
-        if let lang = setting.flatMap(match) { return (lang, .setting) }
-        if let lang = system.lazy.compactMap(match).first { return (lang, .system) }
-        return (.en, .fallback)
+        let choice = chooseUiLanguage(setting: setting, system: system, bundled: bundledCodes, fallback: Lang.en.code)
+        let source: Source = switch choice.source {
+        case .setting: .setting
+        case .system: .system
+        case .fallback: .fallback
+        }
+        return (lang(code: choice.code) ?? .en, source)
     }
 
     /// The language for these settings (the saved choice, else the Mac's preferred languages, else English).
