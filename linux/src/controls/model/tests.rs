@@ -61,30 +61,11 @@ fn pip_bar_shows_only_restore_play_and_close() {
 }
 
 #[test]
-fn ab_repeat_sets_points_then_clears() {
-    let a = AbLoop::Off.advance(83.0);
-    assert_eq!(a, AbLoop::Point(83.0));
-    assert_eq!(a.range(), None);
-    let active = a.advance(130.0);
-    assert_eq!(active.range(), Some((83.0, 130.0)));
-    assert_eq!(active.advance(90.0), AbLoop::Off);
-}
-
-#[test]
-fn ab_repeat_accepts_reverse_points_and_ignores_empty_ranges() {
-    let a = AbLoop::Point(9.0);
-    assert_eq!(a.advance(4.0), AbLoop::Range(4.0, 9.0));
-    assert_eq!(a.advance(9.0), a);
-    assert_eq!(a.advance(f64::NAN), a);
-    assert_eq!(AbLoop::Off.advance(-1.0), AbLoop::Off);
-}
-
-#[test]
 fn ab_menu_label_follows_the_next_press() {
     use crate::i18n::Key;
-    assert_eq!(AbLoop::Off.menu_key(), Key::MenuRepeatAb);
-    assert_eq!(AbLoop::Point(1.0).menu_key(), Key::MenuSetPointB);
-    assert_eq!(AbLoop::Range(1.0, 2.0).menu_key(), Key::MenuClearAb);
+    assert_eq!(ab_menu_key(AbLoop::Off), Key::MenuRepeatAb);
+    assert_eq!(ab_menu_key(AbLoop::Point(1.0)), Key::MenuSetPointB);
+    assert_eq!(ab_menu_key(AbLoop::Range(1.0, 2.0)), Key::MenuClearAb);
 }
 
 #[test]

@@ -82,6 +82,61 @@ pub enum Repeat {
     Folder,
 }
 
+impl Repeat {
+    /// The next mode of the repeat command: off, the file, the folder, off again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::File,
+            Self::File => Self::Folder,
+            Self::Folder => Self::Off,
+        }
+    }
+}
+
+/// Whether a file can be stepped to from place `(index, count)` of the folder playlist. Inside a
+/// folder, [`Repeat::Folder`] always allows it because the playlist wraps round; otherwise the
+/// ends have no neighbour. Callers that never wrap (media-session controls) pass [`Repeat::Off`].
+pub fn can_step(position: Option<(usize, usize)>, forward: bool, repeat: Repeat) -> bool {
+    position.is_some_and(|(i, n)| repeat == Repeat::Folder || if forward { i + 1 < n } else { i > 0 })
+}
+
+/// The A-B repeat of the open file: nothing, a first point waiting for the second, or the range
+/// that loops. Seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AbLoop {
+    #[default]
+    Off,
+    Point(f64),
+    Range(f64, f64),
+}
+
+impl AbLoop {
+    /// What pressing the A-B key does at `position`: the first press sets A, the second sets B (in
+    /// either order), the third clears. An empty range (points less than 1 ms apart) and a
+    /// position that is not a time are ignored; an active range clears whatever the position.
+    pub fn advance(self, position: f64) -> Self {
+        if matches!(self, Self::Range(_, _)) {
+            return Self::Off;
+        }
+        if !position.is_finite() || position < 0.0 {
+            return self;
+        }
+        match self {
+            Self::Off => Self::Point(position),
+            Self::Point(a) if (position - a).abs() >= 0.001 => Self::Range(a.min(position), a.max(position)),
+            _ => self,
+        }
+    }
+
+    /// The range mpv loops over, once both points are set.
+    pub fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Range(a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shuffle {
     rng: u64,

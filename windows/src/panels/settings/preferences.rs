@@ -9,43 +9,14 @@ use crate::video::engine::CoreEvent;
 use crate::menus::menu::{AudioDevice, delay_millis};
 use crate::strings::Key;
 
-/// A pending first point or an active range, in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) enum AbLoop {
-    #[default]
-    Off,
-    Point(f64),
-    Range(f64, f64),
-}
+pub(crate) use lanterna_core::playlist::AbLoop;
 
-impl AbLoop {
-    pub(crate) fn menu_key(self) -> Key {
-        match self {
-            Self::Off => Key::MenuRepeatAb,
-            Self::Point(_) => Key::MenuSetPointB,
-            Self::Range(_, _) => Key::MenuClearAb,
-        }
-    }
-
-    fn advance(self, position: f64) -> Self {
-        if matches!(self, Self::Range(_, _)) {
-            return Self::Off;
-        }
-        if !position.is_finite() || position < 0.0 {
-            return self;
-        }
-        match self {
-            Self::Off => Self::Point(position),
-            Self::Point(a) if (position - a).abs() >= 0.001 => Self::Range(a.min(position), a.max(position)),
-            _ => self,
-        }
-    }
-
-    fn range(self) -> Option<(f64, f64)> {
-        match self {
-            Self::Range(a, b) => Some((a, b)),
-            _ => None,
-        }
+/// The label of the A-B menu entry: what the next press does.
+pub(crate) fn ab_menu_key(ab: AbLoop) -> Key {
+    match ab {
+        AbLoop::Off => Key::MenuRepeatAb,
+        AbLoop::Point(_) => Key::MenuSetPointB,
+        AbLoop::Range(_, _) => Key::MenuClearAb,
     }
 }
 
@@ -183,11 +154,7 @@ impl App {
     }
 
     pub(crate) fn cycle_repeat(&mut self) {
-        self.set_repeat(match self.repeat {
-            Repeat::Off => Repeat::File,
-            Repeat::File => Repeat::Folder,
-            Repeat::Folder => Repeat::Off,
-        });
+        self.set_repeat(self.repeat.next());
     }
 
     pub(crate) fn set_repeat(&mut self, mode: Repeat) {

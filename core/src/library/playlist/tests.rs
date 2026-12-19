@@ -216,3 +216,51 @@ fn missing_folder_or_odd_extension_gives_single_item() {
     assert_eq!(pl.items().len(), 2);
     assert!(pl.current().unwrap().ends_with("movie.xyz"));
 }
+
+#[test]
+fn stepping_stops_at_the_ends_unless_the_folder_repeats() {
+    assert!(!can_step(Some((2, 3)), true, Repeat::Off));
+    assert!(!can_step(Some((0, 3)), false, Repeat::File));
+    assert!(can_step(Some((1, 3)), true, Repeat::Off));
+    assert!(can_step(Some((2, 3)), true, Repeat::Folder));
+    assert!(can_step(Some((0, 3)), false, Repeat::Folder));
+    assert!(!can_step(None, true, Repeat::Folder));
+}
+
+#[test]
+fn media_session_neighbours_are_the_actual_ones() {
+    let can_go = |p| (can_step(p, false, Repeat::Off), can_step(p, true, Repeat::Off));
+    assert_eq!(can_go(None), (false, false));
+    assert_eq!(can_go(Some((0, 1))), (false, false));
+    assert_eq!(can_go(Some((0, 3))), (false, true));
+    assert_eq!(can_go(Some((1, 3))), (true, true));
+    assert_eq!(can_go(Some((2, 3))), (true, false));
+}
+
+#[test]
+fn repeat_cycles_off_file_folder() {
+    assert_eq!(Repeat::Off.next(), Repeat::File);
+    assert_eq!(Repeat::File.next(), Repeat::Folder);
+    assert_eq!(Repeat::Folder.next(), Repeat::Off);
+}
+
+#[test]
+fn ab_repeat_sets_points_then_clears() {
+    let a = AbLoop::Off.advance(83.0);
+    assert_eq!(a, AbLoop::Point(83.0));
+    assert_eq!(a.range(), None);
+    let active = a.advance(130.0);
+    assert_eq!(active.range(), Some((83.0, 130.0)));
+    assert_eq!(active.advance(90.0), AbLoop::Off);
+    assert_eq!(active.advance(f64::NAN), AbLoop::Off);
+}
+
+#[test]
+fn ab_repeat_accepts_reverse_points_and_ignores_empty_ranges() {
+    let a = AbLoop::Point(9.0);
+    assert_eq!(a.advance(4.0), AbLoop::Range(4.0, 9.0));
+    assert_eq!(a.advance(9.0), a);
+    assert_eq!(a.advance(9.0005), a);
+    assert_eq!(a.advance(f64::NAN), a);
+    assert_eq!(AbLoop::Off.advance(-1.0), AbLoop::Off);
+}
