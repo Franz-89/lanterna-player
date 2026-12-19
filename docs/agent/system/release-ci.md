@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T16:46:29+01:00
+timestamp: 2026-12-19T20:49:46+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: 27df5fdf0f34
+src_hash: d421d1eb5f3d
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version publishes the GitHub release (Windows installer, macOS DMG, two Flatpak bundles); service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
@@ -18,8 +18,8 @@ FLOW:
 4. `pages.yml`: `site/**` deploys to GitHub Pages (push to `main`/`initial-development`).
 5. Release (`release.yml`, push to `main` or manual dispatch; `publish` input off = dry run, artifacts kept 7 days; only a run on `main` can publish):
 - `prepare`: version = `windows/Cargo.toml`; must equal core, kit, setup, macos/ffi, linux `Cargo.toml`, `macos/Info.plist` `CFBundleShortVersionString`, and the newest `<release>` in the Linux metainfo; `docs/release-notes/v<version>.md` must exist and be non-empty; if tag `v<version>` exists the run ends successfully with nothing to release.
-- `build` (Windows): clippy, tests, `windows/installer/build.ps1` → `Lanterna-Setup-<version>-x64.exe` (+ SHA-256).
-- `linux` matrix x86_64 (`ubuntu-latest`) and aarch64 (`ubuntu-24.04-arm`): Flatpak bundle `Lanterna-<version>-<arch>.flatpak` + `.sha256`.
+- `build` (Windows): clippy, tests, `windows/installer/build.ps1` → `Lanterna-Setup-<version>-x64.exe` (+ SHA-256). When repo secrets `WINDOWS_SIGN_PFX_BASE64` (and `WINDOWS_SIGN_PFX_PASSWORD`) are set, the PFX is decoded to a temp file in `RUNNER_TEMP` and passed through `LANTERNA_SIGN_PFX` / `LANTERNA_SIGN_PFX_PASSWORD`; the file is removed at the end. Without them nothing is signed.
+- `linux` matrix x86_64 (`ubuntu-latest`) and aarch64 (`ubuntu-24.04-arm`): Flatpak bundle `Lanterna-<version>-<arch>.flatpak` + `.sha256`. When secret `FLATPAK_GPG_PRIVATE_KEY` (armored, no passphrase) is set, the key is imported into a temporary `GNUPGHOME`, flatpak-builder signs the repo commit (`gpg-sign`), `Sign the bundle` rebuilds the bundle with `flatpak build-bundle --gpg-sign --gpg-keys=<public key>`, and `Check the bundle signature` fails unless the public key is embedded and `ostree gpg-verify` reports a good signature. Without the secret the bundle is unsigned.
 - `build-macos`: clippy, Rust and Swift tests, `macos/build.sh release`, verifies universal binary and codesign, packs `Lanterna-<version>-macOS-universal.dmg`.
 - `publish`: re-checks every artifact checksum, appends macOS and Linux install notes to the release notes, `gh release create v<version> ... --latest`, then verifies each asset's GitHub digest equals the build checksum.
 6. Service builds (not Lanterna releases): `libmpv-bin-<n>` pre-release (zip with `libmpv-2.dll`, FFmpeg DLLs, `ffmpeg.exe`, `licenses/README.txt`) is downloaded by CI and release with its tag, asset name and SHA-256 pinned in the `env` block of `ci.yml` and `release.yml` (keep both equal; republish as `libmpv-bin-<n+1>` and update all three values to change libmpv). `whisper-runtime.yml`: pushing tag `whisper-runtime-<n>` builds whisper.cpp (Vulkan) for Windows x64, whisper-server and llama-server for Linux x86_64/aarch64, whisper.cpp with Metal for macOS arm64, and publishes one prerelease with `SHA256SUMS`; a PR touching the workflow or `linux/tools/build-speech-runtime.sh` builds the Linux engines only.
@@ -35,7 +35,7 @@ RULES:
 - A merge to `main` without a version bump releases nothing.
 - Bump all version carriers together and add release notes in the same PR.
 - Release notes are not edited by the workflow; the macOS and Linux sections are appended in `publish`.
-- The macOS app is ad-hoc signed, not notarized; Windows signing is optional through `build.ps1` parameters.
+- The macOS app is ad-hoc signed, not notarized; Windows signing is optional (`build.ps1` parameters or the `WINDOWS_SIGN_*` secrets) and Flatpak signing is optional (`FLATPAK_GPG_PRIVATE_KEY`): with a secret missing the build still succeeds, unsigned.
 - Licence and notice files shipped in installers and bundles are produced by the platform builds (system/build-*); their content is out of scope here. `tools/gen-rust-notices.py` (`cargo metadata` + the licence files of the crates linked into a binary, normal dependencies only, per target) writes `THIRD-PARTY-RUST.txt` for all three packages: `windows/installer/build.ps1`, `macos/build.sh`, the Flatpak manifest (offline, vendored crates). It exits non-zero on an empty result. Release dry-run checks: `windows-notices` artifact (LICENSE, notices, licenses), `build-macos` checks `Contents/Resources/Licenses`, the Flatpak job imports the bundle and lists `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt`.
 - `build-macos` also builds `Lanterna-<version>-macOS-libmpv-sources.zip` with `build-deps.sh --package-sources` (pinned archives, mpv patch, script, SHA256SUMS) and publishes it next to the DMG: the source offer for the macOS LGPL libraries.
 GOTCHAS:

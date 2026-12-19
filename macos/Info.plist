@@ -30,7 +30,7 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Lanterna looks for TVs on your home network and sends them the video you choose to watch.</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.7.1</string>
+    <string>0.8.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleDocumentTypes</key>

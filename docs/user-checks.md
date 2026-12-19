@@ -64,6 +64,11 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 - [ ] "Controlla ora" button in Settings ▸ Updates: with an older version installed, it finds and downloads the new one and installs it when Lanterna closes, even with automatic updates off.
 - [ ] After updating from 0.4.0, a DVD or TV recording (for example a VOB file) no longer shows "a pettine" lines in moving scenes.
 
+## Release 0.8.0
+
+- [ ] Automatic update from 0.7.1 to 0.8.0 on Windows (as for previous versions).
+- [ ] Linux: `flatpak install --user Lanterna-0.8.0-x86_64.flatpak` installs without a signature warning and the bundle shows the Lanterna signing key.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

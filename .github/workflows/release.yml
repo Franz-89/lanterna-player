@@ -195,6 +195,29 @@ jobs:
           cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
 
+      # Code signing is optional: only when both repository secrets are set the PFX certificate is
+      # decoded to a temporary file and handed to build.ps1 (LANTERNA_SIGN_PFX and
+      # LANTERNA_SIGN_PFX_PASSWORD). Without them the installer is built unsigned, as before.
+      - name: Prepare the code-signing certificate (only when the secrets are set)
+        id: sign
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_SIGN_PFX_BASE64) {
+            Write-Host "No code-signing certificate configured: the installer will not be signed"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'lanterna-sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
+          "LANTERNA_SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($env:WINDOWS_SIGN_PFX_PASSWORD) {
+            "LANTERNA_SIGN_PFX_PASSWORD=$env:WINDOWS_SIGN_PFX_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Code-signing certificate decoded: the installer will be signed"
+
       - name: Build the installer
         id: installer
         shell: pwsh
@@ -212,6 +235,11 @@ jobs:
           $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "### Lanterna $env:VERSION installer`n`n- File: ``Lanterna-Setup-$env:VERSION-x64.exe`` ($size MB)`n- SHA-256: ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Remove the code-signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'lanterna-sign.pfx')
 
       - uses: actions/upload-artifact@v7
         with:
@@ -265,6 +293,46 @@ jobs:
           mkdir -p "$FLATPAK_SYSTEM_DIR"
           flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
+      # Signing is optional: only when the FLATPAK_GPG_PRIVATE_KEY secret is set the key is imported
+      # into a temporary GNUPGHOME (never printed), the repo commit is signed by flatpak-builder and
+      # the bundle is rebuilt below with the signature and the public key embedded. Without the secret
+      # (forks, dry runs without it) the bundle is built unsigned as before.
+      - name: Import the Flatpak signing key (only when the secret is set)
+        id: gpg
+        shell: bash
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$FLATPAK_GPG_PRIVATE_KEY" ]; then
+            echo "No Flatpak signing key configured: the bundle will not be signed"
+            exit 0
+          fi
+          if ! command -v gpg >/dev/null; then
+            echo "::error::FLATPAK_GPG_PRIVATE_KEY is set but gpg is not installed in the build image"
+            exit 1
+          fi
+          home="$RUNNER_TEMP/gnupg"
+          mkdir -p "$home"
+          chmod 700 "$home"
+          export GNUPGHOME="$home"
+          if ! printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --quiet --import 2>/dev/null; then
+            echo "::error::FLATPAK_GPG_PRIVATE_KEY could not be imported (it must be an armored private key without a passphrase)"
+            exit 1
+          fi
+          key=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ -z "$key" ]; then
+            echo "::error::No secret key found after importing FLATPAK_GPG_PRIVATE_KEY"
+            exit 1
+          fi
+          gpg --batch --export "$key" > "$RUNNER_TEMP/flatpak-public.gpg"
+          {
+            echo "GNUPGHOME=$home"
+            echo "FLATPAK_GPG_KEY_ID=$key"
+            echo "FLATPAK_GPG_PUBLIC=$RUNNER_TEMP/flatpak-public.gpg"
+          } >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "Flatpak signing key imported: ${key: -16}"
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
@@ -273,7 +341,22 @@ jobs:
           cache: true
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.Lanterna.yml') }}
           restore-cache: true
+          gpg-sign: ${{ steps.gpg.outputs.signed == 'true' && env.FLATPAK_GPG_KEY_ID || '' }}
           upload-artifact: false
+
+      # The builder action writes the bundle without a signature or a key: build it again from the
+      # (signed) repo with the signature and the public key embedded, so installs verify updates.
+      - name: Sign the bundle
+        if: steps.gpg.outputs.signed == 'true'
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          rm -f "$f"
+          flatpak build-bundle repo "$f" io.github.franz_89.Lanterna master \
+            --arch=${{ matrix.arch }} \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            --gpg-sign="$FLATPAK_GPG_KEY_ID" --gpg-homedir="$GNUPGHOME" \
+            --gpg-keys="$FLATPAK_GPG_PUBLIC"
 
       - name: Check the licences in the bundle
         shell: bash
@@ -291,6 +374,29 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Check the bundle signature
+        if: steps.gpg.outputs.signed == 'true'
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          # The public key is embedded in the bundle.
+          if ! python3 -c 'import sys; sys.exit(0 if open(sys.argv[2],"rb").read() in open(sys.argv[1],"rb").read() else 1)' "$f" "$FLATPAK_GPG_PUBLIC"; then
+            echo "::error::The public signing key is not embedded in $f"
+            exit 1
+          fi
+          # The commit is signed and the signature verifies with the public key alone.
+          verify_home="$RUNNER_TEMP/verify-gnupg"
+          mkdir -p "$verify_home"
+          chmod 700 "$verify_home"
+          GNUPGHOME="$verify_home" gpg --batch --quiet --import "$FLATPAK_GPG_PUBLIC"
+          repo="$RUNNER_TEMP/verify-repo"
+          ostree --repo="$repo" init --mode=archive
+          flatpak build-import-bundle "$repo" "$f"
+          ref=$(ostree refs --repo="$repo" | grep '^app/' | head -n 1)
+          ostree --repo="$repo" gpg-verify --gpg-homedir="$verify_home" "$ref" | tee "$RUNNER_TEMP/gpg-verify.txt"
+          grep -qi 'good signature' "$RUNNER_TEMP/gpg-verify.txt" || { echo "::error::$f is not signed with the Flatpak key"; exit 1; }
+          echo "- Signed with key \`${FLATPAK_GPG_KEY_ID: -16}\` (signature verified)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record the bundle checksum
         shell: bash
