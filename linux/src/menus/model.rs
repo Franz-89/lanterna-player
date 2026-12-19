@@ -57,8 +57,8 @@ impl Aspect {
     }
 }
 
-/// Speeds offered by the menu.
-pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/// Speeds and rotations offered by the menu (the core owns the lists).
+pub use lanterna_core::commands::{ROTATIONS, SPEEDS};
 
 /// The sizes of the subtitle text the menu and the settings offer.
 pub const SUBTITLE_SIZES: [(SubtitleSize, Key); 4] = [
@@ -115,9 +115,6 @@ pub fn subtitle_size_from_key(key: &str) -> Option<SubtitleSize> {
         .map(|(size, _)| *size)
         .find(|size| subtitle_size_key(*size) == key)
 }
-
-/// The rotations of the Rotate submenu, in degrees clockwise.
-pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq)]

@@ -18,7 +18,7 @@ mod video360;
 // these re-exports and updates the apps to the new paths.
 pub use engine::{mpv, player};
 pub use library::{playlist, recent, resume};
-pub use media::{formats, thumbnails, tracks};
+pub use media::{commands, formats, thumbnails, tracks};
 pub use video360::{dji, horizon, insta360, projection, view360};
 
 pub use common::{components, text};
