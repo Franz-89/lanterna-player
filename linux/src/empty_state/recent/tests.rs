@@ -9,24 +9,6 @@ fn entry(path: &str, position: f64, duration: f64) -> RecentEntry {
     }
 }
 
-fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
-    MediaInfo {
-        duration,
-        video_height: 1080,
-        resume_position: resume,
-        ..crate::platform::test_support::media_info(path)
-    }
-}
-
-fn state(path: &str, position: f64, duration: f64) -> PlaybackState {
-    PlaybackState {
-        path: Some(path.into()),
-        position,
-        duration,
-        ..PlaybackState::default()
-    }
-}
-
 #[test]
 fn rows_use_file_names() {
     assert_eq!(recent_name(&entry("Media/Films/A & B.mkv", 15.0, 60.0).path), "A & B.mkv");
