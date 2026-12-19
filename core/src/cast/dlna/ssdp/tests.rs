@@ -54,3 +54,25 @@ fn request_format() {
     );
     assert!(r.ends_with("\r\n\r\n"));
 }
+
+#[test]
+fn an_answer_pointing_at_another_host_is_dropped() {
+    let answer = |location: &str| {
+        format!(
+            "HTTP/1.1 200 OK\r\nLOCATION: {location}\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
+        )
+    };
+    let from: IpAddr = "192.168.50.9".parse().unwrap();
+    assert!(parse_response(answer("http://192.168.50.9:1819/d.xml").as_bytes(), from).is_some());
+    for hostile in [
+        "http://127.0.0.1:8080/",
+        "http://192.168.50.10:1819/",
+        "http://tv.local:1819/",
+        "/d.xml",
+    ] {
+        assert!(
+            parse_response(answer(hostile).as_bytes(), from).is_none(),
+            "{hostile}"
+        );
+    }
+}

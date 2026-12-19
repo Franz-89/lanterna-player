@@ -3,6 +3,7 @@
 //!
 //! Everything here is pure logic over plain data, so it can be tested without a TV or a GPU.
 
+pub mod children;
 pub mod controller;
 pub mod device;
 pub mod discovery;

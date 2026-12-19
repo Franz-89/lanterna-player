@@ -97,6 +97,17 @@ impl<F: Fn(Tv) + Send + Sync> CastListener for Relay<F> {
     }
 }
 
+/// Where the TV starts when the local player is at `position` of `duration`. A file that has just
+/// ended (near the end by the resume rules) starts from the beginning: a cast from its last seconds
+/// would end at once. The three apps use this for the first cast of a file.
+pub fn start_position(position: f64, duration: f64) -> f64 {
+    if crate::ResumeRules::default().is_near_end(position, duration) {
+        0.0
+    } else {
+        position
+    }
+}
+
 /// What loading the current file tells the app.
 #[derive(Debug)]
 pub enum JobEvent {

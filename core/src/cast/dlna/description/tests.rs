@@ -71,7 +71,7 @@ fn url_resolution() {
 fn url_base_wins_over_location() {
     let xml = r#"<root><URLBase>http://192.168.1.2:49152/</URLBase><device><friendlyName>X &amp; Y</friendlyName><serviceList>
         <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>_urn:av/control</controlURL></service>
-        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>http://abs/rc</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>http://192.168.1.2:5000/rc</controlURL></service>
         </serviceList></device></root>"#;
     let i = parse(xml, "http://192.168.1.2:80/desc.xml", "").unwrap();
     assert_eq!(i.friendly_name, "X & Y");
@@ -80,7 +80,10 @@ fn url_base_wins_over_location() {
         i.av_transport.control_url,
         "http://192.168.1.2:49152/_urn:av/control"
     );
-    assert_eq!(i.rendering_control.unwrap().control_url, "http://abs/rc");
+    assert_eq!(
+        i.rendering_control.unwrap().control_url,
+        "http://192.168.1.2:5000/rc"
+    );
     assert!(i.connection_manager.is_none());
 }
 
@@ -94,4 +97,30 @@ fn missing_pieces_are_errors() {
         parse("<root><device></device></root>", "http://x/", ""),
         Err(DlnaError::Parse(_))
     ));
+}
+
+#[test]
+fn control_urls_on_another_host_are_dropped() {
+    let xml = r#"<root><device><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/av</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>http://127.0.0.1:9000/rc</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>http://10.0.0.9:9000/cm</controlURL></service>
+        </serviceList></device></root>"#;
+    let i = parse(xml, "http://10.0.0.5:8080/d.xml", "").unwrap();
+    assert_eq!(i.av_transport.control_url, "http://10.0.0.5:8080/av");
+    assert!(i.rendering_control.is_none());
+    assert!(i.connection_manager.is_none());
+    // An AVTransport that points elsewhere leaves no usable renderer at all.
+    let hostile = xml.replace("<controlURL>/av<", "<controlURL>http://127.0.0.1:1/av<");
+    assert!(parse(&hostile, "http://10.0.0.5:8080/d.xml", "").is_err());
+}
+
+#[test]
+fn url_host_reads_the_host_of_a_url() {
+    assert_eq!(url_host("http://10.0.0.5:8080/a/b"), Some("10.0.0.5"));
+    assert_eq!(url_host("http://10.0.0.5/"), Some("10.0.0.5"));
+    assert_eq!(url_host("http://u:p@10.0.0.5:80/x"), Some("10.0.0.5"));
+    assert_eq!(url_host("http://[fe80::1]:80/x"), Some("fe80::1"));
+    assert_eq!(url_host("http://tv.local?x=1"), Some("tv.local"));
+    assert_eq!(url_host("/relative"), None);
 }

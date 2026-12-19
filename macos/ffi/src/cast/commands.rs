@@ -22,6 +22,9 @@ impl Shared {
             let id = state.next_session;
             state.next_session += 1;
             let path = PathBuf::from(&request.path);
+            // A file that has just ended starts from the beginning on the TV (same rule on every platform).
+            let start_at =
+                lanterna_core::cast::jobs::start_position(request.position, request.duration);
             let slot: ControllerSlot = Arc::new(Mutex::new(None));
             let cancel = Arc::new(AtomicBool::new(false));
             let recasts = Recasts::new();
@@ -35,7 +38,7 @@ impl Shared {
                 "cast: starting on {} ({}) at {:.1} s",
                 device.name,
                 device.ip,
-                request.position
+                start_at
             );
             let job = CastJob {
                 id,
@@ -45,7 +48,7 @@ impl Shared {
                 player: Arc::clone(&player),
                 path: path.clone(),
                 title: request.title.clone(),
-                start_at: request.position,
+                start_at,
                 prefs,
                 shared: Arc::clone(self),
                 slot: Arc::clone(&slot),
@@ -60,7 +63,7 @@ impl Shared {
                 player,
                 slot,
                 cancel,
-                machine: Machine::new(request.position, request.duration),
+                machine: Machine::new(start_at, request.duration),
                 volume: request.volume.clamp(0.0, 100.0),
                 muted_from: None,
                 leaving: false,

@@ -5,6 +5,7 @@ use super::firewall::{self};
 use super::firewall_step::AllowOutcome;
 use super::firewall_step::FirewallStep;
 use super::firewall_step::allow_outcome;
+use super::firewall_step::allowed_after_prompt;
 use super::firewall_step::firewall_step;
 use super::machine::Tv;
 use crate::dialogs::{self, Buttons};
@@ -160,6 +161,7 @@ fn open_network_settings() {
 
 /// Runs a start on a worker thread: firewall, encoders, controller, then the cast of the file.
 pub fn spawn_start(job: CastJob, recasts: Arc<Recasts>) {
+    super::children::install();
     let events = Arc::clone(&job.events);
     let id = job.id;
     let spawned = std::thread::Builder::new()
@@ -175,6 +177,9 @@ pub fn spawn_start(job: CastJob, recasts: Arc<Recasts>) {
 }
 
 fn run_start(job: &CastJob, recasts: &Recasts) {
+    if job.cancelled() {
+        return;
+    }
     let local_ip = local_ip_towards(job.device.ip).ok();
     let status = firewall::status(&job.exe, local_ip);
     log::info!(
@@ -205,9 +210,15 @@ fn run_start(job: &CastJob, recasts: &Recasts) {
                 return;
             }
             match allow_outcome(&result) {
-                AllowOutcome::Proceed => log::info!("cast: firewall rule added"),
+                AllowOutcome::Proceed => {}
                 AllowOutcome::Declined => return job.fail(Failure::FirewallDeclined),
                 AllowOutcome::Failed => return job.fail(Failure::FirewallError),
+            }
+            // Read the state again: a block rule the user's cancelled prompt left behind would still win.
+            let after = firewall::status(&job.exe, local_ip);
+            log::info!("cast: firewall rule added, status now {after:?}");
+            if allowed_after_prompt(&after) == AllowOutcome::Failed {
+                return job.fail(Failure::FirewallError);
             }
         }
         FirewallStep::WarnPublic => {

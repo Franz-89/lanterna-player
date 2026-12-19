@@ -81,13 +81,16 @@ pub fn rules_allow(rules: &[RuleInfo], exe: &str, needed: i32) -> bool {
     tcp && udp
 }
 
-/// Command line (after `cmd.exe`) that deletes any older rule of ours and adds the new one.
+/// Command line (after `cmd.exe`) that deletes every inbound rule of this program (our older allow
+/// rule, and the block rules Windows creates when a firewall prompt is cancelled: a block rule wins
+/// over an allow rule) and adds the new allow rule, limited to the local subnet. Rules are matched by
+/// program, not by name, so another copy of Lanterna in another folder keeps its own rule.
 fn add_rule_arguments(exe: &str) -> Result<String, String> {
     if exe.is_empty() || exe.contains('"') || exe.contains('%') || exe.contains('\0') {
         return Err(format!("unsupported characters in the program path: {exe}"));
     }
     Ok(format!(
-        "/d /s /c \"netsh advfirewall firewall delete rule name=\"{RULE_NAME}\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"{RULE_NAME}\" dir=in action=allow program=\"{exe}\" enable=yes profile=private,domain protocol=any\""
+        "/d /s /c \"netsh advfirewall firewall delete rule name=all dir=in program=\"{exe}\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"{RULE_NAME}\" dir=in action=allow program=\"{exe}\" enable=yes profile=private,domain protocol=any remoteip=localsubnet\""
     ))
 }
 

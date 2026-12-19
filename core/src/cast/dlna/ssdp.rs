@@ -59,6 +59,15 @@ pub fn parse_response(data: &[u8], from: IpAddr) -> Option<Discovered> {
         return None;
     }
     let location = location.filter(|l| !l.is_empty())?;
+    // Any device on the LAN can answer: the description is fetched only when it lives on the host
+    // that answered (not on this PC or another machine).
+    let same_host = super::description::url_host(&location)
+        .and_then(|h| h.parse::<IpAddr>().ok())
+        .is_some_and(|h| h == from);
+    if !same_host {
+        log::debug!("ssdp: ignoring {location} from {from}: other host than the answering device");
+        return None;
+    }
     Some(Discovered {
         location,
         server,
