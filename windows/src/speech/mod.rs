@@ -12,7 +12,6 @@ pub mod translate_ui;
 pub mod auto_translate_ui;
 
 pub mod auto;
-pub mod coord;
 pub mod gpu;
 pub mod install;
 pub mod logic;

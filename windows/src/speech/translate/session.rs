@@ -20,7 +20,7 @@ use lanterna_core::speech::source::{CANCELLED, load_cues_cancellable, TrackSourc
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{cache_key_for_file, ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache};
-use crate::speech::coord::Claim;
+use lanterna_core::speech::coord::Claim;
 use crate::speech::logic::{self, IDLE_STOP_SECS};
 use crate::speech::models::Plan;
 use crate::speech::procs::{free_port, Server};

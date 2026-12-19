@@ -9,7 +9,7 @@ use lanterna_core::speech::catalog::{CpuCheck, TranslationChoice};
 use lanterna_core::speech::source::TrackSource;
 use lanterna_core::speech::{cache_key, cache_key_for_file, SubtitleCache};
 use crate::video::engine::{CoreEvent, Events};
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use crate::speech::gpu::Hardware;
 use crate::speech::procs::ServerSlot;
 use crate::speech::{Dirs, TPhase, TranslateEvent};

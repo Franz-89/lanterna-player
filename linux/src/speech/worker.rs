@@ -12,7 +12,6 @@ use lanterna_core::speech::planner::{self, PlanRequest};
 use lanterna_core::speech::whisper::{transcribe, wait_ready};
 use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 
-use super::coord::{Claim, Feed};
 use super::engine::{self, Engine, Resolution};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::models::Placement;
@@ -20,6 +19,7 @@ use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::i18n;
 use crate::i18n::Key;
+use lanterna_core::speech::coord::{Claim, Feed};
 
 /// What a run needs; all of it is decided on the UI thread.
 pub struct Config {

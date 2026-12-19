@@ -30,7 +30,7 @@ pub use hardware::*;
 pub use types::*;
 
 use crate::speech::auto::FollowAction;
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use auto_flow::{AutoState, SubtitleSource};
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::models;

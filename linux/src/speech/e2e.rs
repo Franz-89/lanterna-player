@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 use lanterna_core::speech::ModelChoice;
 use lanterna_core::speech::catalog::WhisperModel;
 
-use super::coord::Feed;
 use super::worker::{self, Config, Handle};
 use super::{Dirs, Events, Outcome, Part, Phase, SpeechEvent};
+use lanterna_core::speech::coord::Feed;
 
 fn env_path(name: &str) -> PathBuf {
     std::env::var_os(name)

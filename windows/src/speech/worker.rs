@@ -13,7 +13,7 @@ use lanterna_core::speech::whisper::{transcribe, wait_ready};
 use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 use windows::Win32::Foundation::HWND;
 
-use super::coord::{Claim, Feed};
+use lanterna_core::speech::coord::{Claim, Feed};
 use super::gpu::{self, GpuInfo};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::models::{self, Placement};

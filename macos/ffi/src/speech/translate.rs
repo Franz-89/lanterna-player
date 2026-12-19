@@ -19,7 +19,7 @@ use lanterna_core::speech::{
     cache_key_for_file,
 };
 
-use super::coord::{Claim, Feed};
+use lanterna_core::speech::coord::{Claim, Feed};
 use super::engine::{self, Resolution};
 use super::logic::{self, IDLE_STOP_SECS};
 use super::models::{self, Capacity, Why};

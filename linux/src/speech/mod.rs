@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub mod auto;
-pub mod coord;
 pub mod download;
 #[cfg(test)]
 mod e2e;

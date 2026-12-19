@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use crate::speech::gpu::Hardware;
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use crate::video::engine::Events;
 use std::time::Duration;
 use lanterna_core::speech::Cue;

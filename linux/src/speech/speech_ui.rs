@@ -18,11 +18,11 @@ use crate::dialogs::confirm::Buttons;
 use crate::i18n;
 use crate::i18n::Key;
 use crate::menus::{SpeechMenu, SpeechRun};
-use crate::speech::coord::Feed;
 use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{self, Dirs, Events, Fail, Outcome, Part, Phase, SpeechEvent};
 use crate::theme;
+use lanterna_core::speech::coord::Feed;
 
 mod models;
 mod run;

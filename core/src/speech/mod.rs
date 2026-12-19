@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod catalog;
+pub mod coord;
 pub mod http;
 pub mod lang;
 pub mod planner;
@@ -38,7 +39,11 @@ pub enum SpeechError {
 
 impl From<std::io::Error> for SpeechError {
     fn from(e: std::io::Error) -> Self {
-        if crate::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(e.to_string()) }
+        if crate::util::is_timeout(e.kind()) {
+            SpeechError::Timeout
+        } else {
+            SpeechError::Io(e.to_string())
+        }
     }
 }
 
@@ -49,8 +54,8 @@ pub(crate) fn boundary_seed() -> u64 {
 
 pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
 pub use catalog::{
-    Component, ComponentKind, CpuCheck, ModelChoice, TranslationChoice, TranslationModel, WhisperModel, auto_model,
-    default_models_dir,
+    Component, ComponentKind, CpuCheck, ModelChoice, TranslationChoice, TranslationModel,
+    WhisperModel, auto_model, default_models_dir,
 };
 pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
 pub use srt::Cue;
