@@ -440,13 +440,19 @@ impl Scene {
     }
 
     fn text(&mut self, id: Id, name: &str, rect: Rect, format: &IDWriteTextFormat, color: Color) {
+        self.push_text(id, name, rect, format, color, None);
+    }
+
+    /// Registers a text item named `name` (what accessibility reads); `shortened` is the text drawn when it
+    /// had to be cut to fit.
+    fn push_text(&mut self, id: Id, name: &str, rect: Rect, format: &IDWriteTextFormat, color: Color, shortened: Option<String>) {
         let item = self.item(id, Kind::Text, rect, name);
         self.texts.push(Text {
             item,
             format: format.clone(),
             color,
             rect,
-            shortened: None,
+            shortened,
         });
     }
 
@@ -484,14 +490,7 @@ impl Scene {
                 }
             }
             rect.h = fonts.wrapped_height(&shortened, format, rect.w)?;
-            let item = self.item(id, Kind::Text, rect, name);
-            self.texts.push(Text {
-                item,
-                format: format.clone(),
-                color,
-                rect,
-                shortened: Some(shortened),
-            });
+            self.push_text(id, name, rect, format, color, Some(shortened));
             return Ok(rect.bottom());
         }
         self.text(id, name, rect, format, color);
