@@ -17,7 +17,7 @@ A fast, beautiful desktop video player. Named after the *lanterna magica*, the p
 - Windows 10 (version 1809 or later) or Windows 11, 64-bit.
 - No administrator rights: the installer installs for the current user only.
 
-The installer is not code-signed yet, so Windows SmartScreen may warn on first run: choose **More info**, then **Run anyway**.
+The installer and the program are code-signed (publisher "Open Source Developer Francesco Annunziato"). While the certificate is new, Windows SmartScreen may still warn on first run: choose **More info**, then **Run anyway**.
 
 ### macOS
 

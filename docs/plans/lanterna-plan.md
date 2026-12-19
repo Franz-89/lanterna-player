@@ -153,7 +153,7 @@
 - [x] Automated test (`installer/test-install.ps1`): installation, launch with the registered command, update over the running app, uninstall
 - [x] Test the interactive wizard (text, desktop shortcut, "Avvia Lanterna", question about data on uninstall with Yes and No)
 - [x] Optional signing in `installer/build.ps1` (`-CertThumbprint` or `-PfxPath`; signs program, setup and uninstaller with timestamp), tested with a temporary certificate
-- [ ] Purchase a code-signing certificate and sign the first public release
+- [x] Purchase a code-signing certificate and sign the first public release (Certum Open Source Code Signing in the Cloud, valid until 2027-12-19; v0.7.1 setup replaced with a signed rebuild of the tag on 2026-12-19)
 
 ### 3.E Audio and other formats
 
