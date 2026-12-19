@@ -1,0 +1,141 @@
+import AppKit
+import LanternaCore
+
+extension ControlsController {
+    // MARK: The bar
+
+    var bar: BottomBarView { view.bottomBar }
+
+    func syncBar() {
+        view.setCastStatus(CastModel.statusText(cast.session))
+        bar.apply(BarModel(
+            hasMedia: hasMedia,
+            position: scrub ?? settling?.target ?? state.position,
+            duration: state.duration,
+            buffered: state.buffered,
+            paused: state.paused,
+            volume: state.volume,
+            muted: state.muted,
+            hasPrevious: canStep(forward: false),
+            hasNext: canStep(forward: true),
+            subtitlesOn: state.subtitleTrack != nil,
+            castAvailable: cast.isAvailable,
+            casting: cast.isActive,
+            fullscreen: window.styleMask.contains(.fullScreen),
+            showRemaining: showRemaining,
+            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
+    }
+
+    func wireBar() {
+        bar.onPlayPause = { [weak self] in self?.player?.togglePause() }
+        bar.onPrevious = { [weak self] in self?.stepFile(forward: false) }
+        bar.onNext = { [weak self] in self?.stepFile(forward: true) }
+        bar.onToggleRemaining = { [weak self] in
+            guard let self else { return }
+            showRemaining.toggle()
+            syncBar()
+        }
+        bar.onMute = { [weak self] in self?.toggleMute() }
+        bar.onSubtitles = { [weak self] anchor in self?.showSubtitleMenu(from: anchor) }
+        bar.onCast = { [weak self] anchor in self?.showCastMenu(from: anchor) }
+        bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
+        bar.onRestore = { [weak self] in self?.window.leavePip() }
+        bar.onClose = { [weak self] in self?.window.performClose(nil) }
+
+        bar.seek.onBegin = { [weak self] f in self?.scrub(to: f, release: false) }
+        bar.seek.onChange = { [weak self] f in self?.scrub(to: f, release: false) }
+        bar.seek.onEnd = { [weak self] f in self?.scrub(to: f, release: true) }
+        // The seek tooltip follows the pointer over the track and a scrub; it goes when the pointer leaves.
+        bar.seek.onHover = { [weak self] f in self?.previewSeek(f) }
+
+        bar.volume.onBegin = { [weak self] f in
+            self?.volumeDragging = true
+            self?.setVolume(f)
+        }
+        bar.volume.onChange = { [weak self] f in self?.setVolume(f) }
+        bar.volume.onEnd = { [weak self] f in
+            self?.setVolume(f)
+            self?.volumeDragging = false
+            self?.activity()
+            // Only the value the drag ends on is spoken, not every step on the way.
+            Announcer.say(Strings.volume((f * 100).rounded()), from: self?.view)
+        }
+
+        // Assistive technology: increment/decrement and "set value" on the sliders, and the bar waking up
+        // when it is reached (see `AutoHide.Situation.assistiveTechnology`).
+        bar.seek.onAccessibilityStep = { [weak self] direction in self?.accessibilitySeek(direction) }
+        bar.seek.onAccessibilitySet = { [weak self] f in self?.scrub(to: f, release: true) }
+        bar.volume.onAccessibilityStep = { [weak self] direction in self?.accessibilityVolume(direction) }
+        bar.volume.onAccessibilitySet = { [weak self] f in self?.setVolume(f) }
+        bar.onAccessibilityFocus = { [weak self] in self?.activity() }
+        view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
+    }
+
+    private func toggleMute() {
+        let muted = !state.muted
+        localState.muted = muted
+        player?.setMuted(muted)
+        syncBar()
+        osd(muted ? Strings.muted : Strings.unmuted)
+    }
+
+    private func setVolume(_ fraction: Double) {
+        let volume = (fraction * 100).rounded()
+        localState.volume = volume
+        player?.setVolume(volume)
+        syncBar()
+        osd(Strings.volume(volume), announce: !volumeDragging)
+    }
+
+    /// VoiceOver's increment/decrement on the seek bar: the same step as the arrow keys.
+    private func accessibilitySeek(_ direction: Int) {
+        let step = Double(player?.settings?.seekStepSecs ?? 5) * Double(direction)
+        player?.seekRelative(step)
+        osd(Strings.seekOffset(step))
+        activity()
+    }
+
+    /// VoiceOver's increment/decrement on the volume slider: the volume step of the settings.
+    private func accessibilityVolume(_ direction: Int) {
+        let step = Double(player?.settings?.volumeStep ?? 5) * Double(direction)
+        setVolume(min(max(state.volume + step, 0), 100) / 100)
+        activity()
+    }
+
+    private func previewSeek(_ fraction: Double?) {
+        guard let fraction, view.isShown else { return preview.hide() }
+        let anchor = view.seekAnchor(fraction: fraction)
+        preview.hover(fraction: fraction, anchorX: anchor.x, barTop: anchor.barTop, containerWidth: view.contentWidth)
+    }
+
+    /// Click or drag on the seek bar: keyframe seeks while dragging (fast), an exact one on release.
+    func scrub(to fraction: Double, release: Bool) {
+        let duration = state.duration
+        guard duration > 0 else { return }
+        let target = fraction * duration
+        player?.seek(to: target, precision: release ? .exact : .keyframes)
+        if release {
+            scrub = nil
+            settling = (target, Date().addingTimeInterval(Theme.seekSettle))
+            activity()
+        } else {
+            scrub = target
+            previewSeek(fraction)
+        }
+        syncBar()
+    }
+
+    /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.
+    func canStep(forward: Bool) -> Bool {
+        guard let folder else { return false }
+        return repeatMode == .folder || (forward ? folder.index + 1 < folder.count : folder.index > 0)
+    }
+
+    func stepFile(forward: Bool, play: Bool = false) {
+        if !canStep(forward: forward) {
+            osd(forward ? Strings.lastFile : Strings.firstFile)
+            return
+        }
+        player?.stepFile(forward: forward, play: play)
+    }
+}

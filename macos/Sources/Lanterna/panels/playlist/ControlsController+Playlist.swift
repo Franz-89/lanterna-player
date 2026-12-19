@@ -1,0 +1,30 @@
+import AppKit
+import LanternaCore
+
+extension ControlsController {
+    /// Reads the playlist position and the shuffle state back from the core, and shows them in the panel if open.
+    func syncPlaylist() {
+        guard let player else { return }
+        shuffled = player.isShuffled
+        if settingsPanel?.playlistOpen == true, let list = player.playlist() {
+            folder = (list.index, list.paths.count)
+            settingsPanel?.updatePlaylist(paths: list.paths, current: list.index)
+        } else {
+            folder = player.folderPosition()
+        }
+        syncBar()
+    }
+
+    /// ⌘P and the menu item: opens the playlist panel, or closes it when it is open.
+    func togglePlaylist() {
+        guard !window.isPip, hasMedia, let list = player?.playlist(), !list.paths.isEmpty else { return }
+        overlay().togglePlaylist(paths: list.paths, current: list.index)
+    }
+
+    /// A row of the playlist panel was chosen.
+    func playPlaylistItem(index: Int, path: String) {
+        player?.playPlaylistItem(index: index, path: path, resume: state.eofReached) { [weak self] in
+            self?.showError(Strings.cannotOpen)
+        }
+    }
+}

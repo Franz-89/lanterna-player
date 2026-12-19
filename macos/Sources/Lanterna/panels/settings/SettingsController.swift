@@ -1,0 +1,263 @@
+import AppKit
+import LanternaCore
+
+/// Opens and closes the settings panel and connects it to the player: builds the rows from the current
+/// settings, applies each change at once (the core re-applies what it can to the playing file and keeps the
+/// rest for the next one, and the file is written), plays the 260 ms fade and slide, and routes the keys and
+/// the clicks outside the panel while it is open. The panel itself is built the first time it opens.
+///
+/// The About panel uses the same overlay slot: opening one while the other is shown swaps the content in place
+/// (the panel stays open, no new animation), and closing, the keys and the outside click work for both.
+final class SettingsController: NSObject {
+    unowned let window: PlayerWindow
+    let player: () -> PlayerController?
+    var panel: SettingsPanelView?
+    var aboutPanel: AboutPanelView?
+    var shortcutsPanel: ShortcutsPanelView?
+    var playlistPanel: PlaylistPanelView?
+    /// The app's resources folder, where `Licenses` lives.
+    let resources: URL?
+    private var link: CADisplayLink?
+    private var animation: (from: Double, to: Double, start: CFTimeInterval)?
+
+    enum Content { case settings, about, shortcuts, playlist }
+
+    var isOpen = false
+    /// What the open (or closing) panel shows.
+    var content: Content = .settings
+    /// 0 hidden, 1 shown: opacity, slide and the width taken from the video area.
+    private(set) var progress: Double = 0
+
+    var onProgress: ((CGFloat) -> Void)?
+    /// Called when the panel opens or starts to close.
+    var onOpenChanged: ((Bool) -> Void)?
+    /// Called after the user picked another interface language (already saved in the settings).
+    var onLanguageChanged: (() -> Void)?
+    /// Called after a setting changed and was saved, with the row that changed.
+    var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// The bytes the speech models use, for their row.
+    var speechRows: (() -> UInt64)?
+    /// A button of an action row was pressed.
+    var onAction: ((SettingsRowID) -> Void)?
+    /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
+    var onPlayPlaylistItem: ((Int, String) -> Void)?
+
+    init(window: PlayerWindow, player: @escaping () -> PlayerController?, resources: URL? = Bundle.main.resourceURL) {
+        self.window = window
+        self.player = player
+        self.resources = resources
+        super.init()
+    }
+
+    var host: NSView? { window.contentView }
+
+    /// The settings shortcut: closes the settings, or shows them (also over the About panel).
+    func toggle() {
+        if isOpen, content == .settings { close() } else { open() }
+    }
+
+    /// The panel the user sees now.
+    private var activeView: NSView? {
+        switch content {
+        case .settings: panel
+        case .about: aboutPanel
+        case .shortcuts: shortcutsPanel
+        case .playlist: playlistPanel
+        }
+    }
+
+    /// Whether the shown panel takes its width from the video area. The wide shortcuts panel covers the video instead.
+    var reservesSpace: Bool { content != .shortcuts }
+
+    /// Whether the playlist is what the open panel shows.
+    var playlistOpen: Bool { isOpen && content == .playlist }
+
+    /// F1 and the Help item: shows the keyboard shortcuts, or closes them when they are shown.
+    func toggleShortcuts() {
+        if isOpen, content == .shortcuts { close() } else { openShortcuts() }
+    }
+
+    func open() {
+        guard let host, let settings = player()?.settings else { return }
+        if isOpen, content == .settings { return }
+        content = .settings
+        aboutPanel?.isHidden = true
+        shortcutsPanel?.isHidden = true
+        playlistPanel?.isHidden = true
+        let wasOpen = isOpen
+        isOpen = true
+        let height = SettingsLayout.panelFrame(client: host.bounds.size).height
+        let model = SettingsPanelModel(rows: rows(for: settings), height: height)
+        let view: SettingsPanelView
+        if let panel {
+            view = panel
+            view.reset(model: model)
+        } else {
+            view = SettingsPanelView(model: model)
+            view.onOutcome = { [weak self] in self?.apply($0) }
+            host.addSubview(view)
+            panel = view
+        }
+        view.isHidden = false
+        place(view)
+        if !wasOpen {
+            onOpenChanged?(true)
+            animate(to: 1)
+        } else {
+            onProgress?(CGFloat(progress))
+        }
+        window.makeFirstResponder(nil)
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        onOpenChanged?(false)
+        animate(to: 0)
+    }
+
+    /// The interface language changed: the panels that exist are redrawn in the new language.
+    func languageChanged() {
+        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: rows(for: settings)) }
+        aboutPanel?.refreshLanguage()
+        playlistPanel?.refreshLanguage()
+        // The shortcuts are worded again in the new language.
+        if shortcutsPanel != nil { rebuildShortcuts() }
+    }
+
+    /// The window changed size: the panel keeps its inset from the right and fills the height.
+    func windowResized() {
+        let height = SettingsLayout.panelFrame(client: host?.bounds.size ?? .zero).height
+        if let panel {
+            panel.setHeight(height)
+            place(panel)
+        }
+        if let aboutPanel {
+            aboutPanel.setHeight(height)
+            place(aboutPanel)
+        }
+        if let shortcutsPanel {
+            shortcutsPanel.setSize(width: ShortcutsPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
+            place(shortcutsPanel)
+        }
+        if let playlistPanel {
+            playlistPanel.setSize(width: PlaylistPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
+            place(playlistPanel)
+        }
+    }
+
+    // MARK: Events
+
+    /// A key while the panel is open. Returns whether the panel took it: Tab, the arrows, Space and Return move
+    /// and change values, Esc closes; everything else keeps its normal meaning.
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard isOpen else { return false }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if content == .about { return handleAboutKey(event) }
+        if content == .shortcuts { return handleShortcutsKey(event) }
+        if content == .playlist { return handlePlaylistKey(event) }
+        guard let panel else { return false }
+        switch event.keyCode {
+        case 53: close()
+        case 48: panel.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
+        case 123: panel.handle(key: .left)
+        case 124: panel.handle(key: .right)
+        case 125: panel.handle(key: .down)
+        case 126: panel.handle(key: .up)
+        case 49, 36, 76: panel.handle(key: .activate)
+        default: return false
+        }
+        return true
+    }
+
+    /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
+    func handleOutsideClick(_ event: NSEvent) -> Bool {
+        guard isOpen, let panel = activeView else { return false }
+        if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
+        // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
+        if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
+        close()
+        return true
+    }
+
+    private static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
+        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
+            guard let button = window.standardWindowButton(kind) else { return false }
+            return button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(point)
+        }
+    }
+
+    #if DEBUG
+    func debugScroll(_ delta: CGFloat) { panel?.content.debugScroll(delta) }
+    #endif
+
+    private func apply(_ outcome: SettingsOutcome) {
+        switch outcome {
+        case .none: break
+        case .close: close()
+        case .changed(let change) where change.row == .speechSpace:
+            onAction?(change.row)
+        case .changed(let change):
+            guard let player = player(), var settings = player.settings else { return }
+            if SettingsRows.apply(change, to: &settings) {
+                player.updateSettings(settings)
+                if change.row == .uiLanguage { onLanguageChanged?() }
+                onSettingChanged?(change.row)
+            }
+        }
+    }
+
+    // MARK: Motion
+
+    /// Puts the panel where it belongs for the current progress.
+    func place(_ view: NSView) {
+        guard let host else { return }
+        let width = (view as? ShortcutsPanelView)?.model.width ?? (view as? PlaylistPanelView)?.model.width ?? Theme.settingsW
+        var frame = SettingsLayout.panelFrame(client: host.bounds.size, width: width)
+        frame.origin.x += SettingsLayout.slide(progress: progress)
+        if !host.isFlipped { frame.origin.y = host.bounds.height - frame.maxY }
+        view.frame = frame
+        view.alphaValue = CGFloat(progress)
+    }
+
+    func animate(to target: Double) {
+        animation = (progress, target, CACurrentMediaTime())
+        guard link == nil, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
+            finish(target)
+            return
+        }
+        created.add(to: .main, forMode: .common)
+        link = created
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let animation else { return stop() }
+        let linear = min((CACurrentMediaTime() - animation.start) / Theme.settingsFade, 1)
+        let eased = animation.from + (animation.to - animation.from) * Motion.easeOutCubic(linear)
+        setProgress(eased)
+        if linear >= 1 { finish(animation.to) }
+    }
+
+    private func finish(_ target: Double) {
+        setProgress(target)
+        animation = nil
+        stop()
+        if target == 0 {
+            panel?.isHidden = true
+            aboutPanel?.isHidden = true
+            shortcutsPanel?.isHidden = true
+            playlistPanel?.isHidden = true
+        }
+    }
+
+    private func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func setProgress(_ value: Double) {
+        progress = value
+        if let view = activeView { place(view) }
+        onProgress?(CGFloat(value))
+    }
+}

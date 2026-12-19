@@ -1,0 +1,143 @@
+import AppKit
+import LanternaCore
+
+extension ControlsController {
+    // MARK: Playback options (delays, repeat, clearer dialogue)
+
+    /// Moves the subtitle or audio delay by `step` ms, or back to 0 with `nil`; the core saves it for the file.
+    /// Subtitles need a video, the audio delay needs an audio track.
+    func changeDelay(audio: Bool, step: Int?) {
+        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : !isAudio else { return }
+        delayEdits += 1
+        let old = DelayFormat.millis(audio ? audioDelay : subtitleDelay)
+        let ms = step.map { old &+ $0 } ?? 0
+        if audio { audioDelay = Double(ms) / 1000 } else { subtitleDelay = Double(ms) / 1000 }
+        player.setDelay(audio: audio, ms: ms, path: info.path)
+        osd(DelayFormat.message(audio: audio, ms: ms))
+    }
+
+    func cycleRepeat() { setRepeat(RepeatModes.next(after: repeatMode)) }
+
+    func setRepeat(_ mode: Repeat) {
+        guard hasMedia, mode != repeatMode else { return }
+        repeatMode = mode
+        player?.setRepeat(mode)
+        syncBar()
+        osd(RepeatModes.message(mode))
+    }
+
+    /// The D key and the menu item: the settings carry the choice.
+    func toggleClearerDialogue() {
+        guard hasMedia, let player, var settings = player.settings else { return }
+        settings.clearerDialogue.toggle()
+        player.updateSettings(settings)
+        clearerDialogueNotice()
+    }
+
+    func clearerDialogueNotice() {
+        guard let on = player?.settings?.clearerDialogue else { return }
+        osd(Strings.text(on ? .clearerDialogueOn : .clearerDialogueOff))
+    }
+
+    // MARK: Video and playlist (fill screen, rotation, A-B repeat, shuffle, playlist)
+
+    /// The video options need a picture that is not a sphere (a 360 video has its own view).
+    var canAdjustPicture: Bool { hasMedia && !isAudio && !look.is360 }
+
+    var canRepeatAb: Bool { hasMedia && !cast.isActive && state.duration > 0 }
+
+    /// Z and the menu item: crops the black bars until the picture fills the window.
+    func toggleFillScreen() {
+        guard canAdjustPicture else { return }
+        fillScreen.toggle()
+        player?.setFillScreen(fillScreen)
+        osd(Strings.text(fillScreen ? .fillScreenOn : .fillScreenOff))
+    }
+
+    /// The Rotate submenu: adds `degrees` to the file's own rotation. The window follows the new shape.
+    func rotateVideo(_ degrees: Int) {
+        // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
+        guard canAdjustPicture, let info else { return }
+        player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
+            guard let self, var current = self.info, current.path == info.path else { return }
+            current.videoRotation = effective
+            self.info = current
+            self.rotation = degrees
+            self.preview.aspectChanged(current)
+            self.onRotated?(current)
+            self.osd(Strings.format(.osdRotation, ["degrees": String(degrees)]))
+        }
+    }
+
+    /// B and the menu item: sets A, then B (the stretch loops, drawn on the seek bar), then clears.
+    func cycleAbLoop() {
+        guard canRepeatAb, let info else { return }
+        let position = min(max(scrub ?? settling?.target ?? state.position, 0), state.duration)
+        let old = abLoop
+        abLoop = old.advance(at: position)
+        let range = abLoop.range
+        if range?.0 != old.range?.0 || range?.1 != old.range?.1 {
+            player?.setAbLoop(path: info.path, range: range) { [weak self] in
+                guard let self, self.info?.path == info.path else { return }
+                self.abLoop = .off
+                self.syncBar()
+            }
+        }
+        syncBar()
+        osd(abLoop.message)
+    }
+
+    /// Forgets the loop as soon as another file is about to start.
+    func clearAbLoop() {
+        guard abLoop != .off else { return }
+        abLoop = .off
+        syncBar()
+    }
+
+    /// The Shuffle menu item: random order without repeats, the playing file first; off, the natural order again.
+    func toggleShuffle() {
+        guard hasMedia, let count = folder?.count, count > 1 else { return }
+        let enabled = !shuffled
+        player?.setShuffle(enabled) { [weak self] in self?.syncPlaylist() }
+        osd(Strings.text(enabled ? .shuffleOn : .shuffleOff))
+    }
+
+    // MARK: Output device
+
+    /// The menu choice: `nil` follows the system default.
+    func chooseOutputDevice(_ name: String?) {
+        deviceFallback = false
+        changeSettings { $0.audioDevice = name }
+    }
+
+    /// Checks, off the main thread and only when a device is remembered, that it is still there: while it is absent
+    /// playback uses the default device (with a message), and the saved one is used again as soon as it is listed.
+    /// The setting itself is never changed by this.
+    func checkRememberedDevice() {
+        guard let player, let name = player.settings?.audioDevice, name != "auto" else {
+            deviceFallback = false
+            return
+        }
+        player.checkAudioDevice(name) { [weak self] present in self?.deviceChecked(name, present: present) }
+    }
+
+    private func deviceChecked(_ name: String, present: Bool) {
+        guard let player, player.settings?.audioDevice == name else { return }
+        if !present, !deviceFallback {
+            deviceFallback = true
+            player.useAudioDevice("auto")
+            osd(Strings.text(.audioDeviceMissing))
+        } else if present, deviceFallback {
+            deviceFallback = false
+            player.useAudioDevice(name)
+        }
+    }
+
+    /// Sets a subtitle or audio option kept in the settings (size, background, output device) and saves it.
+    func changeSettings(_ change: (inout Settings) -> Void) {
+        guard let player, var settings = player.settings else { return }
+        let before = settings
+        change(&settings)
+        if settings != before { player.updateSettings(settings) }
+    }
+}

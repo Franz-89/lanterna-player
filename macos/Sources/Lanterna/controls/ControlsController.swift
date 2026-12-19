@@ -1,0 +1,328 @@
+import AppKit
+import LanternaCore
+
+/// Connects the player to the controls: turns playback state into what the bar shows, turns clicks into
+/// player commands, and decides when the controls appear and disappear.
+///
+/// Shows on mouse move, key press, pause and end of file; hides after `Theme.hideAfter` without
+/// activity while playing (see `AutoHide`). The only timer is a one-shot armed for the moment the
+/// decision can next change; nothing runs while the controls are hidden or paused.
+final class ControlsController: NSObject {
+    let view = ControlsView()
+    unowned let window: PlayerWindow
+    var player: PlayerController?
+
+    /// What the local player reports. While a TV is cast to, the player is paused behind the window.
+    var localState = PlaybackState(
+        path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
+        audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+    /// What the window shows and every command works from: the player's state, or the TV's while casting.
+    var state: PlaybackState { CastModel.overlay(localState, session: cast.session) }
+    /// TV casting: the list of TVs and the mode in which the window is a remote control.
+    private(set) lazy var cast: CastController = {
+        let cast = CastController(controls: self)
+        cast.onChange = { [weak self] in self?.castChanged() }
+        return cast
+    }()
+    /// Generated and translated subtitles (the core's controller is made when the player is connected).
+    private(set) lazy var speech: SpeechUI = {
+        let speech = SpeechUI(controls: self)
+        speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
+        return speech
+    }()
+    var info: MediaInfo?
+    var folder: (index: Int, count: Int)?
+    private(set) var hasMedia = false
+    /// The repeat mode (it stays across files, like the player's).
+    var repeatMode = Repeat.off
+    /// The A-B repeat of the current file (cleared when another file starts).
+    var abLoop = AbLoop.off
+    /// The playlist plays in shuffled order (read back from the core when the playlist changes).
+    var shuffled = false
+    /// The picture is cropped to fill the window (a session choice; always off for 360 video).
+    var fillScreen = false
+    /// The rotation the user added to the current file, in degrees.
+    var rotation = 0
+    /// The picture's shape changed because the user rotated it: the window follows.
+    var onRotated: ((MediaInfo) -> Void)?
+    /// Delays of the current file in seconds, as the core remembers them.
+    var subtitleDelay = 0.0
+    var audioDelay = 0.0
+    /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
+    var delayEdits = 0
+    /// An audio file is open: the compact window with the cover, no picture-only features.
+    private(set) var isAudio = false
+    var showRemaining = false
+    var menuOpen = false
+    /// The settings panel: built the first time it is opened.
+    var settingsPanel: SettingsController?
+    /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
+    var onSettingsProgress: ((CGFloat) -> Void)?
+    /// Called after the user picked another interface language in the settings (the choice is saved).
+    var onLanguageChanged: (() -> Void)?
+    /// Called after the user changed a setting in the panel (it is already saved).
+    var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// The position being dragged to, shown on the bar while the player is still catching up.
+    var scrub: Double?
+    /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
+    var settling: (target: Double, until: Date)?
+    var volumeDragging = false
+    var lastActivity = Date()
+    var idleTimer: Timer?
+    private var monitor: Any?
+    /// While compact the window floats over other apps, which are the active ones: this makes the pointer
+    /// moving over it count, so the bar still appears.
+    var pipTracking: NSTrackingArea?
+    /// The remembered output device is missing and playback runs on the default one.
+    var deviceFallback = false
+    lazy var preview = SeekPreview(tooltip: view.tooltip)
+    /// 360 video: looking around, zoom, the compass and the 360 mode.
+    private(set) lazy var look = LookController(
+        compass: view.compass, player: { [weak self] in self?.player }, hasMedia: { [weak self] in self?.hasMedia ?? false },
+        osd: { [weak self] in self?.osd($0) }, contentSize: { [weak self] in self?.window.contentView?.bounds.size ?? .zero },
+        link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
+    /// Keeps the subtitles above the bar while it is shown.
+    lazy var subtitleLift = SubtitleLift(
+        send: { [weak self] inset, height in
+            do {
+                try self?.player?.player?.setSubtitleBottomInset(insetPx: inset, windowHeightPx: height)
+            } catch {
+                Log.error("cannot move the subtitles: \(error)")
+            }
+        },
+        viewMetrics: { [weak self] in (self?.window.contentView?.bounds.height ?? 0, self?.window.backingScaleFactor ?? 1) },
+        link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
+
+    init(window: PlayerWindow) {
+        self.window = window
+        super.init()
+        window.acceptsMouseMovedEvents = true
+        look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
+        wireBar()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(pipChanged(_:)), name: PlayerWindow.pipDidChange, object: window)
+        for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
+        ) { [weak self] event in MonitorRouting.result(owner: self, event: event) { $0.handle($1) } }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        idleTimer?.invalidate()
+    }
+
+    /// Starts following the player. State that arrived before the controls existed is picked up here.
+    func connect(player: PlayerController) {
+        self.player = player
+        if let current = player.currentState() { localState = current }
+        player.onState = { [weak self] new in self?.stateChanged(new) }
+        look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
+        player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.cast = cast
+        player.speech = speech
+        if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
+        player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
+        cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
+        player.onProjection = { [weak self] projection in
+            // An audio file has no picture to look around in.
+            guard let self, !isAudio else { return }
+            look.projectionChanged(projection)
+        }
+        syncBar()
+    }
+
+    // MARK: Player events (main thread)
+
+    /// The same Insta360 recording loads again inside its session: the original gives way to its LRV preview,
+    /// or the original comes back after the preview failed (the core then keeps the view, the 360 choice and
+    /// the position, and reports the slow playback itself).
+    func continuesSession(with loaded: MediaInfo) -> Bool {
+        guard let current = info, current.path == loaded.path, loaded.projection.kind == .dualFisheye else { return false }
+        return loaded.insta360Preview || current.insta360Preview
+    }
+
+    func fileLoaded(_ loaded: MediaInfo) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if continuesSession(with: loaded) {
+            info = loaded
+            look.previewReplaced(loaded)
+            if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
+            return
+        }
+        info = loaded
+        speech.loaded(loaded)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.speech.toggleGeneration() }
+        }
+        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "working" {
+            // The translation indicator, without a translation (to see it on screen).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setWorking(true) }
+        }
+        #endif
+        // Another file than the one being cast: the TV stops and the new file plays here.
+        cast.fileLoaded(path: loaded.path)
+        hasMedia = true
+        isAudio = loaded.kind == .audio
+        abLoop = .off
+        rotation = 0
+        syncPlaylist()
+        subtitleDelay = 0
+        audioDelay = 0
+        checkRememberedDevice()
+        let editsAtLoad = delayEdits
+        player?.readFilePreferences(path: loaded.path) { [weak self] prefs in
+            guard let self, delayEdits == editsAtLoad else { return }
+            self.subtitleDelay = prefs.subDelay ?? 0
+            self.audioDelay = prefs.audioDelay ?? 0
+            self.rotation = Int(prefs.rotation ?? 0)
+        }
+        preview.fileChanged(loaded)
+        look.fileLoaded(loaded)
+        if look.is360 { fillScreen = false }
+        scrub = nil
+        settling = nil
+        let name = URL(fileURLWithPath: loaded.path).lastPathComponent
+        let title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
+        view.topBar.title = title
+        view.videoArea.title = title
+        view.videoArea.hasMedia = true
+        view.audio.title = title
+        view.audio.details = isAudio ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
+        view.audio.cover = nil
+        applyAudioLayout()
+        NSAccessibility.post(element: view, notification: .layoutChanged)
+        updateTitleBar()
+        if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
+        if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
+        syncBar()
+        activity()
+    }
+
+    /// The tracks of the loaded file changed (a generated, translated or loaded subtitle was added): the menus list them.
+    func tracksChanged(_ tracks: [Track]) {
+        guard info != nil else { return }
+        info?.tracks = tracks
+        speech.tracksChanged(tracks)
+    }
+
+    /// Settings the speech features changed in the core (the measured speed, the accepted notice, the service).
+    func applySpeechSettings(_ settings: Settings) {
+        player?.updateSettings(settings)
+        settingsPanel?.refreshSpeechRows()
+    }
+
+    /// The file could not be played: back to a state without media (the empty state shows instead).
+    func mediaFailed() {
+        hasMedia = false
+        isAudio = false
+        info = nil
+        folder = nil
+        abLoop = .off
+        rotation = 0
+        shuffled = false
+        if settingsPanel?.playlistOpen == true { settingsPanel?.close() }
+        subtitleDelay = 0
+        audioDelay = 0
+        scrub = nil
+        settling = nil
+        view.audio.title = ""
+        view.audio.details = ""
+        view.audio.cover = nil
+        applyAudioLayout()
+        view.topBar.title = ""
+        view.videoArea.title = ""
+        view.videoArea.hasMedia = false
+        NSAccessibility.post(element: view, notification: .layoutChanged)
+        look.mediaFailed()
+        view.setShown(false, animated: false)
+        subtitleLift.setShown(false, animated: false)
+        fadeTrafficLights(to: 1)
+        syncBar()
+        reschedule()
+    }
+
+    /// The translation indicator shows or hides.
+    func setWorking(_ on: Bool) {
+        view.setWorking(on)
+    }
+
+    /// A message for the pill (`hold` is how long it stays before fading).
+    func osd(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, announce: Bool = true) {
+        view.showOSD(text, severity: severity, hold: hold)
+        if announce { Announcer.say(text, from: view) }
+    }
+
+    /// An action failed: the message carries the error icon and stays long enough to be read.
+    func showError(_ text: String) {
+        osd(text, severity: .error)
+        showControls()
+    }
+
+    private func stateChanged(_ new: PlaybackState) {
+        var new = new
+        // While the volume slider is dragged it shows the pointer, not the player.
+        if volumeDragging { new.volume = localState.volume }
+        let old = localState
+        localState = new
+        speech.stateChanged()
+        // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
+        if abLoop != .off, old.path != new.path { abLoop = .off }
+        // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
+        if hasMedia, old.paused != new.paused, !cast.isActive {
+            if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
+            if new.paused { showControls() } else { lastActivity = Date() }
+        }
+        if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
+        if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
+        syncBar()
+        reschedule()
+    }
+
+    // MARK: Window
+
+    @objc private func windowGeometryChanged(_ notification: Notification) {
+        applyAudioLayout()
+        updateTitleBar()
+        syncBar()
+        settingsPanel?.windowResized()
+        subtitleLift.viewResized()
+    }
+
+    /// The audio layout follows the window: compact (cover beside the bar) in the small window, the large cover
+    /// with the normal bar in fullscreen. A video keeps the plain layout.
+    private func applyAudioLayout() {
+        let fullScreen = window.styleMask.contains(.fullScreen)
+        view.setAudio(isAudio, compact: !fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
+    }
+
+    /// Sets the cover of the audio file being shown.
+    func setCover(_ image: CGImage?) { view.audio.cover = image }
+
+    /// The traffic lights fade with the controls while playing.
+    func fadeTrafficLights(to alpha: CGFloat) {
+        guard !window.isPip else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = alpha > 0 ? Theme.fadeIn : Theme.fadeOut
+            context.timingFunction = Theme.easeOut
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(kind)?.animator().alphaValue = alpha
+            }
+        }
+    }
+
+    /// The title starts after the traffic lights and is centred on their height (Windows: x 24, y 18).
+    func updateTitleBar() {
+        guard let zoom = window.standardWindowButton(.zoomButton), let content = window.contentView, zoom.window != nil else {
+            view.topBar.titleInset = Theme.topPadX
+            view.topBar.titleCenterY = Theme.topTitleY + Theme.topTitleH / 2
+            return
+        }
+        let frame = content.convert(zoom.bounds, from: zoom)
+        view.topBar.titleInset = frame.maxX + 12
+        view.topBar.titleCenterY = content.isFlipped ? frame.midY : content.bounds.height - frame.midY
+    }
+}
