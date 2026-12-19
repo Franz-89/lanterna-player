@@ -1,0 +1,208 @@
+//! The pointer on the settings and about panels.
+
+use super::*;
+
+impl Inner {
+    // ------------------------------------------------------------------ pointer
+
+    /// What lies under a point of the layer while a panel is open: `None` outside the panel, the part
+    /// (if any) inside it.
+    fn panel_hit(&self, x: f32, y: f32) -> Option<Option<PanelPart>> {
+        if !self.panel_open() {
+            return None;
+        }
+        let at = self.panel_at();
+        if !at.contains(x, y) {
+            return None;
+        }
+        let (lx, ly) = (x - at.x, y - at.y);
+        Some(self.layer.read(|m| match &m.panel {
+            Some(Panel::Settings(s)) => s.hit(lx, ly).map(PanelPart::Settings),
+            Some(Panel::About(a)) => a.hit(lx, ly).map(PanelPart::About),
+            Some(Panel::Shortcuts(s)) => s.hit(lx, ly).map(PanelPart::Shortcuts),
+            Some(Panel::Playlist(l)) => l.hit(lx, ly).map(PanelPart::Playlist),
+            None => None,
+        }))
+    }
+
+    /// Hover over the panel; true while the pointer is on it.
+    pub(crate) fn panel_hover(&self, x: f32, y: f32) -> bool {
+        if !self.panel_open() {
+            return false;
+        }
+        let hit = self.panel_hit(x, y);
+        let hot = hit.flatten();
+        let pressed = self.s.borrow().panel_pressed.is_some();
+        let changed = self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Settings(s)) => {
+                let new = match hot {
+                    Some(PanelPart::Settings(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut s.hot, new) != new
+            }
+            Some(Panel::About(a)) => {
+                let new = match hot {
+                    Some(PanelPart::About(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut a.hot, new) != new
+            }
+            Some(Panel::Shortcuts(s)) => {
+                let new = match hot {
+                    Some(PanelPart::Shortcuts(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut s.hot, new) != new
+            }
+            Some(Panel::Playlist(l)) => {
+                let new = match hot {
+                    Some(PanelPart::Playlist(p)) => Some(p),
+                    _ => None,
+                };
+                !pressed && std::mem::replace(&mut l.hot, new) != new
+            }
+            None => false,
+        });
+        if changed {
+            self.layer.queue_draw();
+        }
+        hit.is_some()
+    }
+
+    /// The pointer left the window: nothing of the panel is hot any more.
+    pub(crate) fn panel_hover_clear(&self) {
+        self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Settings(s)) => s.hot = None,
+            Some(Panel::About(a)) => a.hot = None,
+            Some(Panel::Shortcuts(s)) => s.hot = None,
+            Some(Panel::Playlist(l)) => l.hot = None,
+            None => {}
+        });
+        self.layer.queue_draw();
+    }
+
+    /// A press while a panel is open. Returns true when it belonged to the panel (or closed it).
+    pub(crate) fn panel_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) -> bool {
+        if !self.panel_open() {
+            return false;
+        }
+        match self.panel_hit(x, y) {
+            None => {
+                // The header bar keeps its buttons; a click anywhere else only dismisses the panel.
+                if self.on_header(f64::from(x), f64::from(y)) {
+                    return false;
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.cancel_click();
+                self.close_panel();
+            }
+            Some(None) => {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.cancel_click();
+            }
+            Some(Some(part)) => {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.cancel_click();
+                self.s.borrow_mut().panel_pressed = Some(part);
+                self.set_panel_pressed(Some(part));
+            }
+        }
+        true
+    }
+
+    fn set_panel_pressed(&self, part: Option<PanelPart>) {
+        self.layer.with(|m| match (&mut m.panel, part) {
+            (Some(Panel::Settings(s)), Some(PanelPart::Settings(p))) => s.pressed = Some(p),
+            (Some(Panel::Settings(s)), None) => s.pressed = None,
+            (Some(Panel::About(a)), Some(PanelPart::About(p))) => a.pressed = Some(p),
+            (Some(Panel::About(a)), None) => a.pressed = None,
+            (Some(Panel::Shortcuts(s)), Some(PanelPart::Shortcuts(p))) => s.pressed = Some(p),
+            (Some(Panel::Shortcuts(s)), None) => s.pressed = None,
+            (Some(Panel::Playlist(l)), Some(PanelPart::Playlist(p))) => {
+                l.pressed = Some(p);
+                // The keyboard ring goes away while the pointer is in use.
+                l.focus_visible = false;
+            }
+            (Some(Panel::Playlist(l)), None) => l.pressed = None,
+            _ => {}
+        });
+        self.layer.queue_draw();
+    }
+
+    /// The button went up (or the gesture ended). Returns true when it finished a press on the panel.
+    pub(crate) fn panel_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
+        let Some(part) = self.s.borrow_mut().panel_pressed.take() else {
+            return false;
+        };
+        self.set_panel_pressed(None);
+        if self.panel_hit(x, y) == Some(Some(part)) {
+            self.panel_click(part);
+        }
+        true
+    }
+
+    /// The press was cancelled: nothing is pressed any more.
+    pub(crate) fn panel_cancel(&self) {
+        if self.s.borrow_mut().panel_pressed.take().is_some() {
+            self.set_panel_pressed(None);
+        }
+    }
+
+    fn panel_click(self: &Rc<Self>, part: PanelPart) {
+        match part {
+            PanelPart::Settings(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Settings(s)) => s.click(p),
+                    _ => settings::Outcome::None,
+                });
+                self.settings_outcome(outcome);
+            }
+            PanelPart::About(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::About(a)) => a.click(p),
+                    _ => about::Outcome::None,
+                });
+                self.about_outcome(outcome);
+            }
+            PanelPart::Shortcuts(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Shortcuts(s)) => s.click(p),
+                    _ => shortcuts::Outcome::None,
+                });
+                self.shortcuts_outcome(outcome);
+            }
+            PanelPart::Playlist(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Playlist(l)) => l.click(p),
+                    _ => playlist::Outcome::None,
+                });
+                self.playlist_outcome(outcome);
+            }
+        }
+        self.layer.queue_draw();
+    }
+
+    /// The wheel over the panel scrolls it. Returns true when it was used.
+    pub(crate) fn panel_wheel(&self, delta: f64) -> bool {
+        if !self.panel_open() {
+            return false;
+        }
+        let Some((x, y)) = self.s.borrow().mouse else {
+            return false;
+        };
+        if self.panel_hit(x, y).is_none() {
+            return false;
+        }
+        let by = delta as f32 * WHEEL_STEP;
+        self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Settings(s)) => s.scroll_by(by),
+            Some(Panel::About(a)) => a.scroll_by(by),
+            Some(Panel::Shortcuts(s)) => s.scroll_by(by),
+            Some(Panel::Playlist(l)) => l.scroll_by(by),
+            None => {}
+        });
+        self.layer.queue_draw();
+        true
+    }
+}

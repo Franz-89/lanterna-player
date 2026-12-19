@@ -277,6 +277,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
     *s != before
 }
 
+pub(crate) mod draw;
 pub(crate) mod options;
 #[cfg(test)]
 mod tests;

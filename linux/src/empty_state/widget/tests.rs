@@ -185,7 +185,7 @@ pub(crate) fn render_png(dir: &str) {
     let p = Painter::new(&snap, &widget, &cache);
     p.glass(at, theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
     p.translate(at.x, at.y);
-    crate::panels::panel::draw_settings(&p, &panel);
+    crate::panels::settings::draw::draw_settings(&p, &panel);
     render(
         snap.to_node().expect("something was drawn"),
         "settings-groups",

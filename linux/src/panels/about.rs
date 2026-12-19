@@ -350,5 +350,7 @@ impl AboutPanel {
     }
 }
 
+pub(crate) mod draw;
+pub(crate) mod licences;
 #[cfg(test)]
 mod tests;

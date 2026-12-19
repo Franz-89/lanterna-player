@@ -10,6 +10,7 @@ use crate::controls::thumb::{ThumbCache, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::empty_state::widget::Empty;
 use crate::input::WheelSteps;
+use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -131,7 +132,7 @@ pub(crate) struct State {
     /// The part of the panel the button went down on.
     pub(crate) panel_pressed: Option<crate::panels::ui::PanelPart>,
     /// Where the licence texts were found when the about panel opened.
-    pub(crate) licences: Option<crate::panels::ui::Licences>,
+    pub(crate) licences: Option<Licences>,
     /// The `sub-pos` (percent) the player was last told to use for the subtitles.
     pub(crate) sub_pos: i64,
     /// How the open file is drawn: a sphere (360) or flat.
