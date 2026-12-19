@@ -8,7 +8,6 @@ use std::sync::atomic::AtomicBool;
 use lanterna_core::speech::events::{EventQueue, ReplySender, await_reply};
 
 pub mod auto;
-pub mod download;
 pub mod gpu;
 pub mod install;
 pub mod keychain;

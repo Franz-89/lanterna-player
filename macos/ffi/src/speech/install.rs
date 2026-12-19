@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lanterna_core::speech::catalog::{Component, ComponentKind};
 
-use super::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
+use lanterna_core::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
 use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
 

@@ -21,6 +21,8 @@ pub use library::{playlist, recent, resume};
 pub use media::{formats, thumbnails, tracks};
 pub use video360::{dji, horizon, insta360, projection, view360};
 
+#[cfg(feature = "https-download")]
+pub use common::download;
 use common::util;
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};

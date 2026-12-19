@@ -424,10 +424,13 @@ dependencies = [
  "dirs",
  "libloading",
  "log",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "toml",
+ "ureq",
 ]
 
 [[package]]
@@ -437,14 +440,11 @@ dependencies = [
  "lanterna-core",
  "libc",
  "log",
- "rustls",
  "security-framework",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "uniffi",
- "ureq",
 ]
 
 [[package]]
