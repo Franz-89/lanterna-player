@@ -84,8 +84,9 @@ pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
     h
 }
 
-/// Stable key for a media file: hash of absolute path, size and modification time.
-pub(crate) fn file_key(path: &Path) -> Result<String> {
+/// What identifies a media file for a cache key: its absolute path (canonical when it can be),
+/// size in bytes and modification time in nanoseconds since the epoch (0 when unknown).
+pub(crate) fn file_identity(path: &Path) -> std::io::Result<(PathBuf, u64, u128)> {
     let abs = canonical_media_path(path).or_else(|_| std::path::absolute(path).map(|p| normalize_media_separators(&p)))?;
     let meta = std::fs::metadata(&abs)?;
     let mtime = meta
@@ -93,8 +94,27 @@ pub(crate) fn file_key(path: &Path) -> Result<String> {
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
-    let text = format!("{}|{}|{}", abs.to_string_lossy(), meta.len(), mtime);
+    Ok((abs, meta.len(), mtime))
+}
+
+/// Stable key for a media file: hash of absolute path, size and modification time.
+pub(crate) fn file_key(path: &Path) -> Result<String> {
+    let (abs, size, mtime) = file_identity(path)?;
+    let text = format!("{}|{}|{}", abs.to_string_lossy(), size, mtime);
     Ok(format!("{:016x}", fnv1a64(text.as_bytes())))
+}
+
+/// Removes `dir` and everything under it; a folder that is already gone is not an error.
+pub(crate) fn remove_dir_if_exists(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// True for the two error kinds a socket read or write reports when its timeout expires.
+pub(crate) fn is_timeout(kind: std::io::ErrorKind) -> bool {
+    matches!(kind, std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
 }
 
 /// Total size in bytes of the files under `dir`, recursively; 0 when it does not exist.

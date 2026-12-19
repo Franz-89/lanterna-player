@@ -38,10 +38,7 @@ pub enum SpeechError {
 
 impl From<std::io::Error> for SpeechError {
     fn from(e: std::io::Error) -> Self {
-        match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => SpeechError::Timeout,
-            _ => SpeechError::Io(e.to_string()),
-        }
+        if crate::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(e.to_string()) }
     }
 }
 
