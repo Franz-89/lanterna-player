@@ -170,9 +170,7 @@ final class ShortcutsContentView: NSView {
     // MARK: Drawing
 
     private func highlight(_ part: ShortcutsPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -186,10 +184,7 @@ final class ShortcutsContentView: NSView {
             Strings.text(.shortcutsTitle), in: CGRect(x: x, y: 18, width: w - 2 * x - 44, height: 36), font: Theme.titleFont,
             color: Theme.text, alignment: .left)
         let close = model.closeRect
-        PanelPaint.fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        PanelPaint.stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        PanelPaint.symbol(Theme.symbolClose, in: close)
-        if model.focusVisible { PanelPaint.focus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible, hairline: hairline)
         PanelPaint.fill(ctx, CGRect(x: x, y: head - 10, width: model.innerW, height: hairline), radius: 0, Theme.buttonBorder)
 
         let viewport = model.viewportHeight
@@ -212,9 +207,7 @@ final class ShortcutsContentView: NSView {
                 PanelPaint.fill(ctx, CGRect(x: 0, y: head + k, width: w, height: band), radius: 0, tint)
             }
         }
-        let h = viewport * viewport / (viewport + model.maxScroll)
-        let y = head + (viewport - h) * model.scroll / model.maxScroll
-        PanelPaint.fill(ctx, CGRect(x: w - 9, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+        PanelPaint.scrollThumb(ctx, x: w - 9, top: head, viewport: viewport, offset: model.scroll, maximum: model.maxScroll)
     }
 
     private func drawContent(_ ctx: CGContext, hairline: CGFloat) {

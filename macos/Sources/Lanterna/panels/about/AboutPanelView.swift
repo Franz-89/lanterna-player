@@ -174,9 +174,7 @@ final class AboutContentView: NSView {
     private var button: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .medium) }
 
     private func highlight(_ part: AboutPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -187,10 +185,7 @@ final class AboutContentView: NSView {
         PanelPaint.text(
             Strings.about, in: CGRect(x: x, y: 18, width: w - 2 * x - 44, height: 36), font: Theme.titleFont, color: Theme.text, alignment: .left)
         let close = AboutPanelModel.closeRect
-        PanelPaint.fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        PanelPaint.stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        PanelPaint.symbol(Theme.symbolClose, in: close)
-        if model.focusVisible && model.focus == .close { PanelPaint.focus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
         PanelPaint.fill(ctx, CGRect(x: x, y: head - 10, width: AboutPanelModel.innerW, height: hairline), radius: 0, Theme.buttonBorder)
 
         // Everything below the header scrolls under it.
@@ -199,10 +194,7 @@ final class AboutContentView: NSView {
         drawContent(ctx, hairline: hairline)
         ctx.restoreGState()
         if model.maxScroll > 0 {
-            let viewport = model.viewportHeight
-            let h = viewport * viewport / (viewport + model.maxScroll)
-            let y = head + (viewport - h) * model.scroll / model.maxScroll
-            PanelPaint.fill(ctx, CGRect(x: w - 9, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+            PanelPaint.scrollThumb(ctx, x: w - 9, top: head, viewport: model.viewportHeight, offset: model.scroll, maximum: model.maxScroll)
         }
     }
 

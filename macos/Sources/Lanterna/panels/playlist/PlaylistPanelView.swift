@@ -182,9 +182,7 @@ final class PlaylistContentView: NSView {
     // MARK: Drawing
 
     private func highlight(_ part: PlaylistPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -195,10 +193,7 @@ final class PlaylistContentView: NSView {
             Strings.text(.playlistTitle), in: CGRect(x: x, y: 18, width: max(w - 2 * x - 44, 0), height: 36), font: Theme.titleFont,
             color: Theme.text, alignment: .left)
         let close = model.closeRect
-        PanelPaint.fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        PanelPaint.stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        PanelPaint.symbol(Theme.symbolClose, in: close)
-        if model.focusVisible, model.focus == .close { PanelPaint.focus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
 
         let list = model.listRect
         PanelPaint.fill(ctx, CGRect(x: list.minX, y: list.minY - 10, width: list.width, height: hairline), radius: 0, Theme.buttonBorder)
@@ -226,9 +221,8 @@ final class PlaylistContentView: NSView {
         ctx.restoreGState()
         let max = model.maxScroll
         if max > 0, list.height > 0 {
-            let h = min(Swift.max(list.height * list.height / (list.height + max), Swift.min(12, list.height)), list.height)
-            let y = list.minY + (list.height - h) * model.scroll / max
-            PanelPaint.fill(ctx, CGRect(x: w - 10, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+            PanelPaint.scrollThumb(
+                ctx, x: w - 10, top: list.minY, viewport: list.height, offset: model.scroll, maximum: max, minimumHeight: Swift.min(12, list.height))
         }
     }
 }

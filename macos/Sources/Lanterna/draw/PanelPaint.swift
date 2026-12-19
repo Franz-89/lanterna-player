@@ -56,4 +56,29 @@ enum PanelPaint {
         }
         string.draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
+
+    /// The tint of a part under the pointer: pressed wins over hovered.
+    static func highlight(pressed: Bool, hovered: Bool) -> NSColor? {
+        if pressed { return Theme.pressedBg }
+        if hovered { return Theme.hoverBg }
+        return nil
+    }
+
+    /// The round close button in a side panel's header.
+    static func closeButton(_ ctx: CGContext, _ rect: CGRect, highlight: NSColor?, focused: Bool, hairline: CGFloat) {
+        fill(ctx, rect, radius: rect.height / 2, highlight ?? Theme.buttonBg)
+        stroke(ctx, rect, radius: rect.height / 2, width: hairline, Theme.buttonBorder)
+        symbol(Theme.symbolClose, in: rect)
+        if focused { focus(ctx, rect, radius: rect.height / 2) }
+    }
+
+    /// The thin scroll bar of a side panel: its length is the share of the content the viewport shows (at least
+    /// `minimumHeight`), its position the share scrolled away. `top` is where the viewport starts.
+    static func scrollThumb(
+        _ ctx: CGContext, x: CGFloat, top: CGFloat, viewport: CGFloat, offset: CGFloat, maximum: CGFloat, minimumHeight: CGFloat = 0
+    ) {
+        let h = min(max(viewport * viewport / (viewport + maximum), minimumHeight), viewport)
+        let y = top + (viewport - h) * offset / maximum
+        fill(ctx, CGRect(x: x, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+    }
 }
