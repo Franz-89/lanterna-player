@@ -6,34 +6,17 @@ extension SettingsController {
     func openAbout() {
         guard let host else { return }
         if isOpen, content == .about { return }
-        panel?.isHidden = true
-        shortcutsPanel?.isHidden = true
-        playlistPanel?.isHidden = true
-        let wasOpen = isOpen
-        content = .about
-        isOpen = true
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let model = AboutPanelModel(version: version, content: AboutContent.load(resources: resources), height: height)
-        let view: AboutPanelView
-        if let aboutPanel {
-            view = aboutPanel
-            view.reset(model: model)
-        } else {
-            view = AboutPanelView(model: model)
-            view.onOutcome = { [weak self] in self?.apply($0) }
-            host.addSubview(view)
-            aboutPanel = view
-        }
-        view.isHidden = false
-        place(view)
-        if !wasOpen {
-            onOpenChanged?(true)
-            animate(to: 1)
-        } else {
-            onProgress?(CGFloat(progress))
-        }
-        window.makeFirstResponder(nil)
+        presentPanel(
+            .about, in: host, slot: \.aboutPanel,
+            make: {
+                let view = AboutPanelView(model: model)
+                view.onOutcome = { [weak self] in self?.apply($0) }
+                return view
+            },
+            reset: { $0.reset(model: model) })
     }
 
     func handleAboutKey(_ event: NSEvent) -> Bool {
