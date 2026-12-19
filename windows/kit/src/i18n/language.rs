@@ -1,14 +1,6 @@
-//! UTF-16 strings, language preferences, time formatting and geometry.
+//! The user's preferred interface languages from Windows and the installer.
 
-/// UTF-16 copy of `s` without a terminating NUL (for DirectWrite / Direct2D text calls).
-pub fn utf16(s: &str) -> Vec<u16> {
-    s.encode_utf16().collect()
-}
 
-/// NUL-terminated UTF-16 copy of `s` (for Win32 calls taking `PCWSTR`).
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// The user's preferred UI languages in order (`["it-IT", "en-US"]`). Empty when Windows
 /// reports nothing.
@@ -62,46 +54,3 @@ pub fn read_registry_language() -> Option<String> {
 pub fn interface_language(setting: Option<&str>) -> (crate::strings::Lang, crate::strings::LanguageSource) {
     crate::strings::choose_language(setting, read_registry_language().as_deref(), &os_languages())
 }
-
-/// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
-pub fn fmt_time(secs: f64) -> String {
-    let t = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
-    if t >= 3600 {
-        format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
-    } else {
-        format!("{:02}:{:02}", t / 60, t % 60)
-    }
-}
-
-/// Rectangle in device-independent pixels (or pixels, depending on the caller).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl Rect {
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
-        Rect { x, y, w, h }
-    }
-    pub fn bottom(&self) -> f32 {
-        self.y + self.h
-    }
-    pub fn right(&self) -> f32 {
-        self.x + self.w
-    }
-    pub fn center(&self) -> (f32, f32) {
-        (self.x + self.w / 2.0, self.y + self.h / 2.0)
-    }
-    pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
-    }
-    pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
-        Rect::new(self.x - dx, self.y - dy, self.w + 2.0 * dx, self.h + 2.0 * dy)
-    }
-}
-
-#[cfg(test)]
-mod tests;
