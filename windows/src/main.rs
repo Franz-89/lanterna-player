@@ -35,26 +35,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lanterna_core::{Dirs, Settings, default_dirs};
+use lanterna_kit::platform::com::Apartment;
 use lanterna_kit::{strings, theme};
 use windows::Win32::Foundation::HINSTANCE;
+use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
-use lanterna_kit::platform::com::Apartment;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage,
+    DispatchMessageW, GetMessageW, MSG, SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, SetTimer,
+    ShowWindow, TranslateMessage,
 };
-use windows::Win32::Graphics::Gdi::UpdateWindow;
 
-use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
 use crate::app::single;
+use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
 use crate::dialogs::confirm;
 use crate::platform::{logging, taskbar, timing, util};
 use crate::speech::credential;
 use crate::updates::update;
-use crate::window::wndproc;
 use crate::video::engine::{BootParams, CoreEvent, Engine, Events};
+use crate::window::wndproc;
 
 #[derive(Default)]
 struct Args {
@@ -90,7 +91,12 @@ impl Args {
                 "--profile-dir" => out.profile_dir = it.next().map(PathBuf::from),
                 #[cfg(debug_assertions)]
                 "--models-dir" => out.models_dir = it.next().map(PathBuf::from),
-                "--dpi" => out.dpi = it.next().and_then(|v| v.to_string_lossy().parse().ok()).filter(|d| (48..=480).contains(d)),
+                "--dpi" => {
+                    out.dpi = it
+                        .next()
+                        .and_then(|v| v.to_string_lossy().parse().ok())
+                        .filter(|d| (48..=480).contains(d))
+                }
                 "--mpv-opt" => {
                     if let Some(kv) = it.next().and_then(|v| v.into_string().ok())
                         && let Some((k, v)) = kv.split_once('=')
@@ -111,7 +117,9 @@ fn main() {
     // Names the process for the taskbar and the media flyout; must match the Start menu shortcut.
     unsafe {
         let id = util::wide(util::APP_USER_MODEL_ID);
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(id.as_ptr()));
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(
+            windows::core::PCWSTR(id.as_ptr()),
+        );
     }
     let args = Args::parse(std::env::args_os().skip(1));
     #[cfg(debug_assertions)]
@@ -140,19 +148,27 @@ fn main() {
     let (engine, boot_tx) = crate::video::engine::start(libmpv.clone(), Arc::clone(&events));
 
     let dirs = match &args.profile_dir {
-        Some(d) => Dirs { config_dir: d.clone(), data_dir: d.clone() },
+        Some(d) => Dirs {
+            config_dir: d.clone(),
+            data_dir: d.clone(),
+        },
         None => default_dirs(),
     };
     logging::init(dirs.data_dir.clone(), args.verbose);
     let language = util::os_language();
-    let settings = Settings::load_with_language(&dirs.config_dir, language.as_deref()).unwrap_or_else(|e| {
-        log::warn!("cannot load settings: {e}");
-        Settings::for_language(language.as_deref())
-    });
+    let settings = Settings::load_with_language(&dirs.config_dir, language.as_deref())
+        .unwrap_or_else(|e| {
+            log::warn!("cannot load settings: {e}");
+            Settings::for_language(language.as_deref())
+        });
     // Before any window, menu or text exists: setting, installer value, Windows languages, English.
     let (lang, source) = util::interface_language(settings.ui_language.as_deref());
     strings::set_language(lang);
-    log::info!("interface language: {} (from {})", lang.code(), source.label());
+    log::info!(
+        "interface language: {} (from {})",
+        lang.code(),
+        source.label()
+    );
 
     if let Err(e) = run(args, dirs, settings, libmpv, engine, events, boot_tx) {
         log::error!("fatal: {e}");
@@ -161,7 +177,11 @@ fn main() {
 
 /// Runs the saved-keys cleanup. Only a successful cleanup of the real legacy namespace (`real`) is
 /// remembered in the settings: a test-prefix run must not stop a later real cleanup.
-fn run_credential_cleanup(events: &Events, real: bool, cleanup: impl FnOnce() -> Result<usize, u32>) {
+fn run_credential_cleanup(
+    events: &Events,
+    real: bool,
+    cleanup: impl FnOnce() -> Result<usize, u32>,
+) {
     match cleanup() {
         Ok(count) => {
             log::info!("credentials cleanup: removed {count} legacy key(s)");
@@ -211,9 +231,13 @@ fn run(
         if !settings.credentials_cleaned && !measure && !prefix.is_empty() {
             let cleanup_events = Arc::clone(&events);
             let real = prefix == credential::LEGACY_TARGET;
-            let spawned = std::thread::Builder::new().name("lanterna-cred-cleanup".into()).spawn(move || {
-                run_credential_cleanup(&cleanup_events, real, || credential::delete_legacy_credentials(&prefix));
-            });
+            let spawned = std::thread::Builder::new()
+                .name("lanterna-cred-cleanup".into())
+                .spawn(move || {
+                    run_credential_cleanup(&cleanup_events, real, || {
+                        credential::delete_legacy_credentials(&prefix)
+                    });
+                });
             if let Err(e) = spawned {
                 log::warn!("cannot start credentials cleanup thread: {e}");
             }
@@ -222,12 +246,17 @@ fn run(
         let models_override = args.models_dir.clone();
         #[cfg(not(debug_assertions))]
         let models_override = None;
-        let speech_dirs = speech::Dirs::resolve(&dirs.data_dir, args.profile_dir.is_some(), models_override);
+        let speech_dirs =
+            speech::Dirs::resolve(&dirs.data_dir, args.profile_dir.is_some(), models_override);
         let win = window::WindowState::new(settings.window.is_some());
         app::install(App::new(AppInit {
             hwnd,
             container,
-            opts: Options { starts_with_media, measure, dpi_override: args.dpi },
+            opts: Options {
+                starts_with_media,
+                measure,
+                dpi_override: args.dpi,
+            },
             settings,
             config_dir: dirs.config_dir,
             data_dir: dirs.data_dir,
@@ -238,7 +267,14 @@ fn run(
             win,
         }));
 
-        let _ = ShowWindow(hwnd, if placement.maximized { SW_SHOWMAXIMIZED } else { SW_SHOW });
+        let _ = ShowWindow(
+            hwnd,
+            if placement.maximized {
+                SW_SHOWMAXIMIZED
+            } else {
+                SW_SHOW
+            },
+        );
         let _ = UpdateWindow(hwnd);
         timing::mark_window();
         DragAcceptFiles(hwnd, true);

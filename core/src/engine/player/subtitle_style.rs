@@ -34,7 +34,9 @@ const DEFAULT_SUB_MARGIN_720: f64 = 22.0;
 /// The `sub-pos` value (percent of the window height from the top, 100 = default) that lifts
 /// subtitles so they clear an `inset_px` strip at the bottom of a window `window_height_px` high.
 pub(super) fn subtitle_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
-    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else { return 100 };
+    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else {
+        return 100;
+    };
     let h = f64::from(window_height_px);
     let raise = f64::from(inset) - DEFAULT_SUB_MARGIN_720 * h / 720.0;
     if raise <= 0.0 {

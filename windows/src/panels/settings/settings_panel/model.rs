@@ -51,15 +51,30 @@ impl RowId {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Control {
     /// Previous/next arrows around the current value (long lists).
-    Stepper { options: Vec<String>, selected: usize },
+    Stepper {
+        options: Vec<String>,
+        selected: usize,
+    },
     /// All choices side by side (short lists).
-    Segmented { options: Vec<String>, selected: usize, disabled: Vec<bool> },
-    Switch { on: bool },
+    Segmented {
+        options: Vec<String>,
+        selected: usize,
+        disabled: Vec<bool>,
+    },
+    Switch {
+        on: bool,
+    },
     /// A value with a button next to it that does something instead of choosing. A button that is
     /// not `enabled` is greyed, takes no click and is reported not enabled to accessibility.
-    Action { value: String, button: &'static str, enabled: bool },
+    Action {
+        value: String,
+        button: &'static str,
+        enabled: bool,
+    },
     /// Read-only informative row without interactive controls.
-    Info { value: String },
+    Info {
+        value: String,
+    },
 }
 
 impl Control {
@@ -110,17 +125,22 @@ impl Row {
 
     pub fn selected_label(&self) -> String {
         match &self.control {
-            Control::Stepper { options, selected } | Control::Segmented { options, selected, .. } => {
-                options.get(*selected).cloned().unwrap_or_default()
+            Control::Stepper { options, selected }
+            | Control::Segmented {
+                options, selected, ..
+            } => options.get(*selected).cloned().unwrap_or_default(),
+            Control::Switch { on } => {
+                strings::text(if *on { Key::SettingYes } else { Key::SettingNo }).to_string()
             }
-            Control::Switch { on } => strings::text(if *on { Key::SettingYes } else { Key::SettingNo }).to_string(),
             Control::Action { value, .. } | Control::Info { value } => value.clone(),
         }
     }
 
     pub(crate) fn info_value_height(&self) -> f32 {
         match &self.control {
-            Control::Info { value } if !value.is_empty() => measure_note_height(value, SettingsPanel::inner_w()),
+            Control::Info { value } if !value.is_empty() => {
+                measure_note_height(value, SettingsPanel::inner_w())
+            }
             _ => 0.0,
         }
     }
@@ -159,7 +179,9 @@ fn measure_note_height(text: &str, width: f32) -> f32 {
     let measured = CACHE.with(|cell| {
         let mut slot = cell.borrow_mut();
         if !slot.as_ref().is_some_and(|(cached, _)| *cached == lang) {
-            *slot = crate::draw::gfx::Fonts::for_language(lang).ok().map(|f| (lang, f));
+            *slot = crate::draw::gfx::Fonts::for_language(lang)
+                .ok()
+                .map(|f| (lang, f));
         }
         slot.as_ref()
             .and_then(|(_, fonts)| fonts.wrapped_height(text, &fonts.note_wrap, width).ok())

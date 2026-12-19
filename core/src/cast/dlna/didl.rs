@@ -53,14 +53,21 @@ impl DidlItem {
 
     /// An audio item with no optional parts.
     pub fn audio(title: &str, url: &str, mime: &str, features: &str) -> DidlItem {
-        DidlItem { class: DidlClass::Audio, ..DidlItem::video(title, url, mime, features) }
+        DidlItem {
+            class: DidlClass::Audio,
+            ..DidlItem::video(title, url, mime, features)
+        }
     }
 }
 
 /// The DIDL-Lite document. Pass it as the `CurrentURIMetaData` argument of
 /// [`Renderer::set_uri`](super::Renderer::set_uri) without escaping it (the SOAP layer does that).
 pub fn build(item: &DidlItem) -> String {
-    let mut res = format!("<res protocolInfo=\"http-get:*:{}:{}\"", escape(&item.mime), escape(&item.features));
+    let mut res = format!(
+        "<res protocolInfo=\"http-get:*:{}:{}\"",
+        escape(&item.mime),
+        escape(&item.features)
+    );
     if let Some(d) = item.duration_secs {
         res.push_str(&format!(" duration=\"{}\"", format_duration(d)));
     }
@@ -70,13 +77,22 @@ pub fn build(item: &DidlItem) -> String {
     res.push_str(&format!(">{}</res>", escape(&item.url)));
     let mut extra = String::new();
     if let Some(art) = &item.album_art_url {
-        extra.push_str(&format!("<upnp:albumArtURI>{}</upnp:albumArtURI>", escape(art)));
+        extra.push_str(&format!(
+            "<upnp:albumArtURI>{}</upnp:albumArtURI>",
+            escape(art)
+        ));
     }
     let mut caption = String::new();
     if let Some(sub) = &item.subtitle_url {
         // Both forms, as the LG accepted them: an extra `res` and the Samsung-style caption element.
-        res.push_str(&format!("<res protocolInfo=\"http-get:*:text/srt:*\">{}</res>", escape(sub)));
-        caption = format!("<sec:CaptionInfoEx sec:type=\"srt\">{}</sec:CaptionInfoEx>", escape(sub));
+        res.push_str(&format!(
+            "<res protocolInfo=\"http-get:*:text/srt:*\">{}</res>",
+            escape(sub)
+        ));
+        caption = format!(
+            "<sec:CaptionInfoEx sec:type=\"srt\">{}</sec:CaptionInfoEx>",
+            escape(sub)
+        );
     }
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \

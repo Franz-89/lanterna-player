@@ -18,13 +18,12 @@ use std::time::{Duration, Instant};
 use lanterna_core as lc;
 use lc::cast::jobs;
 use lc::cast::{
-    CastController, CastError, CastPrefs, CastSource, ControllerConfig, EncoderCaps, FfmpegObserver, Quality, Reason,
-    Renderer,
+    CastController, CastError, CastPrefs, CastSource, ControllerConfig, EncoderCaps,
+    FfmpegObserver, Quality, Reason, Renderer,
 };
 use lc::settings::KnownTv as CoreKnownTv;
 
 use crate::Player;
-
 
 mod commands;
 mod devices;
@@ -52,9 +51,18 @@ pub struct CastCoordinator {
 impl CastCoordinator {
     /// Like [`CastCoordinator::new`] but searching from `adapters` instead of this Mac's interfaces
     /// (tests search from none: only the remembered TVs are probed).
-    pub fn with_adapters(observer: Arc<dyn CastObserver>, ffmpeg_path: Option<String>, adapters: Vec<Ipv4Addr>) -> Arc<CastCoordinator> {
-        let ffmpeg = ffmpeg_path.map_or_else(|| PathBuf::from("/nonexistent/lanterna-ffmpeg"), PathBuf::from);
-        Arc::new(CastCoordinator { shared: Shared::new(observer, ffmpeg, Box::new(move || adapters.clone())) })
+    pub fn with_adapters(
+        observer: Arc<dyn CastObserver>,
+        ffmpeg_path: Option<String>,
+        adapters: Vec<Ipv4Addr>,
+    ) -> Arc<CastCoordinator> {
+        let ffmpeg = ffmpeg_path.map_or_else(
+            || PathBuf::from("/nonexistent/lanterna-ffmpeg"),
+            PathBuf::from,
+        );
+        Arc::new(CastCoordinator {
+            shared: Shared::new(observer, ffmpeg, Box::new(move || adapters.clone())),
+        })
     }
 }
 
@@ -63,16 +71,26 @@ impl CastCoordinator {
     /// `ffmpeg_path` is the `ffmpeg` to convert files with (`None` when there is none: files the TV
     /// plays as they are still work).
     #[uniffi::constructor]
-    pub fn new(observer: Arc<dyn CastObserver>, ffmpeg_path: Option<String>) -> Arc<CastCoordinator> {
-        let ffmpeg = ffmpeg_path.map_or_else(|| PathBuf::from("/nonexistent/lanterna-ffmpeg"), PathBuf::from);
-        let adapters: Box<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync> = Box::new(|| usable_addresses(&local_adapters()));
-        Arc::new(CastCoordinator { shared: Shared::new(observer, ffmpeg, adapters) })
+    pub fn new(
+        observer: Arc<dyn CastObserver>,
+        ffmpeg_path: Option<String>,
+    ) -> Arc<CastCoordinator> {
+        let ffmpeg = ffmpeg_path.map_or_else(
+            || PathBuf::from("/nonexistent/lanterna-ffmpeg"),
+            PathBuf::from,
+        );
+        let adapters: Box<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync> =
+            Box::new(|| usable_addresses(&local_adapters()));
+        Arc::new(CastCoordinator {
+            shared: Shared::new(observer, ffmpeg, adapters),
+        })
     }
 
     /// Searches for TVs (and probes the remembered ones) unless a search is running. The result comes
     /// through the observer. True when a search started.
     pub fn search(&self, known: Vec<KnownTv>) -> bool {
-        self.shared.spawn_search(known.into_iter().map(Into::into).collect())
+        self.shared
+            .spawn_search(known.into_iter().map(Into::into).collect())
     }
 
     pub fn snapshot(&self) -> CastSnapshot {

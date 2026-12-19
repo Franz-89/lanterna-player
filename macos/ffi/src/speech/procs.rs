@@ -30,9 +30,11 @@ fn die_with_parent(child: &Child) {
         .spawn()
         .map(|mut watchdog| {
             // Reaped once it ends; it only ends after the child or Lanterna is gone.
-            let _ = std::thread::Builder::new().name("lanterna-speech-watchdog".into()).spawn(move || {
-                let _ = watchdog.wait();
-            });
+            let _ = std::thread::Builder::new()
+                .name("lanterna-speech-watchdog".into())
+                .spawn(move || {
+                    let _ = watchdog.wait();
+                });
         });
 }
 
@@ -118,7 +120,14 @@ pub fn extract_chunk(
     stop: &AtomicBool,
     timeout: Duration,
 ) -> Result<Vec<u8>, ExtractError> {
-    let request = ChunkRequest { ffmpeg, media, start, duration, audio_index, timeout };
+    let request = ChunkRequest {
+        ffmpeg,
+        media,
+        start,
+        duration,
+        audio_index,
+        timeout,
+    };
     // A chunk takes seconds and ends when its pipe closes: no watchdog is needed.
     extract_chunk_cancellable(&request, stop, |cmd| cmd.spawn())
 }

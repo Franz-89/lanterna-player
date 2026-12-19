@@ -3,9 +3,9 @@
 pub mod ui_bar;
 
 mod bar;
-mod osd_ui;
-mod scrub;
-mod visibility;
 pub mod bottom_bar;
 pub mod osd;
+mod osd_ui;
+mod scrub;
 pub mod thumb;
+mod visibility;

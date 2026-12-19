@@ -34,13 +34,26 @@ pub enum OutAudio {
 #[derive(Debug, Clone, PartialEq)]
 pub enum VideoAction {
     Copy,
-    Encode { codec: OutVideo, width: u32, height: u32, bit_depth: u8, hdr_out: Hdr, tonemap: bool },
+    Encode {
+        codec: OutVideo,
+        width: u32,
+        height: u32,
+        bit_depth: u8,
+        hdr_out: Hdr,
+        tonemap: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioAction {
-    Copy { track_id: i64 },
-    Encode { track_id: i64, codec: OutAudio, channels: u8 },
+    Copy {
+        track_id: i64,
+    },
+    Encode {
+        track_id: i64,
+        codec: OutAudio,
+        channels: u8,
+    },
     None,
 }
 
@@ -48,12 +61,19 @@ pub enum AudioAction {
 pub enum SubAction {
     None,
     /// Left inside the file; the TV shows it (Direct only).
-    Embedded { track_id: i64 },
+    Embedded {
+        track_id: i64,
+    },
     /// Served next to the video as SRT (`CaptionInfo.sec`); `convert_to_srt` when it is not SRT already
     /// or must be extracted from the file.
-    Sidecar { track_id: i64, convert_to_srt: bool },
+    Sidecar {
+        track_id: i64,
+        convert_to_srt: bool,
+    },
     /// Printed into the video (forces a conversion).
-    BurnIn { track_id: i64 },
+    BurnIn {
+        track_id: i64,
+    },
 }
 
 /// Why a decision is not the plain direct one, for logs and UI.
@@ -61,7 +81,10 @@ pub enum SubAction {
 pub enum Reason {
     ContainerUnsupported(Container),
     VideoCodecUnsupported(VideoCodec),
-    VideoTooLarge { width: u32, height: u32 },
+    VideoTooLarge {
+        width: u32,
+        height: u32,
+    },
     VideoBitDepth(u8),
     HdrUnsupported(Hdr),
     HdrToneMapped(Hdr),
@@ -182,9 +205,21 @@ pub struct HwSupport {
 }
 
 impl HwSupport {
-    pub const NONE: HwSupport = HwSupport { h264: false, hevc: false, hevc_10bit: false };
-    pub const FULL: HwSupport = HwSupport { h264: true, hevc: true, hevc_10bit: true };
-    pub const H264_ONLY: HwSupport = HwSupport { h264: true, hevc: false, hevc_10bit: false };
+    pub const NONE: HwSupport = HwSupport {
+        h264: false,
+        hevc: false,
+        hevc_10bit: false,
+    };
+    pub const FULL: HwSupport = HwSupport {
+        h264: true,
+        hevc: true,
+        hevc_10bit: true,
+    };
+    pub const H264_ONLY: HwSupport = HwSupport {
+        h264: true,
+        hevc: false,
+        hevc_10bit: false,
+    };
 }
 
 /// Encoders available on this PC, filled by `transcode::probe` (the UI caches the result).
@@ -211,23 +246,59 @@ pub struct EncoderCaps {
 impl EncoderCaps {
     /// Caps of the Windows encoders; the union fields are worked out here.
     pub const fn new(amf: HwSupport, nvenc: HwSupport, mf: HwSupport) -> EncoderCaps {
-        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE)
+        EncoderCaps::from_parts(
+            amf,
+            nvenc,
+            mf,
+            HwSupport::NONE,
+            HwSupport::NONE,
+            HwSupport::NONE,
+            HwSupport::NONE,
+        )
     }
 
     /// Caps of the Linux encoders (VA-API and the two software ones).
     pub const fn linux(vaapi: HwSupport, x264: HwSupport, openh264: HwSupport) -> EncoderCaps {
-        EncoderCaps::from_parts(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vaapi, x264, openh264, HwSupport::NONE)
+        EncoderCaps::from_parts(
+            HwSupport::NONE,
+            HwSupport::NONE,
+            HwSupport::NONE,
+            vaapi,
+            x264,
+            openh264,
+            HwSupport::NONE,
+        )
     }
 
     /// Like [`EncoderCaps::new`] with the VideoToolbox result too (a Mac).
-    pub const fn with_videotoolbox(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vt: HwSupport) -> EncoderCaps {
-        EncoderCaps::from_parts(amf, nvenc, mf, HwSupport::NONE, HwSupport::NONE, HwSupport::NONE, vt)
+    pub const fn with_videotoolbox(
+        amf: HwSupport,
+        nvenc: HwSupport,
+        mf: HwSupport,
+        vt: HwSupport,
+    ) -> EncoderCaps {
+        EncoderCaps::from_parts(
+            amf,
+            nvenc,
+            mf,
+            HwSupport::NONE,
+            HwSupport::NONE,
+            HwSupport::NONE,
+            vt,
+        )
     }
 
     /// The same caps with `encoder` set to `support`.
     pub const fn with(self, encoder: HwEncoder, support: HwSupport) -> EncoderCaps {
-        let (mut amf, mut nvenc, mut mf, mut vaapi, mut x264, mut openh264, mut vt) =
-            (self.amf, self.nvenc, self.mf, self.vaapi, self.x264, self.openh264, self.vt);
+        let (mut amf, mut nvenc, mut mf, mut vaapi, mut x264, mut openh264, mut vt) = (
+            self.amf,
+            self.nvenc,
+            self.mf,
+            self.vaapi,
+            self.x264,
+            self.openh264,
+            self.vt,
+        );
         match encoder {
             HwEncoder::Amf => amf = support,
             HwEncoder::Nvenc => nvenc = support,
@@ -240,7 +311,15 @@ impl EncoderCaps {
         EncoderCaps::from_parts(amf, nvenc, mf, vaapi, x264, openh264, vt)
     }
 
-    const fn from_parts(amf: HwSupport, nvenc: HwSupport, mf: HwSupport, vaapi: HwSupport, x264: HwSupport, openh264: HwSupport, vt: HwSupport) -> EncoderCaps {
+    const fn from_parts(
+        amf: HwSupport,
+        nvenc: HwSupport,
+        mf: HwSupport,
+        vaapi: HwSupport,
+        x264: HwSupport,
+        openh264: HwSupport,
+        vt: HwSupport,
+    ) -> EncoderCaps {
         let all = [amf, nvenc, mf, vaapi, x264, openh264, vt];
         let (mut h264, mut hevc, mut hevc_10bit) = (false, false, false);
         let mut i = 0;
@@ -250,7 +329,18 @@ impl EncoderCaps {
             hevc_10bit |= all[i].hevc_10bit;
             i += 1;
         }
-        EncoderCaps { h264, hevc, hevc_10bit, amf, nvenc, mf, vaapi, x264, openh264, vt }
+        EncoderCaps {
+            h264,
+            hevc,
+            hevc_10bit,
+            amf,
+            nvenc,
+            mf,
+            vaapi,
+            x264,
+            openh264,
+            vt,
+        }
     }
 
     pub fn support(&self, encoder: HwEncoder) -> HwSupport {
@@ -314,7 +404,12 @@ pub enum CastError {
 }
 
 /// Decides how `media` is sent to `device`.
-pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, encoders: &EncoderCaps) -> Result<CastPlan, CastError> {
+pub fn decide(
+    media: &CastMedia,
+    device: &DeviceProfile,
+    prefs: &CastPrefs,
+    encoders: &EncoderCaps,
+) -> Result<CastPlan, CastError> {
     let mut reasons = Vec::new();
 
     // Video: copyable only when the device handles codec, size, bit depth and HDR kind.
@@ -324,8 +419,15 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
     };
 
     // Audio: the TV plays the default (else first) track by itself; others need a remux.
-    let tv_default = media.audio.iter().find(|a| a.default).or(media.audio.first());
-    let chosen = prefs.audio_track.and_then(|id| media.audio.iter().find(|a| a.id == id)).or(tv_default);
+    let tv_default = media
+        .audio
+        .iter()
+        .find(|a| a.default)
+        .or(media.audio.first());
+    let chosen = prefs
+        .audio_track
+        .and_then(|id| media.audio.iter().find(|a| a.id == id))
+        .or(tv_default);
     // A file without audio has nothing to convert on that side.
     let audio_copy = chosen.is_none_or(|a| audio_supported(a, device, &mut reasons));
     let audio_default = chosen.zip(tv_default).is_none_or(|(c, d)| c.id == d.id);
@@ -339,7 +441,11 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
     }
 
     // Subtitles. Without a video there is nothing to show them on.
-    let sub = media.video.as_ref().and(prefs.sub_track).and_then(|id| media.subtitles.iter().find(|s| s.id == id));
+    let sub = media
+        .video
+        .as_ref()
+        .and(prefs.sub_track)
+        .and_then(|id| media.subtitles.iter().find(|s| s.id == id));
     let direct_ignoring_subs = container_ok && video_copy && audio_copy && audio_default;
     let subtitles = match sub {
         None => SubAction::None,
@@ -347,20 +453,30 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
             reasons.push(Reason::ImageSubtitles);
             SubAction::BurnIn { track_id: s.id }
         }
-        Some(s) if s.codec == super::media::SubCodec::Ass && prefs.keep_sub_style && encoders.h264 => {
+        Some(s)
+            if s.codec == super::media::SubCodec::Ass && prefs.keep_sub_style && encoders.h264 =>
+        {
             reasons.push(Reason::SubtitleStyleKept);
             SubAction::BurnIn { track_id: s.id }
         }
         Some(s) if s.external => {
             if device.external_srt {
-                SubAction::Sidecar { track_id: s.id, convert_to_srt: s.codec != super::media::SubCodec::Srt }
+                SubAction::Sidecar {
+                    track_id: s.id,
+                    convert_to_srt: s.codec != super::media::SubCodec::Srt,
+                }
             } else {
                 reasons.push(Reason::SubtitlesNotSupported);
                 SubAction::BurnIn { track_id: s.id }
             }
         }
-        Some(s) if device.embedded_text_subs && s.default && direct_ignoring_subs => SubAction::Embedded { track_id: s.id },
-        Some(s) if device.external_srt => SubAction::Sidecar { track_id: s.id, convert_to_srt: true },
+        Some(s) if device.embedded_text_subs && s.default && direct_ignoring_subs => {
+            SubAction::Embedded { track_id: s.id }
+        }
+        Some(s) if device.external_srt => SubAction::Sidecar {
+            track_id: s.id,
+            convert_to_srt: true,
+        },
         Some(s) => {
             reasons.push(Reason::SubtitlesNotSupported);
             SubAction::BurnIn { track_id: s.id }
@@ -397,9 +513,17 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
         None => AudioAction::None,
         Some(a) if audio_copy => AudioAction::Copy { track_id: a.id },
         Some(a) if a.channels > 2 && device.audio.contains(&AudioCodec::Ac3) => {
-            AudioAction::Encode { track_id: a.id, codec: OutAudio::Ac3, channels: a.channels.min(6) }
+            AudioAction::Encode {
+                track_id: a.id,
+                codec: OutAudio::Ac3,
+                channels: a.channels.min(6),
+            }
         }
-        Some(a) => AudioAction::Encode { track_id: a.id, codec: OutAudio::Aac, channels: 2 },
+        Some(a) => AudioAction::Encode {
+            track_id: a.id,
+            codec: OutAudio::Aac,
+            channels: 2,
+        },
     };
 
     let mode = if matches!(video, VideoAction::Encode { .. }) {
@@ -411,8 +535,19 @@ pub fn decide(media: &CastMedia, device: &DeviceProfile, prefs: &CastPrefs, enco
     };
     // Audio-only files that are not sent as they are use the device's remux container too (MPEG-TS with
     // AAC); a dedicated audio output container, if one is wanted, is for the Remux step.
-    let container = if mode == CastMode::Direct { media.container.clone() } else { device.remux_container.clone() };
-    Ok(CastPlan { mode, video, audio, subtitles, container, reasons })
+    let container = if mode == CastMode::Direct {
+        media.container.clone()
+    } else {
+        device.remux_container.clone()
+    };
+    Ok(CastPlan {
+        mode,
+        video,
+        audio,
+        subtitles,
+        container,
+        reasons,
+    })
 }
 
 fn video_supported(v: &VideoStream, device: &DeviceProfile, reasons: &mut Vec<Reason>) -> bool {
@@ -422,7 +557,10 @@ fn video_supported(v: &VideoStream, device: &DeviceProfile, reasons: &mut Vec<Re
     };
     let mut ok = true;
     if v.width > cap.max_width || v.height > cap.max_height {
-        reasons.push(Reason::VideoTooLarge { width: v.width, height: v.height });
+        reasons.push(Reason::VideoTooLarge {
+            width: v.width,
+            height: v.height,
+        });
         ok = false;
     }
     if v.bit_depth > cap.max_bit_depth {
@@ -451,8 +589,18 @@ fn audio_supported(a: &AudioStream, device: &DeviceProfile, reasons: &mut Vec<Re
 /// Whether `container` can carry the copied video `codec`.
 fn can_carry_video(container: &Container, codec: &VideoCodec) -> bool {
     match container {
-        Container::MpegTs => matches!(codec, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Mpeg2 | VideoCodec::Mpeg4Part2),
-        Container::Mp4 => matches!(codec, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9 | VideoCodec::Av1 | VideoCodec::Mpeg4Part2),
+        Container::MpegTs => matches!(
+            codec,
+            VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Mpeg2 | VideoCodec::Mpeg4Part2
+        ),
+        Container::Mp4 => matches!(
+            codec,
+            VideoCodec::H264
+                | VideoCodec::Hevc
+                | VideoCodec::Vp9
+                | VideoCodec::Av1
+                | VideoCodec::Mpeg4Part2
+        ),
         Container::Matroska => true,
         _ => false,
     }
@@ -461,8 +609,23 @@ fn can_carry_video(container: &Container, codec: &VideoCodec) -> bool {
 /// Whether `container` can carry the copied audio `codec` in a way TVs accept.
 fn can_carry_audio(container: &Container, codec: &AudioCodec) -> bool {
     match container {
-        Container::MpegTs => matches!(codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Eac3 | AudioCodec::Dts | AudioCodec::Mp3),
-        Container::Mp4 => matches!(codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Eac3 | AudioCodec::Mp3 | AudioCodec::Flac | AudioCodec::Opus),
+        Container::MpegTs => matches!(
+            codec,
+            AudioCodec::Aac
+                | AudioCodec::Ac3
+                | AudioCodec::Eac3
+                | AudioCodec::Dts
+                | AudioCodec::Mp3
+        ),
+        Container::Mp4 => matches!(
+            codec,
+            AudioCodec::Aac
+                | AudioCodec::Ac3
+                | AudioCodec::Eac3
+                | AudioCodec::Mp3
+                | AudioCodec::Flac
+                | AudioCodec::Opus
+        ),
         Container::Matroska => true,
         _ => false,
     }
@@ -472,20 +635,36 @@ fn even(x: u32) -> u32 {
     (x & !1).max(2)
 }
 
-fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: &EncoderCaps, reasons: &mut Vec<Reason>) -> Result<VideoAction, CastError> {
+fn plan_encode(
+    v: &VideoStream,
+    device: &DeviceProfile,
+    prefs: &CastPrefs,
+    enc: &EncoderCaps,
+    reasons: &mut Vec<Reason>,
+) -> Result<VideoAction, CastError> {
     let hdr = v.hdr != Hdr::Sdr;
     // Dolby Vision falls back to its HDR10 base layer.
-    let hdr_out = if v.hdr == Hdr::DolbyVision { Hdr::Hdr10 } else { v.hdr };
+    let hdr_out = if v.hdr == Hdr::DolbyVision {
+        Hdr::Hdr10
+    } else {
+        v.hdr
+    };
     let keep_hdr = hdr
         && enc.hevc
         && enc.hevc_10bit
-        && device.video_cap(&VideoCodec::Hevc).is_some_and(|c| c.max_bit_depth >= 10 && c.hdr.contains(&hdr_out));
+        && device
+            .video_cap(&VideoCodec::Hevc)
+            .is_some_and(|c| c.max_bit_depth >= 10 && c.hdr.contains(&hdr_out));
     if !keep_hdr && !enc.h264 {
         return Err(CastError::NoEncoder);
     }
     // A software encoder cannot keep up with 1080p on most PCs: Auto stops at 720p with it. What counts is
     // the encoder of the codec this plan uses.
-    let encoder = if keep_hdr { enc.best(OutVideo::Hevc, true) } else { enc.best(OutVideo::H264, false) };
+    let encoder = if keep_hdr {
+        enc.best(OutVideo::Hevc, true)
+    } else {
+        enc.best(OutVideo::H264, false)
+    };
     let software = encoder.is_some_and(HwEncoder::is_software);
     let cap_height = match prefs.quality {
         Quality::Auto if software => 720,
@@ -496,10 +675,20 @@ fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: 
     let (width, height) = if v.height <= cap_height {
         (even(v.width), even(v.height))
     } else {
-        (even((f64::from(v.width) * f64::from(cap_height) / f64::from(v.height)).round() as u32), cap_height)
+        (
+            even((f64::from(v.width) * f64::from(cap_height) / f64::from(v.height)).round() as u32),
+            cap_height,
+        )
     };
     if keep_hdr {
-        return Ok(VideoAction::Encode { codec: OutVideo::Hevc, width, height, bit_depth: 10, hdr_out, tonemap: false });
+        return Ok(VideoAction::Encode {
+            codec: OutVideo::Hevc,
+            width,
+            height,
+            bit_depth: 10,
+            hdr_out,
+            tonemap: false,
+        });
     }
     if hdr {
         reasons.push(Reason::HdrToneMapped(v.hdr));
@@ -510,7 +699,14 @@ fn plan_encode(v: &VideoStream, device: &DeviceProfile, prefs: &CastPrefs, enc: 
             Reason::HdrToneMapFlat(v.hdr)
         });
     }
-    Ok(VideoAction::Encode { codec: OutVideo::H264, width, height, bit_depth: 8, hdr_out: Hdr::Sdr, tonemap: hdr })
+    Ok(VideoAction::Encode {
+        codec: OutVideo::H264,
+        width,
+        height,
+        bit_depth: 8,
+        hdr_out: Hdr::Sdr,
+        tonemap: hdr,
+    })
 }
 
 #[cfg(test)]

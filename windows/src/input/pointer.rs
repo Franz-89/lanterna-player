@@ -1,16 +1,16 @@
 //! Mouse input: hover, clicks, drags and the wheel.
 
 use crate::app::App;
-use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SM_CXDRAG, SM_CYDRAG};
+use crate::app::{Drag, TIMER_CLICK, VideoPress};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
 use crate::input::Command;
 use crate::theme;
-use crate::window::self;
-use crate::app::{Drag, TIMER_CLICK, VideoPress};
+use crate::window;
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SM_CXDRAG, SM_CYDRAG, SetTimer};
 
 impl App {
     pub fn on_click_timer(&mut self) {
@@ -40,7 +40,14 @@ impl App {
     }
 
     pub(crate) fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
-        self.ui.as_ref().and_then(|u| u.hit(x, y, self.controls_visible && self.has_media, self.empty_visible()))
+        self.ui.as_ref().and_then(|u| {
+            u.hit(
+                x,
+                y,
+                self.controls_visible && self.has_media,
+                self.empty_visible(),
+            )
+        })
     }
 
     pub(crate) fn set_hover(&mut self, id: Option<WidgetId>) {
@@ -83,7 +90,10 @@ impl App {
             Drag::None if self.look.is_some() => self.look_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {
-                    let (tx, ty) = (window::metric(self.hwnd, SM_CXDRAG).max(4), window::metric(self.hwnd, SM_CYDRAG).max(4));
+                    let (tx, ty) = (
+                        window::metric(self.hwnd, SM_CXDRAG).max(4),
+                        window::metric(self.hwnd, SM_CYDRAG).max(4),
+                    );
                     if (x - p.x).abs() > tx || (y - p.y).abs() > ty {
                         self.press = None;
                         if self.drag_looks_around() {
@@ -144,7 +154,12 @@ impl App {
                 }
                 _ => {}
             }
-        } else if !self.win.audio && self.ui.as_ref().is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y)) {
+        } else if !self.win.audio
+            && self
+                .ui
+                .as_ref()
+                .is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y))
+        {
             // Padding of the bar: swallow the click.
         } else if self.orient_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.

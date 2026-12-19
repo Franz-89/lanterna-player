@@ -1,14 +1,14 @@
 use super::*;
 
-use lanterna_core::speech::TranslationModel;
-use crate::speech::TranslateEvent;
 use super::super::translate_ui::SubtitleSource;
-use std::sync::atomic::Ordering;
-use crate::video::engine::Events;
-use crate::video::engine::CoreEvent;
-use std::sync::Arc;
-use super::state::ReadinessState;
 use super::state::PendingLookup;
+use super::state::ReadinessState;
+use crate::speech::TranslateEvent;
+use crate::video::engine::CoreEvent;
+use crate::video::engine::Events;
+use lanterna_core::speech::TranslationModel;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 #[test]
 fn only_the_auto_worker_confirms_setup_with_text() {
     let mut ui = AutoUi::default();
@@ -23,10 +23,18 @@ fn only_the_auto_worker_confirms_setup_with_text() {
 #[test]
 fn discarded_lookup_reports_its_request() {
     let events = Events::new();
-    let pending = PendingLookup { events: Arc::clone(&events), request: Some(42) };
+    let pending = PendingLookup {
+        events: Arc::clone(&events),
+        request: Some(42),
+    };
     let job = move || pending.dispatched();
     drop(job);
-    assert!(matches!(events.drain().as_slice(), [CoreEvent::Translate(TranslateEvent::LookupAbandoned { request: 42 })]));
+    assert!(matches!(
+        events.drain().as_slice(),
+        [CoreEvent::Translate(TranslateEvent::LookupAbandoned {
+            request: 42
+        })]
+    ));
 }
 
 #[test]
@@ -38,7 +46,10 @@ fn a_run_of_an_older_opt_in_cannot_decide_about_a_newer_one() {
     ui.opt_in_ends();
     ui.opt_in_begins();
     assert!(ui.enabling);
-    assert!(!ui.run_ends(), "its outcome must not roll back the newer opt-in");
+    assert!(
+        !ui.run_ends(),
+        "its outcome must not roll back the newer opt-in"
+    );
     assert!(ui.enabling, "the newer opt-in is untouched");
     assert_eq!(ui.session, None);
 
@@ -61,7 +72,10 @@ fn a_late_track_of_an_older_run_does_not_end_a_newer_opt_in() {
     ui.opt_in_ends();
     ui.opt_in_begins();
     ui.track_produced(1, false);
-    assert!(ui.enabling, "the Track event of the old run leaves the newer opt-in alone");
+    assert!(
+        ui.enabling,
+        "the Track event of the old run leaves the newer opt-in alone"
+    );
     ui.run_begins(2, false);
     ui.track_produced(2, false);
     assert!(!ui.enabling, "the run of this opt-in confirms it");
@@ -110,13 +124,22 @@ fn withdrawing_the_open_question_sets_its_flag_and_without_one_does_nothing() {
     ui.file.asked = true;
     ui.question_withdrawn(false);
     assert!(stop.load(Ordering::SeqCst));
-    assert!(ui.file.asked, "the user decided for this file: it is not asked again");
+    assert!(
+        ui.file.asked,
+        "the user decided for this file: it is not asked again"
+    );
 
     let stop = ui.question_asked(track(2));
-    assert!(!stop.load(Ordering::SeqCst), "a new question has its own flag");
+    assert!(
+        !stop.load(Ordering::SeqCst),
+        "a new question has its own flag"
+    );
     ui.question_withdrawn(true);
     assert!(stop.load(Ordering::SeqCst));
-    assert!(!ui.file.asked, "other subtitles are shown: the question may come again");
+    assert!(
+        !ui.file.asked,
+        "other subtitles are shown: the question may come again"
+    );
 
     // Once answered there is nothing to withdraw.
     let stop = ui.question_asked(track(2));
@@ -140,11 +163,17 @@ fn readiness_is_dropped_when_the_plan_changes_or_disappears() {
     assert_eq!(r.missing_for(TranslationModel::Light), None);
 
     // The same plan coming back is a new plan: what was known before is not trusted.
-    let req = r.begin(TranslationModel::Light).expect("a new probe starts");
+    let req = r
+        .begin(TranslationModel::Light)
+        .expect("a new probe starts");
     assert!(r.accept(req, TranslationModel::Light, false));
     assert_eq!(r.missing_for(TranslationModel::Light), Some(false));
     r.sync(Some(TranslationModel::Light));
-    assert_eq!(r.missing_for(TranslationModel::Light), Some(false), "same plan, same knowledge");
+    assert_eq!(
+        r.missing_for(TranslationModel::Light),
+        Some(false),
+        "same plan, same knowledge"
+    );
     r.sync(None);
     assert_eq!(r.missing_for(TranslationModel::Light), None);
     r.sync(Some(TranslationModel::Light));
@@ -154,8 +183,14 @@ fn readiness_is_dropped_when_the_plan_changes_or_disappears() {
 #[test]
 fn readiness_of_another_model_is_ignored() {
     let mut r = ReadinessState::default();
-    let req1 = r.begin(TranslationModel::Light).expect("first probe starts");
-    assert_eq!(r.begin(TranslationModel::Light), None, "duplicate in-flight probe is suppressed");
+    let req1 = r
+        .begin(TranslationModel::Light)
+        .expect("first probe starts");
+    assert_eq!(
+        r.begin(TranslationModel::Light),
+        None,
+        "duplicate in-flight probe is suppressed"
+    );
 
     // Reply for the wrong model with the same request number is ignored.
     assert!(!r.accept(req1, TranslationModel::Accurate, false));
@@ -163,7 +198,9 @@ fn readiness_of_another_model_is_ignored() {
     assert_eq!(r.missing_for(TranslationModel::Accurate), None);
 
     // Switching the effective plan to Accurate starts a new generation; late Light reply is ignored.
-    let req2 = r.begin(TranslationModel::Accurate).expect("plan change starts a fresh probe");
+    let req2 = r
+        .begin(TranslationModel::Accurate)
+        .expect("plan change starts a fresh probe");
     assert_ne!(req1, req2);
     assert!(!r.accept(req1, TranslationModel::Light, false));
     assert!(!r.accept(req2, TranslationModel::Light, false));

@@ -1,8 +1,8 @@
 //! Opening files: from the command line, other instances, the picker and drops.
 
-use std::path::PathBuf;
+use crate::app::App;
 use crate::dialogs::{self, PickKind};
-use crate::app::{App};
+use std::path::PathBuf;
 
 impl App {
     pub fn open_path(&mut self, path: PathBuf) {

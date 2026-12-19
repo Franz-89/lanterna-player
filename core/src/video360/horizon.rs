@@ -107,7 +107,9 @@ pub fn fuse(samples: &[ImuSample]) -> Option<UpTrack> {
 /// [`fuse`] with another time constant (for tuning).
 pub(crate) fn fuse_with(samples: &[ImuSample], tau: f64) -> Option<UpTrack> {
     let (first, last) = (samples.first()?.t, samples.last()?.t);
-    if !(first.is_finite() && last.is_finite() && last - first >= MIN_SPAN) || samples.iter().any(|s| !s.t.is_finite()) {
+    if !(first.is_finite() && last.is_finite() && last - first >= MIN_SPAN)
+        || samples.iter().any(|s| !s.t.is_finite())
+    {
         return None;
     }
     let n = ((last - first) / GRID_STEP).floor() as usize + 1;
@@ -123,7 +125,11 @@ pub(crate) fn fuse_with(samples: &[ImuSample], tau: f64) -> Option<UpTrack> {
             if i > s {
                 f.step(&samples[i - 1], &samples[i], dirs[i], 1.0);
             }
-            let until = if i < e { samples[i + 1].t } else { f64::INFINITY };
+            let until = if i < e {
+                samples[i + 1].t
+            } else {
+                f64::INFINITY
+            };
             while k < n && grid(k) < until && (i < e || grid(k) <= samples[e].t + 1e-12) {
                 fwd[k] = f.up;
                 k += 1;
@@ -136,7 +142,11 @@ pub(crate) fn fuse_with(samples: &[ImuSample], tau: f64) -> Option<UpTrack> {
             if i < e {
                 b.step(&samples[i + 1], &samples[i], dirs[i], -1.0);
             }
-            let after = if i > s { samples[i - 1].t } else { f64::NEG_INFINITY };
+            let after = if i > s {
+                samples[i - 1].t
+            } else {
+                f64::NEG_INFINITY
+            };
             while let Some(kk) = k {
                 let g = grid(kk);
                 if !(g > after && (i > s || g >= samples[s].t - 1e-12)) {
@@ -159,7 +169,11 @@ pub(crate) fn fuse_with(samples: &[ImuSample], tau: f64) -> Option<UpTrack> {
         ups.push(held);
     }
     let first_value = ups.iter().flatten().next().copied()?;
-    UpTrack::new(first, GRID_STEP, ups.into_iter().map(|u| u.unwrap_or(first_value)).collect())
+    UpTrack::new(
+        first,
+        GRID_STEP,
+        ups.into_iter().map(|u| u.unwrap_or(first_value)).collect(),
+    )
 }
 
 /// The complementary filter of one pass.
@@ -171,11 +185,17 @@ struct Filter {
 
 impl Filter {
     fn seeded(dirs: &[Option<([f64; 3], f64)>], tau: f64) -> Filter {
-        Filter { up: dirs.iter().flatten().next().map(|d| d.0), tau }
+        Filter {
+            up: dirs.iter().flatten().next().map(|d| d.0),
+            tau,
+        }
     }
 
     fn seeded_from_end(dirs: &[Option<([f64; 3], f64)>], tau: f64) -> Filter {
-        Filter { up: dirs.iter().rev().flatten().next().map(|d| d.0), tau }
+        Filter {
+            up: dirs.iter().rev().flatten().next().map(|d| d.0),
+            tau,
+        }
     }
 
     /// Moves from sample `from` to sample `to`: the gyroscope turns the estimate (`sense` -1 when
@@ -226,7 +246,11 @@ fn rotate(v: [f64; 3], w: [f64; 3]) -> [f64; 3] {
 }
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
@@ -245,7 +269,13 @@ fn smoothed_directions(samples: &[ImuSample]) -> Vec<Option<([f64; 3], f64)>> {
         let mut sums = vec![[0.0f64; 3]; e - s + 2];
         for i in s..=e {
             let p = sums[i - s];
-            sums[i - s + 1] = [0, 1, 2].map(|k| p[k] + if samples[i].acc[k].is_finite() { samples[i].acc[k] } else { 0.0 });
+            sums[i - s + 1] = [0, 1, 2].map(|k| {
+                p[k] + if samples[i].acc[k].is_finite() {
+                    samples[i].acc[k]
+                } else {
+                    0.0
+                }
+            });
         }
         let (mut lo, mut hi) = (s, s);
         for i in s..=e {
@@ -311,7 +341,11 @@ pub(crate) fn gyro_fit_residual(samples: &[ImuSample]) -> f64 {
             weight += w;
         }
     }
-    if weight > 0.0 { (sum / weight).sqrt() } else { f64::INFINITY }
+    if weight > 0.0 {
+        (sum / weight).sqrt()
+    } else {
+        f64::INFINITY
+    }
 }
 
 #[cfg(test)]

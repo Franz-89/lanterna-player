@@ -31,8 +31,12 @@ impl Transcript {
     /// believed) and the chunk had real speech. Otherwise `None`, so the next chunk detects again.
     pub fn confident_language(&self) -> Option<&str> {
         let text: usize = self.segments.iter().map(|s| s.text.chars().count()).sum();
-        let sure = self.language_probability.is_none_or(|p| p >= MIN_LANGUAGE_PROBABILITY);
-        self.language.as_deref().filter(|_| sure && text >= MIN_TEXT_FOR_LANGUAGE)
+        let sure = self
+            .language_probability
+            .is_none_or(|p| p >= MIN_LANGUAGE_PROBABILITY);
+        self.language
+            .as_deref()
+            .filter(|_| sure && text >= MIN_TEXT_FOR_LANGUAGE)
     }
 }
 
@@ -48,7 +52,9 @@ pub const HALLUCINATIONS: &[&str] = &[
 ];
 
 fn is_hallucination(text: &str) -> bool {
-    HALLUCINATIONS.iter().any(|h| h.to_lowercase() == text.to_lowercase())
+    HALLUCINATIONS
+        .iter()
+        .any(|h| h.to_lowercase() == text.to_lowercase())
 }
 
 fn seconds(v: &Value) -> Option<f64> {
@@ -56,41 +62,74 @@ fn seconds(v: &Value) -> Option<f64> {
 }
 
 fn segment_cue(seg: &Value) -> Option<Cue> {
-    let (start, end) = if let (Some(s), Some(e)) = (seg.get("start").and_then(seconds), seg.get("end").and_then(seconds)) {
+    let (start, end) = if let (Some(s), Some(e)) = (
+        seg.get("start").and_then(seconds),
+        seg.get("end").and_then(seconds),
+    ) {
         (s, e)
     } else {
         let offsets = seg.get("offsets")?;
-        (seconds(offsets.get("from")?)? / 1000.0, seconds(offsets.get("to")?)? / 1000.0)
+        (
+            seconds(offsets.get("from")?)? / 1000.0,
+            seconds(offsets.get("to")?)? / 1000.0,
+        )
     };
     let text = seg.get("text")?.as_str()?.trim();
-    (!text.is_empty() && !is_hallucination(text) && end > start && start >= 0.0).then(|| Cue::new(start, end, text))
+    (!text.is_empty() && !is_hallucination(text) && end > start && start >= 0.0)
+        .then(|| Cue::new(start, end, text))
 }
 
 /// Parses a `verbose_json` answer: `segments[]` with seconds, or the older `transcription[]` with
 /// `offsets` in milliseconds. Empty and hallucinated segments are dropped.
 pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
-    let json: Value = serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
-    let list = json.get("segments").or_else(|| json.get("transcription")).and_then(Value::as_array).ok_or_else(|| SpeechError::Parse("no segments in the answer".into()))?;
+    let json: Value =
+        serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
+    let list = json
+        .get("segments")
+        .or_else(|| json.get("transcription"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| SpeechError::Parse("no segments in the answer".into()))?;
     let language = json
         .get("language")
         .or_else(|| json.pointer("/result/language"))
         .and_then(Value::as_str)
         .map(crate::media::tracks::canonical_language)
         .filter(|l| !l.is_empty() && l != "auto");
-    let language_probability = json.get("detected_language_probability").and_then(Value::as_f64).filter(|p| p.is_finite());
-    Ok(Transcript { language, language_probability, segments: list.iter().filter_map(segment_cue).collect() })
+    let language_probability = json
+        .get("detected_language_probability")
+        .and_then(Value::as_f64)
+        .filter(|p| p.is_finite());
+    Ok(Transcript {
+        language,
+        language_probability,
+        segments: list.iter().filter_map(segment_cue).collect(),
+    })
 }
 
 /// Recognizes one WAV chunk (16 kHz mono) on `whisper-server` at `127.0.0.1:<port>`. `language`
 /// is an ISO 639-1 code, or `None` to detect it.
-pub fn transcribe(port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> Result<Transcript, SpeechError> {
+pub fn transcribe(
+    port: u16,
+    wav: &[u8],
+    language: Option<&str>,
+    timeout: Duration,
+) -> Result<Transcript, SpeechError> {
     let fields = [
-        Field { name: "file", filename: Some("chunk.wav"), content_type: Some("audio/wav"), data: wav },
+        Field {
+            name: "file",
+            filename: Some("chunk.wav"),
+            content_type: Some("audio/wav"),
+            data: wav,
+        },
         Field::text("response_format", "verbose_json"),
         Field::text("temperature", "0.0"),
-        Field::text("language", language.filter(|l| !l.is_empty()).unwrap_or("auto")),
+        Field::text(
+            "language",
+            language.filter(|l| !l.is_empty()).unwrap_or("auto"),
+        ),
     ];
-    let response = http_post_multipart(port, "/inference", &[], &fields, timeout)?.error_for_status()?;
+    let response =
+        http_post_multipart(port, "/inference", &[], &fields, timeout)?.error_for_status()?;
     parse_transcript(&response.body)
 }
 
@@ -105,27 +144,79 @@ pub fn wait_ready(port: u16, timeout: Duration) -> Result<(), SpeechError> {
         let step = left.min(Duration::from_secs(2));
         match http_get(port, "/health", &[], step) {
             Ok(r) if r.status == 200 => return Ok(()),
-            Ok(r) if r.status == 404 && http_get(port, "/", &[], step).is_ok_and(|r| r.status == 200) => return Ok(()),
-            _ => std::thread::sleep(Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now()))),
+            Ok(r)
+                if r.status == 404
+                    && http_get(port, "/", &[], step).is_ok_and(|r| r.status == 200) =>
+            {
+                return Ok(());
+            }
+            _ => std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            ),
         }
     }
 }
 
 /// ffmpeg arguments that write `duration` seconds from `start` of the 0-based audio stream
 /// `audio_track` as 16 kHz mono 16-bit WAV on stdout.
-pub fn chunk_wav_args(ffmpeg_input: &str, start: f64, duration: f64, audio_track: u32) -> Vec<String> {
-    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"].map(String::from).into();
-    args.extend(["-ss".into(), format!("{:.3}", start.max(0.0)), "-t".into(), format!("{:.3}", duration.max(0.0)), "-i".into(), ffmpeg_input.into()]);
+pub fn chunk_wav_args(
+    ffmpeg_input: &str,
+    start: f64,
+    duration: f64,
+    audio_track: u32,
+) -> Vec<String> {
+    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
+        .map(String::from)
+        .into();
+    args.extend([
+        "-ss".into(),
+        format!("{:.3}", start.max(0.0)),
+        "-t".into(),
+        format!("{:.3}", duration.max(0.0)),
+        "-i".into(),
+        ffmpeg_input.into(),
+    ]);
     args.extend(["-map".into(), format!("0:a:{audio_track}?")]);
-    args.extend(["-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", "-"].map(String::from));
+    args.extend(
+        [
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            "-",
+        ]
+        .map(String::from),
+    );
     args
 }
 
 /// Runs ffmpeg for one chunk and returns the WAV bytes. Blocks; call it from a worker thread.
-pub fn extract_chunk(ffmpeg: &Path, input: &Path, start: f64, duration: f64, audio_track: u32, timeout: Duration) -> Result<Vec<u8>, String> {
-    let args: Vec<OsString> = chunk_wav_args(&input.to_string_lossy(), start, duration, audio_track).into_iter().map(OsString::from).collect();
+pub fn extract_chunk(
+    ffmpeg: &Path,
+    input: &Path,
+    start: f64,
+    duration: f64,
+    audio_track: u32,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let args: Vec<OsString> =
+        chunk_wav_args(&input.to_string_lossy(), start, duration, audio_track)
+            .into_iter()
+            .map(OsString::from)
+            .collect();
     let wav = run_capture(ffmpeg, &args, timeout)?;
-    if wav.len() <= 44 { Err("no audio in this part".into()) } else { Ok(wav) }
+    if wav.len() <= 44 {
+        Err("no audio in this part".into())
+    } else {
+        Ok(wav)
+    }
 }
 
 #[cfg(test)]

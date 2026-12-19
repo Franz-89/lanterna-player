@@ -41,12 +41,20 @@ fn parses_urls_for_winhttp() {
 fn serve(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
     use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://127.0.0.1:{}/file.bin", listener.local_addr().unwrap().port());
+    let url = format!(
+        "http://127.0.0.1:{}/file.bin",
+        listener.local_addr().unwrap().port()
+    );
     let handle = std::thread::spawn(move || {
-        let Ok((mut stream, _)) = listener.accept() else { return };
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
         let mut request = [0u8; 2048];
         let _ = std::io::Read::read(&mut stream, &mut request);
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
         let _ = stream.write_all(head.as_bytes());
         let _ = stream.write_all(&body);
     });
@@ -69,7 +77,12 @@ fn fetch_verified_keeps_a_file_that_matches_and_reports_progress() {
     server.join().unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), b"hello world");
     assert_eq!(seen.last(), Some(&11));
-    assert!(std::fs::read_dir(dir.path().join("sub")).unwrap().flatten().all(|e| e.path().extension().is_none_or(|x| x != "part")));
+    assert!(
+        std::fs::read_dir(dir.path().join("sub"))
+            .unwrap()
+            .flatten()
+            .all(|e| e.path().extension().is_none_or(|x| x != "part"))
+    );
 }
 
 #[test]
@@ -77,14 +90,29 @@ fn fetch_verified_rejects_wrong_content_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("hello.bin");
     let (url, server) = serve(b"hello there".to_vec());
-    assert_eq!(fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| true), Err(FetchError::Corrupt));
+    assert_eq!(
+        fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| true),
+        Err(FetchError::Corrupt)
+    );
     server.join().unwrap();
     // Wrong size: the hash would not even matter.
     let (url, server) = serve(b"hello world".to_vec());
-    assert_eq!(fetch_verified(&url, "test", &dest, 12, HELLO_SHA, &mut |_| true), Err(FetchError::Corrupt));
+    assert_eq!(
+        fetch_verified(&url, "test", &dest, 12, HELLO_SHA, &mut |_| true),
+        Err(FetchError::Corrupt)
+    );
     server.join().unwrap();
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "no part file, no destination");
-    assert_eq!(fetch_verified("http://127.0.0.1:1/x", "test", &dest, 11, "zz", &mut |_| true), Err(FetchError::Corrupt));
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "no part file, no destination"
+    );
+    assert_eq!(
+        fetch_verified("http://127.0.0.1:1/x", "test", &dest, 11, "zz", &mut |_| {
+            true
+        }),
+        Err(FetchError::Corrupt)
+    );
 }
 
 #[test]
@@ -103,7 +131,11 @@ fn fetch_verified_does_not_publish_a_file_cancelled_while_it_was_hashed() {
     server.join().unwrap();
     assert_eq!(result, Err(FetchError::Cancelled));
     assert_eq!(at_full_size, 2);
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "neither the file nor a part is left");
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "neither the file nor a part is left"
+    );
 }
 
 #[test]
@@ -111,11 +143,25 @@ fn fetch_verified_can_be_cancelled_and_reports_a_dead_server() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("hello.bin");
     let (url, server) = serve(b"hello world".to_vec());
-    assert_eq!(fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| false), Err(FetchError::Cancelled));
+    assert_eq!(
+        fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| false),
+        Err(FetchError::Cancelled)
+    );
     server.join().unwrap();
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let result = fetch_verified(&format!("http://127.0.0.1:{free}/x"), "test", &dest, 11, HELLO_SHA, &mut |_| true);
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let result = fetch_verified(
+        &format!("http://127.0.0.1:{free}/x"),
+        "test",
+        &dest,
+        11,
+        HELLO_SHA,
+        &mut |_| true,
+    );
     assert!(matches!(result, Err(FetchError::Network(_))), "{result:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
@@ -125,7 +171,10 @@ fn every_download_has_a_part_file_of_its_own() {
     let dest = Path::new("C:/m/model.gguf");
     let (a, b) = (unique_part(dest), unique_part(dest));
     assert_ne!(a, b);
-    assert!(a.to_string_lossy().starts_with("C:/m/model.gguf.") && a.extension().is_some_and(|e| e == "part"));
+    assert!(
+        a.to_string_lossy().starts_with("C:/m/model.gguf.")
+            && a.extension().is_some_and(|e| e == "part")
+    );
 }
 
 #[test]
@@ -140,28 +189,60 @@ fn a_stale_part_file_is_removed_and_a_fresh_one_or_a_model_is_not() {
         std::fs::write(f, b"x").unwrap();
     }
     let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
-    File::options().write(true).open(&old).unwrap().set_modified(two_days_ago).unwrap();
-    File::options().write(true).open(&model).unwrap().set_modified(two_days_ago).unwrap();
-    assert_eq!(remove_stale_parts(dir.path(), Duration::from_secs(86_400)), 1);
+    File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_days_ago)
+        .unwrap();
+    File::options()
+        .write(true)
+        .open(&model)
+        .unwrap()
+        .set_modified(two_days_ago)
+        .unwrap();
+    assert_eq!(
+        remove_stale_parts(dir.path(), Duration::from_secs(86_400)),
+        1
+    );
     assert!(!old.exists() && fresh.exists() && model.exists());
-    assert_eq!(remove_stale_parts(&dir.path().join("missing"), Duration::from_secs(1)), 0);
+    assert_eq!(
+        remove_stale_parts(&dir.path().join("missing"), Duration::from_secs(1)),
+        0
+    );
 }
 
 #[test]
 fn a_response_cut_short_is_a_network_error_not_a_corrupt_file() {
     use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://127.0.0.1:{}/file.bin", listener.local_addr().unwrap().port());
+    let url = format!(
+        "http://127.0.0.1:{}/file.bin",
+        listener.local_addr().unwrap().port()
+    );
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut request = [0u8; 2048];
         let _ = std::io::Read::read(&mut stream, &mut request);
         // Announces 100 bytes, sends 11 and hangs up.
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhello world");
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhello world",
+        );
     });
     let dir = tempfile::tempdir().unwrap();
-    let result = fetch_verified(&url, "test", &dir.path().join("a.bin"), 100, HELLO_SHA, &mut |_| true);
+    let result = fetch_verified(
+        &url,
+        "test",
+        &dir.path().join("a.bin"),
+        100,
+        HELLO_SHA,
+        &mut |_| true,
+    );
     server.join().unwrap();
     assert!(matches!(result, Err(FetchError::Network(_))), "{result:?}");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the partial file is gone");
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "the partial file is gone"
+    );
 }

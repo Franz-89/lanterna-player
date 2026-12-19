@@ -1,6 +1,5 @@
-
-use super::super::view::WIDTH;
 use super::super::view::HEIGHT;
+use super::super::view::WIDTH;
 use super::wndproc::fit_factor;
 #[test]
 fn the_page_is_shrunk_to_fit_a_small_work_area() {

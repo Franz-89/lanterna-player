@@ -21,18 +21,18 @@ use std::path::Path;
 
 use crate::video360::{dji, horizon, insta360};
 
-mod types;
-mod motion;
-mod fisheye;
 mod detection;
-mod mp4;
+mod fisheye;
 mod matroska;
+mod motion;
+mod mp4;
+mod types;
 
-pub use types::*;
-pub use motion::*;
 pub use detection::*;
-pub(crate) use mp4::*;
 use matroska::*;
+pub use motion::*;
+pub(crate) use mp4::*;
+pub use types::*;
 
 #[cfg(test)]
 mod tests;

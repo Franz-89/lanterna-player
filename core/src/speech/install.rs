@@ -20,7 +20,11 @@ pub enum Part {
 
 /// The part of the message a component belongs to.
 pub fn part_of(c: &Component) -> Part {
-    if c.kind == ComponentKind::Engine { Part::Engine } else { Part::Model }
+    if c.kind == ComponentKind::Engine {
+        Part::Engine
+    } else {
+        Part::Model
+    }
 }
 
 /// Why an installation stopped. The reason is logged where it happens; the application maps these to
@@ -84,7 +88,9 @@ pub fn verify_component(
     let Ok(meta) = std::fs::metadata(&path) else {
         return false;
     };
-    meta.is_file() && meta.len() == component.size && sha256_file(&path).is_ok_and(|d| d == expected)
+    meta.is_file()
+        && meta.len() == component.size
+        && sha256_file(&path).is_ok_and(|d| d == expected)
 }
 
 /// Downloads every component in turn into `request.root`, verifies it and unpacks archives.
@@ -97,14 +103,21 @@ pub fn install_components(
     mut report: impl FnMut(Part, u8),
     mut published: impl FnMut(&Component),
 ) -> Result<(), InstallError> {
-    let InstallRequest { components, root, stop } = *request;
+    let InstallRequest {
+        components,
+        root,
+        stop,
+    } = *request;
     if components.iter().any(|c| !c.is_pinned()) {
         return Err(InstallError::Unavailable);
     }
     // What a download that was killed left behind.
     let swept = backend.remove_stale_parts(root, Duration::from_secs(24 * 60 * 60));
     if swept > 0 {
-        log::info!("speech: removed {swept} stale partial download(s) from {}", root.display());
+        log::info!(
+            "speech: removed {swept} stale partial download(s) from {}",
+            root.display()
+        );
     }
     let total = total_bytes(components);
     let mut before = 0u64;
@@ -113,7 +126,11 @@ pub fn install_components(
             return Err(InstallError::Cancelled);
         }
         // An archive is downloaded next to its folder, never inside the folder it unpacks into.
-        let dest = if c.zip { root.join(c.file_name) } else { c.download_path(root) };
+        let dest = if c.zip {
+            root.join(c.file_name)
+        } else {
+            c.download_path(root)
+        };
         let part = part_of(c);
         let mut last = u8::MAX;
         backend.fetch(c, &dest, &mut |done| {
@@ -160,7 +177,11 @@ pub fn unpack_into(
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let result = (|| {
         extract(archive, &staging)?;
-        let root = if single_folder { unwrapped_root(&staging, marker) } else { staging.clone() };
+        let root = if single_folder {
+            unwrapped_root(&staging, marker)
+        } else {
+            staging.clone()
+        };
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
         }

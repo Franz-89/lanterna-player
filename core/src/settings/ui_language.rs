@@ -18,7 +18,10 @@ pub enum LanguageSource {
 }
 
 fn find_code<'a>(bundled: &[&'a str], code: &str) -> Option<&'a str> {
-    bundled.iter().copied().find(|bundled| bundled.eq_ignore_ascii_case(code))
+    bundled
+        .iter()
+        .copied()
+        .find(|bundled| bundled.eq_ignore_ascii_case(code))
 }
 
 /// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled code, or `None`.
@@ -34,7 +37,11 @@ pub fn match_ui_language<'a>(tag: &str, bundled: &[&'a str]) -> Option<&'a str> 
     let primary = parts.next().unwrap_or_default();
     if primary == "zh" {
         let traditional = parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant"));
-        return if traditional { None } else { find_code(bundled, "zh-Hans") };
+        return if traditional {
+            None
+        } else {
+            find_code(bundled, "zh-Hans")
+        };
     }
     match primary {
         "pt" => find_code(bundled, "pt-BR"),
@@ -68,7 +75,9 @@ pub fn choose_ui_language<'a>(
 mod tests {
     use super::*;
 
-    const BUNDLED: &[&str] = &["it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko"];
+    const BUNDLED: &[&str] = &[
+        "it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko",
+    ];
 
     fn code(tag: &str) -> Option<&'static str> {
         match_ui_language(tag, BUNDLED)
@@ -146,7 +155,10 @@ mod tests {
 
     #[test]
     fn system_languages_are_tried_in_order_and_unsupported_ones_skipped() {
-        assert_eq!(resolve(None, None, &list(&["zh-TW", "sv-SE", "es-ES", "de-DE"])), "es");
+        assert_eq!(
+            resolve(None, None, &list(&["zh-TW", "sv-SE", "es-ES", "de-DE"])),
+            "es"
+        );
         assert_eq!(resolve(None, None, &list(&["zh-TW", "sv-SE"])), "en");
     }
 
@@ -154,6 +166,9 @@ mod tests {
     fn empty_inputs_give_the_fallback() {
         assert_eq!(resolve(None, None, &[]), "en");
         assert_eq!(resolve(Some(""), Some(""), &list(&[""])), "en");
-        assert_eq!(choose_ui_language(None, None, &[], BUNDLED, "ja"), ("ja", LanguageSource::Default));
+        assert_eq!(
+            choose_ui_language(None, None, &[], BUNDLED, "ja"),
+            ("ja", LanguageSource::Default)
+        );
     }
 }

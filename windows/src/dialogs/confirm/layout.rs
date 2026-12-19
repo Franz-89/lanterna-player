@@ -1,10 +1,12 @@
 //! Layout in dip, keyboard rules and button labels of the confirmation dialog (pure).
 
+use crate::dialogs::Buttons;
 use lanterna_kit::strings::Key;
 use lanterna_kit::theme::{self, Color};
 use lanterna_kit::util::Rect;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB};
-use crate::dialogs::Buttons;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+};
 
 /// Width of the message text.
 pub(crate) const TEXT_W: f32 = 372.0;
@@ -57,12 +59,27 @@ pub(crate) struct Layout {
 pub(crate) fn layout(text_h: f32, label_w: [f32; 2], check_w: Option<f32>) -> Layout {
     let widths = label_w.map(|w| (w + 2.0 * BUTTON_PAD_X).max(BUTTON_MIN_W));
     let text = Rect::new(PAD_X, PAD_TOP, TEXT_W, text_h.max(1.0));
-    let check = check_w.map(|w| Rect::new(PAD_X, text.bottom() + TEXT_GAP / 2.0, w + CHECK_SIZE + CHECK_GAP + 2.0 * CHECK_PAD, BUTTON_H));
-    let w = TEXT_W.max(widths[0] + widths[1] + BUTTON_GAP).max(check.map_or(0.0, |r| r.w)) + 2.0 * PAD_X;
+    let check = check_w.map(|w| {
+        Rect::new(
+            PAD_X,
+            text.bottom() + TEXT_GAP / 2.0,
+            w + CHECK_SIZE + CHECK_GAP + 2.0 * CHECK_PAD,
+            BUTTON_H,
+        )
+    });
+    let w = TEXT_W
+        .max(widths[0] + widths[1] + BUTTON_GAP)
+        .max(check.map_or(0.0, |r| r.w))
+        + 2.0 * PAD_X;
     let y = text.bottom() + TEXT_GAP + check.map_or(0.0, |r| r.h);
     let second = Rect::new(w - PAD_X - widths[1], y, widths[1], BUTTON_H);
     let first = Rect::new(second.x - BUTTON_GAP - widths[0], y, widths[0], BUTTON_H);
-    Layout { size: (w, y + BUTTON_H + PAD_BOTTOM), text, check, buttons: [first, second] }
+    Layout {
+        size: (w, y + BUTTON_H + PAD_BOTTOM),
+        text,
+        check,
+        buttons: [first, second],
+    }
 }
 
 /// What a key does in the dialog.
@@ -79,10 +96,17 @@ pub(crate) enum KeyAction {
 }
 
 /// Maps keys to actions starting from the focused control.
-pub(crate) fn key_action(key: u16, focus: usize, has_check: bool, shift: bool) -> Option<KeyAction> {
+pub(crate) fn key_action(
+    key: u16,
+    focus: usize,
+    has_check: bool,
+    shift: bool,
+) -> Option<KeyAction> {
     let stops = if has_check { 3 } else { 2 };
     match key {
-        k if k == VK_LEFT.0 || (k == VK_TAB.0 && shift) => Some(KeyAction::Focus((focus + stops - 1) % stops)),
+        k if k == VK_LEFT.0 || (k == VK_TAB.0 && shift) => {
+            Some(KeyAction::Focus((focus + stops - 1) % stops))
+        }
         k if k == VK_RIGHT.0 || k == VK_TAB.0 => Some(KeyAction::Focus((focus + 1) % stops)),
         k if k == VK_SPACE.0 && focus == CHECK => Some(KeyAction::Toggle),
         k if k == VK_RETURN.0 && focus == CHECK => Some(KeyAction::Press(PRIMARY)),
@@ -112,8 +136,12 @@ pub(crate) fn label_keys(buttons: Buttons) -> [Key; 2] {
 /// right, bottom in pixels).
 pub(crate) fn place(anchor: [i32; 4], size: (i32, i32), work: [i32; 4]) -> (i32, i32) {
     let centred = |lo: i32, hi: i32, len: i32| lo + (hi - lo - len) / 2;
-    let x = centred(anchor[0], anchor[2], size.0).min(work[2] - size.0).max(work[0]);
-    let y = centred(anchor[1], anchor[3], size.1).min(work[3] - size.1).max(work[1]);
+    let x = centred(anchor[0], anchor[2], size.0)
+        .min(work[2] - size.0)
+        .max(work[0]);
+    let y = centred(anchor[1], anchor[3], size.1)
+        .min(work[3] - size.1)
+        .max(work[1]);
     (x, y)
 }
 

@@ -802,18 +802,42 @@ mod gpu_only {
     const POLICY: TranslationPolicy = TranslationPolicy::GpuOnly;
 
     fn mac(vram_gib: f64) -> Capacity {
-        Capacity { gpu: Gpu::Discrete, vram: (vram_gib * GIB as f64) as u64, cpu: CpuState::Passed }
+        Capacity {
+            gpu: Gpu::Discrete,
+            vram: (vram_gib * GIB as f64) as u64,
+            cpu: CpuState::Passed,
+        }
     }
 
     #[test]
     fn the_processor_is_never_a_place_to_run() {
-        let no_gpu = Capacity { gpu: Gpu::None, vram: 0, cpu: CpuState::Passed };
-        assert_eq!(model_policy::availability(TranslationModel::Light, &no_gpu, POLICY), Err(Why::NeedsGpu { gib_needed: 2.0 }));
-        assert_eq!(choose_translation(TranslationChoice::Auto, &no_gpu, POLICY), None);
-        let integrated = Capacity { gpu: Gpu::Integrated, vram: 16 * GIB, cpu: CpuState::Passed };
-        assert_eq!(choose_translation(TranslationChoice::Light, &integrated, POLICY), None);
+        let no_gpu = Capacity {
+            gpu: Gpu::None,
+            vram: 0,
+            cpu: CpuState::Passed,
+        };
+        assert_eq!(
+            model_policy::availability(TranslationModel::Light, &no_gpu, POLICY),
+            Err(Why::NeedsGpu { gib_needed: 2.0 })
+        );
+        assert_eq!(
+            choose_translation(TranslationChoice::Auto, &no_gpu, POLICY),
+            None
+        );
+        let integrated = Capacity {
+            gpu: Gpu::Integrated,
+            vram: 16 * GIB,
+            cpu: CpuState::Passed,
+        };
+        assert_eq!(
+            choose_translation(TranslationChoice::Light, &integrated, POLICY),
+            None
+        );
         let small = mac(1.5);
-        assert_eq!(choose_translation(TranslationChoice::Auto, &small, POLICY), None);
+        assert_eq!(
+            choose_translation(TranslationChoice::Auto, &small, POLICY),
+            None
+        );
     }
 
     #[test]
@@ -822,7 +846,11 @@ mod gpu_only {
         assert_eq!(light(2.0), Ok(Placement::Gpu));
         assert!(light(1.99).is_err());
         let accurate = |vram| {
-            let cap = Capacity { gpu: Gpu::Discrete, vram, cpu: CpuState::Passed };
+            let cap = Capacity {
+                gpu: Gpu::Discrete,
+                vram,
+                cpu: CpuState::Passed,
+            };
             model_policy::availability(TranslationModel::Accurate, &cap, POLICY)
         };
         assert_eq!(accurate(ACCURATE_MIN_VRAM), Ok(Placement::Gpu));
@@ -832,12 +860,30 @@ mod gpu_only {
     #[test]
     fn auto_takes_the_7b_from_10_gib_and_a_saved_choice_that_does_not_fit_acts_as_auto() {
         let plan = |g, choice| choose_translation(choice, &mac(g), POLICY).map(|p| p.model);
-        assert_eq!(plan(10.0, TranslationChoice::Auto), Some(TranslationModel::Accurate));
-        assert_eq!(plan(9.9, TranslationChoice::Auto), Some(TranslationModel::Light));
-        assert_eq!(plan(9.9, TranslationChoice::Accurate), Some(TranslationModel::Accurate));
-        assert_eq!(model_policy::effective_choice(TranslationChoice::Accurate, &mac(4.0), POLICY), TranslationChoice::Auto);
-        assert_eq!(model_policy::effective_choice(TranslationChoice::Light, &mac(4.0), POLICY), TranslationChoice::Light);
-        assert_eq!(model_policy::effective_choice(TranslationChoice::Light, &mac(1.0), POLICY), TranslationChoice::Auto);
+        assert_eq!(
+            plan(10.0, TranslationChoice::Auto),
+            Some(TranslationModel::Accurate)
+        );
+        assert_eq!(
+            plan(9.9, TranslationChoice::Auto),
+            Some(TranslationModel::Light)
+        );
+        assert_eq!(
+            plan(9.9, TranslationChoice::Accurate),
+            Some(TranslationModel::Accurate)
+        );
+        assert_eq!(
+            model_policy::effective_choice(TranslationChoice::Accurate, &mac(4.0), POLICY),
+            TranslationChoice::Auto
+        );
+        assert_eq!(
+            model_policy::effective_choice(TranslationChoice::Light, &mac(4.0), POLICY),
+            TranslationChoice::Light
+        );
+        assert_eq!(
+            model_policy::effective_choice(TranslationChoice::Light, &mac(1.0), POLICY),
+            TranslationChoice::Auto
+        );
     }
 }
 

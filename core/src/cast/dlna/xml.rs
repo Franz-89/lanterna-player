@@ -115,7 +115,12 @@ fn next_tag(xml: &str, mut pos: usize) -> Option<Tag<'_>> {
         };
         let full = body.split(char::is_whitespace).next().unwrap_or("");
         let name = full.rsplit(':').next().unwrap_or(full);
-        return Some(Tag { start: lt, end: end + 1, name, kind });
+        return Some(Tag {
+            start: lt,
+            end: end + 1,
+            name,
+            kind,
+        });
     }
 }
 
@@ -178,7 +183,10 @@ pub(crate) fn text(xml: &str, name: &str) -> Option<String> {
 /// Trimmed, unescaped text of an element body (a CDATA section is taken literally).
 pub(crate) fn text_of(inner: &str) -> String {
     let t = inner.trim();
-    match t.strip_prefix("<![CDATA[").and_then(|c| c.strip_suffix("]]>")) {
+    match t
+        .strip_prefix("<![CDATA[")
+        .and_then(|c| c.strip_suffix("]]>"))
+    {
         Some(c) => c.to_string(),
         None => unescape(t),
     }

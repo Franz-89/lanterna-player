@@ -15,16 +15,16 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::error::{CoreError, Result};
-use crate::media::formats::MediaKind;
-use crate::video360::dji;
-use crate::video360::insta360::{self, Layout, TrailerInfo};
-use crate::video360::insta360::open::mpv_quote;
-use crate::video360::projection::{DualFisheye, FisheyeLens};
+use crate::common::util::file_key;
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::engine::player::{media_kind_from_tracks, parse_tracks};
+use crate::error::{CoreError, Result};
+use crate::media::formats::MediaKind;
 use crate::media::tracks::TrackKind;
-use crate::common::util::file_key;
+use crate::video360::dji;
+use crate::video360::insta360::open::mpv_quote;
+use crate::video360::insta360::{self, Layout, TrailerInfo};
+use crate::video360::projection::{DualFisheye, FisheyeLens};
 
 /// Width/granularity of a cached thumbnail in seconds.
 pub const BUCKET_SECS: u64 = 5;
@@ -68,7 +68,11 @@ pub struct ThumbnailGenerator {
 impl ThumbnailGenerator {
     pub fn new(lib: Arc<MpvLib>, cache_dir: &Path) -> Result<ThumbnailGenerator> {
         std::fs::create_dir_all(cache_dir)?;
-        let work = cache_dir.join(format!(".work-{}-{}", std::process::id(), INSTANCE.fetch_add(1, Ordering::SeqCst)));
+        let work = cache_dir.join(format!(
+            ".work-{}-{}",
+            std::process::id(),
+            INSTANCE.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work)?;
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -96,7 +100,13 @@ impl ThumbnailGenerator {
             other => other,
         })?;
         mpv.hook_add(HOOK_PRELOADED, 1)?;
-        let inner = Arc::new(Inner { queue: Mutex::new(Queue { jobs: VecDeque::new(), stop: false }), cv: Condvar::new() });
+        let inner = Arc::new(Inner {
+            queue: Mutex::new(Queue {
+                jobs: VecDeque::new(),
+                stop: false,
+            }),
+            cv: Condvar::new(),
+        });
         let worker = Arc::clone(&inner);
         let handle = std::thread::Builder::new()
             .name("lanterna-thumbs".into())
@@ -106,7 +116,11 @@ impl ThumbnailGenerator {
                 let _ = std::fs::remove_dir_all(&work);
             })
             .map_err(|e| CoreError::Io(e.to_string()))?;
-        Ok(ThumbnailGenerator { cache_dir: cache_dir.to_path_buf(), inner, thread: Mutex::new(Some(handle)) })
+        Ok(ThumbnailGenerator {
+            cache_dir: cache_dir.to_path_buf(),
+            inner,
+            thread: Mutex::new(Some(handle)),
+        })
     }
 
     /// Path of the cached JPEG for `path` at `secs` (5 s buckets), producing it when missing.
@@ -153,7 +167,12 @@ impl ThumbnailGenerator {
                 }
             }
             q.jobs = kept;
-            q.jobs.push_back(Job { path: path.to_path_buf(), out, request, tx });
+            q.jobs.push_back(Job {
+                path: path.to_path_buf(),
+                out,
+                request,
+                tx,
+            });
         }
         self.inner.cv.notify_one();
         match rx.recv_timeout(WAIT_TIMEOUT) {
@@ -189,7 +208,10 @@ impl Drop for ThumbnailGenerator {
 /// (DJI) have their own number: their thumbnail used to show the back lens, and the Osmo 360 II's
 /// calibration (front lens on track 0) was not read.
 fn thumbnail_version_tag(path: &Path) -> &'static str {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osv")) {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("osv"))
+    {
         "-osvv3"
     } else if insta360::is_insta360_name(path) {
         "-i360v1"
@@ -219,19 +241,31 @@ fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
     }
 }
 
-fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job, filters: &mut Option<(PathBuf, Option<String>)>) -> Result<Option<PathBuf>> {
+fn produce(
+    inner: &Inner,
+    mpv: &Mpv,
+    work: &Path,
+    job: &Job,
+    filters: &mut Option<(PathBuf, Option<String>)>,
+) -> Result<Option<PathBuf>> {
     if job.out.is_file() {
         return Ok(Some(job.out.clone()));
     }
     clear_frames(work);
-    let path = job.path.to_str().ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
+    let path = job
+        .path
+        .to_str()
+        .ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
     let options = match job.request {
         Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
             Some(filter) => format!("start={start},{filter}"),
             None => format!("start={start}"),
         },
         // mpv keeps still images on screen after rendering the frame unless their duration is set.
-        Request::CoverArt => "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1".to_string(),
+        Request::CoverArt => {
+            "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1"
+                .to_string()
+        }
     };
     mpv.command(&["loadfile", path, "replace", "-1", &options])?;
     let began = Instant::now();
@@ -253,7 +287,10 @@ fn produce(inner: &Inner, mpv: &Mpv, work: &Path, job: &Job, filters: &mut Optio
                     Some(CoverSource::Folder) => return Ok(folder_cover(&job.path)),
                     Some(CoverSource::Embedded) => {}
                     None if reason == EndFileReason::Error => {
-                        return Err(CoreError::Io(format!("cannot decode file: {}", error.unwrap_or_default())));
+                        return Err(CoreError::Io(format!(
+                            "cannot decode file: {}",
+                            error.unwrap_or_default()
+                        )));
                     }
                     None => {}
                 }
@@ -311,8 +348,15 @@ fn insta360_filter(path: &Path) -> Option<String> {
     let info = insta360::inspect(path)?;
     let track = info.video_tracks.first()?;
     let lenses = match info.trailer {
-        Some(TrailerInfo { model, calibration: Some(cal), .. }) => DualFisheye::from_calibration(model.as_deref(), &cal),
-        _ => dji::read_calibration(path).map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_dji(&c)),
+        Some(TrailerInfo {
+            model,
+            calibration: Some(cal),
+            ..
+        }) => DualFisheye::from_calibration(model.as_deref(), &cal),
+        _ => dji::read_calibration(path).map_or_else(
+            || DualFisheye::nominal(200.0),
+            |c| DualFisheye::from_dji(&c),
+        ),
     };
     // A `_10_` file shows lens 2 on its own; a file with a track per lens shows the front lens; everything
     // else starts with lens 1.
@@ -322,8 +366,18 @@ fn insta360_filter(path: &Path) -> Option<String> {
         Layout::SideBySide => 0,
     };
     let one_lens = info.layout != Layout::SideBySide;
-    let vf = fisheye_crop_filter(&lenses.lenses[lens], lens == 1, one_lens, track.width, track.height)?;
-    let vid = if info.layout == Layout::TwoTracks && lens == 1 { "vid=2," } else { "" };
+    let vf = fisheye_crop_filter(
+        &lenses.lenses[lens],
+        lens == 1,
+        one_lens,
+        track.width,
+        track.height,
+    )?;
+    let vid = if info.layout == Layout::TwoTracks && lens == 1 {
+        "vid=2,"
+    } else {
+        ""
+    };
     Some(format!("{vid}vf={}", mpv_quote(&vf)))
 }
 
@@ -337,9 +391,19 @@ fn front_lens(lenses: &DualFisheye) -> usize {
 /// is normalised over a side-by-side frame, so for a picture holding one lens (`one_lens`: a pair file or
 /// a track) it is mapped back to that lens's own half first. The picture is turned by the multiple of 90
 /// degrees nearest to the lens roll (the only turns that keep it a plain crop).
-fn fisheye_crop_filter(lens: &FisheyeLens, second: bool, one_lens: bool, frame_w: u32, frame_h: u32) -> Option<String> {
+fn fisheye_crop_filter(
+    lens: &FisheyeLens,
+    second: bool,
+    one_lens: bool,
+    frame_w: u32,
+    frame_h: u32,
+) -> Option<String> {
     let (fw, fh) = (f64::from(frame_w), f64::from(frame_h));
-    let u = if one_lens { (lens.u - if second { 0.5 } else { 0.0 }) * 2.0 } else { lens.u };
+    let u = if one_lens {
+        (lens.u - if second { 0.5 } else { 0.0 }) * 2.0
+    } else {
+        lens.u
+    };
     let (cx, cy, r) = (u * fw, lens.v * fh, lens.radius * fh);
     if !(cx.is_finite() && cy.is_finite() && r.is_finite()) || r < 8.0 {
         return None;
@@ -349,7 +413,11 @@ fn fisheye_crop_filter(lens: &FisheyeLens, second: bool, one_lens: bool, frame_w
     let out_w = ((FISHEYE_CROP * 2.0 * r) / 32.0).floor().max(1.0) * 32.0;
     let out_h = out_w / 16.0 * 9.0;
     // The crop is made before the turn, so a quarter turn swaps its sides.
-    let (w, h) = if turns % 2 == 1 { (out_h, out_w) } else { (out_w, out_h) };
+    let (w, h) = if turns % 2 == 1 {
+        (out_h, out_w)
+    } else {
+        (out_w, out_h)
+    };
     let (w, h) = (w.min(fw), h.min(fh));
     let x = ((cx - w / 2.0).round()).clamp(0.0, fw - w);
     let y = ((cy - h / 2.0).round()).clamp(0.0, fh - h);
@@ -373,7 +441,10 @@ fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
     if media_kind_from_tracks(&tracks) == MediaKind::Video {
         return Ok(CoverSource::Video);
     }
-    if let Some(track) = tracks.iter().find(|t| t.kind == TrackKind::Video && t.albumart && !t.external) {
+    if let Some(track) = tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Video && t.albumart && !t.external)
+    {
         mpv.set_property_string("file-local-options/vid", &track.id.to_string())?;
         return Ok(CoverSource::Embedded);
     }
@@ -381,17 +452,26 @@ fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
 }
 
 fn folder_cover(path: &Path) -> Option<PathBuf> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let stems = ["cover", "folder", "front", "albumart"];
     let extensions = ["jpg", "jpeg", "png"];
-    std::fs::read_dir(dir).ok()?
+    std::fs::read_dir(dir)
+        .ok()?
         .filter_map(|entry| {
             let candidate = entry.ok()?.path();
             let stem = candidate.file_stem()?.to_str()?;
             let extension = candidate.extension()?.to_str()?;
-            let priority = stems.iter().position(|name| stem.eq_ignore_ascii_case(name))?;
-            (extensions.iter().any(|name| extension.eq_ignore_ascii_case(name)) && candidate.is_file())
-                .then_some((priority, candidate))
+            let priority = stems
+                .iter()
+                .position(|name| stem.eq_ignore_ascii_case(name))?;
+            (extensions
+                .iter()
+                .any(|name| extension.eq_ignore_ascii_case(name))
+                && candidate.is_file())
+            .then_some((priority, candidate))
         })
         .min()
         .map(|(_, path)| path)
@@ -435,7 +515,8 @@ fn find_frame(work: &Path) -> Option<PathBuf> {
 }
 
 fn is_jpeg(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
 }
 
 #[cfg(test)]

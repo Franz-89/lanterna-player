@@ -7,10 +7,12 @@ impl Player {
     pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
         let s = self.alive()?;
         match ratio {
-            Some(r) if r.is_finite() && r > 0.0 => {
-                s.mpv.set_property_string("video-aspect-override", &format!("{r:.6}"))
-            }
-            Some(_) => Err(CoreError::InvalidArgument("aspect ratio must be positive".into())),
+            Some(r) if r.is_finite() && r > 0.0 => s
+                .mpv
+                .set_property_string("video-aspect-override", &format!("{r:.6}")),
+            Some(_) => Err(CoreError::InvalidArgument(
+                "aspect ratio must be positive".into(),
+            )),
             None => s.mpv.set_property_string("video-aspect-override", "no"),
         }
     }
@@ -36,19 +38,25 @@ impl Player {
                 Some(id) => mpv.set_property_i64("sid", id),
                 None => mpv.set_property_string("sid", "no"),
             },
-            |prefs| prefs.subtitle_track = Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track)),
+            |prefs| {
+                prefs.subtitle_track =
+                    Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track))
+            },
         )
     }
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
-        self.alive()?.mpv.set_property_string("sub-visibility", if visible { "yes" } else { "no" })
+        self.alive()?
+            .mpv
+            .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
     }
 
     /// The current file's remembered preferences, independent of the resume position setting.
     pub fn file_preferences(&self) -> FilePrefs {
         let f = lock(&self.shared.file);
-        self.shared.file_preferences(f.key.as_deref().filter(|_| f.loaded))
+        self.shared
+            .file_preferences(f.key.as_deref().filter(|_| f.loaded))
     }
 
     /// Sets and remembers the current file's subtitle delay, in seconds.
@@ -75,7 +83,9 @@ impl Player {
     pub fn set_rotation(&self, degrees: u32) -> Result<()> {
         let s = self.alive()?;
         if !matches!(degrees, 0 | 90 | 180 | 270) {
-            return Err(CoreError::InvalidArgument("rotation must be 0, 90, 180 or 270 degrees".into()));
+            return Err(CoreError::InvalidArgument(
+                "rotation must be 0, 90, 180 or 270 degrees".into(),
+            ));
         }
         s.change_file_preferences(
             |mpv| apply_rotation(mpv, degrees),
@@ -133,7 +143,11 @@ impl Player {
     /// (or an inset within mpv's own bottom margin) restores the default placement. Uses `sub-pos`,
     /// the one option that moves text subtitles and ASS lines placed by their style alike (ASS
     /// ignores `sub-margin-y`); ASS lines with an explicit `\pos` stay where the author put them.
-    pub fn set_subtitle_bottom_inset(&self, inset_px: Option<u32>, window_height_px: u32) -> Result<()> {
+    pub fn set_subtitle_bottom_inset(
+        &self,
+        inset_px: Option<u32>,
+        window_height_px: u32,
+    ) -> Result<()> {
         let pos = subtitle_pos_for_inset(inset_px, window_height_px);
         self.alive()?.mpv.set_property_i64("sub-pos", pos)
     }
@@ -147,16 +161,24 @@ impl Player {
     /// The external subtitle tracks that were loaded from the file `path`: each id and whether it is
     /// the selected track, read from mpv's track list when called.
     pub fn external_subtitle_tracks(&self, path: &str) -> Vec<(i64, bool)> {
-        let Some(count) = self.mpv_property("track-list/count").ok().and_then(|c| c.trim().parse::<usize>().ok()) else {
+        let Some(count) = self
+            .mpv_property("track-list/count")
+            .ok()
+            .and_then(|c| c.trim().parse::<usize>().ok())
+        else {
             return Vec::new();
         };
         (0..count)
             .filter_map(|i| {
-                let property = |name: &str| self.mpv_property(&format!("track-list/{i}/{name}")).ok();
+                let property =
+                    |name: &str| self.mpv_property(&format!("track-list/{i}/{name}")).ok();
                 if property("type")? != "sub" || property("external-filename")? != path {
                     return None;
                 }
-                Some((property("id")?.trim().parse().ok()?, property("selected").is_some_and(|s| s.trim() == "yes")))
+                Some((
+                    property("id")?.trim().parse().ok()?,
+                    property("selected").is_some_and(|s| s.trim() == "yes"),
+                ))
             })
             .collect()
     }
@@ -166,7 +188,13 @@ impl Player {
     /// selected when one of the removed ones was, or when `select_new`; otherwise the selection (a track
     /// of the video, or none) is put back, because mpv's own `auto` would pick the new track when nothing
     /// is selected. Returns the id of the new track. Blocks on the player: call it from a thread of its own.
-    pub fn replace_external_subtitle(&self, remove: &[String], add: &str, title: &str, select_new: bool) -> Result<Option<i64>> {
+    pub fn replace_external_subtitle(
+        &self,
+        remove: &[String],
+        add: &str,
+        title: &str,
+        select_new: bool,
+    ) -> Result<Option<i64>> {
         let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
         let mut was_selected = false;
         for path in remove {
@@ -177,7 +205,9 @@ impl Player {
         }
         self.mpv_command(&["sub-add", add, "auto", title])?;
         let id = self.external_subtitle_tracks(add).first().map(|t| t.0);
-        log::debug!("subtitle track swap: sid before {before:?}, was selected {was_selected}, select new {select_new}, new id {id:?}");
+        log::debug!(
+            "subtitle track swap: sid before {before:?}, was selected {was_selected}, select new {select_new}, new id {id:?}"
+        );
         match (id, was_selected || select_new) {
             (Some(id), true) => {
                 let _ = self.mpv_command(&["set", "sid", &id.to_string()]);
@@ -185,7 +215,9 @@ impl Player {
             (_, false) => {
                 // Back to what was there. Set without looking first: mpv may pick the new track a moment
                 // after `sub-add` returns, so what `sid` says right now proves nothing.
-                let restore = before.filter(|s| s != "auto").unwrap_or_else(|| "no".to_string());
+                let restore = before
+                    .filter(|s| s != "auto")
+                    .unwrap_or_else(|| "no".to_string());
                 let _ = self.mpv_command(&["set", "sid", &restore]);
             }
             (None, true) => {}
@@ -212,11 +244,17 @@ impl Player {
                 // The merged file keeps its copy variant (or software decoding) until it ends.
                 f.hwdec_resync = true;
             } else {
-                apply(s.mpv.set_property_string("hwdec", hwdec_value(new.hardware_decoding)));
+                apply(
+                    s.mpv
+                        .set_property_string("hwdec", hwdec_value(new.hardware_decoding)),
+                );
             }
         }
         if old.subtitle_scale != new.subtitle_scale {
-            apply(s.mpv.set_property_f64("sub-scale", new.subtitle_scale.scale()));
+            apply(
+                s.mpv
+                    .set_property_f64("sub-scale", new.subtitle_scale.scale()),
+            );
         }
         if old.subtitle_background != new.subtitle_background {
             apply(s.sub_style.apply(&s.mpv, new.subtitle_background));
@@ -231,11 +269,17 @@ impl Player {
         if old.audio_device != new.audio_device {
             // Let the new device negotiate its output layout with the full source channel count.
             apply(s.update_dialogue_filter(false));
-            apply(s.mpv.set_property_string("audio-device", new.audio_device.as_deref().unwrap_or("auto")));
+            apply(s.mpv.set_property_string(
+                "audio-device",
+                new.audio_device.as_deref().unwrap_or("auto"),
+            ));
         } else if old.clearer_dialogue != new.clearer_dialogue {
             apply(s.update_dialogue_filter(f.loaded));
         }
-        if f.loaded && (old.subtitle_mode != new.subtitle_mode || old.subtitle_languages != new.subtitle_languages) {
+        if f.loaded
+            && (old.subtitle_mode != new.subtitle_mode
+                || old.subtitle_languages != new.subtitle_languages)
+        {
             apply(s.rechoose_subtitle(f.key.as_deref()));
         }
         result
@@ -264,9 +308,17 @@ impl Player {
     /// instance, so no second libmpv is needed; an error or an empty list means "unknown".
     pub fn audio_devices(&self) -> Result<Vec<(String, String)>> {
         let node = self.alive()?.mpv.get_property_node("audio-device-list")?;
-        Ok(node.as_array().unwrap_or_default().iter().filter_map(|device| {
-            Some((device.get("name")?.as_str()?.to_owned(), device.get("description")?.as_str()?.to_owned()))
-        }).collect())
+        Ok(node
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|device| {
+                Some((
+                    device.get("name")?.as_str()?.to_owned(),
+                    device.get("description")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect())
     }
 
     /// Runs an mpv command (for example `screenshot-to-file`), for diagnostics and tests.

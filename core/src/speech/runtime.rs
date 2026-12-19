@@ -126,8 +126,12 @@ pub enum RuntimeKind {
 /// [`resolve`] for this process and the models folder `models`, for the program `kind`.
 pub fn resolve_runtime_here(models: &Path, kind: RuntimeKind) -> Resolution {
     match kind {
-        RuntimeKind::Whisper => resolve_program_here(models, WHISPER, ENV_SERVER, catalog::whisper_runtime()),
-        RuntimeKind::Llama => resolve_program_here(models, LLAMA, ENV_LLAMA, catalog::llama_runtime()),
+        RuntimeKind::Whisper => {
+            resolve_program_here(models, WHISPER, ENV_SERVER, catalog::whisper_runtime())
+        }
+        RuntimeKind::Llama => {
+            resolve_program_here(models, LLAMA, ENV_LLAMA, catalog::llama_runtime())
+        }
     }
 }
 

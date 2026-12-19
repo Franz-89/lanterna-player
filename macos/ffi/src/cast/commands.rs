@@ -11,7 +11,12 @@ impl Shared {
             if state.active.is_some() {
                 return false;
             }
-            let Some(device) = state.devices.iter().find(|k| k.id == request.device_id).map(|k| k.device.clone()) else {
+            let Some(device) = state
+                .devices
+                .iter()
+                .find(|k| k.id == request.device_id)
+                .map(|k| k.device.clone())
+            else {
                 return false;
             };
             let id = state.next_session;
@@ -26,7 +31,12 @@ impl Shared {
                 sub_track: request.sub_track,
                 keep_sub_style: request.keep_sub_style,
             };
-            log::info!("cast: starting on {} ({}) at {:.1} s", device.name, device.ip, request.position);
+            log::info!(
+                "cast: starting on {} ({}) at {:.1} s",
+                device.name,
+                device.ip,
+                request.position
+            );
             let job = CastJob {
                 id,
                 device: device.clone(),
@@ -62,25 +72,34 @@ impl Shared {
         };
         spawn_start(job, recasts);
         let me = Arc::clone(self);
-        let _ = std::thread::Builder::new().name("lanterna-cast-tick".into()).spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                if !me.tick(id) {
-                    break;
+        let _ = std::thread::Builder::new()
+            .name("lanterna-cast-tick".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if !me.tick(id) {
+                        break;
+                    }
                 }
-            }
-        });
+            });
         self.observer.on_snapshot(self.snapshot());
         true
     }
 
     /// The audio or subtitle track changed: the TV plays the file again from where it is, with the
     /// new choice.
-    pub(super) fn recast(self: &Arc<Self>, audio_track: Option<i64>, sub_track: Option<i64>, keep_sub_style: bool) {
+    pub(super) fn recast(
+        self: &Arc<Self>,
+        audio_track: Option<i64>,
+        sub_track: Option<i64>,
+        keep_sub_style: bool,
+    ) {
         let (job, recasts) = {
             let mut state = self.lock();
             let quality = state.quality;
-            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else { return };
+            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else {
+                return;
+            };
             let start_at = active.machine.position();
             // While the controller is still connecting nothing is loaded yet: the start uses these choices.
             if controller_of(&active.slot).is_some() {
@@ -96,7 +115,12 @@ impl Shared {
                 path: active.path.clone(),
                 title: active.title.clone(),
                 start_at,
-                prefs: CastPrefs { quality: quality.into(), audio_track, sub_track, keep_sub_style },
+                prefs: CastPrefs {
+                    quality: quality.into(),
+                    audio_track,
+                    sub_track,
+                    keep_sub_style,
+                },
                 shared: Arc::clone(self),
                 slot: Arc::clone(&active.slot),
                 cancel: Arc::clone(&active.cancel),
@@ -111,7 +135,9 @@ impl Shared {
     pub(super) fn stop(self: &Arc<Self>) {
         let (id, controller) = {
             let mut state = self.lock();
-            let Some(active) = state.active.as_mut() else { return };
+            let Some(active) = state.active.as_mut() else {
+                return;
+            };
             if active.leaving {
                 return;
             }
@@ -125,7 +151,10 @@ impl Shared {
     }
 
     pub(super) fn controller(&self) -> Option<Arc<CastController>> {
-        self.lock().active.as_ref().and_then(|a| controller_of(&a.slot))
+        self.lock()
+            .active
+            .as_ref()
+            .and_then(|a| controller_of(&a.slot))
     }
 
     pub(super) fn play(&self) {
@@ -141,7 +170,11 @@ impl Shared {
     }
 
     pub(super) fn toggle_pause(&self) {
-        let phase = self.lock().active.as_ref().map(|a| CastPhase::from(a.machine.phase()));
+        let phase = self
+            .lock()
+            .active
+            .as_ref()
+            .map(|a| CastPhase::from(a.machine.phase()));
         match phase {
             Some(CastPhase::Playing) => self.pause(),
             Some(CastPhase::Paused) => self.play(),
@@ -153,9 +186,16 @@ impl Shared {
     pub(super) fn seek(self: &Arc<Self>, secs: f64) {
         let target = {
             let mut state = self.lock();
-            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else { return };
-            let Some(controller) = controller_of(&active.slot) else { return };
-            let end = active.machine.duration().map_or(f64::MAX, |d| (d - 1.0).max(0.0));
+            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else {
+                return;
+            };
+            let Some(controller) = controller_of(&active.slot) else {
+                return;
+            };
+            let end = active
+                .machine
+                .duration()
+                .map_or(f64::MAX, |d| (d - 1.0).max(0.0));
             let target = secs.clamp(0.0, end);
             controller.seek(target);
             active.machine.set_position(target);
@@ -169,7 +209,9 @@ impl Shared {
     pub(super) fn set_volume(self: &Arc<Self>, volume: f64) {
         {
             let mut state = self.lock();
-            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else { return };
+            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else {
+                return;
+            };
             let v = volume.round().clamp(0.0, 100.0);
             active.volume = v;
             if v > 0.0 {
@@ -185,7 +227,9 @@ impl Shared {
     pub(super) fn toggle_mute(self: &Arc<Self>) {
         {
             let mut state = self.lock();
-            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else { return };
+            let Some(active) = state.active.as_mut().filter(|a| !a.leaving) else {
+                return;
+            };
             let target = if active.muted_from.is_none() {
                 active.muted_from = Some(active.volume.max(10.0));
                 0.0
@@ -207,7 +251,11 @@ impl Shared {
             self.end_cast(&mut state, CastResume::Restore, 0.0, None, true)
         };
         if left.is_some() {
-            self.publish(Outcome { changed: true, left, ..Outcome::default() });
+            self.publish(Outcome {
+                changed: true,
+                left,
+                ..Outcome::default()
+            });
         }
     }
 

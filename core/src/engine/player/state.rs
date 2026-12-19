@@ -84,13 +84,19 @@ impl Carried {
         let a = mpv.get_property_f64("ab-loop-a").ok();
         let b = mpv.get_property_f64("ab-loop-b").ok();
         let list = mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
-        Carried { ab_loop: a.zip(b), subtitles: external_subtitles(&list) }
+        Carried {
+            ab_loop: a.zip(b),
+            subtitles: external_subtitles(&list),
+        }
     }
 
     /// Applies it to the file that has just loaded.
     pub(super) fn apply(&self, mpv: &Mpv) {
         if let Some((a, b)) = self.ab_loop {
-            for (name, value) in [("file-local-options/ab-loop-a", a), ("file-local-options/ab-loop-b", b)] {
+            for (name, value) in [
+                ("file-local-options/ab-loop-a", a),
+                ("file-local-options/ab-loop-b", b),
+            ] {
                 if let Err(e) = mpv.set_property_f64(name, value) {
                     log::warn!("cannot carry the A-B loop over to the preview: {e}");
                 }
@@ -101,7 +107,10 @@ impl Carried {
             let mut args = vec!["sub-add", sub.path.as_str(), flag];
             args.extend(sub.title.as_deref());
             if let Err(e) = mpv.command(&args) {
-                log::warn!("cannot carry the subtitles {} over to the preview: {e}", sub.path);
+                log::warn!(
+                    "cannot carry the subtitles {} over to the preview: {e}",
+                    sub.path
+                );
             }
         }
     }
@@ -116,11 +125,21 @@ pub(super) fn external_subtitles(list: &MpvNode) -> Vec<CarriedSubtitle> {
         .filter(|t| t.get("type").and_then(MpvNode::as_str) == Some("sub"))
         .filter(|t| t.get("external").and_then(MpvNode::as_bool) == Some(true))
         .filter_map(|t| {
-            let path = t.get("external-filename").and_then(MpvNode::as_str).filter(|p| !p.is_empty())?;
+            let path = t
+                .get("external-filename")
+                .and_then(MpvNode::as_str)
+                .filter(|p| !p.is_empty())?;
             Some(CarriedSubtitle {
                 path: path.to_string(),
-                title: t.get("title").and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string),
-                selected: t.get("selected").and_then(MpvNode::as_bool).unwrap_or(false),
+                title: t
+                    .get("title")
+                    .and_then(MpvNode::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                selected: t
+                    .get("selected")
+                    .and_then(MpvNode::as_bool)
+                    .unwrap_or(false),
             })
         })
         .collect()

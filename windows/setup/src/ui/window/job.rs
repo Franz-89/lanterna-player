@@ -1,13 +1,13 @@
 //! The install or uninstall job that runs on a worker thread and reports back to the window.
 
-use windows::Win32::UI::WindowsAndMessaging::*;
+use super::super::model::{Mode, Operation};
 use super::WORK_EVENT;
+use crate::{CancelHandle, Engine, Progress, is_cancelled, rolled_back};
 use std::io;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use crate::{CancelHandle, Engine, is_cancelled, Progress, rolled_back};
-use super::super::model::{Mode, Operation};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) enum Event {
     Progress(Progress),
@@ -26,7 +26,12 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    pub(crate) fn start(hwnd: HWND, engine: Engine, mode: Mode, operation: Operation) -> io::Result<Self> {
+    pub(crate) fn start(
+        hwnd: HWND,
+        engine: Engine,
+        mode: Mode,
+        operation: Operation,
+    ) -> io::Result<Self> {
         let (sender, receiver) = mpsc::channel();
         let cancel = engine.cancel_handle();
         let worker_cancel = cancel.clone();

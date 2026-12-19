@@ -1,26 +1,28 @@
 //! The setup window state: pages, focus, painting and the install flow.
 
-use windows::Win32::UI::WindowsAndMessaging::*;
-use super::accessibility;
-use super::wndproc::client_dips;
+use super::super::model::{Mode, Page, Setup};
+use super::super::view::{Id, Interaction, Kind, Scene};
 use super::TIMER;
-use super::job::Job;
-use super::job::Event;
+use super::accessibility;
 use super::child::Child;
-use std::io;
-use std::path::PathBuf;
-use std::sync::mpsc::{self};
-use std::time::{Duration, Instant};
+use super::job::Event;
+use super::job::Job;
+use super::wndproc::client_dips;
+use crate::Engine;
 use lanterna_kit::anim;
 use lanterna_kit::gfx::{Fonts, Gfx, Panel};
 use lanterna_kit::strings::{Key, text_in};
 use lanterna_kit::util::wide;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc::{self};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Error, PCWSTR};
-use crate::Engine;
-use super::super::model::{Mode, Page, Setup};
-use super::super::view::{Id, Interaction, Kind, Scene};
 
 pub(crate) struct Ui {
     pub(crate) hwnd: HWND,
@@ -81,7 +83,8 @@ impl Ui {
                 Some((_, detail)) => format!("{heading}. {detail}"),
                 None => heading,
             };
-            self.pending.push(accessibility::Change::Announce { hwnd, text });
+            self.pending
+                .push(accessibility::Change::Announce { hwnd, text });
         }
     }
 
@@ -360,7 +363,9 @@ impl Ui {
                     let pressed = self
                         .children
                         .iter()
-                        .find(|child| child.hwnd == focus && matches!(child.item.kind, Kind::Button))
+                        .find(|child| {
+                            child.hwnd == focus && matches!(child.item.kind, Kind::Button)
+                        })
                         .map(|child| child.item.id);
                     match pressed {
                         Some(id) => self.activate(id)?,

@@ -1,21 +1,23 @@
 //! Application state and behaviour. The window procedure (`window/wndproc.rs`) translates Win32
 //! messages into calls on [`App`]; everything here runs on the UI thread.
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
-use lanterna_core::{MediaInfo, PlaybackState, Projection, ProjectionOverride, Repeat, Settings, ViewState};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 use crate::controls::thumb::{CoverArt, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::draw::widgets::WidgetId;
 use crate::draw::{TooltipView, Ui};
 use crate::menus::menu::{self, Aspect};
 use crate::video::engine::{Engine, Events};
-use lanterna_core::video360::look::{Inertia, Sample};
 use crate::window::WindowState;
+use lanterna_core::video360::look::{Inertia, Sample};
+use lanterna_core::{
+    MediaInfo, PlaybackState, Projection, ProjectionOverride, Repeat, Settings, ViewState,
+};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 mod animation;
 mod draw;
@@ -24,9 +26,9 @@ mod lifecycle;
 pub mod single;
 
 use crate::controls::osd::Osd;
+use crate::empty_state::recent_ui;
 use crate::i18n::language;
 use crate::panels::settings::preferences::{self, AbLoop};
-use crate::empty_state::recent_ui;
 use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
 
 pub(crate) fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
@@ -178,7 +180,6 @@ pub struct App {
     pub(crate) playlist_open: bool,
     pub(crate) dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
-
     // playback model
     pub(crate) st: PlaybackState,
     pub(crate) file_prefs: lanterna_core::FilePrefs,
@@ -280,7 +281,11 @@ pub enum EndSessionAction {
 }
 
 pub fn end_session_action(flags: u32) -> EndSessionAction {
-    if flags & ENDSESSION_CLOSEAPP != 0 { EndSessionAction::SaveAndClose } else { EndSessionAction::Save }
+    if flags & ENDSESSION_CLOSEAPP != 0 {
+        EndSessionAction::SaveAndClose
+    } else {
+        EndSessionAction::Save
+    }
 }
 
 pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
@@ -300,11 +305,6 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
         Ok(result)
     })
 }
-
-
-
-
-
 
 #[cfg(test)]
 mod tests;

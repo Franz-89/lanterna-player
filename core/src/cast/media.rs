@@ -121,12 +121,18 @@ pub struct SubtitleStream {
 impl SubtitleStream {
     /// Text subtitles can be converted to SRT; unknown codecs count as images (burned in).
     pub fn is_text(&self) -> bool {
-        matches!(self.codec, SubCodec::Srt | SubCodec::Ass | SubCodec::WebVtt | SubCodec::MovText)
+        matches!(
+            self.codec,
+            SubCodec::Srt | SubCodec::Ass | SubCodec::WebVtt | SubCodec::MovText
+        )
     }
 
     /// Bitmap subtitles (PGS, VobSub, DVB) that can only be burned into the video.
     pub fn is_image(&self) -> bool {
-        matches!(self.codec, SubCodec::Pgs | SubCodec::VobSub | SubCodec::DvbSub)
+        matches!(
+            self.codec,
+            SubCodec::Pgs | SubCodec::VobSub | SubCodec::DvbSub
+        )
     }
 }
 
@@ -146,7 +152,13 @@ impl CastMedia {
     ///
     /// `matroska,webm` is reported as [`Container::Matroska`]: mpv cannot tell the two apart.
     /// Dolby Vision is detected from the video track's `dolby-vision-profile` (mpv 0.42 `track-list`).
-    pub fn from_mpv(file_format: &str, duration: Option<f64>, track_list: &MpvNode, pixel_format: Option<&str>, gamma: Option<&str>) -> CastMedia {
+    pub fn from_mpv(
+        file_format: &str,
+        duration: Option<f64>,
+        track_list: &MpvNode,
+        pixel_format: Option<&str>,
+        gamma: Option<&str>,
+    ) -> CastMedia {
         let mut media = CastMedia {
             container: container_from_format(file_format),
             duration: duration.filter(|d| d.is_finite() && *d > 0.0),
@@ -157,7 +169,10 @@ impl CastMedia {
         for t in track_list.as_array().unwrap_or(&[]) {
             let text = |k: &str| t.get(k).and_then(MpvNode::as_str).filter(|s| !s.is_empty());
             let flag = |k: &str| t.get(k).and_then(MpvNode::as_bool).unwrap_or(false);
-            let (Some(kind), Some(id)) = (text("type"), t.get("id").and_then(MpvNode::as_i64)) else { continue };
+            let (Some(kind), Some(id)) = (text("type"), t.get("id").and_then(MpvNode::as_i64))
+            else {
+                continue;
+            };
             let codec = text("codec").unwrap_or("");
             let profile = text("codec-profile");
             let ff_index = t.get("ff-index").and_then(MpvNode::as_i64);
@@ -177,12 +192,28 @@ impl CastMedia {
                         codec: video_codec(codec),
                         profile: profile.map(str::to_string),
                         // The codec profile ("Main 10", "High 10") covers files whose pixel format is not known yet.
-                        bit_depth: pixel_format.map(bit_depth_from_pixel_format).unwrap_or(8).max(
-                            if profile.is_some_and(|p| p.contains(" 10")) { 10 } else { 8 },
-                        ),
-                        width: t.get("demux-w").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32,
-                        height: t.get("demux-h").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32,
-                        fps: t.get("demux-fps").and_then(MpvNode::as_f64).filter(|f| *f > 0.0),
+                        bit_depth: pixel_format
+                            .map(bit_depth_from_pixel_format)
+                            .unwrap_or(8)
+                            .max(if profile.is_some_and(|p| p.contains(" 10")) {
+                                10
+                            } else {
+                                8
+                            }),
+                        width: t
+                            .get("demux-w")
+                            .and_then(MpvNode::as_i64)
+                            .unwrap_or(0)
+                            .max(0) as u32,
+                        height: t
+                            .get("demux-h")
+                            .and_then(MpvNode::as_i64)
+                            .unwrap_or(0)
+                            .max(0) as u32,
+                        fps: t
+                            .get("demux-fps")
+                            .and_then(MpvNode::as_f64)
+                            .filter(|f| *f > 0.0),
                         hdr,
                     });
                 }
@@ -190,7 +221,11 @@ impl CastMedia {
                     id,
                     ff_index,
                     codec: audio_codec(codec, profile),
-                    channels: t.get("demux-channel-count").and_then(MpvNode::as_i64).unwrap_or(2).clamp(1, 255) as u8,
+                    channels: t
+                        .get("demux-channel-count")
+                        .and_then(MpvNode::as_i64)
+                        .unwrap_or(2)
+                        .clamp(1, 255) as u8,
                     default: flag("default"),
                 }),
                 "sub" => media.subtitles.push(SubtitleStream {
@@ -263,7 +298,9 @@ fn audio_codec(name: &str, profile: Option<&str>) -> AudioCodec {
         "aac" => AudioCodec::Aac,
         "ac3" => AudioCodec::Ac3,
         "eac3" => AudioCodec::Eac3,
-        "dts" if profile.is_some_and(|p| p.to_ascii_lowercase().contains("dts-hd")) => AudioCodec::DtsHd,
+        "dts" if profile.is_some_and(|p| p.to_ascii_lowercase().contains("dts-hd")) => {
+            AudioCodec::DtsHd
+        }
         "dts" => AudioCodec::Dts,
         "truehd" => AudioCodec::TrueHd,
         "mp3" => AudioCodec::Mp3,
@@ -291,7 +328,10 @@ fn sub_codec(name: &str) -> SubCodec {
 
 /// Bit depth from an mpv/FFmpeg pixel format name (`yuv420p10`, `p010`, `nv12`); 8 when unknown.
 pub fn bit_depth_from_pixel_format(fmt: &str) -> u8 {
-    let fmt = fmt.strip_suffix("le").or_else(|| fmt.strip_suffix("be")).unwrap_or(fmt);
+    let fmt = fmt
+        .strip_suffix("le")
+        .or_else(|| fmt.strip_suffix("be"))
+        .unwrap_or(fmt);
     let digits = fmt.len() - fmt.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     if digits == 0 || !fmt[..fmt.len() - digits].ends_with('p') {
         return 8;

@@ -4,27 +4,39 @@ use super::logic::is_local_file;
 use super::models::{CpuState, Placement, Plan, Why};
 use super::{TFail, TOutcome, TPhase};
 
-pub use lanterna_core::speech::auto_translate::{
-    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Need, answer, decide,
-    feedback_active, follow_action, may_setup, need_with_cache, needs_translation, position_covered,
-    retry_cache_hit, select_cached, select_produced, takes_over,
-};
 use lanterna_core::speech::auto_translate as shared;
+pub use lanterna_core::speech::auto_translate::{
+    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Need, answer,
+    decide, feedback_active, follow_action, may_setup, need_with_cache, needs_translation,
+    position_covered, retry_cache_hit, select_cached, select_produced, takes_over,
+};
 
 /// Whether the local translation engine can start without a download or calibration prompt:
 /// a viable plan exists, its model and engine are installed, and on the CPU path the processor
 /// verdict is passed or not yet known (the run then calibrates first, before translating).
 pub fn engine_ready(plan: Option<Plan>, missing: bool, cpu: CpuState) -> bool {
     match plan {
-        Some(Plan { placement: Placement::Gpu, .. }) => !missing,
-        Some(Plan { placement: Placement::Cpu, .. }) => !missing && cpu.usable(),
+        Some(Plan {
+            placement: Placement::Gpu,
+            ..
+        }) => !missing,
+        Some(Plan {
+            placement: Placement::Cpu,
+            ..
+        }) => !missing && cpu.usable(),
         None => false,
     }
 }
 
 /// Whether a run on this plan calibrates the processor first (CPU path, verdict not yet known).
 pub fn calibrates_first(plan: Option<Plan>, cpu: CpuState) -> bool {
-    matches!(plan, Some(Plan { placement: Placement::Cpu, .. })) && cpu == CpuState::Untested
+    matches!(
+        plan,
+        Some(Plan {
+            placement: Placement::Cpu,
+            ..
+        })
+    ) && cpu == CpuState::Untested
 }
 
 /// Only an explicit opt-in can authorize a download.
@@ -46,7 +58,12 @@ pub fn enable_action(hardware_known: bool, plan: Option<Plan>) -> EnableAction {
 }
 
 /// Playback is of a local file on this computer, and it is the file the player holds.
-pub fn available(has_media: bool, casting: bool, loaded: Option<&str>, playing: Option<&str>) -> bool {
+pub fn available(
+    has_media: bool,
+    casting: bool,
+    loaded: Option<&str>,
+    playing: Option<&str>,
+) -> bool {
     shared::available(has_media, casting, loaded, playing, is_local_file)
 }
 
@@ -66,7 +83,11 @@ pub enum UnavailableAction {
     Disable,
 }
 
-pub fn unavailable_action(hardware_definitive: bool, reprobed: bool, why: Why) -> UnavailableAction {
+pub fn unavailable_action(
+    hardware_definitive: bool,
+    reprobed: bool,
+    why: Why,
+) -> UnavailableAction {
     if !hardware_definitive && !reprobed {
         UnavailableAction::Reprobe
     } else if !hardware_definitive || why.is_temporary() {
@@ -76,12 +97,19 @@ pub fn unavailable_action(hardware_definitive: bool, reprobed: bool, why: Why) -
     }
 }
 
-pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_down: bool) -> EnableResult {
+pub fn enable_result(
+    enabling: bool,
+    outcome: TOutcome,
+    stopped: bool,
+    shutting_down: bool,
+) -> EnableResult {
     if !enabling || shutting_down {
         return EnableResult::Done;
     }
     match outcome {
-        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => {
+            EnableResult::Disable
+        }
         TOutcome::Cancelled if stopped => EnableResult::Disable,
         // Not ready is no refusal: the opt-in goes on and the window looks again.
         TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,

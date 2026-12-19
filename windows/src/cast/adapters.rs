@@ -1,8 +1,11 @@
 //! Local network adapters: which ones a TV search and the stream server can use.
 
-use std::net::Ipv4Addr;
 use lanterna_core::cast::discovery::unique_private_ipv4;
-use windows::Win32::NetworkManagement::IpHelper::{GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
+use std::net::Ipv4Addr;
+use windows::Win32::NetworkManagement::IpHelper::{
+    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
+    IP_ADAPTER_ADDRESSES_LH,
+};
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
 /// `IF_TYPE_ETHERNET_CSMACD`.
@@ -12,7 +15,14 @@ const IF_ETHERNET: u32 = 6;
 const IF_WIFI: u32 = 71;
 
 /// Words in an adapter's name or description that mark a virtual adapter (the TV is never behind one).
-const VIRTUAL_MARKERS: [&str; 6] = ["vethernet", "hyper-v", "virtualbox", "vmware", "wsl", "virtual"];
+const VIRTUAL_MARKERS: [&str; 6] = [
+    "vethernet",
+    "hyper-v",
+    "virtualbox",
+    "vmware",
+    "wsl",
+    "virtual",
+];
 
 /// What matters of a network adapter for the search.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,7 +42,9 @@ pub(crate) fn is_virtual(adapter: &AdapterInfo) -> bool {
 /// IPv4 addresses to search from: adapters that are up, Ethernet or Wi-Fi, not virtual, with an
 /// address in a private range (10/8, 172.16/12, 192.168/16). VPNs are other interface types.
 pub fn usable_addresses(adapters: &[AdapterInfo]) -> Vec<Ipv4Addr> {
-    let eligible = adapters.iter().filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a));
+    let eligible = adapters
+        .iter()
+        .filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a));
     unique_private_ipv4(eligible.flat_map(|a| a.addresses.iter().copied()))
 }
 
@@ -46,7 +58,9 @@ pub fn local_adapters() -> Vec<AdapterInfo> {
         buf = vec![0u64; (size as usize).div_ceil(8)];
         let head = buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
         // SAFETY: `buf` is at least `size` bytes and 8-aligned.
-        let rc = unsafe { GetAdaptersAddresses(u32::from(AF_INET.0), flags, None, Some(head), &mut size) };
+        let rc = unsafe {
+            GetAdaptersAddresses(u32::from(AF_INET.0), flags, None, Some(head), &mut size)
+        };
         match rc {
             0 => {
                 ok = true;
@@ -71,7 +85,13 @@ pub fn local_adapters() -> Vec<AdapterInfo> {
             while !u.is_null() {
                 let sock = (*u).Address.lpSockaddr;
                 if !sock.is_null() && (*sock).sa_family == AF_INET {
-                    addresses.push(Ipv4Addr::from((*sock.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr.to_ne_bytes()));
+                    addresses.push(Ipv4Addr::from(
+                        (*sock.cast::<SOCKADDR_IN>())
+                            .sin_addr
+                            .S_un
+                            .S_addr
+                            .to_ne_bytes(),
+                    ));
                 }
                 u = (*u).Next;
             }

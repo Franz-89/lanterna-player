@@ -5,7 +5,13 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect {
     Rect::new(l.into(), t.into(), r.into(), b.into())
 }
 
-fn scaled(video: (u32, u32), scale: f64, available: (i32, i32), min: (i32, i32), snap: DeviceSnap) -> (i32, i32) {
+fn scaled(
+    video: (u32, u32),
+    scale: f64,
+    available: (i32, i32),
+    min: (i32, i32),
+    snap: DeviceSnap,
+) -> (i32, i32) {
     let s = scaled_size(
         (video.0.into(), video.1.into()),
         scale,
@@ -49,19 +55,37 @@ fn small_screens_and_tiny_videos_respect_the_minimum() {
 
 #[test]
 fn fits_a_video_to_seventy_percent() {
-    assert_eq!(fit_fraction_size((1920, 1080), (1920, 1080), 0.7, MIN), (1344, 756));
+    assert_eq!(
+        fit_fraction_size((1920, 1080), (1920, 1080), 0.7, MIN),
+        (1344, 756)
+    );
     // Portrait video: 425 wide would be under the minimum, so it is raised to 480.
-    assert_eq!(fit_fraction_size((1080, 1920), (1920, 1080), 0.7, MIN), (480, 853));
+    assert_eq!(
+        fit_fraction_size((1080, 1920), (1920, 1080), 0.7, MIN),
+        (480, 853)
+    );
     // Ultra wide video: limited by the width.
-    assert_eq!(fit_fraction_size((2560, 1080), (1920, 1080), 0.7, MIN), (1344, 567));
+    assert_eq!(
+        fit_fraction_size((2560, 1080), (1920, 1080), 0.7, MIN),
+        (1344, 567)
+    );
 }
 
 #[test]
 fn small_video_is_not_enlarged_beyond_the_screen_share_but_not_below_the_minimum() {
-    assert_eq!(fit_fraction_size((320, 180), (1920, 1080), 0.7, MIN), (1344, 756));
+    assert_eq!(
+        fit_fraction_size((320, 180), (1920, 1080), 0.7, MIN),
+        (1344, 756)
+    );
     // A tiny screen: raised to the minimum on the limiting side, then capped by the screen.
-    assert_eq!(fit_fraction_size((1920, 1080), (600, 340), 0.7, MIN), (480, 270));
-    assert_eq!(fit_fraction_size((1920, 1080), (400, 200), 0.7, MIN), (400, 200));
+    assert_eq!(
+        fit_fraction_size((1920, 1080), (600, 340), 0.7, MIN),
+        (480, 270)
+    );
+    assert_eq!(
+        fit_fraction_size((1920, 1080), (400, 200), 0.7, MIN),
+        (400, 200)
+    );
 }
 
 // ---- scale choice (Windows, Linux and macOS copies) ----
@@ -69,9 +93,18 @@ fn small_video_is_not_enlarged_beyond_the_screen_share_but_not_below_the_minimum
 #[test]
 fn scales_video_in_physical_pixels() {
     let none = DeviceSnap::None;
-    assert_eq!(scaled((1920, 1080), 1.0, (2560, 1400), MIN, none), (1920, 1080));
-    assert_eq!(scaled((1920, 1080), 0.5, (2560, 1400), MIN, none), (960, 540));
-    assert_eq!(scaled((1920, 1080), 2.0, (4000, 2400), MIN, none), (3840, 2160));
+    assert_eq!(
+        scaled((1920, 1080), 1.0, (2560, 1400), MIN, none),
+        (1920, 1080)
+    );
+    assert_eq!(
+        scaled((1920, 1080), 0.5, (2560, 1400), MIN, none),
+        (960, 540)
+    );
+    assert_eq!(
+        scaled((1920, 1080), 2.0, (4000, 2400), MIN, none),
+        (3840, 2160)
+    );
     assert_eq!(scaled((640, 360), 0.5, (2560, 1400), MIN, none), MIN);
     assert_eq!(scaled((640, 480), 0.5, (2560, 1400), MIN, none), (480, 360));
 }
@@ -79,9 +112,18 @@ fn scales_video_in_physical_pixels() {
 #[test]
 fn scaled_video_fits_with_its_aspect_ratio() {
     for snap in [DeviceSnap::None, DeviceSnap::Device(1.0)] {
-        assert_eq!(scaled((3840, 2160), 1.0, (1920, 1040), MIN, snap), (1849, 1040));
-        assert_eq!(scaled((1920, 1080), 2.0, (1920, 1080), MIN, snap), (1920, 1080));
-        assert_eq!(scaled((1920, 1080), 2.0, (1700, 1040), MIN, snap), (1700, 956));
+        assert_eq!(
+            scaled((3840, 2160), 1.0, (1920, 1040), MIN, snap),
+            (1849, 1040)
+        );
+        assert_eq!(
+            scaled((1920, 1080), 2.0, (1920, 1080), MIN, snap),
+            (1920, 1080)
+        );
+        assert_eq!(
+            scaled((1920, 1080), 2.0, (1700, 1040), MIN, snap),
+            (1700, 956)
+        );
         assert_eq!(scaled((640, 360), 0.5, (400, 250), MIN, snap), (400, 225));
         assert_eq!(scaled((640, 360), 0.5, (2560, 1400), MIN, snap), MIN);
         assert_eq!(scaled((640, 480), 0.5, (2560, 1400), MIN, snap), (480, 360));
@@ -91,19 +133,64 @@ fn scaled_video_fits_with_its_aspect_ratio() {
 #[test]
 fn fractional_device_scale_snaps_to_whole_device_pixels() {
     // Original on a 200 % screen: 1920 device pixels are 960 logical.
-    assert_eq!(scaled((1920, 1080), 0.5, (3000, 2000), MIN, DeviceSnap::Device(2.0)), (960, 540));
+    assert_eq!(
+        scaled(
+            (1920, 1080),
+            0.5,
+            (3000, 2000),
+            MIN,
+            DeviceSnap::Device(2.0)
+        ),
+        (960, 540)
+    );
     // On 150 %, 1600 device pixels: 1067 logical would give 1601, so 1066 is taken.
     let scale = 1.0 / 1.5;
-    assert_eq!(scaled((1920, 1080), scale, (3000, 2000), MIN, DeviceSnap::Device(1.5)), (1280, 720));
-    assert_eq!(scaled((1600, 900), scale, (3000, 2000), MIN, DeviceSnap::Device(1.5)), (1066, 600));
-    assert_eq!(scaled((1200, 675), scale, (3000, 2000), MIN, DeviceSnap::Device(1.5)), (800, 450));
+    assert_eq!(
+        scaled(
+            (1920, 1080),
+            scale,
+            (3000, 2000),
+            MIN,
+            DeviceSnap::Device(1.5)
+        ),
+        (1280, 720)
+    );
+    assert_eq!(
+        scaled(
+            (1600, 900),
+            scale,
+            (3000, 2000),
+            MIN,
+            DeviceSnap::Device(1.5)
+        ),
+        (1066, 600)
+    );
+    assert_eq!(
+        scaled(
+            (1200, 675),
+            scale,
+            (3000, 2000),
+            MIN,
+            DeviceSnap::Device(1.5)
+        ),
+        (800, 450)
+    );
     // Without the snap the nearest whole logical size is taken.
-    assert_eq!(scaled((1600, 900), scale, (3000, 2000), MIN, DeviceSnap::None), (1067, 600));
+    assert_eq!(
+        scaled((1600, 900), scale, (3000, 2000), MIN, DeviceSnap::None),
+        (1067, 600)
+    );
 }
 
 #[test]
 fn macos_points_keep_fractions_out_of_the_result() {
-    let s = scaled_size((1920.0, 1080.0), 1.0 / 2.0, (1400.5, 800.25), (320.0, 200.0), DeviceSnap::None);
+    let s = scaled_size(
+        (1920.0, 1080.0),
+        1.0 / 2.0,
+        (1400.5, 800.25),
+        (320.0, 200.0),
+        DeviceSnap::None,
+    );
     assert_eq!(s, (960.0, 540.0));
     // A negative available size counts as none; the video is never smaller than one unit.
     let s = scaled_size((0.0, 0.0), 1.0, (-5.0, 100.0), (0.0, 0.0), DeviceSnap::None);
@@ -128,34 +215,63 @@ fn placement_preserves_the_center_unless_it_hits_a_work_area_edge() {
 #[test]
 fn a_window_larger_than_the_area_sticks_to_the_top_left() {
     let work = rect(0, 0, 100, 100);
-    assert_eq!(place_around_center((50.0, 50.0), (300.0, 300.0), &work, WholePixels::Truncate), (0.0, 0.0));
+    assert_eq!(
+        place_around_center((50.0, 50.0), (300.0, 300.0), &work, WholePixels::Truncate),
+        (0.0, 0.0)
+    );
 }
 
 #[test]
 fn odd_sizes_truncate_on_windows_and_round_on_macos() {
     let work = rect(0, 0, 1000, 800);
     // Windows: 501 / 2 = 250 (integer), so x = 500 - 250.
-    assert_eq!(place_around_center((500.0, 400.0), (501.0, 301.0), &work, WholePixels::Truncate), (250.0, 250.0));
+    assert_eq!(
+        place_around_center((500.0, 400.0), (501.0, 301.0), &work, WholePixels::Truncate),
+        (250.0, 250.0)
+    );
     // macOS: 500 - 250.5 = 249.5, rounded away from zero to 250; y 400 - 150.5 = 249.5 -> 250.
-    assert_eq!(place_around_center((500.0, 400.0), (501.0, 301.0), &work, WholePixels::Round), (250.0, 250.0));
-    assert_eq!(place_around_center((500.0, 400.0), (500.0, 300.0), &work, WholePixels::Round), (250.0, 250.0));
+    assert_eq!(
+        place_around_center((500.0, 400.0), (501.0, 301.0), &work, WholePixels::Round),
+        (250.0, 250.0)
+    );
+    assert_eq!(
+        place_around_center((500.0, 400.0), (500.0, 300.0), &work, WholePixels::Round),
+        (250.0, 250.0)
+    );
 }
 
 #[test]
 fn centered_origin_uses_the_free_space_on_each_side() {
     let work = rect(100, 50, 1100, 850);
-    assert_eq!(centered_origin(&work, (400.0, 300.0), WholePixels::Truncate), (400.0, 300.0));
+    assert_eq!(
+        centered_origin(&work, (400.0, 300.0), WholePixels::Truncate),
+        (400.0, 300.0)
+    );
     // Odd free space: integer division drops the half (Windows), points round it (macOS).
-    assert_eq!(centered_origin(&work, (401.0, 301.0), WholePixels::Truncate), (399.0, 299.0));
-    assert_eq!(centered_origin(&work, (401.0, 301.0), WholePixels::Round), (400.0, 300.0));
+    assert_eq!(
+        centered_origin(&work, (401.0, 301.0), WholePixels::Truncate),
+        (399.0, 299.0)
+    );
+    assert_eq!(
+        centered_origin(&work, (401.0, 301.0), WholePixels::Round),
+        (400.0, 300.0)
+    );
     // Larger than the area: the free space is negative.
-    assert_eq!(centered_origin(&work, (1100.0, 800.0), WholePixels::Truncate), (50.0, 50.0));
+    assert_eq!(
+        centered_origin(&work, (1100.0, 800.0), WholePixels::Truncate),
+        (50.0, 50.0)
+    );
 }
 
 // ---- Picture-in-Picture ----
 
-const WINDOWS_PIP: PipLimits =
-    PipLimits { aspect: AspectRule::Floor(0.1), precision: Precision::F32, min_width: 0.0, min_height: 1.0, max_height: None };
+const WINDOWS_PIP: PipLimits = PipLimits {
+    aspect: AspectRule::Floor(0.1),
+    precision: Precision::F32,
+    min_width: 0.0,
+    min_height: 1.0,
+    max_height: None,
+};
 const LINUX_PIP: PipLimits = PipLimits {
     aspect: AspectRule::Clamp(0.25, 4.0),
     precision: Precision::F32,
@@ -164,7 +280,10 @@ const LINUX_PIP: PipLimits = PipLimits {
     max_height: None,
 };
 const MAC_PIP: PipLimits = PipLimits {
-    aspect: AspectRule::FallbackBelow { min: 0.1, fallback: 16.0 / 9.0 },
+    aspect: AspectRule::FallbackBelow {
+        min: 0.1,
+        fallback: 16.0 / 9.0,
+    },
     precision: Precision::F64,
     min_width: 0.0,
     min_height: 1.0,
@@ -202,7 +321,10 @@ fn pip_width_never_goes_below_the_minimum() {
 #[test]
 fn portrait_pip_is_tall_but_fits_the_screen() {
     assert_eq!(pip(400.0, 9.0 / 16.0, &LINUX_PIP), (400, 711));
-    let capped = |max| PipLimits { max_height: Some(max), ..LINUX_PIP };
+    let capped = |max| PipLimits {
+        max_height: Some(max),
+        ..LINUX_PIP
+    };
     assert_eq!(pip(400.0, 9.0 / 16.0, &capped(500.0)), (281, 500));
     // The cap never pushes the width below the minimum.
     assert_eq!(pip(400.0, 9.0 / 16.0, &capped(100.0)).0, 240);
@@ -223,54 +345,145 @@ fn macos_pip_falls_back_to_sixteen_nine_for_unusable_aspects() {
     assert_eq!(pip(400.0, f64::NAN, &MAC_PIP), (400, 225));
     assert_eq!(pip(400.0, f64::INFINITY, &MAC_PIP), (400, 225));
     assert_eq!(pip(400.0, 0.1, &MAC_PIP), (400, 225));
-    let minimum = PipLimits { min_width: 240.0, ..MAC_PIP };
+    let minimum = PipLimits {
+        min_width: 240.0,
+        ..MAC_PIP
+    };
     assert_eq!(pip(240.0, 2.0, &minimum), (240, 120));
 }
 
 #[test]
 fn pip_anchors_to_the_bottom_right_corner() {
     let work = rect(0, 0, 1920, 1040);
-    assert_eq!(bottom_right_origin(&work, (400.0, 225.0), 16.0), (1504.0, 799.0));
+    assert_eq!(
+        bottom_right_origin(&work, (400.0, 225.0), 16.0),
+        (1504.0, 799.0)
+    );
     // Refit: the window's own frame, no margin; the corner stays while the height changes.
     let frame = rect(1504, 799, 1904, 1024);
-    assert_eq!(bottom_right_origin(&frame, (400.0, 300.0), 0.0), (1504.0, 724.0));
+    assert_eq!(
+        bottom_right_origin(&frame, (400.0, 300.0), 0.0),
+        (1504.0, 724.0)
+    );
 }
 
 // ---- remembered geometry ----
 
 fn geometry(x: i32, y: i32, width: u32, height: u32) -> WindowGeometry {
-    WindowGeometry { x, y, width, height, maximized: false }
+    WindowGeometry {
+        x,
+        y,
+        width,
+        height,
+        maximized: false,
+    }
 }
 
-const LINUX_RESTORE: RestorePolicy =
-    RestorePolicy { min_size: (480, 270), max_size: Some((16384, 16384)), visibility: Visibility::Ignored, fit_into: None };
-const WINDOWS_RESTORE: RestorePolicy =
-    RestorePolicy { min_size: (200, 150), max_size: None, visibility: Visibility::Touches, fit_into: Some((1920, 1040)) };
-const MAC_RESTORE: RestorePolicy =
-    RestorePolicy { min_size: (320, 200), max_size: None, visibility: Visibility::HalfOnOneScreen, fit_into: None };
+const LINUX_RESTORE: RestorePolicy = RestorePolicy {
+    min_size: (480, 270),
+    max_size: Some((16384, 16384)),
+    visibility: Visibility::Ignored,
+    fit_into: None,
+};
+const WINDOWS_RESTORE: RestorePolicy = RestorePolicy {
+    min_size: (200, 150),
+    max_size: None,
+    visibility: Visibility::Touches,
+    fit_into: Some((1920, 1040)),
+};
+const MAC_RESTORE: RestorePolicy = RestorePolicy {
+    min_size: (320, 200),
+    max_size: None,
+    visibility: Visibility::HalfOnOneScreen,
+    fit_into: None,
+};
 
 #[test]
 fn linux_uses_the_saved_size_when_usable() {
-    let saved = WindowGeometry { maximized: true, ..geometry(0, 0, 800, 450) };
+    let saved = WindowGeometry {
+        maximized: true,
+        ..geometry(0, 0, 800, 450)
+    };
     assert_eq!(restore_geometry(&saved, &[], &LINUX_RESTORE), Some(saved));
     // Below the minimum, or absurd: ignored.
-    assert_eq!(restore_geometry(&WindowGeometry { width: 479, ..saved }, &[], &LINUX_RESTORE), None);
-    assert_eq!(restore_geometry(&WindowGeometry { height: 269, ..saved }, &[], &LINUX_RESTORE), None);
-    assert_eq!(restore_geometry(&WindowGeometry { width: 100_000, ..saved }, &[], &LINUX_RESTORE), None);
-    assert!(restore_geometry(&WindowGeometry { width: 480, height: 270, ..saved }, &[], &LINUX_RESTORE).is_some());
+    assert_eq!(
+        restore_geometry(
+            &WindowGeometry {
+                width: 479,
+                ..saved
+            },
+            &[],
+            &LINUX_RESTORE
+        ),
+        None
+    );
+    assert_eq!(
+        restore_geometry(
+            &WindowGeometry {
+                height: 269,
+                ..saved
+            },
+            &[],
+            &LINUX_RESTORE
+        ),
+        None
+    );
+    assert_eq!(
+        restore_geometry(
+            &WindowGeometry {
+                width: 100_000,
+                ..saved
+            },
+            &[],
+            &LINUX_RESTORE
+        ),
+        None
+    );
+    assert!(
+        restore_geometry(
+            &WindowGeometry {
+                width: 480,
+                height: 270,
+                ..saved
+            },
+            &[],
+            &LINUX_RESTORE
+        )
+        .is_some()
+    );
 }
 
 #[test]
 fn windows_needs_a_monitor_and_clamps_to_the_work_area() {
     let screens = [rect(0, 0, 1920, 1080)];
     let saved = geometry(100, 100, 1000, 600);
-    assert_eq!(restore_geometry(&saved, &screens, &WINDOWS_RESTORE), Some(saved));
-    assert_eq!(restore_geometry(&geometry(5000, 100, 1000, 600), &screens, &WINDOWS_RESTORE), None);
-    assert_eq!(restore_geometry(&geometry(100, 100, 199, 600), &screens, &WINDOWS_RESTORE), None);
-    assert_eq!(restore_geometry(&geometry(100, 100, 1000, 149), &screens, &WINDOWS_RESTORE), None);
+    assert_eq!(
+        restore_geometry(&saved, &screens, &WINDOWS_RESTORE),
+        Some(saved)
+    );
+    assert_eq!(
+        restore_geometry(&geometry(5000, 100, 1000, 600), &screens, &WINDOWS_RESTORE),
+        None
+    );
+    assert_eq!(
+        restore_geometry(&geometry(100, 100, 199, 600), &screens, &WINDOWS_RESTORE),
+        None
+    );
+    assert_eq!(
+        restore_geometry(&geometry(100, 100, 1000, 149), &screens, &WINDOWS_RESTORE),
+        None
+    );
     // A window that touches the monitor by a corner is kept, its size cut to the work area.
-    let big = restore_geometry(&geometry(1900, 1000, 3000, 2000), &screens, &WINDOWS_RESTORE).unwrap();
-    assert_eq!((big.x, big.y, big.width, big.height), (1900, 1000, 1920, 1040));
+    let big = restore_geometry(
+        &geometry(1900, 1000, 3000, 2000),
+        &screens,
+        &WINDOWS_RESTORE,
+    )
+    .unwrap();
+    assert_eq!(
+        (big.x, big.y, big.width, big.height),
+        (1900, 1000, 1920, 1040)
+    );
     // No monitor found: ignored.
     assert_eq!(restore_geometry(&saved, &[], &WINDOWS_RESTORE), None);
 }
@@ -289,47 +502,110 @@ fn macos_needs_half_the_window_on_one_screen() {
     assert!(!kept(geometry(100, 100, 600, 199), &screens));
 }
 
-const FS: ModeMemory = ModeMemory { mode: WindowMode::Fullscreen, before: Some(WindowGeometry { x: 1, y: 1, width: 1, height: 1, maximized: false }) };
+const FS: ModeMemory = ModeMemory {
+    mode: WindowMode::Fullscreen,
+    before: Some(WindowGeometry {
+        x: 1,
+        y: 1,
+        width: 1,
+        height: 1,
+        maximized: false,
+    }),
+};
 
 fn memory(mode: WindowMode, width: Option<u32>) -> ModeMemory {
-    ModeMemory { mode, before: width.map(|w| geometry(0, 0, w, 100)) }
+    ModeMemory {
+        mode,
+        before: width.map(|w| geometry(0, 0, w, 100)),
+    }
 }
 
-const CURRENT: Option<WindowGeometry> = Some(WindowGeometry { x: 9, y: 9, width: 9, height: 9, maximized: false });
+const CURRENT: Option<WindowGeometry> = Some(WindowGeometry {
+    x: 9,
+    y: 9,
+    width: 9,
+    height: 9,
+    maximized: false,
+});
 
 #[test]
 fn windows_remembers_fullscreen_then_pip_then_the_window() {
-    let policy = RememberPolicy { priority: &[WindowMode::Fullscreen, WindowMode::Pip], audio_without_video_saves_nothing: false };
+    let policy = RememberPolicy {
+        priority: &[WindowMode::Fullscreen, WindowMode::Pip],
+        audio_without_video_saves_nothing: false,
+    };
     assert_eq!(remember_geometry(&[], CURRENT, &policy), CURRENT);
     assert_eq!(remember_geometry(&[FS], CURRENT, &policy), FS.before);
     let both = [memory(WindowMode::Pip, Some(5)), FS];
     assert_eq!(remember_geometry(&both, CURRENT, &policy), FS.before);
-    assert_eq!(remember_geometry(&[memory(WindowMode::Pip, Some(5))], CURRENT, &policy).unwrap().width, 5);
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Pip, Some(5))], CURRENT, &policy)
+            .unwrap()
+            .width,
+        5
+    );
     // A mode that is not in the priority list is ignored.
-    assert_eq!(remember_geometry(&[memory(WindowMode::Audio, Some(7))], CURRENT, &policy), CURRENT);
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Audio, Some(7))], CURRENT, &policy),
+        CURRENT
+    );
 }
 
 #[test]
 fn linux_remembers_pip_then_audio_then_the_window() {
-    let policy = RememberPolicy { priority: &[WindowMode::Pip, WindowMode::Audio], audio_without_video_saves_nothing: false };
+    let policy = RememberPolicy {
+        priority: &[WindowMode::Pip, WindowMode::Audio],
+        audio_without_video_saves_nothing: false,
+    };
     let audio = memory(WindowMode::Audio, Some(7));
     let pip = memory(WindowMode::Pip, Some(5));
-    assert_eq!(remember_geometry(&[audio, pip], CURRENT, &policy).unwrap().width, 5);
-    assert_eq!(remember_geometry(&[audio], CURRENT, &policy).unwrap().width, 7);
+    assert_eq!(
+        remember_geometry(&[audio, pip], CURRENT, &policy)
+            .unwrap()
+            .width,
+        5
+    );
+    assert_eq!(
+        remember_geometry(&[audio], CURRENT, &policy).unwrap().width,
+        7
+    );
     // Audio without a video window before it: the window as it is.
-    assert_eq!(remember_geometry(&[memory(WindowMode::Audio, None)], CURRENT, &policy), CURRENT);
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Audio, None)], CURRENT, &policy),
+        CURRENT
+    );
     // Pip active without a saved geometry falls through to audio.
-    assert_eq!(remember_geometry(&[memory(WindowMode::Pip, None), audio], CURRENT, &policy).unwrap().width, 7);
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Pip, None), audio], CURRENT, &policy)
+            .unwrap()
+            .width,
+        7
+    );
 }
 
 #[test]
 fn macos_remembers_audio_first_and_saves_nothing_without_a_video_window() {
-    let policy =
-        RememberPolicy { priority: &[WindowMode::Audio, WindowMode::Pip, WindowMode::Fullscreen], audio_without_video_saves_nothing: true };
-    assert_eq!(remember_geometry(&[memory(WindowMode::Audio, None)], CURRENT, &policy), None);
-    assert_eq!(remember_geometry(&[memory(WindowMode::Audio, Some(7))], CURRENT, &policy).unwrap().width, 7);
+    let policy = RememberPolicy {
+        priority: &[WindowMode::Audio, WindowMode::Pip, WindowMode::Fullscreen],
+        audio_without_video_saves_nothing: true,
+    };
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Audio, None)], CURRENT, &policy),
+        None
+    );
+    assert_eq!(
+        remember_geometry(&[memory(WindowMode::Audio, Some(7))], CURRENT, &policy)
+            .unwrap()
+            .width,
+        7
+    );
     let pip = memory(WindowMode::Pip, Some(5));
-    assert_eq!(remember_geometry(&[pip, FS], CURRENT, &policy).unwrap().width, 5);
+    assert_eq!(
+        remember_geometry(&[pip, FS], CURRENT, &policy)
+            .unwrap()
+            .width,
+        5
+    );
     assert_eq!(remember_geometry(&[FS], CURRENT, &policy), FS.before);
     assert_eq!(remember_geometry(&[], CURRENT, &policy), CURRENT);
 }

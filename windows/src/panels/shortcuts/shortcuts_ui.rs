@@ -2,13 +2,15 @@
 //! settings and the About panel, so opening one closes the others. The panel is built when it is
 //! first asked for, never at startup.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F1, VK_OEM_COMMA, VK_RETURN, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_ESCAPE, VK_F1, VK_OEM_COMMA, VK_RETURN, VK_SPACE,
+};
 
 use crate::app::App;
 use crate::draw::Ui;
-use crate::panels::overlay::OverlayKind;
-use crate::panels::overlay_input::{nav_key, scroll_key, OverlayModel};
 use crate::input::Mods;
+use crate::panels::overlay::OverlayKind;
+use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::panels::shortcuts::shortcuts_panel::{Outcome, Part, ShortcutsPanel};
 
 impl OverlayModel for ShortcutsPanel {
@@ -38,7 +40,9 @@ impl App {
         if (self.settings_open && self.shortcuts_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
-        self.show_overlay(OverlayKind::Shortcuts, |app| app.with_ui(|ui| ui.open_shortcuts()));
+        self.show_overlay(OverlayKind::Shortcuts, |app| {
+            app.with_ui(|ui| ui.open_shortcuts())
+        });
     }
 
     pub(super) fn shortcuts_model(&mut self) -> Option<&mut ShortcutsPanel> {
@@ -78,7 +82,9 @@ impl App {
     }
 
     pub(crate) fn shortcuts_button_up(&mut self, x: i32, y: i32) -> bool {
-        let Some((part, still_over)) = self.overlay_release(x, y, Ui::shortcuts_hit, Self::shortcuts_model) else {
+        let Some((part, still_over)) =
+            self.overlay_release(x, y, Ui::shortcuts_hit, Self::shortcuts_model)
+        else {
             return false;
         };
         self.dirty_settings = true;
@@ -98,7 +104,9 @@ impl App {
 
     pub(crate) fn shortcuts_key(&mut self, vk: u16, mods: Mods) -> bool {
         let key = match vk {
-            v if (v == VK_SPACE.0 || v == VK_RETURN.0) && !self.shortcuts_ref().is_some_and(|m| m.focus_visible) => {
+            v if (v == VK_SPACE.0 || v == VK_RETURN.0)
+                && !self.shortcuts_ref().is_some_and(|m| m.focus_visible) =>
+            {
                 // Only the focused Close button may be activated; without the ring the key does nothing.
                 return true;
             }

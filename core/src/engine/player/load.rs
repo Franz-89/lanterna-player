@@ -21,7 +21,11 @@ impl Shared {
                 }
                 return Ok(media);
             }
-            Some(None) => return Err(CoreError::Unsupported("the original of the preview was not described".into())),
+            Some(None) => {
+                return Err(CoreError::Unsupported(
+                    "the original of the preview was not described".into(),
+                ));
+            }
             None => {}
         }
         self.read_cast_media()
@@ -33,11 +37,19 @@ impl Shared {
         let format = mpv.get_property_string("file-format")?;
         let duration = mpv.get_property_f64("duration").ok();
         let tracks = mpv.get_property_node("track-list")?;
-        let params = mpv.get_property_node("video-params").unwrap_or(MpvNode::None);
+        let params = mpv
+            .get_property_node("video-params")
+            .unwrap_or(MpvNode::None);
         let param = |k: &str| params.get(k).and_then(MpvNode::as_str).map(str::to_string);
         // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
         let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
-        Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+        Ok(crate::cast::CastMedia::from_mpv(
+            &format,
+            duration,
+            &tracks,
+            pixel_format.as_deref(),
+            param("gamma").as_deref(),
+        ))
     }
 
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
@@ -74,7 +86,10 @@ impl Shared {
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
         let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
-            Some(plan) => self.mpv.command(&["loadfile", target_str, "replace", "-1", &plan.options]),
+            Some(plan) => {
+                self.mpv
+                    .command(&["loadfile", target_str, "replace", "-1", &plan.options])
+            }
             None => self.mpv.command(&["loadfile", target_str, "replace"]),
         };
         if let Err(e) = loaded {
@@ -87,7 +102,10 @@ impl Shared {
         f.generation += 1;
         f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
         f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
-        f.watch = f.merged_main.is_some().then(|| SpeedWatch::new(f.generation));
+        f.watch = f
+            .merged_main
+            .is_some()
+            .then(|| SpeedWatch::new(f.generation));
         f.preview = None;
         f.preview_failed = false;
         f.position_carried = false;
@@ -123,7 +141,10 @@ impl Shared {
 
     pub(super) fn resume_rules(&self, kind: MediaKind) -> ResumeRules {
         match kind {
-            MediaKind::Audio => ResumeRules { min_duration: AUDIO_MIN_RESUME_DURATION, ..self.rules },
+            MediaKind::Audio => ResumeRules {
+                min_duration: AUDIO_MIN_RESUME_DURATION,
+                ..self.rules
+            },
             MediaKind::Video => self.rules,
         }
     }
@@ -135,7 +156,10 @@ impl Shared {
             return None;
         }
         let start = lock(&self.resume).resume_position(key?, &rules)?;
-        if let Err(e) = self.mpv.set_property_string("file-local-options/start", &format!("{start:.3}")) {
+        if let Err(e) = self
+            .mpv
+            .set_property_string("file-local-options/start", &format!("{start:.3}"))
+        {
             log::warn!("cannot set the resume position: {e}");
             return None;
         }
@@ -152,11 +176,15 @@ impl Shared {
     }
 
     pub(super) fn file_preferences(&self, key: Option<&str>) -> FilePrefs {
-        key.map_or_else(FilePrefs::default, |key| lock(&self.resume).preferences_for_key(key))
+        key.map_or_else(FilePrefs::default, |key| {
+            lock(&self.resume).preferences_for_key(key)
+        })
     }
 
     pub(super) fn change_file_preferences(
-        &self, apply: impl FnOnce(&Mpv) -> Result<()>, update: impl FnOnce(&mut FilePrefs),
+        &self,
+        apply: impl FnOnce(&Mpv) -> Result<()>,
+        update: impl FnOnce(&mut FilePrefs),
     ) -> Result<()> {
         let f = lock(&self.file);
         if self.stop.load(Ordering::SeqCst) {
@@ -206,7 +234,9 @@ impl Shared {
             (None, None)
         };
         // Audio parameters can briefly disappear while the output is being reconfigured.
-        if enabled && allow_downmix && *active == Some(DIALOGUE_STEREO_DOWNMIX)
+        if enabled
+            && allow_downmix
+            && *active == Some(DIALOGUE_STEREO_DOWNMIX)
             && (source.is_none() || (source.is_some_and(|n| n > 2) && output.is_none()))
         {
             return Ok(());
@@ -225,7 +255,9 @@ impl Shared {
 
     pub(super) fn refresh_dialogue_filter(&self) {
         let f = lock(&self.file);
-        if f.loaded && let Err(e) = self.update_dialogue_filter(true) {
+        if f.loaded
+            && let Err(e) = self.update_dialogue_filter(true)
+        {
             log::warn!("cannot update the dialogue audio filter: {e}");
         }
     }
@@ -257,7 +289,11 @@ impl Shared {
     /// is made as if it were the only audio track.
     pub(super) fn rechoose_subtitle(&self, key: Option<&str>) -> Result<()> {
         let mut tracks = parse_tracks(&self.mpv.get_property_node("track-list")?);
-        let current_audio = self.mpv.get_property_string("aid").ok().and_then(|v| v.parse::<i64>().ok());
+        let current_audio = self
+            .mpv
+            .get_property_string("aid")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok());
         tracks.retain(|t| t.kind != TrackKind::Audio || Some(t.id) == current_audio);
         let prefs = self.file_preferences(key);
         let choice = choose_tracks_with_file_prefs(&tracks, &self.track_prefs(), prefs);
@@ -270,17 +306,26 @@ impl Shared {
         let (generation, detect) = {
             let mut f = lock(&self.file);
             // A replace can remove the playing entry before its queued hook arrives.
-            if self.mpv.get_property_i64("playlist-playing-pos").is_ok_and(|pos| pos < 0) {
+            if self
+                .mpv
+                .get_property_i64("playlist-playing-pos")
+                .is_ok_and(|pos| pos < 0)
+            {
                 return;
             }
             (f.generation, f.detect.take())
         };
-        let detected = detect.and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok()).flatten();
+        let detected = detect
+            .and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok())
+            .flatten();
         let mut f = lock(&self.file);
         if f.generation != generation {
             return;
         }
-        let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        let list = self
+            .mpv
+            .get_property_node("track-list")
+            .unwrap_or(MpvNode::None);
         let insta = f.insta;
         if f.hwdec_resync && !insta.merged {
             f.hwdec_resync = false;
@@ -320,7 +365,9 @@ impl Shared {
             // horizon does not jump and the menu item stays.
             let original_level = v.projection.lenses.and_then(|l| l.level);
             let detected = match (preview.is_some(), detected) {
-                (true, Some(mut d)) if d.kind == crate::video360::projection::ProjectionKind::DualFisheye => {
+                (true, Some(mut d))
+                    if d.kind == crate::video360::projection::ProjectionKind::DualFisheye =>
+                {
                     if let Some(lenses) = d.lenses.as_mut().filter(|l| l.level.is_none()) {
                         lenses.level = original_level;
                     }
@@ -341,9 +388,14 @@ impl Shared {
             (info.video_width, info.video_height) = (w, h);
         }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
-        info.video_rotation = combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
+        info.video_rotation =
+            combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
         // The preview carries on from where the original was; the stored position is not applied.
-        info.resume_position = if preview.is_some() || f.position_carried { None } else { self.apply_resume(key.as_deref(), &info) };
+        info.resume_position = if preview.is_some() || f.position_carried {
+            None
+        } else {
+            self.apply_resume(key.as_deref(), &info)
+        };
         f.key = key;
         f.guard = info.resume_position.map(|s| (s, Instant::now()));
         f.pending = Some(info);

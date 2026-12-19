@@ -63,9 +63,17 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(super) fn new(observer: Arc<dyn CastObserver>, ffmpeg: PathBuf, adapters: Box<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync>) -> Arc<Shared> {
+    pub(super) fn new(
+        observer: Arc<dyn CastObserver>,
+        ffmpeg: PathBuf,
+        adapters: Box<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync>,
+    ) -> Arc<Shared> {
         Arc::new(Shared {
-            state: Mutex::new(State { next_device_id: 1, next_session: 1, ..State::default() }),
+            state: Mutex::new(State {
+                next_device_id: 1,
+                next_session: 1,
+                ..State::default()
+            }),
             observer,
             searching: Arc::new(AtomicBool::new(false)),
             seq: std::sync::atomic::AtomicU64::new(0),
@@ -84,19 +92,32 @@ impl Shared {
         let mut devices: Vec<CastDeviceItem> = state
             .devices
             .iter()
-            .map(|k| CastDeviceItem { id: k.id, name: k.device.name.clone(), model: k.device.model.clone() })
+            .map(|k| CastDeviceItem {
+                id: k.id,
+                name: k.device.name.clone(),
+                model: k.device.model.clone(),
+            })
             .collect();
         devices.sort_by_key(|d| d.name.to_lowercase());
         let session = state.active.as_ref().map(|a| CastSessionInfo {
             device_name: a.device.name.clone(),
-            phase: if a.leaving { CastPhase::Waiting } else { CastPhase::from(a.machine.phase()) },
+            phase: if a.leaving {
+                CastPhase::Waiting
+            } else {
+                CastPhase::from(a.machine.phase())
+            },
             position: a.machine.position(),
             duration: a.machine.duration().unwrap_or(0.0),
             volume: a.volume,
             muted: a.muted_from.is_some(),
             leaving: a.leaving,
         });
-        CastSnapshot { devices, searching: self.searching.load(Ordering::SeqCst), session, seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1 }
+        CastSnapshot {
+            devices,
+            searching: self.searching.load(Ordering::SeqCst),
+            session,
+            seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
+        }
     }
 
     pub(crate) fn snapshot(&self) -> CastSnapshot {
@@ -130,15 +151,21 @@ impl Shared {
         // started (the closure is dropped with it).
         let guard = SearchGuard(Arc::clone(&self.searching));
         let me = Arc::clone(self);
-        let spawned = std::thread::Builder::new().name("lanterna-cast-search".into()).spawn(move || {
-            let adapters = (me.adapters)();
-            log::info!("cast: searching for TVs from {adapters:?}");
-            let (devices, known) = discover(&adapters, &known, true);
-            log::info!("cast: found {} TV(s): {:?}", devices.len(), devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>());
-            // The flag goes before the result, so the snapshot of the result says "not searching".
-            drop(guard);
-            me.on_event(CastEvent::Devices(devices, known));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-cast-search".into())
+            .spawn(move || {
+                let adapters = (me.adapters)();
+                log::info!("cast: searching for TVs from {adapters:?}");
+                let (devices, known) = discover(&adapters, &known, true);
+                log::info!(
+                    "cast: found {} TV(s): {:?}",
+                    devices.len(),
+                    devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>()
+                );
+                // The flag goes before the result, so the snapshot of the result says "not searching".
+                drop(guard);
+                me.on_event(CastEvent::Devices(devices, known));
+            });
         if let Err(e) = spawned {
             log::warn!("cast: cannot start the search thread: {e}");
             return false;
@@ -163,7 +190,8 @@ impl Shared {
         match event {
             CastEvent::Devices(found, known) => {
                 let before = state.devices.len();
-                let (mut next_id, mut devices) = (state.next_device_id, std::mem::take(&mut state.devices));
+                let (mut next_id, mut devices) =
+                    (state.next_device_id, std::mem::take(&mut state.devices));
                 merge_devices(&mut devices, found, now, &mut next_id);
                 state.devices = devices;
                 state.next_device_id = next_id;
@@ -183,18 +211,24 @@ impl Shared {
                 if let Some(active) = current(state, id) {
                     active.machine.started(now);
                     active.started_once = true;
-                    out.notices.extend(plan_notice(&reasons).map(CastNotice::from));
+                    out.notices
+                        .extend(plan_notice(&reasons).map(CastNotice::from));
                     out.changed = true;
                 }
             }
             CastEvent::Failed { id, failure } => {
-                let Some(active) = current(state, id) else { return out };
+                let Some(active) = current(state, id) else {
+                    return out;
+                };
                 if active.leaving {
                     // The user already stopped: the stop's own report ends the cast.
                     return out;
                 }
-                let (resume, position) =
-                    if active.started_once { (CastResume::Pause, active.machine.position()) } else { (CastResume::Restore, 0.0) };
+                let (resume, position) = if active.started_once {
+                    (CastResume::Pause, active.machine.position())
+                } else {
+                    (CastResume::Restore, 0.0)
+                };
                 let notice = match failure {
                     Failure::NoEncoder => CastNotice::NoEncoder,
                     Failure::Other => CastNotice::Failed,
@@ -203,7 +237,9 @@ impl Shared {
                 out.changed = true;
             }
             CastEvent::Tv { id, event } => {
-                let Some(active) = current(state, id) else { return out };
+                let Some(active) = current(state, id) else {
+                    return out;
+                };
                 if active.leaving {
                     return out;
                 }
@@ -212,12 +248,24 @@ impl Shared {
                 out.changed = true;
             }
             CastEvent::Stopped { id, position } => {
-                let Some(active) = current(state, id) else { return out };
+                let Some(active) = current(state, id) else {
+                    return out;
+                };
                 if active.leaving {
                     let pos = position.unwrap_or(active.machine.position());
                     // Playing again, unless it was paused here and the TV was not playing either.
                     let play = !active.was_paused || active.machine.phase() == Phase::Playing;
-                    out.left = self.end_cast(state, if play { CastResume::Play } else { CastResume::Pause }, pos, None, false);
+                    out.left = self.end_cast(
+                        state,
+                        if play {
+                            CastResume::Play
+                        } else {
+                            CastResume::Pause
+                        },
+                        pos,
+                        None,
+                        false,
+                    );
                     out.changed = true;
                 }
             }
@@ -225,21 +273,48 @@ impl Shared {
         out
     }
 
-    pub(super) fn apply_effects(self: &Arc<Self>, state: &mut State, effects: Vec<Effect>, out: &mut Outcome) {
+    pub(super) fn apply_effects(
+        self: &Arc<Self>,
+        state: &mut State,
+        effects: Vec<Effect>,
+        out: &mut Outcome,
+    ) {
         for effect in effects {
-            let Some(active) = state.active.as_ref() else { return };
+            let Some(active) = state.active.as_ref() else {
+                return;
+            };
             let position = active.machine.position();
             let duration = active.machine.duration().unwrap_or(0.0);
-            let leave = |me: &Arc<Self>, state: &mut State, resume, pos, notice| me.end_cast(state, resume, pos, Some(notice), true);
+            let leave = |me: &Arc<Self>, state: &mut State, resume, pos, notice| {
+                me.end_cast(state, resume, pos, Some(notice), true)
+            };
             match effect {
                 Effect::Hint(notice) => out.notices.push(notice.into()),
                 Effect::CommandFailed => out.notices.push(CastNotice::CommandFailed),
                 Effect::Leave(Leave::Ended) => {
-                    out.left = leave(self, state, CastResume::Pause, (duration - 1.0).max(0.0), CastNotice::Ended)
+                    out.left = leave(
+                        self,
+                        state,
+                        CastResume::Pause,
+                        (duration - 1.0).max(0.0),
+                        CastNotice::Ended,
+                    )
                 }
-                Effect::Leave(Leave::StoppedOnTv) => out.left = leave(self, state, CastResume::Pause, position, CastNotice::StoppedOnTv),
-                Effect::Leave(Leave::Lost) => out.left = leave(self, state, CastResume::Pause, position, CastNotice::Lost),
-                Effect::Leave(Leave::LoadFailed) => out.left = leave(self, state, CastResume::Pause, position, CastNotice::Failed),
+                Effect::Leave(Leave::StoppedOnTv) => {
+                    out.left = leave(
+                        self,
+                        state,
+                        CastResume::Pause,
+                        position,
+                        CastNotice::StoppedOnTv,
+                    )
+                }
+                Effect::Leave(Leave::Lost) => {
+                    out.left = leave(self, state, CastResume::Pause, position, CastNotice::Lost)
+                }
+                Effect::Leave(Leave::LoadFailed) => {
+                    out.left = leave(self, state, CastResume::Pause, position, CastNotice::Failed)
+                }
             }
             out.changed = true;
         }
@@ -260,18 +335,33 @@ impl Shared {
             self.stop_in_background(take_controller(&active.slot), active.id, false);
         }
         log::info!("cast: left the cast mode ({resume:?} at {position:.1} s)");
-        Some(CastLeft { resume, position, was_paused: active.was_paused, notice, seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1 })
+        Some(CastLeft {
+            resume,
+            position,
+            was_paused: active.was_paused,
+            notice,
+            seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
+        })
     }
 
     /// Stops the TV and closes the controller on a worker thread. With `report`, tells the window
     /// where the TV was as soon as the stop went out.
-    pub(super) fn stop_in_background(self: &Arc<Self>, controller: Option<Arc<CastController>>, id: u64, report: bool) {
+    pub(super) fn stop_in_background(
+        self: &Arc<Self>,
+        controller: Option<Arc<CastController>>,
+        id: u64,
+        report: bool,
+    ) {
         let me = Arc::clone(self);
-        jobs::stop_in_background(controller, StopTicket::new(&self.stops_in_flight), move |position| {
-            if report {
-                me.on_event(CastEvent::Stopped { id, position });
-            }
-        });
+        jobs::stop_in_background(
+            controller,
+            StopTicket::new(&self.stops_in_flight),
+            move |position| {
+                if report {
+                    me.on_event(CastEvent::Stopped { id, position });
+                }
+            },
+        );
     }
 
     // ------------------------------------------------------------------ ticker
@@ -280,7 +370,9 @@ impl Shared {
     pub(super) fn tick(self: &Arc<Self>, id: u64) -> bool {
         let outcome = {
             let mut state = self.lock();
-            let Some(active) = current(&mut state, id) else { return false };
+            let Some(active) = current(&mut state, id) else {
+                return false;
+            };
             if active.leaving {
                 return true;
             }
@@ -297,4 +389,3 @@ impl Shared {
 pub(super) fn current(state: &mut State, id: u64) -> Option<&mut Active> {
     state.active.as_mut().filter(|a| a.id == id)
 }
-

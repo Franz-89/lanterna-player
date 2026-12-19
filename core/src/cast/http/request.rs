@@ -17,11 +17,17 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
             break;
         }
         if buf.len() > MAX_REQUEST_HEAD {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "request head too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "request head too large",
+            ));
         }
         let n = stream.read(&mut chunk)?;
         if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the request"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "closed before the request",
+            ));
         }
         buf.extend_from_slice(&chunk[..n]);
     }
@@ -29,7 +35,10 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
     let mut lines = text.split("\r\n");
     let mut first = lines.next().unwrap_or("").split_whitespace();
     let (Some(method), Some(target)) = (first.next(), first.next()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "bad request line"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "bad request line",
+        ));
     };
     let path = target.split('?').next().unwrap_or("").to_string();
     let mut range = None;
@@ -40,7 +49,11 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
             range = Some(v.trim().to_string());
         }
     }
-    Ok(Request { method: method.to_string(), path, range })
+    Ok(Request {
+        method: method.to_string(),
+        path,
+        range,
+    })
 }
 
 /// What happened on a connection, for the log line.
@@ -49,7 +62,12 @@ struct Outcome {
     bytes: u64,
 }
 
-pub(super) fn handle_connection(inner: &Arc<Inner>, id: u64, mut stream: TcpStream, peer: SocketAddr) {
+pub(super) fn handle_connection(
+    inner: &Arc<Inner>,
+    id: u64,
+    mut stream: TcpStream,
+    peer: SocketAddr,
+) {
     let started = Instant::now();
     let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
@@ -87,7 +105,12 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
     let head_only = match req.method.as_str() {
         "GET" => false,
         "HEAD" => true,
-        _ => return (simple(stream, 405, &[("Allow", "GET, HEAD".into())]), req.path.clone()),
+        _ => {
+            return (
+                simple(stream, 405, &[("Allow", "GET, HEAD".into())]),
+                req.path.clone(),
+            );
+        }
     };
     let trimmed = req.path.trim_start_matches('/');
     let Some((token, rest)) = trimmed.split_once('/') else {
@@ -111,9 +134,20 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
         }
         let out = match &m.kind {
             MediaKind::File(path) => serve_file(stream, &m, path, head_only, req.range.as_deref()),
-            MediaKind::Live { source, est_len, duration, features } => {
-                serve_live(inner, stream, &m, source, (*est_len, *duration, features), head_only, req.range.as_deref())
-            }
+            MediaKind::Live {
+                source,
+                est_len,
+                duration,
+                features,
+            } => serve_live(
+                inner,
+                stream,
+                &m,
+                source,
+                (*est_len, *duration, features),
+                head_only,
+                req.range.as_deref(),
+            ),
         };
         return (out, rest.to_string());
     }
@@ -128,13 +162,24 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
             if !head_only && stream.write_all(&blob.bytes).is_ok() {
                 sent = blob.bytes.len() as u64;
             }
-            return (Outcome { status: 200, bytes: sent }, rest.to_string());
+            return (
+                Outcome {
+                    status: 200,
+                    bytes: sent,
+                },
+                rest.to_string(),
+            );
         }
     }
     (simple(stream, 404, &[]), rest.to_string())
 }
 
-fn media_headers(m: &Media, features: &str, len: u64, content_range: Option<String>) -> Vec<(&'static str, String)> {
+fn media_headers(
+    m: &Media,
+    features: &str,
+    len: u64,
+    content_range: Option<String>,
+) -> Vec<(&'static str, String)> {
     let mut h = vec![
         ("Content-Type", m.mime.clone()),
         ("Accept-Ranges", "bytes".into()),
@@ -153,7 +198,16 @@ fn media_headers(m: &Media, features: &str, len: u64, content_range: Option<Stri
 
 fn is_disconnect(e: &io::Error) -> bool {
     use io::ErrorKind::*;
-    matches!(e.kind(), BrokenPipe | ConnectionReset | ConnectionAborted | TimedOut | WouldBlock | NotConnected | UnexpectedEof)
+    matches!(
+        e.kind(),
+        BrokenPipe
+            | ConnectionReset
+            | ConnectionAborted
+            | TimedOut
+            | WouldBlock
+            | NotConnected
+            | UnexpectedEof
+    )
 }
 
 /// Copies at most `len` bytes; returns the bytes sent. A client disconnect is normal (debug log).
@@ -184,7 +238,13 @@ fn copy_body(out: &mut TcpStream, reader: &mut dyn Read, len: u64, cancel: &Atom
     sent
 }
 
-fn serve_file(stream: &mut TcpStream, m: &Media, path: &Path, head_only: bool, range: Option<&str>) -> Outcome {
+fn serve_file(
+    stream: &mut TcpStream,
+    m: &Media,
+    path: &Path,
+    head_only: bool,
+    range: Option<&str>,
+) -> Outcome {
     let mut file = match File::open(path) {
         Ok(f) => f,
         Err(e) => {
@@ -200,10 +260,22 @@ fn serve_file(stream: &mut TcpStream, m: &Media, path: &Path, head_only: bool, r
         None => (200, 0, total, None),
         Some(spec) => match resolve_range(spec, total) {
             Some((a, b)) => (206, a, b - a + 1, Some(format!("bytes {a}-{b}/{total}"))),
-            None => return simple(stream, 416, &[("Content-Range", format!("bytes */{total}"))]),
+            None => {
+                return simple(
+                    stream,
+                    416,
+                    &[("Content-Range", format!("bytes */{total}"))],
+                );
+            }
         },
     };
-    if stream.write_all(&build_head(status, &media_headers(m, FEATURES_FILE, len, cr))).is_err() {
+    if stream
+        .write_all(&build_head(
+            status,
+            &media_headers(m, FEATURES_FILE, len, cr),
+        ))
+        .is_err()
+    {
         return Outcome { status, bytes: 0 };
     }
     if head_only || len == 0 || file.seek(SeekFrom::Start(first)).is_err() {
@@ -224,7 +296,11 @@ fn peer_closes_within(stream: &mut TcpStream, grace: Duration, cancel: &AtomicBo
         match stream.peek(&mut probe) {
             Ok(0) => break true,
             Ok(_) => break false, // more data from the TV (pipelined request): not a close
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break true,
         }
@@ -246,15 +322,25 @@ fn serve_live(
     range: Option<&str>,
 ) -> Outcome {
     let Some((start, partial)) = live_start(range.and_then(parse_range), est_len) else {
-        return simple(stream, 416, &[("Content-Range", format!("bytes */{est_len}"))]);
+        return simple(
+            stream,
+            416,
+            &[("Content-Range", format!("bytes */{est_len}"))],
+        );
     };
     let len = est_len - start;
     let (status, cr) = if partial {
-        (206, Some(format!("bytes {start}-{}/{est_len}", est_len - 1)))
+        (
+            206,
+            Some(format!("bytes {start}-{}/{est_len}", est_len - 1)),
+        )
     } else {
         (200, None)
     };
-    if stream.write_all(&build_head(status, &media_headers(m, features, len, cr))).is_err() {
+    if stream
+        .write_all(&build_head(status, &media_headers(m, features, len, cr)))
+        .is_err()
+    {
         return Outcome { status, bytes: 0 };
     }
     // Tail probe: the TV reads the very end of the file to find the duration/index. Answer with the
@@ -268,7 +354,10 @@ fn serve_live(
     let hint = {
         let mut st = lock(&inner.state);
         match st.hint {
-            Some((t, at)) if at.elapsed() < HINT_WINDOW && (!probe_zone || hint_matches(t, duration, est_len, start)) => {
+            Some((t, at))
+                if at.elapsed() < HINT_WINDOW
+                    && (!probe_zone || hint_matches(t, duration, est_len, start)) =>
+            {
                 st.hint.take().map(|(t, at)| (t, at.elapsed()))
             }
             _ => None,
@@ -277,7 +366,9 @@ fn serve_live(
     if probe_zone && hint.is_none() {
         // Probably the end probe: the TV closes it within a moment, so do not start the producer yet.
         if peer_closes_within(stream, PROBE_GRACE, &m.cancel) {
-            log::debug!("cast http: end probe from byte {start} closed by the TV, producer not started");
+            log::debug!(
+                "cast http: end probe from byte {start} closed by the TV, producer not started"
+            );
             return Outcome { status, bytes: 0 };
         }
     }

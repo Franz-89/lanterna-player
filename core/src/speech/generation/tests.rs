@@ -10,7 +10,8 @@ use super::*;
 use crate::speech::srt::Cue;
 
 type ExtractScript<'a> = Box<dyn FnMut(f64, f64) -> Result<Vec<u8>, ExtractError> + 'a>;
-type TranscribeScript<'a> = Box<dyn FnMut(usize, Option<&str>) -> Result<Transcript, SpeechError> + 'a>;
+type TranscribeScript<'a> =
+    Box<dyn FnMut(usize, Option<&str>) -> Result<Transcript, SpeechError> + 'a>;
 
 struct Fake<'a> {
     stop: &'a AtomicBool,
@@ -32,7 +33,11 @@ struct Fake<'a> {
 }
 
 fn speech(text: &str) -> Transcript {
-    Transcript { language: None, language_probability: None, segments: vec![Cue::new(1.0, 2.0, text)] }
+    Transcript {
+        language: None,
+        language_probability: None,
+        segments: vec![Cue::new(1.0, 2.0, text)],
+    }
 }
 
 impl<'a> Fake<'a> {
@@ -66,14 +71,28 @@ impl GenerationRuntime for Fake<'_> {
         self.killed += 1;
     }
 
-    fn extract(&mut self, start: f64, length: f64, timeout: Duration) -> Result<Vec<u8>, ExtractError> {
+    fn extract(
+        &mut self,
+        start: f64,
+        length: f64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, ExtractError> {
         assert_eq!(timeout, EXTRACT_TIMEOUT);
         self.extracted.push((start, start + length));
         (self.extract)(start, length)
     }
 
-    fn transcribe(&mut self, port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> Result<Transcript, SpeechError> {
-        assert_eq!((port, wav, timeout), (4000, &b"wav"[..], TRANSCRIBE_TIMEOUT));
+    fn transcribe(
+        &mut self,
+        port: u16,
+        wav: &[u8],
+        language: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Transcript, SpeechError> {
+        assert_eq!(
+            (port, wav, timeout),
+            (4000, &b"wav"[..], TRANSCRIBE_TIMEOUT)
+        );
         self.languages.push(language.map(str::to_string));
         self.elapsed += self.recognition;
         let index = self.calls;
@@ -111,10 +130,23 @@ impl Setup {
         let media = dir.path().join("film.mkv");
         std::fs::write(&media, b"x").unwrap();
         let subtitles = dir.path().join("subtitles");
-        Setup { dir, media, subtitles, position: AtomicU64::new(0f64.to_bits()), stop: AtomicBool::new(false), feed: Feed::default() }
+        Setup {
+            dir,
+            media,
+            subtitles,
+            position: AtomicU64::new(0f64.to_bits()),
+            stop: AtomicBool::new(false),
+            feed: Feed::default(),
+        }
     }
 
-    fn config<'a>(&'a self, duration: f64, language: Option<&'a str>, model: WhisperModel, feed_run: u64) -> GenerationConfig<'a> {
+    fn config<'a>(
+        &'a self,
+        duration: f64,
+        language: Option<&'a str>,
+        model: WhisperModel,
+        feed_run: u64,
+    ) -> GenerationConfig<'a> {
         GenerationConfig {
             subtitles_dir: &self.subtitles,
             media: &self.media,
@@ -141,7 +173,11 @@ impl Setup {
         SubtitleCache::open(&self.subtitles, &self.key(language), &self.media)
     }
 
-    fn run(&self, config: &GenerationConfig, fake: &mut Fake) -> (GenerationOutcome, Vec<GenerationEvent>) {
+    fn run(
+        &self,
+        config: &GenerationConfig,
+        fake: &mut Fake,
+    ) -> (GenerationOutcome, Vec<GenerationEvent>) {
         let mut events = Vec::new();
         let outcome = run_generation(config, fake, |e| events.push(e));
         (outcome, events)
@@ -156,16 +192,48 @@ fn a_file_is_recognized_chunk_by_chunk_in_order_and_ends_complete() {
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     assert_eq!(fake.extracted, [(0.0, 30.0), (30.0, 60.0), (60.0, 75.0)]);
-    assert_eq!((fake.started, fake.killed), (1, 0), "one server serves the whole run");
-    let progress: Vec<u8> = events.iter().filter_map(|e| if let GenerationEvent::Progress(p) = e { Some(*p) } else { None }).collect();
+    assert_eq!(
+        (fake.started, fake.killed),
+        (1, 0),
+        "one server serves the whole run"
+    );
+    let progress: Vec<u8> = events
+        .iter()
+        .filter_map(|e| {
+            if let GenerationEvent::Progress(p) = e {
+                Some(*p)
+            } else {
+                None
+            }
+        })
+        .collect();
     // The last chunk reaches 100 and the completion mark repeats it.
     assert_eq!(progress, [0, 40, 80, 100, 100]);
-    assert_eq!(events[0], GenerationEvent::Phase(GenerationPhase::Generating));
-    assert_eq!(events[1], GenerationEvent::Progress(0), "the first progress is what the cache already covers");
-    assert!(matches!(events.last(), Some(GenerationEvent::Progress(100))));
+    assert_eq!(
+        events[0],
+        GenerationEvent::Phase(GenerationPhase::Generating)
+    );
+    assert_eq!(
+        events[1],
+        GenerationEvent::Progress(0),
+        "the first progress is what the cache already covers"
+    );
+    assert!(matches!(
+        events.last(),
+        Some(GenerationEvent::Progress(100))
+    ));
     // Progress, then the track, after every chunk that had lines.
-    assert_eq!(events.iter().filter(|e| matches!(e, GenerationEvent::Track { .. })).count(), 3);
-    assert!(matches!(events[2], GenerationEvent::Progress(40)) && matches!(events[3], GenerationEvent::Track { .. }));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, GenerationEvent::Track { .. }))
+            .count(),
+        3
+    );
+    assert!(
+        matches!(events[2], GenerationEvent::Progress(40))
+            && matches!(events[3], GenerationEvent::Track { .. })
+    );
     // The cache holds what was committed, and says it is complete.
     let cache = setup.cache(None);
     assert!(cache.is_complete(75.0) && cache.cues().len() == 3);
@@ -182,7 +250,16 @@ fn the_part_after_the_playback_position_comes_first_then_the_start_of_the_file()
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     // It starts two seconds before the position, and the last chunk of the file is not left as a scrap.
-    assert_eq!(fake.extracted, [(98.0, 120.0), (0.0, 30.0), (30.0, 60.0), (60.0, 90.0), (90.0, 98.0)]);
+    assert_eq!(
+        fake.extracted,
+        [
+            (98.0, 120.0),
+            (0.0, 30.0),
+            (30.0, 60.0),
+            (60.0, 90.0),
+            (90.0, 98.0)
+        ]
+    );
 }
 
 #[test]
@@ -211,14 +288,19 @@ fn a_run_resumes_from_what_the_cache_already_covers() {
     std::fs::create_dir_all(&setup.subtitles).unwrap();
     let mut cache = setup.cache(None);
     cache.set_model("small");
-    cache.add_chunk((0.0, 60.0), vec![Cue::new(1.0, 2.0, "before")]).unwrap();
+    cache
+        .add_chunk((0.0, 60.0), vec![Cue::new(1.0, 2.0, "before")])
+        .unwrap();
     let config = setup.config(90.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     assert_eq!(fake.extracted, [(60.0, 90.0)]);
     assert_eq!(events[1], GenerationEvent::Progress(66));
-    assert!(matches!(events[2], GenerationEvent::Track { .. }), "an existing track is announced at once: {events:?}");
+    assert!(
+        matches!(events[2], GenerationEvent::Track { .. }),
+        "an existing track is announced at once: {events:?}"
+    );
     assert_eq!(setup.cache(None).cues().len(), 2);
 }
 
@@ -227,13 +309,18 @@ fn a_run_that_finds_everything_done_marks_it_complete_without_a_server() {
     let setup = Setup::new();
     std::fs::create_dir_all(&setup.subtitles).unwrap();
     let mut cache = setup.cache(None);
-    cache.add_chunk((0.0, 60.0), vec![Cue::new(1.0, 2.0, "x")]).unwrap();
+    cache
+        .add_chunk((0.0, 60.0), vec![Cue::new(1.0, 2.0, "x")])
+        .unwrap();
     let config = setup.config(60.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     assert_eq!((fake.started, fake.extracted.len()), (0, 0));
-    assert!(matches!(events.last(), Some(GenerationEvent::Progress(100))));
+    assert!(matches!(
+        events.last(),
+        Some(GenerationEvent::Progress(100))
+    ));
 }
 
 #[test]
@@ -249,7 +336,11 @@ fn stopping_while_the_audio_is_extracted_ends_the_run_and_commits_nothing() {
     assert_eq!(outcome, GenerationOutcome::Cancelled);
     assert_eq!(fake.calls, 0);
     assert!(setup.cache(None).covered().is_empty());
-    assert!(!events.iter().any(|e| matches!(e, GenerationEvent::Track { .. })));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, GenerationEvent::Track { .. }))
+    );
 }
 
 #[test]
@@ -261,7 +352,11 @@ fn a_stop_before_the_first_chunk_does_not_even_start_the_server() {
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Cancelled);
     assert_eq!(fake.started, 0);
-    assert_eq!(events.len(), 2, "only the opening phase and progress: {events:?}");
+    assert_eq!(
+        events.len(),
+        2,
+        "only the opening phase and progress: {events:?}"
+    );
 }
 
 #[test]
@@ -276,7 +371,10 @@ fn stopping_while_the_server_recognizes_ends_the_run_even_when_the_request_faile
     });
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Cancelled);
-    assert_eq!(fake.killed, 0, "a cancelled run does not count as a failure to start over");
+    assert_eq!(
+        fake.killed, 0,
+        "a cancelled run does not count as a failure to start over"
+    );
     assert!(setup.cache(None).covered().is_empty());
 }
 
@@ -316,9 +414,16 @@ fn one_failed_recognition_restarts_the_server_and_two_in_a_row_fail_the_run() {
     let mut fake = Fake::new(&setup.stop);
     fake.transcribe = Box::new(|_, _| Err(SpeechError::Timeout));
     let (outcome, _) = setup.run(&config, &mut fake);
-    assert_eq!(outcome, GenerationOutcome::Failed(GenerationFailure::Engine));
+    assert_eq!(
+        outcome,
+        GenerationOutcome::Failed(GenerationFailure::Engine)
+    );
     assert_eq!((fake.started, fake.killed, fake.calls), (2, 1, 2));
-    assert_eq!(fake.extracted, [(0.0, 30.0), (0.0, 30.0)], "the same chunk is tried again");
+    assert_eq!(
+        fake.extracted,
+        [(0.0, 30.0), (0.0, 30.0)],
+        "the same chunk is tried again"
+    );
 }
 
 #[test]
@@ -326,10 +431,20 @@ fn a_success_resets_the_count_of_failures() {
     let setup = Setup::new();
     let config = setup.config(75.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
-    fake.transcribe = Box::new(|index, _| if index % 2 == 0 { Err(SpeechError::Timeout) } else { Ok(speech("hello")) });
+    fake.transcribe = Box::new(|index, _| {
+        if index % 2 == 0 {
+            Err(SpeechError::Timeout)
+        } else {
+            Ok(speech("hello"))
+        }
+    });
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
-    assert_eq!((fake.started, fake.killed), (4, 3), "every failure starts the server again");
+    assert_eq!(
+        (fake.started, fake.killed),
+        (4, 3),
+        "every failure starts the server again"
+    );
     assert_eq!(setup.cache(None).covered(), [(0.0, 75.0)]);
 }
 
@@ -340,7 +455,10 @@ fn a_server_that_does_not_start_fails_or_cancels_the_run_before_any_audio_is_rea
     let mut fake = Fake::new(&setup.stop);
     fake.starts.push_back(Err(StartFailure::Failed));
     let (outcome, _) = setup.run(&config, &mut fake);
-    assert_eq!(outcome, GenerationOutcome::Failed(GenerationFailure::Engine));
+    assert_eq!(
+        outcome,
+        GenerationOutcome::Failed(GenerationFailure::Engine)
+    );
     assert!(fake.extracted.is_empty());
 
     let mut fake = Fake::new(&setup.stop);
@@ -357,7 +475,10 @@ fn an_extraction_that_fails_fails_the_run() {
     let mut fake = Fake::new(&setup.stop);
     fake.extract = Box::new(|_, _| Err(ExtractError::Failed("no audio".into())));
     let (outcome, _) = setup.run(&config, &mut fake);
-    assert_eq!(outcome, GenerationOutcome::Failed(GenerationFailure::Unknown));
+    assert_eq!(
+        outcome,
+        GenerationOutcome::Failed(GenerationFailure::Unknown)
+    );
     assert_eq!(fake.calls, 0);
 }
 
@@ -370,7 +491,10 @@ fn a_silent_chunk_counts_as_done_without_calling_the_server_or_adding_a_track() 
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     assert_eq!((fake.extracted.len(), fake.calls), (2, 0));
-    assert!(!events.iter().any(|e| matches!(e, GenerationEvent::Track { .. } | GenerationEvent::Measured(_))));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        GenerationEvent::Track { .. } | GenerationEvent::Measured(_)
+    )));
     assert!(setup.cache(None).cues().is_empty());
     assert!(setup.cache(None).is_complete(60.0));
 }
@@ -381,15 +505,31 @@ fn the_speed_of_the_accurate_model_is_measured_on_the_second_chunk_only() {
     let config = setup.config(120.0, None, WhisperModel::Turbo, 0);
     let mut fake = Fake::new(&setup.stop);
     let (_, events) = setup.run(&config, &mut fake);
-    let measured: Vec<f64> = events.iter().filter_map(|e| if let GenerationEvent::Measured(r) = e { Some(*r) } else { None }).collect();
+    let measured: Vec<f64> = events
+        .iter()
+        .filter_map(|e| {
+            if let GenerationEvent::Measured(r) = e {
+                Some(*r)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(measured, [6.0], "30 s of audio in 5 s of recognition");
-    assert_eq!(setup.cache(None).model(), WhisperModel::Turbo.component().id);
+    assert_eq!(
+        setup.cache(None).model(),
+        WhisperModel::Turbo.component().id
+    );
 
     let setup = Setup::new();
     let config = setup.config(120.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
     let (_, events) = setup.run(&config, &mut fake);
-    assert!(!events.iter().any(|e| matches!(e, GenerationEvent::Measured(_))));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, GenerationEvent::Measured(_)))
+    );
 }
 
 #[test]
@@ -397,10 +537,22 @@ fn silent_chunks_and_failures_do_not_count_toward_the_measurement() {
     let setup = Setup::new();
     let config = setup.config(120.0, None, WhisperModel::Turbo, 0);
     let mut fake = Fake::new(&setup.stop);
-    fake.extract = Box::new(|start, _| if start == 0.0 { Err(ExtractError::Empty) } else { Ok(b"wav".to_vec()) });
+    fake.extract = Box::new(|start, _| {
+        if start == 0.0 {
+            Err(ExtractError::Empty)
+        } else {
+            Ok(b"wav".to_vec())
+        }
+    });
     let (_, events) = setup.run(&config, &mut fake);
-    let measured = events.iter().filter(|e| matches!(e, GenerationEvent::Measured(_))).count();
-    assert_eq!(measured, 1, "the second recognized chunk is the third one extracted");
+    let measured = events
+        .iter()
+        .filter(|e| matches!(e, GenerationEvent::Measured(_)))
+        .count();
+    assert_eq!(
+        measured, 1,
+        "the second recognized chunk is the third one extracted"
+    );
     assert_eq!(fake.calls, 3);
 }
 
@@ -411,9 +563,15 @@ fn a_language_the_user_fixed_is_used_and_locked_from_the_first_chunk() {
     let mut fake = Fake::new(&setup.stop);
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
-    assert_eq!(fake.languages, [Some("it".to_string()), Some("it".to_string())]);
+    assert_eq!(
+        fake.languages,
+        [Some("it".to_string()), Some("it".to_string())]
+    );
     assert_eq!(setup.cache(Some("it")).locked_language(), Some("it"));
-    assert!(setup.cache(None).cues().is_empty(), "the entry of a fixed language is another entry");
+    assert!(
+        setup.cache(None).cues().is_empty(),
+        "the entry of a fixed language is another entry"
+    );
 }
 
 #[test]
@@ -431,7 +589,11 @@ fn a_detected_language_is_used_only_once_enough_chunks_agree() {
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);
     let asked: Vec<Option<&str>> = fake.languages.iter().map(Option::as_deref).collect();
-    assert_eq!(&asked[..3], [None, None, None], "detection until the votes agree");
+    assert_eq!(
+        &asked[..3],
+        [None, None, None],
+        "detection until the votes agree"
+    );
     assert!(asked[3..].iter().all(|l| *l == Some("fr")), "{asked:?}");
     assert_eq!(setup.cache(None).locked_language(), Some("fr"));
 }
@@ -442,7 +604,11 @@ fn an_unsure_language_never_settles() {
     let config = setup.config(150.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
     fake.transcribe = Box::new(|_, _| {
-        Ok(Transcript { language: Some("fr".into()), language_probability: Some(0.2), segments: vec![Cue::new(1.0, 2.0, "une phrase assez longue pour compter")] })
+        Ok(Transcript {
+            language: Some("fr".into()),
+            language_probability: Some(0.2),
+            segments: vec![Cue::new(1.0, 2.0, "une phrase assez longue pour compter")],
+        })
     });
     let (_, _) = setup.run(&config, &mut fake);
     assert!(fake.languages.iter().all(Option::is_none));
@@ -458,7 +624,11 @@ fn every_committed_chunk_tells_the_feed() {
     let mut fake = Fake::new(&setup.stop);
     let _ = setup.run(&config, &mut fake);
     // Three chunks and the completion mark each grow the feed; the entry call is one more change.
-    assert!(setup.feed.version() >= before + 4, "{} vs {before}", setup.feed.version());
+    assert!(
+        setup.feed.version() >= before + 4,
+        "{} vs {before}",
+        setup.feed.version()
+    );
     assert!(setup.feed.active_for(&setup.key(None)));
 }
 
@@ -472,9 +642,19 @@ fn with_nothing_to_plan_the_run_waits_and_naps_until_it_is_stopped() {
     let (outcome, events) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Cancelled);
     assert_eq!(fake.naps, 4);
-    let waiting = events.iter().filter(|e| **e == GenerationEvent::Phase(GenerationPhase::Waiting)).count();
-    assert_eq!(waiting, 1, "the waiting phase is announced once: {events:?}");
-    assert_eq!((fake.started, fake.killed), (0, 0), "no server was running, so none is stopped");
+    let waiting = events
+        .iter()
+        .filter(|e| **e == GenerationEvent::Phase(GenerationPhase::Waiting))
+        .count();
+    assert_eq!(
+        waiting, 1,
+        "the waiting phase is announced once: {events:?}"
+    );
+    assert_eq!(
+        (fake.started, fake.killed),
+        (0, 0),
+        "no server was running, so none is stopped"
+    );
 }
 
 #[test]
@@ -484,7 +664,10 @@ fn a_cache_key_that_cannot_be_made_fails_the_run_as_unknown() {
     let config = setup.config(75.0, None, WhisperModel::Small, 0);
     let mut fake = Fake::new(&setup.stop);
     let (outcome, events) = setup.run(&config, &mut fake);
-    assert_eq!(outcome, GenerationOutcome::Failed(GenerationFailure::Unknown));
+    assert_eq!(
+        outcome,
+        GenerationOutcome::Failed(GenerationFailure::Unknown)
+    );
     assert!(events.is_empty());
 }
 
@@ -506,7 +689,13 @@ fn the_cache_files_keep_their_names_and_keys() {
     let mut fake = Fake::new(&setup.stop);
     let _ = setup.run(&config, &mut fake);
     let key = cache_key_for_file(&setup.media, 0, "auto").unwrap();
-    assert!(setup.subtitles.join(format!("{key}.srt")).is_file(), "{:?}", std::fs::read_dir(&setup.subtitles).unwrap().collect::<Vec<_>>());
+    assert!(
+        setup.subtitles.join(format!("{key}.srt")).is_file(),
+        "{:?}",
+        std::fs::read_dir(&setup.subtitles)
+            .unwrap()
+            .collect::<Vec<_>>()
+    );
     assert!(setup.subtitles.join(format!("{key}.json")).is_file());
 }
 
@@ -514,57 +703,159 @@ fn the_cache_files_keep_their_names_and_keys() {
 fn waiting_for_a_server_ends_when_it_answers() {
     let stop = AtomicBool::new(false);
     let mut asked = 0;
-    let ready = await_ready(&stop, Duration::from_secs(5), || { asked += 1; asked == 3 }, || false, true);
+    let ready = await_ready(
+        &stop,
+        Duration::from_secs(5),
+        || {
+            asked += 1;
+            asked == 3
+        },
+        || false,
+        true,
+    );
     assert_eq!((ready, asked), (Ok(()), 3));
 }
 
 #[test]
 fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
     let stop = AtomicBool::new(false);
-    assert_eq!(await_ready(&stop, Duration::from_secs(5), || false, || true, true), Err((StartFailure::Failed, true)));
-    assert_eq!(await_ready(&stop, Duration::ZERO, || false, || false, true), Err((StartFailure::Failed, false)), "timed out, not quit");
+    assert_eq!(
+        await_ready(&stop, Duration::from_secs(5), || false, || true, true),
+        Err((StartFailure::Failed, true))
+    );
+    assert_eq!(
+        await_ready(&stop, Duration::ZERO, || false, || false, true),
+        Err((StartFailure::Failed, false)),
+        "timed out, not quit"
+    );
     stop.store(true, Ordering::SeqCst);
-    assert_eq!(await_ready(&stop, Duration::from_secs(5), || true, || false, true), Err((StartFailure::Cancelled, false)));
+    assert_eq!(
+        await_ready(&stop, Duration::from_secs(5), || true, || false, true),
+        Err((StartFailure::Cancelled, false))
+    );
     let stop = AtomicBool::new(false);
-    let result = await_ready(&stop, Duration::from_secs(5), || false, || { stop.store(true, Ordering::SeqCst); true }, true);
-    assert_eq!(result, Err((StartFailure::Cancelled, false)), "a server that quit because it was stopped is a cancel");
+    let result = await_ready(
+        &stop,
+        Duration::from_secs(5),
+        || false,
+        || {
+            stop.store(true, Ordering::SeqCst);
+            true
+        },
+        true,
+    );
+    assert_eq!(
+        result,
+        Err((StartFailure::Cancelled, false)),
+        "a server that quit because it was stopped is a cancel"
+    );
 }
 
 #[test]
 fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
     let setup = Setup::new();
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 0, None), None, "no folder yet");
+    assert_eq!(
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
+        None,
+        "no folder yet"
+    );
     std::fs::create_dir_all(&setup.subtitles).unwrap();
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 0, None), None, "no entry yet");
+    assert_eq!(
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
+        None,
+        "no entry yet"
+    );
     let mut cache = setup.cache(None);
     cache.set_model("m");
     cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 0, None), None, "an entry without lines");
+    assert_eq!(
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
+        None,
+        "an entry without lines"
+    );
     cache.lock_language("it");
-    cache.add_chunk((30.0, 60.0), vec![Cue::new(1.0, 2.0, "Ciao")]).unwrap();
+    cache
+        .add_chunk((30.0, 60.0), vec![Cue::new(1.0, 2.0, "Ciao")])
+        .unwrap();
     let found = lookup_generation_cache(&setup.subtitles, &setup.media, 0, None).unwrap();
     assert_eq!(found.language.as_deref(), Some("it"));
     assert_eq!(found.srt, cache.srt_path());
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 1, None), None, "another audio track");
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en")), None, "another spoken language");
-    assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.dir.path().join("none.mkv"), 0, None), None, "a file that is gone");
+    assert_eq!(
+        lookup_generation_cache(&setup.subtitles, &setup.media, 1, None),
+        None,
+        "another audio track"
+    );
+    assert_eq!(
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en")),
+        None,
+        "another spoken language"
+    );
+    assert_eq!(
+        lookup_generation_cache(
+            &setup.subtitles,
+            &setup.dir.path().join("none.mkv"),
+            0,
+            None
+        ),
+        None,
+        "a file that is gone"
+    );
 }
 
 #[test]
-fn a_server_that_timed_out_or_quit_is_asked_about_its_exit_once_unless_the_app_wants_a_second_look() {
+fn a_server_that_timed_out_or_quit_is_asked_about_its_exit_once_unless_the_app_wants_a_second_look()
+{
     // Windows: the check waits behind the slot's lock, so a failed start takes it once.
     for (recheck, calls) in [(false, 1), (true, 2)] {
         let stop = AtomicBool::new(false);
         let mut asked = 0;
-        let result = await_ready(&stop, Duration::from_secs(5), || false, || { asked += 1; true }, recheck);
-        assert_eq!((result, asked), (Err((StartFailure::Failed, true)), calls), "recheck {recheck}");
+        let result = await_ready(
+            &stop,
+            Duration::from_secs(5),
+            || false,
+            || {
+                asked += 1;
+                true
+            },
+            recheck,
+        );
+        assert_eq!(
+            (result, asked),
+            (Err((StartFailure::Failed, true)), calls),
+            "recheck {recheck}"
+        );
         let mut asked = 0;
-        let result = await_ready(&stop, Duration::ZERO, || false, || { asked += 1; false }, recheck);
-        assert_eq!((result, asked), (Err((StartFailure::Failed, false)), if recheck { 2 } else { 1 }));
+        let result = await_ready(
+            &stop,
+            Duration::ZERO,
+            || false,
+            || {
+                asked += 1;
+                false
+            },
+            recheck,
+        );
+        assert_eq!(
+            (result, asked),
+            (
+                Err((StartFailure::Failed, false)),
+                if recheck { 2 } else { 1 }
+            )
+        );
     }
     // A cancel that arrives while the check waits gives the cancel, with the same single check.
     let stop = AtomicBool::new(false);
     let mut asked = 0;
-    let result = await_ready(&stop, Duration::from_secs(5), || false, || { asked += 1; stop.store(true, Ordering::SeqCst); true }, false);
+    let result = await_ready(
+        &stop,
+        Duration::from_secs(5),
+        || false,
+        || {
+            asked += 1;
+            stop.store(true, Ordering::SeqCst);
+            true
+        },
+        false,
+    );
     assert_eq!((result, asked), (Err((StartFailure::Cancelled, false)), 1));
 }

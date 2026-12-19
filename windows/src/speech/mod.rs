@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod auto_translate_ui;
 pub mod credential;
 pub mod speech_ui;
 pub mod translate_ui;
-pub mod auto_translate_ui;
 
 pub mod auto;
 pub mod gpu;
@@ -83,34 +83,82 @@ pub enum TOutcome {
 /// What the translation thread tells the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranslateEvent {
-    Phase { session: u64, phase: TPhase },
-    Progress { session: u64, percent: u8 },
+    Phase {
+        session: u64,
+        phase: TPhase,
+    },
+    Progress {
+        session: u64,
+        percent: u8,
+    },
     /// Hardware facts (GPU and CPU), probed on a worker thread. `definitive` is false while the graphics
     /// card enumeration only failed in a way that is worth retrying.
-    Hardware { hardware: Arc<gpu::Hardware>, definitive: bool },
+    Hardware {
+        hardware: Arc<gpu::Hardware>,
+        definitive: bool,
+    },
     /// The processor calibration of `session` begins.
-    Calibrating { session: u64 },
+    Calibrating {
+        session: u64,
+    },
     /// Processor calibration completed for `session`; `check` is `None` when it was aborted. A debug-overridden
     /// verdict (`persist` false) is kept for the session only.
-    Calibrated { session: u64, check: Option<lanterna_core::speech::CpuCheck>, persist: bool },
+    Calibrated {
+        session: u64,
+        check: Option<lanterna_core::speech::CpuCheck>,
+        persist: bool,
+    },
     /// Translation model files changed on disk (legacy cleanup or slow model deletion).
     ModelsChanged,
     /// The ranges the translation cache entry covers now.
-    Covered { session: u64, ranges: Vec<(f64, f64)> },
-    LookupAbandoned { request: u64 },
+    Covered {
+        session: u64,
+        ranges: Vec<(f64, f64)>,
+    },
+    LookupAbandoned {
+        request: u64,
+    },
     /// A miss also releases the question waiting on this lookup.
-    Cached { request: u64, path: String, srt: Option<PathBuf>, complete: bool, target: String },
+    Cached {
+        request: u64,
+        path: String,
+        srt: Option<PathBuf>,
+        complete: bool,
+        target: String,
+    },
     /// Model installation check runs off the window thread.
-    Readiness { request: u64, model: lanterna_core::speech::TranslationModel, missing: bool },
+    Readiness {
+        request: u64,
+        model: lanterna_core::speech::TranslationModel,
+        missing: bool,
+    },
     /// The answer to the automatic translation question for this file.
-    AutoAnswer { path: String, yes: bool, never: bool, withdrawn: bool },
+    AutoAnswer {
+        path: String,
+        yes: bool,
+        never: bool,
+        withdrawn: bool,
+    },
     /// The translated SRT has (new) lines: add it as a track, or replace it.
-    Track { session: u64, srt: PathBuf },
+    Track {
+        session: u64,
+        srt: PathBuf,
+    },
     /// `sub-add` ran for the translated SRT of the file at `path`, loaded as number `file`.
-    TrackAdded { path: String, file: u64, id: Option<i64> },
-    Finished { session: u64, outcome: TOutcome },
+    TrackAdded {
+        path: String,
+        file: u64,
+        id: Option<i64>,
+    },
+    Finished {
+        session: u64,
+        outcome: TOutcome,
+    },
     /// The player says which stream the subtitle to translate is.
-    Source { session: u64, source: Result<(lanterna_core::speech::source::TrackSource, String), String> },
+    Source {
+        session: u64,
+        source: Result<(lanterna_core::speech::source::TrackSource, String), String>,
+    },
 }
 
 /// Why a run failed, in the words the user gets.
@@ -144,17 +192,42 @@ pub enum Outcome {
 /// What the threads tell the window. `session` identifies a run; events of an old one are ignored.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
-    Phase { session: u64, phase: Phase },
-    Progress { session: u64, percent: u8 },
+    Phase {
+        session: u64,
+        phase: Phase,
+    },
+    Progress {
+        session: u64,
+        percent: u8,
+    },
     /// The SRT has (new) lines: add it as a track, or reload it.
-    Track { session: u64, srt: PathBuf, language: Option<String> },
+    Track {
+        session: u64,
+        srt: PathBuf,
+        language: Option<String>,
+    },
     /// Speed of the turbo model on this PC, in times real time.
-    Measured { session: u64, rtf: f64 },
-    Finished { session: u64, outcome: Outcome },
+    Measured {
+        session: u64,
+        rtf: f64,
+    },
+    Finished {
+        session: u64,
+        outcome: Outcome,
+    },
     /// A file that was opened has generated subtitles from before, made from its audio stream `audio_index`.
-    Cached { path: String, srt: PathBuf, language: Option<String>, audio_index: u32 },
+    Cached {
+        path: String,
+        srt: PathBuf,
+        language: Option<String>,
+        audio_index: u32,
+    },
     /// `sub-add` ran for the SRT of the file at `path`, loaded as number `file`; `id` is the track it got.
-    TrackAdded { path: String, file: u64, id: Option<i64> },
+    TrackAdded {
+        path: String,
+        file: u64,
+        id: Option<i64>,
+    },
     /// The delete dialog closed: `None` the user said no, else whether the models are gone.
     ModelsDeleted(Option<bool>),
 }
@@ -179,8 +252,16 @@ impl Dirs {
             _ if debug_profile => data_dir.join("models"),
             _ => lanterna_core::speech::default_models_dir(),
         };
-        let subtitles = if debug_profile { data_dir.join("subtitles") } else { lanterna_core::speech::default_subtitles_dir() };
-        Dirs { models, subtitles, data: data_dir.to_path_buf() }
+        let subtitles = if debug_profile {
+            data_dir.join("subtitles")
+        } else {
+            lanterna_core::speech::default_subtitles_dir()
+        };
+        Dirs {
+            models,
+            subtitles,
+            data: data_dir.to_path_buf(),
+        }
     }
 }
 

@@ -13,20 +13,44 @@ http-get:*:video/mp4:*,http-get:*:video/x-matroska:*,http-get:*:audio/x-ogg:*,ht
 http-get:*:video/x-msvideo:*,http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=AVC_TS_NA_T";
 
 pub(crate) fn lg() -> DeviceProfile {
-    DeviceProfile::for_model("LG Electronics", "OLED55C31LA", "LG webOSTV DLNA", "Linux/4.4 UPnP/1.0 webOS/4.0", LG_SINK)
+    DeviceProfile::for_model(
+        "LG Electronics",
+        "OLED55C31LA",
+        "LG webOSTV DLNA",
+        "Linux/4.4 UPnP/1.0 webOS/4.0",
+        LG_SINK,
+    )
 }
 
 #[test]
 fn protocol_info_profile_is_conservative() {
     let p = DeviceProfile::from_protocol_info(LG_SINK);
-    for c in [Container::Mp4, Container::Matroska, Container::MpegTs, Container::Avi, Container::Asf, Container::Mpeg] {
+    for c in [
+        Container::Mp4,
+        Container::Matroska,
+        Container::MpegTs,
+        Container::Avi,
+        Container::Asf,
+        Container::Mpeg,
+    ] {
         assert!(p.containers.contains(&c), "{c:?}");
     }
     assert!(!p.containers.contains(&Container::WebM));
-    assert!(p.audio.contains(&AudioCodec::Aac) && p.audio.contains(&AudioCodec::Mp3) && p.audio.contains(&AudioCodec::Ac3));
+    assert!(
+        p.audio.contains(&AudioCodec::Aac)
+            && p.audio.contains(&AudioCodec::Mp3)
+            && p.audio.contains(&AudioCodec::Ac3)
+    );
     assert!(!p.audio.contains(&AudioCodec::Dts));
     assert_eq!(p.video.len(), 1);
-    assert_eq!((p.video[0].max_width, p.video[0].max_height, p.video[0].max_bit_depth), (1920, 1080, 8));
+    assert_eq!(
+        (
+            p.video[0].max_width,
+            p.video[0].max_height,
+            p.video[0].max_bit_depth
+        ),
+        (1920, 1080, 8)
+    );
     assert_eq!(p.remux_container, Container::MpegTs);
     assert_eq!(p.max_channels, 6);
 }
@@ -52,7 +76,13 @@ fn protocol_info_audio_mime_types_give_audio_containers() {
         assert!(p.containers.contains(&c), "{mime} -> {c:?}");
     }
     let lg = DeviceProfile::from_protocol_info(LG_SINK);
-    for c in [Container::Mp3, Container::Flac, Container::Wav, Container::Aac, Container::Ogg] {
+    for c in [
+        Container::Mp3,
+        Container::Flac,
+        Container::Wav,
+        Container::Aac,
+        Container::Ogg,
+    ] {
         assert!(lg.containers.contains(&c), "{c:?}");
         assert!(super::tests::lg().containers.contains(&c), "table {c:?}");
     }
@@ -87,7 +117,13 @@ fn lg_model_year_and_dts() {
     assert_eq!(lg_model_year("43UQ75006LF"), None);
     let old = DeviceProfile::for_model("LG Electronics", "OLED55C11LB", "LG webOSTV", "", LG_SINK);
     assert!(!old.audio.contains(&AudioCodec::Dts) && old.audio.contains(&AudioCodec::Ac3));
-    let unknown_year = DeviceProfile::for_model("LG Electronics Inc.", "43UQ75006LF", "LG webOSTV", "", LG_SINK);
+    let unknown_year = DeviceProfile::for_model(
+        "LG Electronics Inc.",
+        "43UQ75006LF",
+        "LG webOSTV",
+        "",
+        LG_SINK,
+    );
     assert!(unknown_year.audio.contains(&AudioCodec::Dts));
 }
 

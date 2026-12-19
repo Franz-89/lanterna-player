@@ -31,14 +31,31 @@ fn vertical_drag_uses_the_vertical_field_of_view() {
 #[test]
 fn release_velocity_comes_from_the_last_moments() {
     // 2 degrees every 10 ms = 200 degrees per second to the right
-    let samples: Vec<Sample> = (0..10).map(|i| Sample { t: f64::from(i) * 0.01, dyaw: 2.0, dpitch: 0.0 }).collect();
+    let samples: Vec<Sample> = (0..10)
+        .map(|i| Sample {
+            t: f64::from(i) * 0.01,
+            dyaw: 2.0,
+            dpitch: 0.0,
+        })
+        .collect();
     let v = Inertia::from_release(&samples, 0.095).expect("moving");
     assert!((v.vyaw - 200.0).abs() < 1.0, "{v:?}");
     assert!(v.vpitch.abs() < 1e-9);
     // a pause before the release leaves no inertia
     assert_eq!(Inertia::from_release(&samples, 0.5), None);
     // too little movement
-    let slow = [Sample { t: 0.0, dyaw: 0.01, dpitch: 0.0 }, Sample { t: 0.02, dyaw: 0.01, dpitch: 0.0 }];
+    let slow = [
+        Sample {
+            t: 0.0,
+            dyaw: 0.01,
+            dpitch: 0.0,
+        },
+        Sample {
+            t: 0.02,
+            dyaw: 0.01,
+            dpitch: 0.0,
+        },
+    ];
     assert_eq!(Inertia::from_release(&slow, 0.03), None);
     assert_eq!(Inertia::from_release(&[], 0.0), None);
     // one sample is not enough to tell a speed
@@ -47,20 +64,38 @@ fn release_velocity_comes_from_the_last_moments() {
 
 #[test]
 fn release_velocity_is_capped() {
-    let fast: Vec<Sample> = (0..6).map(|i| Sample { t: f64::from(i) * 0.01, dyaw: 50.0, dpitch: 0.0 }).collect();
+    let fast: Vec<Sample> = (0..6)
+        .map(|i| Sample {
+            t: f64::from(i) * 0.01,
+            dyaw: 50.0,
+            dpitch: 0.0,
+        })
+        .collect();
     let v = Inertia::from_release(&fast, 0.05).unwrap();
     assert!(close(v.speed(), INERTIA_MAX));
 }
 
 #[test]
 fn inertia_decays_exponentially_and_stops() {
-    let mut v = Inertia { vyaw: 120.0, vpitch: 0.0 };
+    let mut v = Inertia {
+        vyaw: 120.0,
+        vpitch: 0.0,
+    };
     let (d, _) = v.step(0.1);
     let k = (-0.1 / INERTIA_TAU).exp();
     assert!(close(v.vyaw, 120.0 * k), "{}", v.vyaw);
     assert!(close(d, 120.0 * INERTIA_TAU * (1.0 - k)));
     // total distance is v0 * tau however it is sliced into frames
-    let (mut a, mut b) = (Inertia { vyaw: 120.0, vpitch: 60.0 }, Inertia { vyaw: 120.0, vpitch: 60.0 });
+    let (mut a, mut b) = (
+        Inertia {
+            vyaw: 120.0,
+            vpitch: 60.0,
+        },
+        Inertia {
+            vyaw: 120.0,
+            vpitch: 60.0,
+        },
+    );
     let (mut ya, mut yb) = (0.0, 0.0);
     for _ in 0..200 {
         ya += a.step(0.016).0;
@@ -70,7 +105,10 @@ fn inertia_decays_exponentially_and_stops() {
     }
     assert!((ya - yb).abs() < 0.01, "{ya} {yb}");
     assert!((ya - 120.0 * INERTIA_TAU).abs() < 0.1, "{ya}");
-    let mut c = Inertia { vyaw: 300.0, vpitch: 0.0 };
+    let mut c = Inertia {
+        vyaw: 300.0,
+        vpitch: 0.0,
+    };
     let mut steps = 0;
     while c.is_moving() {
         c.step(0.016);
@@ -78,20 +116,36 @@ fn inertia_decays_exponentially_and_stops() {
         assert!(steps < 1000);
     }
     let secs = f64::from(steps) * 0.016;
-    assert!((secs - INERTIA_TAU * (300.0f64 / INERTIA_STOP).ln()).abs() < 0.05, "{secs}");
+    assert!(
+        (secs - INERTIA_TAU * (300.0f64 / INERTIA_STOP).ln()).abs() < 0.05,
+        "{secs}"
+    );
 }
 
 #[test]
 fn a_long_frame_does_not_overshoot() {
-    let mut v = Inertia { vyaw: 100.0, vpitch: 0.0 };
+    let mut v = Inertia {
+        vyaw: 100.0,
+        vpitch: 0.0,
+    };
     let (d, _) = v.step(5.0);
     assert!(d < 100.0 * INERTIA_TAU * 0.3 + 1.0, "{d}");
 }
 
 #[test]
 fn view_interpolation_takes_the_short_way() {
-    let from = ViewState { yaw: 170.0, pitch: 40.0, roll: 0.0, fov: 50.0 };
-    let to = ViewState { yaw: -170.0, pitch: 0.0, roll: 0.0, fov: 90.0 };
+    let from = ViewState {
+        yaw: 170.0,
+        pitch: 40.0,
+        roll: 0.0,
+        fov: 50.0,
+    };
+    let to = ViewState {
+        yaw: -170.0,
+        pitch: 0.0,
+        roll: 0.0,
+        fov: 90.0,
+    };
     let mid = lerp_view(&from, &to, 0.5);
     assert!(close(mid.yaw.abs(), 180.0), "{}", mid.yaw);
     assert!(close(mid.pitch, 20.0) && close(mid.fov, 70.0));

@@ -74,7 +74,11 @@ pub fn text(key: Key) -> &'static str {
 
 /// The text of `key` with every `{name}` replaced by its value in `values`.
 pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
-    lanterna_core::common::text::format_template(text(key), values, lanterna_core::common::text::TemplateMode::Sequential)
+    lanterna_core::common::text::format_template(
+        text(key),
+        values,
+        lanterna_core::common::text::TemplateMode::Sequential,
+    )
 }
 
 #[cfg(test)]

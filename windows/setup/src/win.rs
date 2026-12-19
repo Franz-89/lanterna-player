@@ -7,18 +7,22 @@ use lanterna_kit::platform::com::Apartment as ComApartment;
 use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, WIN32_ERROR};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
-    CoTaskMemFree, IPersistFile};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoTaskMemFree, IPersistFile,
+};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED,
-    SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
+use windows::Win32::UI::Shell::{
+    IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
+    SHGetKnownFolderPath, ShellLink,
+};
 use windows::core::{GUID, Interface, PCWSTR};
 
 use crate::Registry;
 
 // System.AppUserModel.ID, as defined in the Windows property system.
 const APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
-    fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5,
+    fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+    pid: 5,
 };
 
 pub(crate) fn wide(value: impl AsRef<OsStr>) -> io::Result<Vec<u16>> {
@@ -47,7 +51,10 @@ pub fn random_id() -> io::Result<String> {
     // BCrypt writes exactly the length of the supplied buffer.
     let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     if status.0 < 0 {
-        return Err(io::Error::other(format!("BCryptGenRandom failed: {:#x}", status.0)));
+        return Err(io::Error::other(format!(
+            "BCryptGenRandom failed: {:#x}",
+            status.0
+        )));
     }
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
@@ -72,7 +79,9 @@ pub(crate) struct Apartment(#[allow(dead_code, reason = "held for its drop")] Co
 
 impl Apartment {
     pub(crate) fn enter() -> io::Result<Self> {
-        ComApartment::enter(COINIT_APARTMENTTHREADED).map(Self).map_err(com_error)
+        ComApartment::enter(COINIT_APARTMENTTHREADED)
+            .map(Self)
+            .map_err(com_error)
     }
 }
 
@@ -83,13 +92,17 @@ pub(crate) fn save_shortcut(path: &Path, install_dir: &Path) -> io::Result<()> {
     let _apartment = Apartment::enter()?;
     // The shell link and its interfaces stay in this apartment. All path buffers are NUL-terminated.
     unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(com_error)?;
+        let link: IShellLinkW =
+            CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(com_error)?;
         link.SetPath(PCWSTR(target.as_ptr())).map_err(com_error)?;
-        link.SetWorkingDirectory(PCWSTR(work_dir.as_ptr())).map_err(com_error)?;
+        link.SetWorkingDirectory(PCWSTR(work_dir.as_ptr()))
+            .map_err(com_error)?;
         let store: IPropertyStore = link.cast().map_err(com_error)?;
         // The PROPVARIANT owns its string and frees it on drop. SetValue copies it.
         let value = PROPVARIANT::from("Lanterna.Player");
-        store.SetValue(&APP_USER_MODEL_ID, &value).map_err(com_error)?;
+        store
+            .SetValue(&APP_USER_MODEL_ID, &value)
+            .map_err(com_error)?;
         store.Commit().map_err(com_error)?;
         let persist: IPersistFile = link.cast().map_err(com_error)?;
         persist.Save(PCWSTR(dest.as_ptr()), true).map_err(com_error)

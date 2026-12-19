@@ -145,7 +145,8 @@ impl Machine {
     }
 
     fn near_end(&self) -> bool {
-        self.duration.is_some_and(|d| d > 0.0 && self.position >= d - END_MARGIN_SECS)
+        self.duration
+            .is_some_and(|d| d > 0.0 && self.position >= d - END_MARGIN_SECS)
     }
 
     fn leave(&mut self, why: Leave) -> Vec<Effect> {
@@ -162,7 +163,11 @@ impl Machine {
                 self.poll_errors = 0;
                 match state {
                     TransportState::Playing | TransportState::Paused => {
-                        self.phase = if state == TransportState::Playing { Phase::Playing } else { Phase::Paused };
+                        self.phase = if state == TransportState::Playing {
+                            Phase::Playing
+                        } else {
+                            Phase::Paused
+                        };
                         self.saw_playing = true;
                         self.reloading = false;
                         self.waiting_since = None;
@@ -209,10 +214,16 @@ impl Machine {
             }
             Tv::Error(CommandKind::Poll) => {
                 self.poll_errors += 1;
-                if self.poll_errors >= POLL_ERRORS_TO_LOSE { self.leave(Leave::Lost) } else { Vec::new() }
+                if self.poll_errors >= POLL_ERRORS_TO_LOSE {
+                    self.leave(Leave::Lost)
+                } else {
+                    Vec::new()
+                }
             }
             Tv::Error(CommandKind::Load) => self.leave(Leave::LoadFailed),
-            Tv::Error(CommandKind::Play | CommandKind::Pause | CommandKind::Seek) => vec![Effect::CommandFailed],
+            Tv::Error(CommandKind::Play | CommandKind::Pause | CommandKind::Seek) => {
+                vec![Effect::CommandFailed]
+            }
             Tv::Error(CommandKind::Stop | CommandKind::SetVolume) => Vec::new(),
             Tv::SubtitleUnavailable => vec![Effect::Hint(Notice::SubtitleUnavailable)],
             Tv::NoConnection => {
@@ -231,12 +242,17 @@ impl Machine {
         }
         if !self.saw_playing
             && !self.accept_hint_shown
-            && self.waiting_since.is_some_and(|t| now.saturating_duration_since(t) >= ACCEPT_HINT_AFTER)
+            && self
+                .waiting_since
+                .is_some_and(|t| now.saturating_duration_since(t) >= ACCEPT_HINT_AFTER)
         {
             self.accept_hint_shown = true;
             return vec![Effect::Hint(Notice::AcceptHint)];
         }
-        if self.stopped_since.is_some_and(|t| now.saturating_duration_since(t) >= STOP_DEBOUNCE) {
+        if self
+            .stopped_since
+            .is_some_and(|t| now.saturating_duration_since(t) >= STOP_DEBOUNCE)
+        {
             return self.leave(Leave::StoppedOnTv);
         }
         Vec::new()

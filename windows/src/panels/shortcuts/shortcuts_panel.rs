@@ -7,11 +7,13 @@ use std::collections::HashMap;
 
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::input::{self, Binding, Topic};
-use crate::strings;
+use crate::panels::overlay_draw::{
+    OverlayHeader, close_rect, draw_clipped, draw_header, draw_scrollbar,
+};
 use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
-use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
-use crate::theme;
 use crate::platform::util::Rect;
+use crate::strings;
+use crate::theme;
 
 /// A shortcut line: the key caps of every binding that does the same thing, and what they do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,10 +43,17 @@ pub fn groups_from(bindings: &[Binding]) -> Vec<Group> {
     for topic in Topic::ALL {
         let mut building: Vec<Building> = Vec::new();
         for b in bindings.iter().filter(|b| b.topic == topic) {
-            let at = building.iter().position(|e| e.text == b.text).unwrap_or_else(|| {
-                building.push(Building { text: b.text, shown: Vec::new(), spoken: Vec::new() });
-                building.len() - 1
-            });
+            let at = building
+                .iter()
+                .position(|e| e.text == b.text)
+                .unwrap_or_else(|| {
+                    building.push(Building {
+                        text: b.text,
+                        shown: Vec::new(),
+                        spoken: Vec::new(),
+                    });
+                    building.len() - 1
+                });
             let (shown, spoken) = (input::caps(b, false), input::caps(b, true).join("+"));
             let entry = &mut building[at];
             // The numpad twins of Ctrl+Plus and Ctrl+Minus look the same: list them once.
@@ -63,10 +72,17 @@ pub fn groups_from(bindings: &[Binding]) -> Vec<Group> {
             .map(|e| {
                 let description = strings::text(e.text).to_string();
                 let keys = e.spoken.join(strings::shortcuts_spoken_or());
-                Entry { alternatives: e.shown, spoken: strings::shortcut_spoken(&keys, &description), description }
+                Entry {
+                    alternatives: e.shown,
+                    spoken: strings::shortcut_spoken(&keys, &description),
+                    description,
+                }
             })
             .collect();
-        out.push(Group { title: topic.title().to_string(), entries });
+        out.push(Group {
+            title: topic.title().to_string(),
+            entries,
+        });
     }
     out
 }
@@ -130,9 +146,15 @@ struct EntryLayout {
 /// The description on the left, the keys right-aligned to the column edge; when both do not fit on one
 /// line the keys move to their own lines below the description, still right-aligned.
 fn layout_entry(e: &Entry, col_w: f32, measure: Measure) -> EntryLayout {
-    let widths: Vec<Vec<f32>> = e.alternatives.iter().map(|ch| ch.iter().map(|c| chip_w(c, measure)).collect()).collect();
-    let chord_w = |w: &Vec<f32>| w.iter().sum::<f32>() + CHIP_GAP * w.len().saturating_sub(1) as f32;
-    let keys_w: f32 = widths.iter().map(chord_w).sum::<f32>() + SLASH_W * widths.len().saturating_sub(1) as f32;
+    let widths: Vec<Vec<f32>> = e
+        .alternatives
+        .iter()
+        .map(|ch| ch.iter().map(|c| chip_w(c, measure)).collect())
+        .collect();
+    let chord_w =
+        |w: &Vec<f32>| w.iter().sum::<f32>() + CHIP_GAP * w.len().saturating_sub(1) as f32;
+    let keys_w: f32 =
+        widths.iter().map(chord_w).sum::<f32>() + SLASH_W * widths.len().saturating_sub(1) as f32;
     let desc_w = measure(&e.description, Face::Desc).ceil();
     let beside = desc_w + DESC_GAP + keys_w <= col_w;
     // Chords per line: all of them beside the description, else as many as fit the column.
@@ -147,10 +169,15 @@ fn layout_entry(e: &Entry, col_w: f32, measure: Measure) -> EntryLayout {
         used += chord_w(w) + if used > 0.0 { SLASH_W } else { 0.0 };
         lines.last_mut().unwrap().push(i);
     }
-    let (top, row_h) = if beside { (0.0, ENTRY_H) } else { (DESC_H, LINE_H) };
+    let (top, row_h) = if beside {
+        (0.0, ENTRY_H)
+    } else {
+        (DESC_H, LINE_H)
+    };
     let (mut chips, mut slashes) = (Vec::new(), Vec::new());
     for (l, line) in lines.iter().enumerate() {
-        let line_w: f32 = line.iter().map(|&i| chord_w(&widths[i])).sum::<f32>() + SLASH_W * line.len().saturating_sub(1) as f32;
+        let line_w: f32 = line.iter().map(|&i| chord_w(&widths[i])).sum::<f32>()
+            + SLASH_W * line.len().saturating_sub(1) as f32;
         let (mut x, y) = (col_w - line_w, top + l as f32 * row_h);
         for (n, &i) in line.iter().enumerate() {
             if n > 0 {
@@ -162,15 +189,28 @@ fn layout_entry(e: &Entry, col_w: f32, measure: Measure) -> EntryLayout {
                     x += CHIP_GAP;
                 }
                 let w = widths[i][j];
-                chips.push((cap.clone(), Rect::new(x, y + (row_h - CHIP_H) / 2.0, w, CHIP_H)));
+                chips.push((
+                    cap.clone(),
+                    Rect::new(x, y + (row_h - CHIP_H) / 2.0, w, CHIP_H),
+                ));
                 x += w;
             }
         }
     }
     if beside {
-        EntryLayout { chips, slashes, desc: Rect::new(0.0, 0.0, col_w - keys_w - DESC_GAP, ENTRY_H), height: ENTRY_H }
+        EntryLayout {
+            chips,
+            slashes,
+            desc: Rect::new(0.0, 0.0, col_w - keys_w - DESC_GAP, ENTRY_H),
+            height: ENTRY_H,
+        }
     } else {
-        EntryLayout { chips, slashes, desc: Rect::new(0.0, 0.0, col_w, DESC_H), height: DESC_H + lines.len() as f32 * LINE_H + 4.0 }
+        EntryLayout {
+            chips,
+            slashes,
+            desc: Rect::new(0.0, 0.0, col_w, DESC_H),
+            height: DESC_H + lines.len() as f32 * LINE_H + 4.0,
+        }
     }
 }
 
@@ -225,13 +265,22 @@ impl ShortcutsPanel {
         Self::with_groups(groups_from(input::BINDINGS), width, height, measure)
     }
 
-    pub fn with_groups(groups: Vec<Group>, width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
+    pub fn with_groups(
+        groups: Vec<Group>,
+        width: f32,
+        height: f32,
+        measure: Measure,
+    ) -> ShortcutsPanel {
         let mut widths = HashMap::new();
         for e in groups.iter().flat_map(|g| &g.entries) {
             for cap in e.alternatives.iter().flatten() {
-                widths.entry((Face::Cap, cap.clone())).or_insert_with(|| measure(cap, Face::Cap));
+                widths
+                    .entry((Face::Cap, cap.clone()))
+                    .or_insert_with(|| measure(cap, Face::Cap));
             }
-            widths.entry((Face::Desc, e.description.clone())).or_insert_with(|| measure(&e.description, Face::Desc));
+            widths
+                .entry((Face::Desc, e.description.clone()))
+                .or_insert_with(|| measure(&e.description, Face::Desc));
         }
         let mut p = ShortcutsPanel {
             groups,
@@ -263,16 +312,34 @@ impl ShortcutsPanel {
 
     fn relayout(&mut self) {
         let inner = self.inner_w();
-        let measure = |t: &str, f: Face| self.widths.get(&(f, t.to_string())).copied().unwrap_or(0.0);
+        let measure =
+            |t: &str, f: Face| self.widths.get(&(f, t.to_string())).copied().unwrap_or(0.0);
         // A column is at least as wide as the longest description, so that no line is clipped.
-        let longest = self.groups.iter().flat_map(|g| &g.entries).map(|e| measure(&e.description, Face::Desc).ceil()).fold(0.0, f32::max);
+        let longest = self
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .map(|e| measure(&e.description, Face::Desc).ceil())
+            .fold(0.0, f32::max);
         let col_min = COL_MIN_W.max(longest + 2.0);
-        let columns = (((inner + COL_GAP) / (col_min + COL_GAP)).floor() as usize).clamp(1, self.groups.len().max(1));
+        let columns = (((inner + COL_GAP) / (col_min + COL_GAP)).floor() as usize)
+            .clamp(1, self.groups.len().max(1));
         let col_w = ((inner - COL_GAP * (columns - 1) as f32) / columns as f32).max(0.0);
         // Height of each group: title, entries, and the gap below.
-        let sizes: Vec<Vec<EntryLayout>> =
-            self.groups.iter().map(|g| g.entries.iter().map(|e| layout_entry(e, col_w, &measure)).collect()).collect();
-        let heights: Vec<f32> = sizes.iter().map(|s| TITLE_H + s.iter().map(|e| e.height).sum::<f32>() + GROUP_GAP).collect();
+        let sizes: Vec<Vec<EntryLayout>> = self
+            .groups
+            .iter()
+            .map(|g| {
+                g.entries
+                    .iter()
+                    .map(|e| layout_entry(e, col_w, &measure))
+                    .collect()
+            })
+            .collect();
+        let heights: Vec<f32> = sizes
+            .iter()
+            .map(|s| TITLE_H + s.iter().map(|e| e.height).sum::<f32>() + GROUP_GAP)
+            .collect();
         let starts = partition(&heights, columns);
 
         let mut placed = Vec::new();
@@ -282,7 +349,12 @@ impl ShortcutsPanel {
             let x = theme::SETTINGS_PAD + col as f32 * (col_w + COL_GAP);
             let mut y = top;
             for g in range.clone() {
-                placed.push(Placed { group: g, entry: None, rect: Rect::new(x, y, col_w, TITLE_H), parts: None });
+                placed.push(Placed {
+                    group: g,
+                    entry: None,
+                    rect: Rect::new(x, y, col_w, TITLE_H),
+                    parts: None,
+                });
                 y += TITLE_H;
                 for (e, parts) in sizes[g].iter().enumerate() {
                     placed.push(Placed {
@@ -348,10 +420,21 @@ impl ShortcutsPanel {
             .placed
             .iter()
             .map(|p| {
-                let rect = Rect { y: p.rect.y - self.scroll, ..p.rect };
+                let rect = Rect {
+                    y: p.rect.y - self.scroll,
+                    ..p.rect
+                };
                 match p.entry {
-                    None => Item { name: self.groups[p.group].title.clone(), is_title: true, rect },
-                    Some(e) => Item { name: self.groups[p.group].entries[e].spoken.clone(), is_title: false, rect },
+                    None => Item {
+                        name: self.groups[p.group].title.clone(),
+                        is_title: true,
+                        rect,
+                    },
+                    Some(e) => Item {
+                        name: self.groups[p.group].entries[e].spoken.clone(),
+                        is_title: false,
+                        rect,
+                    },
                 }
             })
             .collect()
@@ -399,18 +482,30 @@ impl ShortcutsPanel {
         let head = theme::SETTINGS_HEADER_H;
         // The panel is wide, so far more of the picture lies behind it than behind the settings: a second
         // coat of the same tint keeps the text legible over bright video.
-        c.fill_rrect(Rect::new(0.0, 0.0, w, self.height), theme::SETTINGS_RADIUS, theme::SETTINGS_BG.with_alpha(0.6));
-        draw_header(c, OverlayHeader {
-            title: strings::shortcuts_title(),
-            title_w: w - 2.0 * x - 44.0,
-            panel_w: w,
-            clamp_close: false,
-            close_fill: lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close)),
-            close_focused: self.focus_visible,
-        });
+        c.fill_rrect(
+            Rect::new(0.0, 0.0, w, self.height),
+            theme::SETTINGS_RADIUS,
+            theme::SETTINGS_BG.with_alpha(0.6),
+        );
+        draw_header(
+            c,
+            OverlayHeader {
+                title: strings::shortcuts_title(),
+                title_w: w - 2.0 * x - 44.0,
+                panel_w: w,
+                clamp_close: false,
+                close_fill: lanterna_kit::controls::interaction_highlight(
+                    self.hot == Some(Part::Close),
+                    self.pressed == Some(Part::Close),
+                ),
+                close_focused: self.focus_visible,
+            },
+        );
 
         let viewport = self.viewport_h();
-        draw_clipped(c, Rect::new(0.0, head, w, viewport), || self.draw_content(c));
+        draw_clipped(c, Rect::new(0.0, head, w, viewport), || {
+            self.draw_content(c)
+        });
 
         // Scroll cues: a fade where more content waits, and a thin bar.
         if self.max_scroll() > 0.0 {
@@ -426,25 +521,51 @@ impl ShortcutsPanel {
                     );
                 }
                 if self.scroll > 1.0 {
-                    c.fill_rrect(Rect::new(0.0, head + k, w, band), 0.0, theme::SETTINGS_BG.with_alpha(a * 0.8));
+                    c.fill_rrect(
+                        Rect::new(0.0, head + k, w, band),
+                        0.0,
+                        theme::SETTINGS_BG.with_alpha(a * 0.8),
+                    );
                 }
             }
-            draw_scrollbar(c, head, viewport, w - 9.0, self.scroll, self.max_scroll(), 0.0);
+            draw_scrollbar(
+                c,
+                head,
+                viewport,
+                w - 9.0,
+                self.scroll,
+                self.max_scroll(),
+                0.0,
+            );
         }
         Ok(())
     }
 
     fn draw_content(&self, c: &Canvas) {
         for p in &self.layout.placed {
-            let r = Rect { y: p.rect.y - self.scroll, ..p.rect };
+            let r = Rect {
+                y: p.rect.y - self.scroll,
+                ..p.rect
+            };
             if !self.is_visible(r) {
                 continue;
             }
             match (&p.entry, &p.parts) {
-                (Some(e), Some(parts)) => self.draw_entry(c, r, &self.groups[p.group].entries[*e], parts),
+                (Some(e), Some(parts)) => {
+                    self.draw_entry(c, r, &self.groups[p.group].entries[*e], parts)
+                }
                 _ => {
-                    c.text(&self.groups[p.group].title, Rect::new(r.x, r.y, r.w, r.h - 4.0), &c.fonts.body, theme::WARM);
-                    c.fill_rrect(Rect::new(r.x, r.bottom() - c.hairline() - 2.0, r.w, c.hairline()), 0.0, theme::BUTTON_BORDER);
+                    c.text(
+                        &self.groups[p.group].title,
+                        Rect::new(r.x, r.y, r.w, r.h - 4.0),
+                        &c.fonts.body,
+                        theme::WARM,
+                    );
+                    c.fill_rrect(
+                        Rect::new(r.x, r.bottom() - c.hairline() - 2.0, r.w, c.hairline()),
+                        0.0,
+                        theme::BUTTON_BORDER,
+                    );
                 }
             }
         }
@@ -456,12 +577,26 @@ impl ShortcutsPanel {
             let k = at(*rect);
             c.fill_rrect(k, 6.0, theme::Color::white(0.12));
             c.stroke_rrect(k, 6.0, c.hairline(), theme::BUTTON_BORDER);
-            c.fill_rrect(Rect::new(k.x + 4.0, k.bottom() - 3.0, k.w - 8.0, 1.5), 0.75, theme::Color::black(0.3));
-            c.label(cap, Rect::new(k.x, k.y - 1.0, k.w, k.h), Align::Center, theme::TEXT);
+            c.fill_rrect(
+                Rect::new(k.x + 4.0, k.bottom() - 3.0, k.w - 8.0, 1.5),
+                0.75,
+                theme::Color::black(0.3),
+            );
+            c.label(
+                cap,
+                Rect::new(k.x, k.y - 1.0, k.w, k.h),
+                Align::Center,
+                theme::TEXT,
+            );
         }
         for s in &parts.slashes {
             let s = at(*s);
-            c.text("/", Rect::new(s.x + 4.0, s.y, s.w - 4.0, s.h), &c.fonts.note, theme::TEXT_DIM);
+            c.text(
+                "/",
+                Rect::new(s.x + 4.0, s.y, s.w - 4.0, s.h),
+                &c.fonts.note,
+                theme::TEXT_DIM,
+            );
         }
         c.text(&e.description, at(parts.desc), &c.fonts.note, theme::TEXT);
     }

@@ -2,6 +2,6 @@
 
 mod ui_playlist;
 
-mod step;
-mod playlist_ui;
 pub mod playlist_panel;
+mod playlist_ui;
+mod step;

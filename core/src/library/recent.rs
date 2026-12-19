@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::util::{
+    canonical_media_path, normalize_media_separators, now_secs, write_atomic,
+};
 use crate::error::{CoreError, Result};
-use crate::common::util::{canonical_media_path, normalize_media_separators, now_secs, write_atomic};
 
 pub const RECENT_FILE: &str = "recent.json";
 pub const MAX_RECENT_ENTRIES: usize = 20;
@@ -63,7 +65,10 @@ pub struct ContinuePolicy {
 impl Default for ContinuePolicy {
     /// The Rust apps: the resume rules' end margin, `f32` progress.
     fn default() -> Self {
-        Self { end_margin: crate::ResumeRules::default().end_margin, wide_progress: false }
+        Self {
+            end_margin: crate::ResumeRules::default().end_margin,
+            wide_progress: false,
+        }
     }
 }
 
@@ -103,7 +108,12 @@ pub fn continue_position(entry: &RecentEntry, policy: ContinuePolicy) -> Option<
 /// The rows of "Continue watching": the first [`CONTINUE_LIMIT`] unfinished entries, in the order
 /// given (newest first).
 pub fn continue_entries(entries: &[RecentEntry], policy: ContinuePolicy) -> Vec<RecentEntry> {
-    entries.iter().filter(|e| !is_finished(e, policy)).take(CONTINUE_LIMIT).cloned().collect()
+    entries
+        .iter()
+        .filter(|e| !is_finished(e, policy))
+        .take(CONTINUE_LIMIT)
+        .cloned()
+        .collect()
 }
 
 impl RecentList {
@@ -116,7 +126,8 @@ impl RecentList {
             .and_then(|bytes| serde_json::from_slice::<Vec<RecentEntry>>(&bytes).ok())
             .unwrap_or_default();
         let mut seen = HashSet::new();
-        let entries = entries.into_iter()
+        let entries = entries
+            .into_iter()
             .filter(|entry| seen.insert(recent_key(&entry.path)))
             .take(MAX_RECENT_ENTRIES)
             .collect();
@@ -159,7 +170,8 @@ impl RecentList {
 
     /// Writes the list atomically.
     pub fn save(&self) -> Result<()> {
-        let bytes = serde_json::to_vec(&self.entries).map_err(|e| CoreError::Settings(e.to_string()))?;
+        let bytes =
+            serde_json::to_vec(&self.entries).map_err(|e| CoreError::Settings(e.to_string()))?;
         write_atomic(&self.path, &bytes)
     }
 }

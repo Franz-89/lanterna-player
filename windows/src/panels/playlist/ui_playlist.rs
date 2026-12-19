@@ -1,10 +1,10 @@
 //! The playlist panel of the compositor.
 
+use crate::draw::SettingsUi;
 use crate::draw::Ui;
+use crate::draw::gfx::Result;
 use crate::panels::playlist::playlist_panel::{self, PlaylistPanel};
 use crate::panels::settings::settings_panel::SettingsPanel;
-use crate::draw::gfx::Result;
-use crate::draw::SettingsUi;
 
 impl Ui {
     pub fn open_playlist(&mut self, paths: Vec<std::path::PathBuf>, current: usize) -> Result<()> {

@@ -12,13 +12,13 @@ use lanterna_core::{MediaInfo, SubtitleMode, TrackKind};
 use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::dialogs::{self, Buttons};
-use crate::video::engine::CoreEvent;
 use crate::menus::menu::{SpeechMenu, SpeechRun};
-use lanterna_core::speech::coord::Feed;
 use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};
 use crate::strings::{self, Key};
+use crate::video::engine::CoreEvent;
+use lanterna_core::speech::coord::Feed;
 use windows::Win32::Foundation::HWND;
 
 /// A run in progress.
@@ -118,7 +118,8 @@ fn failure_key(fail: Fail) -> Key {
 pub(super) fn track_title(language: Option<&str>) -> String {
     match language.filter(|l| !l.is_empty()) {
         Some(code) => {
-            let name = strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string);
+            let name =
+                strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string);
             strings::text_with(Key::SpeechTrackTitle, &[("language", &name)])
         }
         None => strings::text(Key::SpeechTrackTitleUnknown).to_string(),
@@ -131,7 +132,12 @@ impl App {
     }
 
     pub(super) fn speech_may_be_asking(&self) -> bool {
-        self.speech.deleting || self.speech.run.as_ref().is_some_and(|r| r.phase == Phase::Preparing)
+        self.speech.deleting
+            || self
+                .speech
+                .run
+                .as_ref()
+                .is_some_and(|r| r.phase == Phase::Preparing)
     }
 
     /// The id mpv gave the generated track, once it is added.
@@ -146,17 +152,26 @@ impl App {
 
     /// The cache entry of the generated track: its file name without the extension.
     pub(super) fn speech_track_key(&self) -> Option<String> {
-        self.speech.track.as_ref().and_then(|t| t.srt.file_stem()).map(|s| s.to_string_lossy().into_owned())
+        self.speech
+            .track
+            .as_ref()
+            .and_then(|t| t.srt.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
     }
 
     fn speech_run_is(&self, session: u64) -> bool {
-        self.speech.run.as_ref().is_some_and(|r| r.session == session)
+        self.speech
+            .run
+            .as_ref()
+            .is_some_and(|r| r.session == session)
     }
 
     /// Subtitles can be generated for the loaded file: a local video with an audio stream of its
     /// own, and the TV is not playing it.
     fn can_generate_subtitles(&self) -> bool {
-        let Some(info) = self.info.as_ref() else { return false };
+        let Some(info) = self.info.as_ref() else {
+            return false;
+        };
         self.has_media
             && !self.loading
             && !self.win.audio
@@ -171,10 +186,18 @@ impl App {
             None => SpeechRun::Idle,
             Some(r) => match r.phase {
                 Phase::Downloading(_) => SpeechRun::Downloading(r.percent),
-                Phase::Preparing | Phase::Generating | Phase::Waiting => SpeechRun::Generating(r.percent),
+                Phase::Preparing | Phase::Generating | Phase::Waiting => {
+                    SpeechRun::Generating(r.percent)
+                }
             },
         };
-        (SpeechMenu { run, language: self.settings.speech_language.clone() }, self.can_generate_subtitles())
+        (
+            SpeechMenu {
+                run,
+                language: self.settings.speech_language.clone(),
+            },
+            self.can_generate_subtitles(),
+        )
     }
 
     /// The menu entry: start, or stop what runs.
@@ -197,13 +220,22 @@ impl App {
         if !self.can_generate_subtitles() || self.shutting_down {
             return;
         }
-        let Some(info) = self.info.as_ref() else { return };
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
         let audio_index = logic::audio_stream_index(&info.tracks, self.st.audio_track).unwrap_or(0);
-        let Some(ffmpeg) = std::env::current_exe().ok().map(|exe| exe.with_file_name("ffmpeg.exe")) else { return };
+        let Some(ffmpeg) = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name("ffmpeg.exe"))
+        else {
+            return;
+        };
         let session = self.speech.next_session;
         self.speech.next_session += 1;
         let handle = Handle::new();
-        self.speech.position.store(self.st.position.to_bits(), Ordering::SeqCst);
+        self.speech
+            .position
+            .store(self.st.position.to_bits(), Ordering::SeqCst);
         let feed_run = self.speech.feed.started();
         let config = worker::Config {
             session,
@@ -230,16 +262,29 @@ impl App {
             self.osd(Osd::error(Key::SpeechErrorUnknown));
             return;
         }
-        self.speech.run = Some(Run { session, path, audio_index, phase: Phase::Preparing, percent: 0, handle });
+        self.speech.run = Some(Run {
+            session,
+            path,
+            audio_index,
+            phase: Phase::Preparing,
+            percent: 0,
+            handle,
+        });
         self.osd(Key::OsdSpeechStarting);
     }
 
     /// Ends the run. `notice` shows that it was stopped.
     pub(crate) fn speech_cancel(&mut self, notice: bool) {
-        let Some(run) = self.speech.run.take() else { return };
+        let Some(run) = self.speech.run.take() else {
+            return;
+        };
         run.handle.cancel();
         if notice {
-            let key = if matches!(run.phase, Phase::Downloading(_)) { Key::OsdSpeechDownloadCancelled } else { Key::OsdSpeechStopped };
+            let key = if matches!(run.phase, Phase::Downloading(_)) {
+                Key::OsdSpeechDownloadCancelled
+            } else {
+                Key::OsdSpeechStopped
+            };
             self.osd(key);
         }
     }
@@ -247,12 +292,22 @@ impl App {
     /// A file was loaded: a run belongs to the file it started on; and generated subtitles from
     /// an earlier run are looked up once the audio track is known.
     pub(crate) fn speech_loaded(&mut self, info: &MediaInfo) {
-        if self.speech.run.as_ref().is_some_and(|r| r.path != info.path) {
+        if self
+            .speech
+            .run
+            .as_ref()
+            .is_some_and(|r| r.path != info.path)
+        {
             self.speech_cancel(false);
         }
         // A file that was just loaded has none of the tracks that were added to the one before (or to an
         // earlier load of this one): the track is added again when the next chunk arrives or the cache is found.
-        if self.speech.track.as_ref().is_some_and(|t| t.path != info.path) {
+        if self
+            .speech
+            .track
+            .as_ref()
+            .is_some_and(|t| t.path != info.path)
+        {
             self.speech.language = None;
             self.speech.stream = None;
         }
@@ -274,9 +329,14 @@ impl App {
     /// starts once the audio track is known.
     pub(crate) fn speech_state(&mut self) {
         if self.speech.run.is_some() {
-            self.speech.position.store(self.st.position.to_bits(), Ordering::SeqCst);
+            self.speech
+                .position
+                .store(self.st.position.to_bits(), Ordering::SeqCst);
         }
-        let audio = self.info.as_ref().and_then(|i| logic::audio_stream_index(&i.tracks, self.st.audio_track));
+        let audio = self
+            .info
+            .as_ref()
+            .and_then(|i| logic::audio_stream_index(&i.tracks, self.st.audio_track));
         if audio.is_some() {
             let left = std::mem::replace(&mut self.speech.audio, audio);
             if let Some(left) = left.filter(|l| Some(*l) != audio) {
@@ -284,15 +344,33 @@ impl App {
             }
         }
         if self.speech.check_for.is_some() && self.st.audio_track.is_some() {
-            let (Some(path), Some(info)) = (self.speech.check_for.take(), self.info.as_ref()) else { return };
+            let (Some(path), Some(info)) = (self.speech.check_for.take(), self.info.as_ref())
+            else {
+                return;
+            };
             if path != info.path {
                 return;
             }
-            let Some(index) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else { return };
-            let (events, dirs, language) = (Arc::clone(&self.events), self.speech.dirs.clone(), self.settings.speech_language.clone());
-            let spawned = std::thread::Builder::new().name("lanterna-speech-cache".into()).spawn(move || {
-                worker::check_cache(&events, &dirs, Path::new(&path), &path, index, language.as_deref());
-            });
+            let Some(index) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else {
+                return;
+            };
+            let (events, dirs, language) = (
+                Arc::clone(&self.events),
+                self.speech.dirs.clone(),
+                self.settings.speech_language.clone(),
+            );
+            let spawned = std::thread::Builder::new()
+                .name("lanterna-speech-cache".into())
+                .spawn(move || {
+                    worker::check_cache(
+                        &events,
+                        &dirs,
+                        Path::new(&path),
+                        &path,
+                        index,
+                        language.as_deref(),
+                    );
+                });
             if let Err(e) = spawned {
                 log::warn!("speech: cannot look for generated subtitles: {e}");
             }
@@ -304,14 +382,36 @@ impl App {
     /// that audio at once and goes on from there. Any other subtitles stay, and so does the run that makes
     /// them: nothing is stopped.
     fn speech_audio_switched(&mut self, left: u32) {
-        let Some(info) = self.info.as_ref() else { return };
-        let left_language = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !t.external).nth(left as usize).and_then(|t| t.lang.clone());
-        let shown_is_generated = self.speech_track_id().is_some() && self.speech_track_id() == self.st.subtitle_track;
-        if !logic::follows_audio(shown_is_generated, self.speech.stream, self.speech.language.as_deref(), left, left_language.as_deref()) {
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
+        let left_language = info
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio && !t.external)
+            .nth(left as usize)
+            .and_then(|t| t.lang.clone());
+        let shown_is_generated =
+            self.speech_track_id().is_some() && self.speech_track_id() == self.st.subtitle_track;
+        if !logic::follows_audio(
+            shown_is_generated,
+            self.speech.stream,
+            self.speech.language.as_deref(),
+            left,
+            left_language.as_deref(),
+        ) {
             return;
         }
-        let Some(now) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else { return };
-        if self.speech.run.as_ref().is_some_and(|r| r.audio_index == now) || !self.can_generate_subtitles() {
+        let Some(now) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else {
+            return;
+        };
+        if self
+            .speech
+            .run
+            .as_ref()
+            .is_some_and(|r| r.audio_index == now)
+            || !self.can_generate_subtitles()
+        {
             return;
         }
         log::info!("speech: the generated subtitles follow the audio from stream {left} to {now}");
@@ -323,24 +423,50 @@ impl App {
     /// `sub-reload` drops the selection and the title of the track, so the track is removed and added again
     /// (see `Player::replace_external_subtitle`); it stays selected only if it was, and subtitles that were turned off stay off.
     /// The job does nothing when another file has been loaded by the time the player gets to it.
-    fn speech_show_track(&mut self, srt: PathBuf, language: Option<String>, stream: Option<u32>, select: bool) {
+    fn speech_show_track(
+        &mut self,
+        srt: PathBuf,
+        language: Option<String>,
+        stream: Option<u32>,
+        select: bool,
+    ) {
         let title = self.speech.shown_entry(language, stream);
-        let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else { return };
+        let Some(path) = self.info.as_ref().map(|i| i.path.clone()) else {
+            return;
+        };
         let mut remove: Vec<String> = Vec::new();
         // Only the first time the track goes into the player is it selected for the viewer; when it grows later,
         // the choice made meanwhile (another track, or none) stays.
-        let select = select && !self.speech.track.as_ref().is_some_and(|t| t.path == path && t.loaded.is_some());
+        let select = select
+            && !self
+                .speech
+                .track
+                .as_ref()
+                .is_some_and(|t| t.path == path && t.loaded.is_some());
         if let Some(track) = self.speech.track.as_mut().filter(|t| t.path == path) {
             track.srt = srt.clone();
             if track.adding {
                 track.reload = true;
                 return;
             }
-            remove.extend(track.loaded.iter().map(|p| p.to_string_lossy().into_owned()));
+            remove.extend(
+                track
+                    .loaded
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned()),
+            );
             track.adding = true;
             track.in_flight = Some(srt.clone());
         } else {
-            self.speech.track = Some(GenTrack { path: path.clone(), srt: srt.clone(), loaded: None, in_flight: Some(srt.clone()), id: None, adding: true, reload: false });
+            self.speech.track = Some(GenTrack {
+                path: path.clone(),
+                srt: srt.clone(),
+                loaded: None,
+                in_flight: Some(srt.clone()),
+                id: None,
+                adding: true,
+                reload: false,
+            });
         }
         let (events, file_session) = (Arc::clone(&self.events), crate::speech::file_session());
         self.engine.run("add generated subtitles", move |p| {
@@ -351,7 +477,11 @@ impl App {
             remove.push(file.clone());
             let added = p.replace_external_subtitle(&remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
-            events.push(CoreEvent::Speech(SpeechEvent::TrackAdded { path, file: file_session, id }));
+            events.push(CoreEvent::Speech(SpeechEvent::TrackAdded {
+                path,
+                file: file_session,
+                id,
+            }));
             added.map(|_| ())
         });
     }
@@ -359,10 +489,16 @@ impl App {
     pub(crate) fn on_speech_event(&mut self, event: SpeechEvent) {
         match event {
             SpeechEvent::Phase { session, phase } if self.speech_run_is(session) => {
-                let was_generating = self.speech.run.as_ref().is_some_and(|r| matches!(r.phase, Phase::Generating | Phase::Waiting));
+                let was_generating = self
+                    .speech
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.phase, Phase::Generating | Phase::Waiting));
                 if let Some(run) = self.speech.run.as_mut() {
                     run.phase = phase;
-                    if matches!(phase, Phase::Preparing | Phase::Downloading(_)) || (phase == Phase::Generating && !was_generating && run.percent == 100) {
+                    if matches!(phase, Phase::Preparing | Phase::Downloading(_))
+                        || (phase == Phase::Generating && !was_generating && run.percent == 100)
+                    {
                         run.percent = 0;
                     }
                 }
@@ -379,7 +515,11 @@ impl App {
                     self.osd(Osd::SpeechDownload(part, percent));
                 }
             }
-            SpeechEvent::Track { session, srt, language } if self.speech_run_is(session) => {
+            SpeechEvent::Track {
+                session,
+                srt,
+                language,
+            } if self.speech_run_is(session) => {
                 let stream = self.speech.run.as_ref().map(|r| r.audio_index);
                 self.speech_show_track(srt, language, stream, true);
                 // A translation that had caught up with this text goes on.
@@ -399,10 +539,16 @@ impl App {
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
             }
-            SpeechEvent::Cached { path, srt, language, audio_index } => {
+            SpeechEvent::Cached {
+                path,
+                srt,
+                language,
+                audio_index,
+            } => {
                 let current = self.info.as_ref().is_some_and(|i| i.path == path);
                 if current && self.speech.run.is_none() {
-                    let select = self.st.subtitle_track.is_none() && self.settings.subtitle_mode != SubtitleMode::Off;
+                    let select = self.st.subtitle_track.is_none()
+                        && self.settings.subtitle_mode != SubtitleMode::Off;
                     self.speech_show_track(srt, language, Some(audio_index), select);
                     self.auto_check();
                 }
@@ -452,7 +598,10 @@ impl App {
 
     /// The Delete button of the settings: asks, then removes the models. Refused while a run uses them.
     pub(crate) fn speech_delete_models(&mut self) {
-        if logic::models_busy(self.speech.run.as_ref().map(|r| r.phase), self.translate.phase()) {
+        if logic::models_busy(
+            self.speech.run.as_ref().map(|r| r.phase),
+            self.translate.phase(),
+        ) {
             self.osd(Osd::warning(Key::SpeechDeleteBusy));
             return;
         }
@@ -463,18 +612,28 @@ impl App {
             return;
         }
         self.speech.deleting = true;
-        let text = strings::text_with(Key::SpeechDeleteConfirm, &[("size", &logic::megabytes(self.speech_space()).to_string())]);
-        let (events, owner, root) = (Arc::clone(&self.events), self.hwnd.0 as isize, self.speech.dirs.models.clone());
-        let spawned = std::thread::Builder::new().name("lanterna-speech-delete".into()).spawn(move || {
-            let result = dialogs::ask(HWND(owner as *mut _), &text, Buttons::YesNo).then(|| {
-                let removed = catalog::remove_all(&root);
-                if let Err(e) = &removed {
-                    log::warn!("speech: cannot delete {}: {e}", root.display());
-                }
-                removed.is_ok()
+        let text = strings::text_with(
+            Key::SpeechDeleteConfirm,
+            &[("size", &logic::megabytes(self.speech_space()).to_string())],
+        );
+        let (events, owner, root) = (
+            Arc::clone(&self.events),
+            self.hwnd.0 as isize,
+            self.speech.dirs.models.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-delete".into())
+            .spawn(move || {
+                let result =
+                    dialogs::ask(HWND(owner as *mut _), &text, Buttons::YesNo).then(|| {
+                        let removed = catalog::remove_all(&root);
+                        if let Err(e) = &removed {
+                            log::warn!("speech: cannot delete {}: {e}", root.display());
+                        }
+                        removed.is_ok()
+                    });
+                events.push(CoreEvent::Speech(SpeechEvent::ModelsDeleted(result)));
             });
-            events.push(CoreEvent::Speech(SpeechEvent::ModelsDeleted(result)));
-        });
         if let Err(e) = spawned {
             log::warn!("speech: cannot start the delete dialog: {e}");
             self.speech.deleting = false;

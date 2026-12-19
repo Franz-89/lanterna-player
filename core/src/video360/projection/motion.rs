@@ -58,16 +58,47 @@ const IMU_ONE_X2: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0,
 /// accelerometer follows the lean (0.77 against 0.82 with no gyroscope). The long quiet recordings
 /// near a tripod cannot tell anything either.
 const IMU_AXES: [ImuAxes; 5] = [
-    ImuAxes { model: "insta360onex2", eq_size: None, axes: IMU_ONE_X2, gyro: true },
-    ImuAxes { model: "insta360x3", eq_size: None, axes: IMU_X3, gyro: true },
-    ImuAxes { model: "insta360x4", eq_size: None, axes: IMU_XYZ_RAW, gyro: true },
-    ImuAxes { model: "insta360x5", eq_size: None, axes: IMU_XYZ_RAW, gyro: false },
-    ImuAxes { model: "insta360oners", eq_size: Some((6528, 3264)), axes: IMU_XYZ_RAW, gyro: true },
+    ImuAxes {
+        model: "insta360onex2",
+        eq_size: None,
+        axes: IMU_ONE_X2,
+        gyro: true,
+    },
+    ImuAxes {
+        model: "insta360x3",
+        eq_size: None,
+        axes: IMU_X3,
+        gyro: true,
+    },
+    ImuAxes {
+        model: "insta360x4",
+        eq_size: None,
+        axes: IMU_XYZ_RAW,
+        gyro: true,
+    },
+    ImuAxes {
+        model: "insta360x5",
+        eq_size: None,
+        axes: IMU_XYZ_RAW,
+        gyro: false,
+    },
+    ImuAxes {
+        model: "insta360oners",
+        eq_size: Some((6528, 3264)),
+        axes: IMU_XYZ_RAW,
+        gyro: true,
+    },
 ];
 
 pub(super) fn imu_entry(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static ImuAxes> {
-    let wanted: String = model?.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
-    IMU_AXES.iter().find(|a| a.model == wanted && a.eq_size.is_none_or(|s| s == eq_size))
+    let wanted: String = model?
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    IMU_AXES
+        .iter()
+        .find(|a| a.model == wanted && a.eq_size.is_none_or(|s| s == eq_size))
 }
 
 pub(super) fn imu_axes(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static [[f64; 3]; 3]> {
@@ -80,7 +111,8 @@ pub(super) fn to_view(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
 }
 
 pub(super) fn determinant(m: &[[f64; 3]; 3]) -> f64 {
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
@@ -94,9 +126,17 @@ pub(super) fn determinant(m: &[[f64; 3]; 3]) -> f64 {
 /// The view frame (x right, y up, z forward) is left-handed while the sensors are right-handed, so
 /// every table is a reflection; a rotation rate is an axial vector and takes the reflection's
 /// determinant as an extra sign, which keeps `da/dt = -w x a` true in view components.
-pub fn motion_in_view(model: Option<&str>, eq_size: (u32, u32), format: insta360::MotionFormat) -> Option<impl FnMut(insta360::RawMotion) -> horizon::ImuSample> {
+pub fn motion_in_view(
+    model: Option<&str>,
+    eq_size: (u32, u32),
+    format: insta360::MotionFormat,
+) -> Option<impl FnMut(insta360::RawMotion) -> horizon::ImuSample> {
     let entry = imu_entry(model, eq_size).filter(|e| e.gyro)?;
-    let k = if format.sixteen_bit { gyro_scale(&entry.axes, format.gyro_range?) } else { determinant(&entry.axes).signum() };
+    let k = if format.sixteen_bit {
+        gyro_scale(&entry.axes, format.gyro_range?)
+    } else {
+        determinant(&entry.axes).signum()
+    };
     Some(move |raw| sample_in_view(&entry.axes, k, &IDENTITY, &raw))
 }
 
@@ -108,8 +148,17 @@ pub(super) fn gyro_scale(axes: &[[f64; 3]; 3], range: f64) -> f64 {
 
 /// One sample in the view frame, the gyroscope's sensor axes first rearranged by `gyro_axes` (the
 /// identity in use; the other signed permutations for the fit that proves it).
-pub(super) fn sample_in_view(axes: &[[f64; 3]; 3], k: f64, gyro_axes: &Rotation, s: &insta360::RawMotion) -> horizon::ImuSample {
-    horizon::ImuSample { t: s.t, acc: to_view(axes, s.acc), gyro: to_view(axes, to_view(gyro_axes, s.gyro)).map(|x| x * k) }
+pub(super) fn sample_in_view(
+    axes: &[[f64; 3]; 3],
+    k: f64,
+    gyro_axes: &Rotation,
+    s: &insta360::RawMotion,
+) -> horizon::ImuSample {
+    horizon::ImuSample {
+        t: s.t,
+        acc: to_view(axes, s.acc),
+        gyro: to_view(axes, to_view(gyro_axes, s.gyro)).map(|x| x * k),
+    }
 }
 
 /// The continuous level of the Insta360 recording at `path` ([`horizon::UpTrack`], up in the view
@@ -120,7 +169,9 @@ pub(super) fn sample_in_view(axes: &[[f64; 3]; 3], k: f64, gyro_axes: &Rotation,
 /// the reads of the motion record and before the fusion). Reads the whole motion record, turning
 /// each sample into the view frame as it is read: run it off the event and UI threads.
 pub fn level_track(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<horizon::UpTrack> {
-    let source = insta360::lrv_original_of(path).filter(|o| o.is_file()).unwrap_or_else(|| path.to_path_buf());
+    let source = insta360::lrv_original_of(path)
+        .filter(|o| o.is_file())
+        .unwrap_or_else(|| path.to_path_buf());
     let info = insta360::inspect(&source)?;
     let trailer_file = match &info.layout {
         insta360::Layout::PairOfFiles { primary, .. } => primary.clone(),
@@ -131,7 +182,9 @@ pub fn level_track(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<horizon:
     let eq_size = (c.eq_width, c.eq_height);
     let model = trailer.model;
     imu_entry(model.as_deref(), eq_size).filter(|e| e.gyro)?;
-    let samples = insta360::read_motion(&trailer_file, cancelled, |format| motion_in_view(model.as_deref(), eq_size, format))?;
+    let samples = insta360::read_motion(&trailer_file, cancelled, |format| {
+        motion_in_view(model.as_deref(), eq_size, format)
+    })?;
     if cancelled() {
         return None;
     }
@@ -152,7 +205,11 @@ pub fn level_rotation(up: [f64; 3]) -> Option<Rotation> {
     let (c, k) = (u[1], [u[2], 0.0, -u[0]]);
     let s = (k[0] * k[0] + k[2] * k[2]).sqrt();
     if s < 1e-9 {
-        return Some(if c > 0.0 { IDENTITY } else { [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]] });
+        return Some(if c > 0.0 {
+            IDENTITY
+        } else {
+            [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]
+        });
     }
     let k = k.map(|x| x / s);
     // Rodrigues: R = c I + s [k]x + (1 - c) k k^T.

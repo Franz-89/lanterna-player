@@ -7,24 +7,41 @@ use serde::{Deserialize, Serialize};
 
 use super::planner::{GAP_EPS, merge_ranges};
 use super::srt::{self, Cue};
+use crate::common::util::{
+    dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists,
+    write_atomic,
+};
 use crate::error::{CoreError, Result};
-use crate::common::util::{dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists, write_atomic};
 
 const SIDECAR_VERSION: u32 = 1;
 
 /// `%LOCALAPPDATA%\Lanterna\subtitles`.
 pub fn default_subtitles_dir() -> PathBuf {
-    dirs::data_local_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna")).join("subtitles")
+    dirs::data_local_dir()
+        .map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna"))
+        .join("subtitles")
 }
 
 /// Stable key of a media file, audio track and target language (`auto` for the original speech,
 /// else a tag such as `it`). The path is compared ignoring case on Windows.
-pub fn cache_key(media: &Path, size: u64, mtime_nanos: u128, audio_track: i64, language: &str) -> String {
-    let path = normalize_media_separators(media).to_string_lossy().into_owned();
+pub fn cache_key(
+    media: &Path,
+    size: u64,
+    mtime_nanos: u128,
+    audio_track: i64,
+    language: &str,
+) -> String {
+    let path = normalize_media_separators(media)
+        .to_string_lossy()
+        .into_owned();
     #[cfg(windows)]
     let path = path.to_lowercase();
     let language = language.trim().to_lowercase();
-    let language = if language.is_empty() { "auto" } else { &language };
+    let language = if language.is_empty() {
+        "auto"
+    } else {
+        &language
+    };
     let text = format!("{path}|{size}|{mtime_nanos}|{audio_track}|{language}");
     format!("{:016x}", fnv1a64(text.as_bytes()))
 }
@@ -150,7 +167,12 @@ impl SubtitleCache {
             });
         let (mut sidecar, cues) = loaded.unwrap_or_else(|| (Sidecar::new(source), Vec::new()));
         sidecar.covered = merge_ranges(sidecar.covered, GAP_EPS);
-        Self { srt_path, json_path, sidecar, cues }
+        Self {
+            srt_path,
+            json_path,
+            sidecar,
+            cues,
+        }
     }
 
     /// The SRT file mpv loads; it exists after the first [`Self::add_chunk`].
@@ -175,7 +197,10 @@ impl SubtitleCache {
     /// The language every further chunk is transcribed in: chosen by the user or agreed by enough chunks.
     /// `None` while whisper should still detect it.
     pub fn locked_language(&self) -> Option<&str> {
-        self.sidecar.language.as_deref().filter(|_| self.sidecar.language_locked)
+        self.sidecar
+            .language
+            .as_deref()
+            .filter(|_| self.sidecar.language_locked)
     }
 
     pub fn model(&self) -> &str {
@@ -199,11 +224,21 @@ impl SubtitleCache {
     /// Once enough chunks agree the language is settled, and the chunks with lines that were heard in
     /// another language (or with no sure language) are forgotten, so that they are transcribed again
     /// in it; those ranges are returned. Call before adding the chunk; written with it.
-    pub fn note_heard(&mut self, range: (f64, f64), language: Option<&str>, lines: bool) -> Vec<(f64, f64)> {
+    pub fn note_heard(
+        &mut self,
+        range: (f64, f64),
+        language: Option<&str>,
+        lines: bool,
+    ) -> Vec<(f64, f64)> {
         if self.sidecar.language_locked {
             return Vec::new();
         }
-        self.sidecar.heard.push(Heard { start: range.0, end: range.1, language: language.map(str::to_string), lines });
+        self.sidecar.heard.push(Heard {
+            start: range.0,
+            end: range.1,
+            language: language.map(str::to_string),
+            lines,
+        });
         let votes = tally(&self.sidecar.heard);
         let Some(settled) = agreed(&votes) else {
             if let Some(lead) = leading(&votes) {
@@ -212,7 +247,11 @@ impl SubtitleCache {
             return Vec::new();
         };
         let heard = std::mem::take(&mut self.sidecar.heard);
-        let redo: Vec<(f64, f64)> = heard.iter().filter(|h| h.lines && h.language.as_deref() != Some(settled.as_str())).map(|h| (h.start, h.end)).collect();
+        let redo: Vec<(f64, f64)> = heard
+            .iter()
+            .filter(|h| h.lines && h.language.as_deref() != Some(settled.as_str()))
+            .map(|h| (h.start, h.end))
+            .collect();
         for &r in &redo {
             self.remove_cues_in(r);
             self.sidecar.covered = subtract(&self.sidecar.covered, r);
@@ -226,7 +265,9 @@ impl SubtitleCache {
     /// through a temporary file and a rename.
     pub fn add_chunk(&mut self, range: (f64, f64), cues: Vec<Cue>) -> Result<()> {
         if !(range.0.is_finite() && range.1.is_finite() && range.1 > range.0) {
-            return Err(CoreError::InvalidArgument(format!("bad chunk range {range:?}")));
+            return Err(CoreError::InvalidArgument(format!(
+                "bad chunk range {range:?}"
+            )));
         }
         self.add_chunk_ranges(&[range], cues)
     }
@@ -235,9 +276,15 @@ impl SubtitleCache {
     /// that count as covered, the rest is tried again by a later run. Stretches that are empty or
     /// invalid are ignored, and at least one must be valid.
     pub fn add_chunk_ranges(&mut self, done: &[(f64, f64)], cues: Vec<Cue>) -> Result<()> {
-        let valid: Vec<(f64, f64)> = done.iter().copied().filter(|r| r.0.is_finite() && r.1.is_finite() && r.1 > r.0).collect();
+        let valid: Vec<(f64, f64)> = done
+            .iter()
+            .copied()
+            .filter(|r| r.0.is_finite() && r.1.is_finite() && r.1 > r.0)
+            .collect();
         if valid.is_empty() && !done.is_empty() {
-            return Err(CoreError::InvalidArgument(format!("bad chunk ranges {done:?}")));
+            return Err(CoreError::InvalidArgument(format!(
+                "bad chunk ranges {done:?}"
+            )));
         }
         self.cues = srt::merge(std::mem::take(&mut self.cues), cues);
         let mut covered = std::mem::take(&mut self.sidecar.covered);
@@ -249,13 +296,21 @@ impl SubtitleCache {
     /// Forgets the cues that start inside `[range.0, range.1)`: a chunk done again replaces them. The change
     /// is written with the next chunk.
     pub fn remove_cues_in(&mut self, range: (f64, f64)) {
-        self.cues.retain(|c| !(c.start >= range.0 && c.start < range.1));
+        self.cues
+            .retain(|c| !(c.start >= range.0 && c.start < range.1));
     }
 
     /// Everything from 0 to `duration` is covered (or [`Self::mark_complete`] was called).
     pub fn is_complete(&self, duration: f64) -> bool {
         self.sidecar.complete
-            || (duration.is_finite() && duration > 0.0 && self.sidecar.covered.first().is_some_and(|r| r.0 <= GAP_EPS && r.1 >= duration - GAP_EPS) && self.sidecar.covered.len() == 1)
+            || (duration.is_finite()
+                && duration > 0.0
+                && self
+                    .sidecar
+                    .covered
+                    .first()
+                    .is_some_and(|r| r.0 <= GAP_EPS && r.1 >= duration - GAP_EPS)
+                && self.sidecar.covered.len() == 1)
     }
 
     /// Remembers that the whole file is done; written at once.
@@ -266,7 +321,8 @@ impl SubtitleCache {
 
     fn save(&self) -> Result<()> {
         write_atomic(&self.srt_path, srt::write(&self.cues).as_bytes())?;
-        let json = serde_json::to_vec_pretty(&self.sidecar).map_err(|e| CoreError::Settings(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&self.sidecar)
+            .map_err(|e| CoreError::Settings(e.to_string()))?;
         write_atomic(&self.json_path, &json)
     }
 
@@ -300,7 +356,8 @@ pub fn lookup_translation(
 ) -> Option<(PathBuf, bool)> {
     let key = cache_key_for_file(media, 0, &translation_cache_tag(target, source_tag)).ok()?;
     let cache = SubtitleCache::open(subtitles, &key, media);
-    (!cache.cues().is_empty()).then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
+    (!cache.cues().is_empty())
+        .then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
 }
 
 #[cfg(test)]

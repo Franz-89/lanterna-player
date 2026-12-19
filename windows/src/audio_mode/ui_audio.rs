@@ -1,12 +1,12 @@
 //! The audio-mode view of the compositor: cover art, details and label.
 
-use std::cell::Cell;
-use std::sync::Arc;
-use crate::draw::Ui;
 use crate::audio_mode::layout as audio;
 use crate::controls::bottom_bar::BarMode;
 use crate::controls::thumb::CoverArt;
+use crate::draw::Ui;
 use crate::platform::util::Rect;
+use std::cell::Cell;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct AudioView {
@@ -17,7 +17,11 @@ pub(crate) struct AudioView {
 
 impl Ui {
     pub fn set_audio_mode(&mut self, on: bool, compact: bool) {
-        let mode = if on && compact { BarMode::Audio } else { BarMode::Full };
+        let mode = if on && compact {
+            BarMode::Audio
+        } else {
+            BarMode::Full
+        };
         if self.audio.is_some() == on && (!on || self.bar.mode == mode) {
             return;
         }
@@ -47,7 +51,11 @@ impl Ui {
 
     pub(crate) fn audio_layout(&self) -> Option<audio::Layout> {
         let audio = self.audio.as_ref()?;
-        Some(audio::Layout::new(self.client_dip(), self.bar.mode == BarMode::Audio, !audio.details.is_empty()))
+        Some(audio::Layout::new(
+            self.client_dip(),
+            self.bar.mode == BarMode::Audio,
+            !audio.details.is_empty(),
+        ))
     }
 
     /// Audio labels and their client-pixel bounds.
@@ -59,6 +67,14 @@ impl Ui {
             (&self.title, layout.title)
         };
         let s = self.scale;
-        (!text.is_empty()).then_some((text, Rect::new((layout.bounds.x + r.x) * s, (layout.bounds.y + r.y) * s, r.w * s, r.h * s)))
+        (!text.is_empty()).then_some((
+            text,
+            Rect::new(
+                (layout.bounds.x + r.x) * s,
+                (layout.bounds.y + r.y) * s,
+                r.w * s,
+                r.h * s,
+            ),
+        ))
     }
 }

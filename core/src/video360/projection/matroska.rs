@@ -35,7 +35,10 @@ pub(super) fn ebml_header(b: &[u8]) -> Option<Ebml> {
     if idlen > 4 {
         return None;
     }
-    let id = b.get(..idlen)?.iter().fold(0u32, |a, v| (a << 8) | u32::from(*v));
+    let id = b
+        .get(..idlen)?
+        .iter()
+        .fold(0u32, |a, v| (a << 8) | u32::from(*v));
     let s0 = *b.get(idlen)?;
     let slen = s0.leading_zeros() as usize + 1;
     if slen > 8 {
@@ -48,7 +51,11 @@ pub(super) fn ebml_header(b: &[u8]) -> Option<Ebml> {
         size = (size << 8) | u64::from(*v);
         all_ones &= *v == 0xFF;
     }
-    Some(Ebml { id, size: (!all_ones).then_some(size), hdr: (idlen + slen) as u64 })
+    Some(Ebml {
+        id,
+        size: (!all_ones).then_some(size),
+        hdr: (idlen + slen) as u64,
+    })
 }
 
 fn ebml_at<R: Read + Seek>(r: &mut R, pos: u64, len: u64) -> Option<Ebml> {
@@ -82,10 +89,14 @@ pub(super) fn detect_matroska<R: Read + Seek>(r: &mut R, len: u64) -> Option<Pro
         let size = e.size?; // an unknown-size element other than a cluster cannot be skipped
         let content = pos + e.hdr;
         match e.id {
-            ID_TRACKS if size <= MAX_TRACKS => return parse_mkv_tracks(&read_at(r, content, size, len)?),
+            ID_TRACKS if size <= MAX_TRACKS => {
+                return parse_mkv_tracks(&read_at(r, content, size, len)?);
+            }
             ID_TRACKS => return None,
             ID_SEEKHEAD if size <= 16 * 1024 && tracks_at.is_none() => {
-                tracks_at = read_at(r, content, size, len).and_then(|b| tracks_seek_position(&b)).map(|p| data + p);
+                tracks_at = read_at(r, content, size, len)
+                    .and_then(|b| tracks_seek_position(&b))
+                    .map(|p| data + p);
             }
             _ => {}
         }
@@ -104,7 +115,9 @@ fn tracks_seek_position(body: &[u8]) -> Option<u64> {
         let mut at = None;
         for (id, v) in ebml_elements(seek) {
             match id {
-                ID_SEEK_ID => is_tracks = v.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b)) == ID_TRACKS,
+                ID_SEEK_ID => {
+                    is_tracks = v.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b)) == ID_TRACKS
+                }
                 ID_SEEK_POS => at = Some(uint(v)),
                 _ => {}
             }
@@ -121,13 +134,17 @@ fn ebml_elements(buf: &[u8]) -> Vec<(u32, &[u8])> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos < buf.len() && out.len() < 256 {
-        let Some(e) = ebml_header(&buf[pos..]) else { break };
+        let Some(e) = ebml_header(&buf[pos..]) else {
+            break;
+        };
         let start = pos + e.hdr as usize;
         let end = match e.size {
             Some(s) => usize::try_from(s).ok().and_then(|s| start.checked_add(s)),
             None => Some(buf.len()),
         };
-        let Some(end) = end.filter(|e| *e <= buf.len()) else { break };
+        let Some(end) = end.filter(|e| *e <= buf.len()) else {
+            break;
+        };
         out.push((e.id, &buf[start..end]));
         pos = end;
     }
@@ -207,7 +224,12 @@ fn parse_mkv_video(body: &[u8]) -> Option<Projection> {
     }
     let mut coverage = (360.0, 180.0);
     if kind == ProjectionKind::Equirectangular
-        && let (Some(t), Some(b), Some(l), Some(r)) = (be32(private, 4), be32(private, 8), be32(private, 12), be32(private, 16))
+        && let (Some(t), Some(b), Some(l), Some(r)) = (
+            be32(private, 4),
+            be32(private, 8),
+            be32(private, 12),
+            be32(private, 16),
+        )
     {
         // Same bounds as the MP4 `equi` box (private data = version/flags + four 0.32 fractions).
         let frac = |a: u32, b: u32| (f64::from(a) + f64::from(b)) / 4_294_967_296.0;

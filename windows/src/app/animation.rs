@@ -1,11 +1,11 @@
 //! The animation timer and the animated values.
 
 use crate::app::App;
-use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use crate::app::{ANIM_INTERVAL_MS, TIMER_ANIM};
 use crate::draw::Ui;
 use crate::draw::anim::Target;
-use crate::app::{ANIM_INTERVAL_MS, TIMER_ANIM};
+use std::time::{Duration, Instant};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 impl App {
     fn current_value(&self, target: Target) -> f32 {
@@ -18,7 +18,11 @@ impl App {
             Target::Hover(id) => self
                 .ui
                 .as_ref()
-                .and_then(|u| u.bar.widget(id).or_else(|| u.empty_widgets.iter().find(|w| w.id == id)))
+                .and_then(|u| {
+                    u.bar
+                        .widget(id)
+                        .or_else(|| u.empty_widgets.iter().find(|w| w.id == id))
+                })
                 .map_or(0.0, |w| w.hover_t),
         }
     }
@@ -53,7 +57,13 @@ impl App {
                 }
                 Target::Glyph => {
                     self.glyph_progress = v;
-                    self.with_ui(|ui| if v >= 1.0 { ui.hide_glyph() } else { ui.set_glyph_progress(v) });
+                    self.with_ui(|ui| {
+                        if v >= 1.0 {
+                            ui.hide_glyph()
+                        } else {
+                            ui.set_glyph_progress(v)
+                        }
+                    });
                 }
                 Target::Settings => {
                     self.with_ui(|ui| ui.set_settings_t(v));

@@ -11,17 +11,19 @@ pub enum MediaKind {
 
 /// Extensions treated as video, lowercase without the dot.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf", "flv", "f4v", "ts",
-    "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf", "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v",
-    "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv",
-    "nuv", "gxf", "lrv", "vro", "insv", "osv",
+    "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf",
+    "flv", "f4v", "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf",
+    "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v", "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv",
+    "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv", "nuv", "gxf", "lrv", "vro",
+    "insv", "osv",
 ];
 
 /// Extensions treated as audio, lowercase without the dot.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "m4a", "m4b", "aac", "flac", "wav", "w64", "aif", "aiff", "aifc", "caf", "au", "ogg", "oga", "opus", "spx",
-    "wma", "ape", "wv", "tta", "tak", "mpc", "shn", "mka", "ac3", "eac3", "dts", "thd", "mlp", "mp2", "mpa", "amr",
-    "awb", "ra", "dsf", "dff", "mp1", "weba", "3ga", "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
+    "mp3", "m4a", "m4b", "aac", "flac", "wav", "w64", "aif", "aiff", "aifc", "caf", "au", "ogg",
+    "oga", "opus", "spx", "wma", "ape", "wv", "tta", "tak", "mpc", "shn", "mka", "ac3", "eac3",
+    "dts", "thd", "mlp", "mp2", "mpa", "amr", "awb", "ra", "dsf", "dff", "mp1", "weba", "3ga",
+    "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
 ];
 
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.
@@ -92,22 +94,45 @@ impl ScreenshotNamePolicy {
 pub fn screenshot_base(title: &str, fallback: &str, policy: ScreenshotNamePolicy) -> String {
     let cleaned: String = title
         .chars()
-        .map(|c| if policy.forbidden.contains(c) || (policy.replace_controls && c.is_control()) { policy.replacement } else { c })
+        .map(|c| {
+            if policy.forbidden.contains(c) || (policy.replace_controls && c.is_control()) {
+                policy.replacement
+            } else {
+                c
+            }
+        })
         .collect();
     let mut base = cleaned.trim();
     if policy.trim_trailing_dots {
         base = base.trim_end_matches('.');
     }
     let base = match policy.max_chars {
-        Some(max) => base.chars().take(max).collect::<String>().trim().to_string(),
+        Some(max) => base
+            .chars()
+            .take(max)
+            .collect::<String>()
+            .trim()
+            .to_string(),
         None => base.to_string(),
     };
-    if base.is_empty() { fallback.to_string() } else { base }
+    if base.is_empty() {
+        fallback.to_string()
+    } else {
+        base
+    }
 }
 
 /// File name of a screenshot: `<title> <timestamp>.png`. The app formats `timestamp` in its own way.
-pub fn screenshot_name(title: &str, fallback: &str, timestamp: &str, policy: ScreenshotNamePolicy) -> String {
-    format!("{} {timestamp}.png", screenshot_base(title, fallback, policy))
+pub fn screenshot_name(
+    title: &str,
+    fallback: &str,
+    timestamp: &str,
+    policy: ScreenshotNamePolicy,
+) -> String {
+    format!(
+        "{} {timestamp}.png",
+        screenshot_base(title, fallback, policy)
+    )
 }
 
 #[cfg(test)]

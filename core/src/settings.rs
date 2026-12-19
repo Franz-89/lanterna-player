@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
+use crate::common::util::write_atomic;
 use crate::error::{CoreError, Result};
 use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
-use crate::common::util::write_atomic;
 
 /// File name of the settings file inside the config directory.
 pub const SETTINGS_FILE: &str = "settings.toml";
@@ -194,8 +194,15 @@ impl Settings {
 }
 
 fn default_languages(language: Option<&str>) -> Vec<String> {
-    let os = language.and_then(parse_locale).map(|l| crate::media::tracks::canonical_language(&l)).unwrap_or_else(os_language);
-    if os == "en" { vec![os] } else { vec![os, "en".to_string()] }
+    let os = language
+        .and_then(parse_locale)
+        .map(|l| crate::media::tracks::canonical_language(&l))
+        .unwrap_or_else(os_language);
+    if os == "en" {
+        vec![os]
+    } else {
+        vec![os, "en".to_string()]
+    }
 }
 
 impl Settings {
@@ -252,7 +259,11 @@ fn parse_locale(v: &str) -> Option<String> {
         .collect::<String>()
         .to_ascii_lowercase();
     if lang.len() == 2 || lang.len() == 3 {
-        if lang == "c" || lang == "posix" { None } else { Some(lang) }
+        if lang == "c" || lang == "posix" {
+            None
+        } else {
+            Some(lang)
+        }
     } else {
         None
     }
@@ -270,7 +281,10 @@ pub fn default_dirs() -> Dirs {
     let fallback = PathBuf::from(".lanterna");
     let config_dir = dirs::config_dir().map_or_else(|| fallback.clone(), |d| d.join("Lanterna"));
     let data_dir = dirs::data_dir().map_or(fallback, |d| d.join("Lanterna"));
-    Dirs { config_dir, data_dir }
+    Dirs {
+        config_dir,
+        data_dir,
+    }
 }
 
 pub mod ui_language;

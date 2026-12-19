@@ -11,7 +11,8 @@ use lanterna_ffi::*;
 mod common;
 
 fn mpv_path() -> Option<String> {
-    let p = std::env::var("LANTERNA_MPV_DLL").unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
+    let p = std::env::var("LANTERNA_MPV_DLL")
+        .unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
     if Path::new(&p).exists() {
         Some(p)
     } else {
@@ -21,7 +22,11 @@ fn mpv_path() -> Option<String> {
 }
 
 fn sample(name: &str) -> String {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name).to_string_lossy().into_owned()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[derive(Default)]
@@ -89,7 +94,16 @@ fn player(mpv: &str, dir: &Path) -> Arc<Player> {
         mpv.to_string(),
         dir.to_string_lossy().into_owned(),
         false,
-        vec![MpvOption { key: "ao".into(), value: "null".into() }, MpvOption { key: "vo".into(), value: "null".into() }],
+        vec![
+            MpvOption {
+                key: "ao".into(),
+                value: "null".into(),
+            },
+            MpvOption {
+                key: "vo".into(),
+                value: "null".into(),
+            },
+        ],
         settings,
         Arc::new(Quiet),
     )
@@ -115,7 +129,11 @@ fn request(device_id: u64, path: &str) -> CastRequest {
 fn in_actions(fake: &common::Fake, what: &str, f: impl Fn(&[String]) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !f(&fake.actions()) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}: {:?}", fake.actions());
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}: {:?}",
+            fake.actions()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -130,13 +148,31 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
 
     // The TV is not in the list until a search finds it (here by probing the remembered one).
     assert!(coordinator.snapshot().devices.is_empty());
-    let known = KnownTv { location: fake.location(), udn: "uuid:fake".into(), name: "Fake TV".into() };
+    let known = KnownTv {
+        location: fake.location(),
+        udn: "uuid:fake".into(),
+        name: "Fake TV".into(),
+    };
     assert!(coordinator.search(vec![known.clone()]));
-    observer.wait("the TV in the list", |s| s.snapshots.last().is_some_and(|x| !x.searching && !x.devices.is_empty()));
+    observer.wait("the TV in the list", |s| {
+        s.snapshots
+            .last()
+            .is_some_and(|x| !x.searching && !x.devices.is_empty())
+    });
     let snapshot = coordinator.snapshot();
     assert_eq!(snapshot.devices.len(), 1);
-    assert_eq!((snapshot.devices[0].name.as_str(), snapshot.devices[0].model.as_str()), ("Fake TV", "F1"));
-    assert_eq!(observer.seen.lock().unwrap().known.last(), Some(&vec![known]), "the remembered list goes to the settings");
+    assert_eq!(
+        (
+            snapshot.devices[0].name.as_str(),
+            snapshot.devices[0].model.as_str()
+        ),
+        ("Fake TV", "F1")
+    );
+    assert_eq!(
+        observer.seen.lock().unwrap().known.last(),
+        Some(&vec![known]),
+        "the remembered list goes to the settings"
+    );
 
     // Cast: the TV gets the commands, the session shows in the snapshot.
     let dir = tempfile::tempdir().unwrap();
@@ -146,13 +182,24 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
     std::thread::sleep(Duration::from_millis(500));
     let device = snapshot.devices[0].id;
     assert!(coordinator.start(player.clone(), request(device, &file)));
-    assert!(!coordinator.start(player.clone(), request(device, &file)), "one cast at a time");
-    in_actions(&fake, "stop, set uri, play", |a| a.iter().any(|x| x == "SetAVTransportURI") && a.iter().any(|x| x == "Play"));
+    assert!(
+        !coordinator.start(player.clone(), request(device, &file)),
+        "one cast at a time"
+    );
+    in_actions(&fake, "stop, set uri, play", |a| {
+        a.iter().any(|x| x == "SetAVTransportURI") && a.iter().any(|x| x == "Play")
+    });
     observer.wait("playing", |s| {
-        s.snapshots.last().and_then(|x| x.session.as_ref()).is_some_and(|x| x.phase == CastPhase::Playing && x.device_name == "Fake TV")
+        s.snapshots
+            .last()
+            .and_then(|x| x.session.as_ref())
+            .is_some_and(|x| x.phase == CastPhase::Playing && x.device_name == "Fake TV")
     });
     let session = coordinator.snapshot().session.unwrap();
-    assert!((session.volume - 30.0).abs() < 1.0 || session.volume > 0.0, "the TV's own volume, {session:?}");
+    assert!(
+        (session.volume - 30.0).abs() < 1.0 || session.volume > 0.0,
+        "the TV's own volume, {session:?}"
+    );
 
     // Controls reach the TV and show at once.
     coordinator.seek(25.0);
@@ -178,16 +225,24 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
     {
         let seen = observer.seen.lock().unwrap();
         let left = &seen.left[0];
-        assert_eq!((left.resume, left.notice, left.was_paused), (CastResume::Play, None, false));
+        assert_eq!(
+            (left.resume, left.notice, left.was_paused),
+            (CastResume::Play, None, false)
+        );
         assert!(left.position >= 0.0);
     }
     assert!(coordinator.snapshot().session.is_none());
-    in_actions(&fake, "stop sent", |a| a.iter().filter(|x| *x == "Stop").count() >= 2);
+    in_actions(&fake, "stop sent", |a| {
+        a.iter().filter(|x| *x == "Stop").count() >= 2
+    });
 
     // A new cast works after the stop.
     assert!(coordinator.start(player.clone(), request(device, &file)));
     coordinator.shutdown();
-    assert!(coordinator.snapshot().session.is_none(), "shutdown ends the cast");
+    assert!(
+        coordinator.snapshot().session.is_none(),
+        "shutdown ends the cast"
+    );
     player.shutdown();
 }
 
@@ -199,8 +254,16 @@ fn a_tv_that_refuses_the_file_ends_the_cast_with_a_notice() {
     fake.fault("SetAVTransportURI", 714, "Illegal MIME-type");
     let observer = Arc::new(Observer::default());
     let coordinator = CastCoordinator::with_adapters(observer.clone(), None, Vec::new());
-    coordinator.search(vec![KnownTv { location: fake.location(), udn: "uuid:fake".into(), name: "Fake TV".into() }]);
-    observer.wait("the TV in the list", |s| s.snapshots.last().is_some_and(|x| !x.searching && !x.devices.is_empty()));
+    coordinator.search(vec![KnownTv {
+        location: fake.location(),
+        udn: "uuid:fake".into(),
+        name: "Fake TV".into(),
+    }]);
+    observer.wait("the TV in the list", |s| {
+        s.snapshots
+            .last()
+            .is_some_and(|x| !x.searching && !x.devices.is_empty())
+    });
     let dir = tempfile::tempdir().unwrap();
     let player = player(&mpv, dir.path());
     let file = sample("h264-1080p.mp4");

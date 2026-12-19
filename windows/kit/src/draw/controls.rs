@@ -75,7 +75,14 @@ pub fn draw_honey_face(c: &Canvas, r: Rect, hot: bool, pressed: bool) -> Result<
 }
 
 /// The primary action button: the honey face, its label in ink and the pill-shaped focus ring.
-pub fn draw_primary_button(c: &Canvas, r: Rect, label: &str, hot: bool, pressed: bool, focused: bool) -> Result<()> {
+pub fn draw_primary_button(
+    c: &Canvas,
+    r: Rect,
+    label: &str,
+    hot: bool,
+    pressed: bool,
+    focused: bool,
+) -> Result<()> {
     draw_honey_face(c, r, hot, pressed)?;
     c.text(label, r, &c.fonts.button, theme::INK);
     if focused {

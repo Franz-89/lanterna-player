@@ -1,8 +1,8 @@
 //! The cast mode as a state machine lives in the core (`lanterna_core::cast::machine`); here its
 //! phases and notices get their texts.
 
-pub use lanterna_core::cast::machine::{Effect, Leave, Machine, Notice, Phase, Tv, plan_notice};
 use crate::strings::Key;
+pub use lanterna_core::cast::machine::{Effect, Leave, Machine, Notice, Phase, Tv, plan_notice};
 
 /// The word shown after "Casting to <TV>".
 pub fn phase_key(phase: Phase) -> Key {

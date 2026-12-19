@@ -74,7 +74,7 @@ Releases are built and published by `.github/workflows/release.yml`; nothing is 
 
 The build needs libmpv and FFmpeg, which are not in git: the workflow downloads the pinned service release `libmpv-bin-<n>` (asset and SHA-256 in the `env:` block of the workflow). When libmpv or FFmpeg change, publish a new `libmpv-bin-<n+1>` release and update that block.
 
-The workflow skips `core/tests/rendering.rs` (it needs a visible window and a GPU), `core/tests/cast_controller.rs` and `core/tests/integration.rs` (they need `samples/`, which is not in git) and `windows/setup/tests/lifecycle.rs` (real install flows that do not run on the hosted runner): run those locally before a release. It runs the core tests one at a time.
+The workflow skips `core/tests/rendering.rs` (it needs a visible window and a GPU), `core/tests/cast_controller.rs` and `core/tests/integration/` (a folder, one test target named `integration`; they need `samples/`, which is not in git) and `windows/setup/tests/lifecycle.rs` (real install flows that do not run on the hosted runner): run those locally before a release. It runs the core tests one at a time.
 
 ## TODO
 

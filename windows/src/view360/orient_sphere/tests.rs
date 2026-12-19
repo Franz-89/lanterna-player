@@ -1,11 +1,19 @@
 use super::*;
 
 fn view(yaw: f32, pitch: f32, roll: f32) -> OrientView {
-    OrientView { yaw, pitch, roll, fov: 90.0 }
+    OrientView {
+        yaw,
+        pitch,
+        roll,
+        fov: 90.0,
+    }
 }
 
 fn near(a: Seen, x: f32, y: f32, z: f32) {
-    assert!((a.x - x).abs() < 1e-5 && (a.y - y).abs() < 1e-5 && (a.z - z).abs() < 1e-5, "{a:?} != ({x}, {y}, {z})");
+    assert!(
+        (a.x - x).abs() < 1e-5 && (a.y - y).abs() < 1e-5 && (a.z - z).abs() < 1e-5,
+        "{a:?} != ({x}, {y}, {z})"
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! UI Automation: the playlist panel.
 
-use crate::app::App;
 use crate::a11y::uia::{ElemId, Info, Role};
+use crate::app::App;
 use crate::panels::playlist::playlist_panel;
 use crate::platform::util::Rect;
 use crate::strings;
@@ -25,7 +25,11 @@ impl App {
                 i
             }
             ElemId::PlaylistClose => {
-                let mut i = Info::new(strings::text(strings::Key::PlaylistClose), Role::Button, "PlaylistClose");
+                let mut i = Info::new(
+                    strings::text(strings::Key::PlaylistClose),
+                    Role::Button,
+                    "PlaylistClose",
+                );
                 i.rect = to_screen(panel.close_rect());
                 i.invoke = true;
                 i.focusable = true;
@@ -33,7 +37,11 @@ impl App {
                 i
             }
             ElemId::PlaylistItem(index) => {
-                let mut i = Info::new(panel.names().get(index)?.as_str(), Role::ListItem, format!("PlaylistItem{index}"));
+                let mut i = Info::new(
+                    panel.names().get(index)?.as_str(),
+                    Role::ListItem,
+                    format!("PlaylistItem{index}"),
+                );
                 let rect = panel.visible_row_rect(index);
                 i.rect = rect.map_or([0.0; 4], to_screen);
                 i.offscreen = rect.is_none();

@@ -1,17 +1,28 @@
 //! The drawing surface: shapes, text, shadows and gradients.
 
-use super::d2d_rect;
-use super::d2d_color;
-use super::device::Gradients;
-use super::fonts::Fonts;
-use super::fonts::Align;
 use super::Result;
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP};
-use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush};
-use windows::Win32::Graphics::DirectWrite::{DWRITE_MEASURING_MODE_NATURAL, IDWriteTextFormat};
-use windows_numerics::{Matrix3x2, Vector2};
+use super::d2d_color;
+use super::d2d_rect;
+use super::device::Gradients;
+use super::fonts::Align;
+use super::fonts::Fonts;
 use crate::theme::{self, Color};
 use crate::util::{Rect, utf16};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM,
+    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush,
+};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_MEASURING_MODE_NATURAL, IDWriteTextFormat};
+use windows_numerics::{Matrix3x2, Vector2};
 
 /// Drawing helper over the device context while a panel is being drawn. Everything is in dip.
 pub struct Canvas<'a> {
@@ -35,7 +46,11 @@ impl Canvas<'_> {
     }
 
     pub fn fill_rrect(&self, r: Rect, radius: f32, c: Color) {
-        let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(r), radiusX: radius, radiusY: radius };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(r),
+            radiusX: radius,
+            radiusY: radius,
+        };
         // SAFETY: as above.
         unsafe { self.dc.FillRoundedRectangle(&rr, self.solid(c)) };
     }
@@ -49,25 +64,49 @@ impl Canvas<'_> {
             radiusY: (radius - width / 2.0).max(0.0),
         };
         // SAFETY: as above.
-        unsafe { self.dc.DrawRoundedRectangle(&rr, self.solid(c), width, None) };
+        unsafe {
+            self.dc
+                .DrawRoundedRectangle(&rr, self.solid(c), width, None)
+        };
     }
 
     pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, c: Color) {
-        let e = D2D1_ELLIPSE { point: Vector2 { x: cx, y: cy }, radiusX: radius, radiusY: radius };
+        let e = D2D1_ELLIPSE {
+            point: Vector2 { x: cx, y: cy },
+            radiusX: radius,
+            radiusY: radius,
+        };
         // SAFETY: as above.
         unsafe { self.dc.FillEllipse(&e, self.solid(c)) };
     }
 
     /// Circular arc from the top, sweeping clockwise by less than one turn.
-    pub fn stroke_arc(&self, center: (f32, f32), radius: f32, sweep: f32, width: f32, c: Color) -> Result<()> {
+    pub fn stroke_arc(
+        &self,
+        center: (f32, f32),
+        radius: f32,
+        sweep: f32,
+        width: f32,
+        c: Color,
+    ) -> Result<()> {
         let (x, y) = center;
         let (sin, cos) = sweep.sin_cos();
         let arc = D2D1_ARC_SEGMENT {
-            point: Vector2 { x: x + radius * sin, y: y - radius * cos },
-            size: windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F { width: radius, height: radius },
+            point: Vector2 {
+                x: x + radius * sin,
+                y: y - radius * cos,
+            },
+            size: windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
             rotationAngle: 0.0,
             sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            arcSize: if sweep > std::f32::consts::PI { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+            arcSize: if sweep > std::f32::consts::PI {
+                D2D1_ARC_SIZE_LARGE
+            } else {
+                D2D1_ARC_SIZE_SMALL
+            },
         };
         // SAFETY: the geometry and its sink are used and closed within this call.
         unsafe {
@@ -85,7 +124,15 @@ impl Canvas<'_> {
     /// Straight line from `a` to `b`.
     pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) {
         // SAFETY: as above.
-        unsafe { self.dc.DrawLine(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, self.solid(c), width, None) };
+        unsafe {
+            self.dc.DrawLine(
+                Vector2 { x: a.0, y: a.1 },
+                Vector2 { x: b.0, y: b.1 },
+                self.solid(c),
+                width,
+                None,
+            )
+        };
     }
 
     /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
@@ -113,7 +160,10 @@ impl Canvas<'_> {
             _ => {
                 let (h, half) = (d * 0.92, d / 2.0);
                 let top = cy - h / 2.0;
-                self.fill_polygon(&[(cx, top), (cx + half, top + h), (cx - half, top + h)], fill)?;
+                self.fill_polygon(
+                    &[(cx, top), (cx + half, top + h), (cx - half, top + h)],
+                    fill,
+                )?;
                 exclaim(top + h * 0.34, h * 0.52, 0.60);
             }
         }
@@ -122,13 +172,21 @@ impl Canvas<'_> {
 
     /// Filled polygon through `points` (at least three).
     pub fn fill_polygon(&self, points: &[(f32, f32)], c: Color) -> Result<()> {
-        let Some((first, rest)) = points.split_first().filter(|(_, rest)| rest.len() >= 2) else { return Ok(()) };
+        let Some((first, rest)) = points.split_first().filter(|(_, rest)| rest.len() >= 2) else {
+            return Ok(());
+        };
         // SAFETY: the geometry and its sink are used and closed within this call.
         unsafe {
             let factory = self.dc.GetFactory()?;
             let geometry = factory.CreatePathGeometry()?;
             let sink = geometry.Open()?;
-            sink.BeginFigure(Vector2 { x: first.0, y: first.1 }, D2D1_FIGURE_BEGIN_FILLED);
+            sink.BeginFigure(
+                Vector2 {
+                    x: first.0,
+                    y: first.1,
+                },
+                D2D1_FIGURE_BEGIN_FILLED,
+            );
             for p in rest {
                 sink.AddLine(Vector2 { x: p.0, y: p.1 });
             }
@@ -141,7 +199,10 @@ impl Canvas<'_> {
 
     pub fn push_clip(&self, r: Rect) {
         // SAFETY: balanced with `pop_clip` by the caller.
-        unsafe { self.dc.PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        unsafe {
+            self.dc
+                .PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+        };
     }
 
     pub fn pop_clip(&self) {
@@ -153,7 +214,14 @@ impl Canvas<'_> {
         let t = utf16(s);
         // SAFETY: drawing between BeginDraw/EndDraw; `t` outlives the call.
         unsafe {
-            self.dc.DrawText(&t, format, &d2d_rect(r), self.solid(c), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            self.dc.DrawText(
+                &t,
+                format,
+                &d2d_rect(r),
+                self.solid(c),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
         }
     }
 
@@ -165,7 +233,10 @@ impl Canvas<'_> {
 
     fn gradient(&self, r: Rect, colors: [Color; 4]) -> Result<ID2D1LinearGradientBrush> {
         let start = Vector2 { x: r.x, y: r.y };
-        let end = Vector2 { x: r.x, y: r.bottom() };
+        let end = Vector2 {
+            x: r.x,
+            y: r.bottom(),
+        };
         let mut gradients = self.gradients.borrow_mut();
         if let Some((_, brush)) = gradients.iter().find(|(palette, _)| *palette == colors) {
             // SAFETY: this canvas is used serially on the UI thread.
@@ -175,18 +246,27 @@ impl Canvas<'_> {
             }
             return Ok(brush.clone());
         }
-        let mut stops = [0.0, 0.24, 0.68, 1.0].map(|position| D2D1_GRADIENT_STOP { position, ..Default::default() });
+        let mut stops = [0.0, 0.24, 0.68, 1.0].map(|position| D2D1_GRADIENT_STOP {
+            position,
+            ..Default::default()
+        });
         for (stop, color) in stops.iter_mut().zip(colors) {
             stop.color = d2d_color(color);
         }
         // SAFETY: Direct2D copies the stop data. Brushes belong to this device.
         unsafe {
             let coll = self.dc.CreateGradientStopCollection(
-                &stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_EXTEND_MODE_CLAMP,
+                &stops,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                D2D1_EXTEND_MODE_CLAMP,
                 D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
             )?;
-            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: start, endPoint: end };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: start,
+                endPoint: end,
+            };
             let brush = self.dc.CreateLinearGradientBrush(&props, None, &coll)?;
             gradients.push((colors, brush.clone()));
             Ok(brush)
@@ -195,7 +275,11 @@ impl Canvas<'_> {
 
     pub fn wash(&self, r: Rect, radius: f32, colors: [Color; 4]) -> Result<()> {
         let brush = self.gradient(r, colors)?;
-        let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(r), radiusX: radius, radiusY: radius };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(r),
+            radiusX: radius,
+            radiusY: radius,
+        };
         // SAFETY: drawn within the panel's BeginDraw / EndDraw scope.
         unsafe { self.dc.FillRoundedRectangle(&rr, &brush) };
         Ok(())
@@ -206,7 +290,11 @@ impl Canvas<'_> {
         let brush = self.gradient(r, theme::RIM)?;
         let inner = r.inflate(-w / 2.0, -w / 2.0);
         let rad = (radius - w / 2.0).max(0.0);
-        let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(inner), radiusX: rad, radiusY: rad };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(inner),
+            radiusX: rad,
+            radiusY: rad,
+        };
         // SAFETY: as above.
         unsafe { self.dc.DrawRoundedRectangle(&rr, &brush, w, None) };
         Ok(())
@@ -239,8 +327,14 @@ impl Canvas<'_> {
         // SAFETY: as above.
         unsafe {
             let stops = [
-                D2D1_GRADIENT_STOP { position: 0.0, color: d2d_color(inner) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: d2d_color(inner.with_alpha(0.0)) },
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: d2d_color(inner),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: d2d_color(inner.with_alpha(0.0)),
+                },
             ];
             let coll = self.dc.CreateGradientStopCollection(
                 &stops,
@@ -257,14 +351,25 @@ impl Canvas<'_> {
                 radiusY: radius,
             };
             let brush = self.dc.CreateRadialGradientBrush(&props, None, &coll)?;
-            let e = D2D1_ELLIPSE { point: Vector2 { x: cx, y: cy }, radiusX: radius, radiusY: radius };
+            let e = D2D1_ELLIPSE {
+                point: Vector2 { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
             self.dc.FillEllipse(&e, &brush);
             Ok(())
         }
     }
 
     /// Draws `bmp` (pixel size `bw` x `bh`) stretched into `dest` with rounded corners.
-    pub fn draw_bitmap_rounded(&self, bmp: &ID2D1Bitmap, bw: f32, bh: f32, dest: Rect, radius: f32) -> Result<()> {
+    pub fn draw_bitmap_rounded(
+        &self,
+        bmp: &ID2D1Bitmap,
+        bw: f32,
+        bh: f32,
+        dest: Rect,
+        radius: f32,
+    ) -> Result<()> {
         // SAFETY: as above; the bitmap brush is dropped at the end of the call.
         unsafe {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
@@ -281,7 +386,11 @@ impl Canvas<'_> {
                 m31: dest.x,
                 m32: dest.y,
             });
-            let rr = D2D1_ROUNDED_RECT { rect: d2d_rect(dest), radiusX: radius, radiusY: radius };
+            let rr = D2D1_ROUNDED_RECT {
+                rect: d2d_rect(dest),
+                radiusX: radius,
+                radiusY: radius,
+            };
             self.dc.FillRoundedRectangle(&rr, &brush);
             Ok(())
         }

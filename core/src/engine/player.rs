@@ -11,21 +11,27 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::util::file_key;
+use crate::engine::mpv::{
+    EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode,
+};
 use crate::error::{CoreError, Result};
+use crate::library::playlist::{FolderPlaylist, Repeat};
+use crate::library::resume::{
+    AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
+};
 use crate::media::formats::MediaKind;
+pub use crate::media::tracks::{Track, TrackKind};
+use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::settings::Settings;
+use crate::video360::horizon::UpTrack;
 use crate::video360::insta360::open as insta360_open;
 use crate::video360::insta360::speed::{Sample, Verdict, Window};
-use crate::engine::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
-use crate::library::playlist::{FolderPlaylist, Repeat};
-use crate::video360::horizon::UpTrack;
-use crate::video360::projection::{self, Projection, ProjectionKind, ProjectionOverride, Rotation, level_rotation};
-use crate::library::resume::{AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
-use crate::settings::Settings;
-use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::video360::projection::{
+    self, Projection, ProjectionKind, ProjectionOverride, Rotation, level_rotation,
+};
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
-pub use crate::media::tracks::{Track, TrackKind};
-use crate::common::util::file_key;
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -37,27 +43,27 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a just-applied resume seek protects the stored position from being overwritten.
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
-mod types;
 mod dialogue;
-mod subtitle_style;
-mod media_info;
-mod state;
-mod speed_watch;
+mod events;
 mod level;
 mod load;
-mod events;
-mod transport;
+mod media_info;
 mod options;
-mod view;
 mod render;
+mod speed_watch;
+mod state;
+mod subtitle_style;
+mod transport;
+mod types;
+mod view;
 
-pub use types::*;
 use dialogue::*;
-use subtitle_style::*;
-pub(crate) use media_info::*;
-use state::*;
-use speed_watch::*;
 use level::*;
+pub(crate) use media_info::*;
+use speed_watch::*;
+use state::*;
+use subtitle_style::*;
+pub use types::*;
 
 use crate::common::util::lock;
 
@@ -82,11 +88,19 @@ impl Drop for Player {
 }
 
 fn check_finite(v: f64) -> Result<()> {
-    if v.is_finite() { Ok(()) } else { Err(CoreError::InvalidArgument(format!("not a finite number: {v}"))) }
+    if v.is_finite() {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidArgument(format!(
+            "not a finite number: {v}"
+        )))
+    }
 }
 
 fn path_str(p: &Path) -> Result<&str> {
-    p.to_str().ok_or_else(|| CoreError::InvalidArgument(format!("path is not valid UTF-8: {}", p.display())))
+    p.to_str().ok_or_else(|| {
+        CoreError::InvalidArgument(format!("path is not valid UTF-8: {}", p.display()))
+    })
 }
 
 fn apply_rotation(mpv: &Mpv, degrees: u32) -> Result<()> {
@@ -100,7 +114,9 @@ pub(crate) fn combined_rotation(source: u32, user: u32) -> u32 {
 }
 
 fn source_rotation(mpv: &Mpv) -> u32 {
-    mpv.get_property_i64("video-dec-params/rotate").unwrap_or(0).rem_euclid(360) as u32
+    mpv.get_property_i64("video-dec-params/rotate")
+        .unwrap_or(0)
+        .rem_euclid(360) as u32
 }
 
 /// mpv's `hwdec` for the user's hardware decoding setting.
@@ -170,8 +186,14 @@ impl Player {
             opt("idle", "yes"),
             opt("sub-auto", "fuzzy"),
             opt("sub-file-paths", "subs:Subs:sub:Subtitles"),
-            opt("sub-scale", &config.settings.subtitle_scale.scale().to_string()),
-            opt("audio-device", config.settings.audio_device.as_deref().unwrap_or("auto")),
+            opt(
+                "sub-scale",
+                &config.settings.subtitle_scale.scale().to_string(),
+            ),
+            opt(
+                "audio-device",
+                config.settings.audio_device.as_deref().unwrap_or("auto"),
+            ),
             opt("gpu-shader-cache-dir", &shader_cache.to_string_lossy()),
             opt("volume", &config.settings.volume.to_string()),
             opt("terminal", "no"),
@@ -195,7 +217,9 @@ impl Player {
         let mpv = Mpv::new(lib, &options)?;
         // mpv's own subtitle border style, restored when the dark background is turned off again.
         let sub_style = SubStyle {
-            border: mpv.get_property_string("sub-border-style").unwrap_or_else(|_| "outline-and-shadow".into()),
+            border: mpv
+                .get_property_string("sub-border-style")
+                .unwrap_or_else(|_| "outline-and-shadow".into()),
             back: mpv.get_property_string("sub-back-color").ok(),
         };
         if config.settings.subtitle_background {

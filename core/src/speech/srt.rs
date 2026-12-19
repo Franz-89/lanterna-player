@@ -10,14 +10,28 @@ pub struct Cue {
 
 impl Cue {
     pub fn new(start: f64, end: f64, text: impl Into<String>) -> Self {
-        Self { start, end, text: text.into() }
+        Self {
+            start,
+            end,
+            text: text.into(),
+        }
     }
 }
 
 /// `HH:MM:SS,mmm`; negative or non-finite times are written as zero.
 pub fn format_timestamp(secs: f64) -> String {
-    let ms = if secs.is_finite() && secs > 0.0 { (secs * 1000.0).round() as u64 } else { 0 };
-    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    let ms = if secs.is_finite() && secs > 0.0 {
+        (secs * 1000.0).round() as u64
+    } else {
+        0
+    };
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 /// `HH:MM:SS,mmm`, `HH:MM:SS.mmm` or `MM:SS,mmm` to seconds.
@@ -51,7 +65,11 @@ pub fn parse(text: &str) -> Vec<Cue> {
         if let Some((start, end, lines)) = current.take() {
             let body = lines.join("\n").trim().to_string();
             if !body.is_empty() && end >= start {
-                cues.push(Cue { start, end, text: body });
+                cues.push(Cue {
+                    start,
+                    end,
+                    text: body,
+                });
             }
         }
     };
@@ -60,7 +78,9 @@ pub fn parse(text: &str) -> Vec<Cue> {
         if let Some((start, end)) = parse_time_line(line) {
             // A bare number right before the time line is the index of this cue.
             if let Some((_, _, lines)) = current.as_mut()
-                && lines.last().is_some_and(|l| !l.is_empty() && l.trim().bytes().all(|b| b.is_ascii_digit()))
+                && lines
+                    .last()
+                    .is_some_and(|l| !l.is_empty() && l.trim().bytes().all(|b| b.is_ascii_digit()))
             {
                 lines.pop();
             }
@@ -80,7 +100,13 @@ pub fn parse(text: &str) -> Vec<Cue> {
 pub fn write(cues: &[Cue]) -> String {
     let mut out = String::new();
     for (i, cue) in cues.iter().enumerate() {
-        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, format_timestamp(cue.start), format_timestamp(cue.end), cue.text));
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            format_timestamp(cue.start),
+            format_timestamp(cue.end),
+            cue.text
+        ));
     }
     out
 }
@@ -95,7 +121,9 @@ pub fn merge(existing: Vec<Cue>, new: Vec<Cue>) -> Vec<Cue> {
     let mut all = existing;
     let old_len = all.len();
     for cue in new {
-        let duplicate = all.iter().any(|c| same_text(&c.text, &cue.text) && c.start < cue.end && cue.start < c.end);
+        let duplicate = all
+            .iter()
+            .any(|c| same_text(&c.text, &cue.text) && c.start < cue.end && cue.start < c.end);
         if !duplicate {
             all.push(cue);
         }

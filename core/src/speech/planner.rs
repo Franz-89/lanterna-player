@@ -27,7 +27,15 @@ pub struct PlanRequest<'a> {
 
 impl<'a> PlanRequest<'a> {
     pub fn new(position: f64, duration: f64, covered: &'a [(f64, f64)]) -> Self {
-        Self { position, duration, covered, in_flight: None, chunk_len: CHUNK_SECS, lookahead: LOOKAHEAD_SECS, complete_whole_file: true }
+        Self {
+            position,
+            duration,
+            covered,
+            in_flight: None,
+            chunk_len: CHUNK_SECS,
+            lookahead: LOOKAHEAD_SECS,
+            complete_whole_file: true,
+        }
     }
 }
 
@@ -83,7 +91,11 @@ pub fn next_chunk(req: &PlanRequest) -> Option<(f64, f64)> {
     let mut blocked = req.covered.to_vec();
     blocked.extend(req.in_flight);
     let blocked = merge_ranges(blocked, GAP_EPS);
-    let position = if req.position.is_finite() { req.position.clamp(0.0, duration) } else { 0.0 };
+    let position = if req.position.is_finite() {
+        req.position.clamp(0.0, duration)
+    } else {
+        0.0
+    };
     let from = (position - BACKTRACK_SECS).max(0.0);
     let window_end = position + req.lookahead;
     let start = match first_uncovered(&blocked, from, duration) {

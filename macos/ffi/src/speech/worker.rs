@@ -9,18 +9,19 @@ use std::time::Duration;
 
 use lanterna_core::speech::catalog::{self, Component, WhisperModel};
 use lanterna_core::speech::generation::{
-    GenerationConfig, GenerationEvent, GenerationFailure, GenerationOutcome, GenerationPhase, GenerationRuntime, SERVER_READY_TIMEOUT, StartFailure, await_ready,
-    lookup_generation_cache, run_generation,
+    GenerationConfig, GenerationEvent, GenerationFailure, GenerationOutcome, GenerationPhase,
+    GenerationRuntime, SERVER_READY_TIMEOUT, StartFailure, await_ready, lookup_generation_cache,
+    run_generation,
 };
 use lanterna_core::speech::whisper::wait_ready;
 
-use lanterna_core::speech::coord::Feed;
-use lanterna_core::speech::runtime::{self, Engine, Resolution, RuntimeKind};
 use super::logic::{self, Gpu};
 use super::models;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::strings::{self, Key};
+use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::runtime::{self, Engine, Resolution, RuntimeKind};
 
 /// What a run needs; all of it is decided on the UI thread.
 pub struct Config {
@@ -143,11 +144,12 @@ fn run(cfg: &Config) -> Outcome {
     if !cfg.ffmpeg.is_file() {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
-    let (found, download) = match runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Whisper) {
-        Resolution::Found(engine) => (Some(engine), None),
-        Resolution::Download(component) => (None, Some(component)),
-        Resolution::Unavailable => return Outcome::Failed(Fail::Unavailable),
-    };
+    let (found, download) =
+        match runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Whisper) {
+            Resolution::Found(engine) => (Some(engine), None),
+            Resolution::Download(component) => (None, Some(component)),
+            Resolution::Unavailable => return Outcome::Failed(Fail::Unavailable),
+        };
     // An engine that cannot use the graphics card works as if there were none.
     let gpu = if found.as_ref().is_none_or(|e| e.gpu) {
         gpu::detect()
@@ -232,8 +234,21 @@ impl GenerationRuntime for Runtime<'_> {
         self.cfg.slot.kill();
     }
 
-    fn extract(&mut self, start: f64, length: f64, timeout: Duration) -> Result<Vec<u8>, ExtractError> {
-        extract_chunk(&self.cfg.ffmpeg, &self.cfg.media, start, length, self.cfg.audio_index, &self.cfg.stop, timeout)
+    fn extract(
+        &mut self,
+        start: f64,
+        length: f64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, ExtractError> {
+        extract_chunk(
+            &self.cfg.ffmpeg,
+            &self.cfg.media,
+            start,
+            length,
+            self.cfg.audio_index,
+            &self.cfg.stop,
+            timeout,
+        )
     }
 }
 
@@ -277,7 +292,14 @@ fn start_server_once(
         (StartFailure::Failed, false)
     })?;
     cfg.slot.set(server);
-    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited(), true).map(|()| port)
+    await_ready(
+        &cfg.stop,
+        SERVER_READY_TIMEOUT,
+        || wait_ready(port, Duration::from_millis(500)).is_ok(),
+        || cfg.slot.exited(),
+        true,
+    )
+    .map(|()| port)
 }
 
 fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Outcome {
@@ -293,8 +315,15 @@ fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Out
         feed: &cfg.feed,
         feed_run: cfg.feed_run,
     };
-    let mut runtime = Runtime { cfg, engine, model, gpu };
-    let outcome = run_generation(&generation, &mut runtime, |event| send(cfg, speech_event(cfg.session, event)));
+    let mut runtime = Runtime {
+        cfg,
+        engine,
+        model,
+        gpu,
+    };
+    let outcome = run_generation(&generation, &mut runtime, |event| {
+        send(cfg, speech_event(cfg.session, event))
+    });
     match outcome {
         GenerationOutcome::Complete => Outcome::Complete,
         GenerationOutcome::Cancelled => Outcome::Cancelled,
@@ -307,10 +336,20 @@ fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Out
 /// What the loop reports, as the event of this run.
 fn speech_event(session: u64, event: GenerationEvent) -> SpeechEvent {
     match event {
-        GenerationEvent::Phase(GenerationPhase::Generating) => SpeechEvent::Phase { session, phase: Phase::Generating },
-        GenerationEvent::Phase(GenerationPhase::Waiting) => SpeechEvent::Phase { session, phase: Phase::Waiting },
+        GenerationEvent::Phase(GenerationPhase::Generating) => SpeechEvent::Phase {
+            session,
+            phase: Phase::Generating,
+        },
+        GenerationEvent::Phase(GenerationPhase::Waiting) => SpeechEvent::Phase {
+            session,
+            phase: Phase::Waiting,
+        },
         GenerationEvent::Progress(percent) => SpeechEvent::Progress { session, percent },
-        GenerationEvent::Track { srt, language } => SpeechEvent::Track { session, srt, language },
+        GenerationEvent::Track { srt, language } => SpeechEvent::Track {
+            session,
+            srt,
+            language,
+        },
         GenerationEvent::Measured(rtf) => SpeechEvent::Measured { session, rtf },
     }
 }

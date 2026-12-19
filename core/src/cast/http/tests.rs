@@ -10,7 +10,15 @@ fn range_forms() {
 
 #[test]
 fn range_invalid_and_multiple() {
-    for bad in ["", "bytes=", "bytes=-", "bytes=9-5", "bytes=a-b", "items=0-1", "0-1"] {
+    for bad in [
+        "",
+        "bytes=",
+        "bytes=-",
+        "bytes=9-5",
+        "bytes=a-b",
+        "items=0-1",
+        "0-1",
+    ] {
         assert_eq!(parse_range(bad), None, "{bad}");
     }
     // Multiple ranges: the first one is used.
@@ -31,9 +39,18 @@ fn range_resolution() {
 #[test]
 fn live_start_forms() {
     assert_eq!(live_start(None, 1000), Some((0, false)));
-    assert_eq!(live_start(Some(RangeSpec::From(10)), 1000), Some((10, true)));
-    assert_eq!(live_start(Some(RangeSpec::FromTo(10, 20)), 1000), Some((10, true)));
-    assert_eq!(live_start(Some(RangeSpec::Suffix(100)), 1000), Some((900, true)));
+    assert_eq!(
+        live_start(Some(RangeSpec::From(10)), 1000),
+        Some((10, true))
+    );
+    assert_eq!(
+        live_start(Some(RangeSpec::FromTo(10, 20)), 1000),
+        Some((10, true))
+    );
+    assert_eq!(
+        live_start(Some(RangeSpec::Suffix(100)), 1000),
+        Some((900, true))
+    );
     assert_eq!(live_start(Some(RangeSpec::From(1000)), 1000), None);
 }
 

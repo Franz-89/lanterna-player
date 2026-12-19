@@ -1,5 +1,5 @@
-use super::*;
 use super::super::model_policy::GIB;
+use super::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
@@ -14,15 +14,24 @@ fn a_free_port_can_be_bound_again() {
 }
 
 fn request<'a>(ffmpeg: &'a Path, timeout: Duration) -> ChunkRequest<'a> {
-    ChunkRequest { ffmpeg, media: Path::new("a.mkv"), start: 0.0, duration: 30.0, audio_index: 0, timeout }
+    ChunkRequest {
+        ffmpeg,
+        media: Path::new("a.mkv"),
+        start: 0.0,
+        duration: 30.0,
+        audio_index: 0,
+        timeout,
+    }
 }
 
 #[test]
 fn a_missing_ffmpeg_is_a_failure_not_a_panic() {
     let stop = AtomicBool::new(false);
-    let err = extract_chunk_cancellable(&request(Path::new("/no/such/ffmpeg"), Duration::from_secs(1)), &stop, |c| {
-        c.spawn()
-    });
+    let err = extract_chunk_cancellable(
+        &request(Path::new("/no/such/ffmpeg"), Duration::from_secs(1)),
+        &stop,
+        |c| c.spawn(),
+    );
     assert!(matches!(err, Err(ExtractError::Failed(text)) if text.contains("cannot run")));
 }
 
@@ -32,7 +41,11 @@ fn a_stopped_extraction_kills_ffmpeg_at_once() {
     // `sleep` stands in for an ffmpeg that takes long.
     let stop = AtomicBool::new(true);
     let began = Instant::now();
-    let err = extract_chunk_cancellable(&request(Path::new("/bin/sleep"), Duration::from_secs(60)), &stop, |c| c.spawn());
+    let err = extract_chunk_cancellable(
+        &request(Path::new("/bin/sleep"), Duration::from_secs(60)),
+        &stop,
+        |c| c.spawn(),
+    );
     assert_eq!(err, Err(ExtractError::Stopped));
     assert!(began.elapsed() < Duration::from_secs(5));
 }
@@ -42,7 +55,11 @@ fn a_stopped_extraction_kills_ffmpeg_at_once() {
 fn fake_ffmpeg(dir: &Path, bytes: usize, code: i32) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("ffmpeg");
-    std::fs::write(&path, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\nexit {code}\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\nhead -c {bytes} /dev/zero\nexit {code}\n"),
+    )
+    .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
@@ -57,7 +74,9 @@ fn a_chunk_that_runs_too_long_is_killed_and_reported() {
     std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
     let stop = AtomicBool::new(false);
     let began = Instant::now();
-    let err = extract_chunk_cancellable(&request(&slow, Duration::from_millis(200)), &stop, |c| c.spawn());
+    let err = extract_chunk_cancellable(&request(&slow, Duration::from_millis(200)), &stop, |c| {
+        c.spawn()
+    });
     assert!(matches!(err, Err(ExtractError::Failed(text)) if text.contains("timed out")));
     assert!(began.elapsed() < Duration::from_secs(5));
 }
@@ -69,10 +88,18 @@ fn a_header_only_wav_is_empty_a_failing_ffmpeg_fails_and_audio_comes_back() {
     let stop = AtomicBool::new(false);
     let run = |bytes, code| {
         let ffmpeg = fake_ffmpeg(dir.path(), bytes, code);
-        extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |c| c.spawn())
+        extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |c| {
+            c.spawn()
+        })
     };
-    assert_eq!(run(44, 0), Err(ExtractError::Empty), "a WAV header alone has no sound");
-    assert!(matches!(run(1000, 1), Err(ExtractError::Failed(text)) if text.contains("ffmpeg failed")));
+    assert_eq!(
+        run(44, 0),
+        Err(ExtractError::Empty),
+        "a WAV header alone has no sound"
+    );
+    assert!(
+        matches!(run(1000, 1), Err(ExtractError::Failed(text)) if text.contains("ffmpeg failed"))
+    );
     assert_eq!(run(45, 0).map(|wav| wav.len()), Ok(45));
 }
 
@@ -83,15 +110,17 @@ fn the_spawn_argument_decides_how_ffmpeg_starts() {
     let dir = tempfile::tempdir().unwrap();
     let ffmpeg = fake_ffmpeg(dir.path(), 100, 0);
     let prepared = AtomicBool::new(false);
-    let result = extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |c| {
-        // The command arrives with the arguments of the chunk already set.
-        prepared.store(c.get_args().count() > 0, Ordering::SeqCst);
-        c.spawn()
-    });
+    let result =
+        extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |c| {
+            // The command arrives with the arguments of the chunk already set.
+            prepared.store(c.get_args().count() > 0, Ordering::SeqCst);
+            c.spawn()
+        });
     assert!(prepared.load(Ordering::SeqCst) && result.is_ok());
-    let refused = extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |_| {
-        Err(io::Error::other("refused"))
-    });
+    let refused =
+        extract_chunk_cancellable(&request(&ffmpeg, Duration::from_secs(10)), &stop, |_| {
+            Err(io::Error::other("refused"))
+        });
     assert!(matches!(refused, Err(ExtractError::Failed(text)) if text.contains("refused")));
 }
 
@@ -124,23 +153,40 @@ fn an_empty_slot_counts_as_gone_and_killing_takes_the_server_out_once() {
     let slot = ServerSlot::<Fake>::default();
     assert!(slot.exited(), "an empty slot counts as gone");
     assert!(!slot.is_running());
-    slot.set(Fake { dead: false, kills: Arc::clone(&kills), drops: Arc::clone(&drops) });
+    slot.set(Fake {
+        dead: false,
+        kills: Arc::clone(&kills),
+        drops: Arc::clone(&drops),
+    });
     assert!(slot.is_running() && !slot.exited());
     slot.kill();
     slot.kill();
     assert!(!slot.is_running());
-    assert_eq!((kills.load(Ordering::SeqCst), drops.load(Ordering::SeqCst)), (1, 1));
+    assert_eq!(
+        (kills.load(Ordering::SeqCst), drops.load(Ordering::SeqCst)),
+        (1, 1)
+    );
 }
 
 #[test]
 fn a_dead_server_is_noticed_and_stop_and_wait_drops_it_without_the_detached_kill() {
     let (kills, drops) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let slot = ServerSlot::<Fake>::default();
-    slot.set(Fake { dead: true, kills: Arc::clone(&kills), drops: Arc::clone(&drops) });
-    assert!(slot.exited(), "a process that ended by itself is seen as exited");
+    slot.set(Fake {
+        dead: true,
+        kills: Arc::clone(&kills),
+        drops: Arc::clone(&drops),
+    });
+    assert!(
+        slot.exited(),
+        "a process that ended by itself is seen as exited"
+    );
     slot.stop_and_wait();
     assert!(!slot.is_running());
-    assert_eq!((kills.load(Ordering::SeqCst), drops.load(Ordering::SeqCst)), (0, 1));
+    assert_eq!(
+        (kills.load(Ordering::SeqCst), drops.load(Ordering::SeqCst)),
+        (0, 1)
+    );
 }
 
 /// A child whose kill waits for the exit: the slot stays locked meanwhile.
@@ -169,7 +215,10 @@ fn a_slot_of_waiting_children_stays_locked_until_the_child_is_gone() {
     std::thread::sleep(Duration::from_millis(100));
     // Another thread that sees the slot empty knows the child is gone.
     assert!(!slot.is_running());
-    assert!(gone.load(Ordering::SeqCst), "is_running waited for the lock the kill held");
+    assert!(
+        gone.load(Ordering::SeqCst),
+        "is_running waited for the lock the kill held"
+    );
     killer.join().unwrap();
 }
 
@@ -251,12 +300,20 @@ fn the_servers_are_pinned_to_the_chosen_card_and_the_processor_path_hides_every_
 #[test]
 fn hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu() {
     // Integrated GPU at Vulkan index 0, discrete GPU chosen at index 1.
-    let gpu = GpuInfo { kind: Gpu::Discrete, name: "NVIDIA RTX 4060".into(), vram: 8 * GIB, index: 1 };
+    let gpu = GpuInfo {
+        kind: Gpu::Discrete,
+        name: "NVIDIA RTX 4060".into(),
+        vram: 8 * GIB,
+        index: 1,
+    };
 
     // GPU path pins the discrete card's Vulkan index.
     assert_eq!(
         server_env(&gpu, Placement::Gpu),
-        vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), Some(OsString::from("1")))]
+        vec![(
+            OsString::from("GGML_VK_VISIBLE_DEVICES"),
+            Some(OsString::from("1"))
+        )]
     );
     let gpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Gpu, 6)
         .iter()
@@ -266,7 +323,10 @@ fn hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu() {
     assert!(!gpu_llama.iter().any(|a| a == "--device"));
 
     // CPU path clears the env override and explicitly disables GPU offloading so the iGPU is never picked up.
-    assert_eq!(server_env(&gpu, Placement::Cpu), vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]);
+    assert_eq!(
+        server_env(&gpu, Placement::Cpu),
+        vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), None)]
+    );
     let cpu_llama: Vec<_> = llama_args(Path::new("m.gguf"), 8200, Placement::Cpu, 6)
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -281,8 +341,14 @@ fn hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu() {
 #[test]
 fn whisper_args_are_unchanged_for_the_gpu() {
     let args = server_args(Path::new("/m/ggml-turbo.bin"), 8123, 6, false);
-    let line: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert_eq!(line.join(" "), "-m /m/ggml-turbo.bin --host 127.0.0.1 --port 8123 -t 6");
+    let line: Vec<_> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        line.join(" "),
+        "-m /m/ggml-turbo.bin --host 127.0.0.1 --port 8123 -t 6"
+    );
     assert!(!line.iter().any(|a| a == "-ng"));
 }
 
@@ -292,10 +358,22 @@ fn the_translation_server_binds_to_loopback_and_uses_the_graphics_card() {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    assert_eq!(line.join(" "), "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui");
+    assert_eq!(
+        line.join(" "),
+        "-m /m/g.gguf --host 127.0.0.1 --port 8200 -ngl 99 -c 4096 --no-webui"
+    );
 }
 
 #[test]
 fn the_processor_count_gives_half_the_threads_between_2_and_8() {
-    assert_eq!([thread_count(1), thread_count(4), thread_count(8), thread_count(16), thread_count(64)], [2, 2, 4, 8, 8]);
+    assert_eq!(
+        [
+            thread_count(1),
+            thread_count(4),
+            thread_count(8),
+            thread_count(16),
+            thread_count(64)
+        ],
+        [2, 2, 4, 8, 8]
+    );
 }

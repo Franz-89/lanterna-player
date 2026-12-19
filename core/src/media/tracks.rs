@@ -79,7 +79,11 @@ fn canonical(tag: &str) -> String {
     // "pt-BR", "en_US": keep the language part.
     let base = t.split(['-', '_']).next().unwrap_or("");
     for (iso1, iso2, names) in LANGUAGES {
-        if base == *iso1 || iso2.contains(&base) || names.contains(&t.as_str()) || names.contains(&base) {
+        if base == *iso1
+            || iso2.contains(&base)
+            || names.contains(&t.as_str())
+            || names.contains(&base)
+        {
             return (*iso1).to_string();
         }
     }
@@ -107,7 +111,11 @@ fn best_by_language<'a>(tracks: &[&'a Track], langs: &[String]) -> Option<&'a Tr
             return Some(t);
         }
     }
-    tracks.iter().find(|t| t.default).or_else(|| tracks.first()).copied()
+    tracks
+        .iter()
+        .find(|t| t.default)
+        .or_else(|| tracks.first())
+        .copied()
 }
 
 /// Chooses the audio and subtitle track for a file.
@@ -117,9 +125,19 @@ pub fn choose_tracks(tracks: &[Track], prefs: &TrackPrefs) -> TrackChoice {
 
 /// Manual choices win when their tracks are available. Automatic subtitles follow the actual
 /// audio choice, and a remembered subtitle choice of Off suppresses even forced subtitles.
-pub(crate) fn choose_tracks_with_file_prefs(tracks: &[Track], prefs: &TrackPrefs, file: FilePrefs) -> TrackChoice {
-    let audio_tracks: Vec<&Track> = tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
-    let sub_tracks: Vec<&Track> = tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+pub(crate) fn choose_tracks_with_file_prefs(
+    tracks: &[Track],
+    prefs: &TrackPrefs,
+    file: FilePrefs,
+) -> TrackChoice {
+    let audio_tracks: Vec<&Track> = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .collect();
+    let sub_tracks: Vec<&Track> = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Subtitle)
+        .collect();
 
     let audio = audio_tracks
         .iter()
@@ -133,15 +151,24 @@ pub(crate) fn choose_tracks_with_file_prefs(tracks: &[Track], prefs: &TrackPrefs
     };
     let subtitle = match file.subtitle_track {
         Some(SubtitleTrackChoice::Off) => None,
-        Some(SubtitleTrackChoice::Track(id)) => {
-            sub_tracks.iter().copied().find(|t| t.id == id).or_else(automatic_subtitle)
-        }
+        Some(SubtitleTrackChoice::Track(id)) => sub_tracks
+            .iter()
+            .copied()
+            .find(|t| t.id == id)
+            .or_else(automatic_subtitle),
         None => automatic_subtitle(),
     };
-    TrackChoice { audio: audio.map(|t| t.id), subtitle: subtitle.map(|t| t.id) }
+    TrackChoice {
+        audio: audio.map(|t| t.id),
+        subtitle: subtitle.map(|t| t.id),
+    }
 }
 
-fn choose_auto_subtitle<'a>(subs: &[&'a Track], audio: Option<&Track>, prefs: &TrackPrefs) -> Option<&'a Track> {
+fn choose_auto_subtitle<'a>(
+    subs: &[&'a Track],
+    audio: Option<&Track>,
+    prefs: &TrackPrefs,
+) -> Option<&'a Track> {
     let audio_lang = audio.and_then(|a| a.lang.as_deref());
     if let Some(al) = audio_lang
         && let Some(forced) = subs.iter().find(|s| s.forced && track_matches(s, al))
@@ -152,8 +179,16 @@ fn choose_auto_subtitle<'a>(subs: &[&'a Track], audio: Option<&Track>, prefs: &T
     if audio_lang.is_some_and(|al| lang_matches(al, preferred)) {
         return None;
     }
-    let in_lang: Vec<&Track> = subs.iter().filter(|s| track_matches(s, preferred)).copied().collect();
-    in_lang.iter().find(|s| !s.forced).or_else(|| in_lang.first()).copied()
+    let in_lang: Vec<&Track> = subs
+        .iter()
+        .filter(|s| track_matches(s, preferred))
+        .copied()
+        .collect();
+    in_lang
+        .iter()
+        .find(|s| !s.forced)
+        .or_else(|| in_lang.first())
+        .copied()
 }
 
 /// A language the apps have an interface name for (the ones shown in track labels and settings).
@@ -209,7 +244,10 @@ const TRACK_LANGUAGE_CODES: &[(TrackLanguage, &[&str])] = &[
 /// Unlike [`canonical_language`] it takes only these exact codes: no region (`pt-BR`) and no English names.
 pub fn track_language_key(code: &str) -> Option<TrackLanguage> {
     let code = code.to_ascii_lowercase();
-    TRACK_LANGUAGE_CODES.iter().find(|(_, codes)| codes.contains(&code.as_str())).map(|(language, _)| *language)
+    TRACK_LANGUAGE_CODES
+        .iter()
+        .find(|(_, codes)| codes.contains(&code.as_str()))
+        .map(|(language, _)| *language)
 }
 
 /// What a track label is made of; the app puts the words in its interface language.
@@ -228,12 +266,20 @@ pub enum TrackLabelParts {
 /// Parts of the label of a track. `language_name` is the interface name of `language` when the app knows
 /// it (see [`track_language_key`]); otherwise the code in capitals stands in. A title that only repeats the
 /// name or the code (ASCII case ignored) is left out.
-pub fn track_label_parts(title: Option<&str>, language: Option<&str>, id: i64, language_name: Option<&str>) -> TrackLabelParts {
+pub fn track_label_parts(
+    title: Option<&str>,
+    language: Option<&str>,
+    id: i64,
+    language_name: Option<&str>,
+) -> TrackLabelParts {
     if let Some(code) = language {
         let name = language_name.map_or_else(|| code.to_uppercase(), str::to_string);
         return match title {
             Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(code) => {
-                TrackLabelParts::NameWithTitle { name, title: t.to_string() }
+                TrackLabelParts::NameWithTitle {
+                    name,
+                    title: t.to_string(),
+                }
             }
             _ => TrackLabelParts::Name(name),
         };
@@ -245,7 +291,8 @@ pub fn track_label_parts(title: Option<&str>, language: Option<&str>, id: i64, l
 }
 
 /// Languages offered for the preferred audio and subtitle languages, with their ISO 639-1 codes.
-pub const PREFERRED_LANGUAGES: [&str; 10] = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"];
+pub const PREFERRED_LANGUAGES: [&str; 10] =
+    ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"];
 
 /// How many languages a preference keeps: the chosen one and up to two fall-backs.
 const PREFERRED_LANGUAGES_KEPT: usize = 3;
@@ -263,9 +310,18 @@ pub struct LanguageOptions {
 
 /// Choices of a preferred-language row and the one matching `current` (the first preferred language).
 pub fn preferred_language_options(current: Option<&str>) -> LanguageOptions {
-    let mut codes: Vec<String> = PREFERRED_LANGUAGES.iter().map(|c| (*c).to_string()).collect();
-    let Some(code) = current.map(str::to_ascii_lowercase).filter(|c| !c.is_empty()) else {
-        return LanguageOptions { selected: codes.len(), codes };
+    let mut codes: Vec<String> = PREFERRED_LANGUAGES
+        .iter()
+        .map(|c| (*c).to_string())
+        .collect();
+    let Some(code) = current
+        .map(str::to_ascii_lowercase)
+        .filter(|c| !c.is_empty())
+    else {
+        return LanguageOptions {
+            selected: codes.len(),
+            codes,
+        };
     };
     if let Some(i) = PREFERRED_LANGUAGES.iter().position(|c| *c == code) {
         return LanguageOptions { codes, selected: i };
@@ -288,7 +344,10 @@ pub fn apply_preferred_language(list: &[String], index: usize) -> Vec<String> {
         out.extend(first.map(str::to_string));
     }
     for l in list {
-        if !out.contains(l) && out.len() < PREFERRED_LANGUAGES_KEPT && index != offset + PREFERRED_LANGUAGES.len() {
+        if !out.contains(l)
+            && out.len() < PREFERRED_LANGUAGES_KEPT
+            && index != offset + PREFERRED_LANGUAGES.len()
+        {
             out.push(l.clone());
         }
     }
@@ -300,7 +359,9 @@ pub fn apply_preferred_language(list: &[String], index: usize) -> Vec<String> {
 /// to `None` (no track, subtitles off) when `allow_off`, else back to the first. `None` for an empty list.
 pub fn next_track_id(ids: &[i64], current: Option<i64>, allow_off: bool) -> Option<i64> {
     let first = *ids.first()?;
-    let Some(index) = current.and_then(|id| ids.iter().position(|t| *t == id)) else { return Some(first) };
+    let Some(index) = current.and_then(|id| ids.iter().position(|t| *t == id)) else {
+        return Some(first);
+    };
     match ids.get(index + 1) {
         Some(next) => Some(*next),
         None if allow_off => None,

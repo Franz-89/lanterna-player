@@ -90,7 +90,11 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
     };
     let scale = format.acc_range.map(|range| range / 32768.0);
     let read_samples = |r: &mut R, from: u64, n: u64| -> Option<Vec<(u64, [f64; 3])>> {
-        Some(parse_imu_samples(&read_at(r, pos + from * item, n * item, len)?, format.raw, scale))
+        Some(parse_imu_samples(
+            &read_at(r, pos + from * item, n * item, len)?,
+            format.raw,
+            scale,
+        ))
     };
     let (t_first, t_last) = (time_at(r, 0)?, time_at(r, count - 1)?);
     let samples = match format.first_frame {
@@ -100,12 +104,21 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
         // steady rate, so one read around the estimated index normally covers it; a binary search
         // (a few dozen 8-byte reads) is the fallback when the estimate misses.
         Some(first) if first > t_first => {
-            let guess = ((first - t_first) as f64 / (t_last - t_first) as f64 * (count - 1) as f64) as u64;
+            let guess =
+                ((first - t_first) as f64 / (t_last - t_first) as f64 * (count - 1) as f64) as u64;
             let lo = guess.saturating_sub(IMU_SEARCH_MARGIN).min(count - 1);
-            let window = read_samples(r, lo, (count - lo).min(MAX_IMU_SAMPLES + 2 * IMU_SEARCH_MARGIN))?;
+            let window = read_samples(
+                r,
+                lo,
+                (count - lo).min(MAX_IMU_SAMPLES + 2 * IMU_SEARCH_MARGIN),
+            )?;
             let at = window.partition_point(|(t, _)| *t < first);
             if (at > 0 || lo == 0) && at < window.len() {
-                window.into_iter().skip(at).take(MAX_IMU_SAMPLES as usize).collect()
+                window
+                    .into_iter()
+                    .skip(at)
+                    .take(MAX_IMU_SAMPLES as usize)
+                    .collect()
             } else {
                 let (mut lo, mut hi) = (0, count - 1);
                 for _ in 0..64 {
@@ -140,10 +153,17 @@ pub(crate) fn up_between(path: &Path, from: f64, to: f64) -> Option<[f64; 3]> {
     let format = parse_imu_format(&read_at(&mut f, meta_pos, meta_len, len)?);
     let (pos, rec_len) = find_record(&mut f, len, size, RECORD_IMU)?;
     let item = if format.raw { 20 } else { 56 };
-    let all = parse_imu_samples(&read_at(&mut f, pos, rec_len / item * item, len)?, format.raw, format.acc_range.map(|r| r / 32768.0));
+    let all = parse_imu_samples(
+        &read_at(&mut f, pos, rec_len / item * item, len)?,
+        format.raw,
+        format.acc_range.map(|r| r / 32768.0),
+    );
     let first = format.first_frame? as f64;
     let mut sum = [0.0; 3];
-    for (_, a) in all.iter().filter(|(t, _)| (from..to).contains(&((*t as f64 - first) / 1e6))) {
+    for (_, a) in all
+        .iter()
+        .filter(|(t, _)| (from..to).contains(&((*t as f64 - first) / 1e6)))
+    {
         (0..3).for_each(|i| sum[i] += a[i]);
     }
     let n = norm(sum);
@@ -181,8 +201,11 @@ pub(crate) fn up_from_samples(samples: &[(u64, [f64; 3])], in_g: bool) -> Option
     let step = median_step(samples.iter().map(|s| s.0))? as f64;
     let per_sec = ticks_per_second(step);
     let t0 = samples[0].0 as f64;
-    let window: Vec<[f64; 3]> =
-        samples.iter().take_while(|(t, _)| (*t as f64) - t0 < LEVEL_WINDOW_SECS * per_sec).map(|(_, a)| *a).collect();
+    let window: Vec<[f64; 3]> = samples
+        .iter()
+        .take_while(|(t, _)| (*t as f64) - t0 < LEVEL_WINDOW_SECS * per_sec)
+        .map(|(_, a)| *a)
+        .collect();
     let block = ((LEVEL_BLOCK_SECS * per_sec / step).round() as usize).max(1);
     let means: Vec<[f64; 3]> = window
         .chunks_exact(block)
@@ -204,13 +227,18 @@ pub(crate) fn up_from_samples(samples: &[(u64, [f64; 3])], in_g: bool) -> Option
     if !(one_g.is_finite() && one_g > 0.0) {
         return None;
     }
-    let good: Vec<[f64; 3]> = means.iter().copied().filter(|m| (norm(*m) / one_g - 1.0).abs() <= ONE_G_TOLERANCE).collect();
+    let good: Vec<[f64; 3]> = means
+        .iter()
+        .copied()
+        .filter(|m| (norm(*m) / one_g - 1.0).abs() <= ONE_G_TOLERANCE)
+        .collect();
     if good.len() < 5 || good.len() * 5 < means.len() {
         return None;
     }
     // Blocks pointing every which way (resultant of the unit vectors under 0.9) give no level.
     let units: Vec<[f64; 3]> = good.iter().map(|m| m.map(|x| x / norm(*m))).collect();
-    let resultant = norm([0, 1, 2].map(|k| units.iter().map(|u| u[k]).sum::<f64>())) / units.len() as f64;
+    let resultant =
+        norm([0, 1, 2].map(|k| units.iter().map(|u| u[k]).sum::<f64>())) / units.len() as f64;
     if resultant < 0.9 {
         return None;
     }
@@ -271,7 +299,11 @@ pub struct MotionFormat {
 /// the accelerometer range (unknown units), a record larger than the cap, a first sample more than
 /// [`MAX_MOTION_LATE`] seconds after the first frame or a first frame after the last sample (the
 /// clocks do not match). Readings that are not finite are skipped.
-pub fn read_motion<T, F: FnMut(RawMotion) -> T>(path: &Path, cancelled: &dyn Fn() -> bool, convert: impl FnOnce(MotionFormat) -> Option<F>) -> Option<Vec<T>> {
+pub fn read_motion<T, F: FnMut(RawMotion) -> T>(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    convert: impl FnOnce(MotionFormat) -> Option<F>,
+) -> Option<Vec<T>> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     read_motion_reader(&mut f, len, cancelled, convert)
@@ -302,12 +334,19 @@ pub fn read_motion_reader<R: Read + Seek, T, F: FnMut(RawMotion) -> T>(
         return None;
     }
     let item: u64 = if format.raw { 20 } else { 56 };
-    let acc_scale = if format.raw { format.acc_range? / 32768.0 } else { 1.0 };
+    let acc_scale = if format.raw {
+        format.acc_range? / 32768.0
+    } else {
+        1.0
+    };
     let count = rec_len / item;
     if count < 2 {
         return None;
     }
-    let mut convert = convert(MotionFormat { sixteen_bit: format.raw, gyro_range: format.gyro_range })?;
+    let mut convert = convert(MotionFormat {
+        sixteen_bit: format.raw,
+        gyro_range: format.gyro_range,
+    })?;
     let per_chunk = (MOTION_CHUNK / item).max(1);
     // The count comes from the file: the output grows with what was actually read (at most
     // doubling), never by the count up front.
@@ -322,7 +361,10 @@ pub fn read_motion_reader<R: Read + Seek, T, F: FnMut(RawMotion) -> T>(
         }
         let n = per_chunk.min(count - at);
         let data = read_at(r, pos + at * item, n * item, len)?;
-        let parsed = || data.chunks_exact(item as usize).filter_map(|s| parse_motion_sample(s, format.raw, acc_scale));
+        let parsed = || {
+            data.chunks_exact(item as usize)
+                .filter_map(|s| parse_motion_sample(s, format.raw, acc_scale))
+        };
         if clock.is_none()
             && let Some((t_first, ..)) = parsed().next()
         {
@@ -339,13 +381,22 @@ pub fn read_motion_reader<R: Read + Seek, T, F: FnMut(RawMotion) -> T>(
                 out.reserve_exact(out.len().max(wanted).min(usize::try_from(count - at).ok()?));
             }
             for (t, acc, gyro) in parsed() {
-                out.push(convert(RawMotion { t: (t as f64 - origin) / per_sec, acc, gyro }));
+                out.push(convert(RawMotion {
+                    t: (t as f64 - origin) / per_sec,
+                    acc,
+                    gyro,
+                }));
                 last_tick = Some(t);
             }
         }
         at += n;
     }
-    if out.len() < 2 || format.first_frame.is_some_and(|first| last_tick.is_none_or(|last| first > last)) || cancelled() {
+    if out.len() < 2
+        || format
+            .first_frame
+            .is_some_and(|first| last_tick.is_none_or(|last| first > last))
+        || cancelled()
+    {
         return None;
     }
     out.shrink_to_fit();
@@ -357,20 +408,34 @@ pub fn read_motion_reader<R: Read + Seek, T, F: FnMut(RawMotion) -> T>(
 fn parse_motion_sample(s: &[u8], raw: bool, acc_scale: f64) -> Option<(u64, [f64; 3], [f64; 3])> {
     let t = u64::from_le_bytes(s.get(0..8)?.try_into().ok()?);
     let v: [f64; 6] = if raw {
-        let v = |i: usize| -> Option<f64> { Some(f64::from(u16::from_le_bytes([*s.get(i)?, *s.get(i + 1)?])) - 32768.0) };
+        let v = |i: usize| -> Option<f64> {
+            Some(f64::from(u16::from_le_bytes([*s.get(i)?, *s.get(i + 1)?])) - 32768.0)
+        };
         [v(8)?, v(10)?, v(12)?, v(14)?, v(16)?, v(18)?]
     } else {
-        let v = |i: usize| -> Option<f64> { Some(f64::from_le_bytes(s.get(i..i + 8)?.try_into().ok()?)) };
+        let v = |i: usize| -> Option<f64> {
+            Some(f64::from_le_bytes(s.get(i..i + 8)?.try_into().ok()?))
+        };
         [v(8)?, v(16)?, v(24)?, v(32)?, v(40)?, v(48)?]
     };
-    v.iter().all(|x| x.is_finite()).then(|| (t, [v[0] * acc_scale, v[1] * acc_scale, v[2] * acc_scale], [v[3], v[4], v[5]]))
+    v.iter().all(|x| x.is_finite()).then(|| {
+        (
+            t,
+            [v[0] * acc_scale, v[1] * acc_scale, v[2] * acc_scale],
+            [v[3], v[4], v[5]],
+        )
+    })
 }
 
 /// The median of the first 64 positive steps between motion timestamps; `None` when they are all
 /// zero or go back.
 fn median_step(times: impl Iterator<Item = u64>) -> Option<u64> {
     let times: Vec<u64> = times.take(65).collect();
-    let mut steps: Vec<u64> = times.windows(2).filter_map(|w| w[1].checked_sub(w[0])).filter(|d| *d > 0).collect();
+    let mut steps: Vec<u64> = times
+        .windows(2)
+        .filter_map(|w| w[1].checked_sub(w[0]))
+        .filter(|d| *d > 0)
+        .collect();
     if steps.is_empty() {
         return None;
     }
@@ -427,12 +492,16 @@ fn parse_imu_format(data: &[u8]) -> ImuFormat {
     let mut out = ImuFormat::default();
     let mut pos = 0usize;
     while pos < data.len() {
-        let Some((tag, n)) = varint(data, pos) else { break };
+        let Some((tag, n)) = varint(data, pos) else {
+            break;
+        };
         pos += n;
         let field = tag >> 3;
         match tag & 7 {
             0 => {
-                let Some((v, n)) = varint(data, pos) else { break };
+                let Some((v, n)) = varint(data, pos) else {
+                    break;
+                };
                 pos += n;
                 match field {
                     24 => out.first_frame = Some(v),
@@ -443,10 +512,16 @@ fn parse_imu_format(data: &[u8]) -> ImuFormat {
             1 => pos += 8,
             5 => pos += 4,
             2 => {
-                let Some((l, n)) = varint(data, pos) else { break };
+                let Some((l, n)) = varint(data, pos) else {
+                    break;
+                };
                 pos += n;
-                let Some(end) = usize::try_from(l).ok().and_then(|l| pos.checked_add(l)) else { break };
-                let Some(bytes) = data.get(pos..end) else { break };
+                let Some(end) = usize::try_from(l).ok().and_then(|l| pos.checked_add(l)) else {
+                    break;
+                };
+                let Some(bytes) = data.get(pos..end) else {
+                    break;
+                };
                 pos = end;
                 if field == 65 {
                     (out.acc_range, out.gyro_range) = gyro_cfg(bytes);
@@ -464,12 +539,16 @@ fn gyro_cfg(data: &[u8]) -> (Option<f64>, Option<f64>) {
     let (mut acc, mut gyro) = (None, None);
     let mut pos = 0usize;
     while pos < data.len() {
-        let Some((tag, n)) = varint(data, pos) else { break };
+        let Some((tag, n)) = varint(data, pos) else {
+            break;
+        };
         pos += n;
         if tag & 7 != 0 {
             break;
         }
-        let Some((v, n)) = varint(data, pos) else { break };
+        let Some((v, n)) = varint(data, pos) else {
+            break;
+        };
         pos += n;
         match tag >> 3 {
             1 if acc.is_none() => acc = (1..=256).contains(&v).then_some(v as f64),

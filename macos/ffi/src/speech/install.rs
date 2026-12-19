@@ -8,9 +8,13 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lanterna_core::common::download::{FetchError, fetch_verified, remove_stale_parts, sha256_file};
+use lanterna_core::common::download::{
+    FetchError, fetch_verified, remove_stale_parts, sha256_file,
+};
 use lanterna_core::speech::catalog::Component;
-use lanterna_core::speech::install::{self, InstallBackend, InstallError, InstallRequest, unpack_into};
+use lanterna_core::speech::install::{
+    self, InstallBackend, InstallError, InstallRequest, unpack_into,
+};
 
 use super::{Fail, Outcome, Part};
 
@@ -45,7 +49,15 @@ impl InstallBackend for Backend {
         dest: &Path,
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> Result<(), InstallError> {
-        fetch_verified(c.url, env!("CARGO_PKG_VERSION"), dest, c.size, c.sha256, progress).map_err(|e| {
+        fetch_verified(
+            c.url,
+            env!("CARGO_PKG_VERSION"),
+            dest,
+            c.size,
+            c.sha256,
+            progress,
+        )
+        .map_err(|e| {
             log::warn!("speech: download failed: {e:?}");
             match e {
                 FetchError::Cancelled => InstallError::Cancelled,
@@ -70,7 +82,11 @@ pub fn download_all(
     stop: &AtomicBool,
     report: impl FnMut(Part, u8),
 ) -> Result<(), Outcome> {
-    let request = InstallRequest { components, root, stop };
+    let request = InstallRequest {
+        components,
+        root,
+        stop,
+    };
     install::install_components(&request, &mut Backend, report, |_| {}).map_err(outcome_of)
 }
 
@@ -88,7 +104,11 @@ pub fn unpack(archive: &Path, target: &Path, marker: &str) -> Result<(), String>
             .stderr(Stdio::null())
             .status()
             .map_err(|e| format!("cannot run tar: {e}"))?;
-        if status.success() { Ok(()) } else { Err(format!("tar failed ({status})")) }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("tar failed ({status})"))
+        }
     })
 }
 

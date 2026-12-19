@@ -15,8 +15,20 @@ pub struct VideoCap {
 }
 
 impl VideoCap {
-    fn new(codec: VideoCodec, max_width: u32, max_height: u32, max_bit_depth: u8, hdr: &[Hdr]) -> VideoCap {
-        VideoCap { codec, max_width, max_height, max_bit_depth, hdr: hdr.iter().copied().collect() }
+    fn new(
+        codec: VideoCodec,
+        max_width: u32,
+        max_height: u32,
+        max_bit_depth: u8,
+        hdr: &[Hdr],
+    ) -> VideoCap {
+        VideoCap {
+            codec,
+            max_width,
+            max_height,
+            max_bit_depth,
+            hdr: hdr.iter().copied().collect(),
+        }
     }
 }
 
@@ -45,8 +57,20 @@ impl DeviceProfile {
         let mut audio = BTreeSet::new();
         for entry in sink.split(',') {
             let mut parts = entry.trim().splitn(4, ':');
-            let (_, _, Some(mime), info) = (parts.next(), parts.next(), parts.next(), parts.next().unwrap_or("")) else { continue };
-            let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+            let (_, _, Some(mime), info) = (
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next().unwrap_or(""),
+            ) else {
+                continue;
+            };
+            let mime = mime
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             let info = info.to_ascii_uppercase();
             match mime.as_str() {
                 "video/mp4" | "video/x-m4v" => {
@@ -122,8 +146,16 @@ impl DeviceProfile {
         if containers.contains(&Container::MpegTs) {
             audio.insert(AudioCodec::Ac3);
         }
-        let video = if containers.is_empty() { Vec::new() } else { vec![VideoCap::new(VideoCodec::H264, 1920, 1080, 8, &[Hdr::Sdr])] };
-        let max_channels = if audio.contains(&AudioCodec::Ac3) { 6 } else { 2 };
+        let video = if containers.is_empty() {
+            Vec::new()
+        } else {
+            vec![VideoCap::new(VideoCodec::H264, 1920, 1080, 8, &[Hdr::Sdr])]
+        };
+        let max_channels = if audio.contains(&AudioCodec::Ac3) {
+            6
+        } else {
+            2
+        };
         DeviceProfile {
             containers,
             video,
@@ -138,10 +170,21 @@ impl DeviceProfile {
 
     /// Profile for a device identified by its UPnP description and `Server` header: the built-in
     /// table when the model is known, otherwise [`DeviceProfile::from_protocol_info`].
-    pub fn for_model(manufacturer: &str, model_name: &str, model_description: &str, server_header: &str, sink: &str) -> DeviceProfile {
+    pub fn for_model(
+        manufacturer: &str,
+        model_name: &str,
+        model_description: &str,
+        server_header: &str,
+        sink: &str,
+    ) -> DeviceProfile {
         let generic = DeviceProfile::from_protocol_info(sink);
         let webos = |s: &str| s.to_ascii_lowercase().contains("webos");
-        if manufacturer.trim().to_ascii_lowercase().starts_with("lg electronics") && (webos(model_description) || webos(server_header)) {
+        if manufacturer
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("lg electronics")
+            && (webos(model_description) || webos(server_header))
+        {
             return lg_webos(model_name);
         }
         generic
@@ -158,7 +201,9 @@ impl DeviceProfile {
 pub fn lg_model_year(model_name: &str) -> Option<u16> {
     let name = model_name.trim().to_ascii_uppercase();
     let rest = name.strip_prefix("OLED")?;
-    let mut chars = rest.trim_start_matches(|c: char| c.is_ascii_digit()).chars();
+    let mut chars = rest
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .chars();
     if !chars.next()?.is_ascii_alphabetic() {
         return None;
     }
@@ -212,7 +257,13 @@ fn lg_webos(model_name: &str) -> DeviceProfile {
         .collect(),
         video: vec![
             VideoCap::new(VideoCodec::H264, 4096, 2304, 8, &[Sdr]),
-            VideoCap::new(VideoCodec::Hevc, 3840, 2160, 10, &[Sdr, Hdr10, Hlg, DolbyVision]),
+            VideoCap::new(
+                VideoCodec::Hevc,
+                3840,
+                2160,
+                10,
+                &[Sdr, Hdr10, Hlg, DolbyVision],
+            ),
             VideoCap::new(VideoCodec::Vp9, 3840, 2160, 10, &[Sdr, Hdr10]),
             VideoCap::new(VideoCodec::Av1, 3840, 2160, 10, &[Sdr, Hdr10]),
             VideoCap::new(VideoCodec::Mpeg2, 1920, 1080, 8, &[Sdr]),

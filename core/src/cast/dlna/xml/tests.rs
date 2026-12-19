@@ -3,7 +3,10 @@ use super::*;
 #[test]
 fn escape_roundtrip() {
     let s = "a & b < c > \"d\" 'e'";
-    assert_eq!(escape(s), "a &amp; b &lt; c &gt; &quot;d&quot; &apos;e&apos;");
+    assert_eq!(
+        escape(s),
+        "a &amp; b &lt; c &gt; &quot;d&quot; &apos;e&apos;"
+    );
     assert_eq!(unescape(&escape(s)), s);
 }
 
@@ -19,7 +22,10 @@ fn finds_elements_ignoring_prefixes_and_nesting() {
     assert_eq!(elements(xml, "s"), vec!["<s>1</s>", "2 &amp; 3"]);
     assert_eq!(text(xml, "e").as_deref(), Some(""));
     let kids = children(first(xml, "r").unwrap());
-    assert_eq!(kids.iter().map(|k| k.0).collect::<Vec<_>>(), vec!["s", "s", "e"]);
+    assert_eq!(
+        kids.iter().map(|k| k.0).collect::<Vec<_>>(),
+        vec!["s", "s", "e"]
+    );
 }
 
 #[test]

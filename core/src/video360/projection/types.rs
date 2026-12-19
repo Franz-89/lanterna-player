@@ -130,7 +130,10 @@ impl Projection {
 
     /// True when the player renders this video as a sphere (equirectangular or dual fisheye).
     pub fn is_360(&self) -> bool {
-        matches!(self.kind, ProjectionKind::Equirectangular | ProjectionKind::DualFisheye)
+        matches!(
+            self.kind,
+            ProjectionKind::Equirectangular | ProjectionKind::DualFisheye
+        )
     }
 
     /// True for a spherical projection the player cannot render yet (cube map, mesh).
@@ -165,15 +168,26 @@ pub enum ProjectionOverride {
 impl ProjectionOverride {
     /// The projection this choice stands for, with the initial view looking straight ahead.
     pub fn to_projection(self) -> Projection {
-        let base = Projection { source: ProjectionSource::Override, ..Projection::flat() };
+        let base = Projection {
+            source: ProjectionSource::Override,
+            ..Projection::flat()
+        };
         match self {
-            ProjectionOverride::Flat => Projection { source: ProjectionSource::Override, ..Projection::flat() },
-            ProjectionOverride::Equirectangular { stereo } => {
-                Projection { kind: ProjectionKind::Equirectangular, stereo, ..base }
-            }
-            ProjectionOverride::Equirectangular180 { stereo } => {
-                Projection { kind: ProjectionKind::Equirectangular, stereo, coverage_h: 180.0, ..base }
-            }
+            ProjectionOverride::Flat => Projection {
+                source: ProjectionSource::Override,
+                ..Projection::flat()
+            },
+            ProjectionOverride::Equirectangular { stereo } => Projection {
+                kind: ProjectionKind::Equirectangular,
+                stereo,
+                ..base
+            },
+            ProjectionOverride::Equirectangular180 { stereo } => Projection {
+                kind: ProjectionKind::Equirectangular,
+                stereo,
+                coverage_h: 180.0,
+                ..base
+            },
         }
     }
 }

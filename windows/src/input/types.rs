@@ -1,7 +1,7 @@
 //! The types of the keyboard shortcut map: commands, modifiers and bindings.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use crate::strings::{self, Key as Text};
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
 /// Everything the user can ask for with the keyboard (and, for some, the mouse).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,11 +46,16 @@ pub enum Command {
     /// I: compact always-on-top window.
     TogglePip,
     /// Tab / Shift+Tab: move the keyboard focus ring.
-    MoveFocus { backwards: bool },
+    MoveFocus {
+        backwards: bool,
+    },
     /// Space / Enter on a focused control.
     ActivateFocused,
     /// Ctrl+arrows (360 video): turn the view by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
-    LookStep { yaw: i32, pitch: i32 },
+    LookStep {
+        yaw: i32,
+        pitch: i32,
+    },
     /// Ctrl+Plus / Ctrl+Minus (360 video): narrower (+1) or wider (-1) field of view.
     ZoomView(i32),
     /// R (360 video): back to the initial view.

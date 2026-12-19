@@ -14,8 +14,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetClassNameW, GetPropW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SendMessageTimeoutW, SetPropW, WM_COPYDATA,
+    AllowSetForegroundWindow, EnumWindows, GetClassNameW, GetPropW, GetWindowThreadProcessId,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, SetPropW, WM_COPYDATA,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -39,8 +39,12 @@ static PENDING: Mutex<Vec<Request>> = Mutex::new(Vec::new());
 
 /// Hash of the profile directory: instances with different profiles do not hand off to each other.
 pub fn instance_key(profile: Option<&Path>) -> u32 {
-    let text = profile.map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
-    text.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    let text = profile
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    text.bytes().fold(0x811C_9DC5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// Keeps the instance mutex alive for the life of the process.
@@ -71,7 +75,9 @@ pub fn claim(key: u32, files: &[PathBuf]) -> Role {
         let mutex = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
         (mutex, GetLastError() == ERROR_ALREADY_EXISTS)
     };
-    let Ok(mutex) = mutex else { return Role::Primary(None) };
+    let Ok(mutex) = mutex else {
+        return Role::Primary(None);
+    };
     if !already {
         return Role::Primary(Some(Guard(mutex)));
     }
@@ -79,11 +85,18 @@ pub fn claim(key: u32, files: &[PathBuf]) -> Role {
     unsafe {
         let _ = CloseHandle(mutex);
     }
-    let absolute: Vec<_> = files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
+    let absolute: Vec<_> = files
+        .iter()
+        .map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone()))
+        .collect();
     let started = Instant::now();
     loop {
         if let Some(hwnd) = find_window(key) {
-            return if send(hwnd, &absolute) { Role::HandedOff } else { Role::Primary(None) };
+            return if send(hwnd, &absolute) {
+                Role::HandedOff
+            } else {
+                Role::Primary(None)
+            };
         }
         if started.elapsed() > WAIT_FOR_WINDOW {
             // The other instance never showed a window (it is shutting down): run on our own.
@@ -97,7 +110,11 @@ pub fn claim(key: u32, files: &[PathBuf]) -> Role {
 pub fn tag_window(hwnd: HWND, key: u32) {
     // SAFETY: setting a property on our own window; 0 would read as "absent", hence the offset.
     unsafe {
-        let _ = SetPropW(hwnd, w!("Lanterna.Instance"), Some(HANDLE((key as usize + 1) as *mut c_void)));
+        let _ = SetPropW(
+            hwnd,
+            w!("Lanterna.Instance"),
+            Some(HANDLE((key as usize + 1) as *mut c_void)),
+        );
     }
 }
 
@@ -111,7 +128,12 @@ fn find_window(key: u32) -> Option<HWND> {
         let search = unsafe { &mut *(lparam.0 as *mut Search) };
         let mut class = [0u16; 32];
         // SAFETY: plain queries on a window handle supplied by the system.
-        let (len, tag) = unsafe { (GetClassNameW(hwnd, &mut class), GetPropW(hwnd, w!("Lanterna.Instance"))) };
+        let (len, tag) = unsafe {
+            (
+                GetClassNameW(hwnd, &mut class),
+                GetPropW(hwnd, w!("Lanterna.Instance")),
+            )
+        };
         let name = String::from_utf16_lossy(&class[..len.max(0) as usize]);
         if name == MAIN_CLASS_NAME && tag.0 as usize == search.key.wrapping_add(1) {
             search.found = Some(hwnd);
@@ -119,7 +141,10 @@ fn find_window(key: u32) -> Option<HWND> {
         }
         true.into()
     }
-    let mut search = Search { key: key as usize, found: None };
+    let mut search = Search {
+        key: key as usize,
+        found: None,
+    };
     // SAFETY: `search` outlives the enumeration.
     unsafe {
         let _ = EnumWindows(Some(visit), LPARAM(&raw mut search as isize));
@@ -185,15 +210,21 @@ pub fn decode(lparam: LPARAM) -> Option<Request> {
             return None;
         }
         let text = std::slice::from_raw_parts(data.lpData as *const u16, units);
-        let files = text.split(|&unit| unit == 0).filter(|path| !path.is_empty())
-            .map(|path| PathBuf::from(std::ffi::OsString::from_wide(path))).collect();
+        let files = text
+            .split(|&unit| unit == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(std::ffi::OsString::from_wide(path)))
+            .collect();
         Some(Request { files })
     }
 }
 
 /// Queues a request for the UI thread (the handler runs inside a sent message).
 pub fn push(request: Request) {
-    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(request);
+    PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(request);
 }
 
 pub fn take_pending() -> Vec<Request> {

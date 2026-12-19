@@ -54,19 +54,30 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(info: RendererInfo) -> Renderer {
-        Renderer { info, request_timeout: Duration::from_secs(8), play_timeout: Duration::from_secs(15) }
+        Renderer {
+            info,
+            request_timeout: Duration::from_secs(8),
+            play_timeout: Duration::from_secs(15),
+        }
     }
 
     /// Fetches the description at `location` and builds the renderer.
     pub fn connect(location: &str, server: &str, timeout: Duration) -> Result<Renderer> {
-        Ok(Renderer::new(description::fetch(location, server, timeout)?))
+        Ok(Renderer::new(description::fetch(
+            location, server, timeout,
+        )?))
     }
 
     pub fn info(&self) -> &RendererInfo {
         &self.info
     }
 
-    fn av(&self, action: &str, args: &[(&str, &str)], timeout: Duration) -> Result<HashMap<String, String>> {
+    fn av(
+        &self,
+        action: &str,
+        args: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<HashMap<String, String>> {
         let mut all = vec![("InstanceID", "0")];
         all.extend_from_slice(args);
         let s = &self.info.av_transport;
@@ -77,23 +88,42 @@ impl Renderer {
         let s = service(&self.info.rendering_control, "RenderingControl")?;
         let mut all = vec![("InstanceID", "0"), ("Channel", "Master")];
         all.extend_from_slice(args);
-        soap::call(&s.control_url, &s.service_type, action, &all, self.request_timeout)
+        soap::call(
+            &s.control_url,
+            &s.service_type,
+            action,
+            &all,
+            self.request_timeout,
+        )
     }
 
     /// The `Sink` list of `GetProtocolInfo` (what the renderer can play).
     pub fn protocol_info(&self) -> Result<String> {
         let s = service(&self.info.connection_manager, "ConnectionManager")?;
-        let mut out = soap::call(&s.control_url, &s.service_type, "GetProtocolInfo", &[], self.request_timeout)?;
-        out.remove("Sink").ok_or_else(|| DlnaError::Parse("GetProtocolInfo without Sink".into()))
+        let mut out = soap::call(
+            &s.control_url,
+            &s.service_type,
+            "GetProtocolInfo",
+            &[],
+            self.request_timeout,
+        )?;
+        out.remove("Sink")
+            .ok_or_else(|| DlnaError::Parse("GetProtocolInfo without Sink".into()))
     }
 
     /// `SetAVTransportURI`; `didl` is the raw DIDL-Lite document (see [`super::didl::build`]).
     pub fn set_uri(&self, url: &str, didl: &str) -> Result<()> {
-        self.av("SetAVTransportURI", &[("CurrentURI", url), ("CurrentURIMetaData", didl)], self.request_timeout).map(drop)
+        self.av(
+            "SetAVTransportURI",
+            &[("CurrentURI", url), ("CurrentURIMetaData", didl)],
+            self.request_timeout,
+        )
+        .map(drop)
     }
 
     pub fn play(&self) -> Result<()> {
-        self.av("Play", &[("Speed", "1")], self.play_timeout).map(drop)
+        self.av("Play", &[("Speed", "1")], self.play_timeout)
+            .map(drop)
     }
 
     pub fn pause(&self) -> Result<()> {
@@ -107,20 +137,30 @@ impl Renderer {
     /// `Seek` with `REL_TIME`.
     pub fn seek(&self, secs: f64) -> Result<()> {
         let target = format_rel_time(secs);
-        self.av("Seek", &[("Unit", "REL_TIME"), ("Target", &target)], self.request_timeout).map(drop)
+        self.av(
+            "Seek",
+            &[("Unit", "REL_TIME"), ("Target", &target)],
+            self.request_timeout,
+        )
+        .map(drop)
     }
 
     pub fn position(&self) -> Result<PositionInfo> {
         let out = self.av("GetPositionInfo", &[], self.request_timeout)?;
         let t = |k: &str| out.get(k).and_then(|v| parse_time(v));
-        Ok(PositionInfo { track_time: t("RelTime"), duration: t("TrackDuration") })
+        Ok(PositionInfo {
+            track_time: t("RelTime"),
+            duration: t("TrackDuration"),
+        })
     }
 
     pub fn transport(&self) -> Result<TransportState> {
         let out = self.av("GetTransportInfo", &[], self.request_timeout)?;
         out.get("CurrentTransportState")
             .map(|s| TransportState::parse(s))
-            .ok_or_else(|| DlnaError::Parse("GetTransportInfo without CurrentTransportState".into()))
+            .ok_or_else(|| {
+                DlnaError::Parse("GetTransportInfo without CurrentTransportState".into())
+            })
     }
 
     /// Master volume, 0 to 100.
@@ -145,12 +185,14 @@ impl Renderer {
     }
 
     pub fn set_mute(&self, mute: bool) -> Result<()> {
-        self.rc("SetMute", &[("DesiredMute", if mute { "1" } else { "0" })]).map(drop)
+        self.rc("SetMute", &[("DesiredMute", if mute { "1" } else { "0" })])
+            .map(drop)
     }
 }
 
 fn service<'a>(s: &'a Option<ServiceInfo>, name: &str) -> Result<&'a ServiceInfo> {
-    s.as_ref().ok_or_else(|| DlnaError::Unsupported(format!("no {name} service")))
+    s.as_ref()
+        .ok_or_else(|| DlnaError::Unsupported(format!("no {name} service")))
 }
 
 #[cfg(test)]

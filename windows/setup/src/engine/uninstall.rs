@@ -1,29 +1,34 @@
 //! Engine: uninstalling, leftovers cleanup and the install location.
 
-use crate::fs_ops;
-use crate::registry;
-use crate::ownership;
-use crate::self_delete;
 use crate::Engine;
+use crate::fs_ops;
+use crate::fs_ops::{directory_exists, missing_ok, operation_lock, remove_dir};
+use crate::ownership;
+use crate::ownership::Owned;
+use crate::registry;
+use crate::registry::{INNO_KEY, UNINSTALL_KEY, Value};
+use crate::self_delete;
+use crate::win::notify_associations;
+use crate::win::random_id;
+use crate::{
+    CLEAN_PATIENCE, CLEAN_RETRY, LINK, Layout, PLAYER, Progress, Removed, UNINSTALLER,
+    UninstallOptions, keep_or_remove, leftovers, path_key, restore_old, swap_error,
+};
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::Instant;
 use std::{fs, io};
-use crate::fs_ops::{directory_exists, missing_ok, operation_lock, remove_dir};
-use crate::ownership::Owned;
-use crate::registry::{INNO_KEY, UNINSTALL_KEY, Value};
-use crate::win::notify_associations;
-use crate::win::random_id;
-use crate::{CLEAN_PATIENCE, CLEAN_RETRY, LINK, Layout, PLAYER, Progress, Removed, UNINSTALLER, UninstallOptions, keep_or_remove, leftovers, path_key, restore_old, swap_error};
 
 impl Engine {
     pub fn uninstall(&self, options: UninstallOptions) -> io::Result<()> {
         self.uninstall_with_progress(options, &mut |_| {})
     }
 
-    pub fn uninstall_with_progress(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress))
-        -> io::Result<()>
-    {
+    pub fn uninstall_with_progress(
+        &self,
+        options: UninstallOptions,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<()> {
         let _lock = operation_lock(&self.paths.temp_dir)?;
         self.uninstall_locked(options, on_progress)
     }
@@ -31,9 +36,12 @@ impl Engine {
     /// Uninstall for the binary. Started from the install folder, the uninstaller copies itself into
     /// the temporary folder and starts the copy, which waits for this process to exit and then removes
     /// the whole install folder, this executable included.
-    pub fn uninstall_running(&self, options: UninstallOptions, args: impl IntoIterator<Item = OsString>,
-        wait_handle: Option<usize>) -> io::Result<()>
-    {
+    pub fn uninstall_running(
+        &self,
+        options: UninstallOptions,
+        args: impl IntoIterator<Item = OsString>,
+        wait_handle: Option<usize>,
+    ) -> io::Result<()> {
         if self.prepare_uninstall(args, wait_handle)? {
             self.leave_install_dir();
             self.uninstall(options)?;
@@ -42,20 +50,30 @@ impl Engine {
     }
 
     /// Returns false in the original process when the relocated copy will continue.
-    pub(crate) fn prepare_uninstall(&self, args: impl IntoIterator<Item = OsString>, wait_handle: Option<usize>) -> io::Result<bool> {
+    pub(crate) fn prepare_uninstall(
+        &self,
+        args: impl IntoIterator<Item = OsString>,
+        wait_handle: Option<usize>,
+    ) -> io::Result<bool> {
         if let Some(handle) = wait_handle {
             self_delete::wait_for_exit(handle)?;
             // A running copy cannot delete itself, so each copy removes the old ones, also when the
             // user cancels and nothing else would clean up.
             if let Ok(exe) = std::env::current_exe() {
-                self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
+                self_delete::clean_stale(
+                    &self.paths.temp_dir,
+                    exe.parent().and_then(Path::file_name),
+                );
             }
         } else {
             let current = std::env::current_exe()?.canonicalize()?;
             let installed = self.paths.install_dir.join(UNINSTALLER);
             if installed.canonicalize().is_ok_and(|path| path == current) {
                 fs::create_dir_all(&self.paths.temp_dir)?;
-                log::info!("Continuing from a copy in {}", self.paths.temp_dir.display());
+                log::info!(
+                    "Continuing from a copy in {}",
+                    self.paths.temp_dir.display()
+                );
                 let args: Vec<OsString> = args.into_iter().collect();
                 log::info!("Arguments for the copy: {args:?}");
                 self_delete::relaunch(&current, &self.paths.temp_dir, args)?;
@@ -73,7 +91,11 @@ impl Engine {
         }
     }
 
-    fn uninstall_locked(&self, options: UninstallOptions, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+    fn uninstall_locked(
+        &self,
+        options: UninstallOptions,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<()> {
         self.cancel.begin();
         self.leave_install_dir();
         self.check_sandbox()?;
@@ -92,14 +114,20 @@ impl Engine {
             Layout::Absent => Removed::Nothing,
             Layout::Whole => {
                 let removed = parent.join(format!("{name}.old-{}", random_id()?));
-                fs_ops::retry_busy(|| fs::rename(dir, &removed)).map_err(|error| swap_error(dir, error))?;
+                fs_ops::retry_busy(|| fs::rename(dir, &removed))
+                    .map_err(|error| swap_error(dir, error))?;
                 Removed::Whole(removed)
             }
             Layout::Shared { known, .. } => {
                 let backup = parent.join(format!("{name}.old-{}", random_id()?));
                 fs::create_dir(&backup)?;
-                let retired = ownership::retire(dir, &backup, &known).map_err(|error| swap_error(dir, error))?;
-                Removed::Shared { backup, retired, known }
+                let retired = ownership::retire(dir, &backup, &known)
+                    .map_err(|error| swap_error(dir, error))?;
+                Removed::Shared {
+                    backup,
+                    retired,
+                    known,
+                }
             }
         };
         let deregister = || -> io::Result<()> {
@@ -116,7 +144,9 @@ impl Engine {
                 Removed::Whole(old) => {
                     restore_old(dir, Some(&old));
                 }
-                Removed::Shared { backup, retired, .. } => {
+                Removed::Shared {
+                    backup, retired, ..
+                } => {
                     keep_or_remove(&retired, &backup);
                 }
                 Removed::Nothing => {}
@@ -168,37 +198,54 @@ impl Engine {
             Owned::Nothing
         };
         let scan = ownership::scan(dir, &owned)?;
-        Ok(if scan.foreign { Layout::Shared { known: scan.known, owned } } else { Layout::Whole })
+        Ok(if scan.foreign {
+            Layout::Shared {
+                known: scan.known,
+                owned,
+            }
+        } else {
+            Layout::Whole
+        })
     }
 
     /// The uninstaller files of Lanterna's own Inno install in this folder: the key must be
     /// registered for this folder and its `UninstallString` must name an `unins###.exe` inside it.
-    pub(crate) fn inno_uninstaller(&self) -> io::Result<Option<std::collections::BTreeSet<String>>> {
+    pub(crate) fn inno_uninstaller(
+        &self,
+    ) -> io::Result<Option<std::collections::BTreeSet<String>>> {
         if !self.registered_here(INNO_KEY)? {
             return Ok(None);
         }
         let Some(Value::String(command)) = self.registry.get(INNO_KEY, "UninstallString")? else {
-            log::warn!("The Inno Setup entry has no UninstallString: its uninstaller is left alone");
+            log::warn!(
+                "The Inno Setup entry has no UninstallString: its uninstaller is left alone"
+            );
             return Ok(None);
         };
         let found = ownership::inno_uninstaller(&command, &self.paths.install_dir);
         if found.is_none() {
-            log::warn!("The Inno Setup uninstaller {command} is not in the install folder: it is left alone");
+            log::warn!(
+                "The Inno Setup uninstaller {command} is not in the install folder: it is left alone"
+            );
         }
         Ok(found)
     }
 
     pub(crate) fn registered_here(&self, key: &str) -> io::Result<bool> {
         match self.registry.get(key, "InstallLocation")? {
-            Some(Value::String(location)) if Path::new(&location).is_absolute() =>
-                Ok(path_key(Path::new(&location))? == path_key(&self.paths.install_dir)?),
+            Some(Value::String(location)) if Path::new(&location).is_absolute() => {
+                Ok(path_key(Path::new(&location))? == path_key(&self.paths.install_dir)?)
+            }
             _ => Ok(false),
         }
     }
 
     pub(crate) fn install_location(&self) -> (&Path, &str) {
         let dir = &self.paths.install_dir;
-        (dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap())
+        (
+            dir.parent().unwrap(),
+            dir.file_name().unwrap().to_str().unwrap(),
+        )
     }
 
     /// Removes the `.old-` and `.failed-` leftovers of earlier operations. Best effort and never
@@ -210,7 +257,10 @@ impl Engine {
         let mut pending = match leftovers(parent, name) {
             Ok(list) => list,
             Err(error) => {
-                log::warn!("Could not look for old files in {}: {error}", parent.display());
+                log::warn!(
+                    "Could not look for old files in {}: {error}",
+                    parent.display()
+                );
                 return;
             }
         };
@@ -230,7 +280,11 @@ impl Engine {
             std::thread::sleep(CLEAN_RETRY);
         }
         if let Some(error) = last_error.filter(|_| !pending.is_empty()) {
-            let left = pending.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+            let left = pending
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             log::warn!("Old files will be retried on the next setup or uninstall: {left}: {error}");
         }
     }

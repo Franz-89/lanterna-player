@@ -1,16 +1,16 @@
 //! Translation: the state kept between runs and the failure texts.
 
-use super::SubtitleSource;
 use super::PendingRequest;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use lanterna_core::speech::catalog::CpuCheck;
+use super::SubtitleSource;
 use crate::speech::logic::TranslateFail;
 use crate::speech::translate::{self};
 use crate::speech::worker::Handle;
 use crate::speech::{TFail, TPhase};
 use crate::strings::{self, Key};
+use lanterna_core::speech::catalog::CpuCheck;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// A translation in progress.
 pub(crate) struct Run {
@@ -95,7 +95,9 @@ impl TranslateUi {
         if shutting_down || casting || self.run.is_some() {
             return None;
         }
-        if req.source != SubtitleSource::Setup && (current_path != Some(req.path.as_str()) || req.file != file) {
+        if req.source != SubtitleSource::Setup
+            && (current_path != Some(req.path.as_str()) || req.file != file)
+        {
             return None;
         }
         Some(req)
@@ -143,7 +145,10 @@ fn failure_text(fail: TranslateFail) -> String {
         TranslateFail::Network => Key::TranslationReasonNetwork,
         TranslateFail::Timeout => Key::TranslationReasonTimeout,
         TranslateFail::Server(code) => {
-            return strings::text_with(Key::TranslationReasonServer, &[("code", &code.to_string())]);
+            return strings::text_with(
+                Key::TranslationReasonServer,
+                &[("code", &code.to_string())],
+            );
         }
         TranslateFail::Other => Key::TranslationReasonOther,
     };
@@ -154,7 +159,9 @@ fn failure_text(fail: TranslateFail) -> String {
 pub(crate) fn failure_message(fail: TFail) -> String {
     let reason = |key: Key| strings::text(key).to_string();
     match fail {
-        TFail::Service(f) => strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))]),
+        TFail::Service(f) => {
+            strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))])
+        }
         TFail::Download(_) => reason(Key::SpeechErrorNetwork),
         TFail::Engine => reason(Key::TranslationErrorEngine),
         TFail::Source => reason(Key::TranslationErrorSource),

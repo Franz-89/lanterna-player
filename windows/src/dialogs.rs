@@ -7,18 +7,23 @@ pub use picker::{PickKind, pick_file, take_picked};
 
 pub mod confirm;
 
-
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Controls::{TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_INFORMATION_ICON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_POSITION_RELATIVE_TO_WINDOW, TDM_CLICK_BUTTON, TDN_TIMER, TaskDialogIndirect};
-use windows::Win32::UI::WindowsAndMessaging::{IDOK, IDYES, MB_ICONINFORMATION, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNO, MessageBoxW, SendMessageW};
+use windows::Win32::UI::Controls::{
+    TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_INFORMATION_ICON,
+    TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_POSITION_RELATIVE_TO_WINDOW,
+    TDM_CLICK_BUTTON, TDN_TIMER, TaskDialogIndirect,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDOK, IDYES, MB_ICONINFORMATION, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    SendMessageW,
+};
 use windows::core::PCWSTR;
 
-use crate::strings;
 use crate::platform::util::wide;
-
+use crate::strings;
 
 /// Buttons of [`ask`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,12 +53,24 @@ pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
 /// Like [`ask`], with an initially unticked check box. Returns the answer and the state of the box.
 /// Given `stop`, the question can be withdrawn like that of [`ask_unless_stopped`]: it is not opened when
 /// the flag is already set, it closes when the flag is set, and then the answer is no with the box unticked.
-pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str, stop: Option<&Arc<AtomicBool>>) -> (bool, bool) {
+pub fn ask_with_check(
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    check: &str,
+    stop: Option<&Arc<AtomicBool>>,
+) -> (bool, bool) {
     let stopped = || stop.is_some_and(|stop| stop.load(Ordering::SeqCst));
     if stopped() {
         return (false, false);
     }
-    match crate::dialogs::confirm::show_with_check(owner, text, buttons, check, stop.map(Arc::clone)) {
+    match crate::dialogs::confirm::show_with_check(
+        owner,
+        text,
+        buttons,
+        check,
+        stop.map(Arc::clone),
+    ) {
         Ok(_) if stopped() => (false, false),
         Ok(answer) => answer,
         Err(e) => {
@@ -69,7 +86,12 @@ pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str, st
 
 /// Like [`ask`], for a question that belongs to a run in a worker thread: when `stop` is set (the run was
 /// cancelled) the dialog is not opened, or is closed if it is open, and the answer is no.
-pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &Arc<AtomicBool>) -> bool {
+pub fn ask_unless_stopped(
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    stop: &Arc<AtomicBool>,
+) -> bool {
     if stop.load(Ordering::SeqCst) {
         return false;
     }
@@ -77,7 +99,9 @@ pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &Arc<
         Ok(answer) => answer && !stop.load(Ordering::SeqCst),
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
-            !stop.load(Ordering::SeqCst) && system_ask(owner, text, buttons, Some(stop)) && !stop.load(Ordering::SeqCst)
+            !stop.load(Ordering::SeqCst)
+                && system_ask(owner, text, buttons, Some(stop))
+                && !stop.load(Ordering::SeqCst)
         }
     }
 }
@@ -103,7 +127,14 @@ unsafe extern "system" fn fallback_callback(
     let stop = unsafe { &*(data as *const AtomicBool) };
     if withdrawn_on_tick(msg, stop) {
         // SAFETY: a message to the dialog this callback was called for; "clicking" the second button closes it as a no.
-        unsafe { SendMessageW(hwnd, TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(SECONDARY as usize)), Some(LPARAM(0))) };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                TDM_CLICK_BUTTON.0 as u32,
+                Some(WPARAM(SECONDARY as usize)),
+                Some(LPARAM(0)),
+            )
+        };
     }
     windows::core::HRESULT(0)
 }
@@ -112,11 +143,18 @@ unsafe extern "system" fn fallback_callback(
 /// words as that dialog (so a deletion says "Delete" and "Keep", the first being the default) and, given
 /// `stop`, it closes as a no within a fraction of a second after that flag is set.
 fn system_ask(owner: HWND, text: &str, buttons: Buttons, stop: Option<&Arc<AtomicBool>>) -> bool {
-    let [primary, secondary] = crate::dialogs::confirm::label_keys(buttons).map(|key| wide(strings::text(key)));
+    let [primary, secondary] =
+        crate::dialogs::confirm::label_keys(buttons).map(|key| wide(strings::text(key)));
     let (content, title) = (wide(text), wide(strings::app_name()));
     let list = [
-        TASKDIALOG_BUTTON { nButtonID: PRIMARY, pszButtonText: PCWSTR(primary.as_ptr()) },
-        TASKDIALOG_BUTTON { nButtonID: SECONDARY, pszButtonText: PCWSTR(secondary.as_ptr()) },
+        TASKDIALOG_BUTTON {
+            nButtonID: PRIMARY,
+            pszButtonText: PCWSTR(primary.as_ptr()),
+        },
+        TASKDIALOG_BUTTON {
+            nButtonID: SECONDARY,
+            pszButtonText: PCWSTR(secondary.as_ptr()),
+        },
     ];
     // Without a flag to watch, the callback has one that is never set.
     let never = Arc::new(AtomicBool::new(false));
@@ -124,9 +162,13 @@ fn system_ask(owner: HWND, text: &str, buttons: Buttons, stop: Option<&Arc<Atomi
     let config = TASKDIALOGCONFIG {
         cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
         hwndParent: owner,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_CALLBACK_TIMER,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION
+            | TDF_POSITION_RELATIVE_TO_WINDOW
+            | TDF_CALLBACK_TIMER,
         pszWindowTitle: PCWSTR(title.as_ptr()),
-        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: TD_INFORMATION_ICON },
+        Anonymous1: TASKDIALOGCONFIG_0 {
+            pszMainIcon: TD_INFORMATION_ICON,
+        },
         pszContent: PCWSTR(content.as_ptr()),
         cButtons: list.len() as u32,
         pButtons: list.as_ptr(),
@@ -147,23 +189,37 @@ fn system_ask(owner: HWND, text: &str, buttons: Buttons, stop: Option<&Arc<Atomi
 }
 
 /// The last resort: a message box, whose buttons the system words (Yes/No or OK/Cancel).
-fn plain_message_box(owner: HWND, text: &str, buttons: Buttons, stop: Option<&Arc<AtomicBool>>) -> bool {
+fn plain_message_box(
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    stop: Option<&Arc<AtomicBool>>,
+) -> bool {
     if stop.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
         return false;
     }
     let (text, title) = (wide(text), wide(strings::app_name()));
-    let style = MB_ICONINFORMATION | MB_SETFOREGROUND
-        | if matches!(buttons, Buttons::YesNo | Buttons::Translate | Buttons::DeleteKeep) { MB_YESNO } else { MB_OKCANCEL };
+    let style = MB_ICONINFORMATION
+        | MB_SETFOREGROUND
+        | if matches!(
+            buttons,
+            Buttons::YesNo | Buttons::Translate | Buttons::DeleteKeep
+        ) {
+            MB_YESNO
+        } else {
+            MB_OKCANCEL
+        };
     // SAFETY: NUL-terminated strings outliving the call; the owner is only used to place the box.
-    let answer = unsafe { MessageBoxW(Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
+    let answer = unsafe {
+        MessageBoxW(
+            Some(owner),
+            PCWSTR(text.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            style,
+        )
+    };
     answer == IDOK || answer == IDYES
 }
-
-
-
-
-
-
 
 #[cfg(test)]
 mod tests;

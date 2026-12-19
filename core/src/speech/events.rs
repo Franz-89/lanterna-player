@@ -37,7 +37,11 @@ pub struct EventQueue<E> {
 
 impl<E> Default for EventQueue<E> {
     fn default() -> Self {
-        EventQueue { queue: Mutex::new(VecDeque::new()), pending: AtomicBool::new(false), waker: Mutex::new(None) }
+        EventQueue {
+            queue: Mutex::new(VecDeque::new()),
+            pending: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! Cover and metadata geometry shared by the compositor and UI Automation.
 
-use crate::draw::gfx::{Canvas, Result};
 use crate::draw::ThumbBitmap;
+use crate::draw::gfx::{Canvas, Result};
 use crate::empty_state::empty;
 use crate::platform::util::Rect;
 use crate::theme;
@@ -31,7 +31,12 @@ impl Layout {
             return Self {
                 bounds,
                 cover: Rect::new(0.0, 0.0, side, side),
-                title: Rect::new(x, if details { 6.0 } else { 6.0 + details_h / 2.0 }, text_w, title_h),
+                title: Rect::new(
+                    x,
+                    if details { 6.0 } else { 6.0 + details_h / 2.0 },
+                    text_w,
+                    title_h,
+                ),
                 details: details.then_some(Rect::new(x, 6.0 + title_h, text_w, details_h)),
                 centered: false,
             };
@@ -51,7 +56,13 @@ impl Layout {
         }
     }
 
-    pub fn draw(&self, c: &Canvas, art: Option<&ThumbBitmap>, title: &str, details: &str) -> Result<()> {
+    pub fn draw(
+        &self,
+        c: &Canvas,
+        art: Option<&ThumbBitmap>,
+        title: &str,
+        details: &str,
+    ) -> Result<()> {
         let cover = self.cover;
         let radius = theme::AUDIO_COVER_RADIUS.min(cover.w / 2.0);
         if let Some(art) = art {
@@ -75,9 +86,19 @@ impl Layout {
             }
             r
         };
-        c.text(title, text_rect(title, self.title, &c.fonts.title), &c.fonts.title, theme::TEXT);
+        c.text(
+            title,
+            text_rect(title, self.title, &c.fonts.title),
+            &c.fonts.title,
+            theme::TEXT,
+        );
         if let Some(r) = self.details {
-            c.text(details, text_rect(details, r, &c.fonts.note), &c.fonts.note, theme::TEXT_DIM);
+            c.text(
+                details,
+                text_rect(details, r, &c.fonts.note),
+                &c.fonts.note,
+                theme::TEXT_DIM,
+            );
         }
         Ok(())
     }

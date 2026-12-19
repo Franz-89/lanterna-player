@@ -1,5 +1,5 @@
 //! Picture-in-picture.
 
-mod ui_pip;
 mod app_pip;
+mod ui_pip;
 pub mod window;

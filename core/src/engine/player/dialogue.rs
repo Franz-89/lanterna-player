@@ -15,7 +15,11 @@ pub(super) const AUDIO_SOURCE_CHANNELS: &str = "audio-params/channel-count";
 
 pub(super) const AUDIO_OUTPUT_CHANNELS: &str = "audio-out-params/channel-count";
 
-pub(super) fn dialogue_filter(enabled: bool, source_channels: Option<i64>, output_channels: Option<i64>) -> Option<&'static str> {
+pub(super) fn dialogue_filter(
+    enabled: bool,
+    source_channels: Option<i64>,
+    output_channels: Option<i64>,
+) -> Option<&'static str> {
     if !enabled {
         None
     } else if source_channels.is_some_and(|n| n > 2) && output_channels == Some(2) {

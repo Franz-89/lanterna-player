@@ -5,8 +5,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::app::App;
 use crate::platform::associations::update_associations;
-use crate::strings::{self, Lang};
 use crate::platform::util::interface_language;
+use crate::strings::{self, Lang};
 
 #[derive(Default)]
 pub(crate) struct LanguageUpdates {
@@ -18,11 +18,13 @@ impl LanguageUpdates {
     fn send(&mut self, lang: Lang) {
         if self.worker.is_none() {
             let (tx, rx) = channel::<Lang>();
-            let thread = thread::Builder::new().name("lanterna-language".into()).spawn(move || {
-                for lang in rx {
-                    update_associations(lang);
-                }
-            });
+            let thread = thread::Builder::new()
+                .name("lanterna-language".into())
+                .spawn(move || {
+                    for lang in rx {
+                        update_associations(lang);
+                    }
+                });
             match thread {
                 Ok(thread) => self.worker = Some((tx, thread)),
                 Err(e) => {
@@ -31,7 +33,11 @@ impl LanguageUpdates {
                 }
             }
         }
-        if !self.worker.as_ref().is_some_and(|(tx, _)| tx.send(lang).is_ok()) {
+        if !self
+            .worker
+            .as_ref()
+            .is_some_and(|(tx, _)| tx.send(lang).is_ok())
+        {
             log::warn!("shell language update thread stopped");
             self.worker = None;
         }
@@ -91,10 +97,3 @@ impl App {
         }
     }
 }
-
-
-
-
-
-
-

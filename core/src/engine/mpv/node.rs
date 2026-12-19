@@ -104,14 +104,31 @@ pub enum MpvEvent {
     Shutdown,
     StartFile,
     FileLoaded,
-    EndFile { reason: EndFileReason, error: Option<String> },
+    EndFile {
+        reason: EndFileReason,
+        error: Option<String>,
+    },
     PlaybackRestart,
     Seek,
-    PropertyChange { name: String, value: MpvNode, reply_id: u64 },
-    LogMessage { prefix: String, level: String, text: String },
-    CommandReply { reply_id: u64, error: Option<String> },
+    PropertyChange {
+        name: String,
+        value: MpvNode,
+        reply_id: u64,
+    },
+    LogMessage {
+        prefix: String,
+        level: String,
+        text: String,
+    },
+    CommandReply {
+        reply_id: u64,
+        error: Option<String>,
+    },
     /// A registered hook fired; the player is blocked until [`Mpv::hook_continue`] is called with `id`.
-    Hook { name: String, id: u64 },
+    Hook {
+        name: String,
+        id: u64,
+    },
     Other(i32),
 }
 
@@ -130,7 +147,11 @@ pub(super) unsafe fn convert_node(node: &RawNode) -> MpvNode {
             FORMAT_NODE_ARRAY | FORMAT_NODE_MAP => {
                 let list = node.u.list;
                 if list.is_null() {
-                    return if node.format == FORMAT_NODE_MAP { MpvNode::Map(vec![]) } else { MpvNode::Array(vec![]) };
+                    return if node.format == FORMAT_NODE_MAP {
+                        MpvNode::Map(vec![])
+                    } else {
+                        MpvNode::Array(vec![])
+                    };
                 }
                 let num = usize::try_from((*list).num).unwrap_or(0);
                 let values: &[RawNode] = if num == 0 || (*list).values.is_null() {
@@ -146,7 +167,11 @@ pub(super) unsafe fn convert_node(node: &RawNode) -> MpvNode {
                         .iter()
                         .enumerate()
                         .map(|(i, v)| {
-                            let key = if keys.is_null() { String::new() } else { cstr_to_string(*keys.add(i)) };
+                            let key = if keys.is_null() {
+                                String::new()
+                            } else {
+                                cstr_to_string(*keys.add(i))
+                            };
                             (key, convert_node(v))
                         })
                         .collect();
@@ -158,7 +183,9 @@ pub(super) unsafe fn convert_node(node: &RawNode) -> MpvNode {
                 if ba.is_null() || (*ba).data.is_null() {
                     MpvNode::Bytes(vec![])
                 } else {
-                    MpvNode::Bytes(std::slice::from_raw_parts((*ba).data.cast::<u8>(), (*ba).size).to_vec())
+                    MpvNode::Bytes(
+                        std::slice::from_raw_parts((*ba).data.cast::<u8>(), (*ba).size).to_vec(),
+                    )
                 }
             }
             _ => MpvNode::None,

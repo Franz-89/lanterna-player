@@ -5,11 +5,11 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-mod support;
+mod insta360;
 mod playback;
-mod tracks_and_settings;
-mod resume;
 mod playlist;
 mod projection;
 mod render;
-mod insta360;
+mod resume;
+mod support;
+mod tracks_and_settings;

@@ -3,11 +3,26 @@ use super::*;
 #[test]
 fn only_the_installed_player_image_is_ours() {
     let player = Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe");
-    assert!(is_player_image(Path::new(r"c:\sandbox\programs\lanterna\LANTERNA.EXE"), player));
-    assert!(!is_player_image(Path::new(r"C:\Users\me\AppData\Local\Programs\Lanterna\lanterna.exe"), player));
-    assert!(!is_player_image(Path::new(r"C:\Sandbox\Programs\Lanterna\other.exe"), player));
-    assert!(!is_player_image(Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe.bak"), player));
-    assert!(!is_player_image(Path::new(r"relative\lanterna.exe"), player));
+    assert!(is_player_image(
+        Path::new(r"c:\sandbox\programs\lanterna\LANTERNA.EXE"),
+        player
+    ));
+    assert!(!is_player_image(
+        Path::new(r"C:\Users\me\AppData\Local\Programs\Lanterna\lanterna.exe"),
+        player
+    ));
+    assert!(!is_player_image(
+        Path::new(r"C:\Sandbox\Programs\Lanterna\other.exe"),
+        player
+    ));
+    assert!(!is_player_image(
+        Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe.bak"),
+        player
+    ));
+    assert!(!is_player_image(
+        Path::new(r"relative\lanterna.exe"),
+        player
+    ));
 }
 
 #[test]

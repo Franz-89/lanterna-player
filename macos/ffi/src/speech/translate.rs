@@ -21,8 +21,6 @@ use lanterna_core::speech::{
     ChatClient, HttpTransport, LocalHttp, SpeechError, TranslationChoice, TranslationModel,
 };
 
-use lanterna_core::speech::coord::Feed;
-use lanterna_core::speech::runtime::{self, Resolution, RuntimeKind};
 use super::logic;
 use super::models::{self, Capacity, Why};
 use super::procs::{Server, ServerSlot, free_port};
@@ -31,6 +29,8 @@ use super::{
     ask_with, install,
 };
 use crate::strings::{self, Key};
+use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::runtime::{self, Resolution, RuntimeKind};
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -76,14 +76,29 @@ pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;
 
 /// Finds the saved SRT of this translation when its cache entry has lines, and whether it covers the
 /// whole file. Reads the disk: not for the window thread.
-pub fn check_cache(dirs: &Dirs, media: &Path, target: &str, source_tag: &str, duration: f64) -> Option<(PathBuf, bool)> {
-    lanterna_core::speech::cache::lookup_translation(&dirs.subtitles, media, target, source_tag, duration)
+pub fn check_cache(
+    dirs: &Dirs,
+    media: &Path,
+    target: &str,
+    source_tag: &str,
+    duration: f64,
+) -> Option<(PathBuf, bool)> {
+    lanterna_core::speech::cache::lookup_translation(
+        &dirs.subtitles,
+        media,
+        target,
+        source_tag,
+        duration,
+    )
 }
 
 /// Whether the local translation engine or the model `model` must be downloaded (or cannot be had at
 /// all): the answer a run without prompts needs before it starts. Reads the disk.
 pub fn local_missing(root: &Path, model: TranslationModel) -> bool {
-    match local_plan(runtime::resolve_runtime_here(root, RuntimeKind::Llama), root) {
+    match local_plan(
+        runtime::resolve_runtime_here(root, RuntimeKind::Llama),
+        root,
+    ) {
         LocalPlan::Ready { download, .. } => {
             !logic::missing_translation_components(root, download, model).is_empty()
         }
@@ -156,7 +171,10 @@ pub fn failure_text(fail: logic::TranslateFail) -> String {
         F::Network => Key::TranslationReasonNetwork,
         F::Timeout => Key::TranslationReasonTimeout,
         F::Server(code) => {
-            return strings::text_with(Key::TranslationReasonServer, &[("code", &code.to_string())]);
+            return strings::text_with(
+                Key::TranslationReasonServer,
+                &[("code", &code.to_string())],
+            );
         }
         F::Other => Key::TranslationReasonOther,
     };
@@ -195,7 +213,10 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
     if !logic::legacy_translation_files(folder).is_empty() {
         let size = logic::megabytes(logic::legacy_translation_bytes(folder)).to_string();
         text.push('\n');
-        text.push_str(&strings::text_with(Key::TranslationConfirmDeleteOld, &[("size", &size)]));
+        text.push_str(&strings::text_with(
+            Key::TranslationConfirmDeleteOld,
+            &[("size", &size)],
+        ));
     }
     text
 }
@@ -207,12 +228,21 @@ static MODEL_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Removes the old translation model only after `model` has been verified by SHA-256 (just downloaded
 /// and still there, or verified on disk here) and the run was not cancelled meanwhile. Returns the bytes
 /// freed.
-fn cleanup_legacy_if_verified(root: &Path, model: &Component, just_downloaded: bool, stop: &AtomicBool) -> u64 {
+fn cleanup_legacy_if_verified(
+    root: &Path,
+    model: &Component,
+    just_downloaded: bool,
+    stop: &AtomicBool,
+) -> u64 {
     if logic::legacy_translation_files(root).is_empty() {
         return 0;
     }
     let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
-    let verified = if just_downloaded { model.main_file(root).is_file() } else { install::verify_component(root, model) };
+    let verified = if just_downloaded {
+        model.main_file(root).is_file()
+    } else {
+        install::verify_component(root, model)
+    };
     // Hashing takes long: a cancellation that came meanwhile leaves the old model where it is.
     logic::cleanup_legacy(root, verified && !stop.load(Ordering::SeqCst))
 }
@@ -320,15 +350,16 @@ fn run(cfg: &Config) -> TOutcome {
             return TOutcome::Declined;
         }
         phase(cfg, TPhase::Downloading);
-        let downloaded = install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
-            send(
-                cfg,
-                TranslateEvent::Progress {
-                    session: cfg.session,
-                    percent,
-                },
-            );
-        });
+        let downloaded =
+            install::download_all(&missing, &cfg.dirs.models, &cfg.stop, |_, percent| {
+                send(
+                    cfg,
+                    TranslateEvent::Progress {
+                        session: cfg.session,
+                        percent,
+                    },
+                );
+            });
         if let Err(outcome) = downloaded {
             return match outcome {
                 Outcome::Cancelled => TOutcome::Cancelled,
@@ -408,7 +439,11 @@ fn translate(cfg: &Config, model: TranslationModel, backend: &mut Backend) -> TO
         stamp_model: None,
         covered_after_progress: true,
     };
-    let mut runtime = Runtime { cfg, model, backend };
+    let mut runtime = Runtime {
+        cfg,
+        model,
+        backend,
+    };
     let outcome = run_translation(&config, &mut runtime, |event| {
         send(cfg, translate_event(cfg.session, event));
     });
@@ -450,7 +485,11 @@ impl TranslationRuntime for Runtime<'_> {
             },
         };
         let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
-        let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), self.model.id());
+        let mut client = ChatClient::new(
+            transport,
+            &format!("http://127.0.0.1:{port}"),
+            self.model.id(),
+        );
         client.timeout = Duration::from_secs(180);
         Ok((client, started_new))
     }
@@ -480,8 +519,14 @@ impl TranslationRuntime for Runtime<'_> {
 /// What the loop reports, as the event of this run.
 fn translate_event(session: u64, event: TranslationEvent) -> TranslateEvent {
     match event {
-        TranslationEvent::Phase(TranslationPhase::Translating) => TranslateEvent::Phase { session, phase: TPhase::Translating },
-        TranslationEvent::Phase(TranslationPhase::Waiting) => TranslateEvent::Phase { session, phase: TPhase::Waiting },
+        TranslationEvent::Phase(TranslationPhase::Translating) => TranslateEvent::Phase {
+            session,
+            phase: TPhase::Translating,
+        },
+        TranslationEvent::Phase(TranslationPhase::Waiting) => TranslateEvent::Phase {
+            session,
+            phase: TPhase::Waiting,
+        },
         TranslationEvent::Progress(percent) => TranslateEvent::Progress { session, percent },
         TranslationEvent::Covered(ranges) => TranslateEvent::Covered { session, ranges },
         TranslationEvent::Track(srt) => TranslateEvent::Track { session, srt },

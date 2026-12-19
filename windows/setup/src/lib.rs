@@ -29,40 +29,9 @@ mod tests;
 
 use std::io;
 
-
 use crate::payload::Manifest;
 pub use crate::registry::Registry;
 pub use crate::win::random_id;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// The silent install exactly as the setup program runs it: the engine for the requested
 /// environment, with the user's previous choices kept.
@@ -70,18 +39,3 @@ pub fn run_silent_install(args: &cli::Args, payload: &[u8]) -> io::Result<Manife
     Engine::for_environment(args.test_root.as_deref(), args.dir.clone())?
         .install_silent(payload, args.language.as_deref())
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

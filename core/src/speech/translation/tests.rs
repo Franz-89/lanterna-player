@@ -27,7 +27,11 @@ struct FakeService {
 
 impl FakeService {
     fn new(handler: impl FnMut(usize, &[String]) -> Reply + Send + 'static) -> FakeService {
-        FakeService { handler: Arc::new(Mutex::new(Box::new(handler))), prompts: Arc::default(), asked: Arc::default() }
+        FakeService {
+            handler: Arc::new(Mutex::new(Box::new(handler))),
+            prompts: Arc::default(),
+            asked: Arc::default(),
+        }
     }
 
     /// Prefixes every line with `T:`.
@@ -44,15 +48,37 @@ impl FakeService {
     }
 
     fn all_lines(&self) -> Vec<String> {
-        self.asked.lock().unwrap().iter().flatten().cloned().collect()
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .cloned()
+            .collect()
     }
 }
 
 impl HttpTransport for FakeService {
-    fn post_json(&self, _url: &str, _headers: &[(String, String)], body: &[u8], _timeout: Duration) -> Result<HttpResponse, SpeechError> {
+    fn post_json(
+        &self,
+        _url: &str,
+        _headers: &[(String, String)],
+        body: &[u8],
+        _timeout: Duration,
+    ) -> Result<HttpResponse, SpeechError> {
         let json: Value = serde_json::from_slice(body).unwrap();
-        let prompt = json.pointer("/messages/0/content").and_then(Value::as_str).unwrap().to_string();
-        let lines: Vec<String> = prompt.split("Lines to translate:\n").nth(1).unwrap().lines().map(|l| l.split_once(". ").unwrap().1.to_string()).collect();
+        let prompt = json
+            .pointer("/messages/0/content")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let lines: Vec<String> = prompt
+            .split("Lines to translate:\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .map(|l| l.split_once(". ").unwrap().1.to_string())
+            .collect();
         let call = {
             let mut asked = self.asked.lock().unwrap();
             asked.push(lines.clone());
@@ -61,12 +87,21 @@ impl HttpTransport for FakeService {
         self.prompts.lock().unwrap().push(prompt);
         let answer = (self.handler.lock().unwrap())(call, &lines)?;
         let content = match answer {
-            Some(texts) => texts.iter().enumerate().map(|(i, t)| format!("{}. {t}", i + 1)).collect::<Vec<_>>().join("\n"),
+            Some(texts) => texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| format!("{}. {t}", i + 1))
+                .collect::<Vec<_>>()
+                .join("\n"),
             // Nothing numbered and nothing plain: not a translation, not even of a single line.
             None => String::new(),
         };
         let body = serde_json::json!({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).to_string().into_bytes();
-        Ok(HttpResponse { status: 200, headers: Vec::new(), body })
+        Ok(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        })
     }
 }
 
@@ -169,12 +204,28 @@ impl Setup {
         std::fs::write(&media, b"x").unwrap();
         let ffmpeg = dir.path().join("no-ffmpeg");
         let subtitles = dir.path().join("subtitles");
-        Setup { dir, media, subtitles, ffmpeg, position: AtomicU64::new(0f64.to_bits()), stop: Arc::new(AtomicBool::new(false)), feed: Feed::default() }
+        Setup {
+            dir,
+            media,
+            subtitles,
+            ffmpeg,
+            position: AtomicU64::new(0f64.to_bits()),
+            stop: Arc::new(AtomicBool::new(false)),
+            feed: Feed::default(),
+        }
     }
 
     /// An SRT file with `count` lines, one every `every` seconds, each named `line N`.
     fn srt(&self, count: usize, every: f64) -> TrackSource {
-        let cues: Vec<Cue> = (0..count).map(|i| Cue::new(i as f64 * every + 0.5, i as f64 * every + 2.0, format!("line {i}"))).collect();
+        let cues: Vec<Cue> = (0..count)
+            .map(|i| {
+                Cue::new(
+                    i as f64 * every + 0.5,
+                    i as f64 * every + 2.0,
+                    format!("line {i}"),
+                )
+            })
+            .collect();
         let path = self.dir.path().join("source.srt");
         std::fs::write(&path, crate::speech::srt::write(&cues)).unwrap();
         TrackSource::Srt(path)
@@ -199,11 +250,16 @@ impl Setup {
     }
 
     fn cache(&self) -> SubtitleCache {
-        let key = cache_key_for_file(&self.media, 0, &translation_cache_tag("it", "ext:track")).unwrap();
+        let key =
+            cache_key_for_file(&self.media, 0, &translation_cache_tag("it", "ext:track")).unwrap();
         SubtitleCache::open(&self.subtitles, &key, &self.media)
     }
 
-    fn run(&self, config: &TranslationConfig, runtime: &mut FakeRuntime) -> (TranslationOutcome, Vec<TranslationEvent>) {
+    fn run(
+        &self,
+        config: &TranslationConfig,
+        runtime: &mut FakeRuntime,
+    ) -> (TranslationOutcome, Vec<TranslationEvent>) {
         let mut events = Vec::new();
         let outcome = run_translation(config, runtime, |e| events.push(e));
         (outcome, events)
@@ -211,7 +267,16 @@ impl Setup {
 }
 
 fn progress(events: &[TranslationEvent]) -> Vec<u8> {
-    events.iter().filter_map(|e| if let TranslationEvent::Progress(p) = e { Some(*p) } else { None }).collect()
+    events
+        .iter()
+        .filter_map(|e| {
+            if let TranslationEvent::Progress(p) = e {
+                Some(*p)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -231,16 +296,32 @@ fn a_track_is_translated_in_batches_in_order_and_the_entry_ends_complete() {
     assert!(cache.is_complete(100.0));
     assert_eq!(cache.cues().len(), 25);
     assert!(cache.cues().iter().all(|c| c.text.starts_with("T:line ")));
-    assert_eq!((cache.locked_language(), cache.model()), (Some("it"), "llama-model"));
+    assert_eq!(
+        (cache.locked_language(), cache.model()),
+        (Some("it"), "llama-model")
+    );
     // Phase first, then in every chunk the progress (when it moved), the covered ranges and the track.
     assert_eq!(events[0], TranslationEvent::Progress(0));
-    assert_eq!(events[1], TranslationEvent::Phase(TranslationPhase::Translating));
+    assert_eq!(
+        events[1],
+        TranslationEvent::Phase(TranslationPhase::Translating)
+    );
     // The server is started for the first request, and the app says "starting" meanwhile, so the phase is repeated.
-    assert_eq!(events[2], TranslationEvent::Phase(TranslationPhase::Translating));
+    assert_eq!(
+        events[2],
+        TranslationEvent::Phase(TranslationPhase::Translating)
+    );
     assert!(matches!(events[3], TranslationEvent::Progress(_)));
-    assert!(matches!(events[4], TranslationEvent::Covered(_)) && matches!(events[5], TranslationEvent::Track(_)));
+    assert!(
+        matches!(events[4], TranslationEvent::Covered(_))
+            && matches!(events[5], TranslationEvent::Track(_))
+    );
     assert_eq!(progress(&events).last(), Some(&100));
-    assert_eq!(events.last(), Some(&TranslationEvent::Progress(100)), "without the covered ranges after it");
+    assert_eq!(
+        events.last(),
+        Some(&TranslationEvent::Progress(100)),
+        "without the covered ranges after it"
+    );
     assert!(runtime.running && runtime.stopped_servers == 0);
 }
 
@@ -255,8 +336,15 @@ fn an_app_that_wants_the_covered_ranges_after_every_progress_gets_them() {
     let (outcome, events) = setup.run(&config, &mut runtime);
     assert_eq!(outcome, TranslationOutcome::Complete);
     assert_eq!(events[0], TranslationEvent::Progress(0));
-    assert_eq!(events[1], TranslationEvent::Covered(Vec::new()), "even before there is a line");
-    assert_eq!(events[2], TranslationEvent::Phase(TranslationPhase::Translating));
+    assert_eq!(
+        events[1],
+        TranslationEvent::Covered(Vec::new()),
+        "even before there is a line"
+    );
+    assert_eq!(
+        events[2],
+        TranslationEvent::Phase(TranslationPhase::Translating)
+    );
     let n = events.len();
     assert_eq!(events[n - 2], TranslationEvent::Progress(100));
     assert_eq!(events[n - 1], TranslationEvent::Covered(vec![(0.0, 30.0)]));
@@ -269,7 +357,9 @@ fn an_entry_with_lines_announces_its_ranges_and_track_before_the_first_phase() {
         let track_path = setup.srt(10, 4.0);
         std::fs::create_dir_all(&setup.subtitles).unwrap();
         let mut cache = setup.cache();
-        cache.add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "T:line 0")]).unwrap();
+        cache
+            .add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "T:line 0")])
+            .unwrap();
         let mut config = setup.config(TranslationSource::Track(&track_path), 40.0);
         config.covered_after_progress = flag;
         let service = FakeService::echo();
@@ -277,9 +367,19 @@ fn an_entry_with_lines_announces_its_ranges_and_track_before_the_first_phase() {
         let (_, events) = setup.run(&config, &mut runtime);
         assert_eq!(events[0], TranslationEvent::Progress(75));
         assert_eq!(events[1], TranslationEvent::Covered(vec![(0.0, 30.0)]));
-        assert!(matches!(events[2], TranslationEvent::Track(_)), "{flag}: {events:?}");
-        assert_eq!(events[3], TranslationEvent::Phase(TranslationPhase::Translating));
-        assert_eq!(service.all_lines()[0], "line 8", "the rest of the file only: {flag}");
+        assert!(
+            matches!(events[2], TranslationEvent::Track(_)),
+            "{flag}: {events:?}"
+        );
+        assert_eq!(
+            events[3],
+            TranslationEvent::Phase(TranslationPhase::Translating)
+        );
+        assert_eq!(
+            service.all_lines()[0],
+            "line 8",
+            "the rest of the file only: {flag}"
+        );
     }
 }
 
@@ -295,14 +395,25 @@ fn the_translation_starts_at_the_playback_position() {
     assert_eq!(outcome, TranslationOutcome::Complete);
     // The first stretch begins two seconds before the position: line 25 starts at 100.5.
     assert_eq!(service.all_lines()[0], "line 25");
-    assert!(service.all_lines().iter().any(|l| l == "line 0"), "the start of the file follows");
+    assert!(
+        service.all_lines().iter().any(|l| l == "line 0"),
+        "the start of the file follows"
+    );
 }
 
 #[test]
 fn a_stretch_without_lines_is_marked_done_without_a_request() {
     let setup = Setup::new();
     // Lines only after 70 s.
-    let cues: Vec<Cue> = (0..4).map(|i| Cue::new(70.0 + f64::from(i) * 4.0, 72.0 + f64::from(i) * 4.0, format!("late {i}"))).collect();
+    let cues: Vec<Cue> = (0..4)
+        .map(|i| {
+            Cue::new(
+                70.0 + f64::from(i) * 4.0,
+                72.0 + f64::from(i) * 4.0,
+                format!("late {i}"),
+            )
+        })
+        .collect();
     let path = setup.dir.path().join("late.srt");
     std::fs::write(&path, crate::speech::srt::write(&cues)).unwrap();
     let track = TrackSource::Srt(path);
@@ -326,7 +437,11 @@ fn the_two_lines_before_a_stretch_go_along_as_context() {
     let prompts = service.prompts.lock().unwrap();
     assert!(!prompts[0].contains("Context (do not translate)"));
     // Lines 0 to 7 are the first stretch; the second has the two before it.
-    assert!(prompts[1].contains("> line 6\n> line 7\n"), "{}", prompts[1]);
+    assert!(
+        prompts[1].contains("> line 6\n> line 7\n"),
+        "{}",
+        prompts[1]
+    );
     assert!(!prompts[1].contains("> line 5"));
 }
 
@@ -338,9 +453,16 @@ fn a_request_that_fails_is_tried_again_after_a_pause_and_the_third_in_a_row_ends
     let service = FakeService::new(|_, _| Err(SpeechError::Timeout));
     let mut runtime = FakeRuntime::new(&setup, &service);
     let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Timeout)));
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Timeout))
+    );
     assert_eq!(service.requests(), 3);
-    assert_eq!(runtime.naps, [RETRY_PAUSE, RETRY_PAUSE], "no pause after the last try");
+    assert_eq!(
+        runtime.naps,
+        [RETRY_PAUSE, RETRY_PAUSE],
+        "no pause after the last try"
+    );
     assert_eq!(runtime.request_failures, 2);
     assert!(setup.cache().covered().is_empty());
 }
@@ -352,7 +474,11 @@ fn a_success_resets_the_count_of_failures() {
     let config = setup.config(TranslationSource::Track(&track), 100.0);
     // Two failures, a success, two failures, a success, and so on: never three in a row.
     let service = FakeService::new(|call, lines| {
-        if call % 3 < 2 && call < 9 { Err(SpeechError::Timeout) } else { Ok(Some(lines.iter().map(|l| format!("T:{l}")).collect())) }
+        if call % 3 < 2 && call < 9 {
+            Err(SpeechError::Timeout)
+        } else {
+            Ok(Some(lines.iter().map(|l| format!("T:{l}")).collect()))
+        }
     });
     let mut runtime = FakeRuntime::new(&setup, &service);
     let (outcome, _) = setup.run(&config, &mut runtime);
@@ -369,20 +495,39 @@ fn a_final_failure_ends_the_run_at_the_first_request() {
     let service = FakeService::new(|_, _| Err(SpeechError::Parse("nonsense".into())));
     let mut runtime = FakeRuntime::new(&setup, &service);
     let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Other)));
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Other))
+    );
     assert_eq!((service.requests(), runtime.naps.len()), (1, 0));
 
     // Whether a status of the server is final is the app's say.
-    let service = FakeService::new(|_, _| Err(SpeechError::Status { code: 404, body: String::new() }));
+    let service = FakeService::new(|_, _| {
+        Err(SpeechError::Status {
+            code: 404,
+            body: String::new(),
+        })
+    });
     let mut runtime = FakeRuntime::new(&setup, &service);
     let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Server(404))));
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Server(404)))
+    );
     assert_eq!(service.requests(), 3, "not final unless the app says so");
-    let service = FakeService::new(|_, _| Err(SpeechError::Status { code: 404, body: String::new() }));
+    let service = FakeService::new(|_, _| {
+        Err(SpeechError::Status {
+            code: 404,
+            body: String::new(),
+        })
+    });
     let mut runtime = FakeRuntime::new(&setup, &service);
     runtime.final_when = Box::new(|fail| fail == TranslateFail::Server(404));
     let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Server(404))));
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Server(404)))
+    );
     assert_eq!(service.requests(), 1);
 }
 
@@ -409,7 +554,8 @@ fn a_translation_that_lost_the_right_to_write_leaves_the_cache_alone() {
     let track = setup.srt(5, 4.0);
     let config = setup.config(TranslationSource::Track(&track), 30.0);
     // A newer run of the same entry takes the right to write while the service is answering.
-    let key = cache_key_for_file(&setup.media, 0, &translation_cache_tag("it", "ext:track")).unwrap();
+    let key =
+        cache_key_for_file(&setup.media, 0, &translation_cache_tag("it", "ext:track")).unwrap();
     let service = FakeService::new(move |_, lines| {
         let _newer = Claim::new(&key);
         Ok(Some(lines.to_vec()))
@@ -447,7 +593,10 @@ fn a_run_stopped_at_the_start_does_nothing() {
     let (outcome, events) = setup.run(&config, &mut runtime);
     assert_eq!(outcome, TranslationOutcome::Cancelled);
     assert_eq!(service.requests(), 0);
-    assert_eq!(events.last(), Some(&TranslationEvent::Phase(TranslationPhase::Translating)));
+    assert_eq!(
+        events.last(),
+        Some(&TranslationEvent::Phase(TranslationPhase::Translating))
+    );
 }
 
 #[test]
@@ -469,14 +618,36 @@ fn a_line_the_model_cannot_give_back_is_tried_a_couple_of_times_then_left_for_a_
     let cache = setup.cache();
     assert!(!cache.is_complete(30.0));
     let texts: Vec<&str> = cache.cues().iter().map(|c| c.text.as_str()).collect();
-    assert!(texts.contains(&"line 2"), "the bad line keeps its text: {texts:?}");
-    assert!(texts.contains(&"T:line 1") && texts.contains(&"T:line 3"), "{texts:?}");
+    assert!(
+        texts.contains(&"line 2"),
+        "the bad line keeps its text: {texts:?}"
+    );
+    assert!(
+        texts.contains(&"T:line 1") && texts.contains(&"T:line 3"),
+        "{texts:?}"
+    );
     // The line is asked alone in the batch that held it, then in each of the retries (a batch of one, and the
     // line on its own after it): a run tries it MAX_LINE_TRIES times and not again.
-    let alone = service.asked.lock().unwrap().iter().filter(|l| l.as_slice() == ["line 2"]).count();
+    let alone = service
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.as_slice() == ["line 2"])
+        .count();
     assert_eq!(alone, 1 + 2 * (MAX_LINE_TRIES as usize - 1));
-    assert!(cache.covered().iter().all(|&(s, e)| !(s <= 8.6 && e >= 9.9)), "{:?}", cache.covered());
-    assert!(matches!(events.last(), Some(TranslationEvent::Progress(_))), "UpTo ends with the progress it had");
+    assert!(
+        cache
+            .covered()
+            .iter()
+            .all(|&(s, e)| !(s <= 8.6 && e >= 9.9)),
+        "{:?}",
+        cache.covered()
+    );
+    assert!(
+        matches!(events.last(), Some(TranslationEvent::Progress(_))),
+        "UpTo ends with the progress it had"
+    );
 
     // A later run tries the line again, and with a service that can do it the entry ends complete.
     let service = FakeService::echo();
@@ -499,7 +670,10 @@ fn a_complete_entry_needs_no_request() {
     let service = FakeService::echo();
     let mut runtime = FakeRuntime::new(&setup, &service);
     let (outcome, events) = setup.run(&config, &mut runtime);
-    assert_eq!((outcome, service.requests()), (TranslationOutcome::Complete, 0));
+    assert_eq!(
+        (outcome, service.requests()),
+        (TranslationOutcome::Complete, 0)
+    );
     assert_eq!(events.last(), Some(&TranslationEvent::Progress(100)));
 }
 
@@ -523,13 +697,25 @@ fn a_track_that_cannot_be_read_fails_the_run_before_any_request() {
     let missing = TrackSource::Srt(setup.dir.path().join("none.srt"));
     let service = FakeService::echo();
     let mut runtime = FakeRuntime::new(&setup, &service);
-    let (outcome, _) = setup.run(&setup.config(TranslationSource::Track(&missing), 30.0), &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Source));
+    let (outcome, _) = setup.run(
+        &setup.config(TranslationSource::Track(&missing), 30.0),
+        &mut runtime,
+    );
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Source)
+    );
 
     // A track inside the video needs ffmpeg.
     let embedded = TrackSource::Embedded { ff_index: 2 };
-    let (outcome, _) = setup.run(&setup.config(TranslationSource::Track(&embedded), 30.0), &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::MissingFfmpeg));
+    let (outcome, _) = setup.run(
+        &setup.config(TranslationSource::Track(&embedded), 30.0),
+        &mut runtime,
+    );
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::MissingFfmpeg)
+    );
     assert_eq!(service.requests(), 0);
 }
 
@@ -540,12 +726,24 @@ fn a_cache_key_or_folder_that_cannot_be_made_fails_the_run_as_unknown() {
     let service = FakeService::echo();
     let mut runtime = FakeRuntime::new(&setup, &service);
     std::fs::write(&setup.subtitles, b"a file").unwrap();
-    let (outcome, events) = setup.run(&setup.config(TranslationSource::Track(&track), 30.0), &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Unknown));
+    let (outcome, events) = setup.run(
+        &setup.config(TranslationSource::Track(&track), 30.0),
+        &mut runtime,
+    );
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Unknown)
+    );
     assert!(events.is_empty());
     std::fs::remove_file(&setup.media).unwrap();
-    let (outcome, _) = setup.run(&setup.config(TranslationSource::Track(&track), 30.0), &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Unknown));
+    let (outcome, _) = setup.run(
+        &setup.config(TranslationSource::Track(&track), 30.0),
+        &mut runtime,
+    );
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Unknown)
+    );
 }
 
 #[test]
@@ -557,24 +755,41 @@ fn a_server_that_does_not_start_fails_or_cancels_the_run_and_a_new_start_is_anno
     let mut runtime = FakeRuntime::new(&setup, &service);
     runtime.starts.push_back(Err(StartFailure::Failed));
     let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Failed(TranslationFailure::Engine));
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Failed(TranslationFailure::Engine)
+    );
     let mut runtime = FakeRuntime::new(&setup, &service);
     runtime.starts.push_back(Err(StartFailure::Cancelled));
-    assert_eq!(setup.run(&config, &mut runtime).0, TranslationOutcome::Cancelled);
+    assert_eq!(
+        setup.run(&config, &mut runtime).0,
+        TranslationOutcome::Cancelled
+    );
     assert_eq!(service.requests(), 0);
 
     // A start in the middle of the run says "translating" again (the app said "starting" meanwhile).
     let mut runtime = FakeRuntime::new(&setup, &service);
     runtime.starts.push_back(Ok(true));
     let (_, events) = setup.run(&config, &mut runtime);
-    let phases = events.iter().filter(|e| **e == TranslationEvent::Phase(TranslationPhase::Translating)).count();
+    let phases = events
+        .iter()
+        .filter(|e| **e == TranslationEvent::Phase(TranslationPhase::Translating))
+        .count();
     assert_eq!(phases, 2);
 }
 
 fn generated_entry(setup: &Setup, key: &str, upto: f64, complete: bool) {
     std::fs::create_dir_all(&setup.subtitles).unwrap();
     let mut cache = SubtitleCache::open(&setup.subtitles, key, &setup.media);
-    let cues: Vec<Cue> = (0..(upto / 4.0) as usize).map(|i| Cue::new(i as f64 * 4.0 + 0.5, i as f64 * 4.0 + 2.0, format!("gen {i}"))).collect();
+    let cues: Vec<Cue> = (0..(upto / 4.0) as usize)
+        .map(|i| {
+            Cue::new(
+                i as f64 * 4.0 + 0.5,
+                i as f64 * 4.0 + 2.0,
+                format!("gen {i}"),
+            )
+        })
+        .collect();
     cache.add_chunk((0.0, upto), cues).unwrap();
     if complete {
         cache.mark_complete().unwrap();
@@ -591,7 +806,10 @@ fn a_translation_that_caught_up_with_generation_that_stopped_ends_up_to() {
     let (outcome, events) = setup.run(&config, &mut runtime);
     assert_eq!(outcome, TranslationOutcome::UpTo);
     assert_eq!(service.requests(), 1);
-    assert!(!events.contains(&TranslationEvent::Phase(TranslationPhase::Waiting)), "it did not wait for text that will not come");
+    assert!(
+        !events.contains(&TranslationEvent::Phase(TranslationPhase::Waiting)),
+        "it did not wait for text that will not come"
+    );
     assert!(!setup.cache().is_complete(100.0));
 }
 
@@ -607,9 +825,22 @@ fn a_translation_follows_running_generation_waits_and_lets_the_idle_server_go() 
     runtime.step = Duration::from_secs(40);
     runtime.stop_when_idle_stops = true;
     let (outcome, events) = setup.run(&config, &mut runtime);
-    assert_eq!(outcome, TranslationOutcome::Cancelled, "the fake stops the run when the idle server is stopped");
-    assert_eq!(runtime.stopped_servers, 1, "the server went after a minute of waiting");
-    assert_eq!(events.iter().filter(|e| **e == TranslationEvent::Phase(TranslationPhase::Waiting)).count(), 1);
+    assert_eq!(
+        outcome,
+        TranslationOutcome::Cancelled,
+        "the fake stops the run when the idle server is stopped"
+    );
+    assert_eq!(
+        runtime.stopped_servers, 1,
+        "the server went after a minute of waiting"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| **e == TranslationEvent::Phase(TranslationPhase::Waiting))
+            .count(),
+        1
+    );
     assert_eq!(service.requests(), 1);
 }
 
@@ -632,11 +863,24 @@ fn the_processor_check_times_ten_lines_against_the_limit() {
         std::thread::sleep(Duration::from_millis(30));
         Ok(Some(lines.iter().map(|l| format!("T:{l}")).collect()))
     });
-    assert!(matches!(run_cpu_calibration(&slow.client(), "Italian", 20.0, &stop), CalibrationRun::Measured(CalibrationOutcome::Passed(_))));
-    assert!(matches!(run_cpu_calibration(&slow.client(), "Italian", 0.001, &stop), CalibrationRun::Measured(CalibrationOutcome::TooSlow(_))));
+    assert!(matches!(
+        run_cpu_calibration(&slow.client(), "Italian", 20.0, &stop),
+        CalibrationRun::Measured(CalibrationOutcome::Passed(_))
+    ));
+    assert!(matches!(
+        run_cpu_calibration(&slow.client(), "Italian", 0.001, &stop),
+        CalibrationRun::Measured(CalibrationOutcome::TooSlow(_))
+    ));
     assert_eq!(slow.asked.lock().unwrap()[0].len(), 10);
     let broken = FakeService::new(|_, _| Err(SpeechError::Timeout));
-    assert_eq!(run_cpu_calibration(&broken.client(), "Italian", 20.0, &stop), CalibrationRun::Failed(SpeechError::Timeout));
+    assert_eq!(
+        run_cpu_calibration(&broken.client(), "Italian", 20.0, &stop),
+        CalibrationRun::Failed(SpeechError::Timeout)
+    );
     stop.store(true, Ordering::SeqCst);
-    assert_eq!(run_cpu_calibration(&broken.client(), "Italian", 20.0, &stop), CalibrationRun::Cancelled, "a stop wins over the failure it caused");
+    assert_eq!(
+        run_cpu_calibration(&broken.client(), "Italian", 20.0, &stop),
+        CalibrationRun::Cancelled,
+        "a stop wins over the failure it caused"
+    );
 }

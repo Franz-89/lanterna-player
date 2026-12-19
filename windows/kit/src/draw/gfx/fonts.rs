@@ -1,10 +1,17 @@
 //! Fonts: families, text formats and the per-language font set.
 
 use super::Result;
-use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat};
-use windows_core::PCWSTR;
 use crate::theme::{self};
 use crate::util::{utf16, wide};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    IDWriteFactory, IDWriteTextFormat,
+};
+use windows_core::PCWSTR;
 
 /// Alignment of single-line text inside its rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,13 +47,21 @@ fn has_family(dwrite: &IDWriteFactory, name: &str) -> bool {
     // SAFETY: out-parameters point to live locals; the family name is NUL terminated and outlives the call.
     unsafe {
         let mut collection = None;
-        if dwrite.GetSystemFontCollection(&mut collection, false).is_err() {
+        if dwrite
+            .GetSystemFontCollection(&mut collection, false)
+            .is_err()
+        {
             return false;
         }
-        let Some(collection) = collection else { return false };
+        let Some(collection) = collection else {
+            return false;
+        };
         let (mut index, mut exists) = (0u32, false.into());
         let w = wide(name);
-        collection.FindFamilyName(PCWSTR(w.as_ptr()), &mut index, &mut exists).is_ok() && exists.as_bool()
+        collection
+            .FindFamilyName(PCWSTR(w.as_ptr()), &mut index, &mut exists)
+            .is_ok()
+            && exists.as_bool()
     }
 }
 
@@ -88,7 +103,11 @@ fn make_format(
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         if ellipsis {
             let sign = dwrite.CreateEllipsisTrimmingSign(&f)?;
-            let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
             f.SetTrimming(&trimming, &sign)?;
         }
         Ok(f)
@@ -107,7 +126,15 @@ impl Fonts {
         let icons = pick_family(&dwrite, theme::ICON_FONTS);
         let locale = wide(lang.code());
         let format = |family: &str, weight, size, align, ellipsis| {
-            make_format(&dwrite, family, PCWSTR(locale.as_ptr()), weight, size, align, ellipsis)
+            make_format(
+                &dwrite,
+                family,
+                PCWSTR(locale.as_ptr()),
+                weight,
+                size,
+                align,
+                ellipsis,
+            )
         };
         let n = DWRITE_FONT_WEIGHT_NORMAL;
         Ok(Fonts {
@@ -118,16 +145,50 @@ impl Fonts {
                 let f = format(&ui, n, theme::FONT_SMALL, Align::Left, false)?;
                 // SAFETY: plain property setters on a format we own.
                 unsafe {
-                    f.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
-                    f.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)?;
+                    f.SetParagraphAlignment(
+                        windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                    )?;
+                    f.SetWordWrapping(
+                        windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP,
+                    )?;
                 }
                 f
             },
-            title: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_TITLE, Align::Left, true)?,
-            osd: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_OSD, Align::Center, true)?,
-            button: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_BODY, Align::Center, true)?,
-            compass: format(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::FONT_COMPASS, Align::Center, false)?,
-            empty_name: format(&ui, DWRITE_FONT_WEIGHT_LIGHT, theme::FONT_EMPTY_NAME, Align::Center, false)?,
+            title: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                theme::FONT_TITLE,
+                Align::Left,
+                true,
+            )?,
+            osd: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                theme::FONT_OSD,
+                Align::Center,
+                true,
+            )?,
+            button: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                theme::FONT_BODY,
+                Align::Center,
+                true,
+            )?,
+            compass: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                theme::FONT_COMPASS,
+                Align::Center,
+                false,
+            )?,
+            empty_name: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_LIGHT,
+                theme::FONT_EMPTY_NAME,
+                Align::Center,
+                false,
+            )?,
             empty_hint: format(&ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
             chevron: format(&icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
             icon_small: format(&icons, n, theme::ICON_SIZE, Align::Center, false)?,
@@ -155,31 +216,58 @@ impl Fonts {
         let t = utf16(text);
         // SAFETY: the layout is created from a valid slice and used only inside this block.
         unsafe {
-            let Ok(layout) = self.dwrite.CreateTextLayout(&t, format, 4096.0, 64.0) else { return 0.0 };
+            let Ok(layout) = self.dwrite.CreateTextLayout(&t, format, 4096.0, 64.0) else {
+                return 0.0;
+            };
             let mut m = Default::default();
-            if layout.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+            if layout.GetMetrics(&mut m).is_ok() {
+                m.widthIncludingTrailingWhitespace
+            } else {
+                0.0
+            }
         }
     }
 
     /// A wrapped, top-aligned format for text whose measured height drives layout.
-    pub fn wrapped(&self, size: f32, align: Align, lang: crate::strings::Lang) -> Result<IDWriteTextFormat> {
+    pub fn wrapped(
+        &self,
+        size: f32,
+        align: Align,
+        lang: crate::strings::Lang,
+    ) -> Result<IDWriteTextFormat> {
         let family = pick_family(&self.dwrite, theme::UI_FONTS);
         let locale = wide(lang.code());
-        let format = make_format(&self.dwrite, &family, PCWSTR(locale.as_ptr()),
-            DWRITE_FONT_WEIGHT_NORMAL, size, align, false)?;
+        let format = make_format(
+            &self.dwrite,
+            &family,
+            PCWSTR(locale.as_ptr()),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            size,
+            align,
+            false,
+        )?;
         // A long path can contain a segment with no natural breaking points.
         unsafe {
-            use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK};
+            use windows::Win32::Graphics::DirectWrite::{
+                DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK,
+            };
             format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
         }
         Ok(format)
     }
 
-    pub fn wrapped_height(&self, text: &str, format: &IDWriteTextFormat, width: f32) -> Result<f32> {
+    pub fn wrapped_height(
+        &self,
+        text: &str,
+        format: &IDWriteTextFormat,
+        width: f32,
+    ) -> Result<f32> {
         // DirectWrite measures the same text and format that Canvas will draw.
         unsafe {
-            let layout = self.dwrite.CreateTextLayout(&utf16(text), format, width, f32::MAX)?;
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&utf16(text), format, width, f32::MAX)?;
             let mut metrics = Default::default();
             layout.GetMetrics(&mut metrics)?;
             Ok(metrics.height.ceil() + 1.0)

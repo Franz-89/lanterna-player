@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{CoreError, Result};
 use crate::common::util::{file_key, now_secs, write_atomic};
+use crate::error::{CoreError, Result};
 
 /// File name inside the data directory.
 pub const RESUME_FILE: &str = "resume.json";
@@ -77,8 +77,12 @@ impl ResumeEntry {
 
 impl FilePrefs {
     fn normalized(mut self) -> Self {
-        self.sub_delay = self.sub_delay.filter(|delay| delay.is_finite() && *delay != 0.0);
-        self.audio_delay = self.audio_delay.filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.sub_delay = self
+            .sub_delay
+            .filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.audio_delay = self
+            .audio_delay
+            .filter(|delay| delay.is_finite() && *delay != 0.0);
         self.rotation = self.rotation.filter(|r| matches!(r, 90 | 180 | 270));
         self
     }
@@ -100,7 +104,12 @@ pub struct ResumeRules {
 
 impl Default for ResumeRules {
     fn default() -> Self {
-        ResumeRules { min_duration: 0.0, min_position: 15.0, end_margin: 30.0, max_fraction: 0.95 }
+        ResumeRules {
+            min_duration: 0.0,
+            min_position: 15.0,
+            end_margin: 30.0,
+            max_fraction: 0.95,
+        }
     }
 }
 
@@ -111,14 +120,19 @@ impl ResumeRules {
 
     /// True when `position` of `duration` should be resumed.
     pub fn should_resume(&self, position: f64, duration: f64) -> bool {
-        position.is_finite() && self.accepts_duration(duration) && position > self.min_position && !self.is_near_end(position, duration)
+        position.is_finite()
+            && self.accepts_duration(duration)
+            && position > self.min_position
+            && !self.is_near_end(position, duration)
     }
 
     /// True when `position` is so close to the end of `duration` that playing on from it makes no sense
     /// (less than `end_margin` seconds left, or past `max_fraction`): a resume, or a cast to a TV, starts
     /// from the beginning instead. False when the duration is unknown.
     pub fn is_near_end(&self, position: f64, duration: f64) -> bool {
-        duration.is_finite() && duration > 0.0 && (position >= duration - self.end_margin || position >= duration * self.max_fraction)
+        duration.is_finite()
+            && duration > 0.0
+            && (position >= duration - self.end_margin || position >= duration * self.max_fraction)
     }
 }
 
@@ -150,7 +164,11 @@ impl ResumeStore {
             entry.set_preferences(prefs);
             entry.duration != 0.0 || prefs != FilePrefs::default()
         });
-        let mut store = ResumeStore { path, entries, dirty: false };
+        let mut store = ResumeStore {
+            path,
+            entries,
+            dirty: false,
+        };
         store.prune();
         store
     }
@@ -189,7 +207,10 @@ impl ResumeStore {
     /// Reads preferences using the same file identity as playback resume.
     /// An unreadable or unremembered file returns empty preferences.
     pub fn preferences(&self, path: &Path) -> FilePrefs {
-        file_key(path).map_or_else(|_| FilePrefs::default(), |key| self.preferences_for_key(&key))
+        file_key(path).map_or_else(
+            |_| FilePrefs::default(),
+            |key| self.preferences_for_key(&key),
+        )
     }
 
     /// Replaces the file's preferences in memory. Call [`Self::save`] to persist them.
@@ -200,12 +221,14 @@ impl ResumeStore {
     }
 
     pub(crate) fn preferences_for_key(&self, key: &str) -> FilePrefs {
-        self.get(key).map_or_else(FilePrefs::default, ResumeEntry::preferences)
+        self.get(key)
+            .map_or_else(FilePrefs::default, ResumeEntry::preferences)
     }
 
     pub(crate) fn set_preferences_for_key(&mut self, key: &str, prefs: FilePrefs) {
         let prefs = prefs.normalized();
-        if prefs == FilePrefs::default() && self.get(key).is_none_or(|entry| entry.duration == 0.0) {
+        if prefs == FilePrefs::default() && self.get(key).is_none_or(|entry| entry.duration == 0.0)
+        {
             self.clear(key);
             return;
         }
@@ -221,8 +244,11 @@ impl ResumeStore {
 
     fn prune(&mut self) {
         if self.entries.len() > MAX_ENTRIES {
-            let mut by_age: Vec<(u64, String)> =
-                self.entries.iter().map(|(k, v)| (v.updated_at, k.clone())).collect();
+            let mut by_age: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .map(|(k, v)| (v.updated_at, k.clone()))
+                .collect();
             by_age.sort();
             let excess = self.entries.len() - MAX_ENTRIES;
             for (_, k) in by_age.into_iter().take(excess) {
@@ -240,7 +266,9 @@ impl ResumeStore {
 
     /// Clears the playback position, retaining any file preferences. Returns true if changed.
     pub fn clear_position(&mut self, key: &str) -> bool {
-        let Some(entry) = self.entries.get_mut(key) else { return false };
+        let Some(entry) = self.entries.get_mut(key) else {
+            return false;
+        };
         if entry.preferences() == FilePrefs::default() {
             return self.clear(key);
         }
@@ -253,7 +281,9 @@ impl ResumeStore {
 
     /// Position to resume at, if the stored one passes `rules`.
     pub fn resume_position(&self, key: &str, rules: &ResumeRules) -> Option<f64> {
-        self.get(key).filter(|e| rules.should_resume(e.position, e.duration)).map(|e| e.position)
+        self.get(key)
+            .filter(|e| rules.should_resume(e.position, e.duration))
+            .map(|e| e.position)
     }
 
     /// Writes the file atomically.

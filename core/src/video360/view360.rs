@@ -13,9 +13,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
-use crate::video360::projection::{DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout};
 use crate::common::util::write_atomic;
+use crate::error::Result;
+use crate::video360::projection::{
+    DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout,
+};
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
 pub const FOV_MIN: f64 = 30.0;
@@ -41,14 +43,24 @@ pub struct ViewState {
 
 impl Default for ViewState {
     fn default() -> ViewState {
-        ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: FOV_DEFAULT }
+        ViewState {
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov: FOV_DEFAULT,
+        }
     }
 }
 
 impl ViewState {
     /// The view a video starts with: the direction from its metadata, the default field of view.
     pub fn initial(p: &Projection) -> ViewState {
-        ViewState { yaw: wrap_yaw(p.yaw), pitch: p.pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT), roll: p.roll.clamp(-180.0, 180.0), fov: FOV_DEFAULT }
+        ViewState {
+            yaw: wrap_yaw(p.yaw),
+            pitch: p.pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT),
+            roll: p.roll.clamp(-180.0, 180.0),
+            fov: FOV_DEFAULT,
+        }
     }
 
     /// The same view with every value inside its limits.
@@ -71,7 +83,9 @@ pub fn wrap_yaw(yaw: f64) -> f64 {
 /// The rotation that levels a picture of `p` before the view turns: the camera's levelling of a
 /// dual-fisheye picture that carries one while `level` is on, else `None` (nothing to turn).
 pub fn level_rotation(p: &Projection, level: bool) -> Option<Rotation> {
-    p.lenses.filter(|_| level && p.kind == ProjectionKind::DualFisheye).and_then(|l| l.level)
+    p.lenses
+        .filter(|_| level && p.kind == ProjectionKind::DualFisheye)
+        .and_then(|l| l.level)
 }
 
 /// Value of mpv's `glsl-shader-opts` for a view of `p`. With `level` a dual-fisheye picture is
@@ -90,7 +104,10 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
     // The dual-fisheye parameters are always set (the nominal lenses in mode 0), so switching between
     // files never leaves stale values in mpv.
     let dual = p.kind == ProjectionKind::DualFisheye;
-    let lenses = p.lenses.filter(|_| dual).unwrap_or_else(|| DualFisheye::nominal(200.0));
+    let lenses = p
+        .lenses
+        .filter(|_| dual)
+        .unwrap_or_else(|| DualFisheye::nominal(200.0));
     opts.push_str(&format!(",eq_mode={}", u8::from(dual)));
     for (i, l) in lenses.lenses.iter().enumerate() {
         let n = i + 1;

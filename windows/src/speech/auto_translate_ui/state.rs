@@ -1,15 +1,15 @@
 //! Automatic translation: the state kept between checks, questions and runs.
 
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use lanterna_core::speech::TranslationModel;
-use lanterna_core::speech::catalog::CpuCheck;
 use crate::speech::TranslateEvent;
 use crate::speech::auto::{self, CacheLookup, FileState};
 use crate::speech::gpu::Hardware;
-use crate::video::engine::{CoreEvent, Events};
 use crate::speech::translate_ui::SubtitleSource;
+use crate::video::engine::{CoreEvent, Events};
+use lanterna_core::speech::TranslationModel;
+use lanterna_core::speech::catalog::CpuCheck;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Tracks installation readiness (`llama-server` + model) for the active translation plan's model.
 /// Bound to both generation and model so late replies from an older plan or probe are ignored.
@@ -60,7 +60,8 @@ impl ReadinessState {
     }
 
     pub(crate) fn missing_for(&self, model: TranslationModel) -> Option<bool> {
-        self.known.and_then(|(m, missing)| (m == model).then_some(missing))
+        self.known
+            .and_then(|(m, missing)| (m == model).then_some(missing))
     }
 }
 
@@ -166,7 +167,9 @@ impl AutoUi {
     /// that follows counts for nothing. `ask_again`: the subtitles it was about are not the ones shown, so the
     /// question may come again for those. Without an open question it does nothing.
     pub(crate) fn question_withdrawn(&mut self, ask_again: bool) {
-        let Some(stop) = &self.question_stop else { return };
+        let Some(stop) = &self.question_stop else {
+            return;
+        };
         stop.store(true, Ordering::SeqCst);
         if ask_again {
             self.file.asked = false;
@@ -202,7 +205,10 @@ impl PendingLookup {
 impl Drop for PendingLookup {
     fn drop(&mut self) {
         if let Some(request) = self.request {
-            self.events.push(CoreEvent::Translate(TranslateEvent::LookupAbandoned { request }));
+            self.events
+                .push(CoreEvent::Translate(TranslateEvent::LookupAbandoned {
+                    request,
+                }));
         }
     }
 }

@@ -10,28 +10,37 @@ use lanterna_kit::uia::{null, options, unavailable};
 
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::SAFEARRAY;
-use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
+use windows::Win32::System::Ole::{
+    SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData,
+};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
-    IInvokeProvider, IInvokeProvider_Impl, IRangeValueProvider, IRangeValueProvider_Impl, IRawElementProviderFragment,
-    IRawElementProviderFragmentRoot, IRawElementProviderFragmentRoot_Impl, IRawElementProviderFragment_Impl,
-    IRawElementProviderSimple, IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
-    IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection, NavigateDirection_FirstChild,
-    NavigateDirection_LastChild, NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
-    ProviderOptions, ToggleState, ToggleState_Off,
-    ToggleState_On, UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
-    UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
-    UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId,
-    UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
-    UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UIA_ListControlTypeId, UIA_ListItemControlTypeId, StructureChangeType_ChildrenInvalidated, UiaRaiseStructureChangedEvent,
-    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRect, };
-use windows::core::{BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement};
+    IInvokeProvider, IInvokeProvider_Impl, IRangeValueProvider, IRangeValueProvider_Impl,
+    IRawElementProviderFragment, IRawElementProviderFragment_Impl, IRawElementProviderFragmentRoot,
+    IRawElementProviderFragmentRoot_Impl, IRawElementProviderSimple,
+    IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
+    IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection,
+    NavigateDirection_FirstChild, NavigateDirection_LastChild, NavigateDirection_NextSibling,
+    NavigateDirection_Parent, NavigateDirection_PreviousSibling, ProviderOptions,
+    StructureChangeType_ChildrenInvalidated, ToggleState, ToggleState_Off, ToggleState_On,
+    UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
+    UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId,
+    UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
+    UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
+    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId,
+    UIA_TogglePatternId, UIA_ValuePatternId, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent,
+    UiaRaiseAutomationPropertyChangedEvent, UiaRaiseStructureChangedEvent, UiaRect,
+};
+use windows::core::{
+    BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
+};
 
 use crate::app::{App, Unavailable, with_app};
-use crate::panels::settings::settings_panel::RowId;
 use crate::draw::widgets::WidgetId;
+use crate::panels::settings::settings_panel::RowId;
 
 /// An element of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,11 +252,19 @@ fn root(hwnd: isize) -> IRawElementProviderSimple {
 
 fn fragment(hwnd: isize, id: ElemId) -> Result<IRawElementProviderFragment> {
     use windows::core::Interface;
-    let simple = if id == ElemId::Root { root(hwnd) } else { element(hwnd, id) };
+    let simple = if id == ElemId::Root {
+        root(hwnd)
+    } else {
+        element(hwnd, id)
+    };
     simple.cast()
 }
 
-fn navigate_from(hwnd: isize, from: ElemId, dir: NavigateDirection) -> Result<IRawElementProviderFragment> {
+fn navigate_from(
+    hwnd: isize,
+    from: ElemId,
+    dir: NavigateDirection,
+) -> Result<IRawElementProviderFragment> {
     let target = query(|a| navigate(from, dir, &|e| a.uia_parent(e), &|e| a.uia_children(e)))?;
     match target {
         Some(t) => fragment(hwnd, t),
@@ -257,7 +274,11 @@ fn navigate_from(hwnd: isize, from: ElemId, dir: NavigateDirection) -> Result<IR
 
 // ---------------------------------------------------------------------------- the root
 
-#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot)]
+#[implement(
+    IRawElementProviderSimple,
+    IRawElementProviderFragment,
+    IRawElementProviderFragmentRoot
+)]
 struct RootProvider {
     hwnd: isize,
 }
@@ -395,7 +416,9 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
             VARIANT::from(info.focused)
         } else if property == UIA_IsOffscreenPropertyId {
             VARIANT::from(info.offscreen)
-        } else if property == UIA_IsControlElementPropertyId || property == UIA_IsContentElementPropertyId {
+        } else if property == UIA_IsControlElementPropertyId
+            || property == UIA_IsContentElementPropertyId
+        {
             VARIANT::from(true)
         } else if property == UIA_FrameworkIdPropertyId {
             VARIANT::from("Lanterna")
@@ -425,7 +448,12 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
 
     fn BoundingRectangle(&self) -> Result<UiaRect> {
         let [left, top, width, height] = info_of(self.id)?.rect;
-        Ok(UiaRect { left, top, width, height })
+        Ok(UiaRect {
+            left,
+            top,
+            width,
+            height,
+        })
     }
 
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
@@ -433,7 +461,9 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
-        if matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_)) && !query(|a| a.uia_focus_playlist(self.id))? {
+        if matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_))
+            && !query(|a| a.uia_focus_playlist(self.id))?
+        {
             return Err(unavailable());
         }
         Ok(())
@@ -447,17 +477,28 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
 
 impl IInvokeProvider_Impl for ElementProvider_Impl {
     fn Invoke(&self) -> Result<()> {
-        if query(|a| a.uia_invoke(self.id))? { Ok(()) } else { Err(Error::from_hresult(E_FAIL)) }
+        if query(|a| a.uia_invoke(self.id))? {
+            Ok(())
+        } else {
+            Err(Error::from_hresult(E_FAIL))
+        }
     }
 }
 
 impl IRangeValueProvider_Impl for ElementProvider_Impl {
     fn SetValue(&self, val: f64) -> Result<()> {
-        if query(|a| a.uia_set_range(self.id, val))? { Ok(()) } else { Err(Error::from_hresult(E_FAIL)) }
+        if query(|a| a.uia_set_range(self.id, val))? {
+            Ok(())
+        } else {
+            Err(Error::from_hresult(E_FAIL))
+        }
     }
 
     fn Value(&self) -> Result<f64> {
-        info_of(self.id)?.range.map(|r| r.value).ok_or_else(unavailable)
+        info_of(self.id)?
+            .range
+            .map(|r| r.value)
+            .ok_or_else(unavailable)
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
@@ -465,25 +506,41 @@ impl IRangeValueProvider_Impl for ElementProvider_Impl {
     }
 
     fn Maximum(&self) -> Result<f64> {
-        info_of(self.id)?.range.map(|r| r.max).ok_or_else(unavailable)
+        info_of(self.id)?
+            .range
+            .map(|r| r.max)
+            .ok_or_else(unavailable)
     }
 
     fn Minimum(&self) -> Result<f64> {
-        info_of(self.id)?.range.map(|r| r.min).ok_or_else(unavailable)
+        info_of(self.id)?
+            .range
+            .map(|r| r.min)
+            .ok_or_else(unavailable)
     }
 
     fn LargeChange(&self) -> Result<f64> {
-        info_of(self.id)?.range.map(|r| r.large).ok_or_else(unavailable)
+        info_of(self.id)?
+            .range
+            .map(|r| r.large)
+            .ok_or_else(unavailable)
     }
 
     fn SmallChange(&self) -> Result<f64> {
-        info_of(self.id)?.range.map(|r| r.small).ok_or_else(unavailable)
+        info_of(self.id)?
+            .range
+            .map(|r| r.small)
+            .ok_or_else(unavailable)
     }
 }
 
 impl IToggleProvider_Impl for ElementProvider_Impl {
     fn Toggle(&self) -> Result<()> {
-        if query(|a| a.uia_toggle(self.id))? { Ok(()) } else { Err(Error::from_hresult(E_FAIL)) }
+        if query(|a| a.uia_toggle(self.id))? {
+            Ok(())
+        } else {
+            Err(Error::from_hresult(E_FAIL))
+        }
     }
 
     fn ToggleState(&self) -> Result<ToggleState> {
@@ -494,7 +551,11 @@ impl IToggleProvider_Impl for ElementProvider_Impl {
 
 impl ISelectionItemProvider_Impl for ElementProvider_Impl {
     fn Select(&self) -> Result<()> {
-        if query(|a| a.uia_select(self.id))? { Ok(()) } else { Err(Error::from_hresult(E_FAIL)) }
+        if query(|a| a.uia_select(self.id))? {
+            Ok(())
+        } else {
+            Err(Error::from_hresult(E_FAIL))
+        }
     }
 
     fn AddToSelection(&self) -> Result<()> {
@@ -526,7 +587,9 @@ impl IValueProvider_Impl for ElementProvider_Impl {
     }
 
     fn Value(&self) -> Result<BSTR> {
-        Ok(BSTR::from(info_of(self.id)?.value.unwrap_or_default().as_str()))
+        Ok(BSTR::from(
+            info_of(self.id)?.value.unwrap_or_default().as_str(),
+        ))
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
@@ -548,7 +611,12 @@ pub fn raise_playlist_changed(hwnd: HWND) {
         let provider = element(hwnd.0 as isize, ElemId::PlaylistList);
         // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
         if let Err(e) = unsafe {
-            UiaRaiseStructureChangedEvent(&provider, StructureChangeType_ChildrenInvalidated, std::ptr::null_mut(), 0)
+            UiaRaiseStructureChangedEvent(
+                &provider,
+                StructureChangeType_ChildrenInvalidated,
+                std::ptr::null_mut(),
+                0,
+            )
         } {
             log::debug!("cannot raise the playlist change event: {e}");
         }
@@ -557,10 +625,16 @@ pub fn raise_playlist_changed(hwnd: HWND) {
 
 /// Tells listening clients that the name of `id` changed, so cached names are dropped.
 pub fn raise_name_changed(hwnd: HWND, id: ElemId, old: &str, new: &str) {
-    let provider= if id == ElemId::Root { root(hwnd.0 as isize) } else { element(hwnd.0 as isize, id) };
+    let provider = if id == ElemId::Root {
+        root(hwnd.0 as isize)
+    } else {
+        element(hwnd.0 as isize, id)
+    };
     let (old, new) = (VARIANT::from(old), VARIANT::from(new));
     // SAFETY: the provider and both variants outlive the call.
-    if let Err(e) = unsafe { UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_NamePropertyId, &old, &new) } {
+    if let Err(e) =
+        unsafe { UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_NamePropertyId, &old, &new) }
+    {
         log::debug!("cannot raise the name change event: {e}");
     }
 }
@@ -570,9 +644,14 @@ pub fn raise_focus_changed(hwnd: HWND, id: ElemId) {
     if !clients_are_listening() {
         return;
     }
-    let provider = if id == ElemId::Root { root(hwnd.0 as isize) } else { element(hwnd.0 as isize, id) };
+    let provider = if id == ElemId::Root {
+        root(hwnd.0 as isize)
+    } else {
+        element(hwnd.0 as isize, id)
+    };
     // SAFETY: the provider outlives the call.
-    if let Err(e) = unsafe { UiaRaiseAutomationEvent(&provider, UIA_AutomationFocusChangedEventId) } {
+    if let Err(e) = unsafe { UiaRaiseAutomationEvent(&provider, UIA_AutomationFocusChangedEventId) }
+    {
         log::debug!("cannot raise the focus event: {e}");
     }
 }

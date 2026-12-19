@@ -101,8 +101,14 @@ impl Player {
     /// Keeps subtitles above a strip `inset_px` tall at the bottom of a window `window_height_px`
     /// tall (both in the video view's backing pixels); `None` puts them back. Cheap: meant for
     /// every step of the control bar's animation, skipping unchanged values on the caller's side.
-    pub fn set_subtitle_bottom_inset(&self, inset_px: Option<u32>, window_height_px: u32) -> Res<()> {
-        Ok(self.inner.set_subtitle_bottom_inset(inset_px, window_height_px)?)
+    pub fn set_subtitle_bottom_inset(
+        &self,
+        inset_px: Option<u32>,
+        window_height_px: u32,
+    ) -> Res<()> {
+        Ok(self
+            .inner
+            .set_subtitle_bottom_inset(inset_px, window_height_px)?)
     }
 
     pub fn next_chapter(&self) -> Res<()> {
@@ -128,7 +134,10 @@ impl Player {
 
     /// `[index, count]` (1-based index) of the current file in its folder, or empty when unknown.
     pub fn folder_position(&self) -> Vec<u64> {
-        self.inner.folder_position().map(|(i, n)| vec![i as u64, n as u64]).unwrap_or_default()
+        self.inner
+            .folder_position()
+            .map(|(i, n)| vec![i as u64, n as u64])
+            .unwrap_or_default()
     }
 
     /// Applies new settings at runtime (language preferences and subtitle mode for the next file,
@@ -145,7 +154,15 @@ impl Player {
     /// Repeat mode: `File` loops the current file in mpv, `Folder` makes the folder playlist wrap.
     pub fn set_repeat(&self, repeat: Repeat) -> Res<()> {
         let mode: lc::Repeat = repeat.into();
-        self.inner.mpv_command(&["set", "loop-file", if mode == lc::Repeat::File { "inf" } else { "no" }])?;
+        self.inner.mpv_command(&[
+            "set",
+            "loop-file",
+            if mode == lc::Repeat::File {
+                "inf"
+            } else {
+                "no"
+            },
+        ])?;
         Ok(self.inner.set_repeat(mode)?)
     }
 
@@ -162,14 +179,20 @@ impl Player {
     /// The playlist in playback order (folder or files opened together); `None` before any file.
     pub fn playlist(&self) -> Option<PlaylistInfo> {
         self.inner.playlist().map(|list| PlaylistInfo {
-            items: list.items().iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+            items: list
+                .items()
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
             index: list.index() as u64,
         })
     }
 
     /// Plays the playlist row `index`, which must still be `path` (a stale row is ignored: false).
     pub fn play_playlist_item(&self, index: u64, path: String) -> Res<bool> {
-        Ok(self.inner.play_playlist_item(index as usize, Path::new(&path))?)
+        Ok(self
+            .inner
+            .play_playlist_item(index as usize, Path::new(&path))?)
     }
 
     /// Sets and remembers a clockwise rotation added to the file's own: 0, 90, 180 or 270 degrees.
@@ -196,7 +219,11 @@ impl Player {
     /// Delays remembered for the current file.
     pub fn file_preferences(&self) -> FilePrefs {
         let prefs = self.inner.file_preferences();
-        FilePrefs { sub_delay: prefs.sub_delay, audio_delay: prefs.audio_delay, rotation: prefs.rotation }
+        FilePrefs {
+            sub_delay: prefs.sub_delay,
+            audio_delay: prefs.audio_delay,
+            rotation: prefs.rotation,
+        }
     }
 
     /// Subtitle delay of the current file in seconds (saved with the file's preferences).
@@ -211,7 +238,12 @@ impl Player {
 
     /// Audio output devices mpv lists now. An empty list means unknown.
     pub fn audio_devices(&self) -> Res<Vec<AudioDevice>> {
-        Ok(self.inner.audio_devices()?.into_iter().map(|(name, description)| AudioDevice { name, description }).collect())
+        Ok(self
+            .inner
+            .audio_devices()?
+            .into_iter()
+            .map(|(name, description)| AudioDevice { name, description })
+            .collect())
     }
 
     // Render API. Call these on the thread that owns the current OpenGL context.

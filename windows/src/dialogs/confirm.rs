@@ -10,41 +10,45 @@ mod draw;
 mod layout;
 mod show;
 
-pub use show::*;
 pub(crate) use layout::label_keys;
+pub use show::*;
 
-use self::dialog::button_proc;
-use self::dialog::with_dialog;
-use self::dialog::track_mouse;
-use self::layout::place;
-use self::layout::pixels;
-use self::layout::layout;
-use self::layout::key_action;
-use self::layout::is_affirmative;
-use self::dialog::dispatch;
-use self::dialog::close_with;
-use self::layout::TEXT_W;
-use self::layout::TEXT_SIZE;
-use self::layout::PRIMARY;
-use self::layout::Layout;
-use self::layout::KeyAction;
-use self::dialog::Dialog;
 use self::dialog::DIALOG;
+use self::dialog::Dialog;
+use self::dialog::button_proc;
+use self::dialog::close_with;
+use self::dialog::dispatch;
+use self::dialog::track_mouse;
+use self::dialog::with_dialog;
 use self::draw::CheckBox;
 use self::layout::CHECK;
+use self::layout::KeyAction;
+use self::layout::Layout;
+use self::layout::PRIMARY;
+use self::layout::TEXT_SIZE;
+use self::layout::TEXT_W;
+use self::layout::is_affirmative;
+use self::layout::key_action;
+use self::layout::layout;
+use self::layout::pixels;
+use self::layout::place;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
 use lanterna_kit::strings::{self};
-use lanterna_kit::window::{ChildWindowSpec, create_child, dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class};
+use lanterna_kit::window::outer_size_for_client;
+use lanterna_kit::window::{
+    ChildWindowSpec, create_child, dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class,
+};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
-use lanterna_kit::window::outer_size_for_client;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT,
+};
 use windows::Win32::UI::Shell::SUBCLASSPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, w};
@@ -67,29 +71,6 @@ const BUTTON_PUSHED: u32 = 0x0004;
 const SS_NOPREFIX: u32 = 0x0080;
 /// `SS_NOTIFY`: the message tells the dialog when it is clicked, which opens the link it contains.
 const SS_NOTIFY: u32 = 0x0100;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -158,8 +139,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_TIMER if wp.0 == TIMER => {
             // SAFETY: plain query.
-            if let Some((owner, withdrawn)) = with_dialog(|d| (d.owner, d.withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))))
-                && (withdrawn || !unsafe { IsWindow(Some(owner)) }.as_bool())
+            if let Some((owner, withdrawn)) = with_dialog(|d| {
+                (
+                    d.owner,
+                    d.withdrawn
+                        .as_ref()
+                        .is_some_and(|w| w.load(Ordering::SeqCst)),
+                )
+            }) && (withdrawn || !unsafe { IsWindow(Some(owner)) }.as_bool())
             {
                 close_with(hwnd, None);
             }
@@ -184,7 +171,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 /// The first `https://` address in `text`, up to the next space or line break.
 fn first_link(text: &str) -> Option<String> {
     let at = text.find("https://")?;
-    let url: String = text[at..].chars().take_while(|c| !c.is_whitespace()).collect();
+    let url: String = text[at..]
+        .chars()
+        .take_while(|c| !c.is_whitespace())
+        .collect();
     Some(url.trim_end_matches(['.', ',', ')']).to_string())
 }
 
@@ -192,7 +182,14 @@ fn open_link(url: &str) {
     let url = wide(url);
     // SAFETY: opens an address with the default browser; the string is NUL terminated.
     unsafe {
-        windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), PCWSTR(url.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        windows::Win32::UI::Shell::ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(url.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 
@@ -203,35 +200,93 @@ fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
         // SAFETY: loads resources of this module and registers a class whose procedure is in it.
         unsafe {
             let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-            let class = top_level_class(instance, CLASS, Some(window_proc), WNDCLASS_STYLES(0), cursor);
+            let class = top_level_class(
+                instance,
+                CLASS,
+                Some(window_proc),
+                WNDCLASS_STYLES(0),
+                cursor,
+            );
             RegisterClassExW(&class) != 0
         }
     });
-    if registered { Ok(()) } else { Err(Error::from(E_FAIL)) }
+    if registered {
+        Ok(())
+    } else {
+        Err(Error::from(E_FAIL))
+    }
 }
 
 /// Work area of a monitor, as left, top, right, bottom.
 fn work_area(monitor: HMONITOR) -> Option<[i32; 4]> {
-    monitor_info(monitor).map(|info| [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom])
+    monitor_info(monitor).map(|info| {
+        [
+            info.rcWork.left,
+            info.rcWork.top,
+            info.rcWork.right,
+            info.rcWork.bottom,
+        ]
+    })
 }
 
 /// Outer size in pixels of a window with the client area of `layout` at `dpi`.
-fn frame_size(layout: &Layout, dpi: u32, ex_style: WINDOW_EX_STYLE) -> windows::core::Result<(i32, i32)> {
+fn frame_size(
+    layout: &Layout,
+    dpi: u32,
+    ex_style: WINDOW_EX_STYLE,
+) -> windows::core::Result<(i32, i32)> {
     let scale = dpi as f32 / 96.0;
-    outer_size_for_client((pixels(layout.size.0, scale), pixels(layout.size.1, scale)), STYLE, ex_style, dpi)
+    outer_size_for_client(
+        (pixels(layout.size.0, scale), pixels(layout.size.1, scale)),
+        STYLE,
+        ex_style,
+        dpi,
+    )
 }
 
 /// A native child control of the dialog (the dialog's own pixels are drawn over it).
-fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE, subclass: SUBCLASSPROC) -> windows::core::Result<HWND> {
-    create_child(parent, instance, ChildWindowSpec { class, text, style, rect: [0; 4], subclass })
+fn child(
+    parent: HWND,
+    instance: HINSTANCE,
+    class: PCWSTR,
+    text: &str,
+    style: WINDOW_STYLE,
+    subclass: SUBCLASSPROC,
+) -> windows::core::Result<HWND> {
+    create_child(
+        parent,
+        instance,
+        ChildWindowSpec {
+            class,
+            text,
+            style,
+            rect: [0; 4],
+            subclass,
+        },
+    )
 }
 
-fn button(parent: HWND, instance: HINSTANCE, label: &str, kind: i32) -> windows::core::Result<HWND> {
-    child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32), Some(button_proc))
+fn button(
+    parent: HWND,
+    instance: HINSTANCE,
+    label: &str,
+    kind: i32,
+) -> windows::core::Result<HWND> {
+    child(
+        parent,
+        instance,
+        w!("BUTTON"),
+        label,
+        WS_TABSTOP | WINDOW_STYLE(kind as u32),
+        Some(button_proc),
+    )
 }
 
 /// Everything the dialog needs once its window exists.
-#[allow(clippy::too_many_arguments, reason = "one-shot construction from the pieces `show_dialog` has computed")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one-shot construction from the pieces `show_dialog` has computed"
+)]
 fn build(
     hwnd: HWND,
     owner: HWND,
@@ -245,14 +300,30 @@ fn build(
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
     // The message is a native text window, for screen readers; its pixels are hidden by the drawing.
-    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY), None)?;
+    let message = child(
+        hwnd,
+        instance,
+        w!("STATIC"),
+        text,
+        WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY),
+        None,
+    )?;
     let check = check
-        .map(|label| button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox { hwnd, label: label.to_string() }))
+        .map(|label| {
+            button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox {
+                hwnd,
+                label: label.to_string(),
+            })
+        })
         .transpose()?;
     let focus = if check.is_some() { CHECK } else { PRIMARY };
     let mut buttons = [HWND::default(); 2];
     for (i, control) in buttons.iter_mut().enumerate() {
-        let kind = if i == PRIMARY { BS_DEFPUSHBUTTON } else { BS_PUSHBUTTON };
+        let kind = if i == PRIMARY {
+            BS_DEFPUSHBUTTON
+        } else {
+            BS_PUSHBUTTON
+        };
         *control = button(hwnd, instance, &labels[i], kind)?;
     }
     Ok(Dialog {
@@ -279,10 +350,16 @@ fn build(
 }
 
 fn show_dialog(
-    owner: HWND, text: &str, buttons: Buttons, check: Option<&str>, withdrawn: Option<Arc<AtomicBool>>,
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    check: Option<&str>,
+    withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<(bool, bool)> {
     // SAFETY: plain query.
-    if !unsafe { IsWindow(Some(owner)) }.as_bool() || withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst)) {
+    if !unsafe { IsWindow(Some(owner)) }.as_bool()
+        || withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))
+    {
         return Ok((false, false));
     }
     // SAFETY: loads this module's handle.
@@ -306,11 +383,17 @@ fn show_dialog(
         // An owned window of a topmost owner (a fullscreen window may be) must stay above it.
         let topmost = GetWindowLongPtrW(owner, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
         let mut rect = RECT::default();
-        let on_screen = !IsIconic(owner).as_bool() && IsWindowVisible(owner).as_bool() && GetWindowRect(owner, &mut rect).is_ok();
+        let on_screen = !IsIconic(owner).as_bool()
+            && IsWindowVisible(owner).as_bool()
+            && GetWindowRect(owner, &mut rect).is_ok();
         (
             monitor,
             dpi,
-            if topmost { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) },
+            if topmost {
+                WS_EX_TOPMOST
+            } else {
+                WINDOW_EX_STYLE(0)
+            },
             on_screen.then_some([rect.left, rect.top, rect.right, rect.bottom]),
         )
     };
@@ -322,7 +405,20 @@ fn show_dialog(
     // SAFETY: the title is NUL terminated and outlives the call. The window is owned by `owner`, so
     // it stays above it, also over a fullscreen window.
     let hwnd = unsafe {
-        CreateWindowExW(ex_style, CLASS, PCWSTR(title.as_ptr()), STYLE, x, y, w, h, Some(owner), None, Some(instance), None)?
+        CreateWindowExW(
+            ex_style,
+            CLASS,
+            PCWSTR(title.as_ptr()),
+            STYLE,
+            x,
+            y,
+            w,
+            h,
+            Some(owner),
+            None,
+            Some(instance),
+            None,
+        )?
     };
     style_frame(hwnd);
     let built = build(hwnd, owner, instance, text, format, labels, layout, check);
@@ -380,7 +476,9 @@ fn show_dialog(
             destroy_unrun(hwnd);
         }
     }
-    let Some(state) = state else { return Ok((false, false)) };
+    let Some(state) = state else {
+        return Ok((false, false));
+    };
     // SAFETY: plain calls; the owner gets the foreground back only when the dialog had it.
     if state.was_foreground && unsafe { IsWindow(Some(owner)) }.as_bool() {
         let _ = unsafe { SetForegroundWindow(owner) };
@@ -416,7 +514,10 @@ fn handle_key(msg: &MSG) -> bool {
     let (shift, focus) = unsafe { (GetKeyState(i32::from(VK_SHIFT.0)) < 0, GetFocus()) };
     let Some((hwnd, Some(action))) = with_dialog(|d| {
         let index = d.control_index(focus).unwrap_or(d.focus);
-        (d.hwnd, key_action(msg.wParam.0 as u16, index, d.check.is_some(), shift))
+        (
+            d.hwnd,
+            key_action(msg.wParam.0 as u16, index, d.check.is_some(), shift),
+        )
     }) else {
         return false;
     };
@@ -433,9 +534,20 @@ fn handle_key(msg: &MSG) -> bool {
         KeyAction::Dismiss if !repeated => close_with(hwnd, None),
         KeyAction::Toggle if !repeated => dispatch(|d| {
             if let Some(check) = &d.check {
-                let state = if check.ticked() { BST_UNCHECKED } else { BST_CHECKED };
+                let state = if check.ticked() {
+                    BST_UNCHECKED
+                } else {
+                    BST_CHECKED
+                };
                 // SAFETY: sets the state of the dialog's live check box.
-                unsafe { SendMessageW(check.hwnd, BM_SETCHECK, Some(WPARAM(state.0 as usize)), None) };
+                unsafe {
+                    SendMessageW(
+                        check.hwnd,
+                        BM_SETCHECK,
+                        Some(WPARAM(state.0 as usize)),
+                        None,
+                    )
+                };
                 d.keyboard_focus = true;
             }
             d.paint()
@@ -444,11 +556,6 @@ fn handle_key(msg: &MSG) -> bool {
     }
     true
 }
-
-
-
-
-
 
 #[cfg(test)]
 mod tests;

@@ -62,6 +62,13 @@ jobs:
             cargo-${{ runner.os }}-
 
 
+      - name: Format
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo fmt --all --check
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::cargo fmt found unformatted code: run cargo fmt --all"; exit 1 }
+
       - name: Clippy
         shell: pwsh
         run: |
@@ -133,6 +140,14 @@ jobs:
           path: ~/Library/Caches/lanterna-deps
           key: ${{ steps.deps-cache.outputs.cache-primary-key }}
 
+
+      - name: Format
+        working-directory: macos/ffi
+        run: |
+          if ! cargo fmt --check; then
+            echo "::error::cargo fmt found unformatted code in macos/ffi: run cargo fmt"
+            exit 1
+          fi
 
       - name: Clippy
         working-directory: macos/ffi

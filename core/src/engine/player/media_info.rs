@@ -20,11 +20,23 @@ pub(super) fn track_id(v: &MpvNode) -> Option<i64> {
     }
 }
 
-pub(super) fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list: &MpvNode, projection: Projection) -> MediaInfo {
-    let chapters = mpv.get_property_node("chapter-list").map(|n| parse_chapters(&n)).unwrap_or_default();
+pub(super) fn read_media_info(
+    mpv: &Mpv,
+    path: String,
+    tracks: Vec<Track>,
+    list: &MpvNode,
+    projection: Projection,
+) -> MediaInfo {
+    let chapters = mpv
+        .get_property_node("chapter-list")
+        .map(|n| parse_chapters(&n))
+        .unwrap_or_default();
     let metadata = mpv.get_property_node("metadata").unwrap_or(MpvNode::None);
     let tags: Vec<_> = match &metadata {
-        MpvNode::Map(pairs) => pairs.iter().filter_map(|(key, value)| Some((key.as_str(), value.as_str()?))).collect(),
+        MpvNode::Map(pairs) => pairs
+            .iter()
+            .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)))
+            .collect(),
         _ => Vec::new(),
     };
     let (artist, album) = artist_and_album(&tags);
@@ -32,7 +44,10 @@ pub(super) fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list:
     MediaInfo {
         path,
         duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
-        title: mpv.get_property_string("media-title").ok().filter(|t| !t.is_empty()),
+        title: mpv
+            .get_property_string("media-title")
+            .ok()
+            .filter(|t| !t.is_empty()),
         kind: media_kind_from_tracks(&tracks),
         artist: artist.map(str::to_owned),
         album: album.map(str::to_owned),
@@ -51,7 +66,10 @@ pub(super) fn read_media_info(mpv: &Mpv, path: String, tracks: Vec<Track>, list:
 }
 
 pub(crate) fn media_kind_from_tracks(tracks: &[Track]) -> MediaKind {
-    if tracks.iter().any(|t| t.kind == TrackKind::Video && !t.albumart) {
+    if tracks
+        .iter()
+        .any(|t| t.kind == TrackKind::Video && !t.albumart)
+    {
         MediaKind::Video
     } else {
         MediaKind::Audio
@@ -60,17 +78,31 @@ pub(crate) fn media_kind_from_tracks(tracks: &[Track]) -> MediaKind {
 
 pub(super) fn artist_and_album<'a>(tags: &[(&str, &'a str)]) -> (Option<&'a str>, Option<&'a str>) {
     let find = |name| {
-        tags.iter().find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_empty()).map(|(_, value)| *value)
+        tags.iter()
+            .find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_empty())
+            .map(|(_, value)| *value)
     };
-    let artist = find("artist").or_else(|| find("album_artist")).or_else(|| find("album artist"));
+    let artist = find("artist")
+        .or_else(|| find("album_artist"))
+        .or_else(|| find("album artist"));
     (artist, find("album"))
 }
 
 fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
     for t in list.as_array().unwrap_or(&[]) {
-        if t.get("type").and_then(MpvNode::as_str) == Some("video") && t.get("albumart").and_then(MpvNode::as_bool) != Some(true) {
-            let w = t.get("demux-w").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32;
-            let h = t.get("demux-h").and_then(MpvNode::as_i64).unwrap_or(0).max(0) as u32;
+        if t.get("type").and_then(MpvNode::as_str) == Some("video")
+            && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
+        {
+            let w = t
+                .get("demux-w")
+                .and_then(MpvNode::as_i64)
+                .unwrap_or(0)
+                .max(0) as u32;
+            let h = t
+                .get("demux-h")
+                .and_then(MpvNode::as_i64)
+                .unwrap_or(0)
+                .max(0) as u32;
             if w > 0 && h > 0 {
                 return (w, h);
             }
@@ -84,7 +116,10 @@ pub(super) fn rotation_from_tracks(list: &MpvNode) -> u32 {
     list.as_array()
         .unwrap_or(&[])
         .iter()
-        .find(|t| t.get("type").and_then(MpvNode::as_str) == Some("video") && t.get("albumart").and_then(MpvNode::as_bool) != Some(true))
+        .find(|t| {
+            t.get("type").and_then(MpvNode::as_str) == Some("video")
+                && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
+        })
         .and_then(|t| t.get("demux-rotation").and_then(MpvNode::as_i64))
         .map_or(0, |degrees| degrees.rem_euclid(360) as u32)
 }
@@ -101,7 +136,12 @@ pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
                 "sub" => TrackKind::Subtitle,
                 _ => return None,
             };
-            let text = |k: &str| t.get(k).and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            let text = |k: &str| {
+                t.get(k)
+                    .and_then(MpvNode::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            };
             let flag = |k: &str| t.get(k).and_then(MpvNode::as_bool).unwrap_or(false);
             Some(Track {
                 id: t.get("id")?.as_i64()?,
@@ -125,7 +165,11 @@ pub(crate) fn parse_chapters(list: &MpvNode) -> Vec<Chapter> {
         .iter()
         .filter_map(|c| {
             Some(Chapter {
-                title: c.get("title").and_then(MpvNode::as_str).unwrap_or("").to_string(),
+                title: c
+                    .get("title")
+                    .and_then(MpvNode::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 start: c.get("time")?.as_f64()?,
             })
         })

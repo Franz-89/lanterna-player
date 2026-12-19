@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use super::SpeechError;
 use super::cache::{SubtitleCache, cache_key_for_file, translation_cache_tag};
 use super::coord::{Claim, Feed};
 use super::generation::StartFailure;
@@ -21,7 +22,6 @@ use super::process::IDLE_STOP_SECS;
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
 use super::translate::{CONTEXT_LINES, ChatClient, TranslateFail, translate_failure};
-use super::SpeechError;
 
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
 pub const MAX_LINE_TRIES: u32 = 2;
@@ -157,15 +157,31 @@ fn read_source(config: &TranslationConfig, fixed: Option<&Vec<Cue>>) -> Text {
     match (config.source, fixed) {
         (TranslationSource::Generated { key }, _) => {
             let cache = SubtitleCache::open(config.subtitles_dir, key, config.media);
-            Text { cues: cache.cues().to_vec(), covered: cache.covered().to_vec(), finished: cache.is_complete(config.duration) }
+            Text {
+                cues: cache.cues().to_vec(),
+                covered: cache.covered().to_vec(),
+                finished: cache.is_complete(config.duration),
+            }
         }
-        (TranslationSource::Track(_), Some(cues)) => Text { cues: cues.clone(), covered: vec![(0.0, config.duration)], finished: true },
-        (TranslationSource::Track(_), None) => Text { cues: Vec::new(), covered: vec![(0.0, config.duration)], finished: true },
+        (TranslationSource::Track(_), Some(cues)) => Text {
+            cues: cues.clone(),
+            covered: vec![(0.0, config.duration)],
+            finished: true,
+        },
+        (TranslationSource::Track(_), None) => Text {
+            cues: Vec::new(),
+            covered: vec![(0.0, config.duration)],
+            finished: true,
+        },
     }
 }
 
 /// Runs the loop on the calling thread until the text is translated, the run is stopped or it fails.
-pub fn run_translation(config: &TranslationConfig, runtime: &mut impl TranslationRuntime, mut emit: impl FnMut(TranslationEvent)) -> TranslationOutcome {
+pub fn run_translation(
+    config: &TranslationConfig,
+    runtime: &mut impl TranslationRuntime,
+    mut emit: impl FnMut(TranslationEvent),
+) -> TranslationOutcome {
     let stopped = || config.stop.load(Ordering::SeqCst);
     // The lines of a subtitle track are read once; ffmpeg is needed for tracks inside the video.
     let fixed = match config.source {
@@ -173,7 +189,13 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
             if !matches!(track, TrackSource::Srt(_)) && !config.ffmpeg.is_file() {
                 return TranslationOutcome::Failed(TranslationFailure::MissingFfmpeg);
             }
-            match load_cues_cancellable(config.ffmpeg, config.media, track, SOURCE_TIMEOUT, config.stop) {
+            match load_cues_cancellable(
+                config.ffmpeg,
+                config.media,
+                track,
+                SOURCE_TIMEOUT,
+                config.stop,
+            ) {
                 Ok(cues) => Some(cues),
                 Err(why) if why == CANCELLED || stopped() => return TranslationOutcome::Cancelled,
                 Err(why) => {
@@ -185,15 +207,25 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
         TranslationSource::Generated { .. } => None,
     };
     // The translation does not depend on the audio track: the generated source carries its own in its key.
-    let key = match cache_key_for_file(config.media, 0, &translation_cache_tag(config.target, config.source_tag)) {
+    let key = match cache_key_for_file(
+        config.media,
+        0,
+        &translation_cache_tag(config.target, config.source_tag),
+    ) {
         Ok(key) => key,
         Err(e) => {
-            log::warn!("translate: no cache key for {}: {e}", config.media.display());
+            log::warn!(
+                "translate: no cache key for {}: {e}",
+                config.media.display()
+            );
             return TranslationOutcome::Failed(TranslationFailure::Unknown);
         }
     };
     if let Err(e) = std::fs::create_dir_all(config.subtitles_dir) {
-        log::warn!("translate: cannot create {}: {e}", config.subtitles_dir.display());
+        log::warn!(
+            "translate: cannot create {}: {e}",
+            config.subtitles_dir.display()
+        );
         return TranslationOutcome::Failed(TranslationFailure::Unknown);
     }
     // From here on this run is the only writer of the entry (a run that was stopped can no longer write).
@@ -201,7 +233,8 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
     let mut cache = SubtitleCache::open(config.subtitles_dir, &key, config.media);
     let duration = config.duration;
     let covered_event = |cache: &SubtitleCache| TranslationEvent::Covered(cache.covered().to_vec());
-    let track_event = |cache: &SubtitleCache| TranslationEvent::Track(cache.srt_path().to_path_buf());
+    let track_event =
+        |cache: &SubtitleCache| TranslationEvent::Track(cache.srt_path().to_path_buf());
     // A progress report that an app wants followed by the covered ranges.
     let report = |emit: &mut dyn FnMut(TranslationEvent), cache: &SubtitleCache, percent: u8| {
         emit(TranslationEvent::Progress(percent));
@@ -230,7 +263,11 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
     };
     // The generated text is read again only when the generation says it grew.
     let mut text_version = u64::MAX;
-    let mut text = Text { cues: Vec::new(), covered: Vec::new(), finished: false };
+    let mut text = Text {
+        cues: Vec::new(),
+        covered: Vec::new(),
+        finished: false,
+    };
     emit(TranslationEvent::Phase(TranslationPhase::Translating));
     loop {
         if stopped() {
@@ -242,7 +279,10 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
             text = read_source(config, fixed.as_ref());
         }
         let mut blocked = cache.covered().to_vec();
-        blocked.extend(gaps(&merge_ranges(text.covered.clone(), planner::GAP_EPS), duration));
+        blocked.extend(gaps(
+            &merge_ranges(text.covered.clone(), planner::GAP_EPS),
+            duration,
+        ));
         blocked.extend(given_up.iter().copied());
         let blocked = merge_ranges(blocked, planner::GAP_EPS);
         let position = f64::from_bits(config.position.load(Ordering::SeqCst));
@@ -274,7 +314,9 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
                 && !config.feed.active_for(key)
                 && config.feed.version() == text_version
             {
-                log::info!("translate: caught up with the generated subtitles, which are not being generated now");
+                log::info!(
+                    "translate: caught up with the generated subtitles, which are not being generated now"
+                );
                 return TranslationOutcome::UpTo;
             }
             if idle_since.is_none() {
@@ -284,7 +326,10 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
             let since = *idle_since.get_or_insert(now);
             let idle = now.saturating_duration_since(since);
             if runtime.server_running() && idle >= Duration::from_secs(IDLE_STOP_SECS) {
-                log::info!("translate: idle for {} s, stopping llama-server", idle.as_secs());
+                log::info!(
+                    "translate: idle for {} s, stopping llama-server",
+                    idle.as_secs()
+                );
                 runtime.stop_server();
             }
             config.feed.wait_change(text_version, FEED_WAIT);
@@ -293,7 +338,12 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
         if idle_since.take().is_some() {
             emit(TranslationEvent::Phase(TranslationPhase::Translating));
         }
-        let inside: Vec<Cue> = text.cues.iter().filter(|c| c.start >= start - 0.01 && c.start < end).cloned().collect();
+        let inside: Vec<Cue> = text
+            .cues
+            .iter()
+            .filter(|c| c.start >= start - 0.01 && c.start < end)
+            .cloned()
+            .collect();
         if inside.is_empty() {
             match claim.write(config.stop, || cache.add_chunk((start, end), Vec::new())) {
                 None => return TranslationOutcome::Cancelled,
@@ -306,8 +356,15 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
             continue;
         }
         let before: Vec<Cue> = {
-            let earlier: Vec<&Cue> = text.cues.iter().filter(|c| c.start < start - 0.01).collect();
-            earlier[earlier.len().saturating_sub(CONTEXT_LINES)..].iter().map(|c| (*c).clone()).collect()
+            let earlier: Vec<&Cue> = text
+                .cues
+                .iter()
+                .filter(|c| c.start < start - 0.01)
+                .collect();
+            earlier[earlier.len().saturating_sub(CONTEXT_LINES)..]
+                .iter()
+                .map(|c| (*c).clone())
+                .collect()
         };
         let client = match runtime.client() {
             Ok((client, started_new)) => {
@@ -317,32 +374,46 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
                 client
             }
             Err(StartFailure::Cancelled) => return TranslationOutcome::Cancelled,
-            Err(StartFailure::Failed) => return TranslationOutcome::Failed(TranslationFailure::Engine),
+            Err(StartFailure::Failed) => {
+                return TranslationOutcome::Failed(TranslationFailure::Engine);
+            }
         };
         began_translating.get_or_insert_with(|| runtime.now());
         let took = runtime.now();
-        let translated = match client.translate_cues_detailed(&before, &inside, config.target_name, |_| {}) {
-            Ok(cues) => cues,
-            Err(_) if stopped() => return TranslationOutcome::Cancelled,
-            Err(e) => {
-                let fail = translate_failure(&e);
-                failures += 1;
-                // The text of the error, never the answer of the service: it may repeat what was sent.
-                log::warn!("translate: request failed ({failures}): {}", runtime.describe_failure(&e));
-                if runtime.is_final(fail) || failures >= MAX_FAILURES {
-                    return TranslationOutcome::Failed(TranslationFailure::Service(fail));
+        let translated =
+            match client.translate_cues_detailed(&before, &inside, config.target_name, |_| {}) {
+                Ok(cues) => cues,
+                Err(_) if stopped() => return TranslationOutcome::Cancelled,
+                Err(e) => {
+                    let fail = translate_failure(&e);
+                    failures += 1;
+                    // The text of the error, never the answer of the service: it may repeat what was sent.
+                    log::warn!(
+                        "translate: request failed ({failures}): {}",
+                        runtime.describe_failure(&e)
+                    );
+                    if runtime.is_final(fail) || failures >= MAX_FAILURES {
+                        return TranslationOutcome::Failed(TranslationFailure::Service(fail));
+                    }
+                    runtime.request_failed();
+                    runtime.nap(config.stop, RETRY_PAUSE);
+                    continue;
                 }
-                runtime.request_failed();
-                runtime.nap(config.stop, RETRY_PAUSE);
-                continue;
-            }
-        };
+            };
         failures = 0;
         lines += translated.len();
-        log::debug!("translate: {start:.1}-{end:.1} s, {} lines in {:.2} s", translated.len(), runtime.now().saturating_duration_since(took).as_secs_f64());
+        log::debug!(
+            "translate: {start:.1}-{end:.1} s, {} lines in {:.2} s",
+            translated.len(),
+            runtime.now().saturating_duration_since(took).as_secs_f64()
+        );
         // Only what was translated counts as done: the rest keeps its text in the track and is tried
         // again, in this run a couple of times and in a later one after that.
-        let failed: Vec<(f64, f64)> = translated.iter().filter(|t| !t.done).map(|t| (t.cue.start, t.cue.end)).collect();
+        let failed: Vec<(f64, f64)> = translated
+            .iter()
+            .filter(|t| !t.done)
+            .map(|t| (t.cue.start, t.cue.end))
+            .collect();
         for &(s, e) in &failed {
             let tried = tries.entry((s * 1000.0).round() as i64).or_insert(0);
             *tried += 1;
@@ -381,7 +452,10 @@ pub fn run_translation(config: &TranslationConfig, runtime: &mut impl Translatio
         if let Some(t) = began_translating {
             let secs = runtime.now().saturating_duration_since(t).as_secs_f64();
             if secs > 0.0 {
-                log::debug!("translate: {lines} lines so far, {:.2} lines/s", lines as f64 / secs);
+                log::debug!(
+                    "translate: {lines} lines so far, {:.2} lines/s",
+                    lines as f64 / secs
+                );
             }
         }
     }
@@ -399,7 +473,12 @@ pub enum CalibrationRun {
 
 /// Translates the ten fixed lines of the processor check with `client` and times it against `limit`
 /// seconds.
-pub fn run_cpu_calibration(client: &ChatClient, target_name: &str, limit: f64, stop: &AtomicBool) -> CalibrationRun {
+pub fn run_cpu_calibration(
+    client: &ChatClient,
+    target_name: &str,
+    limit: f64,
+    stop: &AtomicBool,
+) -> CalibrationRun {
     let lines: Vec<String> = CALIBRATION_LINES.iter().map(|s| (*s).to_string()).collect();
     let began = Instant::now();
     let result = client.translate_batch(&[], &lines, target_name);

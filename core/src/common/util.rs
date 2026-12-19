@@ -2,8 +2,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::Result;
@@ -15,7 +15,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub(crate) fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Use the native separator without changing letter case or resolving the path.
@@ -46,14 +48,19 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}-{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = std::path::PathBuf::from(tmp);
     let written = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()
     })();
-    let result = written.and_then(|()| rename_with_retries(&tmp, path, RENAME_TRIES, Duration::from_millis(40)));
+    let result = written
+        .and_then(|()| rename_with_retries(&tmp, path, RENAME_TRIES, Duration::from_millis(40)));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -87,7 +94,8 @@ pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
 /// What identifies a media file for a cache key: its absolute path (canonical when it can be),
 /// size in bytes and modification time in nanoseconds since the epoch (0 when unknown).
 pub(crate) fn file_identity(path: &Path) -> std::io::Result<(PathBuf, u64, u128)> {
-    let abs = canonical_media_path(path).or_else(|_| std::path::absolute(path).map(|p| normalize_media_separators(&p)))?;
+    let abs = canonical_media_path(path)
+        .or_else(|_| std::path::absolute(path).map(|p| normalize_media_separators(&p)))?;
     let meta = std::fs::metadata(&abs)?;
     let mtime = meta
         .modified()
@@ -114,12 +122,17 @@ pub(crate) fn remove_dir_if_exists(dir: &Path) -> std::io::Result<()> {
 
 /// True for the two error kinds a socket read or write reports when its timeout expires.
 pub(crate) fn is_timeout(kind: std::io::ErrorKind) -> bool {
-    matches!(kind, std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    matches!(
+        kind,
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 
 /// Total size in bytes of the files under `dir`, recursively; 0 when it does not exist.
 pub(crate) fn dir_size(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
     entries
         .flatten()
         .map(|entry| match entry.metadata() {
@@ -141,7 +154,6 @@ pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     }
     Some(out)
 }
-
 
 #[cfg(test)]
 mod tests;

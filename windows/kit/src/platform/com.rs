@@ -26,7 +26,9 @@ impl Apartment {
     /// Enters the apartment and carries on when that fails: the guard then does nothing on drop.
     pub fn enter_best_effort(model: COINIT) -> Self {
         // SAFETY: plain initialisation of the calling thread.
-        Self { initialized: unsafe { CoInitializeEx(None, model) }.is_ok() }
+        Self {
+            initialized: unsafe { CoInitializeEx(None, model) }.is_ok(),
+        }
     }
 }
 

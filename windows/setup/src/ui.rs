@@ -17,7 +17,12 @@ use model::{Mode, Page, Setup};
 
 fn system_language(requested: Option<&str>) -> Lang {
     let requested = requested.and_then(match_language);
-    choose_language(None, requested.map(Lang::code), &lanterna_kit::util::os_languages()).0
+    choose_language(
+        None,
+        requested.map(Lang::code),
+        &lanterna_kit::util::os_languages(),
+    )
+    .0
 }
 
 fn interface_language(

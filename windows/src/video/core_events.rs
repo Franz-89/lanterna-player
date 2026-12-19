@@ -1,25 +1,29 @@
 //! Handling the events that come from the playback core.
 
-use crate::panels::settings::preferences::AbLoop;
-use crate::controls::osd::Osd;
 use crate::app::App;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
-use lanterna_core::media::formats::MediaKind;
-use lanterna_core::settings::WindowSize;
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, Repeat};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+use crate::app::{Drag, TIMER_MEASURE, TIMER_UPDATE, VideoFit, video_dimensions};
+use crate::controls::osd::Osd;
 use crate::menus::menu::Aspect;
+use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use crate::theme;
 use crate::video::engine::CoreEvent;
-use crate::window::self;
-use crate::app::{Drag, TIMER_MEASURE, TIMER_UPDATE, VideoFit, video_dimensions};
+use crate::window;
+use lanterna_core::media::formats::MediaKind;
+use lanterna_core::settings::WindowSize;
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, Repeat};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos,
+};
 
 impl App {
     pub fn on_core_events(&mut self) {
         for ev in self.events.drain() {
-            if self.shutting_down && !matches!(ev, CoreEvent::ShutdownDone | CoreEvent::RecentStopped) {
+            if self.shutting_down
+                && !matches!(ev, CoreEvent::ShutdownDone | CoreEvent::RecentStopped)
+            {
                 continue;
             }
             match ev {
@@ -66,7 +70,9 @@ impl App {
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
-                CoreEvent::Notice(key, severity) => self.osd(Osd::Flagged(severity, Box::new(key.into()))),
+                CoreEvent::Notice(key, severity) => {
+                    self.osd(Osd::Flagged(severity, Box::new(key.into())))
+                }
                 CoreEvent::FilePreferences { path, prefs } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.file_prefs = prefs;
@@ -74,12 +80,20 @@ impl App {
                 }
                 CoreEvent::DelayChanged { path, audio, ms } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
-                        let delay = if audio { &mut self.file_prefs.audio_delay } else { &mut self.file_prefs.sub_delay };
+                        let delay = if audio {
+                            &mut self.file_prefs.audio_delay
+                        } else {
+                            &mut self.file_prefs.sub_delay
+                        };
                         *delay = (ms != 0).then_some(ms as f64 / 1000.0);
                         self.osd(Osd::Delay { audio, ms });
                     }
                 }
-                CoreEvent::Rotated { path, degrees, effective } => self.on_rotated(path, degrees, effective),
+                CoreEvent::Rotated {
+                    path,
+                    degrees,
+                    effective,
+                } => self.on_rotated(path, degrees, effective),
                 CoreEvent::AbLoopRefused { path } => {
                     if self.info.as_ref().is_some_and(|info| info.path == path) {
                         self.ab_loop = AbLoop::Off;
@@ -95,8 +109,13 @@ impl App {
                     self.sync_integrations();
                 }
                 CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
-                CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
-                CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
+                CoreEvent::Recent {
+                    generation,
+                    entries,
+                } => self.on_recent(generation, entries),
+                CoreEvent::UpdateNotice(version) => {
+                    self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE)
+                }
                 CoreEvent::UpdateCheck(outcome) => self.on_update_check(outcome),
                 CoreEvent::ShutdownDone => {
                     self.closing_engine = false;
@@ -136,7 +155,11 @@ impl App {
             self.ab_loop = AbLoop::Off;
         }
         if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
-            log::debug!("selected tracks: audio {:?}, subtitle {:?}", self.st.audio_track, self.st.subtitle_track);
+            log::debug!(
+                "selected tracks: audio {:?}, subtitle {:?}",
+                self.st.audio_track,
+                self.st.subtitle_track
+            );
         }
         if self.has_media && old.paused != self.st.paused {
             if !self.st.eof_reached && !self.cast_active() {
@@ -184,8 +207,15 @@ impl App {
         self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
-        let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
-        self.title = info.title.clone().filter(|t| !t.is_empty()).or(name).unwrap_or_default();
+        let name = Path::new(&info.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        self.title = info
+            .title
+            .clone()
+            .filter(|t| !t.is_empty())
+            .or(name)
+            .unwrap_or_default();
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;
@@ -220,7 +250,8 @@ impl App {
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
             self.aspect = Aspect::Auto;
-            self.engine.run("aspect ratio", |p| p.set_aspect_override(None));
+            self.engine
+                .run("aspect ratio", |p| p.set_aspect_override(None));
         }
         self.set_window_title();
         self.with_ui(|ui| {
@@ -237,10 +268,14 @@ impl App {
         } else if self.win.is_pip() {
             crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         } else if vw > 0 && vh > 0 {
-            let fit = VideoFit { size: (vw, vh), center_on_monitor };
+            let fit = VideoFit {
+                size: (vw, vh),
+                center_on_monitor,
+            };
             let from_audio = self.video_fit_pending.take().is_some() || was_audio;
             // Custom keeps a window the user shaped; the fixed sizes always apply.
-            let keep_user_shape = self.settings.window_size == WindowSize::Custom && self.win.user_shaped;
+            let keep_user_shape =
+                self.settings.window_size == WindowSize::Custom && self.win.user_shaped;
             if self.can_fit_video() && (from_audio || !keep_user_shape) {
                 self.apply_video_fit(fit);
             } else if from_audio {
@@ -262,7 +297,10 @@ impl App {
 
     fn on_ended(&mut self, reason: EndReason) {
         if reason == EndReason::Eof {
-            if self.repeat == Repeat::Folder && self.has_media && !self.loading && !self.cast_active()
+            if self.repeat == Repeat::Folder
+                && self.has_media
+                && !self.loading
+                && !self.cast_active()
                 && self.can_step_file(true)
             {
                 self.step_file(true, true);
@@ -290,12 +328,21 @@ impl App {
         if self.win.audio {
             self.clear_cover();
             self.set_audio_mode(false, None);
-            if !self.win.fullscreen && window::normal(self.hwnd)
+            if !self.win.fullscreen
+                && window::normal(self.hwnd)
                 && let Some(g) = &self.settings.window
             {
                 // SAFETY: restoring the framed placement of our own window.
                 unsafe {
-                    let _ = SetWindowPos(self.hwnd, None, g.x, g.y, g.width as i32, g.height as i32, SWP_NOACTIVATE | SWP_NOZORDER);
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        None,
+                        g.x,
+                        g.y,
+                        g.width as i32,
+                        g.height as i32,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
                 }
             }
         }
@@ -305,7 +352,12 @@ impl App {
         self.sync_orient();
         self.folder = self.engine.folder_position();
         self.title.clear();
-        self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
+        self.st = PlaybackState {
+            volume: self.st.volume,
+            muted: self.st.muted,
+            speed: 1.0,
+            ..PlaybackState::default()
+        };
         self.set_window_title();
         self.osd(Osd::error(Key::ErrorOpen));
         self.after_media_change();
@@ -350,12 +402,17 @@ fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
         return Some(Osd::warning(Key::OsdInsta360Preview));
     }
     if !info.insta360_missing_twin {
-        return info.insta360_missing_lens.then(|| Osd::warning(Key::OsdInsta360MissingLens));
+        return info
+            .insta360_missing_lens
+            .then(|| Osd::warning(Key::OsdInsta360MissingLens));
     }
     // The other file of the pair: missing, or there but unusable.
     let twin = lanterna_core::video360::insta360::twin_of(Path::new(&info.path))?;
     let name = twin.file_name()?.to_string_lossy().into_owned();
-    Some(Osd::warning(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)]))))
+    Some(Osd::warning(Osd::Message(strings::text_with(
+        Key::OsdInsta360MissingTwin,
+        &[("file", &name)],
+    ))))
 }
 
 #[cfg(test)]

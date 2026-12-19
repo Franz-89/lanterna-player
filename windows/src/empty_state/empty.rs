@@ -7,14 +7,14 @@ use lanterna_core::RecentEntry;
 use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 
 use crate::controls::bottom_bar::draw_widget;
-use crate::draw::gfx::{Canvas, Gfx, Result};
 use crate::controls::thumb::Image;
+use crate::draw::gfx::{Canvas, Gfx, Result};
 use crate::draw::widgets::{Kind, Widget, WidgetId};
 pub use lanterna_kit::controls::draw_lantern;
 
+use crate::platform::util::Rect;
 use crate::strings;
 use crate::theme;
-use crate::platform::util::Rect;
 
 pub use lanterna_core::library::recent::progress;
 
@@ -25,11 +25,17 @@ pub fn resume_position(entry: &RecentEntry) -> Option<f64> {
 
 /// Key of a row's thumbnail: the file and the position it shows, so a moved entry gets a new image.
 pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
-    (entry.path.clone(), resume_position(entry).unwrap_or(0.0).to_bits())
+    (
+        entry.path.clone(),
+        resume_position(entry).unwrap_or(0.0).to_bits(),
+    )
 }
 
 pub fn recent_name(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 // Vertical layout, in DIPs, of the start screen with Continue watching: the title, the Open button
@@ -58,12 +64,20 @@ pub fn size(client: (f32, f32), entries: usize) -> (f32, f32) {
     if entries == 0 {
         (theme::EMPTY_W, theme::EMPTY_H)
     } else {
-        (theme::EMPTY_W.min((client.0 - 20.0).max(1.0)), ROWS_Y + entries as f32 * ROW_PITCH + BOTTOM_PAD)
+        (
+            theme::EMPTY_W.min((client.0 - 20.0).max(1.0)),
+            ROWS_Y + entries as f32 * ROW_PITCH + BOTTOM_PAD,
+        )
     }
 }
 
 pub fn widgets() -> Vec<Widget> {
-    let mut open = Widget::new(WidgetId::OpenFile, Kind::TextButton { label: strings::open_file() });
+    let mut open = Widget::new(
+        WidgetId::OpenFile,
+        Kind::TextButton {
+            label: strings::open_file(),
+        },
+    );
     open.rect = Rect::new(
         (theme::EMPTY_W - theme::EMPTY_BUTTON_W) / 2.0,
         theme::EMPTY_H - theme::EMPTY_BUTTON_H - 40.0,
@@ -82,9 +96,20 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
         let button_w = theme::EMPTY_BUTTON_W.min(w);
         next[0].rect = Rect::new((w - button_w) / 2.0, BUTTON_Y, button_w, BUTTON_H);
         for (i, entry) in entries.iter().enumerate() {
-            let mut row = Widget::new(WidgetId::Recent(i as u8), Kind::Label { text: recent_name(&entry.path), right_aligned: false });
+            let mut row = Widget::new(
+                WidgetId::Recent(i as u8),
+                Kind::Label {
+                    text: recent_name(&entry.path),
+                    right_aligned: false,
+                },
+            );
             row.clickable = true;
-            row.rect = Rect::new(8.0, ROWS_Y + i as f32 * ROW_PITCH, (w - 16.0).max(1.0), ROW_PITCH - 4.0);
+            row.rect = Rect::new(
+                8.0,
+                ROWS_Y + i as f32 * ROW_PITCH,
+                (w - 16.0).max(1.0),
+                ROW_PITCH - 4.0,
+            );
             next.push(row);
         }
     }
@@ -104,8 +129,18 @@ pub fn lantern(c: &Canvas) -> Result<()> {
 }
 
 pub fn draw(c: &Canvas, widgets: &[Widget]) -> Result<()> {
-    c.text(strings::app_name(), Rect::new(0.0, 142.0, theme::EMPTY_W, 48.0), &c.fonts.empty_name, theme::TEXT);
-    c.text(strings::empty_hint(), Rect::new(16.0, 190.0, theme::EMPTY_W - 32.0, 26.0), &c.fonts.empty_hint, theme::TEXT_DIM);
+    c.text(
+        strings::app_name(),
+        Rect::new(0.0, 142.0, theme::EMPTY_W, 48.0),
+        &c.fonts.empty_name,
+        theme::TEXT,
+    );
+    c.text(
+        strings::empty_hint(),
+        Rect::new(16.0, 190.0, theme::EMPTY_W - 32.0, 26.0),
+        &c.fonts.empty_hint,
+        theme::TEXT_DIM,
+    );
     for w in widgets {
         draw_widget(c, w)?;
     }
@@ -113,13 +148,36 @@ pub fn draw(c: &Canvas, widgets: &[Widget]) -> Result<()> {
 }
 
 pub fn draw_recent(
-    c: &Canvas, gfx: &Gfx, w: f32, widgets: &[Widget], entries: &[RecentEntry], images: &HashMap<(PathBuf, u64), Image>,
+    c: &Canvas,
+    gfx: &Gfx,
+    w: f32,
+    widgets: &[Widget],
+    entries: &[RecentEntry],
+    images: &HashMap<(PathBuf, u64), Image>,
 ) -> Result<()> {
-    c.text(strings::app_name(), Rect::new(0.0, 0.0, w, TITLE_H), &c.fonts.empty_name, theme::TEXT);
-    c.text(strings::text(strings::Key::ContinueWatching), Rect::new(12.0, HEADING_Y, w - 24.0, HEADING_H), &c.fonts.body, theme::TEXT_DIM);
+    c.text(
+        strings::app_name(),
+        Rect::new(0.0, 0.0, w, TITLE_H),
+        &c.fonts.empty_name,
+        theme::TEXT,
+    );
+    c.text(
+        strings::text(strings::Key::ContinueWatching),
+        Rect::new(12.0, HEADING_Y, w - 24.0, HEADING_H),
+        &c.fonts.body,
+        theme::TEXT_DIM,
+    );
     for (widget, entry) in widgets.iter().skip(1).zip(entries) {
         let r = widget.rect;
-        c.fill_rrect(r, 6.0, if widget.pressed { theme::PRESSED_BG } else { theme::BUTTON_BG });
+        c.fill_rrect(
+            r,
+            6.0,
+            if widget.pressed {
+                theme::PRESSED_BG
+            } else {
+                theme::BUTTON_BG
+            },
+        );
         if widget.focused {
             c.stroke_rrect(r, 6.0, 1.5, theme::FOCUS_RING);
         }
@@ -127,19 +185,29 @@ pub fn draw_recent(
         let thumb = Rect::new(r.x + 4.0, r.y + 3.0, thumb_h * 16.0 / 9.0, thumb_h);
         c.fill_rrect(thumb, 4.0, theme::THUMB_PLACEHOLDER);
         if let Some(image) = images.get(&thumb_key(entry)) {
-            let bitmap = gfx.bitmap_from_bgra(image.width, image.height, &image.bgra, image.width * 4)?;
+            let bitmap =
+                gfx.bitmap_from_bgra(image.width, image.height, &image.bgra, image.width * 4)?;
             c.draw_bitmap_rounded(&bitmap, image.width as f32, image.height as f32, thumb, 4.0)?;
         }
         let x = thumb.right() + 10.0;
         let width = (r.right() - x - 10.0).max(1.0);
         if let Kind::Label { text, .. } = &widget.kind {
-            c.text(text, Rect::new(x, r.y, width, (r.h - 4.0).max(1.0)), &c.fonts.body, theme::TEXT);
+            c.text(
+                text,
+                Rect::new(x, r.y, width, (r.h - 4.0).max(1.0)),
+                &c.fonts.body,
+                theme::TEXT,
+            );
         }
         let bar = Rect::new(x, r.y + r.h - 5.0, width, 2.0);
         c.fill_rrect(bar, 1.0, theme::SLIDER_REST);
         let fraction = progress(entry);
         if fraction > 0.0 {
-            c.fill_rrect(Rect::new(bar.x, bar.y, bar.w * fraction, bar.h), 1.0, theme::WARM);
+            c.fill_rrect(
+                Rect::new(bar.x, bar.y, bar.w * fraction, bar.h),
+                1.0,
+                theme::WARM,
+            );
         }
     }
     draw_widget(c, &widgets[0])

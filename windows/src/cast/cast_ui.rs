@@ -16,10 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::app::{App, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
 use crate::controls::osd::Osd;
 
-use crate::cast::{self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Notice, Phase, notice_key, phase_key};
+use crate::cast::{
+    self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Notice, Phase, notice_key,
+    phase_key,
+};
 use crate::input::{self, Command};
-use crate::menus::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::media_session::smtc::MediaKey;
+use crate::menus::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::strings::{self, Key};
 use crate::theme;
 
@@ -64,7 +67,11 @@ impl App {
 
     /// Duration the bar shows: the TV's while casting.
     pub(crate) fn view_duration(&self) -> f64 {
-        self.cast.active.as_ref().and_then(|a| a.machine.duration()).unwrap_or(self.st.duration)
+        self.cast
+            .active
+            .as_ref()
+            .and_then(|a| a.machine.duration())
+            .unwrap_or(self.st.duration)
     }
 
     // ------------------------------------------------------------------ search
@@ -90,7 +97,11 @@ impl App {
         if self.opts.measure {
             return;
         }
-        if cast::spawn_search(&self.events, &self.cast.searching, self.settings.cast_known_tvs.clone()) {
+        if cast::spawn_search(
+            &self.events,
+            &self.cast.searching,
+            self.settings.cast_known_tvs.clone(),
+        ) {
             self.cast.last_search = Some(Instant::now());
         }
     }
@@ -100,7 +111,11 @@ impl App {
         if self.cast_active() {
             return;
         }
-        let age = if from_button { BUTTON_SEARCH_AGE } else { MENU_SEARCH_AGE };
+        let age = if from_button {
+            BUTTON_SEARCH_AGE
+        } else {
+            MENU_SEARCH_AGE
+        };
         if self.cast.last_search.is_none_or(|t| t.elapsed() >= age) {
             self.search_for_tvs();
         }
@@ -111,10 +126,18 @@ impl App {
             .cast
             .devices
             .iter()
-            .map(|k| CastDeviceItem { id: k.id, name: k.device.name.clone(), model: k.device.model.clone() })
+            .map(|k| CastDeviceItem {
+                id: k.id,
+                name: k.device.name.clone(),
+                model: k.device.model.clone(),
+            })
             .collect();
         devices.sort_by_key(|d| d.name.to_lowercase());
-        CastMenu { devices, casting: self.cast_active(), searching: self.cast.is_searching() }
+        CastMenu {
+            devices,
+            casting: self.cast_active(),
+            searching: self.cast.is_searching(),
+        }
     }
 
     /// The entry that keeps the look of ASS subtitles: shown when the selected track is ASS/SSA and a TV
@@ -123,7 +146,9 @@ impl App {
         let ass = self.st.subtitle_track.is_some_and(|id| {
             self.info.as_ref().is_some_and(|info| {
                 info.tracks.iter().any(|t| {
-                    t.kind == TrackKind::Subtitle && t.id == id && matches!(t.codec.as_deref(), Some("ass" | "ssa"))
+                    t.kind == TrackKind::Subtitle
+                        && t.id == id
+                        && matches!(t.codec.as_deref(), Some("ass" | "ssa"))
                 })
             })
         });
@@ -138,7 +163,14 @@ impl App {
     /// The choice is kept for the session; while casting the TV plays again from where it is.
     pub(crate) fn toggle_keep_sub_style(&mut self) {
         self.cast.keep_sub_style = !self.cast.keep_sub_style;
-        log::info!("cast: keep the subtitle style {}", if self.cast.keep_sub_style { "on" } else { "off" });
+        log::info!(
+            "cast: keep the subtitle style {}",
+            if self.cast.keep_sub_style {
+                "on"
+            } else {
+                "off"
+            }
+        );
         self.cast_tracks_changed();
     }
 
@@ -158,8 +190,15 @@ impl App {
     pub(crate) fn cast_status_text(&self) -> String {
         match &self.cast.active {
             Some(a) => {
-                let state = strings::text(if a.leaving { Key::CastStateWaiting } else { phase_key(a.machine.phase()) });
-                strings::text_with(Key::CastStatus, &[("name", a.device.name.as_str()), ("state", state)])
+                let state = strings::text(if a.leaving {
+                    Key::CastStateWaiting
+                } else {
+                    phase_key(a.machine.phase())
+                });
+                strings::text_with(
+                    Key::CastStatus,
+                    &[("name", a.device.name.as_str()), ("state", state)],
+                )
             }
             None => String::new(),
         }
@@ -167,11 +206,21 @@ impl App {
 
     // ------------------------------------------------------------------ starting
 
-    fn cast_job(&self, active_id: u64, device: &cast::CastDevice, path: PathBuf, slot: &cast::ControllerSlot, cancel: &Arc<std::sync::atomic::AtomicBool>, start_at: f64) -> Option<CastJob> {
+    fn cast_job(
+        &self,
+        active_id: u64,
+        device: &cast::CastDevice,
+        path: PathBuf,
+        slot: &cast::ControllerSlot,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+        start_at: f64,
+    ) -> Option<CastJob> {
         let exe = std::env::current_exe().ok()?;
         let ffmpeg = exe.with_file_name("ffmpeg.exe");
         let title = match self.info.as_ref() {
-            Some(info) if self.win.audio => strings::audio_window_title(&self.title, info.artist.as_deref()),
+            Some(info) if self.win.audio => {
+                strings::audio_window_title(&self.title, info.artist.as_deref())
+            }
             _ => self.title.clone(),
         };
         Some(CastJob {
@@ -185,8 +234,12 @@ impl App {
             path,
             title,
             start_at,
-            prefs: CastPrefs { quality: self.settings.cast_quality, audio_track: self.st.audio_track, sub_track: self.st.subtitle_track,
-                keep_sub_style: self.cast.keep_sub_style },
+            prefs: CastPrefs {
+                quality: self.settings.cast_quality,
+                audio_track: self.st.audio_track,
+                sub_track: self.st.subtitle_track,
+                keep_sub_style: self.cast.keep_sub_style,
+            },
             events: Arc::clone(&self.events),
             slot: Arc::clone(slot),
             cancel: Arc::clone(cancel),
@@ -197,13 +250,37 @@ impl App {
         if self.cast_active() || !self.has_media || self.shutting_down {
             return;
         }
-        let Some(known) = self.cast.devices.iter().find(|k| k.id == device_id).cloned() else { return };
-        let Some(path) = self.info.as_ref().map(|i| PathBuf::from(&i.path)) else { return };
+        let Some(known) = self
+            .cast
+            .devices
+            .iter()
+            .find(|k| k.id == device_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(path) = self.info.as_ref().map(|i| PathBuf::from(&i.path)) else {
+            return;
+        };
         let id = self.cast.next_session;
         self.cast.next_session += 1;
         let machine = Machine::new(self.st.position, self.st.duration);
-        let active = Active::new(id, known.device.clone(), path.clone(), machine, self.st.volume.clamp(0.0, 100.0), self.st.paused);
-        let Some(job) = self.cast_job(id, &known.device, path, &active.slot, &active.cancel, self.st.position) else {
+        let active = Active::new(
+            id,
+            known.device.clone(),
+            path.clone(),
+            machine,
+            self.st.volume.clamp(0.0, 100.0),
+            self.st.paused,
+        );
+        let Some(job) = self.cast_job(
+            id,
+            &known.device,
+            path,
+            &active.slot,
+            &active.cancel,
+            self.st.position,
+        ) else {
             log::warn!("cast: cannot find the program folder");
             self.osd(Osd::error(Key::CastFailed));
             return;
@@ -213,7 +290,12 @@ impl App {
             self.osd(Osd::error(Key::CastFailed));
             return;
         }
-        log::info!("cast: starting on {} ({}) at {:.1} s", known.device.name, known.device.ip, self.st.position);
+        log::info!(
+            "cast: starting on {} ({}) at {:.1} s",
+            known.device.name,
+            known.device.ip,
+            self.st.position
+        );
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
         self.speech_cancel(false);
@@ -237,7 +319,9 @@ impl App {
 
     /// The user asks to stop: the TV is stopped on a worker and playback resumes here from where it was.
     pub(super) fn stop_cast(&mut self) {
-        let Some(active) = self.cast.active.as_mut() else { return };
+        let Some(active) = self.cast.active.as_mut() else {
+            return;
+        };
         if active.leaving {
             return;
         }
@@ -251,7 +335,9 @@ impl App {
 
     /// Leaves the cast mode. `stop_tv`: the TV still has to be stopped (on a worker).
     fn end_cast(&mut self, resume: Resume, notice: Option<Osd>, stop_tv: bool) {
-        let Some(active) = self.cast.active.take() else { return };
+        let Some(active) = self.cast.active.take() else {
+            return;
+        };
         // SAFETY: plain timer call on our own window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CAST_TICK);
@@ -259,7 +345,12 @@ impl App {
         }
         active.cancel.store(true, Ordering::SeqCst);
         if stop_tv {
-            cast::stop_in_background(cast::release_controller(&active.slot), &self.events, active.id, false);
+            cast::stop_in_background(
+                cast::release_controller(&active.slot),
+                &self.events,
+                active.id,
+                false,
+            );
         }
         log::info!("cast: left the cast mode ({resume:?})");
         match resume {
@@ -272,7 +363,8 @@ impl App {
             }
             Resume::Restore | Resume::NewFile => {
                 let paused = active.was_paused;
-                self.engine.run("resume after casting", move |p| p.set_paused(paused));
+                self.engine
+                    .run("resume after casting", move |p| p.set_paused(paused));
             }
         }
         // Dropping `active` here gives the PC back its permission to sleep.
@@ -296,7 +388,12 @@ impl App {
 
     /// A file finished loading: if it is not the one being cast, the cast is over.
     pub(crate) fn cast_file_loaded(&mut self, path: &str) {
-        if self.cast.active.as_ref().is_some_and(|a| a.path != std::path::Path::new(path)) {
+        if self
+            .cast
+            .active
+            .as_ref()
+            .is_some_and(|a| a.path != std::path::Path::new(path))
+        {
             self.cast_leave_for_new_file();
         }
     }
@@ -325,21 +422,30 @@ impl App {
                     self.save_settings();
                 }
                 let before = self.cast.devices.len();
-                cast::merge_devices(&mut self.cast.devices, found, now, &mut self.cast.next_device_id);
+                cast::merge_devices(
+                    &mut self.cast.devices,
+                    found,
+                    now,
+                    &mut self.cast.next_device_id,
+                );
                 if self.cast.devices.len() != before {
                     log::info!("cast: {} TV(s) known", self.cast.devices.len());
                 }
                 self.sync_bar();
             }
             CastEvent::Volume { id, volume } => {
-                let Some(active) = self.current_cast(id) else { return };
+                let Some(active) = self.current_cast(id) else {
+                    return;
+                };
                 if !active.leaving {
                     active.volume = f64::from(volume).min(100.0);
                     self.sync_bar();
                 }
             }
             CastEvent::Started { id, reasons } => {
-                let Some(active) = self.current_cast(id) else { return };
+                let Some(active) = self.current_cast(id) else {
+                    return;
+                };
                 active.machine.started(now);
                 active.started_once = true;
                 if let Some(notice) = cast::plan_notice(&reasons) {
@@ -348,12 +454,18 @@ impl App {
                 self.sync_bar();
             }
             CastEvent::Failed { id, failure } => {
-                let Some(active) = self.current_cast(id) else { return };
+                let Some(active) = self.current_cast(id) else {
+                    return;
+                };
                 if active.leaving {
                     // The user already stopped: the stop's own report ends the cast.
                     return;
                 }
-                let resume = if active.started_once { Resume::Pause(active.machine.position()) } else { Resume::Restore };
+                let resume = if active.started_once {
+                    Resume::Pause(active.machine.position())
+                } else {
+                    Resume::Restore
+                };
                 let notice = match failure {
                     Failure::FirewallDeclined => Some(Osd::error(Key::CastFirewallDeclined)),
                     Failure::FirewallError => Some(Osd::error(Key::CastFirewallFailed)),
@@ -364,7 +476,9 @@ impl App {
                 self.end_cast(resume, notice, true);
             }
             CastEvent::Tv { id, event } => {
-                let Some(active) = self.current_cast(id) else { return };
+                let Some(active) = self.current_cast(id) else {
+                    return;
+                };
                 if active.leaving {
                     return;
                 }
@@ -373,12 +487,22 @@ impl App {
                 self.sync_bar();
             }
             CastEvent::Stopped { id, position } => {
-                let Some(active) = self.current_cast(id) else { return };
+                let Some(active) = self.current_cast(id) else {
+                    return;
+                };
                 if active.leaving {
                     let pos = position.unwrap_or(active.machine.position());
                     // Playing again, unless it was paused here and the TV was not playing either.
                     let play = !active.was_paused || active.machine.phase() == Phase::Playing;
-                    self.end_cast(if play { Resume::Play(pos) } else { Resume::Pause(pos) }, None, false);
+                    self.end_cast(
+                        if play {
+                            Resume::Play(pos)
+                        } else {
+                            Resume::Pause(pos)
+                        },
+                        None,
+                        false,
+                    );
                 }
             }
         }
@@ -408,18 +532,38 @@ impl App {
 
     fn apply_cast_effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
-            let Some(active) = self.cast.active.as_ref() else { return };
+            let Some(active) = self.cast.active.as_ref() else {
+                return;
+            };
             let position = active.machine.position();
             let duration = active.machine.duration().unwrap_or(self.st.duration);
             match effect {
                 // Asking to accept is an instruction, the others say something does not work as it should.
-                Effect::Hint(Notice::AcceptHint) => self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG),
+                Effect::Hint(Notice::AcceptHint) => {
+                    self.osd_for(Key::CastHintAccept, theme::OSD_HOLD_LONG)
+                }
                 Effect::Hint(notice) => self.osd(Osd::warning(notice_key(notice))),
                 Effect::CommandFailed => self.osd(Osd::error(Key::CastCommandFailed)),
-                Effect::Leave(Leave::Ended) => self.end_cast(Resume::Pause((duration - 1.0).max(0.0)), Some(Key::CastEnded.into()), true),
-                Effect::Leave(Leave::StoppedOnTv) => self.end_cast(Resume::Pause(position), Some(Key::CastStoppedOnTv.into()), true),
-                Effect::Leave(Leave::Lost) => self.end_cast(Resume::Pause(position), Some(Osd::error(Key::CastLost)), true),
-                Effect::Leave(Leave::LoadFailed) => self.end_cast(Resume::Pause(position), Some(Osd::error(Key::CastFailed)), true),
+                Effect::Leave(Leave::Ended) => self.end_cast(
+                    Resume::Pause((duration - 1.0).max(0.0)),
+                    Some(Key::CastEnded.into()),
+                    true,
+                ),
+                Effect::Leave(Leave::StoppedOnTv) => self.end_cast(
+                    Resume::Pause(position),
+                    Some(Key::CastStoppedOnTv.into()),
+                    true,
+                ),
+                Effect::Leave(Leave::Lost) => self.end_cast(
+                    Resume::Pause(position),
+                    Some(Osd::error(Key::CastLost)),
+                    true,
+                ),
+                Effect::Leave(Leave::LoadFailed) => self.end_cast(
+                    Resume::Pause(position),
+                    Some(Osd::error(Key::CastFailed)),
+                    true,
+                ),
             }
         }
     }
@@ -434,7 +578,9 @@ impl App {
         match *cmd {
             Command::TogglePause => self.cast_toggle_pause(),
             Command::SeekSecs(s) => self.cast_seek_relative(s),
-            Command::SeekStep(d) => self.cast_seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
+            Command::SeekStep(d) => {
+                self.cast_seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
+            }
             Command::FrameOrMinute(d) => self.cast_seek_relative(f64::from(d) * 60.0),
             Command::VolumeStep(d) => {
                 let current = self.cast.active.as_ref().map_or(0.0, |a| a.volume);
@@ -442,7 +588,10 @@ impl App {
             }
             Command::ToggleMute => self.cast_toggle_mute(),
             // Speed and chapters do not exist on the TV.
-            Command::SpeedStep(_) | Command::SpeedReset | Command::NextChapter | Command::PreviousChapter => {}
+            Command::SpeedStep(_)
+            | Command::SpeedReset
+            | Command::NextChapter
+            | Command::PreviousChapter => {}
             _ => return false,
         }
         true
@@ -465,11 +614,16 @@ impl App {
     }
 
     fn cast_controller(&self) -> Option<Arc<lanterna_core::CastController>> {
-        self.cast.active.as_ref().and_then(|a| cast::controller_of(&a.slot))
+        self.cast
+            .active
+            .as_ref()
+            .and_then(|a| cast::controller_of(&a.slot))
     }
 
     fn cast_toggle_pause(&mut self) {
-        let Some(controller) = self.cast_controller() else { return };
+        let Some(controller) = self.cast_controller() else {
+            return;
+        };
         match self.cast.active.as_ref().map(|a| a.machine.phase()) {
             Some(Phase::Playing) => controller.pause(),
             Some(Phase::Paused) => controller.play(),
@@ -478,7 +632,9 @@ impl App {
     }
 
     fn cast_seek_relative(&mut self, secs: f64) {
-        let Some(active) = self.cast.active.as_ref() else { return };
+        let Some(active) = self.cast.active.as_ref() else {
+            return;
+        };
         let target = active.machine.position() + secs;
         self.cast_seek_to(target);
         self.osd(Osd::SeekOffset(secs));
@@ -486,9 +642,16 @@ impl App {
 
     /// Asks the TV to jump to `secs` (kept inside the file) and shows it at once.
     pub(crate) fn cast_seek_to(&mut self, secs: f64) {
-        let Some(controller) = self.cast_controller() else { return };
-        let Some(active) = self.cast.active.as_mut() else { return };
-        let end = active.machine.duration().map_or(f64::MAX, |d| (d - 1.0).max(0.0));
+        let Some(controller) = self.cast_controller() else {
+            return;
+        };
+        let Some(active) = self.cast.active.as_mut() else {
+            return;
+        };
+        let end = active
+            .machine
+            .duration()
+            .map_or(f64::MAX, |d| (d - 1.0).max(0.0));
         let target = secs.clamp(0.0, end);
         controller.seek(target);
         active.machine.set_position(target);
@@ -500,7 +663,9 @@ impl App {
     pub(crate) fn cast_set_volume(&mut self, v: f64) {
         let v = v.round().clamp(0.0, 100.0);
         let controller = self.cast_controller();
-        let Some(active) = self.cast.active.as_mut() else { return };
+        let Some(active) = self.cast.active.as_mut() else {
+            return;
+        };
         active.volume = v;
         if v > 0.0 {
             active.muted_from = None;
@@ -514,7 +679,9 @@ impl App {
 
     fn cast_toggle_mute(&mut self) {
         let controller = self.cast_controller();
-        let Some(active) = self.cast.active.as_mut() else { return };
+        let Some(active) = self.cast.active.as_mut() else {
+            return;
+        };
         let muted = active.muted_from.is_none();
         let target = if muted {
             active.muted_from = Some(active.volume.max(10.0));
@@ -547,7 +714,9 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CAST_RECAST);
         }
-        let Some(active) = self.cast.active.as_mut() else { return };
+        let Some(active) = self.cast.active.as_mut() else {
+            return;
+        };
         if active.leaving {
             return;
         }
@@ -556,8 +725,14 @@ impl App {
         if cast::controller_of(&active.slot).is_some() {
             active.machine.reload(Instant::now());
         }
-        let (id, device, path, slot, cancel, recasts) =
-            (active.id, active.device.clone(), active.path.clone(), Arc::clone(&active.slot), Arc::clone(&active.cancel), Arc::clone(&active.recasts));
+        let (id, device, path, slot, cancel, recasts) = (
+            active.id,
+            active.device.clone(),
+            active.path.clone(),
+            Arc::clone(&active.slot),
+            Arc::clone(&active.cancel),
+            Arc::clone(&active.recasts),
+        );
         if let Some(job) = self.cast_job(id, &device, path, &slot, &cancel, start_at) {
             log::info!("cast: tracks changed, casting again from {start_at:.1} s");
             recasts.request(job);

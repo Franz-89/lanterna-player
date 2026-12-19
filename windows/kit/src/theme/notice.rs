@@ -31,7 +31,11 @@ impl Severity {
 
     /// Width taken from the pill by the icon and the gap after it, in dip.
     pub fn icon_extent(self) -> f32 {
-        if self.has_icon() { theme::OSD_ICON + theme::OSD_ICON_GAP } else { 0.0 }
+        if self.has_icon() {
+            theme::OSD_ICON + theme::OSD_ICON_GAP
+        } else {
+            0.0
+        }
     }
 }
 

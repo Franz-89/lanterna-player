@@ -1,28 +1,34 @@
 //! Engine: installing and upgrading, with rollback of a failed swap.
 
+use crate::Engine;
+use crate::fs_ops::{Scratch, operation_lock, remove_dir};
+use crate::ownership;
+use crate::payload;
+use crate::payload::Manifest;
+use crate::registry;
+use crate::registry::{INNO_KEY, Removal};
 use crate::restart;
 use crate::self_delete;
-use crate::payload;
-use crate::ownership;
-use crate::registry;
-use crate::Engine;
+use crate::shortcut::Shortcut;
+use crate::win::notify_associations;
+use crate::win::random_id;
+use crate::{
+    InstallOptions, LINK, Layout, PLAYER, PROGRESS_INTERVAL, Progress, Swap, is_inside,
+    keep_or_remove, restore_old, rolled_back, swap_error, with_rollback,
+};
 use std::path::Path;
 use std::time::Instant;
 use std::{fs, io};
-use crate::fs_ops::{operation_lock, remove_dir, Scratch};
-use crate::payload::Manifest;
-use crate::registry::{INNO_KEY, Removal};
-use crate::win::notify_associations;
-use crate::win::random_id;
-use crate::shortcut::Shortcut;
-use crate::{InstallOptions, LINK, Layout, PLAYER, PROGRESS_INTERVAL, Progress, Swap, is_inside, keep_or_remove, restore_old, rolled_back, swap_error, with_rollback};
 
 impl Engine {
     pub fn install_silent(&self, data: &[u8], language: Option<&str>) -> io::Result<Manifest> {
         let _lock = operation_lock(&self.paths.temp_dir)?;
         let options = self.silent_options(language)?;
-        log::info!("Installer language: {}. Association language: {}.",
-            options.install.language, options.association_language);
+        log::info!(
+            "Installer language: {}. Association language: {}.",
+            options.install.language,
+            options.association_language
+        );
         self.install_locked(data, &options.install, false, &mut |_| {})
     }
 
@@ -30,16 +36,22 @@ impl Engine {
         self.install_with_progress(data, options, &mut |_| {})
     }
 
-    pub fn install_with_progress(&self, data: &[u8], options: &InstallOptions,
-        on_progress: &mut dyn FnMut(Progress)) -> io::Result<Manifest>
-    {
+    pub fn install_with_progress(
+        &self,
+        data: &[u8],
+        options: &InstallOptions,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<Manifest> {
         let _lock = operation_lock(&self.paths.temp_dir)?;
         self.install_locked(data, options, false, on_progress)
     }
 
-    pub(crate) fn install_interactive(&self, data: &[u8], options: &InstallOptions, on_progress: &mut dyn FnMut(Progress))
-        -> io::Result<Manifest>
-    {
+    pub(crate) fn install_interactive(
+        &self,
+        data: &[u8],
+        options: &InstallOptions,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<Manifest> {
         let _lock = operation_lock(&self.paths.temp_dir)?;
         self.install_locked(data, options, true, on_progress)
     }
@@ -48,10 +60,14 @@ impl Engine {
 
     fn apply_auto_update_preference(&self, enabled: bool) -> io::Result<()> {
         if let Some(mut settings) = self.app_settings()?
-            && settings.auto_update.is_some_and(|previous| previous != enabled)
+            && settings
+                .auto_update
+                .is_some_and(|previous| previous != enabled)
         {
             settings.auto_update = Some(enabled);
-            settings.save(&self.paths.settings_dir).map_err(io::Error::other)?;
+            settings
+                .save(&self.paths.settings_dir)
+                .map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -65,12 +81,20 @@ impl Engine {
 
     /// The point of no return: from here on a cancellation is refused. Fails when one was accepted first.
     pub(crate) fn commit(&self) -> io::Result<()> {
-        if self.cancel.commit() { Ok(()) } else { Err(self.cancel.consume()) }
+        if self.cancel.commit() {
+            Ok(())
+        } else {
+            Err(self.cancel.consume())
+        }
     }
 
     /// Closes a running Lanterna that uses the files the swap will replace. `on_progress` is called
     /// only before the swap; it must not panic.
-    pub(crate) fn close_running_app(&self, layout: &Layout, on_progress: &mut dyn FnMut(Progress)) -> io::Result<()> {
+    pub(crate) fn close_running_app(
+        &self,
+        layout: &Layout,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<()> {
         let dir = &self.paths.install_dir;
         let files = match layout {
             Layout::Absent => return Ok(()),
@@ -78,16 +102,31 @@ impl Engine {
             Layout::Shared { known, .. } => restart::replaceable_files(dir, Some(known))?,
         };
         // Nothing outside the install folder is ever registered.
-        if let Some(outside) = files.iter().find(|file| !is_inside(file, dir).unwrap_or(false)) {
-            return Err(io::Error::other(format!("{} is outside the install folder", outside.display())));
+        if let Some(outside) = files
+            .iter()
+            .find(|file| !is_inside(file, dir).unwrap_or(false))
+        {
+            return Err(io::Error::other(format!(
+                "{} is outside the install folder",
+                outside.display()
+            )));
         }
-        restart::close_users(&files, &dir.join(PLAYER), self.close_timeout, &mut || on_progress(Progress::ClosingApp),
-            || self.check_cancelled())
+        restart::close_users(
+            &files,
+            &dir.join(PLAYER),
+            self.close_timeout,
+            &mut || on_progress(Progress::ClosingApp),
+            || self.check_cancelled(),
+        )
     }
 
-    fn install_locked(&self, data: &[u8], options: &InstallOptions, interactive: bool, on_progress: &mut dyn FnMut(Progress))
-        -> io::Result<Manifest>
-    {
+    fn install_locked(
+        &self,
+        data: &[u8],
+        options: &InstallOptions,
+        interactive: bool,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> io::Result<Manifest> {
         self.cancel.begin();
         // Before anything is renamed: the updater starts this process with the install folder as its
         // working folder, and that open handle would block the swap and the removal of the old files.
@@ -111,7 +150,11 @@ impl Engine {
         let files = ownership::write_manifest(stage.path(), &manifest)?;
         let layout = self.inspect_install_dir(&files)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
-        let desktop = Shortcut::prepare(self.paths.desktop_dir.join(LINK), dir, options.desktop_shortcut)?;
+        let desktop = Shortcut::prepare(
+            self.paths.desktop_dir.join(LINK),
+            dir,
+            options.desktop_shortcut,
+        )?;
 
         self.check_cancelled()?;
         self.close_running_app(&layout, on_progress)?;
@@ -134,22 +177,29 @@ impl Engine {
             }
             Ok(())
         };
-        if let Err((error, published_restored)) = self.publish(&entries, [&start, &desktop], finalize) {
-            return Err(with_rollback(error, self.roll_back(swap) & published_restored));
+        if let Err((error, published_restored)) =
+            self.publish(&entries, [&start, &desktop], finalize)
+        {
+            return Err(with_rollback(
+                error,
+                self.roll_back(swap) & published_restored,
+            ));
         }
         if let Swap::Shared { old_known, .. } = &swap {
             ownership::prune_empty(dir, old_known);
         }
 
-        if retire_inno
-            && let Err(error) = self.registry.remove(&Removal::Tree(INNO_KEY.into()))
-        {
+        if retire_inno && let Err(error) = self.registry.remove(&Removal::Tree(INNO_KEY.into())) {
             log::warn!("Could not remove the previous Inno Setup uninstall entry: {error}");
         }
 
         self.clean_old();
         notify_associations(&self.registry);
-        log::info!("Installed Lanterna {} at {}", manifest.version, dir.display());
+        log::info!(
+            "Installed Lanterna {} at {}",
+            manifest.version,
+            dir.display()
+        );
         Ok(manifest)
     }
 
@@ -162,13 +212,17 @@ impl Engine {
             Layout::Absent | Layout::Whole => {
                 let old = if matches!(layout, Layout::Whole) {
                     let from = parent.join(format!("{name}.old-{}", random_id()?));
-                    fs::rename(dir, &from).map_err(|error| with_rollback(swap_error(dir, error), true))?;
+                    fs::rename(dir, &from)
+                        .map_err(|error| with_rollback(swap_error(dir, error), true))?;
                     Some(from)
                 } else {
                     None
                 };
                 if let Err(error) = fs::rename(stage, dir) {
-                    return Err(with_rollback(swap_error(dir, error), restore_old(dir, old.as_deref())));
+                    return Err(with_rollback(
+                        swap_error(dir, error),
+                        restore_old(dir, old.as_deref()),
+                    ));
                 }
                 Ok(Swap::Whole { old })
             }
@@ -177,16 +231,27 @@ impl Engine {
                     let target = dir.join(rel);
                     ownership::check_ancestors(dir, &target)?;
                     if fs::symlink_metadata(&target).is_ok() && !owned.contains(rel) {
-                        return Err(io::Error::new(io::ErrorKind::AlreadyExists,
-                            format!("{} already exists and is not part of Lanterna", target.display())));
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            format!(
+                                "{} already exists and is not part of Lanterna",
+                                target.display()
+                            ),
+                        ));
                     }
                 }
                 let backup = parent.join(format!("{name}.old-{}", random_id()?));
                 fs::create_dir(&backup)?;
                 let failed = parent.join(format!("{name}.failed-{}", random_id()?));
-                let retired = ownership::retire(dir, &backup, &known).map_err(|error| swap_error(dir, error))?;
+                let retired = ownership::retire(dir, &backup, &known)
+                    .map_err(|error| swap_error(dir, error))?;
                 match ownership::place(stage, dir, files, &failed) {
-                    Ok(placed) => Ok(Swap::Shared { backup, retired, placed, old_known: known }),
+                    Ok(placed) => Ok(Swap::Shared {
+                        backup,
+                        retired,
+                        placed,
+                        old_known: known,
+                    }),
                     Err(error) => {
                         let restored = keep_or_remove(&retired, &backup) & rolled_back(&error);
                         let _ = remove_dir(&failed);
@@ -208,17 +273,28 @@ impl Engine {
                     Ok(failed) => {
                         let restored = restore_old(dir, old.as_deref());
                         if let Err(error) = remove_dir(&failed) {
-                            log::warn!("Could not remove the failed installation {}: {error}", failed.display());
+                            log::warn!(
+                                "Could not remove the failed installation {}: {error}",
+                                failed.display()
+                            );
                         }
                         restored
                     }
                     Err(error) => {
-                        log::error!("Could not move the failed installation away from {}: {error}", dir.display());
+                        log::error!(
+                            "Could not move the failed installation away from {}: {error}",
+                            dir.display()
+                        );
                         false
                     }
                 }
             }
-            Swap::Shared { backup, retired, placed, .. } => {
+            Swap::Shared {
+                backup,
+                retired,
+                placed,
+                ..
+            } => {
                 let failed = random_id().map(|id| parent.join(format!("{name}.failed-{id}")));
                 if let Ok(failed) = failed {
                     let restored = placed.rollback(&failed) & keep_or_remove(&retired, &backup);
@@ -232,17 +308,26 @@ impl Engine {
         }
     }
 
-    fn publish(&self, entries: &[registry::Entry], shortcuts: [&Shortcut; 2], finalize: impl FnOnce() -> io::Result<()>)
-        -> Result<(), (io::Error, bool)>
-    {
+    fn publish(
+        &self,
+        entries: &[registry::Entry],
+        shortcuts: [&Shortcut; 2],
+        finalize: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), (io::Error, bool)> {
         for (index, shortcut) in shortcuts.iter().enumerate() {
             if let Err(error) = shortcut.apply() {
-                let restored = shortcuts[..index].iter().rev().fold(true, |all, applied| applied.restore() & all);
+                let restored = shortcuts[..index]
+                    .iter()
+                    .rev()
+                    .fold(true, |all, applied| applied.restore() & all);
                 return Err((error, restored));
             }
         }
         if let Err((error, registry_restored)) = self.registry.register(entries, finalize) {
-            let restored = shortcuts.into_iter().rev().fold(registry_restored, |all, shortcut| shortcut.restore() & all);
+            let restored = shortcuts
+                .into_iter()
+                .rev()
+                .fold(registry_restored, |all, shortcut| shortcut.restore() & all);
             return Err((error, restored));
         }
         Ok(())

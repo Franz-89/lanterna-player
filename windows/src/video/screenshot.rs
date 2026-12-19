@@ -1,13 +1,13 @@
 //! Saving a screenshot of the video.
 
-use std::path::PathBuf;
-use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_name};
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use crate::controls::osd::Osd;
 use crate::app::App;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use crate::controls::osd::Osd;
 use crate::strings::{self, Key};
+use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_name};
+use std::path::PathBuf;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
 impl App {
     pub(crate) fn screenshot(&mut self) {
@@ -18,19 +18,32 @@ impl App {
             self.osd(Osd::error(Key::ScreenshotFailed));
             return;
         };
-        let name = screenshot_name(&self.title, strings::app_name(), &local_timestamp(), ScreenshotNamePolicy::WINDOWS_LINUX);
+        let name = screenshot_name(
+            &self.title,
+            strings::app_name(),
+            &local_timestamp(),
+            ScreenshotNamePolicy::WINDOWS_LINUX,
+        );
         let path = dir.join(name);
-        self.engine.run_notify("screenshot", Key::ScreenshotSaved, Key::ScreenshotFailed, move |p| {
-            std::fs::create_dir_all(&dir)?;
-            p.screenshot(&path)
-        });
+        self.engine.run_notify(
+            "screenshot",
+            Key::ScreenshotSaved,
+            Key::ScreenshotFailed,
+            move |p| {
+                std::fs::create_dir_all(&dir)?;
+                p.screenshot(&path)
+            },
+        );
     }
 }
 
 fn local_timestamp() -> String {
     // SAFETY: no arguments; returns a plain struct.
     let t = unsafe { GetLocalTime() };
-    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    format!(
+        "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
 }
 
 /// `Pictures\Lanterna`, where screenshots go.

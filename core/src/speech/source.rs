@@ -28,14 +28,30 @@ pub fn track_source(track: &SubtitleStream) -> Result<TrackSource, String> {
         return Err("the subtitles are pictures".into());
     }
     if track.external {
-        let path = track.external_path.clone().ok_or("the external subtitle has no file name")?;
-        return Ok(if track.codec == SubCodec::Srt { TrackSource::Srt(path) } else { TrackSource::Convert(path) });
+        let path = track
+            .external_path
+            .clone()
+            .ok_or("the external subtitle has no file name")?;
+        return Ok(if track.codec == SubCodec::Srt {
+            TrackSource::Srt(path)
+        } else {
+            TrackSource::Convert(path)
+        });
     }
-    Ok(TrackSource::Embedded { ff_index: track.ff_index.ok_or("the subtitle track has no stream index")? })
+    Ok(TrackSource::Embedded {
+        ff_index: track
+            .ff_index
+            .ok_or("the subtitle track has no stream index")?,
+    })
 }
 
 /// Reads the cues of a track. Blocks while ffmpeg converts; call it from a worker thread.
-pub fn load_cues(ffmpeg: &Path, media: &Path, source: &TrackSource, timeout: Duration) -> Result<Vec<Cue>, String> {
+pub fn load_cues(
+    ffmpeg: &Path,
+    media: &Path,
+    source: &TrackSource,
+    timeout: Duration,
+) -> Result<Vec<Cue>, String> {
     load_cues_cancellable(ffmpeg, media, source, timeout, &AtomicBool::new(false))
 }
 
@@ -43,19 +59,39 @@ pub fn load_cues(ffmpeg: &Path, media: &Path, source: &TrackSource, timeout: Dur
 pub const CANCELLED: &str = crate::cast::controller::CANCELLED;
 
 /// Like [`load_cues`]; ffmpeg is killed as soon as `stop` is set and the error is [`CANCELLED`].
-pub fn load_cues_cancellable(ffmpeg: &Path, media: &Path, source: &TrackSource, timeout: Duration, stop: &AtomicBool) -> Result<Vec<Cue>, String> {
-    let base = |input: &Path| -> Vec<OsString> { ["-nostdin", "-v", "error", "-i"].iter().map(OsString::from).chain([input.as_os_str().to_owned()]).collect() };
+pub fn load_cues_cancellable(
+    ffmpeg: &Path,
+    media: &Path,
+    source: &TrackSource,
+    timeout: Duration,
+    stop: &AtomicBool,
+) -> Result<Vec<Cue>, String> {
+    let base = |input: &Path| -> Vec<OsString> {
+        ["-nostdin", "-v", "error", "-i"]
+            .iter()
+            .map(OsString::from)
+            .chain([input.as_os_str().to_owned()])
+            .collect()
+    };
     let bytes = match source {
-        TrackSource::Srt(path) => decode_srt(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?),
+        TrackSource::Srt(path) => {
+            decode_srt(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
+        }
         TrackSource::Convert(path) => {
             let mut args = base(path);
             args.extend(["-f", "srt", "pipe:1"].map(OsString::from));
             run_capture_cancellable(ffmpeg, &args, timeout, stop)?
         }
-        TrackSource::Embedded { ff_index } => run_capture_cancellable(ffmpeg, &extract_srt_args(media, *ff_index), timeout, stop)?,
+        TrackSource::Embedded { ff_index } => {
+            run_capture_cancellable(ffmpeg, &extract_srt_args(media, *ff_index), timeout, stop)?
+        }
     };
     let cues = srt::parse(&String::from_utf8_lossy(&bytes));
-    if cues.is_empty() { Err("the subtitle has no text".into()) } else { Ok(cues) }
+    if cues.is_empty() {
+        Err("the subtitle has no text".into())
+    } else {
+        Ok(cues)
+    }
 }
 
 /// Index among the file's own audio streams (what ffmpeg's `0:a:N` counts) of the mpv audio track
@@ -173,9 +209,7 @@ pub fn translate_avail(
         return TranslateAvail::Pictures;
     }
     match spoken.filter(|l| !l.trim().is_empty()) {
-        Some(lang) if super::lang::is_same_language(lang, target) => {
-            TranslateAvail::SameLanguage
-        }
+        Some(lang) if super::lang::is_same_language(lang, target) => TranslateAvail::SameLanguage,
         _ => TranslateAvail::Ready,
     }
 }
@@ -208,7 +242,11 @@ pub fn external_file_tag(path: &Path) -> String {
 /// told by its index in the file, an external file by its path, size and modification time.
 pub fn resolve_track_source(player: &Player, id: i64) -> Result<(TrackSource, String), String> {
     let media = player.cast_media().map_err(|e| e.to_string())?;
-    let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
+    let stream = media
+        .subtitles
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or("the subtitle track is gone")?;
     let source = track_source(stream)?;
     let tag = match &source {
         TrackSource::Embedded { ff_index } => format!("e{ff_index}"),

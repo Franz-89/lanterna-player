@@ -7,12 +7,18 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, WAIT_FAILED};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
+    IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::NetworkManagement::WindowsFirewall::{INetFwPolicy2, INetFwRule, NetFwPolicy2};
 use windows::Win32::Networking::NetworkListManager::{INetworkListManager, NetworkListManager};
-use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch};
+use windows::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
+    CoInitializeEx, CoUninitialize, IDispatch,
+};
 use windows::Win32::System::Ole::IEnumVARIANT;
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::System::Variant::{VARIANT, VariantClear};
@@ -61,7 +67,9 @@ pub struct RuleInfo {
 /// True when the enabled inbound allow rules for `exe` cover TCP and UDP on at least one profile of
 /// `needed`, and no enabled inbound block rule for `exe` covers `needed` (blocks win in Windows).
 pub fn rules_allow(rules: &[RuleInfo], exe: &str, needed: i32) -> bool {
-    let mine = |r: &&RuleInfo| r.enabled && r.inbound && r.app_path.eq_ignore_ascii_case(exe) && r.profiles & needed != 0;
+    let mine = |r: &&RuleInfo| {
+        r.enabled && r.inbound && r.app_path.eq_ignore_ascii_case(exe) && r.profiles & needed != 0
+    };
     if rules.iter().filter(mine).any(|r| !r.allow) {
         return false;
     }
@@ -84,7 +92,10 @@ fn add_rule_arguments(exe: &str) -> Result<String, String> {
 }
 
 /// The netsh command that removes our rule (for the uninstaller; needs elevation, not run here).
-#[allow(dead_code, reason = "documents the command the uninstaller runs; covered by a test")]
+#[allow(
+    dead_code,
+    reason = "documents the command the uninstaller runs; covered by a test"
+)]
 pub fn remove_rule_command() -> String {
     format!("netsh advfirewall firewall delete rule name=\"{RULE_NAME}\"")
 }
@@ -92,7 +103,8 @@ pub fn remove_rule_command() -> String {
 /// Adds the allow rule behind a single UAC prompt. `Ok(false)` when the user declined the prompt.
 pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
     let exe = exe.to_string_lossy();
-    let args = add_rule_arguments(&exe).map_err(|m| windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, m))?;
+    let args = add_rule_arguments(&exe)
+        .map_err(|m| windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, m))?;
     let verb = wide("runas");
     let file = wide("cmd.exe");
     let params = wide(&args);
@@ -115,7 +127,10 @@ pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
     }
     let process = info.hProcess;
     if process.is_invalid() {
-        return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "no process handle from ShellExecuteEx"));
+        return Err(windows::core::Error::new(
+            windows::Win32::Foundation::E_FAIL,
+            "no process handle from ShellExecuteEx",
+        ));
     }
     // SAFETY: `process` is a valid handle owned by us (SEE_MASK_NOCLOSEPROCESS); closed below.
     let result = unsafe {
@@ -123,12 +138,19 @@ pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
         let mut code = 1u32;
         let got = waited != WAIT_FAILED && GetExitCodeProcess(process, &mut code).is_ok();
         let _ = CloseHandle(process);
-        if got { Ok(code) } else { Err(windows::core::Error::from_thread()) }
+        if got {
+            Ok(code)
+        } else {
+            Err(windows::core::Error::from_thread())
+        }
     }?;
     if result == 0 {
         Ok(true)
     } else {
-        Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("netsh failed with exit code {result}")))
+        Err(windows::core::Error::new(
+            windows::Win32::Foundation::E_FAIL,
+            format!("netsh failed with exit code {result}"),
+        ))
     }
 }
 
@@ -147,7 +169,11 @@ pub fn status(exe: &Path, local_ip: Option<IpAddr>) -> FirewallStatus {
 
 unsafe fn status_inner(exe: &str, local_ip: Option<IpAddr>) -> FirewallStatus {
     let result: windows::core::Result<FirewallStatus> = (|| unsafe {
-        let policy: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)?;
+        let policy: INetFwPolicy2 = CoCreateInstance(
+            &NetFwPolicy2,
+            None,
+            CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
+        )?;
         let current = policy.CurrentProfileTypes()?;
         let category = local_ip.and_then(network_category);
         let needed = match category {
@@ -159,7 +185,14 @@ unsafe fn status_inner(exe: &str, local_ip: Option<IpAddr>) -> FirewallStatus {
         let any_enabled = [PROFILE_DOMAIN, PROFILE_PRIVATE, PROFILE_PUBLIC]
             .into_iter()
             .filter(|p| needed & p != 0)
-            .any(|p| policy.get_FirewallEnabled(windows::Win32::NetworkManagement::WindowsFirewall::NET_FW_PROFILE_TYPE2(p)).map(|b| b.as_bool()).unwrap_or(true));
+            .any(|p| {
+                policy
+                    .get_FirewallEnabled(
+                        windows::Win32::NetworkManagement::WindowsFirewall::NET_FW_PROFILE_TYPE2(p),
+                    )
+                    .map(|b| b.as_bool())
+                    .unwrap_or(true)
+            });
         if !any_enabled {
             return Ok(FirewallStatus::Allowed);
         }
@@ -187,10 +220,15 @@ unsafe fn read_rules(policy: &INetFwPolicy2, exe: &str) -> windows::core::Result
             if fetched == 0 {
                 break;
             }
-            let dispatch: Option<IDispatch> = (*item[0].Anonymous.Anonymous.Anonymous.pdispVal).clone();
+            let dispatch: Option<IDispatch> =
+                (*item[0].Anonymous.Anonymous.Anonymous.pdispVal).clone();
             let _ = VariantClear(&mut item[0]);
-            let Some(rule) = dispatch.and_then(|d| d.cast::<INetFwRule>().ok()) else { continue };
-            let Ok(app) = rule.ApplicationName() else { continue };
+            let Some(rule) = dispatch.and_then(|d| d.cast::<INetFwRule>().ok()) else {
+                continue;
+            };
+            let Ok(app) = rule.ApplicationName() else {
+                continue;
+            };
             let app = String::from_utf16_lossy(&app);
             if !app.eq_ignore_ascii_case(exe) {
                 continue;
@@ -220,7 +258,12 @@ fn network_category(ip: IpAddr) -> Option<NetCategory> {
     let adapter = adapter_guid(ip)?;
     // SAFETY: plain COM calls on interfaces we own.
     unsafe {
-        let manager: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER).ok()?;
+        let manager: INetworkListManager = CoCreateInstance(
+            &NetworkListManager,
+            None,
+            CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
+        )
+        .ok()?;
         let connections = manager.GetNetworkConnections().ok()?;
         loop {
             let mut slot = [None];
@@ -253,7 +296,8 @@ fn adapter_guid(ip: IpAddr) -> Option<GUID> {
         buf = vec![0u64; (size as usize).div_ceil(8)];
         let head = buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
         // SAFETY: `buf` is at least `size` bytes and 8-aligned.
-        let rc = unsafe { GetAdaptersAddresses(family.0 as u32, flags, None, Some(head), &mut size) };
+        let rc =
+            unsafe { GetAdaptersAddresses(family.0 as u32, flags, None, Some(head), &mut size) };
         match rc {
             0 => break,
             111 => continue, // ERROR_BUFFER_OVERFLOW: `size` now holds the needed length
@@ -280,12 +324,22 @@ fn adapter_guid(ip: IpAddr) -> Option<GUID> {
     None
 }
 
-unsafe fn sockaddr_ip(sock: *const windows::Win32::Networking::WinSock::SOCKADDR) -> Option<IpAddr> {
+unsafe fn sockaddr_ip(
+    sock: *const windows::Win32::Networking::WinSock::SOCKADDR,
+) -> Option<IpAddr> {
     // SAFETY: the family field decides which concrete sockaddr the pointer refers to.
     unsafe {
         match (*sock).sa_family {
-            f if f == AF_INET => Some(IpAddr::from((*sock.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr.to_ne_bytes())),
-            f if f == AF_INET6 => Some(IpAddr::from((*sock.cast::<SOCKADDR_IN6>()).sin6_addr.u.Byte)),
+            f if f == AF_INET => Some(IpAddr::from(
+                (*sock.cast::<SOCKADDR_IN>())
+                    .sin_addr
+                    .S_un
+                    .S_addr
+                    .to_ne_bytes(),
+            )),
+            f if f == AF_INET6 => Some(IpAddr::from(
+                (*sock.cast::<SOCKADDR_IN6>()).sin6_addr.u.Byte,
+            )),
             _ => None,
         }
     }

@@ -12,10 +12,16 @@ fn playing_machine(t: Instant) -> Machine {
 fn a_new_session_connects_then_waits_then_plays() {
     let t = Instant::now();
     let mut m = Machine::new(12.0, 100.0);
-    assert_eq!((m.phase(), m.position(), m.duration()), (Phase::Connecting, 12.0, Some(100.0)));
+    assert_eq!(
+        (m.phase(), m.position(), m.duration()),
+        (Phase::Connecting, 12.0, Some(100.0))
+    );
     m.started(t);
     assert_eq!(m.phase(), Phase::Waiting);
-    assert!(m.on_tv(Tv::State(TransportState::Transitioning), t).is_empty());
+    assert!(
+        m.on_tv(Tv::State(TransportState::Transitioning), t)
+            .is_empty()
+    );
     assert_eq!(m.phase(), Phase::Waiting);
     m.on_tv(Tv::State(TransportState::Playing), t);
     assert_eq!(m.phase(), Phase::Playing);
@@ -30,13 +36,25 @@ fn four_seconds_of_transitioning_after_the_load_ask_to_accept_once() {
     let t = Instant::now();
     let mut m = Machine::new(0.0, 100.0);
     m.started(t);
-    m.on_tv(Tv::State(TransportState::Transitioning), t + Duration::from_millis(500));
+    m.on_tv(
+        Tv::State(TransportState::Transitioning),
+        t + Duration::from_millis(500),
+    );
     assert!(m.tick(t + Duration::from_secs(3)).is_empty());
-    assert_eq!(m.tick(t + Duration::from_secs(4)), vec![Effect::Hint(Notice::AcceptHint)]);
+    assert_eq!(
+        m.tick(t + Duration::from_secs(4)),
+        vec![Effect::Hint(Notice::AcceptHint)]
+    );
     assert!(m.tick(t + Duration::from_secs(5)).is_empty(), "only once");
     // Once playing, a later transition (a seek) does not bring the hint back.
-    m.on_tv(Tv::State(TransportState::Playing), t + Duration::from_secs(6));
-    m.on_tv(Tv::State(TransportState::Transitioning), t + Duration::from_secs(10));
+    m.on_tv(
+        Tv::State(TransportState::Playing),
+        t + Duration::from_secs(6),
+    );
+    m.on_tv(
+        Tv::State(TransportState::Transitioning),
+        t + Duration::from_secs(10),
+    );
     assert!(m.tick(t + Duration::from_secs(20)).is_empty());
 }
 
@@ -45,7 +63,10 @@ fn no_hint_when_the_tv_starts_in_time() {
     let t = Instant::now();
     let mut m = Machine::new(0.0, 100.0);
     m.started(t);
-    m.on_tv(Tv::State(TransportState::Playing), t + Duration::from_secs(2));
+    m.on_tv(
+        Tv::State(TransportState::Playing),
+        t + Duration::from_secs(2),
+    );
     assert!(m.tick(t + Duration::from_secs(10)).is_empty());
 }
 
@@ -54,8 +75,14 @@ fn stopped_near_the_end_after_playing_leaves_as_ended() {
     let t = Instant::now();
     let mut m = playing_machine(t);
     m.on_tv(Tv::Position(Some(98.0), Some(100.0)), t);
-    assert_eq!(m.on_tv(Tv::State(TransportState::Stopped), t), vec![Effect::Leave(Leave::Ended)]);
-    assert!(m.on_tv(Tv::State(TransportState::NoMedia), t).is_empty(), "leaves once");
+    assert_eq!(
+        m.on_tv(Tv::State(TransportState::Stopped), t),
+        vec![Effect::Leave(Leave::Ended)]
+    );
+    assert!(
+        m.on_tv(Tv::State(TransportState::NoMedia), t).is_empty(),
+        "leaves once"
+    );
     assert!(m.tick(t + Duration::from_secs(10)).is_empty());
 }
 
@@ -67,11 +94,20 @@ fn stopped_in_the_middle_leaves_only_if_it_lasts() {
     assert!(m.on_tv(Tv::State(TransportState::Stopped), t).is_empty());
     assert!(m.tick(t + Duration::from_secs(1)).is_empty());
     // A seek went through the stopped state and the TV plays again.
-    m.on_tv(Tv::State(TransportState::Playing), t + Duration::from_millis(1500));
+    m.on_tv(
+        Tv::State(TransportState::Playing),
+        t + Duration::from_millis(1500),
+    );
     assert!(m.tick(t + Duration::from_secs(5)).is_empty());
     // This time it stays stopped.
-    m.on_tv(Tv::State(TransportState::Stopped), t + Duration::from_secs(6));
-    assert_eq!(m.tick(t + Duration::from_secs(8)), vec![Effect::Leave(Leave::StoppedOnTv)]);
+    m.on_tv(
+        Tv::State(TransportState::Stopped),
+        t + Duration::from_secs(6),
+    );
+    assert_eq!(
+        m.tick(t + Duration::from_secs(8)),
+        vec![Effect::Leave(Leave::StoppedOnTv)]
+    );
 }
 
 #[test]
@@ -80,8 +116,18 @@ fn the_stop_of_a_reload_is_not_the_end() {
     let mut m = playing_machine(t);
     m.on_tv(Tv::Position(Some(99.0), Some(100.0)), t);
     m.reload(t + Duration::from_secs(1)); // another audio track: the TV stops and loads again
-    assert!(m.on_tv(Tv::State(TransportState::Stopped), t + Duration::from_secs(1)).is_empty());
-    assert!(m.tick(t + Duration::from_secs(9)).iter().all(|e| !matches!(e, Effect::Leave(_))));
+    assert!(
+        m.on_tv(
+            Tv::State(TransportState::Stopped),
+            t + Duration::from_secs(1)
+        )
+        .is_empty()
+    );
+    assert!(
+        m.tick(t + Duration::from_secs(9))
+            .iter()
+            .all(|e| !matches!(e, Effect::Leave(_)))
+    );
 }
 
 #[test]
@@ -93,10 +139,19 @@ fn a_late_started_does_not_undo_what_the_tv_already_reported() {
     m.on_tv(Tv::State(TransportState::Playing), t);
     m.started(t + Duration::from_secs(1));
     assert_eq!(m.phase(), Phase::Playing);
-    assert!(m.tick(t + Duration::from_secs(30)).is_empty(), "no accept hint for a TV that plays");
+    assert!(
+        m.tick(t + Duration::from_secs(30)).is_empty(),
+        "no accept hint for a TV that plays"
+    );
     // A stop on the TV remote is still noticed.
-    m.on_tv(Tv::State(TransportState::Stopped), t + Duration::from_secs(31));
-    assert_eq!(m.tick(t + Duration::from_secs(34)), vec![Effect::Leave(Leave::StoppedOnTv)]);
+    m.on_tv(
+        Tv::State(TransportState::Stopped),
+        t + Duration::from_secs(31),
+    );
+    assert_eq!(
+        m.tick(t + Duration::from_secs(34)),
+        vec![Effect::Leave(Leave::StoppedOnTv)]
+    );
 }
 
 #[test]
@@ -105,7 +160,10 @@ fn a_reload_waits_again_even_after_playing() {
     let mut m = playing_machine(t);
     m.reload(t);
     assert_eq!(m.phase(), Phase::Waiting);
-    assert_eq!(m.tick(t + ACCEPT_HINT_AFTER), vec![Effect::Hint(Notice::AcceptHint)]);
+    assert_eq!(
+        m.tick(t + ACCEPT_HINT_AFTER),
+        vec![Effect::Hint(Notice::AcceptHint)]
+    );
     m.on_tv(Tv::Loaded, t);
     m.started(t + Duration::from_secs(5));
     assert_eq!(m.phase(), Phase::Playing);
@@ -128,16 +186,25 @@ fn repeated_poll_errors_mean_the_network_is_lost() {
     // The TV answered in between: the count starts again.
     m.on_tv(Tv::Position(Some(10.0), None), t);
     assert!(m.on_tv(Tv::Error(CommandKind::Poll), t).is_empty());
-    assert_eq!(m.on_tv(Tv::Error(CommandKind::Poll), t), vec![Effect::Leave(Leave::Lost)]);
+    assert_eq!(
+        m.on_tv(Tv::Error(CommandKind::Poll), t),
+        vec![Effect::Leave(Leave::Lost)]
+    );
 }
 
 #[test]
 fn command_errors() {
     let t = Instant::now();
     let mut m = playing_machine(t);
-    assert_eq!(m.on_tv(Tv::Error(CommandKind::Seek), t), vec![Effect::CommandFailed]);
+    assert_eq!(
+        m.on_tv(Tv::Error(CommandKind::Seek), t),
+        vec![Effect::CommandFailed]
+    );
     assert!(m.on_tv(Tv::Error(CommandKind::SetVolume), t).is_empty());
-    assert_eq!(m.on_tv(Tv::Error(CommandKind::Load), t), vec![Effect::Leave(Leave::LoadFailed)]);
+    assert_eq!(
+        m.on_tv(Tv::Error(CommandKind::Load), t),
+        vec![Effect::Leave(Leave::LoadFailed)]
+    );
 }
 
 #[test]
@@ -145,18 +212,36 @@ fn warnings_from_the_controller() {
     let t = Instant::now();
     let mut m = Machine::new(0.0, 100.0);
     m.started(t);
-    assert_eq!(m.on_tv(Tv::NoConnection, t), vec![Effect::Hint(Notice::NoConnection)]);
+    assert_eq!(
+        m.on_tv(Tv::NoConnection, t),
+        vec![Effect::Hint(Notice::NoConnection)]
+    );
     assert_eq!(m.phase(), Phase::Error);
     m.on_tv(Tv::State(TransportState::Playing), t);
     assert_eq!(m.phase(), Phase::Playing, "it recovers when the TV plays");
-    assert_eq!(m.on_tv(Tv::SubtitleUnavailable, t), vec![Effect::Hint(Notice::SubtitleUnavailable)]);
+    assert_eq!(
+        m.on_tv(Tv::SubtitleUnavailable, t),
+        vec![Effect::Hint(Notice::SubtitleUnavailable)]
+    );
 }
 
 #[test]
 fn lossy_hdr_conversions_warn_about_colors() {
     use crate::cast::media::Hdr;
-    assert_eq!(plan_notice(&[Reason::AudioTrackNotDefault, Reason::HdrToneMapClipped(Hdr::Hdr10)]), Some(Notice::ColorsDiffer));
-    assert_eq!(plan_notice(&[Reason::HdrToneMapFlat(Hdr::Hlg)]), Some(Notice::ColorsDiffer));
-    assert_eq!(plan_notice(&[Reason::HdrToneMapped(Hdr::Hdr10), Reason::ImageSubtitles]), None);
+    assert_eq!(
+        plan_notice(&[
+            Reason::AudioTrackNotDefault,
+            Reason::HdrToneMapClipped(Hdr::Hdr10)
+        ]),
+        Some(Notice::ColorsDiffer)
+    );
+    assert_eq!(
+        plan_notice(&[Reason::HdrToneMapFlat(Hdr::Hlg)]),
+        Some(Notice::ColorsDiffer)
+    );
+    assert_eq!(
+        plan_notice(&[Reason::HdrToneMapped(Hdr::Hdr10), Reason::ImageSubtitles]),
+        None
+    );
     assert_eq!(plan_notice(&[]), None);
 }

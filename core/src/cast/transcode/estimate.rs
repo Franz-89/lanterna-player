@@ -28,7 +28,10 @@ fn copied_audio_bps(codec: &AudioCodec) -> u64 {
     }
 }
 
-pub(super) fn chosen_audio<'a>(plan: &CastPlan, media: &'a CastMedia) -> Option<&'a super::super::media::AudioStream> {
+pub(super) fn chosen_audio<'a>(
+    plan: &CastPlan,
+    media: &'a CastMedia,
+) -> Option<&'a super::super::media::AudioStream> {
     let id = match &plan.audio {
         AudioAction::Copy { track_id } | AudioAction::Encode { track_id, .. } => *track_id,
         AudioAction::None => return None,
@@ -40,9 +43,17 @@ pub(super) fn chosen_audio<'a>(plan: &CastPlan, media: &'a CastMedia) -> Option<
 fn out_audio_bps(plan: &CastPlan, media: &CastMedia) -> u64 {
     match &plan.audio {
         AudioAction::None => 0,
-        AudioAction::Encode { codec: OutAudio::Aac, .. } => AAC_BPS,
-        AudioAction::Encode { codec: OutAudio::Ac3, .. } => AC3_BPS,
-        AudioAction::Copy { .. } => chosen_audio(plan, media).map_or(1_536_000, |a| copied_audio_bps(&a.codec)),
+        AudioAction::Encode {
+            codec: OutAudio::Aac,
+            ..
+        } => AAC_BPS,
+        AudioAction::Encode {
+            codec: OutAudio::Ac3,
+            ..
+        } => AC3_BPS,
+        AudioAction::Copy { .. } => {
+            chosen_audio(plan, media).map_or(1_536_000, |a| copied_audio_bps(&a.codec))
+        }
     }
 }
 
@@ -53,7 +64,11 @@ pub fn is_audio_only(media: &CastMedia) -> bool {
 
 /// MIME type of the live stream of `media`.
 pub fn live_mime(media: &CastMedia) -> &'static str {
-    if is_audio_only(media) { MIME_AUDIO } else { MIME_VIDEO }
+    if is_audio_only(media) {
+        MIME_AUDIO
+    } else {
+        MIME_VIDEO
+    }
 }
 
 /// Length announced for the stream (`Content-Length`). It must be larger than the real stream: a TV that is
@@ -65,14 +80,25 @@ pub fn live_mime(media: &CastMedia) -> &'static str {
 /// * Converted video: (video bitrate + audio bitrate) x duration, plus 15 % (see [`CONVERT_MARGIN`]).
 /// * Audio only: audio bitrate x duration, plus 8 % for the ADTS headers.
 pub fn estimate_len(plan: &CastPlan, media: &CastMedia, file_size: u64) -> u64 {
-    let duration = media.duration.filter(|d| *d > 0.0).unwrap_or(UNKNOWN_DURATION);
+    let duration = media
+        .duration
+        .filter(|d| *d > 0.0)
+        .unwrap_or(UNKNOWN_DURATION);
     let audio_bytes = audio_only_bytes(plan, media, duration);
     let bytes = match &plan.video {
         _ if is_audio_only(media) => audio_bytes * REMUX_MARGIN,
         VideoAction::Copy => {
-            let video = if file_size > 0 { file_size as f64 } else { duration * UNKNOWN_COPY_BYTES_PER_SEC };
+            let video = if file_size > 0 {
+                file_size as f64
+            } else {
+                duration * UNKNOWN_COPY_BYTES_PER_SEC
+            };
             // A copied audio track is inside the file size already.
-            let extra = if matches!(plan.audio, AudioAction::Encode { .. }) { audio_bytes } else { 0.0 };
+            let extra = if matches!(plan.audio, AudioAction::Encode { .. }) {
+                audio_bytes
+            } else {
+                0.0
+            };
             (video + extra) * REMUX_MARGIN
         }
         VideoAction::Encode { codec, height, .. } => {

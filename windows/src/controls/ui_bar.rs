@@ -1,15 +1,15 @@
 //! Bottom bar, title, on-screen display, working indicator, thumbnail and tooltip of the compositor.
 
-use std::time::Instant;
-use crate::draw::Ui;
-use lanterna_kit::notice::Severity;
 use crate::controls::bottom_bar::BarMode;
 use crate::controls::thumb::Image;
-use crate::platform::util::Rect;
-use crate::theme;
+use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::draw::scene::Scene;
 use crate::draw::{ThumbBitmap, TooltipView};
+use crate::platform::util::Rect;
+use crate::theme;
+use lanterna_kit::notice::Severity;
+use std::time::Instant;
 
 pub(crate) struct Working {
     pub(crate) text: String,
@@ -22,13 +22,18 @@ pub(crate) struct Working {
 impl Working {
     pub(crate) fn opacity(&self) -> f32 {
         let progress = |start| {
-            (self.frame_at.saturating_duration_since(start).as_secs_f32() / theme::WORKING_FADE.as_secs_f32()).min(1.0)
+            (self.frame_at.saturating_duration_since(start).as_secs_f32()
+                / theme::WORKING_FADE.as_secs_f32())
+            .min(1.0)
         };
-        self.fade_out_at.map_or(1.0, |at| 1.0 - progress(at)).min(progress(self.fade_in_at))
+        self.fade_out_at
+            .map_or(1.0, |at| 1.0 - progress(at))
+            .min(progress(self.fade_in_at))
     }
 
     pub(crate) fn expired(&self, now: Instant) -> bool {
-        self.fade_out_at.is_some_and(|at| now >= at + theme::WORKING_FADE)
+        self.fade_out_at
+            .is_some_and(|at| now >= at + theme::WORKING_FADE)
     }
 }
 
@@ -84,7 +89,13 @@ impl Ui {
         match (&mut self.working, text) {
             (None, None) => false,
             (None, Some(text)) => {
-                self.working = Some(Working { text: text.into(), shown_at: now, frame_at: now, fade_in_at: now, fade_out_at: None });
+                self.working = Some(Working {
+                    text: text.into(),
+                    shown_at: now,
+                    frame_at: now,
+                    fade_in_at: now,
+                    fade_out_at: None,
+                });
                 true
             }
             (Some(w), Some(text)) => {

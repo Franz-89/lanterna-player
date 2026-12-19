@@ -76,7 +76,13 @@ impl Animator {
             return;
         }
         let dur = if from == to { Duration::ZERO } else { dur };
-        self.items.push(Item { target, from, to, start: now, dur });
+        self.items.push(Item {
+            target,
+            from,
+            to,
+            start: now,
+            dur,
+        });
     }
 
     /// Stops the animation of `target` where it is, without reporting a final value.

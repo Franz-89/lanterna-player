@@ -1,23 +1,27 @@
 //! The seek and volume sliders, the tooltip and the thumbnails.
 
-use crate::controls::osd::Osd;
 use crate::app::App;
-use std::path::PathBuf;
-use std::time::Instant;
-use lanterna_core::SeekPrecision;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use crate::app::{Drag, TIMER_THUMB, WM_THUMB};
+use crate::controls::osd::Osd;
 use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::TooltipView;
 use crate::draw::widgets::WidgetId;
 use crate::platform::util::fmt_time;
-use crate::strings::self;
+use crate::strings;
 use crate::theme;
-use crate::app::{Drag, TIMER_THUMB, WM_THUMB};
+use lanterna_core::SeekPrecision;
+use std::path::PathBuf;
+use std::time::Instant;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 impl App {
     fn slider_fraction(&self, id: WidgetId, x_px: i32) -> f32 {
-        let Some(ui) = self.ui.as_ref() else { return 0.0 };
-        ui.bar.widget(id).map_or(0.0, |w| w.fraction_at(ui.bar_local_x(x_px)))
+        let Some(ui) = self.ui.as_ref() else {
+            return 0.0;
+        };
+        ui.bar
+            .widget(id)
+            .map_or(0.0, |w| w.fraction_at(ui.bar_local_x(x_px)))
     }
 
     pub(crate) fn scrub_to(&mut self, x_px: i32, release: bool) {
@@ -36,9 +40,14 @@ impl App {
             }
             return;
         }
-        let precision = if release { SeekPrecision::Exact } else { SeekPrecision::Keyframes };
+        let precision = if release {
+            SeekPrecision::Exact
+        } else {
+            SeekPrecision::Keyframes
+        };
         self.recent_user_seeked();
-        self.engine.run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
+        self.engine
+            .run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
         if release {
             self.scrub = None;
             self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
@@ -72,7 +81,10 @@ impl App {
     pub(crate) fn update_tooltip(&mut self) {
         let over_seek = self.controls_visible
             && self.mouse_inside
-            && (self.drag == Drag::Seek || (self.drag == Drag::None && self.pressed.is_none() && self.hover == Some(WidgetId::Seek)));
+            && (self.drag == Drag::Seek
+                || (self.drag == Drag::None
+                    && self.pressed.is_none()
+                    && self.hover == Some(WidgetId::Seek)));
         let dur = self.view_duration();
         if !over_seek || dur <= 0.0 {
             if self.last_tooltip.take().is_some() {
@@ -82,7 +94,9 @@ impl App {
                 });
                 self.thumb_wanted = None;
                 self.thumb_shown_for = None;
-                if !self.win.audio && let Some(w) = &self.thumbs {
+                if !self.win.audio
+                    && let Some(w) = &self.thumbs
+                {
                     w.cancel();
                 }
                 // SAFETY: plain timer call.
@@ -95,15 +109,25 @@ impl App {
         let secs = f64::from(self.slider_fraction(WidgetId::Seek, self.mouse.0)) * dur;
         let mut text = fmt_time(secs);
         if let Some(info) = &self.info
-            && let Some((i, c)) = info.chapters.iter().enumerate().rev().find(|(_, c)| c.start <= secs + 0.001)
+            && let Some((i, c)) = info
+                .chapters
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, c)| c.start <= secs + 0.001)
             && !c.title.is_empty()
         {
             text = strings::chapter_tooltip(&text, &strings::chapter(i, &c.title));
         }
-        let with_thumb = !self.win.audio && self.info.as_ref().is_some_and(|i| i.video_width > 0)
+        let with_thumb = !self.win.audio
+            && self.info.as_ref().is_some_and(|i| i.video_width > 0)
             && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
             && self.engine_ready;
-        let view = TooltipView { text, anchor_px: self.mouse.0 as f32, with_thumb };
+        let view = TooltipView {
+            text,
+            anchor_px: self.mouse.0 as f32,
+            with_thumb,
+        };
         if self.last_tooltip.as_ref() != Some(&view) {
             let v = view.clone();
             self.with_ui(|ui| ui.set_tooltip(Some(v)));
@@ -113,7 +137,12 @@ impl App {
             self.thumb_wanted = Some(secs);
             // SAFETY: plain timer call; each move restarts the debounce.
             unsafe {
-                SetTimer(Some(self.hwnd), TIMER_THUMB, theme::THUMB_DEBOUNCE.as_millis() as u32, None);
+                SetTimer(
+                    Some(self.hwnd),
+                    TIMER_THUMB,
+                    theme::THUMB_DEBOUNCE.as_millis() as u32,
+                    None,
+                );
             }
         }
     }
@@ -126,24 +155,34 @@ impl App {
         if self.win.audio {
             return;
         }
-        let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else { return };
+        let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else {
+            return;
+        };
         if self.thumb_shown_for.is_some_and(|t| (t - secs).abs() < 0.2) {
             return;
         }
         let path = PathBuf::from(&info.path);
-        self.thumb_worker().request(ThumbRequest::Frame { path, secs });
+        self.thumb_worker()
+            .request(ThumbRequest::Frame { path, secs });
     }
 
     pub(crate) fn thumb_worker(&mut self) -> &ThumbWorker {
         self.thumbs.get_or_insert_with(|| {
-            ThumbWorker::spawn(self.libmpv.clone(), self.thumb_dir.clone(), self.hwnd, WM_THUMB)
+            ThumbWorker::spawn(
+                self.libmpv.clone(),
+                self.thumb_dir.clone(),
+                self.hwnd,
+                WM_THUMB,
+            )
         })
     }
 
     pub fn on_thumb_ready(&mut self) {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
-            Some(ThumbResult::Frame { secs, image }) if !self.win.audio && self.last_tooltip.is_some() => {
+            Some(ThumbResult::Frame { secs, image })
+                if !self.win.audio && self.last_tooltip.is_some() =>
+            {
                 self.thumb_shown_for = Some(secs);
                 let view = self.last_tooltip.clone();
                 self.with_ui(|ui| {

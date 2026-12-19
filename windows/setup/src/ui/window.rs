@@ -21,8 +21,8 @@ use windows::core::{PCWSTR, w};
 
 use super::model::Setup;
 use super::view::{Item, Kind};
-use crate::win::{Apartment, com_error};
 use crate::Engine;
+use crate::win::{Apartment, com_error};
 
 const CLASS: PCWSTR = w!("LanternaSetupWindow");
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
@@ -30,30 +30,6 @@ const EX_STYLE: WINDOW_EX_STYLE = WS_EX_APPWINDOW;
 const WORK_EVENT: u32 = WM_APP + 1;
 const CONTROL_EVENT: u32 = WM_APP + 2;
 const TIMER: usize = 1;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 pub(super) fn run(
     setup: Setup,

@@ -1,15 +1,19 @@
 //! The table of keyboard shortcuts, the single source for the keys, the menus and the shortcuts panel.
 
-use super::types::When;
-use super::types::Topic;
-use super::types::Modifier;
-use super::types::KeyCode;
-use super::types::Command;
 use super::types::Binding;
-use super::types::{Command as C, Topic as T};
+use super::types::Command;
+use super::types::KeyCode;
+use super::types::Modifier;
 use super::types::Modifier::{Alt, Ctrl, None as Plain, Shift};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_LEFT, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP};
+use super::types::Topic;
+use super::types::When;
+use super::types::{Command as C, Topic as T};
 use crate::strings::Key as Text;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_LEFT,
+    VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT,
+    VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
+};
 
 const fn letter(c: char) -> VIRTUAL_KEY {
     VIRTUAL_KEY(c as u16)
@@ -79,10 +83,34 @@ pub static BINDINGS: &[Binding] = &[
     ),
     row_char('[', C::SpeedStep(-1), T::Playback, Text::ShortcutSpeedDown),
     row_char(']', C::SpeedStep(1), T::Playback, Text::ShortcutSpeedUp),
-    row(letter('R'), Ctrl, C::CycleRepeat, T::Playback, Text::ShortcutRepeat),
-    row(letter('B'), Plain, C::RepeatAb, T::Playback, Text::ShortcutRepeatAb),
-    row(letter('P'), Ctrl, C::ShowPlaylist, T::Playback, Text::ShortcutPlaylist),
-    row(letter('Z'), Plain, C::ToggleFillScreen, T::Video, Text::ShortcutFillScreen),
+    row(
+        letter('R'),
+        Ctrl,
+        C::CycleRepeat,
+        T::Playback,
+        Text::ShortcutRepeat,
+    ),
+    row(
+        letter('B'),
+        Plain,
+        C::RepeatAb,
+        T::Playback,
+        Text::ShortcutRepeatAb,
+    ),
+    row(
+        letter('P'),
+        Ctrl,
+        C::ShowPlaylist,
+        T::Playback,
+        Text::ShortcutPlaylist,
+    ),
+    row(
+        letter('Z'),
+        Plain,
+        C::ToggleFillScreen,
+        T::Video,
+        Text::ShortcutFillScreen,
+    ),
     row(
         VK_BACK,
         Plain,
@@ -184,9 +212,27 @@ pub static BINDINGS: &[Binding] = &[
         T::Volume,
         Text::ShortcutCycleAudio,
     ),
-    row(letter('G'), Shift, C::AudioDelay(-50), T::Volume, Text::ShortcutAudioDelay),
-    row(letter('H'), Shift, C::AudioDelay(50), T::Volume, Text::ShortcutAudioDelay),
-    row(letter('D'), Plain, C::ToggleClearerDialogue, T::Volume, Text::ClearerDialogue),
+    row(
+        letter('G'),
+        Shift,
+        C::AudioDelay(-50),
+        T::Volume,
+        Text::ShortcutAudioDelay,
+    ),
+    row(
+        letter('H'),
+        Shift,
+        C::AudioDelay(50),
+        T::Volume,
+        Text::ShortcutAudioDelay,
+    ),
+    row(
+        letter('D'),
+        Plain,
+        C::ToggleClearerDialogue,
+        T::Volume,
+        Text::ClearerDialogue,
+    ),
     // Subtitles
     row(
         letter('S'),
@@ -195,8 +241,20 @@ pub static BINDINGS: &[Binding] = &[
         T::Subtitles,
         Text::ShortcutCycleSubtitles,
     ),
-    row(letter('G'), Plain, C::SubtitleDelay(-100), T::Subtitles, Text::ShortcutSubDelay),
-    row(letter('H'), Plain, C::SubtitleDelay(100), T::Subtitles, Text::ShortcutSubDelay),
+    row(
+        letter('G'),
+        Plain,
+        C::SubtitleDelay(-100),
+        T::Subtitles,
+        Text::ShortcutSubDelay,
+    ),
+    row(
+        letter('H'),
+        Plain,
+        C::SubtitleDelay(100),
+        T::Subtitles,
+        Text::ShortcutSubDelay,
+    ),
     // Window
     row_when(
         VK_RETURN,

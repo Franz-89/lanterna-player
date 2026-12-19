@@ -46,7 +46,10 @@ pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> 
     let head = read_at(r, 0, 12, len)?;
     if head[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
         detect_matroska(r, len)
-    } else if matches!(&head[4..8], b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot") {
+    } else if matches!(
+        &head[4..8],
+        b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot"
+    ) {
         detect_mp4(r, len)
     } else {
         None
@@ -83,16 +86,26 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
         _ => path,
     };
     let lenses = match info.trailer {
-        Some(insta360::TrailerInfo { model, calibration: Some(c), .. }) => {
+        Some(insta360::TrailerInfo {
+            model,
+            calibration: Some(c),
+            ..
+        }) => {
             let lenses = DualFisheye::from_calibration(model.as_deref(), &c);
             let eq_size = (c.eq_width, c.eq_height);
-            match DualFisheye::can_level(model.as_deref(), eq_size).then(|| read_up_within(trailer_file, LEVEL_TIMEOUT)).flatten() {
+            match DualFisheye::can_level(model.as_deref(), eq_size)
+                .then(|| read_up_within(trailer_file, LEVEL_TIMEOUT))
+                .flatten()
+            {
                 Some(up) => lenses.with_level(model.as_deref(), eq_size, up),
                 None => lenses,
             }
         }
         // A DJI 360 camera (`.osv`, no trailer) carries its calibration in the `djmd` data track.
-        _ => dji::read_calibration(path).map_or_else(|| DualFisheye::nominal(200.0), |c| DualFisheye::from_dji(&c)),
+        _ => dji::read_calibration(path).map_or_else(
+            || DualFisheye::nominal(200.0),
+            |c| DualFisheye::from_dji(&c),
+        ),
     };
     Some(Projection::dual_fisheye(lenses))
 }
@@ -117,12 +130,29 @@ pub(super) fn be_i32(b: &[u8], at: usize) -> Option<i32> {
 }
 
 /// Builds the result for a spherical video; flat results become `None`.
-pub(super) fn finish(kind: ProjectionKind, stereo: StereoLayout, pose: (f64, f64, f64), coverage: (f64, f64)) -> Option<Projection> {
+pub(super) fn finish(
+    kind: ProjectionKind,
+    stereo: StereoLayout,
+    pose: (f64, f64, f64),
+    coverage: (f64, f64),
+) -> Option<Projection> {
     if kind == ProjectionKind::Flat {
         return None;
     }
-    let sane = |v: f64, lim: f64| if v.is_finite() { v.clamp(-lim, lim) } else { 0.0 };
-    let cov = |v: f64, full: f64| if v.is_finite() && v >= 1.0 && v <= full { v } else { full };
+    let sane = |v: f64, lim: f64| {
+        if v.is_finite() {
+            v.clamp(-lim, lim)
+        } else {
+            0.0
+        }
+    };
+    let cov = |v: f64, full: f64| {
+        if v.is_finite() && v >= 1.0 && v <= full {
+            v
+        } else {
+            full
+        }
+    };
     Some(Projection {
         kind,
         stereo,

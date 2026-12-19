@@ -12,14 +12,25 @@ fn pack(args: &[OsString]) -> io::Result<()> {
     if out != OsStr::new("--out") || version_flag != OsStr::new("--version") {
         return Err(usage());
     }
-    let manifest = payload::pack(Path::new(root), Path::new(path), version.to_str().ok_or_else(usage)?)?;
-    println!("Packed {} files for Lanterna {} ({} bytes)",
-        manifest.files.len(), manifest.version, std::fs::metadata(path)?.len());
+    let manifest = payload::pack(
+        Path::new(root),
+        Path::new(path),
+        version.to_str().ok_or_else(usage)?,
+    )?;
+    println!(
+        "Packed {} files for Lanterna {} ({} bytes)",
+        manifest.files.len(),
+        manifest.version,
+        std::fs::metadata(path)?.len()
+    );
     Ok(())
 }
 
 fn usage() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "Usage: lanterna-pack --out <file> --version <x.y.z> <dir>")
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "Usage: lanterna-pack --out <file> --version <x.y.z> <dir>",
+    )
 }
 
 fn main() -> ExitCode {

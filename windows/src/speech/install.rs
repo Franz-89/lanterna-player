@@ -10,7 +10,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use lanterna_core::speech::catalog::Component;
-use lanterna_core::speech::install::{self, InstallBackend, InstallError, InstallRequest, unpack_into};
+use lanterna_core::speech::install::{
+    self, InstallBackend, InstallError, InstallRequest, unpack_into,
+};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{Fail, Outcome, Part};
@@ -47,7 +49,15 @@ impl InstallBackend for Backend {
         dest: &Path,
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> Result<(), InstallError> {
-        fetch_verified(c.url, env!("CARGO_PKG_VERSION"), dest, c.size, c.sha256, progress).map_err(|e| {
+        fetch_verified(
+            c.url,
+            env!("CARGO_PKG_VERSION"),
+            dest,
+            c.size,
+            c.sha256,
+            progress,
+        )
+        .map_err(|e| {
             log::warn!("speech: download failed: {e:?}");
             match e {
                 FetchError::Cancelled => InstallError::Cancelled,
@@ -81,7 +91,11 @@ pub fn download_all(
     report: impl FnMut(Part, u8),
     published: impl FnMut(&Component),
 ) -> Result<(), Outcome> {
-    let request = InstallRequest { components, root, stop };
+    let request = InstallRequest {
+        components,
+        root,
+        stop,
+    };
     install::install_components(&request, &mut Backend, report, published).map_err(outcome_of)
 }
 
@@ -100,7 +114,8 @@ fn ensure_licence(dir: &Path, text: &str) {
 
 /// The `tar.exe` that ships with Windows 10 (1809) and later.
 fn tar_exe() -> std::path::PathBuf {
-    let system = std::env::var_os("SystemRoot").map_or_else(|| "C:/Windows".into(), std::path::PathBuf::from);
+    let system = std::env::var_os("SystemRoot")
+        .map_or_else(|| "C:/Windows".into(), std::path::PathBuf::from);
     system.join("System32").join("tar.exe")
 }
 
@@ -119,7 +134,11 @@ fn unpack(zip: &Path, target: &Path, marker: &str) -> Result<(), String> {
             .creation_flags(CREATE_NO_WINDOW.0)
             .status()
             .map_err(|e| format!("cannot run tar: {e}"))?;
-        if status.success() { Ok(()) } else { Err(format!("tar failed ({status})")) }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("tar failed ({status})"))
+        }
     })
 }
 

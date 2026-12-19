@@ -23,13 +23,18 @@ impl ThumbnailGenerator {
 
     /// Path of the JPEG for the frame at `secs`, generating it when it is not cached.
     pub fn thumbnail_at(&self, path: String, secs: f64) -> Res<String> {
-        Ok(path_string(&self.inner.thumbnail_at(Path::new(&path), secs)?))
+        Ok(path_string(
+            &self.inner.thumbnail_at(Path::new(&path), secs)?,
+        ))
     }
 
     /// Path of the JPEG cover art of an audio file, extracting it when it is not cached. `None` for
     /// video files and for audio files without a cover.
     pub fn cover_art(&self, path: String) -> Res<Option<String>> {
-        Ok(self.inner.cover_art(Path::new(&path))?.map(|p| path_string(&p)))
+        Ok(self
+            .inner
+            .cover_art(Path::new(&path))?
+            .map(|p| path_string(&p)))
     }
 
     pub fn shutdown(&self) {

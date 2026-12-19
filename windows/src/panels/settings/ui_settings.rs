@@ -1,12 +1,12 @@
 //! The settings panel of the compositor.
 
+use crate::draw::SettingsUi;
 use crate::draw::Ui;
+use crate::draw::gfx::Result;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
 use crate::panels::settings::settings_panel::{Part, Row, SettingsPanel};
 use crate::platform::util::Rect;
 use crate::theme;
-use crate::draw::gfx::Result;
-use crate::draw::{SettingsUi};
 
 impl Ui {
     pub fn settings_open(&self) -> bool {
@@ -73,18 +73,31 @@ impl Ui {
     pub fn settings_rect_px(&self) -> Rect {
         let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
-        Rect::new((self.client_px.0 as f32 - w - inset).round(), inset, w, (self.client_px.1 as f32 - 2.0 * inset).max(0.0))
+        Rect::new(
+            (self.client_px.0 as f32 - w - inset).round(),
+            inset,
+            w,
+            (self.client_px.1 as f32 - 2.0 * inset).max(0.0),
+        )
     }
 
     /// A client-pixel point in the overlay's own coordinates (dip, origin at the panel's corner).
     pub fn overlay_local_point(&self, x_px: i32, y_px: i32) -> (f32, f32) {
         let r = self.settings_rect_px();
-        ((x_px as f32 - r.x) / self.scale, (y_px as f32 - r.y) / self.scale)
+        (
+            (x_px as f32 - r.x) / self.scale,
+            (y_px as f32 - r.y) / self.scale,
+        )
     }
 
     /// Runs the panel's own hit test for a client-pixel point: `None` outside the overlay, otherwise what
     /// `hit` finds at the panel-local position.
-    pub fn overlay_hit<T>(&self, x_px: i32, y_px: i32, hit: impl FnOnce(f32, f32) -> Option<T>) -> Option<Option<T>> {
+    pub fn overlay_hit<T>(
+        &self,
+        x_px: i32,
+        y_px: i32,
+        hit: impl FnOnce(f32, f32) -> Option<T>,
+    ) -> Option<Option<T>> {
         if !self.settings_rect_px().contains(x_px as f32, y_px as f32) {
             return None;
         }

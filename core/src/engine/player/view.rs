@@ -46,7 +46,13 @@ impl Player {
     /// last followed when the file has one, else the fixed level, as the shader path applies it.
     /// When the continuous level moves the host is asked to draw again
     /// ([`RenderHost::on_frame_ready`]), also while paused.
-    pub fn sphere_view(&self) -> (ViewState, Projection, Option<crate::video360::projection::Rotation>) {
+    pub fn sphere_view(
+        &self,
+    ) -> (
+        ViewState,
+        Projection,
+        Option<crate::video360::projection::Rotation>,
+    ) {
         let v = lock(&self.shared.v360);
         (v.view, v.projection, v.render_level())
     }
@@ -59,7 +65,12 @@ impl Player {
         check_finite(yaw)?;
         check_finite(pitch)?;
         check_finite(fov)?;
-        self.alive()?.update_view(|v| ViewState { yaw, pitch, fov, ..v });
+        self.alive()?.update_view(|v| ViewState {
+            yaw,
+            pitch,
+            fov,
+            ..v
+        });
         Ok(())
     }
 
@@ -67,7 +78,11 @@ impl Player {
     pub fn rotate_view(&self, dyaw: f64, dpitch: f64) -> Result<()> {
         check_finite(dyaw)?;
         check_finite(dpitch)?;
-        self.alive()?.update_view(|v| ViewState { yaw: v.yaw + dyaw, pitch: v.pitch + dpitch, ..v });
+        self.alive()?.update_view(|v| ViewState {
+            yaw: v.yaw + dyaw,
+            pitch: v.pitch + dpitch,
+            ..v
+        });
         Ok(())
     }
 
@@ -75,9 +90,14 @@ impl Player {
     pub fn zoom_view(&self, factor: f64) -> Result<()> {
         check_finite(factor)?;
         if factor <= 0.0 {
-            return Err(CoreError::InvalidArgument("zoom factor must be positive".into()));
+            return Err(CoreError::InvalidArgument(
+                "zoom factor must be positive".into(),
+            ));
         }
-        self.alive()?.update_view(|v| ViewState { fov: v.fov / factor, ..v });
+        self.alive()?.update_view(|v| ViewState {
+            fov: v.fov / factor,
+            ..v
+        });
         Ok(())
     }
 

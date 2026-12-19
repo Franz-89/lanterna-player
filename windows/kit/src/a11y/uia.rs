@@ -2,8 +2,9 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Accessibility::{
-    IRawElementProviderSimple, ProviderOptions, ProviderOptions_ServerSideProvider, ProviderOptions_UseComThreading,
-    UiaClientsAreListening, UiaReturnRawElementProvider, UiaRootObjectId,
+    IRawElementProviderSimple, ProviderOptions, ProviderOptions_ServerSideProvider,
+    ProviderOptions_UseComThreading, UiaClientsAreListening, UiaReturnRawElementProvider,
+    UiaRootObjectId,
 };
 use windows::core::{Error, HRESULT, Result};
 

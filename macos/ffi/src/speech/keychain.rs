@@ -33,14 +33,19 @@ fn legacy_prefix_for(debug: bool, mut get: impl FnMut(&str) -> Option<String>) -
         return LEGACY_SERVICE.to_string();
     }
     match get("LANTERNA_DEBUG_KEYCHAIN_PREFIX") {
-        Some(overridden) if overridden.trim().starts_with(TEST_PREFIX_ROOT) => overridden.trim().to_string(),
+        Some(overridden) if overridden.trim().starts_with(TEST_PREFIX_ROOT) => {
+            overridden.trim().to_string()
+        }
         _ => String::new(),
     }
 }
 
 /// Whether the Keychain service name `service` is `prefix` itself or one of its children (`prefix/...`).
 fn is_under(prefix: &str, service: &str) -> bool {
-    service == prefix || service.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+    service == prefix
+        || service
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Removes every entry of `prefix` and below. An empty prefix removes nothing. `list` gives the service
@@ -76,7 +81,11 @@ fn list_services() -> Result<Vec<String>, String> {
         .limit(Limit::All)
         .search()
     {
-        Ok(found) => Ok(found.iter().filter_map(|r| r.simplify_dict()).filter_map(|mut d| d.remove("svce")).collect()),
+        Ok(found) => Ok(found
+            .iter()
+            .filter_map(|r| r.simplify_dict())
+            .filter_map(|mut d| d.remove("svce"))
+            .collect()),
         Err(e) if e.code() == NOT_FOUND => Ok(Vec::new()),
         Err(e) => Err(format!("cannot list the Keychain entries: {e}")),
     }

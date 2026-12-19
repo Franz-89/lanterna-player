@@ -1,15 +1,15 @@
 //! The native child windows (buttons, check boxes, progress) that sit under the composition layer.
 
-use windows::Win32::UI::WindowsAndMessaging::*;
+use super::super::view::{Item, Kind};
 use super::accessibility;
-use super::wndproc::pixels;
 use super::wndproc::child_proc;
+use super::wndproc::pixels;
 use lanterna_kit::util::wide;
 use lanterna_kit::window::{ChildWindowSpec, create_child};
 use windows::Win32::Foundation::{HINSTANCE, HWND, WPARAM};
 use windows::Win32::UI::Controls::{PBM_SETPOS, PROGRESS_CLASSW, WC_BUTTONW, WC_STATICW};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::PCWSTR;
-use super::super::view::{Item, Kind};
 
 pub(crate) struct Child {
     pub(crate) item: Item,

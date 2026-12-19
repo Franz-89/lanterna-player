@@ -1,12 +1,12 @@
 //! The value tables behind the settings rows (languages, steps, modes, qualities).
 
+use crate::strings::{self, Key};
 use lanterna_core::SubtitleMode;
 use lanterna_core::cast::Quality;
-use lanterna_core::settings::WindowSize;
 use lanterna_core::media::tracks::{apply_preferred_language, preferred_language_options};
+use lanterna_core::settings::WindowSize;
 use lanterna_core::speech::{ModelChoice, TranslationChoice};
 pub use lanterna_kit::strings::UI_LANGUAGES;
-use crate::strings::{self, Key};
 
 pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
     setting
@@ -22,7 +22,8 @@ pub const SEEK_STEPS: [u32; 2] = [5, 10];
 
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 
-pub(crate) const MODES: [SubtitleMode; 3] = [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
+pub(crate) const MODES: [SubtitleMode; 3] =
+    [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
 
 type WindowSizeLabel = fn() -> &'static str;
 
@@ -58,8 +59,13 @@ pub(crate) const CAST_QUALITIES: [(Quality, Key); 4] = [
 /// (the first preferred language). An unknown current language is listed first.
 pub fn language_options(current: Option<&str>) -> (Vec<String>, usize) {
     let core = preferred_language_options(current);
-    let mut options: Vec<String> =
-        core.codes.iter().map(|code| strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string)).collect();
+    let mut options: Vec<String> = core
+        .codes
+        .iter()
+        .map(|code| {
+            strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string)
+        })
+        .collect();
     options.push(strings::no_language().to_string());
     (options, core.selected)
 }

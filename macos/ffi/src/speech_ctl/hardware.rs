@@ -15,7 +15,9 @@ pub enum ModelAvailability {
     /// An Intel Mac: there is no engine for it.
     NoAppleChip,
     /// Not enough memory; `ram_gib` is the RAM that would do.
-    NeedsMemory { ram_gib: u32 },
+    NeedsMemory {
+        ram_gib: u32,
+    },
 }
 
 impl From<Result<(), Why>> for ModelAvailability {
@@ -47,14 +49,23 @@ pub struct HardwareState {
 }
 
 fn state_for(hw: &Hardware) -> HardwareState {
-    let cap = Capacity { gpu: hw.gpu, vram: hw.vram };
+    let cap = Capacity {
+        gpu: hw.gpu,
+        vram: hw.vram,
+    };
     let light = models::availability(TranslationModel::Light, &cap);
     let accurate = models::availability(TranslationModel::Accurate, &cap);
     HardwareState {
-        chip: if hw.gpu == Gpu::Discrete { hw.name.clone() } else { String::new() },
+        chip: if hw.gpu == Gpu::Discrete {
+            hw.name.clone()
+        } else {
+            String::new()
+        },
         memory_gb: ((hw.ram_total as f64) / (GIB as f64)).round() as u32,
         has_gpu: hw.gpu == Gpu::Discrete,
-        accurate_may_slow_down: light.is_ok() && accurate.is_ok() && hw.vram < models::AUTO_ACCURATE_VRAM,
+        accurate_may_slow_down: light.is_ok()
+            && accurate.is_ok()
+            && hw.vram < models::AUTO_ACCURATE_VRAM,
         light: light.into(),
         accurate: accurate.into(),
         speech_accurate_fits: models::speech_accurate_fits(hw.gpu, hw.vram),

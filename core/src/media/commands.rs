@@ -55,46 +55,119 @@ mod tests {
     use super::*;
 
     fn ctx() -> CommandContext {
-        CommandContext { has_media: true, playlist_count: 3, ..CommandContext::default() }
+        CommandContext {
+            has_media: true,
+            playlist_count: 3,
+            ..CommandContext::default()
+        }
     }
 
     #[test]
     fn nothing_is_available_without_a_file() {
-        let none = capabilities(&CommandContext { playlist_count: 5, ..CommandContext::default() });
+        let none = capabilities(&CommandContext {
+            playlist_count: 5,
+            ..CommandContext::default()
+        });
         assert_eq!(none, CommandCapabilities::default());
     }
 
     #[test]
     fn video_needs_a_picture() {
         assert!(capabilities(&ctx()).video);
-        assert!(!capabilities(&CommandContext { audio_file: true, ..ctx() }).video);
+        assert!(
+            !capabilities(&CommandContext {
+                audio_file: true,
+                ..ctx()
+            })
+            .video
+        );
     }
 
     #[test]
     fn flat_video_excludes_spheres_audio_and_loading() {
         assert!(capabilities(&ctx()).flat_video);
-        assert!(!capabilities(&CommandContext { is_360: true, ..ctx() }).flat_video);
-        assert!(!capabilities(&CommandContext { audio_file: true, ..ctx() }).flat_video);
-        assert!(!capabilities(&CommandContext { loading: true, ..ctx() }).flat_video);
+        assert!(
+            !capabilities(&CommandContext {
+                is_360: true,
+                ..ctx()
+            })
+            .flat_video
+        );
+        assert!(
+            !capabilities(&CommandContext {
+                audio_file: true,
+                ..ctx()
+            })
+            .flat_video
+        );
+        assert!(
+            !capabilities(&CommandContext {
+                loading: true,
+                ..ctx()
+            })
+            .flat_video
+        );
         // A sphere is still a video.
-        assert!(capabilities(&CommandContext { is_360: true, ..ctx() }).video);
-        assert!(capabilities(&CommandContext { loading: true, ..ctx() }).video);
+        assert!(
+            capabilities(&CommandContext {
+                is_360: true,
+                ..ctx()
+            })
+            .video
+        );
+        assert!(
+            capabilities(&CommandContext {
+                loading: true,
+                ..ctx()
+            })
+            .video
+        );
     }
 
     #[test]
     fn shuffle_needs_two_files_and_a_settled_player() {
         assert!(capabilities(&ctx()).shuffle);
-        assert!(!capabilities(&CommandContext { playlist_count: 1, ..ctx() }).shuffle);
-        assert!(!capabilities(&CommandContext { loading: true, ..ctx() }).shuffle);
+        assert!(
+            !capabilities(&CommandContext {
+                playlist_count: 1,
+                ..ctx()
+            })
+            .shuffle
+        );
+        assert!(
+            !capabilities(&CommandContext {
+                loading: true,
+                ..ctx()
+            })
+            .shuffle
+        );
         assert!(capabilities(&CommandContext { pip: true, ..ctx() }).shuffle);
     }
 
     #[test]
     fn the_playlist_needs_a_file_in_it_and_not_pip() {
-        assert!(capabilities(&CommandContext { playlist_count: 1, ..ctx() }).playlist);
-        assert!(!capabilities(&CommandContext { playlist_count: 0, ..ctx() }).playlist);
+        assert!(
+            capabilities(&CommandContext {
+                playlist_count: 1,
+                ..ctx()
+            })
+            .playlist
+        );
+        assert!(
+            !capabilities(&CommandContext {
+                playlist_count: 0,
+                ..ctx()
+            })
+            .playlist
+        );
         assert!(!capabilities(&CommandContext { pip: true, ..ctx() }).playlist);
-        assert!(!capabilities(&CommandContext { loading: true, ..ctx() }).playlist);
+        assert!(
+            !capabilities(&CommandContext {
+                loading: true,
+                ..ctx()
+            })
+            .playlist
+        );
     }
 
     #[test]

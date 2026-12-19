@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use lanterna_core as lc;
 
 use super::{Inner, Shared, SpeechMessage, lc_track, lock, resolve_track_source, subtitle_source};
-use crate::speech::auto::{self, AutoAction, CacheLookup, EnableAction, FileState, FollowAction, Inputs, Need};
+use crate::speech::auto::{
+    self, AutoAction, CacheLookup, EnableAction, FileState, FollowAction, Inputs, Need,
+};
 use crate::speech::models;
 use crate::speech::{self, SpeechEvent, TOutcome, TPhase, TranslateEvent, logic, translate};
 
@@ -93,7 +95,13 @@ impl AutoState {
 
     fn question_asked(&mut self, id: u64, path: String, source: Option<SubtitleSource>) {
         self.asking = true;
-        self.question = Some(OpenQuestion { id, file_gen: self.file_gen, source, path, withdrawn: false });
+        self.question = Some(OpenQuestion {
+            id,
+            file_gen: self.file_gen,
+            source,
+            path,
+            withdrawn: false,
+        });
     }
 
     /// The open question no longer applies: its dialog closes and the answer that follows counts for
@@ -110,13 +118,20 @@ impl AutoState {
 
     /// The answer closes the question: whether it was asked about this file load and this subtitle, and
     /// for which file. `None` for an answer to a question that is not the open one.
-    fn question_answered(&mut self, id: u64, source: Option<SubtitleSource>) -> Option<(bool, String)> {
+    fn question_answered(
+        &mut self,
+        id: u64,
+        source: Option<SubtitleSource>,
+    ) -> Option<(bool, String)> {
         if self.question.as_ref().is_none_or(|q| q.id != id) {
             return None;
         }
         self.asking = false;
         let question = self.question.take()?;
-        Some((question.file_gen == self.file_gen && question.source == source, question.path))
+        Some((
+            question.file_gen == self.file_gen && question.source == source,
+            question.path,
+        ))
     }
 
     /// A new file starts loading: what was asked, queued or being resolved for the old one is stale.
@@ -130,7 +145,13 @@ impl AutoState {
 /// The subtitle track the player has selected.
 fn selected_subtitle(inner: &Inner, st: &lc::PlaybackState) -> Option<lc::Track> {
     let id = st.subtitle_track?;
-    inner.media.as_ref()?.tracks.iter().find(|t| t.kind == crate::TrackKind::Subtitle && t.id == id).map(lc_track)
+    inner
+        .media
+        .as_ref()?
+        .tracks
+        .iter()
+        .find(|t| t.kind == crate::TrackKind::Subtitle && t.id == id)
+        .map(lc_track)
 }
 
 /// The language of a subtitle track: the spoken language for the generated one, the target for the
@@ -138,7 +159,11 @@ fn selected_subtitle(inner: &Inner, st: &lc::PlaybackState) -> Option<lc::Track>
 fn subtitle_language(inner: &Inner, track: &lc::Track) -> Option<String> {
     if inner.track.as_ref().is_some_and(|t| t.id == Some(track.id)) {
         inner.language.clone()
-    } else if inner.t_track.as_ref().is_some_and(|t| t.id == Some(track.id)) {
+    } else if inner
+        .t_track
+        .as_ref()
+        .is_some_and(|t| t.id == Some(track.id))
+    {
         inner.t_target.clone()
     } else {
         track.lang.clone()
@@ -151,14 +176,19 @@ fn translated_id(inner: &Inner) -> Option<i64> {
 
 /// The translated track is in the player or on its way there.
 fn translation_present(inner: &Inner) -> bool {
-    inner.t_track.as_ref().is_some_and(|t| t.adding || t.id.is_some())
+    inner
+        .t_track
+        .as_ref()
+        .is_some_and(|t| t.adding || t.id.is_some())
 }
 
 fn auto_need(inner: &Inner, st: &lc::PlaybackState, target: &str, available: bool) -> Need {
     let selected = selected_subtitle(inner, st);
     Need {
         selected_lang: selected.as_ref().and_then(|t| subtitle_language(inner, t)),
-        selected_is_text: selected.as_ref().is_some_and(|t| !logic::is_image_codec(t.codec.as_deref())),
+        selected_is_text: selected
+            .as_ref()
+            .is_some_and(|t| !logic::is_image_codec(t.codec.as_deref())),
         other_langs: inner
             .media
             .iter()
@@ -176,7 +206,12 @@ fn auto_need(inner: &Inner, st: &lc::PlaybackState, target: &str, available: boo
 enum Step {
     Done,
     Lookup(SubtitleSource),
-    Decide { needed: bool, enabling: bool, need: Need, source: Option<SubtitleSource> },
+    Decide {
+        needed: bool,
+        enabling: bool,
+        need: Need,
+        source: Option<SubtitleSource>,
+    },
 }
 
 impl Shared {
@@ -207,9 +242,15 @@ impl Shared {
         self.auto_show_subtitles();
         {
             let mut inner = lock(&self.inner);
-            let declined = inner.media.as_ref().is_some_and(|m| inner.auto.declined.contains(&m.path));
+            let declined = inner
+                .media
+                .as_ref()
+                .is_some_and(|m| inner.auto.declined.contains(&m.path));
             inner.auto.took_over = Arc::default();
-            inner.auto.file = FileState { declined, ..FileState::default() };
+            inner.auto.file = FileState {
+                declined,
+                ..FileState::default()
+            };
             inner.auto.lookup = CacheLookup::default();
             inner.auto.covered.clear();
             inner.auto.reached_translation = false;
@@ -290,7 +331,9 @@ impl Shared {
             let source = subtitle_source(&inner, &st);
             inner.auto.question_answered(id, source)
         };
-        let Some((current, path)) = answered else { return };
+        let Some((current, path)) = answered else {
+            return;
+        };
         if lock(&self.inner).auto.shutting_down {
             return;
         }
@@ -308,7 +351,10 @@ impl Shared {
                 }
                 self.check();
             }
-            auto::Answer::No { decline_file, never_ask } => {
+            auto::Answer::No {
+                decline_file,
+                never_ask,
+            } => {
                 if decline_file {
                     let mut inner = lock(&self.inner);
                     inner.auto.file.declined = true;
@@ -400,11 +446,16 @@ impl Shared {
         };
         let (events, root) = (Arc::clone(&self.events), self.dirs.models.clone());
         let model = self.translation_model();
-        let spawned = std::thread::Builder::new().name("lanterna-translate-probe".into()).spawn(move || {
-            // A Mac that cannot translate locally has nothing to look for: it is never ready.
-            let missing = model.is_none_or(|model| translate::local_missing(&root, model));
-            events.push(SpeechEvent::Translate(TranslateEvent::Readiness { request, missing }));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-translate-probe".into())
+            .spawn(move || {
+                // A Mac that cannot translate locally has nothing to look for: it is never ready.
+                let missing = model.is_none_or(|model| translate::local_missing(&root, model));
+                events.push(SpeechEvent::Translate(TranslateEvent::Readiness {
+                    request,
+                    missing,
+                }));
+            });
         if let Err(e) = spawned {
             log::warn!("translate: cannot look for the engine: {e}");
             lock(&self.inner).auto.probing = false;
@@ -436,10 +487,15 @@ impl Shared {
 
     /// The switch was turned on but this Mac cannot translate locally: say why and turn it off.
     fn auto_unavailable(&self) {
-        let why = models::availability(lanterna_core::speech::TranslationModel::Light, &models::capacity())
-            .err()
-            .unwrap_or(models::Why::NoAppleChip);
-        self.error(SpeechMessage::TranslateUnavailable { reason: translate::unavailable_reason_text(why) });
+        let why = models::availability(
+            lanterna_core::speech::TranslationModel::Light,
+            &models::capacity(),
+        )
+        .err()
+        .unwrap_or(models::Why::NoAppleChip);
+        self.error(SpeechMessage::TranslateUnavailable {
+            reason: translate::unavailable_reason_text(why),
+        });
         self.auto_disable();
         self.host.settings_changed();
     }
@@ -489,10 +545,17 @@ impl Shared {
             let mut lookup = None;
             if available {
                 let selected = subtitle_source(inner, &st);
-                if inner.auto.lookup.set_key((selected.clone(), target.clone())) {
+                if inner
+                    .auto
+                    .lookup
+                    .set_key((selected.clone(), target.clone()))
+                {
                     inner.auto.request += 1;
                 }
-                if need.selected_is_text && source.is_none() && st.subtitle_track != translated_id(inner) {
+                if need.selected_is_text
+                    && source.is_none()
+                    && st.subtitle_track != translated_id(inner)
+                {
                     source = selected;
                     if let Some(src) = source.as_ref()
                         && inner.auto.lookup.needs_check()
@@ -503,25 +566,53 @@ impl Shared {
             }
             if let Some(src) = lookup {
                 Step::Lookup(src)
-            } else if (available && inner.auto.lookup.pending()) || (source.is_none() && !enabling) {
+            } else if (available && inner.auto.lookup.pending()) || (source.is_none() && !enabling)
+            {
                 Step::Done
             } else {
                 // The translated track may still be queued for the player, absent from the track list.
                 let cached = inner.t_target.as_ref() == Some(&target) && translation_present(inner);
-                let needed = auto::need_with_cache(&need, cached, inner.auto.resume.is_some(), settings.translate_auto);
-                if !needed && !enabling { Step::Done } else { Step::Decide { needed, enabling, need, source } }
+                let needed = auto::need_with_cache(
+                    &need,
+                    cached,
+                    inner.auto.resume.is_some(),
+                    settings.translate_auto,
+                );
+                if !needed && !enabling {
+                    Step::Done
+                } else {
+                    Step::Decide {
+                        needed,
+                        enabling,
+                        need,
+                        source,
+                    }
+                }
             }
         };
         match step {
             Step::Done => {}
             Step::Lookup(source) => self.auto_lookup(source, target),
-            Step::Decide { needed, enabling, need, source } => {
+            Step::Decide {
+                needed,
+                enabling,
+                need,
+                source,
+            } => {
                 self.auto_decide(&settings, target, needed, enabling, need, source);
             }
         }
     }
 
-    fn auto_decide(&self, settings: &lc::Settings, target: String, needed: bool, enabling: bool, need: Need, source: Option<SubtitleSource>) {
+    fn auto_decide(
+        &self,
+        settings: &lc::Settings,
+        target: String,
+        needed: bool,
+        enabling: bool,
+        need: Need,
+        source: Option<SubtitleSource>,
+    ) {
         self.auto_probe();
         if enabling {
             if lock(&self.inner).auto.missing.is_none() {
@@ -555,15 +646,23 @@ impl Shared {
                 dialog_open: inner.auto.asking
                     || inner.auto.settings_open
                     || inner.deleting
-                    || inner.run.as_ref().is_some_and(|r| r.phase == speech::Phase::Preparing),
+                    || inner
+                        .run
+                        .as_ref()
+                        .is_some_and(|r| r.phase == speech::Phase::Preparing),
                 running: inner.t_run.is_some(),
                 file: inner.auto.file,
             }
         };
-        let inputs = Inputs { engine_ready: self.auto_ready(), ..inputs };
+        let inputs = Inputs {
+            engine_ready: self.auto_ready(),
+            ..inputs
+        };
         match auto::decide(&inputs) {
             AutoAction::Nothing => {}
-            AutoAction::Ask => self.auto_ask(need.selected_lang.as_deref().unwrap_or_default(), &target),
+            AutoAction::Ask => {
+                self.auto_ask(need.selected_lang.as_deref().unwrap_or_default(), &target)
+            }
             AutoAction::Start => {
                 if let Some(source) = source {
                     self.auto_start(target, source);
@@ -586,18 +685,34 @@ impl Shared {
             inner.auto.lookup.start();
             inner.auto.request
         };
-        let (dirs, events, player) = (self.dirs.clone(), Arc::clone(&self.events), Arc::clone(&self.player));
-        let spawned = std::thread::Builder::new().name("lanterna-translate-cache".into()).spawn(move || {
-            let tag = match source {
-                SubtitleSource::Generated(key) => Some(key),
-                SubtitleSource::Track(id) => resolve_track_source(&player, id).ok().map(|(_, tag)| tag),
-                SubtitleSource::Setup => None,
-            };
-            let hit = tag.and_then(|tag| translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration));
-            let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
-            let srt = hit.map(|(srt, _)| srt);
-            events.push(SpeechEvent::Translate(TranslateEvent::Cached { request, path, target, srt, complete }));
-        });
+        let (dirs, events, player) = (
+            self.dirs.clone(),
+            Arc::clone(&self.events),
+            Arc::clone(&self.player),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-translate-cache".into())
+            .spawn(move || {
+                let tag = match source {
+                    SubtitleSource::Generated(key) => Some(key),
+                    SubtitleSource::Track(id) => {
+                        resolve_track_source(&player, id).ok().map(|(_, tag)| tag)
+                    }
+                    SubtitleSource::Setup => None,
+                };
+                let hit = tag.and_then(|tag| {
+                    translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration)
+                });
+                let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
+                let srt = hit.map(|(srt, _)| srt);
+                events.push(SpeechEvent::Translate(TranslateEvent::Cached {
+                    request,
+                    path,
+                    target,
+                    srt,
+                    complete,
+                }));
+            });
         if let Err(e) = spawned {
             log::warn!("translate: cannot look for a saved translation: {e}");
             self.auto_lookup_abandoned(request);
@@ -615,7 +730,14 @@ impl Shared {
         self.check();
     }
 
-    pub(super) fn auto_cached(&self, request: u64, path: String, target: String, srt: Option<std::path::PathBuf>, complete: bool) {
+    pub(super) fn auto_cached(
+        &self,
+        request: u64,
+        path: String,
+        target: String,
+        srt: Option<std::path::PathBuf>,
+        complete: bool,
+    ) {
         let st = self.player.state();
         let settings = self.settings();
         let (lookup_source, same_source) = {
@@ -629,7 +751,11 @@ impl Shared {
                 return;
             }
             inner.auto.lookup.finish();
-            let lookup_source = inner.auto.lookup.key().and_then(|(source, _)| source.clone());
+            let lookup_source = inner
+                .auto
+                .lookup
+                .key()
+                .and_then(|(source, _)| source.clone());
             let shown = subtitle_source(&inner, &st);
             let same = inner.auto.file.took_over || lookup_source == shown;
             if !same {
@@ -651,7 +777,8 @@ impl Shared {
                 return;
             }
             let file = lock(&self.inner).auto.file;
-            let select = auto::select_cached(settings.translate_auto, file) && !self.host.cast_active();
+            let select =
+                auto::select_cached(settings.translate_auto, file) && !self.host.cast_active();
             if select && !complete {
                 let needs = {
                     let inner = lock(&self.inner);
@@ -673,15 +800,22 @@ impl Shared {
         let st = self.player.state();
         let (path, subtitle, id) = {
             let inner = lock(&self.inner);
-            let Some(media) = inner.media.as_ref() else { return };
-            (media.path.clone(), subtitle_source(&inner, &st), self.next_question.fetch_add(1, Ordering::SeqCst))
+            let Some(media) = inner.media.as_ref() else {
+                return;
+            };
+            (
+                media.path.clone(),
+                subtitle_source(&inner, &st),
+                self.next_question.fetch_add(1, Ordering::SeqCst),
+            )
         };
         {
             let mut inner = lock(&self.inner);
             inner.auto.file.asked = true;
             inner.auto.question_asked(id, path, subtitle);
         }
-        self.host.auto_ask(id, source.to_string(), target.to_string());
+        self.host
+            .auto_ask(id, source.to_string(), target.to_string());
     }
 
     /// The question is withdrawn when the shown subtitles are no longer the ones it was about.
@@ -689,8 +823,16 @@ impl Shared {
         let st = self.player.state();
         let withdraw = {
             let mut inner = lock(&self.inner);
-            let changed = inner.auto.question.as_ref().is_some_and(|q| q.source != subtitle_source(&inner, &st));
-            if changed { inner.auto.question_withdrawn(true) } else { None }
+            let changed = inner
+                .auto
+                .question
+                .as_ref()
+                .is_some_and(|q| q.source != subtitle_source(&inner, &st));
+            if changed {
+                inner.auto.question_withdrawn(true)
+            } else {
+                None
+            }
         };
         self.withdraw(withdraw);
     }
@@ -713,7 +855,11 @@ impl Shared {
         let st = self.player.state();
         let allowed = {
             let inner = lock(&self.inner);
-            if setup_only { auto::may_setup(inner.auto.enabling, cast) } else { self.auto_available(&inner, &st) }
+            if setup_only {
+                auto::may_setup(inner.auto.enabling, cast)
+            } else {
+                self.auto_available(&inner, &st)
+            }
         };
         if lock(&self.inner).auto.loading || !allowed {
             return;
@@ -739,7 +885,9 @@ impl Shared {
         let hide = {
             let mut inner = lock(&self.inner);
             let auto = &inner.auto;
-            if auto.session != Some(session) || !auto::begins_feedback(phase, auto.setup_only, auto.reached_translation) {
+            if auto.session != Some(session)
+                || !auto::begins_feedback(phase, auto.setup_only, auto.reached_translation)
+            {
                 return;
             }
             inner.auto.reached_translation = true;
@@ -803,7 +951,11 @@ impl Shared {
             }
             inner.auto.session = None;
             inner.auto.reached_translation = false;
-            (inner.auto.enabling, inner.auto.shutting_down, inner.auto.missing)
+            (
+                inner.auto.enabling,
+                inner.auto.shutting_down,
+                inner.auto.missing,
+            )
         };
         // A short translation can finish before the player acknowledges its first swap.
         let present = translation_present(&lock(&self.inner));

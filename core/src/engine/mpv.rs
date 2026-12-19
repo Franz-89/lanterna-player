@@ -167,7 +167,9 @@ pub struct MpvLib {
 
 impl std::fmt::Debug for MpvLib {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MpvLib").field("api_version", &self.client_api_version()).finish()
+        f.debug_struct("MpvLib")
+            .field("api_version", &self.client_api_version())
+            .finish()
     }
 }
 
@@ -182,7 +184,8 @@ unsafe fn open_library(path: &Path) -> std::result::Result<Library, libloading::
     if path.is_absolute() {
         use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as WinLibrary};
         // SAFETY: as for `Library::new`.
-        return unsafe { WinLibrary::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Library::from);
+        return unsafe { WinLibrary::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }
+            .map(Library::from);
     }
     // SAFETY: as for `Library::new`.
     unsafe { Library::new(path) }
@@ -244,7 +247,10 @@ impl MpvLib {
 
     fn check(&self, code: c_int) -> Result<()> {
         if code < 0 {
-            Err(CoreError::Mpv { code, message: self.error_string(code) })
+            Err(CoreError::Mpv {
+                code,
+                message: self.error_string(code),
+            })
         } else {
             Ok(())
         }
@@ -299,20 +305,29 @@ impl Mpv {
         // SAFETY: plain constructor.
         let handle = unsafe { (lib.f.create)() };
         if handle.is_null() {
-            return Err(CoreError::Mpv { code: -2, message: "mpv_create returned null".into() });
+            return Err(CoreError::Mpv {
+                code: -2,
+                message: "mpv_create returned null".into(),
+            });
         }
-        let mpv = Mpv { lib, handle, wakeup: Mutex::new(None) };
+        let mpv = Mpv {
+            lib,
+            handle,
+            wakeup: Mutex::new(None),
+        };
         for (k, v) in options {
             let (ck, cv) = (cstring(k)?, cstring(v)?);
             // SAFETY: valid handle and C strings.
-            let code = unsafe { (mpv.lib.f.set_option_string)(mpv.handle, ck.as_ptr(), cv.as_ptr()) };
+            let code =
+                unsafe { (mpv.lib.f.set_option_string)(mpv.handle, ck.as_ptr(), cv.as_ptr()) };
             if missing_optional_option(k, code) {
                 continue;
             }
             mpv.lib.check(code).map_err(|e| match e {
-                CoreError::Mpv { code, message } => {
-                    CoreError::Mpv { code, message: format!("option {k}={v}: {message}") }
-                }
+                CoreError::Mpv { code, message } => CoreError::Mpv {
+                    code,
+                    message: format!("option {k}={v}: {message}"),
+                },
                 other => other,
             })?;
         }
@@ -328,7 +343,10 @@ impl Mpv {
 
     /// Runs a command synchronously, e.g. `["loadfile", path, "replace"]`.
     pub fn command(&self, args: &[&str]) -> Result<()> {
-        let owned = args.iter().map(|a| cstring(a)).collect::<Result<Vec<_>>>()?;
+        let owned = args
+            .iter()
+            .map(|a| cstring(a))
+            .collect::<Result<Vec<_>>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: NULL-terminated array of valid C strings, alive during the call.
@@ -338,7 +356,10 @@ impl Mpv {
 
     /// Queues a command; the result arrives as `MpvEvent::CommandReply { reply_id }`.
     pub fn command_async(&self, reply_id: u64, args: &[&str]) -> Result<()> {
-        let owned = args.iter().map(|a| cstring(a)).collect::<Result<Vec<_>>>()?;
+        let owned = args
+            .iter()
+            .map(|a| cstring(a))
+            .collect::<Result<Vec<_>>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: libmpv copies the arguments before returning.
@@ -388,7 +409,10 @@ impl Mpv {
         // SAFETY: valid handle and C string.
         let p = unsafe { (self.lib.f.get_property_string)(self.handle, n.as_ptr()) };
         if p.is_null() {
-            return Err(CoreError::Mpv { code: -10, message: format!("property {name} unavailable") });
+            return Err(CoreError::Mpv {
+                code: -10,
+                message: format!("property {name} unavailable"),
+            });
         }
         let s = cstr_to_string(p);
         // SAFETY: `p` was returned by mpv_get_property_string and is freed exactly once.
@@ -432,7 +456,10 @@ impl Mpv {
     /// Reads a property as a node tree (`track-list`, `chapter-list`, ...).
     pub fn get_property_node(&self, name: &str) -> Result<MpvNode> {
         let n = cstring(name)?;
-        let mut raw = RawNode { u: RawNodeData { int64: 0 }, format: FORMAT_NONE };
+        let mut raw = RawNode {
+            u: RawNodeData { int64: 0 },
+            format: FORMAT_NONE,
+        };
         // SAFETY: FORMAT_NODE fills `raw`; its contents are released with free_node_contents.
         let code = unsafe {
             (self.lib.f.get_property)(self.handle, n.as_ptr(), FORMAT_NODE, (&raw mut raw).cast())
@@ -449,7 +476,9 @@ impl Mpv {
     pub fn observe(&self, name: &str, format: MpvFormat, reply_id: u64) -> Result<()> {
         let n = cstring(name)?;
         // SAFETY: valid handle and C string.
-        let code = unsafe { (self.lib.f.observe_property)(self.handle, reply_id, n.as_ptr(), format.raw()) };
+        let code = unsafe {
+            (self.lib.f.observe_property)(self.handle, reply_id, n.as_ptr(), format.raw())
+        };
         self.lib.check(code)
     }
 
@@ -514,12 +543,21 @@ impl Mpv {
                 }
                 // SAFETY: HOOK events carry an mpv_event_hook.
                 let d = unsafe { &*(ev.data as *const RawEventHook) };
-                MpvEvent::Hook { name: cstr_to_string(d.name), id: d.id }
+                MpvEvent::Hook {
+                    name: cstr_to_string(d.name),
+                    id: d.id,
+                }
             }
-            EV_COMMAND_REPLY => MpvEvent::CommandReply { reply_id: ev.reply_userdata, error: err(ev.error) },
+            EV_COMMAND_REPLY => MpvEvent::CommandReply {
+                reply_id: ev.reply_userdata,
+                error: err(ev.error),
+            },
             EV_END_FILE => {
                 if ev.data.is_null() {
-                    return MpvEvent::EndFile { reason: EndFileReason::Unknown(-1), error: err(ev.error) };
+                    return MpvEvent::EndFile {
+                        reason: EndFileReason::Unknown(-1),
+                        error: err(ev.error),
+                    };
                 }
                 // SAFETY: END_FILE events carry an mpv_event_end_file.
                 let d = unsafe { &*(ev.data as *const RawEventEndFile) };
@@ -531,7 +569,10 @@ impl Mpv {
                     5 => EndFileReason::Redirect,
                     other => EndFileReason::Unknown(other),
                 };
-                MpvEvent::EndFile { reason, error: err(d.error) }
+                MpvEvent::EndFile {
+                    reason,
+                    error: err(d.error),
+                }
             }
             EV_LOG_MESSAGE => {
                 if ev.data.is_null() {
@@ -557,7 +598,9 @@ impl Mpv {
                     // SAFETY: see above; each branch reads the type libmpv documents for the format.
                     unsafe {
                         match d.format {
-                            FORMAT_STRING => MpvNode::String(cstr_to_string(*(d.data as *const *const c_char))),
+                            FORMAT_STRING => {
+                                MpvNode::String(cstr_to_string(*(d.data as *const *const c_char)))
+                            }
                             FORMAT_FLAG => MpvNode::Flag(*(d.data as *const c_int) != 0),
                             FORMAT_INT64 => MpvNode::Int(*(d.data as *const i64)),
                             FORMAT_DOUBLE => MpvNode::Double(*(d.data as *const f64)),
@@ -566,7 +609,11 @@ impl Mpv {
                         }
                     }
                 };
-                MpvEvent::PropertyChange { name: cstr_to_string(d.name), value, reply_id: ev.reply_userdata }
+                MpvEvent::PropertyChange {
+                    name: cstr_to_string(d.name),
+                    value,
+                    reply_id: ev.reply_userdata,
+                }
             }
             other => MpvEvent::Other(other),
         }

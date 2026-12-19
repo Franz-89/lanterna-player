@@ -17,10 +17,11 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, PWSTR, w};
 
-use crate::updates::download::{decode_hex_32, encode_hex, http_get, sha256_file};
 use crate::platform::util::wide;
+use crate::updates::download::{decode_hex_32, encode_hex, http_get, sha256_file};
 
-const DEFAULT_FEED_URL: &str = "https://api.github.com/repos/Franz-89/lanterna-player/releases/latest";
+const DEFAULT_FEED_URL: &str =
+    "https://api.github.com/repos/Franz-89/lanterna-player/releases/latest";
 const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 const MAX_FEED_BYTES: u64 = 1024 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 200 * 1024 * 1024;
@@ -98,7 +99,10 @@ pub fn parse_release(json: &str) -> Option<Release> {
     let root: serde_json::Value = serde_json::from_str(json).ok()?;
     let obj = root.as_object()?;
     if obj.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
-        || obj.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false)
+        || obj
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     {
         return None;
     }
@@ -108,11 +112,16 @@ pub fn parse_release(json: &str) -> Option<Release> {
     let assets = obj.get("assets")?.as_array()?;
     for asset in assets {
         let Some(a) = asset.as_object() else { continue };
-        let Some(name) = a.get("name").and_then(|v| v.as_str()) else { continue };
+        let Some(name) = a.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
         if name != expected_name {
             continue;
         }
-        let url = a.get("browser_download_url").and_then(|v| v.as_str())?.trim();
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())?
+            .trim();
         if url.is_empty() {
             return None;
         }
@@ -171,7 +180,10 @@ fn updates_dir(data_dir: &Path) -> PathBuf {
 
 fn running_version() -> (u32, u32, u32) {
     #[cfg(debug_assertions)]
-    if let Some(v) = std::env::var("LANTERNA_UPDATE_VERSION").ok().and_then(|s| parse_version(&s)) {
+    if let Some(v) = std::env::var("LANTERNA_UPDATE_VERSION")
+        .ok()
+        .and_then(|s| parse_version(&s))
+    {
         return v;
     }
     parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 1, 0))
@@ -197,11 +209,17 @@ fn download_url_allowed(url: &str, local_override: bool) -> bool {
 /// Value stored as `last_check`: the real time after a successful check, or 23 h earlier after a
 /// failed one so the next attempt happens about an hour later.
 fn last_check_to_store(now: u64, check_ok: bool) -> u64 {
-    if check_ok { now } else { now.saturating_sub(CHECK_INTERVAL_SECS - 3600) }
+    if check_ok {
+        now
+    } else {
+        now.saturating_sub(CHECK_INTERVAL_SECS - 3600)
+    }
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl State {
@@ -236,7 +254,9 @@ impl State {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             let key = k.trim();
             let val = v.trim();
             match key {
@@ -303,7 +323,9 @@ fn parse_toml_string(v: &str) -> Option<String> {
         }
         return Some(out);
     }
-    v.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).map(str::to_string)
+    v.strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .map(str::to_string)
 }
 
 /// Checks `last_version` in `state.toml` against the running version and updates it.
@@ -345,7 +367,10 @@ pub fn check_and_download(data_dir: &Path, force: bool) -> CheckOutcome {
     };
     // Remove leftovers (already launched installers, interrupted `.part` files) except the one
     // that is still pending.
-    let keep = already_pending.as_deref().and_then(parse_version).map(installer_name);
+    let keep = already_pending
+        .as_deref()
+        .and_then(parse_version)
+        .map(installer_name);
     cleanup_other_installers(&updates, keep.as_deref());
     if !force && !check_due(now, last_check) {
         log::info!("update check skipped: last check was recent");
@@ -353,7 +378,14 @@ pub fn check_and_download(data_dir: &Path, force: bool) -> CheckOutcome {
     }
 
     let (url, local_override) = feed_url();
-    let result = fetch_and_stage(&updates, &url, local_override, running, &running_str, already_pending.as_deref());
+    let result = fetch_and_stage(
+        &updates,
+        &url,
+        local_override,
+        running,
+        &running_str,
+        already_pending.as_deref(),
+    );
 
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = State::load(&updates);
@@ -385,14 +417,25 @@ fn fetch_and_stage(
     already_pending: Option<&str>,
 ) -> Result<Option<(String, String)>, String> {
     let mut body = Vec::new();
-    http_get(feed_url, running_str, Some("application/vnd.github+json"), MAX_FEED_BYTES, &mut body, &mut |_, _| true)?;
+    http_get(
+        feed_url,
+        running_str,
+        Some("application/vnd.github+json"),
+        MAX_FEED_BYTES,
+        &mut body,
+        &mut |_, _| true,
+    )?;
     let json = std::str::from_utf8(&body).map_err(|e| format!("invalid UTF-8 in feed: {e}"))?;
     let Some(release) = parse_release(json) else {
         log::info!("no applicable release in feed");
         return Ok(None);
     };
     if release.version <= running {
-        log::info!("no update available (running {}, latest {})", running_str, format_version(release.version));
+        log::info!(
+            "no update available (running {}, latest {})",
+            running_str,
+            format_version(release.version)
+        );
         return Ok(None);
     }
     if !download_url_allowed(&release.url, local_override) {
@@ -412,12 +455,22 @@ fn fetch_and_stage(
     std::fs::create_dir_all(updates).map_err(|e| format!("cannot create updates dir: {e}"))?;
     let part_path = updates.join(format!("{}.part", release.name));
     let download_res = (|| -> Result<(), String> {
-        let mut part = File::create(&part_path).map_err(|e| format!("cannot create part file: {e}"))?;
-        http_get(&release.url, running_str, None, MAX_INSTALLER_BYTES, &mut part, &mut |_, _| true)?;
-        part.flush().map_err(|e| format!("cannot flush part file: {e}"))?;
+        let mut part =
+            File::create(&part_path).map_err(|e| format!("cannot create part file: {e}"))?;
+        http_get(
+            &release.url,
+            running_str,
+            None,
+            MAX_INSTALLER_BYTES,
+            &mut part,
+            &mut |_, _| true,
+        )?;
+        part.flush()
+            .map_err(|e| format!("cannot flush part file: {e}"))?;
         drop(part);
 
-        let actual = sha256_file(&part_path).map_err(|e| format!("cannot hash downloaded installer: {e}"))?;
+        let actual = sha256_file(&part_path)
+            .map_err(|e| format!("cannot hash downloaded installer: {e}"))?;
         if actual != release.sha256 {
             return Err(format!(
                 "SHA-256 mismatch for {}: expected {}, got {}",
@@ -429,7 +482,8 @@ fn fetch_and_stage(
         if exe_path.exists() {
             let _ = std::fs::remove_file(&exe_path);
         }
-        std::fs::rename(&part_path, &exe_path).map_err(|e| format!("cannot rename installer: {e}"))?;
+        std::fs::rename(&part_path, &exe_path)
+            .map_err(|e| format!("cannot rename installer: {e}"))?;
         Ok(())
     })();
 
@@ -439,18 +493,26 @@ fn fetch_and_stage(
     }
 
     cleanup_other_installers(updates, Some(&release.name));
-    log::info!("downloaded and verified update {} ({})", ver_str, release.name);
+    log::info!(
+        "downloaded and verified update {} ({})",
+        ver_str,
+        release.name
+    );
     Ok(Some((ver_str, encode_hex(&release.sha256))))
 }
 
 fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>) {
-    let Ok(entries) = std::fs::read_dir(updates) else { return };
+    let Ok(entries) = std::fs::read_dir(updates) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
         if keep_name == Some(name) {
             continue;
         }
@@ -510,15 +572,24 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
                 log::info!("launched pending installer {}", installer.display());
                 clear_pending(&updates);
             }
-            Err(e) => log::warn!("cannot launch installer {}: {e}; will retry on next exit", installer.display()),
+            Err(e) => log::warn!(
+                "cannot launch installer {}: {e}; will retry on next exit",
+                installer.display()
+            ),
         },
         Ok(_) => {
-            log::warn!("pending installer SHA-256 mismatch on exit: {}", installer.display());
+            log::warn!(
+                "pending installer SHA-256 mismatch on exit: {}",
+                installer.display()
+            );
             let _ = std::fs::remove_file(&installer);
             clear_pending(&updates);
         }
         Err(e) => {
-            log::warn!("cannot verify pending installer {}: {e}; will retry on next exit", installer.display());
+            log::warn!(
+                "cannot verify pending installer {}: {e}; will retry on next exit",
+                installer.display()
+            );
         }
     }
 }
@@ -534,7 +605,10 @@ fn clear_pending(updates: &Path) {
 }
 
 fn launch_installer_detached(installer: &Path) -> io::Result<()> {
-    let cmd = format!("\"{}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", installer.display());
+    let cmd = format!(
+        "\"{}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-",
+        installer.display()
+    );
     let mut cmd_wide = wide(&cmd);
     let mut si = STARTUPINFOW {
         cb: std::mem::size_of::<STARTUPINFOW>() as u32,
@@ -555,7 +629,9 @@ fn launch_installer_detached(installer: &Path) -> io::Result<()> {
             false,
             DETACHED_PROCESS | CREATE_NO_WINDOW,
             None,
-            dir_wide.as_ref().map_or_else(PCWSTR::null, |dir| PCWSTR(dir.as_ptr())),
+            dir_wide
+                .as_ref()
+                .map_or_else(PCWSTR::null, |dir| PCWSTR(dir.as_ptr())),
             &raw mut si,
             &raw mut pi,
         )

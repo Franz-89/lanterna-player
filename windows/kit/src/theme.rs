@@ -32,7 +32,10 @@ impl Color {
     }
     /// Scales the alpha (used for disabled and animated states).
     pub fn faded(self, k: f32) -> Color {
-        Color { a: self.a * k, ..self }
+        Color {
+            a: self.a * k,
+            ..self
+        }
     }
 }
 

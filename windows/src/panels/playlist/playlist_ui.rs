@@ -1,16 +1,17 @@
 //! Playlist commands and input for the shared glass overlay.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+    ReleaseCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SPACE,
+    VK_TAB, VK_UP,
 };
 
 use crate::app::App;
 use crate::draw::Ui;
+use crate::input::Mods;
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::OverlayModel;
-use crate::input::Mods;
-use crate::strings::Key;
 use crate::panels::playlist::playlist_panel::{PanelKey, Part, PlaylistPanel};
+use crate::strings::Key;
 
 impl OverlayModel for PlaylistPanel {
     type Part = Part;
@@ -35,14 +36,26 @@ impl App {
     }
 
     pub(crate) fn open_playlist(&mut self) {
-        if self.playlist_open || self.win.is_pip() || self.ui.is_none() || !self.has_media || self.loading {
+        if self.playlist_open
+            || self.win.is_pip()
+            || self.ui.is_none()
+            || !self.has_media
+            || self.loading
+        {
             return;
         }
-        let Some(list) = self.engine.player().and_then(|p| p.playlist()).filter(|list| !list.items().is_empty()) else {
+        let Some(list) = self
+            .engine
+            .player()
+            .and_then(|p| p.playlist())
+            .filter(|list| !list.items().is_empty())
+        else {
             return;
         };
         let (items, index) = (list.items().to_vec(), list.index());
-        self.show_overlay(OverlayKind::Playlist, |app| app.with_ui(|ui| ui.open_playlist(items, index)));
+        self.show_overlay(OverlayKind::Playlist, |app| {
+            app.with_ui(|ui| ui.open_playlist(items, index))
+        });
     }
 
     pub(crate) fn sync_playlist(&mut self) {
@@ -51,14 +64,18 @@ impl App {
             self.folder = self.engine.folder_position();
             return;
         }
-        let Some(list) = self.engine.player().and_then(|p| p.playlist()) else { return };
+        let Some(list) = self.engine.player().and_then(|p| p.playlist()) else {
+            return;
+        };
         self.folder = Some((list.index(), list.items().len()));
         if let Some(panel) = self.playlist_model() {
             let held = panel.pressed.is_some();
             if panel.replace(list.items().to_vec(), list.index()) {
                 if held && panel.pressed.is_none() {
                     // SAFETY: the previous row held capture for our window.
-                    unsafe { let _ = ReleaseCapture(); }
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
                     self.ignore_next_up = true;
                 }
                 self.dirty_settings = true;
@@ -83,7 +100,11 @@ impl App {
         match part {
             Part::Close => self.close_settings(),
             Part::File(index) => {
-                let Some(path) = self.playlist_ref().and_then(|panel| panel.path(index)).map(ToOwned::to_owned) else {
+                let Some(path) = self
+                    .playlist_ref()
+                    .and_then(|panel| panel.path(index))
+                    .map(ToOwned::to_owned)
+                else {
                     return false;
                 };
                 if self.playlist_ref().is_some_and(|p| p.current == index) {
@@ -98,7 +119,10 @@ impl App {
                         Ok(true) if at_eof => p.set_paused(false),
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            events.push(crate::video::engine::CoreEvent::Notice(Key::ErrorOpen, lanterna_kit::notice::Severity::Error));
+                            events.push(crate::video::engine::CoreEvent::Notice(
+                                Key::ErrorOpen,
+                                lanterna_kit::notice::Severity::Error,
+                            ));
                             Err(e)
                         }
                     }
@@ -121,7 +145,9 @@ impl App {
     }
 
     pub(crate) fn playlist_button_up(&mut self, x: i32, y: i32) -> bool {
-        let Some((part, still_over)) = self.overlay_release(x, y, Ui::playlist_hit, Self::playlist_model) else {
+        let Some((part, still_over)) =
+            self.overlay_release(x, y, Ui::playlist_hit, Self::playlist_model)
+        else {
             return false;
         };
         if still_over {
@@ -141,21 +167,32 @@ impl App {
         let held = if self.about_open {
             ui.about_mut().is_some_and(|m| m.pressed.take().is_some())
         } else if self.shortcuts_open {
-            ui.shortcuts_mut().is_some_and(|m| m.pressed.take().is_some())
+            ui.shortcuts_mut()
+                .is_some_and(|m| m.pressed.take().is_some())
         } else {
-            ui.settings.as_mut().is_some_and(|s| s.model.pressed.take().is_some())
+            ui.settings
+                .as_mut()
+                .is_some_and(|s| s.model.pressed.take().is_some())
         };
         if held {
             // SAFETY: the replaced panel held capture for our window.
-            unsafe { let _ = ReleaseCapture(); }
+            unsafe {
+                let _ = ReleaseCapture();
+            }
             self.ignore_next_up = true;
         }
     }
 
     pub(crate) fn release_playlist_capture(&mut self) {
-        if self.playlist_open && self.playlist_model().is_some_and(|p| p.pressed.take().is_some()) {
+        if self.playlist_open
+            && self
+                .playlist_model()
+                .is_some_and(|p| p.pressed.take().is_some())
+        {
             // SAFETY: the playlist held capture for our window.
-            unsafe { let _ = ReleaseCapture(); }
+            unsafe {
+                let _ = ReleaseCapture();
+            }
             self.ignore_next_up = true;
         }
     }
@@ -189,7 +226,9 @@ impl App {
             v if v == VK_NEXT.0 => PanelKey::Page(1),
             v if v == VK_HOME.0 => PanelKey::Home,
             v if v == VK_END.0 => PanelKey::End,
-            v if v == VK_TAB.0 => PanelKey::Tab { backwards: mods.shift },
+            v if v == VK_TAB.0 => PanelKey::Tab {
+                backwards: mods.shift,
+            },
             v if v == VK_RETURN.0 || v == VK_SPACE.0 => {
                 // Without the focus ring there is nothing to activate: Space keeps toggling pause.
                 if !self.playlist_ref().is_some_and(|panel| panel.focus_visible) {

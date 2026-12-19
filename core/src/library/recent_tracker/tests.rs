@@ -1,6 +1,6 @@
 use super::*;
-use crate::media::formats::MediaKind;
 use crate::Projection;
+use crate::media::formats::MediaKind;
 use std::time::Instant;
 
 fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
@@ -26,7 +26,12 @@ fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
 }
 
 fn state(path: &str, position: f64, duration: f64) -> PlaybackState {
-    PlaybackState { path: Some(path.into()), position, duration, ..PlaybackState::default() }
+    PlaybackState {
+        path: Some(path.into()),
+        position,
+        duration,
+        ..PlaybackState::default()
+    }
 }
 
 #[test]

@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
 use crate::common::util::{dir_size, remove_dir_if_exists};
+use crate::error::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentKind {
@@ -141,7 +141,10 @@ pub const COMPONENTS: [Component; 6] = [
 
 macro_rules! linux_release_url {
     ($file:literal) => {
-        concat!("https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-3/", $file)
+        concat!(
+            "https://github.com/Franz-89/lanterna-player/releases/download/whisper-runtime-3/",
+            $file
+        )
     };
 }
 
@@ -194,8 +197,12 @@ pub const LLAMA_SERVER_LINUX_AARCH64: Component = Component {
 };
 
 /// The Linux engines, for every processor.
-pub const LINUX_COMPONENTS: [Component; 4] =
-    [WHISPER_RUNTIME_LINUX_X86_64, WHISPER_RUNTIME_LINUX_AARCH64, LLAMA_SERVER_LINUX_X86_64, LLAMA_SERVER_LINUX_AARCH64];
+pub const LINUX_COMPONENTS: [Component; 4] = [
+    WHISPER_RUNTIME_LINUX_X86_64,
+    WHISPER_RUNTIME_LINUX_AARCH64,
+    LLAMA_SERVER_LINUX_X86_64,
+    LLAMA_SERVER_LINUX_AARCH64,
+];
 
 // The macOS engines (Apple Silicon, Metal): `whisper-server` built by the `whisper-runtime` workflow
 // from the pinned whisper.cpp sources (`macos/tools/build-speech-runtime.sh`), and `llama-server` taken
@@ -229,11 +236,16 @@ pub const LLAMA_SERVER_MACOS_ARM64: Component = Component {
 };
 
 /// The macOS engines (Apple Silicon only).
-pub const MACOS_COMPONENTS: [Component; 2] = [WHISPER_RUNTIME_MACOS_ARM64, LLAMA_SERVER_MACOS_ARM64];
+pub const MACOS_COMPONENTS: [Component; 2] =
+    [WHISPER_RUNTIME_MACOS_ARM64, LLAMA_SERVER_MACOS_ARM64];
 
 /// The component with this id.
 pub fn find(id: &str) -> Option<&'static Component> {
-    COMPONENTS.iter().chain(LINUX_COMPONENTS.iter()).chain(MACOS_COMPONENTS.iter()).find(|c| c.id == id)
+    COMPONENTS
+        .iter()
+        .chain(LINUX_COMPONENTS.iter())
+        .chain(MACOS_COMPONENTS.iter())
+        .find(|c| c.id == id)
 }
 /// Picks the entry for this platform and processor out of the four supported ones.
 fn runtime_for_host(
@@ -257,25 +269,39 @@ fn runtime_for_host(
 
 /// The speech engine to download for this platform and processor, if there is one.
 pub fn whisper_runtime() -> Option<&'static Component> {
-    runtime_for_host(&COMPONENTS[0], &LINUX_COMPONENTS[0], &LINUX_COMPONENTS[1], &MACOS_COMPONENTS[0])
+    runtime_for_host(
+        &COMPONENTS[0],
+        &LINUX_COMPONENTS[0],
+        &LINUX_COMPONENTS[1],
+        &MACOS_COMPONENTS[0],
+    )
 }
 
 /// The translation engine to download for this platform and processor, if there is one.
 pub fn llama_runtime() -> Option<&'static Component> {
-    runtime_for_host(&COMPONENTS[3], &LINUX_COMPONENTS[2], &LINUX_COMPONENTS[3], &MACOS_COMPONENTS[1])
+    runtime_for_host(
+        &COMPONENTS[3],
+        &LINUX_COMPONENTS[2],
+        &LINUX_COMPONENTS[3],
+        &MACOS_COMPONENTS[1],
+    )
 }
 
 /// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam);
 /// `~/.local/share/Lanterna/models` on Linux.
 /// `~/Library/Application Support/Lanterna/models` on macOS.
 pub fn default_models_dir() -> PathBuf {
-    dirs::data_local_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna")).join("models")
+    dirs::data_local_dir()
+        .map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna"))
+        .join("models")
 }
 
 impl Component {
     /// True when size and hash are filled in; the app refuses to download anything else.
     pub fn is_pinned(&self) -> bool {
-        self.size != UNPINNED_SIZE && self.sha256.len() == 64 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        self.size != UNPINNED_SIZE
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
     /// Folder the component lives in (the extraction folder of a zip).
@@ -290,7 +316,8 @@ impl Component {
 
     /// The file to start or load once installed: the marker of a zip, the model file otherwise.
     pub fn main_file(&self, root: &Path) -> PathBuf {
-        self.install_dir(root).join(self.marker.unwrap_or(self.file_name))
+        self.install_dir(root)
+            .join(self.marker.unwrap_or(self.file_name))
     }
 
     /// A model file is there with the pinned size, or a zip's marker file is there. The full hash is
@@ -299,7 +326,10 @@ impl Component {
         let file = self.main_file(root);
         match self.marker {
             Some(_) => file.is_file(),
-            None => self.is_pinned() && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == self.size),
+            None => {
+                self.is_pinned()
+                    && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == self.size)
+            }
         }
     }
 }
@@ -480,7 +510,11 @@ pub fn missing_components(
     engine: Option<&'static Component>,
     model: &'static Component,
 ) -> Vec<&'static Component> {
-    engine.into_iter().chain([model]).filter(|c| !c.installed(root)).collect()
+    engine
+        .into_iter()
+        .chain([model])
+        .filter(|c| !c.installed(root))
+        .collect()
 }
 
 #[cfg(test)]

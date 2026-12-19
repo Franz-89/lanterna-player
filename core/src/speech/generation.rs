@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use super::SpeechError;
 use super::cache::{SubtitleCache, cache_key_for_file};
 use super::catalog::WhisperModel;
 use super::coord::{Claim, Feed};
@@ -18,7 +19,6 @@ use super::planner::{self, PlanRequest};
 use super::process::{ExtractError, IDLE_STOP_SECS};
 use super::source::spoken_tag;
 use super::whisper::{self, Transcript};
-use super::SpeechError;
 
 /// How long a chunk of audio may take to extract.
 pub const EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -62,7 +62,10 @@ pub enum GenerationEvent {
     Phase(GenerationPhase),
     Progress(u8),
     /// The SRT has (new) lines: add it as a track, or replace it.
-    Track { srt: std::path::PathBuf, language: Option<String> },
+    Track {
+        srt: std::path::PathBuf,
+        language: Option<String>,
+    },
     /// Speed of the turbo model on this computer, in times real time.
     Measured(f64),
 }
@@ -104,10 +107,21 @@ pub trait GenerationRuntime {
     fn stop_server(&mut self);
 
     /// Extracts `length` seconds of audio from `start` as a WAV; ffmpeg must end as soon as `stop` is set.
-    fn extract(&mut self, start: f64, length: f64, timeout: Duration) -> Result<Vec<u8>, ExtractError>;
+    fn extract(
+        &mut self,
+        start: f64,
+        length: f64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, ExtractError>;
 
     /// Asks the server on `port` to recognize `wav`.
-    fn transcribe(&mut self, port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> Result<Transcript, SpeechError> {
+    fn transcribe(
+        &mut self,
+        port: u16,
+        wav: &[u8],
+        language: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Transcript, SpeechError> {
         whisper::transcribe(port, wav, language, timeout)
     }
 
@@ -154,13 +168,21 @@ pub fn await_ready(
         if quit || Instant::now() >= deadline {
             log::warn!("speech: whisper-server did not become ready");
             let gone = if recheck_exit { exited() } else { quit };
-            return Err(if stop.load(Ordering::SeqCst) { (StartFailure::Cancelled, false) } else { (StartFailure::Failed, gone) });
+            return Err(if stop.load(Ordering::SeqCst) {
+                (StartFailure::Cancelled, false)
+            } else {
+                (StartFailure::Failed, gone)
+            });
         }
     }
 }
 
 /// Runs the loop on the calling thread until the file is covered, the run is stopped or it fails.
-pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRuntime, mut emit: impl FnMut(GenerationEvent)) -> GenerationOutcome {
+pub fn run_generation(
+    config: &GenerationConfig,
+    runtime: &mut impl GenerationRuntime,
+    mut emit: impl FnMut(GenerationEvent),
+) -> GenerationOutcome {
     let stopped = || config.stop.load(Ordering::SeqCst);
     let tag = spoken_tag(config.language);
     let key = match cache_key_for_file(config.media, i64::from(config.audio_index), &tag) {
@@ -171,7 +193,10 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
         }
     };
     if let Err(e) = std::fs::create_dir_all(config.subtitles_dir) {
-        log::warn!("speech: cannot create {}: {e}", config.subtitles_dir.display());
+        log::warn!(
+            "speech: cannot create {}: {e}",
+            config.subtitles_dir.display()
+        );
         return GenerationOutcome::Failed(GenerationFailure::Disk);
     }
     // From here on this run is the only writer of the entry (a run that was stopped can no longer write).
@@ -180,9 +205,15 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
     let mut cache = SubtitleCache::open(config.subtitles_dir, &key, config.media);
     let duration = config.duration;
     emit(GenerationEvent::Phase(GenerationPhase::Generating));
-    emit(GenerationEvent::Progress(planner::coverage_percent(cache.covered(), duration)));
+    emit(GenerationEvent::Progress(planner::coverage_percent(
+        cache.covered(),
+        duration,
+    )));
     if !cache.cues().is_empty() {
-        emit(GenerationEvent::Track { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
+        emit(GenerationEvent::Track {
+            srt: cache.srt_path().to_path_buf(),
+            language: cache.language().map(str::to_string),
+        });
     }
     let model_name = config.model.component().id;
     let mut port: Option<u16> = None;
@@ -213,7 +244,9 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
             }
             let now = runtime.now();
             let since = *idle_since.get_or_insert(now);
-            if port.is_some() && now.saturating_duration_since(since) >= Duration::from_secs(IDLE_STOP_SECS) {
+            if port.is_some()
+                && now.saturating_duration_since(since) >= Duration::from_secs(IDLE_STOP_SECS)
+            {
                 log::info!("speech: idle, stopping whisper-server");
                 runtime.stop_server();
                 port = None;
@@ -229,7 +262,9 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
             None => match runtime.start_server() {
                 Ok(p) => *port.insert(p),
                 Err(StartFailure::Cancelled) => return GenerationOutcome::Cancelled,
-                Err(StartFailure::Failed) => return GenerationOutcome::Failed(GenerationFailure::Engine),
+                Err(StartFailure::Failed) => {
+                    return GenerationOutcome::Failed(GenerationFailure::Engine);
+                }
             },
         };
         let wav = match runtime.extract(start, end - start, EXTRACT_TIMEOUT) {
@@ -253,34 +288,43 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
             }
         };
         // Whisper detects the language until the user chose one or enough chunks agreed on it.
-        let language = config.language.or(cache.locked_language()).map(str::to_string);
+        let language = config
+            .language
+            .or(cache.locked_language())
+            .map(str::to_string);
         let began = runtime.now();
-        let transcript = match runtime.transcribe(server_port, &wav, language.as_deref(), TRANSCRIBE_TIMEOUT) {
-            Ok(t) => t,
-            Err(_) if stopped() => return GenerationOutcome::Cancelled,
-            Err(e) => {
-                failures += 1;
-                log::warn!("speech: recognition failed ({failures}): {e}");
-                if failures >= 2 {
-                    return GenerationOutcome::Failed(GenerationFailure::Engine);
+        let transcript =
+            match runtime.transcribe(server_port, &wav, language.as_deref(), TRANSCRIBE_TIMEOUT) {
+                Ok(t) => t,
+                Err(_) if stopped() => return GenerationOutcome::Cancelled,
+                Err(e) => {
+                    failures += 1;
+                    log::warn!("speech: recognition failed ({failures}): {e}");
+                    if failures >= 2 {
+                        return GenerationOutcome::Failed(GenerationFailure::Engine);
+                    }
+                    // Start the server again for the second try.
+                    runtime.stop_server();
+                    port = None;
+                    continue;
                 }
-                // Start the server again for the second try.
-                runtime.stop_server();
-                port = None;
-                continue;
-            }
-        };
+            };
         failures = 0;
         chunks += 1;
         let took = runtime.now().saturating_duration_since(began).as_secs_f64();
-        if chunks == 2 && config.model == WhisperModel::Turbo && let Some(rtf) = planner::realtime_factor(end - start, took) {
+        if chunks == 2
+            && config.model == WhisperModel::Turbo
+            && let Some(rtf) = planner::realtime_factor(end - start, took)
+        {
             emit(GenerationEvent::Measured(rtf));
         }
         log::debug!(
             "speech: {start:.1}-{end:.1} s in {took:.2} s, {} lines, language {} (p {})",
             transcript.segments.len(),
             transcript.language.as_deref().unwrap_or("-"),
-            transcript.language_probability.map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
+            transcript
+                .language_probability
+                .map_or_else(|| "-".to_string(), |p| format!("{p:.2}")),
         );
         // A language counts only when whisper was sure and there was speech to judge it by, and it is fixed
         // only when several chunks agree: one chunk of a name and noise must not decide the whole film.
@@ -293,7 +337,10 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
             (None, None) => {
                 let redo = cache.note_heard((start, end), detected.as_deref(), had_lines);
                 if let Some(settled) = cache.locked_language() {
-                    log::info!("speech: language settled as {settled}; {} chunk(s) heard otherwise are done again", redo.len());
+                    log::info!(
+                        "speech: language settled as {settled}; {} chunk(s) heard otherwise are done again",
+                        redo.len()
+                    );
                 }
             }
             (None, Some(_)) => {}
@@ -312,7 +359,10 @@ pub fn run_generation(config: &GenerationConfig, runtime: &mut impl GenerationRu
             emit(GenerationEvent::Progress(percent));
         }
         if had_lines {
-            emit(GenerationEvent::Track { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) });
+            emit(GenerationEvent::Track {
+                srt: cache.srt_path().to_path_buf(),
+                language: cache.language().map(str::to_string),
+            });
         }
     }
 }
@@ -327,14 +377,22 @@ pub struct CachedGeneration {
 /// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
 /// in the spoken `language` (`None` is detection). `None` when the folder does not exist yet (the
 /// feature was never used), when the file has no cache key, or when the entry has no lines.
-pub fn lookup_generation_cache(subtitles_dir: &Path, media: &Path, audio_index: u32, language: Option<&str>) -> Option<CachedGeneration> {
+pub fn lookup_generation_cache(
+    subtitles_dir: &Path,
+    media: &Path,
+    audio_index: u32,
+    language: Option<&str>,
+) -> Option<CachedGeneration> {
     subtitles_dir
         .is_dir()
         .then(|| cache_key_for_file(media, i64::from(audio_index), &spoken_tag(language)))
         .and_then(Result::ok)
         .map(|key| SubtitleCache::open(subtitles_dir, &key, media))
         .filter(|cache| !cache.cues().is_empty())
-        .map(|cache| CachedGeneration { srt: cache.srt_path().to_path_buf(), language: cache.language().map(str::to_string) })
+        .map(|cache| CachedGeneration {
+            srt: cache.srt_path().to_path_buf(),
+            language: cache.language().map(str::to_string),
+        })
 }
 
 #[cfg(test)]

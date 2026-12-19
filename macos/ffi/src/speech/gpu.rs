@@ -36,9 +36,19 @@ pub fn gpu_budget(ram_total: u64) -> u64 {
 /// The facts of an Apple Silicon (`apple`) or Intel Mac with `ram_total` bytes of RAM.
 pub fn hardware_from(apple_silicon: bool, name: String, ram_total: u64) -> Hardware {
     if apple_silicon {
-        Hardware { gpu: Gpu::Discrete, name, vram: gpu_budget(ram_total), ram_total }
+        Hardware {
+            gpu: Gpu::Discrete,
+            name,
+            vram: gpu_budget(ram_total),
+            ram_total,
+        }
     } else {
-        Hardware { gpu: Gpu::None, name: String::new(), vram: 0, ram_total }
+        Hardware {
+            gpu: Gpu::None,
+            name: String::new(),
+            vram: 0,
+            ram_total,
+        }
     }
 }
 
@@ -47,7 +57,15 @@ fn sysctl_u64(name: &str) -> Option<u64> {
     let mut value: u64 = 0;
     let mut size = std::mem::size_of::<u64>();
     // SAFETY: `name` is NUL-terminated, `value` and `size` describe a writable 8-byte buffer.
-    let status = unsafe { libc::sysctlbyname(name.as_ptr(), (&raw mut value).cast(), &mut size, std::ptr::null_mut(), 0) };
+    let status = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     (status == 0 && size == std::mem::size_of::<u64>()).then_some(value)
 }
 
@@ -55,13 +73,29 @@ fn sysctl_string(name: &str) -> Option<String> {
     let name = CString::new(name).ok()?;
     let mut size = 0usize;
     // SAFETY: the first call only asks for the size of the value.
-    let status = unsafe { libc::sysctlbyname(name.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) };
+    let status = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     if status != 0 || size == 0 {
         return None;
     }
     let mut buf = vec![0u8; size];
     // SAFETY: `buf` has the `size` bytes the first call asked for.
-    let status = unsafe { libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    let status = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     if status != 0 {
         return None;
     }
@@ -92,8 +126,12 @@ impl DebugOverrides {
         if !enabled {
             return Self::default();
         }
-        let no_gpu = get("LANTERNA_DEBUG_NO_GPU")
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+        let no_gpu = get("LANTERNA_DEBUG_NO_GPU").is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        });
         let vram_gib = get("LANTERNA_DEBUG_VRAM_GIB")
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0);
@@ -117,7 +155,8 @@ impl DebugOverrides {
 pub fn hardware() -> &'static Hardware {
     static HARDWARE: OnceLock<Hardware> = OnceLock::new();
     HARDWARE.get_or_init(|| {
-        let overrides = DebugOverrides::parse(cfg!(debug_assertions), |key| std::env::var(key).ok());
+        let overrides =
+            DebugOverrides::parse(cfg!(debug_assertions), |key| std::env::var(key).ok());
         overrides.apply(&probe())
     })
 }

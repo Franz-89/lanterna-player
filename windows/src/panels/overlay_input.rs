@@ -3,8 +3,8 @@
 //! keeps what is its own: what a click does, which keys it consumes and its focus policy.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
-    VK_UP,
+    ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
 use crate::app::App;
@@ -45,7 +45,9 @@ pub(crate) fn wheel_offset(delta: i32) -> f32 {
 /// The navigation keys the settings, About and shortcuts panels translate the same way.
 pub(crate) fn nav_key(vk: u16, mods: Mods) -> Option<PanelKey> {
     match vk {
-        v if v == VK_TAB.0 => Some(PanelKey::Tab { backwards: mods.shift }),
+        v if v == VK_TAB.0 => Some(PanelKey::Tab {
+            backwards: mods.shift,
+        }),
         v if v == VK_LEFT.0 => Some(PanelKey::Left),
         v if v == VK_RIGHT.0 => Some(PanelKey::Right),
         v if v == VK_UP.0 => Some(PanelKey::Up),
@@ -68,7 +70,13 @@ pub(crate) fn scroll_key(vk: u16) -> Option<Scroll> {
 
 impl App {
     /// Hover over the panel at a client-pixel point.
-    pub(crate) fn overlay_hover<M: OverlayModel>(&mut self, x: i32, y: i32, hit: HitFn<M::Part>, model: ModelFn<M>) {
+    pub(crate) fn overlay_hover<M: OverlayModel>(
+        &mut self,
+        x: i32,
+        y: i32,
+        hit: HitFn<M::Part>,
+        model: ModelFn<M>,
+    ) {
         let hit = self.ui.as_ref().and_then(|u| hit(u, x, y)).flatten();
         if let Some(m) = model(self)
             && update_hover(m, hit)
@@ -79,7 +87,13 @@ impl App {
 
     /// A button press: a part is pressed and the pointer captured, a click on empty panel is swallowed and a
     /// click outside closes the overlay. Always consumed.
-    pub(crate) fn overlay_press<M: OverlayModel>(&mut self, x: i32, y: i32, hit: HitFn<M::Part>, model: ModelFn<M>) -> bool {
+    pub(crate) fn overlay_press<M: OverlayModel>(
+        &mut self,
+        x: i32,
+        y: i32,
+        hit: HitFn<M::Part>,
+        model: ModelFn<M>,
+    ) -> bool {
         match self.ui.as_ref().and_then(|u| hit(u, x, y)) {
             None => {
                 // A click outside dismisses the panel and does nothing else.
@@ -128,8 +142,16 @@ impl App {
     }
 
     /// A wheel report: scrolls the panel when the mouse is over it. Returns whether it was over.
-    pub(crate) fn overlay_wheel<M: OverlayModel>(&mut self, delta: i32, hit: HitFn<M::Part>, model: ModelFn<M>) -> bool {
-        let over = self.ui.as_ref().is_some_and(|u| hit(u, self.mouse.0, self.mouse.1).is_some());
+    pub(crate) fn overlay_wheel<M: OverlayModel>(
+        &mut self,
+        delta: i32,
+        hit: HitFn<M::Part>,
+        model: ModelFn<M>,
+    ) -> bool {
+        let over = self
+            .ui
+            .as_ref()
+            .is_some_and(|u| hit(u, self.mouse.0, self.mouse.1).is_some());
         if over && let Some(m) = model(self) {
             m.wheel_scroll(wheel_offset(delta));
             self.dirty_settings = true;
@@ -171,7 +193,10 @@ mod tests {
 
     #[test]
     fn hover_is_frozen_while_a_press_is_held() {
-        let mut m = Model { hot: Some(1), pressed: Some(1) };
+        let mut m = Model {
+            hot: Some(1),
+            pressed: Some(1),
+        };
         assert!(!update_hover(&mut m, Some(2)));
         assert_eq!(m.hot, Some(1));
     }
@@ -187,9 +212,18 @@ mod tests {
     #[test]
     fn navigation_keys_decode_to_panel_keys() {
         let plain = Mods::default();
-        let shift = Mods { shift: true, ..Mods::default() };
-        assert_eq!(nav_key(VK_TAB.0, plain), Some(PanelKey::Tab { backwards: false }));
-        assert_eq!(nav_key(VK_TAB.0, shift), Some(PanelKey::Tab { backwards: true }));
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        assert_eq!(
+            nav_key(VK_TAB.0, plain),
+            Some(PanelKey::Tab { backwards: false })
+        );
+        assert_eq!(
+            nav_key(VK_TAB.0, shift),
+            Some(PanelKey::Tab { backwards: true })
+        );
         assert_eq!(nav_key(VK_LEFT.0, plain), Some(PanelKey::Left));
         assert_eq!(nav_key(VK_RIGHT.0, plain), Some(PanelKey::Right));
         assert_eq!(nav_key(VK_UP.0, plain), Some(PanelKey::Up));
