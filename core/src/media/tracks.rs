@@ -156,5 +156,157 @@ fn choose_auto_subtitle<'a>(subs: &[&'a Track], audio: Option<&Track>, prefs: &T
     in_lang.iter().find(|s| !s.forced).or_else(|| in_lang.first()).copied()
 }
 
+/// A language the apps have an interface name for (the ones shown in track labels and settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackLanguage {
+    Italian,
+    English,
+    French,
+    German,
+    Spanish,
+    Portuguese,
+    Japanese,
+    Chinese,
+    Russian,
+    Korean,
+    Dutch,
+    Polish,
+    Swedish,
+    Turkish,
+    Arabic,
+    Hindi,
+    Greek,
+    Czech,
+    Ukrainian,
+    Romanian,
+}
+
+/// The ISO 639-1 and ISO 639-2 codes (bibliographic and terminologic) of every [`TrackLanguage`].
+const TRACK_LANGUAGE_CODES: &[(TrackLanguage, &[&str])] = &[
+    (TrackLanguage::Italian, &["it", "ita"]),
+    (TrackLanguage::English, &["en", "eng"]),
+    (TrackLanguage::French, &["fr", "fre", "fra"]),
+    (TrackLanguage::German, &["de", "ger", "deu"]),
+    (TrackLanguage::Spanish, &["es", "spa"]),
+    (TrackLanguage::Portuguese, &["pt", "por"]),
+    (TrackLanguage::Japanese, &["ja", "jpn"]),
+    (TrackLanguage::Chinese, &["zh", "chi", "zho"]),
+    (TrackLanguage::Russian, &["ru", "rus"]),
+    (TrackLanguage::Korean, &["ko", "kor"]),
+    (TrackLanguage::Dutch, &["nl", "dut", "nld"]),
+    (TrackLanguage::Polish, &["pl", "pol"]),
+    (TrackLanguage::Swedish, &["sv", "swe"]),
+    (TrackLanguage::Turkish, &["tr", "tur"]),
+    (TrackLanguage::Arabic, &["ar", "ara"]),
+    (TrackLanguage::Hindi, &["hi", "hin"]),
+    (TrackLanguage::Greek, &["el", "gre", "ell"]),
+    (TrackLanguage::Czech, &["cs", "cze", "ces"]),
+    (TrackLanguage::Ukrainian, &["uk", "ukr"]),
+    (TrackLanguage::Romanian, &["ro", "rum", "ron"]),
+];
+
+/// The language a two- or three-letter code names (ASCII case ignored), when the apps have a name for it.
+/// Unlike [`canonical_language`] it takes only these exact codes: no region (`pt-BR`) and no English names.
+pub fn track_language_key(code: &str) -> Option<TrackLanguage> {
+    let code = code.to_ascii_lowercase();
+    TRACK_LANGUAGE_CODES.iter().find(|(_, codes)| codes.contains(&code.as_str())).map(|(language, _)| *language)
+}
+
+/// What a track label is made of; the app puts the words in its interface language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackLabelParts {
+    /// The language name, followed by the title that adds something to it.
+    NameWithTitle { name: String, title: String },
+    /// The language name alone.
+    Name(String),
+    /// The track has no language: its title.
+    Title(String),
+    /// The track has neither: "Track N".
+    Numbered(i64),
+}
+
+/// Parts of the label of a track. `language_name` is the interface name of `language` when the app knows
+/// it (see [`track_language_key`]); otherwise the code in capitals stands in. A title that only repeats the
+/// name or the code (ASCII case ignored) is left out.
+pub fn track_label_parts(title: Option<&str>, language: Option<&str>, id: i64, language_name: Option<&str>) -> TrackLabelParts {
+    if let Some(code) = language {
+        let name = language_name.map_or_else(|| code.to_uppercase(), str::to_string);
+        return match title {
+            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(code) => {
+                TrackLabelParts::NameWithTitle { name, title: t.to_string() }
+            }
+            _ => TrackLabelParts::Name(name),
+        };
+    }
+    match title {
+        Some(t) => TrackLabelParts::Title(t.to_string()),
+        None => TrackLabelParts::Numbered(id),
+    }
+}
+
+/// Languages offered for the preferred audio and subtitle languages, with their ISO 639-1 codes.
+pub const PREFERRED_LANGUAGES: [&str; 10] = ["it", "en", "fr", "de", "es", "pt", "ja", "ko", "zh", "ru"];
+
+/// How many languages a preference keeps: the chosen one and up to two fall-backs.
+const PREFERRED_LANGUAGES_KEPT: usize = 3;
+
+/// The choices of a preferred-language row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageOptions {
+    /// The language codes in display order: a current language that is not offered comes first (in
+    /// lowercase), then [`PREFERRED_LANGUAGES`]. The app adds its "no preference" option after them.
+    pub codes: Vec<String>,
+    /// The option that matches the current language: its index in `codes`, or `codes.len()` (the "no
+    /// preference" option) when there is no current language.
+    pub selected: usize,
+}
+
+/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
+pub fn preferred_language_options(current: Option<&str>) -> LanguageOptions {
+    let mut codes: Vec<String> = PREFERRED_LANGUAGES.iter().map(|c| (*c).to_string()).collect();
+    let Some(code) = current.map(str::to_ascii_lowercase).filter(|c| !c.is_empty()) else {
+        return LanguageOptions { selected: codes.len(), codes };
+    };
+    if let Some(i) = PREFERRED_LANGUAGES.iter().position(|c| *c == code) {
+        return LanguageOptions { codes, selected: i };
+    }
+    codes.insert(0, code);
+    LanguageOptions { codes, selected: 0 }
+}
+
+/// Preferred-language list after choosing option `index` of a row built by [`preferred_language_options`]
+/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all). The
+/// "no preference" option keeps nothing of the choice but the fall-backs.
+pub fn apply_preferred_language(list: &[String], index: usize) -> Vec<String> {
+    let first = list.first().map(String::as_str);
+    let unknown_first = first.is_some_and(|c| !PREFERRED_LANGUAGES.contains(&c));
+    let offset = usize::from(unknown_first);
+    let mut out: Vec<String> = Vec::new();
+    if index >= offset && index - offset < PREFERRED_LANGUAGES.len() {
+        out.push(PREFERRED_LANGUAGES[index - offset].to_string());
+    } else if index < offset {
+        out.extend(first.map(str::to_string));
+    }
+    for l in list {
+        if !out.contains(l) && out.len() < PREFERRED_LANGUAGES_KEPT && index != offset + PREFERRED_LANGUAGES.len() {
+            out.push(l.clone());
+        }
+    }
+    out
+}
+
+/// The track to select after `current` when cycling through `ids` (in track order). A `current` that is
+/// not selected, or no longer in the list, starts at the first track. After the last track the cycle goes
+/// to `None` (no track, subtitles off) when `allow_off`, else back to the first. `None` for an empty list.
+pub fn next_track_id(ids: &[i64], current: Option<i64>, allow_off: bool) -> Option<i64> {
+    let first = *ids.first()?;
+    let Some(index) = current.and_then(|id| ids.iter().position(|t| *t == id)) else { return Some(first) };
+    match ids.get(index + 1) {
+        Some(next) => Some(*next),
+        None if allow_off => None,
+        None => Some(first),
+    }
+}
+
 #[cfg(test)]
 mod tests;
