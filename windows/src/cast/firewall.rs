@@ -1,6 +1,6 @@
 //! Windows Firewall helper for DLNA casting: a read-only status query (COM) and a one-prompt UAC
 //! request that adds an inbound allow rule for the player (the per-user install cannot do it at
-//! install time). The cast flow in `cast.rs` calls them before the TV may read from Lanterna.
+//! install time). The cast flow in `cast/` calls them before the TV may read from Lanterna.
 
 use std::net::IpAddr;
 use std::path::Path;

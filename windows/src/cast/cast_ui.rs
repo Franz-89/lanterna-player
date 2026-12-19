@@ -1,5 +1,5 @@
 //! TV casting on the application side: the list of TVs, starting and stopping, and the cast mode in
-//! which the window is a remote control. The network work runs on worker threads (`cast.rs`) and
+//! which the window is a remote control. The network work runs on worker threads (`cast/`) and
 //! reports through the event queue; the decisions about what the TV's reports mean are in
 //! `cast::Machine`. The transport commands branch here: `cast_command` (keys, wheel, bar buttons),
 //! `scrub_to` and `set_volume` (sliders), `on_media_key`, and the track changes.

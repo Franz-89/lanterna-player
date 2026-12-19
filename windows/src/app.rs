@@ -1,4 +1,4 @@
-//! Application state and behaviour. The window procedure (`wndproc.rs`) translates Win32
+//! Application state and behaviour. The window procedure (`window/wndproc.rs`) translates Win32
 //! messages into calls on [`App`]; everything here runs on the UI thread.
 
 use std::cell::{Cell, OnceCell, RefCell};

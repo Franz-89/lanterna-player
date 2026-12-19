@@ -1,7 +1,7 @@
 //! Retained-mode UI on DirectComposition: one visual (with its own surface) per panel.
 //!
 //! [`Ui`] owns the panels and knows how to draw and position them; *when* to do so is decided by
-//! the application (`app.rs`). All geometry here is in device-independent pixels unless a name
+//! the application (`app.rs` and the feature folders). All geometry here is in device-independent pixels unless a name
 //! ends in `_px`.
 
 pub(crate) mod scene;

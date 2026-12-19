@@ -1,5 +1,5 @@
 //! Generated subtitles on Windows: the worker threads (download, recognition) and the plain data
-//! they report to the window. The window side lives in `app/speech_ui.rs`; everything that needs
+//! they report to the window. The window side lives in `speech/speech_ui.rs`; everything that needs
 //! no process or disk is in [`logic`].
 
 use std::path::{Path, PathBuf};

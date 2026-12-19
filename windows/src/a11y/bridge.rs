@@ -1,5 +1,5 @@
 //! The application's side of UI Automation: snapshots of the custom-drawn controls and the
-//! operations clients may perform on them. The provider objects live in `uia.rs`.
+//! operations clients may perform on them. The provider objects live in `a11y/uia.rs`.
 
 mod about;
 mod bar;

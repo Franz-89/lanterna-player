@@ -16,16 +16,24 @@ The Windows player: a native Rust executable built on `lanterna-core`, drawing i
 
 ## Architecture inside `windows/src`
 
-- `main.rs`: argument parsing (`lanterna.exe [file]`, `--measure`), single-instance hand-off (phase B), message loop.
-- `app.rs`: application state; owns `Arc<Player>`; receives core listener callbacks on the event thread and posts them to the UI thread (`PostMessageW` with a custom message + a lock-free or mutex-protected queue). The UI never calls blocking core methods in a way that can deadlock with callbacks.
-- `window.rs`: top-level window, video container child (`WS_DISABLED`), fullscreen enter/leave (restore previous placement), DPI changes (`WM_DPICHANGED` uses the suggested rect), minimum size, video-aware size from the `window_size` setting, applied in `on_loaded` before the first frame: Original (default) = 1 video pixel per screen pixel, Half = 0.5×, Double = 2×, always capped to the monitor work area minus the frame with the aspect kept and never below the minimum size, keeping the window centre and clamped inside the work area (centred on the monitor when no geometry was saved); every newly loaded video refits, but not while maximized, fullscreen or in Picture-in-Picture; Custom keeps the size and position the user chose (first run without saved geometry: ~70 % of the work area, centred).
-- `ui/`: a small retained-mode UI layer on DirectComposition:
+The sources follow the same feature folders as the macOS and Linux apps. The app crate keeps its entry point in `main.rs`; the drawing foundation lives in the `windows/kit` crate (`lanterna-kit`, shared with the installer) and the installer in `windows/setup`.
+
+- `main.rs`: argument parsing (`lanterna.exe [file]`, `--measure`), single-instance hand-off, message loop.
+- `app/`: application state, start-up and tear-down (`lifecycle.rs`), draw and animation timers, single-instance hand-off (`single.rs`) and the shell integrations driven by the playback state (`integrations.rs`).
+  - `app.rs`: the state itself; owns `Arc<Player>`; receives core listener callbacks on the event thread and posts them to the UI thread (`PostMessageW` with a custom message + a lock-free or mutex-protected queue). The UI never calls blocking core methods in a way that can deadlock with callbacks.
+- `window/`: top-level window, video container child, window procedure (`wndproc.rs`) and geometry glue (`geometry.rs`).
+  - `window.rs`: top-level window, video container child (`WS_DISABLED`), fullscreen enter/leave (restore previous placement), DPI changes (`WM_DPICHANGED` uses the suggested rect), minimum size, video-aware size from the `window_size` setting, applied in `on_loaded` before the first frame: Original (default) = 1 video pixel per screen pixel, Half = 0.5×, Double = 2×, always capped to the monitor work area minus the frame with the aspect kept and never below the minimum size, keeping the window centre and clamped inside the work area (centred on the monitor when no geometry was saved); every newly loaded video refits, but not while maximized, fullscreen or in Picture-in-Picture; Custom keeps the size and position the user chose (first run without saved geometry: ~70 % of the work area, centred).
+- `video/`: the bridge to the core (`engine.rs`), playback events (`core_events.rs`) and screenshots.
+- `controls/`: bottom bar, seek and volume sliders with thumbnails (`scrub.rs`, `thumb.rs`), on-screen display, auto-hide.
+- `input/`: the key map (`types.rs`, `table.rs`, `map.rs`), keyboard, pointer and command execution.
+- `panels/`: `settings/`, `about/`, `shortcuts/` and `playlist/`, each with its panel and its glue to the application.
+- `empty_state/`, `dialogs/` (dark confirm dialog, file picker, open files), `menus/`, `tracks/`, `view360/`, `pip/`, `audio_mode/`, `cast/`, `media_session/` (SMTC), `a11y/` (UI Automation providers and bridge), `i18n/`, `updates/`, `speech/` (generation, translation and their glue) and `platform/` (log, timing, taskbar, sleep guard, file associations, helpers).
+- `draw/`: the compositor (`Ui`) that places the panels on DirectComposition; the panel code of each feature sits in its folder:
   - one DComp target (topmost) with a visual tree; each panel (bottom bar, top bar, OSD, empty state, menus later) is its own visual with its own surface so redrawing one does not repaint the others;
   - widgets: icon button, slider (seek and volume), text label, panel; layout in device-independent pixels scaled by the window DPI; hit testing, hover and pressed states, keyboard focus ring for later accessibility;
   - animations: opacity and offset driven by a timer only while something animates (no permanent 16 ms timer when idle); easing cubic-out;
   - icons from the icon font (Segoe Fluent Icons / MDL2 Assets) via DirectWrite.
-- `input.rs`: keyboard and mouse mapping to commands (table below), activity tracking for auto-hide.
-- `theme.rs`: all colours, sizes, radii, durations, fonts in one place.
+- `lanterna-kit` (`windows/kit/src`): `draw/` (`gfx`, `anim`, `widgets`, `controls`), `theme/` (colours, sizes, durations, fonts, notices), `i18n/` (strings, language), `a11y/` and `platform/`; the old paths (`lanterna_kit::gfx`, `::strings`, ...) are re-exported from the crate root.
 
 ## Interface
 

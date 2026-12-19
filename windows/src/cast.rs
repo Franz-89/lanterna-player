@@ -3,7 +3,7 @@
 //! decision logic of the cast mode (what a stream of TV events means for the window).
 //!
 //! Nothing here touches the UI: results travel to the UI thread as [`CastEvent`]s through the
-//! application's event queue, and `app/cast_ui.rs` applies them.
+//! application's event queue, and `cast/cast_ui.rs` applies them.
 
 mod adapters;
 mod cast_ui;
