@@ -133,7 +133,7 @@ Hy-MT3 7B for one more correct line in 120: not included. Only EN→IT was measu
     `translation_no_gpu` (it points to the online service), `translation_confirm_download` (Google and
     the Gemma terms) and rename the `translation_component_model` text (Gemma 3 4B).
   - `windows/installer/THIRD-PARTY-NOTICES.txt`: remove the Gemma terms, add the Hy-MT3 Apache 2.0 entries.
-    `docs/verifiche-utente.md`: drop the online-key checks. Past release notes are not edited.
+    `docs/user-checks.md`: drop the online-key checks. Past release notes are not edited.
   - Tests that pin the removed behaviour are removed or rewritten with it (settings panel row order,
     `llama_args`, catalog pinned revisions and component count, settings defaults, chat-body tests,
     `service.rs` and `translation_dialog.rs` tests).
