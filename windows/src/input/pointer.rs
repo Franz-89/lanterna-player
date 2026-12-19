@@ -29,7 +29,8 @@ impl App {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
                 hwndTrack: self.hwnd,
-                dwHoverTime: 0};
+                dwHoverTime: 0,
+            };
             // SAFETY: valid structure for the call.
             self.leave_tracked = unsafe { TrackMouseEvent(&mut t) }.is_ok();
         }

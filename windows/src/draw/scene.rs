@@ -114,7 +114,7 @@ impl Widgets {
     }
 }
 
-pub(super) struct Scene {
+pub(crate) struct Scene {
     pub gfx: Gfx,
     lantern: Panel,
     empty: Panel,

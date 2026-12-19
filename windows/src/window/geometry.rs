@@ -19,7 +19,7 @@ impl App {
         }
         if self.win.audio {
             if self.win.audio_size_pending {
-                window::fit_to_audio(self.hwnd, &mut self.win);
+                crate::audio_mode::frame::fit_to_audio(self.hwnd, &mut self.win);
             }
         } else {
             if self.video_fit_pending.is_some()
@@ -66,7 +66,7 @@ impl App {
             // PiP, fullscreen, maximized or minimized: the next return to a normal window uses the new shape.
             self.video_fit_pending = Some(fit);
             if self.win.is_pip() {
-                window::refit_pip(self.hwnd, self.display_aspect());
+                crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
             }
         }
     }
@@ -110,7 +110,7 @@ impl App {
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
         let height = if self.win.audio && !self.win.fullscreen && window::normal(self.hwnd) {
-            window::audio_outer_size(dpi, theme::AUDIO_MIN_W).1
+            crate::audio_mode::frame::audio_outer_size(dpi, theme::AUDIO_MIN_W).1
         } else {
             suggested.bottom - suggested.top
         };

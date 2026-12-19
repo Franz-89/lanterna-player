@@ -189,7 +189,7 @@ impl App {
                 let ratio = a.ratio();
                 self.engine.run("aspect ratio", move |p| p.set_aspect_override(ratio));
                 if self.win.is_pip() {
-                    window::refit_pip(self.hwnd, self.display_aspect());
+                    crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
                 }
                 self.osd(Osd::Aspect(a));
             }

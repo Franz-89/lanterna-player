@@ -15,7 +15,8 @@ impl App {
         let local_pos = self.scrub.or_else(|| self.seek_shown.map(|(t, _)| t)).unwrap_or(self.st.position);
         let pos = match tv {
             Some(a) => self.scrub.unwrap_or(a.machine.position()),
-            None => local_pos};
+            None => local_pos,
+        };
         BarView {
             has_media: self.has_media,
             position: pos,
@@ -32,7 +33,8 @@ impl App {
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
             chapters: self.info.as_ref().map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
-            ab_loop: if tv.is_some() { AbLoop::Off } else { self.ab_loop }}
+            ab_loop: if tv.is_some() { AbLoop::Off } else { self.ab_loop },
+        }
     }
 
     pub(crate) fn sync_bar(&mut self) {

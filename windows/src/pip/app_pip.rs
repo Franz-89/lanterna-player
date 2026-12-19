@@ -1,7 +1,6 @@
 //! Picture-in-Picture: the same window restyled as a compact, borderless, always-on-top player.
 
 use crate::app::App;
-use crate::window;
 
 impl App {
     /// Display aspect ratio of the video (width / height), honouring a forced ratio.
@@ -38,7 +37,7 @@ impl App {
         }
         self.focus_clear();
         let aspect = self.display_aspect();
-        window::enter_pip(self.hwnd, &mut self.win, aspect);
+        crate::pip::window::enter_pip(self.hwnd, &mut self.win, aspect);
         self.pip_changed(true);
     }
 
@@ -46,7 +45,7 @@ impl App {
         if !self.win.is_pip() {
             return;
         }
-        window::leave_pip(self.hwnd, &mut self.win);
+        crate::pip::window::leave_pip(self.hwnd, &mut self.win);
         self.pip_changed(false);
     }
 

@@ -1,5 +1,7 @@
 //! Playback controls: bottom bar, thumbnails, on-screen display.
 
+pub mod ui_bar;
+
 mod bar;
 mod osd_ui;
 mod scrub;

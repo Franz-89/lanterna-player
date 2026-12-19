@@ -1,5 +1,6 @@
 use super::*;
-use crate::panels::settings::settings_panel;
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel::{self, Part};
 use crate::strings::{self, Lang};
 use lanterna_core::Settings;
 

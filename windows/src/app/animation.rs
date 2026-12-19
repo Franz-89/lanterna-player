@@ -19,7 +19,8 @@ impl App {
                 .ui
                 .as_ref()
                 .and_then(|u| u.bar.widget(id).or_else(|| u.empty_widgets.iter().find(|w| w.id == id)))
-                .map_or(0.0, |w| w.hover_t)}
+                .map_or(0.0, |w| w.hover_t),
+        }
     }
 
     pub(crate) fn animate(&mut self, target: Target, to: f32, dur: Duration) {

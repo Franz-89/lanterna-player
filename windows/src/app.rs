@@ -71,24 +71,28 @@ pub(crate) const WORKING_INTERVAL_MS: u32 = 33;
 pub struct Options {
     pub starts_with_media: bool,
     pub measure: bool,
-    pub dpi_override: Option<u32>}
+    pub dpi_override: Option<u32>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Drag {
     None,
     Seek,
-    Volume}
+    Volume,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct VideoFit {
     pub(crate) size: (u32, u32),
-    pub(crate) center_on_monitor: bool}
+    pub(crate) center_on_monitor: bool,
+}
 
 /// Left button pressed on the video, not yet a click or a window drag.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VideoPress {
     pub(crate) x: i32,
-    pub(crate) y: i32}
+    pub(crate) y: i32,
+}
 
 /// A drag that looks around a 360 video.
 #[derive(Debug)]
@@ -96,7 +100,8 @@ pub(crate) struct LookDrag {
     /// Last pointer position handled.
     pub(crate) last: (i32, i32),
     /// Recent movements, for the release speed.
-    pub(crate) samples: Vec<Sample>}
+    pub(crate) samples: Vec<Sample>,
+}
 
 /// Everything `App::new` needs from `main`.
 pub struct AppInit {
@@ -110,7 +115,8 @@ pub struct AppInit {
     pub libmpv: PathBuf,
     pub engine: Engine,
     pub events: Arc<Events>,
-    pub win: WindowState}
+    pub win: WindowState,
+}
 
 pub struct App {
     pub hwnd: HWND,
@@ -229,7 +235,8 @@ pub struct App {
     pub(crate) closing_engine: bool,
     pub(crate) closing_recent: bool,
     /// Set by input handling; the window procedure starts the (modal) window drag after the handler returns.
-    pub pending_window_drag: Option<(i32, i32)>}
+    pub pending_window_drag: Option<(i32, i32)>,
+}
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -244,7 +251,8 @@ pub const DEFER_SIZE: u32 = 1;
 pub enum Unavailable {
     NotInstalled,
     /// A handler is running further up the stack (a message sent to ourselves).
-    Busy}
+    Busy,
+}
 
 pub fn install(app: App) {
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -268,7 +276,8 @@ pub enum EndSessionAction {
     /// Save everything; the system ends the process itself.
     Save,
     /// Save everything, then close the window as usual (Restart Manager).
-    SaveAndClose}
+    SaveAndClose,
+}
 
 pub fn end_session_action(flags: u32) -> EndSessionAction {
     if flags & ENDSESSION_CLOSEAPP != 0 { EndSessionAction::SaveAndClose } else { EndSessionAction::Save }

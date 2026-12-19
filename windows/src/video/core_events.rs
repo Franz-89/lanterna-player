@@ -235,7 +235,7 @@ impl App {
                 self.schedule_integrations(150);
             }
         } else if self.win.is_pip() {
-            window::refit_pip(self.hwnd, self.display_aspect());
+            crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         } else if vw > 0 && vh > 0 {
             let fit = VideoFit { size: (vw, vh), center_on_monitor };
             let from_audio = self.video_fit_pending.take().is_some() || was_audio;

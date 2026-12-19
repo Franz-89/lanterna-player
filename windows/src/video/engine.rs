@@ -147,7 +147,7 @@ impl PlayerListener for UiListener {
     fn on_file_loaded(&self, info: MediaInfo) {
         timing::mark_loaded_at(info.loaded_at);
         let audio_width = if info.kind == MediaKind::Audio {
-            *self.audio_width.get_or_init(|| crate::window::load_audio_width(&self.config_dir))
+            *self.audio_width.get_or_init(|| crate::audio_mode::frame::load_audio_width(&self.config_dir))
         } else {
             None
         };

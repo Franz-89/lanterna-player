@@ -79,7 +79,8 @@ impl App {
             (None, false) => 0,
             (None, true) => order.len() - 1,
             (Some(i), false) => (i + 1) % order.len(),
-            (Some(i), true) => (i + order.len() - 1) % order.len()};
+            (Some(i), true) => (i + order.len() - 1) % order.len(),
+        };
         self.focus_clear();
         self.focus = Some(order[next]);
         if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(order[next])) {

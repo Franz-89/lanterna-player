@@ -299,7 +299,7 @@ impl App {
         }
         if let Some(width) = self.win.audio_width {
             let dir = self.config_dir.clone();
-            self.engine.run("save audio width", move |_| Ok(window::save_audio_width(&dir, width)?));
+            self.engine.run("save audio width", move |_| Ok(crate::audio_mode::frame::save_audio_width(&dir, width)?));
         }
     }
 

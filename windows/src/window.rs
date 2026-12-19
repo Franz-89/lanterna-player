@@ -5,34 +5,30 @@ mod geometry;
 pub mod wndproc;
 
 
-use std::ffi::c_void;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 
 use lanterna_core::WindowGeometry;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-    MonitorFromRect, MonitorFromWindow,
-};
+    MonitorFromRect, MonitorFromWindow};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
-    IsIconic, IsZoomed, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
+    IsIconic, IsZoomed, WS_EX_TOPMOST,
     RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
     WINDOWPLACEMENT, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_OVERLAPPEDWINDOW,
-    WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED,
-};
+    WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED};
 use windows::core::{PCWSTR, w};
 
 use lanterna_kit::window::load_icon;
 pub use lanterna_kit::window::{client_size, dpi_of, style_frame};
 
+use crate::audio_mode::frame::{AUDIO_FRAMED, fit_to_audio};
+use crate::pip::window::PipSaved;
 use crate::theme;
 use crate::platform::util::wide;
 
@@ -45,20 +41,14 @@ pub struct WindowState {
     pub audio: bool,
     pub audio_width: Option<u32>,
     pub audio_size_pending: bool,
-    saved_style: isize,
+    pub(crate) saved_style: isize,
     saved_place: WINDOWPLACEMENT,
     /// The user moved, resized, maximised or restored geometry: skip the Custom mode auto-fit.
     pub user_shaped: bool,
     /// What to restore when leaving Picture-in-Picture; `Some` while the compact window is active.
-    pip: Option<PipSaved>,
+    pub(crate) pip: Option<PipSaved>,
 }
 
-/// The window as it was before Picture-in-Picture.
-struct PipSaved {
-    style: isize,
-    place: WINDOWPLACEMENT,
-    topmost: bool,
-}
 
 impl WindowState {
     pub fn new(user_shaped: bool) -> WindowState {
@@ -73,26 +63,9 @@ impl WindowState {
     }
 }
 
-/// Mirrors `WindowState::is_pip` for the window procedure, which must answer `WM_NCCALCSIZE`
-/// and `WM_GETMINMAXINFO` without touching the application state.
-static PIP_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Audio resize rules apply to the framed window, including while its placement is restored.
-static AUDIO_FRAMED: AtomicBool = AtomicBool::new(false);
-/// Width / height the Picture-in-Picture window keeps while it is resized (`f32` bits).
-static PIP_ASPECT: AtomicU32 = AtomicU32::new(0);
 
-pub fn pip_active() -> bool {
-    PIP_ACTIVE.load(Ordering::Relaxed)
-}
 
-pub fn pip_aspect() -> f32 {
-    let a = f32::from_bits(PIP_ASPECT.load(Ordering::Relaxed));
-    if a.is_finite() && a > 0.1 { a } else { 16.0 / 9.0 }
-}
 
-fn set_pip_aspect(aspect: f32) {
-    PIP_ASPECT.store(aspect.clamp(0.25, 4.0).to_bits(), Ordering::Relaxed);
-}
 
 /// Registers the window classes. Both paint black so no frame is ever white.
 pub fn register_classes(hinst: HINSTANCE, main_proc: WNDPROC) -> windows::core::Result<()> {
@@ -135,93 +108,21 @@ unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
-const MAIN_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
+pub(crate) const MAIN_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
     windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
 
-const AUDIO_WIDTH_FILE: &str = "audio-width";
 
-/// Read only when the first audio file is classified, on the core listener thread.
-pub fn load_audio_width(dir: &Path) -> Option<u32> {
-    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE)).ok()?.trim().parse::<u32>().ok()
-        .filter(|&w| w >= theme::AUDIO_MIN_W)
-}
 
-pub fn save_audio_width(dir: &Path, width: u32) -> std::io::Result<()> {
-    let temp = dir.join("audio-width.tmp");
-    std::fs::write(&temp, width.to_string())?;
-    std::fs::rename(temp, dir.join(AUDIO_WIDTH_FILE))
-}
 
-pub fn audio_framed() -> bool {
-    AUDIO_FRAMED.load(Ordering::Relaxed)
-}
 
-pub fn audio_outer_size(dpi: u32, width: u32) -> (i32, i32) {
-    let px = |dip: u32| (f64::from(dip) * f64::from(dpi) / 96.0).round() as i32;
-    let mut r = RECT { right: px(width), bottom: px(theme::AUDIO_CLIENT_H), ..RECT::default() };
-    // SAFETY: valid RECT; the maximize box has no bearing on the frame thickness.
-    unsafe { let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi); }
-    (r.right - r.left, r.bottom - r.top)
-}
 
 pub fn normal(hwnd: HWND) -> bool {
     // SAFETY: plain queries.
     unsafe { !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool() }
 }
 
-pub fn set_audio_mode(hwnd: HWND, state: &mut WindowState, on: bool) {
-    state.audio = on;
-    state.audio_size_pending = on;
-    AUDIO_FRAMED.store(on && !state.fullscreen, Ordering::Relaxed);
-    if !on && state.fullscreen {
-        // Fullscreen may have been entered from the compact window.
-        state.saved_style |= WS_MAXIMIZEBOX.0 as isize;
-    } else if !on {
-        set_maximize_box(hwnd, true);
-    }
-}
 
-fn set_maximize_box(hwnd: HWND, enabled: bool) {
-    // SAFETY: updates the style and frame of our own window.
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        let mask = WS_MAXIMIZEBOX.0 as isize;
-        let updated = if enabled { style | mask } else { style & !mask };
-        if updated != style {
-            SetWindowLongPtrW(hwnd, GWL_STYLE, updated);
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        }
-    }
-}
 
-/// Adjusts the framed window at its current position, keeping it inside the work area.
-pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
-    if state.fullscreen || !normal(hwnd) {
-        return;
-    }
-    state.audio_size_pending = false;
-    set_maximize_box(hwnd, false);
-    // SAFETY: querying and resizing our own window.
-    unsafe {
-        let mut r = RECT::default();
-        if GetWindowRect(hwnd, &mut r).is_err() {
-            return;
-        }
-        let dpi = dpi_of(hwnd);
-        let requested = state.audio_width.unwrap_or(theme::AUDIO_CLIENT_W);
-        let work = work_area(&r);
-        let (min, _) = audio_outer_size(dpi, theme::AUDIO_MIN_W);
-        let work_width = work.right - work.left;
-        // Limit the request before computing the framed size, including for hand-edited settings.
-        let max_dip = ((work_width.max(0) as f64 * 96.0) / f64::from(dpi)).ceil() as u32;
-        let (w, h) = audio_outer_size(dpi, requested.clamp(theme::AUDIO_MIN_W, max_dip.max(theme::AUDIO_MIN_W)));
-        let w = w.min(work_width.max(min));
-        let x = r.left.clamp(work.left, (work.right - w).max(work.left));
-        let y = r.top.clamp(work.top, (work.bottom - h).max(work.top));
-        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-    }
-}
 
 /// Requested placement of the main window in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -233,7 +134,7 @@ pub struct Placement {
 }
 
 /// Work area of the monitor nearest to `rect`.
-fn work_area(rect: &RECT) -> RECT {
+pub(crate) fn work_area(rect: &RECT) -> RECT {
     // SAFETY: MONITORINFO is initialised with its size and filled by the call.
     unsafe {
         let mon = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
@@ -483,143 +384,14 @@ pub fn set_topmost(hwnd: HWND, on: bool) {
 
 // ---------------------------------------------------------------------------- Picture-in-Picture
 
-const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
-const DWMWCP_DEFAULT: i32 = 0;
-const DWMWCP_ROUND: i32 = 2;
 
-fn set_corner_preference(hwnd: HWND, preference: i32) {
-    // SAFETY: the value pointer is valid for the stated size; older systems reject the attribute.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE),
-            (&raw const preference).cast::<c_void>(),
-            std::mem::size_of::<i32>() as u32,
-        );
-    }
-}
 
-/// Outer size in pixels of the compact window for a video of `aspect` (width / height).
-pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32) -> (i32, i32) {
-    let w = (width_dip * dpi as f32 / 96.0).round();
-    (w as i32, (w / aspect.max(0.1)).round().max(1.0) as i32)
-}
 
-/// Switches to the compact, borderless, always-on-top window in the bottom-right corner of the
-/// work area. The previous style, placement and z-order band are kept for [`leave_pip`].
-pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
-    if state.pip.is_some() {
-        return;
-    }
-    let dpi = dpi_of(hwnd);
-    // SAFETY: standard window style/placement manipulation on our own window.
-    unsafe {
-        let mut place = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-        let _ = GetWindowPlacement(hwnd, &mut place);
-        state.pip = Some(PipSaved { style: GetWindowLongPtrW(hwnd, GWL_STYLE), place, topmost: is_topmost(hwnd) });
-        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(mon, &mut mi);
-        let work = mi.rcWork;
-        set_pip_aspect(aspect);
-        PIP_ACTIVE.store(true, Ordering::Relaxed);
-        let (w, h) = pip_size(dpi, aspect, theme::PIP_W);
-        let margin = (theme::PIP_MARGIN * dpi as f32 / 96.0).round() as i32;
-        let (x, y) = (work.right - margin - w, work.bottom - margin - h);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
-        set_corner_preference(hwnd, DWMWCP_ROUND);
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-    }
-}
 
-/// Returns to the window as it was before [`enter_pip`].
-pub fn leave_pip(hwnd: HWND, state: &mut WindowState) {
-    let Some(saved) = state.pip.take() else { return };
-    PIP_ACTIVE.store(false, Ordering::Relaxed);
-    // SAFETY: standard window style/placement manipulation on our own window.
-    unsafe {
-        set_corner_preference(hwnd, DWMWCP_DEFAULT);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, saved.style);
-        let _ = SetWindowPlacement(hwnd, &saved.place);
-        let _ = SetWindowPos(
-            hwnd,
-            Some(if saved.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
-    }
-    state.user_shaped = true;
-}
 
-/// Keeps the compact window's width and anchors its bottom-right corner while the height follows
-/// a new video aspect.
-pub fn refit_pip(hwnd: HWND, aspect: f32) {
-    set_pip_aspect(aspect);
-    let mut r = RECT::default();
-    // SAFETY: valid out pointer; moving our own window.
-    unsafe {
-        if GetWindowRect(hwnd, &mut r).is_err() {
-            return;
-        }
-        let w = r.right - r.left;
-        let h = (w as f32 / aspect.max(0.1)).round().max(1.0) as i32;
-        let _ = SetWindowPos(hwnd, None, r.right - w, r.bottom - h, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-}
 
-const WMSZ_LEFT: u32 = 1;
-const WMSZ_TOP: u32 = 3;
-const WMSZ_TOPLEFT: u32 = 4;
-const WMSZ_TOPRIGHT: u32 = 5;
-const WMSZ_BOTTOM: u32 = 6;
-const WMSZ_BOTTOMLEFT: u32 = 7;
 
-/// Adjusts a rectangle being resized so it keeps `aspect` (width / height) and at least `min_w`
-/// wide. The edge being dragged decides which side moves.
-pub fn constrain_aspect(r: &mut RECT, edge: u32, aspect: f32, min_w: i32) {
-    let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    let target_w = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM { (h * aspect).round() } else { w }.max(min_w as f32);
-    let (tw, th) = (target_w as i32, (target_w / aspect).round() as i32);
-    if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
-        r.left = r.right - tw;
-    } else {
-        r.right = r.left + tw;
-    }
-    if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
-        r.top = r.bottom - th;
-    } else {
-        r.bottom = r.top + th;
-    }
-}
 
-/// Resize zone under a point of the borderless window (`x`, `y` relative to its top-left corner).
-pub fn pip_hit(w: i32, h: i32, x: i32, y: i32, edge: i32, corner: i32) -> u32 {
-    let (l, r, t, b) = (x < edge, x >= w - edge, y < edge, y >= h - edge);
-    let (cl, cr, ct, cb) = (x < corner, x >= w - corner, y < corner, y >= h - corner);
-    // A corner is a point within `corner` of two sides that is also within `edge` of one of them.
-    if cl && ct && (l || t) {
-        HTTOPLEFT
-    } else if cr && ct && (r || t) {
-        HTTOPRIGHT
-    } else if cl && cb && (l || b) {
-        HTBOTTOMLEFT
-    } else if cr && cb && (r || b) {
-        HTBOTTOMRIGHT
-    } else if l {
-        HTLEFT
-    } else if r {
-        HTRIGHT
-    } else if t {
-        HTTOP
-    } else if b {
-        HTBOTTOM
-    } else {
-        HTCLIENT
-    }
-}
 
 /// System metric at the DPI of `hwnd` (drag threshold and similar).
 pub fn metric(hwnd: HWND, index: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX) -> i32 {

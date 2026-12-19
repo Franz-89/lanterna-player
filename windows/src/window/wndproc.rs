@@ -113,16 +113,16 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 FillRect(HDC(wp.0 as *mut c_void), &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
                 LRESULT(1)
             }
-            WM_NCCALCSIZE if window::pip_active() && wp.0 != 0 => {
+            WM_NCCALCSIZE if crate::pip::window::pip_active() && wp.0 != 0 => {
                 // The compact window has no frame: the client area is the whole window.
                 LRESULT(0)
             }
-            WM_NCHITTEST if window::pip_active() => {
+            WM_NCHITTEST if crate::pip::window::pip_active() => {
                 let mut r = RECT::default();
                 let (x, y) = point_of(lp);
                 let _ = GetWindowRect(hwnd, &mut r);
                 let s = window::dpi_of(hwnd) as f32 / 96.0;
-                let code = window::pip_hit(
+                let code = crate::pip::window::pip_hit(
                     r.right - r.left,
                     r.bottom - r.top,
                     x - r.left,
@@ -132,12 +132,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 );
                 LRESULT(code as isize)
             }
-            WM_SIZING if window::pip_active() => {
+            WM_SIZING if crate::pip::window::pip_active() => {
                 let min = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
-                window::constrain_aspect(&mut *(lp.0 as *mut RECT), wp.0 as u32, window::pip_aspect(), min);
+                crate::pip::window::constrain_aspect(&mut *(lp.0 as *mut RECT), wp.0 as u32, crate::pip::window::pip_aspect(), min);
                 LRESULT(1)
             }
-            WM_NCHITTEST if window::audio_framed() => {
+            WM_NCHITTEST if crate::audio_mode::frame::audio_framed() => {
                 let hit = DefWindowProcW(hwnd, msg, wp, lp);
                 match hit.0 as u32 {
                     HTTOP | HTBOTTOM => LRESULT(HTBORDER as isize),
@@ -146,15 +146,15 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     _ => hit,
                 }
             }
-            WM_SYSCOMMAND if window::audio_framed() && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE => LRESULT(0),
+            WM_SYSCOMMAND if crate::audio_mode::frame::audio_framed() && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE => LRESULT(0),
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
-                let (w, h) = if window::pip_active() {
+                let (w, h) = if crate::pip::window::pip_active() {
                     let w = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
-                    (w, (w as f32 / window::pip_aspect()).ceil() as i32)
-                } else if window::audio_framed() && window::normal(hwnd) {
+                    (w, (w as f32 / crate::pip::window::pip_aspect()).ceil() as i32)
+                } else if crate::audio_mode::frame::audio_framed() && window::normal(hwnd) {
                     // Not while maximized: the max track size would also clamp the maximized height.
-                    let size = window::audio_outer_size(window::dpi_of(hwnd), theme::AUDIO_MIN_W);
+                    let size = crate::audio_mode::frame::audio_outer_size(window::dpi_of(hwnd), theme::AUDIO_MIN_W);
                     info.ptMaxTrackSize.y = size.1;
                     size
                 } else {
@@ -185,7 +185,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_EXITSIZEMOVE => {
-                if window::audio_framed() {
+                if crate::audio_mode::frame::audio_framed() {
                     call(app::App::on_exit_size_move);
                 }
                 LRESULT(0)

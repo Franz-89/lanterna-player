@@ -37,7 +37,7 @@ impl App {
             ui.set_tooltip(None)?;
             ui.hide_glyph()
         });
-        window::set_audio_mode(self.hwnd, &mut self.win, audio);
+        crate::audio_mode::frame::set_audio_mode(self.hwnd, &mut self.win, audio);
         let (w, h) = self.client();
         // SAFETY: sizing and showing our own video container and cancelling our timers.
         unsafe {
@@ -52,7 +52,7 @@ impl App {
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
         if audio {
-            window::fit_to_audio(self.hwnd, &mut self.win);
+            crate::audio_mode::frame::fit_to_audio(self.hwnd, &mut self.win);
             self.show_cursor();
         } else {
             self.sync_audio_layout();
