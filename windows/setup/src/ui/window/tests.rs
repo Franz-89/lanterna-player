@@ -1,5 +1,7 @@
-use super::*;
 
+use super::super::view::WIDTH;
+use super::super::view::HEIGHT;
+use super::wndproc::fit_factor;
 #[test]
 fn the_page_is_shrunk_to_fit_a_small_work_area() {
     // 1080p at 250 %: the work area is about 1920 x 1040 pixels, the frame needs 25 % more than that.
