@@ -34,13 +34,16 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 ### 1.2 Radice del repo, workspace e igiene
 
 - [x] Spostare `windows-kit/`, `setup/` e `installer/` dentro `windows/`; creare `shared/`
-- [ ] Workspace Cargo: decidere se `linux/` e `macos/ffi` entrano nel workspace, aggiornare percorsi in CI, `release.yml`, script di build e Flatpak
-- [ ] Igiene: destino di `prototypes/`, `samples/`, `video/`, `site/` (~1600 asset), `tools/`, `libmpv/`; binari pesanti nella storia git; `.gitignore`
+- [x] Workspace Cargo: decidere se `linux/` e `macos/ffi` entrano nel workspace, aggiornare percorsi in CI, `release.yml`, script di build e Flatpak
+- [x] Igiene: destino di `prototypes/`, `samples/`, `video/`, `site/` (~1600 asset), `tools/`, `libmpv/`; binari pesanti nella storia git; `.gitignore`
+- Decisione sul workspace Cargo: `linux/` e `macos/ffi` restano fuori dal workspace della radice perché hanno un proprio `Cargo.lock` e aggiungerli cambierebbe la risoluzione delle dipendenze; i percorsi (CI, `release.yml`, script di build, Flatpak) sono stati aggiornati nel #148.
+- Igiene: `prototypes/` è stato rimosso nel #148; `samples/` (media di prova, ignorata da git), `video/` (progetto del video promozionale), `site/`, `tools/` e `libmpv/` restano dove sono; i binari pesanti nella storia git restano, perché riscriverla richiederebbe un force push.
+
 
 ### 1.3 Core
 
 - [x] Riordinare `core/` per funzionalità e dividere i file grandi (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
-- [ ] Riordinare `core/tests` e `core/examples` in modo coerente
+- [ ] Riordinare `core/tests` e `core/examples` in modo coerente: passa alla fase 2.1 (divisione di `integration.rs` insieme agli helper di test duplicati)
 
 ### 1.4 Shared
 
@@ -48,20 +51,20 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 
 ### 1.5 Windows
 
-- [ ] Applicare l'albero a `windows/` e dividere i file grandi (`app.rs`, `cast.rs`, `update.rs`, `ui/settings_panel.rs`, `window.rs`, `ui/mod.rs`, `ui/bottom_bar.rs`, `uia.rs`, `setup/src/ui/window.rs`, `setup/src/lib.rs`)
+- [x] Applicare l'albero a `windows/` e dividere i file grandi (`app.rs`, `cast.rs`, `update.rs`, `ui/settings_panel.rs`, `window.rs`, `ui/mod.rs`, `ui/bottom_bar.rs`, `uia.rs`, `setup/src/ui/window.rs`, `setup/src/lib.rs`)
 
 ### 1.6 macOS
 
-- [ ] Applicare l'albero a `macos/Sources`, `macos/Tests` e `macos/ffi` (oggi quasi tutto piatto in `Sources/Lanterna/`)
+- [x] Applicare l'albero a `macos/Sources`, `macos/Tests` e `macos/ffi` (oggi quasi tutto piatto in `Sources/Lanterna/`)
 
 ### 1.7 Linux
 
-- [ ] Applicare l'albero a `linux/src` e dividere i file grandi (`ui/mod.rs`, `ui/a11y.rs`, `window.rs`, `mpris.rs`, `video/dmabuf.rs`, `ui/settings.rs`, `controller.rs`)
+- [x] Applicare l'albero a `linux/src` e dividere i file grandi (`ui/mod.rs`, `ui/a11y.rs`, `window.rs`, `mpris.rs`, `video/dmabuf.rs`, `ui/settings.rs`, `controller.rs`)
 
 ### 1.8 Chiusura fase 1
 
-- [ ] Confronto finale: stessa struttura nelle tre piattaforme, eccezioni motivate (funzionalità solo di una piattaforma)
-- [ ] Aggiornare percorsi in README, CONTRIBUTING e `docs/*-spec.md`
+- [x] Confronto finale: stessa struttura nelle tre piattaforme, eccezioni motivate (funzionalità solo di una piattaforma)
+- [x] Aggiornare percorsi in README, CONTRIBUTING e `docs/*-spec.md`
 
 ## Fase 2 — Codice duplicato
 
