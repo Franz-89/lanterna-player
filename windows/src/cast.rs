@@ -5,6 +5,9 @@
 //! Nothing here touches the UI: results travel to the UI thread as [`CastEvent`]s through the
 //! application's event queue, and `app/cast_ui.rs` applies them.
 
+pub mod firewall;
+mod cast_ui;
+
 use std::marker::PhantomData;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
@@ -31,10 +34,10 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
 
 use crate::dialogs::{self, Buttons};
-use crate::engine::{CoreEvent, Events};
-use crate::firewall::{self, FirewallStatus};
+use crate::video::engine::{CoreEvent, Events};
+use self::firewall::FirewallStatus;
 use crate::strings::{self, Key};
-use crate::util::wide;
+use crate::platform::util::wide;
 
 // ---------------------------------------------------------------------------------------------
 // Local network adapters

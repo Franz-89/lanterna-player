@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
-use crate::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
+use crate::updates::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
 
 fn part_of(c: &Component) -> Part {
     if c.kind == ComponentKind::Engine { Part::Engine } else { Part::Model }

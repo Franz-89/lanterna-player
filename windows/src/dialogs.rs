@@ -1,6 +1,9 @@
 //! System dialogs and folders: the open-file dialog (run on its own thread so the message loop
 //! never re-enters application code) and the Pictures folder for screenshots.
 
+pub mod confirm;
+
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::strings;
-use crate::util::wide;
+use crate::platform::util::wide;
 
 /// What the open dialog is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +53,7 @@ pub enum Buttons {
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
 pub fn ask(owner: HWND, text: &str, buttons: Buttons) -> bool {
-    match crate::confirm::show(owner, text, buttons) {
+    match crate::dialogs::confirm::show(owner, text, buttons) {
         Ok(answer) => answer,
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
@@ -67,7 +70,7 @@ pub fn ask_with_check(owner: HWND, text: &str, buttons: Buttons, check: &str, st
     if stopped() {
         return (false, false);
     }
-    match crate::confirm::show_with_check(owner, text, buttons, check, stop.map(Arc::clone)) {
+    match crate::dialogs::confirm::show_with_check(owner, text, buttons, check, stop.map(Arc::clone)) {
         Ok(_) if stopped() => (false, false),
         Ok(answer) => answer,
         Err(e) => {
@@ -87,7 +90,7 @@ pub fn ask_unless_stopped(owner: HWND, text: &str, buttons: Buttons, stop: &Arc<
     if stop.load(Ordering::SeqCst) {
         return false;
     }
-    match crate::confirm::show_unless(owner, text, buttons, Some(Arc::clone(stop))) {
+    match crate::dialogs::confirm::show_unless(owner, text, buttons, Some(Arc::clone(stop))) {
         Ok(answer) => answer && !stop.load(Ordering::SeqCst),
         Err(e) => {
             log::warn!("cannot show the dialog, using the system one: {e}");
@@ -126,7 +129,7 @@ unsafe extern "system" fn fallback_callback(
 /// words as that dialog (so a deletion says "Delete" and "Keep", the first being the default) and, given
 /// `stop`, it closes as a no within a fraction of a second after that flag is set.
 fn system_ask(owner: HWND, text: &str, buttons: Buttons, stop: Option<&Arc<AtomicBool>>) -> bool {
-    let [primary, secondary] = crate::confirm::label_keys(buttons).map(|key| wide(strings::text(key)));
+    let [primary, secondary] = crate::dialogs::confirm::label_keys(buttons).map(|key| wide(strings::text(key)));
     let (content, title) = (wide(text), wide(strings::app_name()));
     let list = [
         TASKDIALOG_BUTTON { nButtonID: PRIMARY, pszButtonText: PCWSTR(primary.as_ptr()) },

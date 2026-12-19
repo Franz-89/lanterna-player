@@ -1,5 +1,8 @@
 //! Top-level window and video container: creation, dark frame, DPI, geometry, fullscreen.
 
+pub mod wndproc;
+
+
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -29,7 +32,7 @@ use lanterna_kit::window::load_icon;
 pub use lanterna_kit::window::{client_size, dpi_of, style_frame};
 
 use crate::theme;
-use crate::util::wide;
+use crate::platform::util::wide;
 
 const MAIN_CLASS: PCWSTR = w!("LanternaMain");
 const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");

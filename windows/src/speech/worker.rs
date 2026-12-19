@@ -20,7 +20,7 @@ use super::models::{self, Placement};
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Fail, Outcome, Phase, SpeechEvent, install};
 use crate::dialogs::{self, Buttons};
-use crate::engine::{CoreEvent, Events};
+use crate::video::engine::{CoreEvent, Events};
 use crate::strings::{self, Key};
 
 /// What a run needs; all of it is decided on the UI thread.

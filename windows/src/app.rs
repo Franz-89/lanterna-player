@@ -24,44 +24,31 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::dialogs::{self, PickKind};
-use crate::engine::{CoreEvent, Engine, Events};
+use crate::video::engine::{CoreEvent, Engine, Events};
 use crate::input::{self, Command, Mods};
-use crate::look360::{Inertia, Sample};
-use crate::menu::{self, Aspect};
+use crate::view360::look360::{Inertia, Sample};
+use crate::menus::menu::{self, Aspect};
 use crate::strings::{self, Key};
 use crate::theme;
-use crate::timing;
-use crate::ui::anim::{Animator, Target};
-use crate::ui::bottom_bar::BarView;
-use crate::ui::thumb::{CoverArt, ThumbRequest, ThumbResult, ThumbWorker};
-use crate::ui::widgets::WidgetId;
-use crate::ui::{TooltipView, Ui};
-use crate::util::{fmt_time, wide};
+use crate::platform::timing;
+use crate::draw::anim::{Animator, Target};
+use crate::controls::bottom_bar::BarView;
+use crate::controls::thumb::{CoverArt, ThumbRequest, ThumbResult, ThumbWorker};
+use crate::draw::widgets::WidgetId;
+use crate::draw::{TooltipView, Ui};
+use crate::platform::util::{fmt_time, wide};
 use crate::window::{self, WindowState};
 
 mod integrations;
-mod language;
-mod osd;
-mod audio;
-mod cast_ui;
-mod look_ui;
-mod menu_ui;
-mod preferences;
-mod playlist_ui;
-mod recent_ui;
-mod pip;
-mod about_ui;
-mod settings_ui;
-mod shortcuts_ui;
-mod speech_ui;
-mod auto_translate_ui;
-mod translate_ui;
-mod uia_bridge;
+pub mod single;
 
-use self::osd::Osd;
-pub(crate) use self::preferences::AbLoop;
+use crate::controls::osd::Osd;
+use crate::i18n::language;
+use crate::panels::settings::preferences::{self, AbLoop};
+use crate::empty_state::recent_ui;
+use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
 
-fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
+pub(crate) fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
     if matches!(info.video_rotation, 90 | 270) {
         (info.video_height, info.video_width)
     } else {
@@ -114,7 +101,7 @@ enum Drag {
 }
 
 #[derive(Clone, Copy)]
-struct VideoFit {
+pub(crate) struct VideoFit {
     size: (u32, u32),
     center_on_monitor: bool,
 }
@@ -128,11 +115,11 @@ struct VideoPress {
 
 /// A drag that looks around a 360 video.
 #[derive(Debug)]
-struct LookDrag {
+pub(crate) struct LookDrag {
     /// Last pointer position handled.
-    last: (i32, i32),
+    pub(crate) last: (i32, i32),
     /// Recent movements, for the release speed.
-    samples: Vec<Sample>,
+    pub(crate) samples: Vec<Sample>,
 }
 
 /// Everything `App::new` needs from `main`.
@@ -152,118 +139,118 @@ pub struct AppInit {
 
 pub struct App {
     pub hwnd: HWND,
-    container: HWND,
-    opts: Options,
-    settings: Settings,
-    config_dir: PathBuf,
-    data_dir: PathBuf,
-    libmpv: PathBuf,
-    thumb_dir: PathBuf,
+    pub(crate) container: HWND,
+    pub(crate) opts: Options,
+    pub(crate) settings: Settings,
+    pub(crate) config_dir: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) libmpv: PathBuf,
+    pub(crate) thumb_dir: PathBuf,
     registry_auto_update: OnceCell<Option<bool>>,
     startup_version_checked: bool,
     update_checked: bool,
     /// State of the manual check for updates (settings panel).
-    update_check: crate::ui::settings_panel::UpdateCheckStatus,
+    pub(crate) update_check: crate::panels::settings::settings_panel::UpdateCheckStatus,
     /// A manual check downloaded an installer: it runs on exit even with automatic updates off.
-    manual_update_ready: bool,
-    engine: Engine,
-    events: Arc<Events>,
-    ui: Option<Ui>,
+    pub(crate) manual_update_ready: bool,
+    pub(crate) engine: Engine,
+    pub(crate) events: Arc<Events>,
+    pub(crate) ui: Option<Ui>,
     rebuild_pending: bool,
-    needs_commit: bool,
-    dirty_bar: bool,
-    dirty_empty: bool,
-    scale: f32,
-    anim: Animator,
+    pub(crate) needs_commit: bool,
+    pub(crate) dirty_bar: bool,
+    pub(crate) dirty_empty: bool,
+    pub(crate) scale: f32,
+    pub(crate) anim: Animator,
     anim_timer: bool,
     working_timer: bool,
-    win: WindowState,
+    pub(crate) win: WindowState,
     audio_resize_start: Option<u32>,
     center_first_video: bool,
     /// A fit inherited from an audio-to-video transition that waits for the window to restore.
-    video_fit_pending: Option<VideoFit>,
+    pub(crate) video_fit_pending: Option<VideoFit>,
     integrations: integrations::Integrations,
-    language_updates: language::LanguageUpdates,
+    pub(crate) language_updates: language::LanguageUpdates,
     /// The TVs found and the cast mode.
-    cast: crate::cast::CastState,
+    pub(crate) cast: crate::cast::CastState,
     /// Generated subtitles: the run in progress and the track it feeds.
-    speech: speech_ui::SpeechUi,
-    auto: auto_translate_ui::AutoUi,
-    translate: translate_ui::TranslateUi,
+    pub(crate) speech: speech_ui::SpeechUi,
+    pub(crate) auto: auto_translate_ui::AutoUi,
+    pub(crate) translate: translate_ui::TranslateUi,
 
     // context menu, overlays and window modes
-    pending_menu: Option<menu::Anchor>,
-    menu_open: bool,
-    repeat: Repeat,
-    ab_loop: AbLoop,
-    shuffled: bool,
-    fill_screen: bool,
-    devices: preferences::Devices,
-    recent: recent_ui::History,
-    aspect: Aspect,
-    topmost: bool,
+    pub(crate) pending_menu: Option<menu::Anchor>,
+    pub(crate) menu_open: bool,
+    pub(crate) repeat: Repeat,
+    pub(crate) ab_loop: AbLoop,
+    pub(crate) shuffled: bool,
+    pub(crate) fill_screen: bool,
+    pub(crate) devices: preferences::Devices,
+    pub(crate) recent: recent_ui::History,
+    pub(crate) aspect: Aspect,
+    pub(crate) topmost: bool,
     /// A side panel is open (the settings, or the About panel when `about_open`).
-    settings_open: bool,
-    about_open: bool,
+    pub(crate) settings_open: bool,
+    pub(crate) about_open: bool,
     /// The keyboard shortcuts panel takes the overlay slot (F1).
-    shortcuts_open: bool,
-    playlist_open: bool,
-    dirty_settings: bool,
+    pub(crate) shortcuts_open: bool,
+    pub(crate) playlist_open: bool,
+    pub(crate) dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
 
     // playback model
-    st: PlaybackState,
-    file_prefs: lanterna_core::FilePrefs,
-    info: Option<MediaInfo>,
-    has_media: bool,
-    loading: bool,
+    pub(crate) st: PlaybackState,
+    pub(crate) file_prefs: lanterna_core::FilePrefs,
+    pub(crate) info: Option<MediaInfo>,
+    pub(crate) has_media: bool,
+    pub(crate) loading: bool,
     engine_ready: bool,
-    folder: Option<(usize, usize)>,
+    pub(crate) folder: Option<(usize, usize)>,
     show_remaining: bool,
-    title: String,
+    pub(crate) title: String,
 
     // controls and pointer
-    controls_visible: bool,
+    pub(crate) controls_visible: bool,
     /// Last subtitle inset sent to mpv: (inset px, window height px).
     sub_inset: (Option<u32>, u32),
     last_activity: Instant,
-    mouse: (i32, i32),
+    pub(crate) mouse: (i32, i32),
     mouse_inside: bool,
     leave_tracked: bool,
-    hover: Option<WidgetId>,
-    pressed: Option<WidgetId>,
+    pub(crate) hover: Option<WidgetId>,
+    pub(crate) pressed: Option<WidgetId>,
     drag: Drag,
     press: Option<VideoPress>,
-    ignore_next_up: bool,
-    focus: Option<WidgetId>,
-    scrub: Option<f64>,
-    seek_shown: Option<(f64, Instant)>,
+    pub(crate) ignore_next_up: bool,
+    pub(crate) focus: Option<WidgetId>,
+    pub(crate) scrub: Option<f64>,
+    pub(crate) seek_shown: Option<(f64, Instant)>,
     osd_alpha: f32,
     osd_message: Option<Osd>,
-    glyph_progress: f32,
+    pub(crate) glyph_progress: f32,
 
     // thumbnails
-    thumbs: Option<ThumbWorker>,
-    cover: Option<Arc<CoverArt>>,
+    pub(crate) thumbs: Option<ThumbWorker>,
+    pub(crate) cover: Option<Arc<CoverArt>>,
     thumb_wanted: Option<f64>,
     thumb_shown_for: Option<f64>,
-    last_tooltip: Option<TooltipView>,
+    pub(crate) last_tooltip: Option<TooltipView>,
 
     // 360 video
-    projection: Projection,
+    pub(crate) projection: Projection,
     /// The manual 360 choice of the menu for the current file.
-    proj_choice: Option<ProjectionOverride>,
-    look: Option<LookDrag>,
-    inertia: Option<Inertia>,
-    inertia_t: Instant,
+    pub(crate) proj_choice: Option<ProjectionOverride>,
+    pub(crate) look: Option<LookDrag>,
+    pub(crate) inertia: Option<Inertia>,
+    pub(crate) inertia_t: Instant,
     /// Start and end of the running animated reset of the view.
-    view_reset: Option<(ViewState, ViewState)>,
+    pub(crate) view_reset: Option<(ViewState, ViewState)>,
     /// The left button went down on the orient.
     orient_pressed: bool,
     /// Origin of the seconds in drag samples.
-    epoch: Instant,
+    pub(crate) epoch: Instant,
 
-    shutting_down: bool,
+    pub(crate) shutting_down: bool,
     closing_engine: bool,
     closing_recent: bool,
     /// Set by input handling; the window procedure starts the (modal) window drag after the handler returns.
@@ -368,7 +355,7 @@ impl App {
             registry_auto_update: OnceCell::new(),
             startup_version_checked: false,
             update_checked: false,
-            update_check: crate::ui::settings_panel::UpdateCheckStatus::Idle,
+            update_check: crate::panels::settings::settings_panel::UpdateCheckStatus::Idle,
             manual_update_ready: false,
             engine,
             events,
@@ -481,7 +468,7 @@ impl App {
         self.redraw_all();
     }
 
-    fn client(&self) -> (i32, i32) {
+    pub(crate) fn client(&self) -> (i32, i32) {
         window::client_size(self.hwnd)
     }
 
@@ -517,7 +504,7 @@ impl App {
         }
     }
 
-    fn with_ui(&mut self, f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
+    pub(crate) fn with_ui(&mut self, f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
         if let Some(ui) = self.ui.as_mut() {
             self.needs_commit = true;
             if let Err(e) = f(ui) {
@@ -622,11 +609,11 @@ impl App {
     }
 
     fn registry_auto_update(&self) -> Option<bool> {
-        *self.registry_auto_update.get_or_init(crate::update::read_registry_auto_update)
+        *self.registry_auto_update.get_or_init(crate::updates::update::read_registry_auto_update)
     }
 
     pub(super) fn auto_update_enabled(&self) -> bool {
-        crate::update::is_enabled(self.settings.auto_update, self.registry_auto_update())
+        crate::updates::update::is_enabled(self.settings.auto_update, self.registry_auto_update())
     }
 
     pub fn on_update_timer(&mut self) {
@@ -655,11 +642,11 @@ impl App {
         let data_dir = self.data_dir.clone();
         let events = Arc::clone(&self.events);
         let spawned = std::thread::Builder::new().name("lanterna-update".into()).spawn(move || {
-            if need_version && let Some(ver) = crate::update::check_startup_version(&data_dir) {
+            if need_version && let Some(ver) = crate::updates::update::check_startup_version(&data_dir) {
                 events.push(CoreEvent::UpdateNotice(ver));
             }
             if need_feed {
-                crate::update::check_and_download(&data_dir, false);
+                crate::updates::update::check_and_download(&data_dir, false);
             }
         });
         if let Err(e) = spawned {
@@ -667,7 +654,7 @@ impl App {
         }
     }
 
-    fn save_settings(&mut self) {
+    pub(crate) fn save_settings(&mut self) {
         if self.opts.measure {
             return;
         }
@@ -722,7 +709,7 @@ impl App {
         window::fit_to_video(self.hwnd, fit.size, self.settings.window_size, fit.center_on_monitor);
     }
 
-    fn refit_current_video(&mut self) {
+    pub(crate) fn refit_current_video(&mut self) {
         if self.settings.window_size == WindowSize::Custom {
             self.video_fit_pending = None;
             return;
@@ -747,7 +734,7 @@ impl App {
         }
     }
 
-    fn after_geometry_change(&mut self) {
+    pub(crate) fn after_geometry_change(&mut self) {
         let (scale, client) = (self.scale, self.client());
         if self.win.audio {
             self.sync_audio_layout();
@@ -865,7 +852,7 @@ impl App {
         }
     }
 
-    fn sync_bar(&mut self) {
+    pub(crate) fn sync_bar(&mut self) {
         let view = self.bar_view();
         if self.ui.as_mut().is_some_and(|ui| ui.apply_bar_view(&view)) {
             self.dirty_bar = true;
@@ -905,7 +892,7 @@ impl App {
         }
     }
 
-    fn empty_visible(&self) -> bool {
+    pub(crate) fn empty_visible(&self) -> bool {
         !self.has_media && !self.loading && !self.shutting_down
     }
 
@@ -981,13 +968,13 @@ impl App {
         }
     }
 
-    fn animate(&mut self, target: Target, to: f32, dur: Duration) {
+    pub(crate) fn animate(&mut self, target: Target, to: f32, dur: Duration) {
         let from = self.current_value(target);
         self.anim.start(target, from, to, dur, Instant::now());
         self.arm_anim_timer();
     }
 
-    fn arm_anim_timer(&mut self) {
+    pub(crate) fn arm_anim_timer(&mut self) {
         if (self.anim.is_active() || self.inertia.is_some()) && !self.anim_timer {
             self.anim_timer = true;
             // SAFETY: plain timer call on our own window.
@@ -1049,14 +1036,14 @@ impl App {
     // ------------------------------------------------------------------ OSD
 
     /// Shows a notice; warnings and errors stay longer than plain changes.
-    fn osd(&mut self, message: impl Into<Osd>) {
+    pub(crate) fn osd(&mut self, message: impl Into<Osd>) {
         let message = message.into();
         let hold = message.severity().hold();
         self.osd_for(message, hold);
     }
 
     /// Like [`App::osd`], staying visible for `hold` before fading out.
-    fn osd_for(&mut self, message: impl Into<Osd>, hold: Duration) {
+    pub(crate) fn osd_for(&mut self, message: impl Into<Osd>, hold: Duration) {
         self.osd_message = Some(message.into());
         self.refresh_osd();
         self.animate(Target::Osd, 1.0, theme::OSD_FADE_IN);
@@ -1068,7 +1055,7 @@ impl App {
         self.flush();
     }
 
-    fn refresh_osd(&mut self) {
+    pub(crate) fn refresh_osd(&mut self) {
         if let Some(message) = &self.osd_message {
             let (text, severity) = (message.text(), message.severity());
             self.with_ui(|ui| ui.set_osd(&text, severity));
@@ -1095,19 +1082,19 @@ impl App {
 
     // ------------------------------------------------------------------ controls visibility
 
-    fn show_cursor(&mut self) {
-        if crate::wndproc::cursor_hidden() {
-            crate::wndproc::set_cursor_hidden(self.hwnd, false);
+    pub(crate) fn show_cursor(&mut self) {
+        if crate::window::wndproc::cursor_hidden() {
+            crate::window::wndproc::set_cursor_hidden(self.hwnd, false);
         }
     }
 
     fn hide_cursor(&mut self) {
-        if self.mouse_inside && !crate::wndproc::cursor_hidden() {
-            crate::wndproc::set_cursor_hidden(self.hwnd, true);
+        if self.mouse_inside && !crate::window::wndproc::cursor_hidden() {
+            crate::window::wndproc::set_cursor_hidden(self.hwnd, true);
         }
     }
 
-    fn show_controls(&mut self) {
+    pub(crate) fn show_controls(&mut self) {
         if !self.controls_wanted() {
             return;
         }
@@ -1159,7 +1146,7 @@ impl App {
         self.mouse_inside && self.controls_visible && self.ui.as_ref().is_some_and(|u| u.over_bar(self.mouse.0, self.mouse.1))
     }
 
-    fn schedule_idle(&mut self) {
+    pub(crate) fn schedule_idle(&mut self) {
         if self.win.audio {
             return;
         }
@@ -1526,7 +1513,7 @@ impl App {
         self.sync_integrations();
     }
 
-    fn set_window_title(&self) {
+    pub(crate) fn set_window_title(&self) {
         let title = if self.win.audio {
             strings::audio_window_title(&self.title, self.info.as_ref().and_then(|i| i.artist.as_deref()))
         } else {
@@ -1645,11 +1632,11 @@ impl App {
         self.flush();
     }
 
-    fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
+    pub(crate) fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
         self.ui.as_ref().and_then(|u| u.hit(x, y, self.controls_visible && self.has_media, self.empty_visible()))
     }
 
-    fn set_hover(&mut self, id: Option<WidgetId>) {
+    pub(crate) fn set_hover(&mut self, id: Option<WidgetId>) {
         if self.hover == id {
             return;
         }
@@ -1869,7 +1856,7 @@ impl App {
         self.flush();
     }
 
-    fn activate(&mut self, id: WidgetId) {
+    pub(crate) fn activate(&mut self, id: WidgetId) {
         match id {
             WidgetId::PlayPause => self.execute(Command::TogglePause),
             WidgetId::Previous => self.execute(Command::PreviousFile),
@@ -1933,7 +1920,7 @@ impl App {
         self.set_volume(v, false);
     }
 
-    fn set_volume(&mut self, v: f64, unmute: bool) {
+    pub(crate) fn set_volume(&mut self, v: f64, unmute: bool) {
         if self.cast_active() {
             return self.cast_set_volume(v);
         }
@@ -1949,7 +1936,7 @@ impl App {
     }
 
     /// Shows or hides the seek tooltip according to the pointer.
-    fn update_tooltip(&mut self) {
+    pub(crate) fn update_tooltip(&mut self) {
         let over_seek = self.controls_visible
             && self.mouse_inside
             && (self.drag == Drag::Seek || (self.drag == Drag::None && self.pressed.is_none() && self.hover == Some(WidgetId::Seek)));
@@ -2014,7 +2001,7 @@ impl App {
         self.thumb_worker().request(ThumbRequest::Frame { path, secs });
     }
 
-    fn thumb_worker(&mut self) -> &ThumbWorker {
+    pub(crate) fn thumb_worker(&mut self) -> &ThumbWorker {
         self.thumbs.get_or_insert_with(|| {
             ThumbWorker::spawn(self.libmpv.clone(), self.thumb_dir.clone(), self.hwnd, WM_THUMB)
         })
@@ -2085,7 +2072,7 @@ impl App {
         }
     }
 
-    fn focus_clear(&mut self) {
+    pub(crate) fn focus_clear(&mut self) {
         if let Some(id) = self.focus.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -2245,7 +2232,7 @@ impl App {
         self.osd(Osd::SeekOffset(secs));
     }
 
-    fn set_speed(&mut self, v: f64) {
+    pub(crate) fn set_speed(&mut self, v: f64) {
         self.st.speed = v;
         self.engine.run("speed", move |p| p.set_speed(v));
         self.osd(Osd::Speed(v));

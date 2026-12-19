@@ -24,7 +24,7 @@ use super::models::{self, CalibrationOutcome, CpuState, Placement, Plan, Why};
 use super::procs::{Server, ServerSlot, free_port};
 use super::{Dirs, Fail, Outcome, TFail, TOutcome, TPhase, TranslateEvent, gpu, install};
 use crate::dialogs::{self, Buttons};
-use crate::engine::{CoreEvent, Events};
+use crate::video::engine::{CoreEvent, Events};
 use crate::strings::{self, Key};
 
 /// Where the lines to translate come from.

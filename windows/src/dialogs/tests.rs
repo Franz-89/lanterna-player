@@ -14,7 +14,7 @@ fn the_fallback_dialog_closes_on_its_timer_once_the_run_is_stopped() {
 #[test]
 fn the_fallback_asks_to_delete_with_the_words_of_the_main_dialog_and_delete_first() {
     strings::set_language(Lang::En);
-    let [primary, secondary] = crate::confirm::label_keys(Buttons::DeleteKeep);
+    let [primary, secondary] = crate::dialogs::confirm::label_keys(Buttons::DeleteKeep);
     assert!(matches!((primary, secondary), (Key::TranslationDeleteModel, Key::TranslationKeepModel)));
     assert_ne!(strings::text(primary), strings::text(secondary));
     assert_eq!(PRIMARY, 101, "the default button is the first one");

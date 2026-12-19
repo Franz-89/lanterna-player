@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod credential;
+pub mod speech_ui;
+pub mod translate_ui;
+pub mod auto_translate_ui;
+
 pub mod auto;
 pub mod coord;
 pub mod gpu;

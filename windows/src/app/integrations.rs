@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow};
 
-use super::{App, TIMER_INTEGRATE};
+use crate::app::{App, TIMER_INTEGRATE};
+
 use crate::input::Command;
-use crate::single;
-use crate::smtc::{MediaKey, Smtc, Status};
-use crate::taskbar::{self, Taskbar, ThumbState};
+use crate::app::single;
+use crate::media_session::smtc::{MediaKey, Smtc, Status};
+use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
 
 /// The timeline is re-sent at least this often while playing (the system extrapolates between).
@@ -35,7 +36,7 @@ impl App {
         self.integrations.timeline_sent = None;
     }
 
-    pub(super) fn sync_smtc_cover(&self) {
+    pub(crate) fn sync_smtc_cover(&self) {
         if let Some(smtc) = &self.integrations.smtc {
             smtc.set_thumbnail(self.cover.as_ref().map(|cover| cover.path.as_path()));
         }
@@ -97,7 +98,7 @@ impl App {
     }
 
     /// Mirrors the playback state to the shell. Cheap when nothing changed.
-    pub(super) fn sync_integrations(&mut self) {
+    pub(crate) fn sync_integrations(&mut self) {
         if !self.integrations.started {
             return;
         }
