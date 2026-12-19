@@ -1,10 +1,8 @@
 //! Picture-in-picture window: compact frame, aspect-locked resizing and edge hit testing.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use lanterna_kit::window::{dpi_of, monitor_info};
+use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE};
 use crate::theme;
@@ -44,15 +42,7 @@ const DWMWCP_DEFAULT: i32 = 0;
 const DWMWCP_ROUND: i32 = 2;
 
 fn set_corner_preference(hwnd: HWND, preference: i32) {
-    // SAFETY: the value pointer is valid for the stated size; older systems reject the attribute.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE),
-            (&raw const preference).cast::<c_void>(),
-            std::mem::size_of::<i32>() as u32,
-        );
-    }
+    set_dwm_i32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, preference);
 }
 
 /// Outer size in pixels of the compact window for a video of `aspect` (width / height).

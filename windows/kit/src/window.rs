@@ -31,20 +31,22 @@ pub fn load_icon(hinst: HINSTANCE, cx: i32, cy: i32) -> HICON {
 
 /// Dark title bar from creation; Mica backdrop where the system has it (ignored elsewhere).
 pub fn style_frame(hwnd: HWND) {
-    let set = |attr: i32, value: i32| {
-        // SAFETY: the value pointer is valid for the stated size.
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWINDOWATTRIBUTE(attr),
-                (&raw const value).cast::<c_void>(),
-                std::mem::size_of::<i32>() as u32,
-            );
-        }
-    };
-    set(19, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE before Windows 10 2004
-    set(20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
-    set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica), Windows 11 22621+
+    set_dwm_i32(hwnd, 19, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE before Windows 10 2004
+    set_dwm_i32(hwnd, 20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set_dwm_i32(hwnd, 38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica), Windows 11 22621+
+}
+
+/// Sets an `i32` DWM window attribute; best effort, since older systems reject attributes they do not know.
+pub fn set_dwm_i32(hwnd: HWND, attribute: i32, value: i32) {
+    // SAFETY: the value pointer is valid for the stated size.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(attribute),
+            (&raw const value).cast::<c_void>(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
 }
 
 pub fn client_size(hwnd: HWND) -> (i32, i32) {

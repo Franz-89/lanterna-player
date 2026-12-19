@@ -86,14 +86,6 @@ fn io_with_path(result: io::Result<()>, path: &str) -> io::Result<()> {
     result.map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
-}
-
 fn copy_hashed(reader: impl Read, writer: impl Write) -> io::Result<(u64, String)> {
     copy_hashed_with(reader, writer, &mut |_| Ok(()))
 }
@@ -108,7 +100,7 @@ fn copy_hashed_with(mut reader: impl Read, mut writer: impl Write,
     loop {
         let count = reader.read(&mut buffer)?;
         if count == 0 {
-            return Ok((size, hex(&sha.finalize())));
+            return Ok((size, lanterna_kit::platform::hex::encode_hex(&sha.finalize())));
         }
         let bytes = &buffer[..count];
         writer.write_all(bytes)?;

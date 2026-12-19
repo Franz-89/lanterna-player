@@ -6,6 +6,10 @@ use lzma_rust2::{XzOptions, XzWriter};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+// Dependency-free source shared with the player and Setup.
+#[path = "../kit/src/platform/hex.rs"]
+mod hex;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=LANTERNA_PAYLOAD");
     println!("cargo:rerun-if-changed=setup.manifest");
@@ -57,7 +61,7 @@ fn fixture_payload() -> Vec<u8> {
     let entries: Vec<_> = files
         .iter()
         .map(|(path, bytes)| json!({
-            "path": path, "size": bytes.len(), "sha256": Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "path": path, "size": bytes.len(), "sha256": hex::encode_hex(&Sha256::digest(bytes)),
         }))
         .collect();
     let manifest = json!({"version": "0.0.0", "files": entries}).to_string();
