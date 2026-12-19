@@ -93,7 +93,8 @@ fn is_file_key(name: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The latest modification time of `dir` and the files directly in it.
+/// The latest modification time of the files directly in `dir`; of the folder itself when it holds none
+/// (a folder's own time also moves when a file is only read through a rename or removal).
 fn newest_change(dir: &Path) -> Option<SystemTime> {
     let own = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
     let files = std::fs::read_dir(dir)
@@ -101,7 +102,7 @@ fn newest_change(dir: &Path) -> Option<SystemTime> {
         .flatten()
         .flatten()
         .filter_map(|e| e.metadata().ok()?.modified().ok());
-    files.chain(own).max()
+    files.max().or(own)
 }
 
 struct Folder {

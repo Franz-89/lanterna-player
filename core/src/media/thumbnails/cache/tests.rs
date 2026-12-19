@@ -13,7 +13,6 @@ fn folder(root: &Path, key: &str, bytes: usize, age_days: u64) -> PathBuf {
         .unwrap()
         .set_modified(when)
         .unwrap();
-    File::open(&dir).unwrap().set_modified(when).unwrap();
     dir
 }
 
