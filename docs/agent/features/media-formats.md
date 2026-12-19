@@ -1,0 +1,38 @@
+---
+type: Agent Card
+title: Media formats
+description: Which files Lanterna treats as video, audio or subtitles by extension, and the small shared helpers that sit next to it (menu command rules, screenshot names, text templates).
+tags: [core, media, formats]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:47:28+01:00
+covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
+src_hash: 315f3b13d120
+---
+PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
+ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
+FLOW:
+1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, else `None` (not media).
+2. Folder playlists (`core/src/library/playlist.rs`) keep files of the same kind as the opened one; `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: any video track that is not cover art → Video, else Audio.
+3. Menus: each app builds native menus, then calls `capabilities(CommandContext{has_media, audio_file, is_360, loading, pip, playlist_count})` to enable items.
+DATA:
+- `MediaKind` has two values only: Video, Audio. There is no image or playlist-file kind; images are never opened.
+- Video list includes camera files `insv`, `osv`, `lrv` (see features/camera-formats) and Matroska 3D `mk3d`; audio list includes `mka`, `caf`, `dsf`, `dff`.
+- Subtitle list: srt, ass, ssa, sub, vtt, sup, smi, idx. Only the "load subtitles" pickers use it.
+- `SPEEDS` = 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 and `ROTATIONS` = 0, 90, 180, 270 (clockwise) are the fixed submenu choices.
+CONTRACT:
+- Consumers of the lists: windows/src/dialogs/picker.rs (open dialog), windows/setup/src/registry.rs (file associations written at install; windows/installer/test-install.ps1 reads the same constants), linux/src/dialogs/open.rs and linux/src/menus/ui.rs (filters), macOS through UniFFI `video_extensions`, `audio_extensions`, `subtitle_extensions`, `media_kind_of_path` (macos/ffi/src/functions.rs) → `MediaFiles.videoExtensions` etc. for the open panel's `UTType` filters and `MediaFiles.request` (single file = folder playlist, several = explicit playlist via `prepareOpenFiles`).
+- `capabilities` consumers: windows/src/menus/menu/build.rs, linux/src/menus/build.rs. macOS builds its menu in Swift (features/menus).
+- Screenshot naming helpers `screenshot_base`, `screenshot_name`, `screenshot_path` live in formats.rs; features/screenshots uses them.
+- `common::text::format_template(template, values, TemplateMode)` fills `{name}` placeholders of interface texts: `SinglePass` (Windows kit, Linux) copies values verbatim and never rescans them; `Sequential` (macOS FFI `strings.rs`) replaces per value in order.
+RULES:
+- Detection is by extension only, never by content. Adding a format = adding the lowercase extension to the right list; every app and the installer pick it up from there.
+- Extensions are stored lowercase without the dot; comparison ignores ASCII case.
+- Audio files hide video-only commands: `video` capability = `has_media && !audio_file`; `flat_video` (fill screen, rotate, aspect) = video && !is_360 && !loading; `shuffle` needs >1 playlist entry; `playlist` is off in PiP.
+- Linux desktop file MimeType lists mime types, not extensions, and has no entry for insv/osv/lrv: those files do not offer Lanterna from the Linux file manager (macOS registers insv and osv document types in Info.plist; Windows associates every extension of both lists).
+GOTCHAS:
+- A new extension must also be mapped on Linux (`.desktop` MimeType) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically.
+- A file mpv cannot play but whose extension is listed opens, then fails at load (`OpenRefused`/error event); a playable file with an unlisted extension is not selectable in pickers or playlists.
+- `common.rs` re-exports helpers for several features (`write_atomic`, `sweep_stale_tmp`, download, resume rule, window geometry); only `text` is owned by this card.
+CHANGE: new extension → formats.rs lists (+ tests in formats/tests.rs) → Linux `.desktop`, macOS `Info.plist` if the type should be offered by the OS. New menu rule → commands.rs `CommandContext`/`CommandCapabilities`, then each app's menu build. Verify: `cargo test -p lanterna-core media::`.
+SEE: features/camera-formats, features/playlist, features/menus, features/screenshots, features/tracks-subtitles, features/i18n, integrations/uniffi-bridge, features/playback-engine
