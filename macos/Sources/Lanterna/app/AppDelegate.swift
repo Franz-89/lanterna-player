@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
     var nowPlaying: NowPlaying?
+    /// Holds the display awake while a video plays.
+    let sleepInhibitor = SleepInhibitor()
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
@@ -108,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sleepInhibitor.release()
         nowPlaying?.shutdown()
         shutdownPlayer()
     }
@@ -246,6 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ready.controller.onState = { [weak self, weak nowPlaying] state in
             controlsHandler?(state)
             nowPlaying?.stateChanged(state)
+            self?.updateSleepInhibitor()
             self?.recent.stateChanged(state)
         }
         videoView.onDraw = { [weak self] drewFrame in
@@ -268,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             self.nowPlaying?.fileLoaded(info)
+            self.updateSleepInhibitor()
             // Audio and video switch in the same window: the compact size and the old video size each come back.
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the audio window the previous video frame is back, so the size rule applies to it.

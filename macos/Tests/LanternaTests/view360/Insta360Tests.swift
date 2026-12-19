@@ -23,10 +23,8 @@ import Testing
         #expect(Insta360Notice.text(for: info(lens: true)) == Strings.insta360MissingLens)
     }
 
-    @Test func aMissingTwinIsNamedOnlyWhenItIsNotOnDisk() {
-        let missing = Insta360Notice.text(for: info(twin: true), twinExists: { _ in false })
-        #expect(missing == Strings.insta360MissingTwin(file: "VID_1_10_001.insv"))
-        #expect(Insta360Notice.text(for: info(twin: true), twinExists: { _ in true }) == nil)
+    @Test func aTwinThatIsMissingOrUnusableIsNamed() {
+        #expect(Insta360Notice.text(for: info(twin: true)) == Strings.insta360MissingTwin(file: "VID_1_10_001.insv"))
     }
 
     @Test func severityDecidesIconRoomAndHold() {

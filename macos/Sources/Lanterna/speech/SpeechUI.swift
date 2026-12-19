@@ -115,9 +115,25 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         lock.withLock { settingsCopy }!
     }
 
+    /// The core hands back the whole struct it read some time ago: only the fields it owns are taken, so a
+    /// setting the user changed meanwhile is not overwritten.
     func updateSettings(settings: Settings) {
-        lock.withLock { settingsCopy = settings }
-        DispatchQueue.main.async { [self] in controls.applySpeechSettings(settings) }
+        lock.withLock { settingsCopy = settingsCopy.map { Self.applying(speech: settings, onto: $0) } ?? settings }
+        DispatchQueue.main.async { [self] in
+            guard let current = controls.player?.settings else { return }
+            controls.applySpeechSettings(Self.applying(speech: settings, onto: current))
+        }
+    }
+
+    /// `current` with the settings the speech core writes (language, measured speed, translation switches)
+    /// taken from `speech`.
+    static func applying(speech: Settings, onto current: Settings) -> Settings {
+        var merged = current
+        merged.speechLanguage = speech.speechLanguage
+        merged.speechTurboRtf = speech.speechTurboRtf
+        merged.translateAuto = speech.translateAuto
+        merged.translateNeverAsk = speech.translateNeverAsk
+        return merged
     }
 
     func interfaceLanguage() -> String { lock.withLock { languageCode } }

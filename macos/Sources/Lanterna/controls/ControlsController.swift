@@ -84,11 +84,8 @@ final class ControlsController: NSObject {
     /// Keeps the subtitles above the bar while it is shown.
     lazy var subtitleLift = SubtitleLift(
         send: { [weak self] inset, height in
-            do {
-                try self?.player?.player?.setSubtitleBottomInset(insetPx: inset, windowHeightPx: height)
-            } catch {
-                Log.error("cannot move the subtitles: \(error)")
-            }
+            // Off the main thread (mpv can wait for a frame the main thread has to draw); the latest value wins.
+            self?.player?.runKeyed("subtitle-inset") { try $0.setSubtitleBottomInset(insetPx: inset, windowHeightPx: height) }
         },
         viewMetrics: { [weak self] in (self?.window.contentView?.bounds.height ?? 0, self?.window.backingScaleFactor ?? 1) },
         link: { [weak self] target, selector in self?.window.contentView?.displayLink(target: target, selector: selector) })
@@ -119,6 +116,7 @@ final class ControlsController: NSObject {
         self.player = player
         if let current = player.currentState() { localState = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
+        player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.cast = cast

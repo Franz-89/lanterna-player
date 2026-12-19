@@ -33,12 +33,14 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
     private var storedPlayer: Player?
     private(set) var settings: Settings?
+    /// The audio devices mpv listed last (see `audioDevices()`); guarded by `lock`.
+    var audioDeviceCache: [AudioDevice] = []
     /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
     weak var cast: CastController?
     /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
     var speech: SpeechUI?
     var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
-    private let lock = NSLock()
+    let lock = NSLock()
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
     private var missedFileInfo: MediaInfo?

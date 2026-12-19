@@ -58,7 +58,10 @@ extension MainMenu {
     @objc func showSettings(_ sender: Any?) { controls.toggleSettings() }
     @objc func showShortcuts(_ sender: Any?) { controls.toggleShortcuts() }
     @objc func openDocument(_ sender: Any?) { openFile() }
-    @objc func closeWindow(_ sender: Any?) { window.performClose(nil) }
+    /// A compact (Picture-in-Picture) window has no close button, so `performClose` would only beep.
+    @objc func closeWindow(_ sender: Any?) {
+        if window.isPip { window.close() } else { window.performClose(nil) }
+    }
 
     @objc func playPause(_ sender: Any?) { player()?.togglePause() }
     @objc func seekForward(_ sender: Any?) { seek(Double(seekStep)) }
@@ -107,6 +110,8 @@ extension MainMenu {
     var isTopmost: Bool { window.level == .floating }
 
     @objc func toggleTopmost(_ sender: Any?) {
+        // The compact window always floats; the menu item is off there, this guards the other paths.
+        guard !window.isPip else { return }
         window.level = isTopmost ? .normal : .floating
     }
 
