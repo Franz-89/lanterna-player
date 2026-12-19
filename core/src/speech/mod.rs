@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod catalog;
 pub mod coord;
+pub mod events;
 pub mod http;
 pub mod lang;
 pub mod planner;

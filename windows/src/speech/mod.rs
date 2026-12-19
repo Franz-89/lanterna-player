@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod credential;
 pub mod speech_ui;
@@ -20,19 +19,7 @@ pub mod procs;
 pub mod translate;
 pub mod worker;
 
-/// Counts the loads of files. A job that was queued for the player thread for one file must do nothing
-/// when another file has been loaded since: it compares the number it was queued with.
-static FILE_SESSION: AtomicU64 = AtomicU64::new(0);
-
-/// The number of the file load that is current.
-pub fn file_session() -> u64 {
-    FILE_SESSION.load(Ordering::SeqCst)
-}
-
-/// A file is being loaded, or finished loading: everything queued for the one before is stale.
-pub fn file_changed() -> u64 {
-    FILE_SESSION.fetch_add(1, Ordering::SeqCst) + 1
-}
+pub use lanterna_core::speech::events::{file_changed, file_session};
 
 /// What is being downloaded now (for the on-screen message).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
