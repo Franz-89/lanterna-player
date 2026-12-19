@@ -5,7 +5,7 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:47:51+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
 src_hash: fbd3c0314d4d
 ---

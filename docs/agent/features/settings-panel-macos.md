@@ -5,7 +5,7 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:46:24+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
 src_hash: d0fc6fc0d943
 ---

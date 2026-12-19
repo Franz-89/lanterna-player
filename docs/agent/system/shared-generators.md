@@ -5,7 +5,7 @@ description: The shared translation and theme files in shared/ and the build-tim
 tags: [i18n, theme, build, generators]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:50:33+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---

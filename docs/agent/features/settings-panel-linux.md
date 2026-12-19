@@ -5,7 +5,7 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:46:24+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
 src_hash: a0b38e1102c3
 ---

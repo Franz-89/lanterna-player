@@ -5,7 +5,7 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:48:05+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/speech/auto_translate.rs, core/src/speech/auto_translate/**, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**]
 src_hash: 7f64deb2fb1d
 ---
@@ -37,11 +37,13 @@ RULES:
   - Loopback only: `llama_args_with_key` and `server_args` pass `--host 127.0.0.1`; `LocalHttp` refuses anything but plain HTTP to `127.0.0.1`, `localhost` or `[::1]` (`is_loopback_host`), so no subtitle text can go to another host.
   - API key: every translation server start generates a random 32-hex key (`generate_api_key`: `/dev/urandom`, else clock + pid + randomly seeded hasher) and passes `--api-key`; `ChatClient::with_api_key` sends `Authorization: Bearer <key>` (`/health` is exempt). Only this Lanterna's client can use the server whatever else listens on the machine; a restarted server gets a new key.
   - Port check: `start_with_fresh_port` + `confirm_port_is_ours` as for whisper (features/speech-generation): another process that took the chosen port is detected and another port is tried (3 attempts).
+  - GPU pinning (`process::server_env`, `llama_args`): on the graphics card path `GGML_VK_VISIBLE_DEVICES` = the Vulkan index the hardware reading chose, for `llama-server` and `whisper-server`; the processor path passes `-ngl 0 --device none` and clears the variable, so a hybrid laptop's integrated GPU is never used by surprise.
   - Errors never put the body of an answer in logs (`describe_failure`: status + fixed reason), because a body can echo what was sent.
   - Downloads: only pinned components (size and SHA-256 in the catalog); an unpinned component is refused before the first byte; partial downloads older than 24 h are swept; free space is checked first.
 GOTCHAS:
 - Translation has no online service and keeps no keys: apps run a one-time cleanup of keys that older versions stored (Windows Credential Manager, macOS Keychain, Linux keyring), flagged by `credentials_cleaned`; old settings fields stay readable.
 - Legacy Gemma model files are removed only after the new model is verified by SHA-256 and the run was not cancelled meanwhile (`LEGACY_TRANSLATION_FILES`).
+- The translation cache is keyed by target and source tag, not by model: a saved translation is reused whatever model made it; the model id is only recorded in the entry's `.json`.
 - A translated cue keeps its original timing; only the text goes to the model.
 CHANGE: thresholds or new model → `model_policy.rs` (+ `model_policy/tests.rs`) and the pins in `catalog.rs`; loop → `translation.rs`; request/parse → `translate.rs`; auto rules → `auto_translate.rs` and each app's `auto*` module; new app text → i18n keys for all languages. Verify: `cargo test -p lanterna-core speech`.
 SEE: features/speech-generation, features/speech-ui-windows, features/speech-ui-macos, features/speech-ui-linux, integrations/external-services (catalog, URLs, checksums), features/settings-core, features/tracks-subtitles, features/i18n

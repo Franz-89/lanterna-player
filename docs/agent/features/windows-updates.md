@@ -5,9 +5,9 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:45:35+01:00
-covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**]
-src_hash: 8a42c62ad912
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
+src_hash: 608a0eccb401
 ---
 PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (Flatpak/package manager) have no updater by design.
 ENTRY: windows/src/app/lifecycle.rs sets TIMER_UPDATE 10 s after start (only when no file is opened at launch) → App::on_update_timer → App::trigger_update_tasks → thread `lanterna-update` → update::check_startup_version, update::check_and_download(data_dir, false)

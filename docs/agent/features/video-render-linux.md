@@ -5,7 +5,7 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:47:28+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
 src_hash: 88e93ad892ad
 ---

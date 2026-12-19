@@ -5,7 +5,7 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:48:05+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/**, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
 src_hash: 068c1d266266
 ---
@@ -21,7 +21,7 @@ FLOW:
 3. Direct: file served with byte ranges (`serve_file`). Remux/Convert: `FfmpegSource::open(start)` spawns ffmpeg at `-ss start -copyts`, MPEG-TS on stdout (audio-only: AAC ADTS); dropping the reader kills ffmpeg.
 4. The stream length is unknown, so `estimate_len` (bitrate table `video_bitrate`, audio 192 k AAC / 448 k AC-3, margins 1.08 remux, 1.15 convert) is the `Content-Length`; a request for byte N starts ffmpeg at the matching time (linear map); a seek made by Lanterna sets `seek_hint(t)` first so the restart is exact.
 5. HDR to SDR: `tonemap` plan flag; filter depends on encoder (AMD `vpp_amf` clips highlights → `Reason::HdrToneMapClipped`; Intel VA-API `tonemap_vaapi`; otherwise frames are only re-tagged BT.709 → `HdrToneMapFlat`). UI shows a colours notice.
-6. Encoder choice: `HwEncoder::PREFERRED` = AMF, NVENC, VA-API, Media Foundation, VideoToolbox, libx264, libopenh264 (software ones H.264 only, Auto quality stops at 720p). `EncoderCaps::probe` encodes a tiny clip per encoder (10 s limit); apps probe once per session. `Pipeline::Gpu` keeps decode/scale/tonemap on the GPU, `Pipeline::Safe` downloads frames and filters on the CPU (fallback for any source).
+6. Encoder choice: `HwEncoder::PREFERRED` = AMF, NVENC, VA-API, Media Foundation, VideoToolbox, libx264, libopenh264 (software ones H.264 only, Auto quality stops at 720p). `EncoderCaps::probe` encodes a tiny clip per encoder (10 s limit); apps probe once per session. Windows and macOS never probe the software encoders (no GPU encoder ⇒ `NoEncoder`). Decode: D3D11VA on Windows, VideoToolbox on a Mac, VA-API on Linux (`scale_vaapi`, or `hwupload` of CPU-filtered frames), `-hwaccel auto` for NVENC, CPU for software encoders. `Pipeline::Gpu` keeps decode/scale/tonemap on the GPU, `Pipeline::Safe` downloads frames and filters on the CPU (fallback for any source).
 DATA: `Quality` (Auto, P1080, P720, P2160) stored in settings as `cast_quality`; `Reason` list is for logs and notices; MIME of live video `video/mpeg`, audio `audio/vnd.dlna.adts`; DLNA features strings `FEATURES_FILE`, `FEATURES_LIVE`, `FEATURES_LIVE_AUDIO`.
 CONTRACT: URLs handed to the TV are `http://<bind_ip>:<port>/<token>/media|stream|sub|cover/<n>.<ext>` plus the DIDL (`contentFeatures.dlna.org`, `CaptionInfo.sec` for the subtitle). The TV side is integrations/dlna-upnp.
 RULES:
