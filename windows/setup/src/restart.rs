@@ -212,9 +212,20 @@ struct Lanterna {
     id: RM_UNIQUE_PROCESS,
 }
 
-/// Whether `image` is `player`, compared as Windows compares paths.
+/// Helper programs the player starts from its own install folder. Casting runs `ffmpeg.exe`, which
+/// keeps running (or stays behind) when Lanterna is killed, and holds the install's files.
+const HELPER_IMAGES: [&str; 1] = ["ffmpeg.exe"];
+
+/// Whether `image` is `player`, or one of its helper programs in the same folder, compared as
+/// Windows compares paths.
 fn is_player_image(image: &Path, player: &Path) -> bool {
-    matches!((crate::path_key(image), crate::path_key(player)), (Ok(image), Ok(player)) if image == player)
+    let same = |a: &Path, b: &Path| matches!((crate::path_key(a), crate::path_key(b)), (Ok(a), Ok(b)) if a == b);
+    same(image, player)
+        || player.parent().is_some_and(|dir| {
+            HELPER_IMAGES
+                .iter()
+                .any(|helper| same(image, &dir.join(helper)))
+        })
 }
 
 fn same_time(a: FILETIME, b: FILETIME) -> bool {

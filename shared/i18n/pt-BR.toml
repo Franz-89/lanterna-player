@@ -311,6 +311,8 @@ setup_error_space = "Não há espaço suficiente em disco."
 setup_error_payload = "Os arquivos de instalação estão danificados."
 setup_error_restart = "Não foi possível verificar se os arquivos do Lanterna estão em uso."
 setup_reinstall = "Reinstalar"
+setup_downgrade = "Reverter"
+setup_downgrade_confirm = "O Lanterna {version} está instalado e é mais recente que este instalador. Deseja instalar a versão anterior mesmo assim?"
 setup_error_foreign = "Já existe um arquivo na pasta de instalação que não faz parte do Lanterna."
 setup_error_generic = "Não foi possível concluir a instalação. Consulte o log para obter detalhes."
 

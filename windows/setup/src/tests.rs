@@ -400,7 +400,15 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     }
     expected.insert(Removal::Value(PRODUCT_KEY.into(), "Language".into()));
     expected.insert(Removal::Tree(UNINSTALL_KEY.into()));
-    let actual = registry::uninstall_plan();
+    let mut actual = registry::uninstall_plan();
+    // Beyond Inno's rules: the empty extension keys install may have created are removed too.
+    let is_extension_key = |op: &Removal| {
+        matches!(op, Removal::EmptyKey(key)
+            if key.starts_with(r"Software\Classes\.") && !key.contains("Lanterna."))
+    };
+    let extension_keys = actual.iter().filter(|op| is_extension_key(op)).count();
+    assert!(extension_keys >= 2 && extension_keys % 2 == 0);
+    actual.retain(|op| !is_extension_key(op));
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual.iter().cloned().collect::<BTreeSet<_>>(), expected);
     let empty = actual
@@ -625,4 +633,15 @@ fn inno_uninstaller_comes_from_the_uninstall_string() {
     assert!(names(r#""C:\Apps\Lanterna\sub\unins000.exe""#).is_none());
     assert!(names(r"unins000.exe").is_none());
     assert!(names("").is_none());
+}
+
+#[test]
+fn only_a_strictly_older_readable_version_is_a_downgrade() {
+    assert!(is_downgrade("0.2.1", "0.2.2"));
+    assert!(is_downgrade("0.9.9", "0.10.0"));
+    assert!(is_downgrade("1.0.0", "1.0.1-rc1"));
+    assert!(!is_downgrade("0.2.2", "0.2.2"));
+    assert!(!is_downgrade("0.3.0", "0.2.2"));
+    assert!(!is_downgrade("unknown", "0.2.2"));
+    assert!(!is_downgrade("0.2.1", ""));
 }

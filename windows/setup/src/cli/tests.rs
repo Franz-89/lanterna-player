@@ -65,3 +65,11 @@ fn log_outside_the_test_root_is_ignored() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn allow_downgrade_is_a_switch_and_off_by_default() {
+    let parse_args = |list: &[&str]| parse(list.iter().map(OsString::from)).unwrap();
+    assert!(!parse_args(&["/VERYSILENT"]).allow_downgrade);
+    assert!(parse_args(&["/VERYSILENT", "/allow-downgrade"]).allow_downgrade);
+    assert!(parse_args(&["/ALLOW-DOWNGRADE"]).allow_downgrade);
+}

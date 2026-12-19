@@ -233,6 +233,11 @@ impl Ui {
                 self.setup.page = Page::error(error, true);
             }
             _ => {
+                if let Some(installed) = self.setup.downgrade_from()
+                    && !self.confirm_downgrade(installed)
+                {
+                    return Ok(());
+                }
                 let Some(operation) = self.setup.begin() else {
                     return Ok(());
                 };
@@ -250,6 +255,27 @@ impl Ui {
             }
         }
         self.build_scene(true)
+    }
+
+    /// Asks before an older version replaces a newer install. No is the default answer.
+    fn confirm_downgrade(&self, installed: &str) -> bool {
+        let lang = self.setup.lang;
+        let text = wide(&crate::ui::message(
+            lang,
+            Key::SetupDowngradeConfirm,
+            installed,
+        ));
+        let title = wide(text_in(lang, self.setup.mode.title()));
+        // SAFETY: both buffers are NUL-terminated and outlive the modal call.
+        let answer = unsafe {
+            MessageBoxW(
+                Some(self.hwnd),
+                PCWSTR(text.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            )
+        };
+        answer == IDYES
     }
 
     pub(crate) fn close(&mut self) -> windows::core::Result<()> {

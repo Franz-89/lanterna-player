@@ -311,6 +311,8 @@ setup_error_space = "磁盘空间不足。"
 setup_error_payload = "安装文件已损坏。"
 setup_error_restart = "无法检查 Lanterna 的文件是否正在使用。"
 setup_reinstall = "重新安装"
+setup_downgrade = "降级"
+setup_downgrade_confirm = "已安装 Lanterna {version},其版本高于此安装程序。是否仍要安装旧版本?"
 setup_error_foreign = "安装文件夹中已存在一个不属于 Lanterna 的文件。"
 setup_error_generic = "无法完成安装。有关详细信息，请查看日志。"
 

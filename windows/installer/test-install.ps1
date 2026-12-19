@@ -18,10 +18,10 @@ $started = New-Object System.Collections.Generic.List[int]
 $sandboxIds = New-Object System.Collections.Generic.List[string]
 
 # Extensions come from the same lists the installer registers.
-$formats = Get-Content (Join-Path $root 'core\src\formats.rs') -Raw
+$formats = Get-Content (Join-Path $root 'core\src\media\formats.rs') -Raw
 function ExtList($name) {
     $m = [regex]::Match($formats, "$name`: &\[&str\] = &\[(.*?)\];", 'Singleline')
-    if (-not $m.Success) { throw "Cannot read $name from core\src\formats.rs" }
+    if (-not $m.Success) { throw "Cannot read $name from core\src\media\formats.rs" }
     [regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
 }
 $videoExts = @(ExtList 'VIDEO_EXTENSIONS')

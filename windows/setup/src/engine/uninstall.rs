@@ -105,6 +105,7 @@ impl Engine {
         let layout = self.inspect_install_dir(&[])?;
         self.commit()?;
         on_progress(Progress::Finishing);
+        self.clean_stale_shortcut_stages();
         if let Ok(exe) = std::env::current_exe() {
             self_delete::clean_stale(&self.paths.temp_dir, exe.parent().and_then(Path::file_name));
         }
@@ -246,6 +247,13 @@ impl Engine {
             dir.parent().unwrap(),
             dir.file_name().unwrap().to_str().unwrap(),
         )
+    }
+
+    /// Removes shortcut staging folders that a killed setup left in the Start menu and on the Desktop.
+    pub(crate) fn clean_stale_shortcut_stages(&self) {
+        for dir in [&self.paths.start_menu_dir, &self.paths.desktop_dir] {
+            crate::shortcut::clean_stale_stages(dir);
+        }
     }
 
     /// Removes the `.old-` and `.failed-` leftovers of earlier operations. Best effort and never

@@ -207,7 +207,9 @@ impl Scene {
                     theme::TEXT_DIM,
                 )?;
                 scene.glass = Some(Rect::new(INSET, top, width, bottom + 12.0 - top));
-                if installed
+                if setup.downgrade_from().is_some() {
+                    Key::SetupDowngrade
+                } else if installed
                     .as_ref()
                     .is_some_and(|old| old.as_ref() == Some(version))
                 {

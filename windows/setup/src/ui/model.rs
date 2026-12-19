@@ -153,6 +153,19 @@ impl Setup {
         *value = !*value;
     }
 
+    /// The installed version when the welcome page offers an older one over it. Starting the
+    /// install then needs the user's confirmation first.
+    pub fn downgrade_from(&self) -> Option<&str> {
+        match &self.page {
+            Page::Welcome {
+                version,
+                installed: Some(Some(installed)),
+                ..
+            } if crate::is_downgrade(version, installed) => Some(installed),
+            _ => None,
+        }
+    }
+
     pub fn begin(&mut self) -> Option<Operation> {
         let operation = match &self.page {
             Page::Welcome {
@@ -162,6 +175,8 @@ impl Setup {
             } => Operation::Install(InstallOptions {
                 desktop_shortcut: *desktop,
                 auto_update: *auto_update,
+                // The window asked for a confirmation before an older version got this far.
+                allow_downgrade: true,
                 ..InstallOptions::localized(self.lang.code(), self.lang)
             }),
             Page::Confirm { remove_data } => Operation::Uninstall(UninstallOptions {

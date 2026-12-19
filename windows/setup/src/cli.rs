@@ -11,6 +11,8 @@ use std::sync::Mutex;
 pub struct Args {
     pub silent: bool,
     pub language: Option<String>,
+    /// `/ALLOW-DOWNGRADE`: a silent setup may replace a newer install with an older version.
+    pub allow_downgrade: bool,
     pub log: Option<PathBuf>,
     pub dir: Option<PathBuf>,
     /// Hidden `--test-root <dir>`: run entirely inside a sandbox (see `Environment`).
@@ -73,6 +75,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Args> {
         match name.as_str() {
             "/SILENT" | "/VERYSILENT" => options.silent = true,
             "/SUPPRESSMSGBOXES" | "/NORESTART" | "/SP-" => {}
+            "/ALLOW-DOWNGRADE" => options.allow_downgrade = true,
             "/LANG" => {
                 options.language = Some(required(value, "/LANG")?.to_string_lossy().into_owned())
             }
@@ -240,7 +243,11 @@ fn run_impl(uninstall: Option<bool>, action: impl FnOnce(Args) -> io::Result<()>
         Err(error) => {
             log::error!("{error}");
             eprintln!("{error}");
-            ExitCode::FAILURE
+            if crate::options::downgrade_refused(&error) {
+                ExitCode::from(crate::options::EXIT_DOWNGRADE_REFUSED)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
