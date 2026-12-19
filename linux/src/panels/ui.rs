@@ -1,6 +1,6 @@
 //! The side panel on the controls' side: opening and closing the settings and about panels, the
 //! pointer and keyboard routing while one is open, persisting what the user changes, and keeping the
-//! subtitles above the bar (windows/src/app/settings_ui.rs and about_ui.rs are the models).
+//! subtitles above the bar (windows/src/panels/settings/settings_ui.rs and about_ui.rs are the models).
 
 use std::path::Path;
 use std::rc::Rc;

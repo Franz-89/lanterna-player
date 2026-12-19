@@ -4,7 +4,7 @@ import LanternaCore
 /// Generated and translated subtitles on the window side: the words of the messages, the questions the runs ask
 /// (the confirmation of a download, why the translation cannot run on this Mac) and the deletion of the models.
 /// The work itself (the engines, the track in the player, what the menu shows)
-/// is in the core's `SpeechController`; this class is its `SpeechHost`. Port of `windows/src/app/speech_ui.rs` and
+/// is in the core's `SpeechController`; this class is its `SpeechHost`. Port of `windows/src/speech/speech_ui.rs` and
 /// `translate_ui.rs`. The core calls the host from its own threads, so every method that touches the window hops
 /// to the main thread; `settings()` and the other reads answer from a copy kept under a lock.
 final class SpeechUI: SpeechHost, @unchecked Sendable {

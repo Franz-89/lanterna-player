@@ -1,5 +1,5 @@
 //! Every colour, size, duration and font of the interface, in one place.
-//! Values mirror windows/src/theme.rs; keep in sync. Sizes are logical pixels (1 px = 1 dip on
+//! Values mirror windows/kit/src/theme.rs; keep in sync. Sizes are logical pixels (1 px = 1 dip on
 //! Windows), durations are the same as on Windows.
 //!
 //! Most of these are consumed by the overlay widgets of later steps.

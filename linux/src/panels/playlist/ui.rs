@@ -1,5 +1,5 @@
 //! The playlist panel (Ctrl+P): opening it from the files the player holds, keeping it in step with
-//! the playlist, and what its rows and keys do. Port of windows/src/app/playlist_ui.rs.
+//! the playlist, and what its rows and keys do. Port of windows/src/panels/playlist/playlist_ui.rs.
 
 use std::rc::Rc;
 

@@ -1,5 +1,5 @@
 //! Audio files: the same window turned into a small music player (mirrors
-//! `windows/src/app/audio.rs`). The window itself (size, header bar, what to give back) is in
+//! `windows/src/audio_mode/mode.rs`). The window itself (size, header bar, what to give back) is in
 //! `crate::window`; this is the controls' side: the cover and the texts, the bar of the compact
 //! window, the cover's delivery and the features that need a picture to work on.
 //!

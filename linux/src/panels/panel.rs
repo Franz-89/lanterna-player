@@ -1,5 +1,5 @@
 //! The side panel laid over the video: the settings, about, shortcuts or playlist panel, drawn in panel-local
-//! coordinates (the origin is the panel's top-left corner) like windows/src/ui/settings_panel.rs and
+//! coordinates (the origin is the panel's top-left corner) like windows/src/panels/settings/settings_panel.rs and
 //! about_panel.rs. The layer places the glass body and fades and slides it in.
 
 use super::about::AboutPanel;

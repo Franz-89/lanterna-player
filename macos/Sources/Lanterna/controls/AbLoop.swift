@@ -2,7 +2,7 @@ import CoreGraphics
 import LanternaCore
 
 /// The A-B repeat: nothing, a first point waiting for its end, or a stretch that loops. Seconds. Port of `AbLoop`
-/// in `windows/src/app/preferences.rs`.
+/// in `windows/src/panels/settings/preferences.rs`.
 enum AbLoop: Equatable {
     case off
     case point(Double)

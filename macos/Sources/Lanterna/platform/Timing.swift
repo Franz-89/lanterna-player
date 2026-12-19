@@ -1,7 +1,7 @@
 import Foundation
 
 /// Startup instrumentation (`--measure`): milliseconds since process creation (the kernel's process
-/// start time, so dyld and library loading count), the same origin and meaning as `windows/src/timing.rs`.
+/// start time, so dyld and library loading count), the same origin and meaning as `windows/src/platform/timing.rs`.
 enum Timing {
     private static var origin: Double = 0
     private static let lock = NSLock()

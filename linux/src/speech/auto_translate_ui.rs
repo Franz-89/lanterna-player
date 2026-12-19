@@ -1,7 +1,7 @@
 //! Automatic subtitle translation on the window side: the question offered when the subtitles
 //! shown are in another language, the runs started by the option, the original subtitles hidden
 //! while a translation is awaited, and the indicator. The decisions are pure functions in
-//! `speech/auto.rs`. Same flow as `windows/src/app/auto_translate_ui.rs`; the choice of the local
+//! `speech/auto.rs`. Same flow as `windows/src/speech/auto_translate_ui.rs`; the choice of the local
 //! engine is the one seam with the hardware checks (`auto_probe`, `auto_ready`).
 //!
 //! Replies of threads (cache lookups, the engine check, the answer of the question) are numbered,

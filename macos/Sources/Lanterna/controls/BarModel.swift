@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the bottom bar shows; built by the controls controller from the playback state
-/// (`BarView` in `windows/src/ui/bottom_bar.rs`).
+/// (`BarView` in `windows/src/controls/bottom_bar.rs`).
 struct BarModel: Equatable {
     var hasMedia = false
     var position = 0.0

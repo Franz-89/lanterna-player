@@ -1,4 +1,4 @@
-//! Small helpers shared by the modules (mirrors the parts of windows/src/util.rs that are not Win32).
+//! Small helpers shared by the modules (mirrors the parts of windows/src/platform/util.rs that are not Win32).
 
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
 pub fn fmt_time(secs: f64) -> String {

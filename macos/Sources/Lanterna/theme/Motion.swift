@@ -1,6 +1,6 @@
 import AppKit
 
-/// The motion curves of the interface (`windows/src/ui/anim.rs`) and a way to play them on a layer.
+/// The motion curves of the interface (`windows/kit/src/draw/anim.rs`) and a way to play them on a layer.
 enum Motion {
     /// Cubic ease-out: fast start, gentle stop.
     static func easeOutCubic(_ t: Double) -> Double {

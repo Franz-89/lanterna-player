@@ -1,5 +1,5 @@
 //! Drawing helpers over `GtkSnapshot`: the glass panels, rims, gradients, focus ring and text of
-//! the controls. They are the GTK counterpart of `Canvas` in windows/src/ui/gfx.rs; everything is
+//! the controls. They are the GTK counterpart of `Canvas` in windows/kit/src/draw/gfx.rs; everything is
 //! static geometry and gradients (no blur of the video behind).
 
 use std::cell::RefCell;

@@ -2,7 +2,7 @@ import AppKit
 
 /// Every colour, size, duration and font of the interface, in one place.
 ///
-/// Mirrors `windows/src/theme.rs` constant by constant (same order, same names in camelCase), so a change
+/// Mirrors `windows/kit/src/theme.rs` constant by constant (same order, same names in camelCase), so a change
 /// made on the Windows side is ported line by line. Sizes are points (Windows: device-independent pixels).
 /// The block at the top holds the values that only exist on the Mac.
 enum Theme {

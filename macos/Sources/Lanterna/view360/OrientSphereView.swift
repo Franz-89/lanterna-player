@@ -4,7 +4,7 @@ import LanternaCore
 /// The 360 orientation sphere: a round glass widget at the top right of the video showing the three world
 /// axes as the viewer sees them (X right in red, Y up in green, Z the front of the video in blue). The world
 /// is turned by the current view, so the centre of the disc is where the video looks. Clicking it resets
-/// the view. The drawing follows `windows/src/ui/orient_sphere.rs`; the numbers are in `OrientGeometry`.
+/// the view. The drawing follows `windows/src/view360/orient_sphere.rs`; the numbers are in `OrientGeometry`.
 ///
 /// The glass is a retained layer painted once; only the content is redrawn, and only when the view
 /// changed, the pointer entered or left, or the controls fade back in.

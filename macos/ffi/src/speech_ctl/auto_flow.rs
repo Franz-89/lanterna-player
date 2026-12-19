@@ -3,7 +3,7 @@
 //! original out of sight until the first translated lines arrive, and tells the window when the part
 //! being watched is still waiting for its translation. The decisions themselves are pure functions in
 //! `speech::auto`; this is their state per file and the way they act on the player. Twin of
-//! `windows/src/app/auto_translate_ui.rs`.
+//! `windows/src/speech/auto_translate_ui.rs`.
 //!
 //! Every step that reads the state and then acts on it runs under `Shared::auto_gate`, the way the
 //! Windows window code runs on its one thread. Entry points (`auto_*`) take the gate; the internal

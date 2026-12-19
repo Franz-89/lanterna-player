@@ -1,5 +1,5 @@
 //! Picture-in-Picture: the same window restyled as a compact, borderless player (mirrors
-//! `windows/src/app/pip.rs`). The window itself (size, header bar, what to give back) is in
+//! `windows/src/pip/app_pip.rs`). The window itself (size, header bar, what to give back) is in
 //! `crate::window`; this is the controls' side: the compact bar, the panels, the hint.
 //!
 //! Wayland lets an app neither place its window nor keep it above the others, so unlike on

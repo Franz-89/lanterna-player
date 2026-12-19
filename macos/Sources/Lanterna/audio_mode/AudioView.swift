@@ -1,7 +1,7 @@
 import AppKit
 
 /// What the audio window shows besides the bar: the cover (the lantern when the file has none), the title and
-/// the "Artista · Album" line (`windows/src/ui/audio.rs`). Compact it fills the left of the window; in
+/// the "Artista · Album" line (`windows/src/audio_mode/layout.rs`). Compact it fills the left of the window; in
 /// fullscreen it is a large cover in the middle with the text below. It takes no pointer: clicks and drags
 /// reach the window.
 final class AudioView: NSView {

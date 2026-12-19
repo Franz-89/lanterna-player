@@ -1,5 +1,5 @@
 //! The empty state: the amber lantern, the app name, a hint and the "open file" button, shown
-//! while no video is open (the same picture and proportions as windows/src/ui/empty.rs). With
+//! while no video is open (the same picture and proportions as windows/src/empty_state/empty.rs). With
 //! files to continue the lantern gives way to "Continue watching": up to five rows with a
 //! thumbnail, the name and the progress, as many as fit in the window.
 

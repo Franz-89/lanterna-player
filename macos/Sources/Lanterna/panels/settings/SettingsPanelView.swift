@@ -2,7 +2,7 @@ import AppKit
 
 /// The settings panel: a glass layer (shared recipe, painted once per size) with the title, the rows and the
 /// controls drawn on top. Paints `SettingsPanelModel`; the model decides everything else. Port of
-/// `SettingsPanel::draw` in `windows/src/ui/settings_panel.rs`. Built on first open, never at launch.
+/// `SettingsPanel::draw` in `windows/src/panels/settings/settings_panel.rs`. Built on first open, never at launch.
 final class SettingsPanelView: NSView {
     private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
     let content: SettingsContentView

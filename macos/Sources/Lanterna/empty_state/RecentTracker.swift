@@ -2,7 +2,7 @@ import Foundation
 import LanternaCore
 
 /// Keeps the list of recent files (the core's `recent.json`) current while files play, and hands the list to the
-/// start screen and the File menu. Port of `windows/src/app/recent_ui.rs`.
+/// start screen and the File menu. Port of `windows/src/empty_state/recent_ui.rs`.
 ///
 /// Everything here runs on the main thread except the disk work, which goes to one background queue because even
 /// normalising a path may touch a network volume. The file being played is saved when it opens (after the first

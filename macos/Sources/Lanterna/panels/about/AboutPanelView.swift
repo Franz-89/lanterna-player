@@ -11,7 +11,7 @@ private final class AboutElement: NSAccessibilityElement {
 
 /// The About panel: the same glass layer as the settings, with the lantern, the version, two buttons and the
 /// list of bundled libraries drawn on top. Paints `AboutPanelModel`; the model decides everything else. Port of
-/// `AboutPanel::draw` in `windows/src/ui/about_panel.rs`. Built on first open, never at launch.
+/// `AboutPanel::draw` in `windows/src/panels/about/about_panel.rs`. Built on first open, never at launch.
 final class AboutPanelView: NSView {
     private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
     let content: AboutContentView

@@ -1,5 +1,5 @@
 //! The settings panel: model, layout, hit testing and keyboard handling of the overlay on the right
-//! edge of the window (the same rows and behaviour as windows/src/ui/settings_panel.rs). It knows
+//! edge of the window (the same rows and behaviour as windows/src/panels/settings/settings_panel.rs). It knows
 //! nothing about GTK or the player: the controls feed it the current values and apply the
 //! [`Change`]s it reports; `panel.rs` draws it.
 

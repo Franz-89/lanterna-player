@@ -1,6 +1,6 @@
 //! Seek-preview thumbnails: a worker thread owns the core `ThumbnailGenerator` (a second, headless
 //! mpv that writes small JPEGs), decodes the JPEG it produces and hands raw pixels to the main
-//! loop. Mirrors windows/src/ui/thumb.rs.
+//! loop. Mirrors windows/src/controls/thumb.rs.
 //!
 //! Only the newest request matters: a request replaces the pending one, and results of requests
 //! made obsolete by [`ThumbWorker::cancel`] are dropped instead of being posted. The generator
