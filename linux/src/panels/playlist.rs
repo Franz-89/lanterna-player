@@ -1,5 +1,5 @@
 //! The playlist side panel (Ctrl+P): the files of the open file's playlist in playing order, the
-//! current one marked, with a close button. Port of windows/src/ui/playlist_panel.rs: same rows,
+//! current one marked, with a close button. Port of windows/src/panels/playlist/playlist_panel.rs: same rows,
 //! same keyboard model (Up/Down, Page, Home/End, Tab between the close button and the list). Pure
 //! apart from `draw`, so the geometry and the keys are unit tested.
 

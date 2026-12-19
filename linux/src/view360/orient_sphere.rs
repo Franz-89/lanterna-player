@@ -1,7 +1,7 @@
 //! The 360 orientation sphere: a round glass widget showing the three world axes as seen from the
 //! viewer. The world frame is rotated by the current view (yaw, pitch, roll), so the centre of the
 //! disc is where the video looks: X (right, red), Y (up, green) and Z (the front of the video, blue).
-//! Same picture as the Windows one (`windows/src/ui/orient_sphere.rs`).
+//! Same picture as the Windows one (`windows/src/view360/orient_sphere.rs`).
 
 use gtk::prelude::*;
 use gtk::{graphene, gsk};

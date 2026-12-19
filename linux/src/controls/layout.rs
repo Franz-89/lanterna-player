@@ -1,5 +1,5 @@
 //! Pure layout maths of the controls: rectangles, the responsive bottom bar, hit testing and the
-//! slider geometry. Mirrors windows/src/ui/bottom_bar.rs and widgets.rs; no GTK in here, so it is
+//! slider geometry. Mirrors windows/src/controls/bottom_bar.rs and widgets.rs; no GTK in here, so it is
 //! unit tested. All values are logical pixels.
 
 use crate::theme;

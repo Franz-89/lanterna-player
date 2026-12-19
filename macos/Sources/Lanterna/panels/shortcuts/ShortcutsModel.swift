@@ -27,7 +27,7 @@ struct ShortcutItem: Equatable {
 
 /// The state and layout of the keyboard shortcuts panel, in panel coordinates (origin top left). The topics
 /// flow into as many columns as fit and the rest scrolls. Port of `ShortcutsPanel` in
-/// `windows/src/ui/shortcuts_panel.rs`; the view only paints it.
+/// `windows/src/panels/shortcuts/shortcuts_panel.rs`; the view only paints it.
 struct ShortcutsPanelModel {
     // Points, the same numbers as the Windows panel.
     static let maxW: CGFloat = 1000

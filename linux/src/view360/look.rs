@@ -1,7 +1,7 @@
 //! Interaction with 360 degree videos: drag to look around (with inertia), zoom (Ctrl+wheel, pinch
 //! and keys), keyboard rotation, the animated reset and the orientation sphere. Everything runs on the main
 //! loop and talks to the player directly through its cheap, non-blocking view setters. Mirrors
-//! `windows/src/app/look_ui.rs`.
+//! `windows/src/view360/look_ui.rs`.
 
 use std::rc::Rc;
 use std::time::Instant;

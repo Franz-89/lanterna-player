@@ -1,6 +1,6 @@
 //! The menu as plain data (so it can be tested): the entries, their order, separators and check
 //! marks. The same model feeds the context menu and the menu button of the title bar; `ui/menus.rs`
-//! turns it into a `GMenu`. Mirrors `windows/src/menu.rs` minus what Linux does not have: "always
+//! turns it into a `GMenu`. Mirrors `windows/src/menus/menu.rs` minus what Linux does not have: "always
 //! on top" (Wayland has no such request; the window menu of GNOME has it, and the app says so when
 //! Picture-in-Picture starts).
 

@@ -3,10 +3,10 @@ import LanternaCore
 
 /// What the window shows while no file is playing: the lantern, the name, a hint and the "Apri file"
 /// button, in a 448 × 320 block centred in the window. Same geometry and colours as
-/// `windows/src/ui/empty.rs`. Only the button takes the pointer.
+/// `windows/src/empty_state/empty.rs`. Only the button takes the pointer.
 ///
 /// The lantern (a 224 × 224 area) shrinks down to .55 in short windows so the error pill always fits
-/// above the lens, as on Windows (`windows/src/ui/scene.rs`, `empty_state`).
+/// above the lens, as on Windows (`windows/src/draw/scene.rs`, `empty_state`).
 final class EmptyStateView: NSView {
     private let lantern = LanternView()
     private let block = FlippedView()

@@ -1,5 +1,5 @@
 //! The video and playback preferences added in the 3.Q group of the Windows app: fill the screen,
-//! rotation, the A-B repeat and shuffle (windows/src/app/preferences.rs is the model). The state is
+//! rotation, the A-B repeat and shuffle (windows/src/panels/settings/preferences.rs is the model). The state is
 //! the app's; mpv is driven through the controller, and the files' own memory (the rotation of a
 //! file) lives in the core.
 

@@ -19,7 +19,7 @@ enum PlaylistOutcome: Equatable {
 
 /// The playlist panel: the same glass layer as the settings, a title, a close button and the files of the
 /// playlist with the one that is playing highlighted. Paints `PlaylistPanelModel`; the model decides everything
-/// else. Port of `PlaylistPanel::draw` in `windows/src/ui/playlist_panel.rs`. Built on first open, never at launch.
+/// else. Port of `PlaylistPanel::draw` in `windows/src/panels/playlist/playlist_panel.rs`. Built on first open, never at launch.
 final class PlaylistPanelView: NSView {
     private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
     let content: PlaylistContentView

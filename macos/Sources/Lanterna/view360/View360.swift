@@ -3,7 +3,7 @@ import LanternaCore
 
 /// The pure maths of the 360 degree interaction: drag to angles, release velocity, inertia decay, the
 /// animated return to the initial view and the numbers the orientation sphere speaks. Same formulas and constants
-/// as `windows/src/look360.rs`. Nothing here touches AppKit, so all of it is unit tested.
+/// as `windows/src/view360/look360.rs`. Nothing here touches AppKit, so all of it is unit tested.
 enum Look360 {
     /// The inertia's speed falls to 1/e of its value every 0.35 s.
     static let inertiaTau = 0.35
@@ -129,7 +129,7 @@ struct SeenVector: Equatable {
     var x: Double, y: Double, z: Double
 }
 
-/// The orientation sphere as numbers (`windows/src/ui/orient_sphere.rs`): a round glass widget showing the three
+/// The orientation sphere as numbers (`windows/src/view360/orient_sphere.rs`): a round glass widget showing the three
 /// world axes as the viewer sees them. The world is turned by the current view, so the centre of the disc is
 /// where the video looks.
 enum OrientGeometry {

@@ -1,6 +1,6 @@
 //! The "About" panel: version, credits and the third-party licences, on the right edge of the window
 //! with the same size and animation as the settings panel (the same layout and behaviour as
-//! windows/src/ui/about_panel.rs). The model knows nothing about GTK: the controls feed it the data
+//! windows/src/panels/about/about_panel.rs). The model knows nothing about GTK: the controls feed it the data
 //! and perform what it asks for; `panel.rs` draws it.
 
 use super::settings::PanelKey;

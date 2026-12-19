@@ -2,7 +2,7 @@ import AppKit
 
 /// Draws a slider: the track (rest, buffered, played; split at chapter ticks), and the knob.
 /// `grow` (0...1) is the hover/press growth and is animated by Core Animation, so the track is only
-/// redrawn while it moves. Same drawing as `draw_slider` in `windows/src/ui/bottom_bar.rs`.
+/// redrawn while it moves. Same drawing as `draw_slider` in `windows/src/controls/bottom_bar.rs`.
 final class SliderLayer: CALayer {
     @NSManaged var grow: CGFloat
     var value: Double = 0

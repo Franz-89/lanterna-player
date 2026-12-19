@@ -4,7 +4,7 @@ import LanternaCore
 /// TV casting on the window side: the list of TVs, starting and stopping, and the cast mode in which the window
 /// is a remote control. Everything that talks to the network lives in the core (`CastCoordinator`); this class
 /// turns its reports into what the window shows and the window's commands into calls on it. Port of
-/// `windows/src/app/cast_ui.rs`. Main thread only, except the observer methods the core calls from its workers.
+/// `windows/src/cast/cast_ui.rs`. Main thread only, except the observer methods the core calls from its workers.
 final class CastController: NSObject, CastObserver, @unchecked Sendable {
     /// First search after the start of the application.
     static let firstSearchDelay: TimeInterval = 3

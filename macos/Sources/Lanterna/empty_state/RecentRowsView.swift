@@ -3,7 +3,7 @@ import ImageIO
 import LanternaCore
 
 /// The "Continue watching" part of the start screen: the heading and up to five rows, each with a thumbnail, the
-/// file name and a progress line. Same geometry and colours as `draw_recent` in `windows/src/ui/empty.rs`; the view
+/// file name and a progress line. Same geometry and colours as `draw_recent` in `windows/src/empty_state/empty.rs`; the view
 /// covers the whole start-screen block and only the rows take the pointer.
 final class RecentRowsView: NSView {
     /// A thumbnail is identified by the file and the position it shows.

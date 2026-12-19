@@ -1,6 +1,6 @@
 import AppKit
 
-/// Where everything sits in the audio window (`windows/src/ui/audio.rs`, `windows/src/window.rs`). Pure
+/// Where everything sits in the audio window (`windows/src/audio_mode/layout.rs`, `windows/src/window.rs`). Pure
 /// geometry in points, shared by the view, the window and the tests. Coordinates have the origin at the top
 /// left of the layout area: the window's content below the title bar, 440 × 160 by default.
 enum AudioGeometry {

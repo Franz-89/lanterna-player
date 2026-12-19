@@ -1,6 +1,6 @@
 //! Accessibility of the drawn controls: what the bar, the orientation sphere and the side panels look like to
 //! a screen reader (AT-SPI, through GTK). The names, roles and values are the ones the Windows app
-//! gives UI Automation (`windows/src/app/uia_bridge.rs`).
+//! gives UI Automation (`windows/src/a11y/bridge.rs`).
 //!
 //! The controls are painted by the layer, so GTK knows nothing about them. Each one is exposed as a
 //! small object implementing `GtkAccessible` (GTK >= 4.10 allows non-widget accessibles), a child

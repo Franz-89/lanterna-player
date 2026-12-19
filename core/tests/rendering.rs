@@ -172,7 +172,7 @@ struct Rig {
     win: TestWindow,
 }
 
-/// Starts a player the way `windows/src/engine.rs` does: `wid` plus `gpu-api=d3d11` over the core
+/// Starts a player the way `windows/src/video/engine.rs` does: `wid` plus `gpu-api=d3d11` over the core
 /// defaults (`vo=gpu-next`, `hwdec=auto-safe`, shader cache in the data directory).
 fn start(dll: &Path) -> Rig {
     let win = TestWindow::new();

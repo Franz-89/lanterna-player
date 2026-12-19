@@ -1,5 +1,5 @@
 //! Time-driven animations. The owner runs a frame-clock callback only while [`Animator::is_active`]
-//! is true, so an idle player never wakes the interface up (mirrors windows/src/ui/anim.rs).
+//! is true, so an idle player never wakes the interface up (mirrors windows/kit/src/draw/anim.rs).
 
 use std::time::{Duration, Instant};
 

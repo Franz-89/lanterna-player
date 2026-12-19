@@ -91,7 +91,7 @@ final class OSDView: NSView {
 }
 
 /// The severity icon of a notice: an amber triangle for a warning, a red disc for an error. The shapes differ
-/// so that the severity does not depend on colour alone (`Canvas::notice_icon` in `windows/kit/src/gfx.rs`).
+/// so that the severity does not depend on colour alone (`Canvas::notice_icon` in `windows/kit/src/draw/gfx.rs`).
 private final class NoticeIconView: NSView {
     var severity = NoticeSeverity.info {
         didSet { if oldValue != severity { needsDisplay = true; isHidden = !severity.hasIcon } }

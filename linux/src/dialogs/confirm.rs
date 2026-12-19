@@ -1,6 +1,6 @@
 //! Confirmation dialogs: a question with two answers, in the app's own dark look (the whole app
 //! runs with the dark style forced, so an `AdwAlertDialog` is dark like the panels; the system's
-//! light message box is never used). The Windows counterpart is `windows/src/confirm.rs`.
+//! light message box is never used). The Windows counterpart is `windows/src/dialogs/confirm.rs`.
 //!
 //! Linux has no firewall prompt; the questions are the download of the speech components, the
 //! deletion of the speech models and the notices of the subtitle translation.

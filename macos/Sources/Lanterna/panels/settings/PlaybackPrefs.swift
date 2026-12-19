@@ -58,7 +58,7 @@ enum RepeatModes {
     static func message(_ mode: Repeat) -> String { Strings.format(.osdRepeat, ["value": label(mode)]) }
 }
 
-/// The recent files as the start screen and the menu use them (`windows/src/ui/empty.rs`).
+/// The recent files as the start screen and the menu use them (`windows/src/empty_state/empty.rs`).
 enum RecentRules {
     /// Rows of "Continue watching".
     static let continueLimit = 5

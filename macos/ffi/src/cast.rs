@@ -2,7 +2,7 @@
 //! controller) on worker threads, and the decisions about what a stream of TV reports means for the
 //! window (the "cast mode" state machine).
 //!
-//! This is the Mac counterpart of `windows/src/cast.rs` and `windows/src/app/cast_ui.rs`, with the
+//! This is the Mac counterpart of `windows/src/cast.rs` and `windows/src/cast/cast_ui.rs`, with the
 //! Windows-only parts left out (the firewall flow, the adapter list from `GetAdaptersAddresses`) and
 //! the Mac ones put in (`getifaddrs`). The Windows app keeps its state in the UI thread and gets
 //! events through a queue; here every event is applied under one lock and the result is handed to the

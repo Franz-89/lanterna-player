@@ -14,7 +14,7 @@ enum PlaylistKey: Equatable {
 }
 
 /// The state and layout of the playlist panel, in panel coordinates (origin top left). Port of `PlaylistPanel` in
-/// `windows/src/ui/playlist_panel.rs`; the view only paints it.
+/// `windows/src/panels/playlist/playlist_panel.rs`; the view only paints it.
 struct PlaylistPanelModel {
     static let rowHeight: CGFloat = 34
 

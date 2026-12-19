@@ -3,7 +3,7 @@ import LanternaCore
 
 // The casting logic that needs no window: what the bar shows while the TV plays, the texts, and where
 // `ffmpeg` is. The Windows counterparts are `cast_status_text`, `cast_menu_state`, `view_duration` and
-// `bar_view` in `windows/src/app/cast_ui.rs` and `app.rs`.
+// `bar_view` in `windows/src/cast/cast_ui.rs` and `app.rs`.
 
 /// What the cast list needs to know (`CastMenu` on Windows).
 struct CastMenuState: Equatable {

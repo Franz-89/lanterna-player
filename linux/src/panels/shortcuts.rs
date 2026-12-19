@@ -1,5 +1,5 @@
 //! The keyboard shortcuts panel (F1, Ctrl+?): the bindings of `input::BINDINGS` listed by topic, with
-//! the keys drawn as small key caps. It is the port of windows/src/ui/shortcuts_panel.rs, with the
+//! the keys drawn as small key caps. It is the port of windows/src/panels/shortcuts/shortcuts_panel.rs, with the
 //! same layout, sizes and scrolling. It takes the side slot of the settings and the about panel, but
 //! is wider: the topics flow into as many columns as fit, and the rest scrolls. Like the other
 //! panels it knows nothing about the window: the window feeds it the size and performs what it asks

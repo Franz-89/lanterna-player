@@ -1,7 +1,7 @@
 import AppKit
 
 /// Where the "Translating subtitles…" indicator goes and how wide it is. Same numbers as `Ui::working_area`
-/// in `windows/src/ui/mod.rs`.
+/// in `windows/src/draw.rs`.
 enum WorkingGeometry {
     /// The strip the capsule is centred in: just above the subtitles (and above the bar while it is shown),
     /// clear of the message line and the title. `nil` where the indicator does not show: no media, the
@@ -74,7 +74,7 @@ private final class SpinnerView: NSView {
 
 /// "Translating subtitles…" over the subtitle area: a glass capsule with a spinner, shown while an automatic
 /// translation has not reached the position being watched (right after the start, and after a jump forward).
-/// Port of the `WorkingLayer` of `windows/src/ui/scene.rs`. It fades in and out (`Theme.workingFade`) and stays
+/// Port of the `WorkingLayer` of `windows/src/draw/scene.rs`. It fades in and out (`Theme.workingFade`) and stays
 /// at least `Theme.workingMinShow` once shown. It takes no clicks.
 final class WorkingView: NSView {
     private let glass = GlassLayer(tint: Theme.floatingGlass)

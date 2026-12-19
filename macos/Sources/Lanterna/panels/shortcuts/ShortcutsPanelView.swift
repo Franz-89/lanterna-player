@@ -11,7 +11,7 @@ private final class ShortcutsElement: NSAccessibilityElement {
 
 /// The keyboard shortcuts panel: the same glass layer as the settings, wider, with the topics of
 /// `KeyBindings` listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
-/// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/ui/shortcuts_panel.rs`.
+/// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/panels/shortcuts/shortcuts_panel.rs`.
 /// Built on first open, never at launch.
 final class ShortcutsPanelView: NSView {
     private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)

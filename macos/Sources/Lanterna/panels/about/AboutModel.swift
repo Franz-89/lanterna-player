@@ -24,7 +24,7 @@ struct AboutComponent: Equatable {
 }
 
 /// Reads the component lines of the licence README: `name version (licence)  source-url`. Lines without a URL
-/// (the introduction, the notes) are ignored. Port of `parse_components` in `windows/src/ui/about_panel.rs`.
+/// (the introduction, the notes) are ignored. Port of `parse_components` in `windows/src/panels/about/about_panel.rs`.
 enum AboutComponents {
     static func parse(_ readme: String) -> [AboutComponent] {
         readme.split(whereSeparator: \.isNewline).compactMap { parseLine(String($0)) }
@@ -97,7 +97,7 @@ enum AboutScroll: Equatable {
 }
 
 /// The state and layout of the About panel, in panel coordinates (origin top left). Port of `AboutPanel` in
-/// `windows/src/ui/about_panel.rs`; the view only paints it.
+/// `windows/src/panels/about/about_panel.rs`; the view only paints it.
 struct AboutPanelModel {
     var version: String
     var content: AboutContent

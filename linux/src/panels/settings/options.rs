@@ -1,6 +1,6 @@
 //! The everyday playback options of the keys and the menu: the subtitle and audio delays, repeat,
 //! clearer dialogue, the look of the subtitles and the audio output device, with the messages the
-//! Windows app shows (windows/src/app/preferences.rs and menu_ui.rs are the models).
+//! Windows app shows (windows/src/panels/settings/preferences.rs and menu_ui.rs are the models).
 
 use std::rc::Rc;
 

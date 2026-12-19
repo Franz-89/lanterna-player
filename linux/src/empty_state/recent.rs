@@ -1,6 +1,6 @@
 //! Recent files: the rules that decide what the start screen and the menu show, the tracking of
 //! the playback progress of the open file, and the worker thread that keeps `recent.json`
-//! (mirrors windows/src/app/recent_ui.rs and the rules of windows/src/ui/empty.rs).
+//! (mirrors windows/src/empty_state/recent_ui.rs and the rules of windows/src/empty_state/empty.rs).
 //!
 //! The list lives on a thread of its own because even normalising a path can touch a network
 //! drive; nothing here knows about GTK.

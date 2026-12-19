@@ -1,5 +1,5 @@
 //! What the controls show: the bar's widgets and how a playback view fills them (mirrors
-//! windows/src/ui/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
+//! windows/src/controls/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
 
 use super::layout::{Rect, Shape, WidgetId, compute_audio_layout, compute_layout_with, shape_of};
 use crate::platform::util::fmt_time;

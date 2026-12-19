@@ -4,7 +4,7 @@ import LanternaCore
 /// Interaction with 360 video: drag to look around (with inertia), zoom, keyboard turns, the animated
 /// reset, the 360 mode chosen from the menu, and what the compass shows. Everything runs on the main
 /// thread and talks to the player through its cheap view setters. The maths is in `Look360`; the
-/// behaviour follows `windows/src/app/look_ui.rs`.
+/// behaviour follows `windows/src/view360/look_ui.rs`.
 ///
 /// Nothing runs while the view is still: a display link exists only during inertia and the reset
 /// animation.

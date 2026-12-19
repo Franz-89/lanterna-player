@@ -38,7 +38,7 @@ final class RimLayer: CAGradientLayer {
 /// not blurred (the tint alone keeps text readable). Everything is retained layers: it is painted once
 /// per size change and costs nothing while playback runs.
 ///
-/// Same recipe as `Canvas::glass` in `windows/src/ui/gfx.rs`. The corner radius is half the height (a
+/// Same recipe as `Canvas::glass` in `windows/kit/src/draw/gfx.rs`. The corner radius is half the height (a
 /// capsule or a circle) unless `radius` is set.
 final class GlassLayer: CALayer {
     private let wash = CAGradientLayer()
