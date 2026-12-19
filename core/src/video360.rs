@@ -6,3 +6,6 @@ pub mod horizon;
 pub mod insta360;
 pub mod projection;
 pub mod view360;
+
+#[cfg(test)]
+pub(crate) mod test_support;

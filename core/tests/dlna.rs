@@ -1,13 +1,14 @@
 //! End-to-end tests of the DLNA control point against a fake renderer on 127.0.0.1.
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use lanterna_core::cast::dlna::{CastSession, Command, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, description, didl, ssdp};
 
 mod common;
+use common::poll::poll_until;
 use common::*;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,24 +20,20 @@ enum Ev {
 }
 
 #[derive(Default)]
-struct Rec(Mutex<Vec<(Instant, Ev)>>);
+struct Rec(EventLog<(Instant, Ev)>);
 
 impl Rec {
     fn events(&self) -> Vec<Ev> {
-        self.0.lock().unwrap().iter().map(|(_, e)| e.clone()).collect()
+        self.0.snapshot().into_iter().map(|(_, e)| e).collect()
     }
     fn wait_for(&self, what: &str, f: impl Fn(&[Ev]) -> bool) {
-        let end = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < end {
-            if f(&self.events()) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
+        if poll_until(Duration::from_secs(8), Duration::from_millis(10), || f(&self.events())) {
+            return;
         }
         panic!("timeout waiting for {what}; events: {:?}", self.events());
     }
     fn push(&self, e: Ev) {
-        self.0.lock().unwrap().push((Instant::now(), e));
+        self.0.push((Instant::now(), e));
     }
 }
 
@@ -116,10 +113,7 @@ fn load_sends_stop_set_uri_play_in_order_and_seeks() {
     let didl = didl::build(&DidlItem::video("T", "http://h/m.mp4", "video/mp4", "*"));
     s.load("http://h/m.mp4", &didl, Some(30.0));
     rec.wait_for("loaded and seek", |e| e.contains(&Ev::Loaded));
-    let end = Instant::now() + Duration::from_secs(5);
-    while fake.body_of("Seek").is_empty() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(10));
-    }
+    poll_until(Duration::from_secs(5), Duration::from_millis(10), || !fake.body_of("Seek").is_empty());
     assert_eq!(fake.actions(), ["Stop", "SetAVTransportURI", "Play", "Seek"]);
     let uri = &fake.body_of("SetAVTransportURI")[0];
     assert!(uri.contains("<CurrentURI>http://h/m.mp4</CurrentURI>"));
@@ -160,10 +154,7 @@ fn queued_seeks_are_coalesced() {
     for t in [10.0, 20.0, 30.0, 40.0] {
         s.seek(t);
     }
-    let end = Instant::now() + Duration::from_secs(5);
-    while fake.body_of("Seek").is_empty() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(10));
-    }
+    poll_until(Duration::from_secs(5), Duration::from_millis(10), || !fake.body_of("Seek").is_empty());
     thread::sleep(Duration::from_millis(300));
     let seeks = fake.body_of("Seek");
     assert_eq!(seeks.len(), 1, "{seeks:?}");

@@ -1,16 +1,6 @@
 use super::*;
+use crate::video360::test_support::{camera_sample_root, existing_camera_sample, mp4_box as bx, mp4_full_box as full};
 use std::io::Cursor;
-
-fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    let mut v = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
-    v.extend_from_slice(kind);
-    v.extend_from_slice(payload);
-    v
-}
-
-fn full(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    bx(kind, &[&[0u8; 4][..], payload].concat())
-}
 
 fn fx(deg: f64) -> [u8; 4] {
     ((deg * 65536.0) as i32).to_be_bytes()
@@ -465,7 +455,7 @@ fn only_a_dual_fisheye_with_a_level_can_be_levelled() {
 
 #[test]
 fn real_insta360_recordings_are_levelled_by_their_motion_data() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+    let dir = camera_sample_root();
     let level_of = |file: &str| -> Option<Option<Rotation>> {
         let p = dir.join(file);
         if !p.is_file() {
@@ -506,7 +496,6 @@ fn real_insta360_recordings_are_levelled_by_their_motion_data() {
 /// moment instead (the renders that proved them showed a level horizon with exactly these).
 #[test]
 fn real_x3_and_x4_motion_data_turns_into_the_up_of_their_pictures() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
     let x3 = ("Insta360 X3", (11904, 5952), "insta360-x3-tilted/VID_20240415_213146_00_089.insv");
     let x4 = ("Insta360 X4", (16000, 6000), "insta360-x4/VID_20240415_213145_00_035.insv");
     // (camera, seconds of video, camera up in the view frame): on its side the X3's lens 1
@@ -517,11 +506,7 @@ fn real_x3_and_x4_motion_data_turns_into_the_up_of_their_pictures() {
         (x4, 3.5, 3.75, [0.51, 0.84, -0.20]),
         (x4, 19.5, 20.5, [0.03, -0.07, -1.0]),
     ] {
-        let p = dir.join(file);
-        if !p.is_file() {
-            println!("SKIPPED: {} not found", p.display());
-            continue;
-        }
+        let Some(p) = existing_camera_sample(file) else { continue };
         let sensor = insta360::up_between(&p, from, to).expect(file);
         let level = DualFisheye::nominal(190.0).with_level(Some(model), eq, sensor).level.expect(model);
         let got = apply(&level, [0.0, 1.0, 0.0]);
@@ -556,18 +541,13 @@ fn signed_permutations() -> Vec<Rotation> {
 /// scale is under half the metadata's: no gyroscope beats it).
 #[test]
 fn real_gyroscopes_fit_their_accelerometers_with_their_own_axes_and_range() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
     for (file, model, eq, proven) in [
         ("insta360-x3-tilted/VID_20240415_213146_00_089.insv", "Insta360 X3", (11904, 5952), true),
         ("insta360-x4/VID_20240415_213145_00_035.insv", "Insta360 X4", (16000, 6000), true),
         ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", "Insta360 OneRS", (6528, 3264), true),
         ("insta360-x5/VID_20250416_143628_00_005.insv", "Insta360 X5", (10752, 5376), false),
     ] {
-        let p = dir.join(file);
-        if !p.is_file() {
-            println!("SKIPPED: {} not found", p.display());
-            continue;
-        }
+        let Some(p) = existing_camera_sample(file) else { continue };
         let mut format = None;
         let raw = insta360::read_motion(&p, &|| false, |f| {
             format = Some(f);
@@ -680,12 +660,8 @@ fn degrees_between(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// camera is tipped onto its side, then leans with the bike), from either file of the pair.
 #[test]
 fn the_real_x3_motorbike_ride_gets_a_moving_up_track() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
-    let p = dir.join("insta360-x3-tilted/VID_20240415_213146_00_089.insv");
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return;
-    }
+    let dir = camera_sample_root();
+    let Some(p) = existing_camera_sample("insta360-x3-tilted/VID_20240415_213146_00_089.insv") else { return };
     let started = std::time::Instant::now();
     let track = level_track(&p, &|| false).expect("track");
     println!("level_track took {:?}: {:.2} .. {:.2} s", started.elapsed(), track.start(), track.end());
@@ -709,17 +685,13 @@ fn the_real_x3_motorbike_ride_gets_a_moving_up_track() {
 /// X3 on its tripod). The X5 sample has no track: its gyroscope is not proven (GYRO_FIT).
 #[test]
 fn real_still_recordings_get_a_track_that_agrees_with_the_fixed_level() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
+    let dir = camera_sample_root();
     for (file, model, eq) in [
         ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", "Insta360 OneRS", (6528, 3264)),
         ("insta360-oners-1inch/LRV_20220625_140410_11_008.insv", "Insta360 OneRS", (6528, 3264)),
         ("zenodo/VID_20231218_150323_10_022.insv", "Insta360 X3", (11904, 5952)),
     ] {
-        let p = dir.join(file);
-        if !p.is_file() {
-            println!("SKIPPED: {} not found", p.display());
-            continue;
-        }
+        let Some(p) = existing_camera_sample(file) else { continue };
         let track = level_track(&p, &|| false).expect(file);
         let trailer_file = insta360::primary_of(&p);
         let fixed = to_view(&imu_entry(Some(model), eq).expect(model).axes, insta360::read_up(&trailer_file).expect("still"));
@@ -789,12 +761,7 @@ fn an_unusable_dji_calibration_falls_back_to_the_nominal_lenses() {
 
 #[test]
 fn the_real_osmo_360_clip_is_a_calibrated_dual_fisheye() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
-    let p = dir.join("dji-osmo360/CAM_20250715191201_0003_D.OSV");
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return;
-    }
+    let Some(p) = existing_camera_sample("dji-osmo360/CAM_20250715191201_0003_D.OSV") else { return };
     let found = detect(&p).expect("projection").lenses.expect("lenses");
     assert_eq!(found.level, None);
     assert!(!Projection::dual_fisheye(found).can_level());
@@ -817,12 +784,7 @@ fn the_real_osmo_360_clip_is_a_calibrated_dual_fisheye() {
 
 #[test]
 fn the_real_osmo_360_ii_clip_is_a_calibrated_dual_fisheye_starting_on_its_front_lens() {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\WebDev\campioni-360".into());
-    let p = dir.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv");
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return;
-    }
+    let Some(p) = existing_camera_sample("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv") else { return };
     // Two HEVC tracks of equal size make the merged dual fisheye; the data, audio and preview
     // tracks do not count as video.
     let info = insta360::inspect(&p).expect("inspect");

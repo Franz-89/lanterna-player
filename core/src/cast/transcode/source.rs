@@ -1,6 +1,7 @@
 //! The live source: the running ffmpeg process whose output the TV reads.
 
 use super::*;
+use crate::common::util::lock;
 
 /// What an open of the source did, for the observer.
 #[derive(Debug, Clone)]
@@ -121,7 +122,7 @@ impl FfmpegReader {
                 if n == 0 {
                     break;
                 }
-                let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
+                let mut text = lock(&sink);
                 if text.len() < 16 * 1024 {
                     text.push_str(&String::from_utf8_lossy(&buf[..n]));
                 }
@@ -140,7 +141,7 @@ impl FfmpegReader {
                     if let Some(t) = self.stderr_thread.take() {
                         let _ = t.join();
                     }
-                    let message = self.stderr.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let message = lock(&self.stderr).clone();
                     return Err(io::Error::other(format!("ffmpeg produced nothing ({status}): {}", first_line(&message))));
                 }
                 Ok(n) => {
@@ -175,7 +176,7 @@ impl Drop for FfmpegReader {
                 if let Some(t) = self.stderr_thread.take() {
                     let _ = t.join();
                 }
-                let message = self.stderr.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let message = lock(&self.stderr).clone();
                 log::warn!("cast: ffmpeg failed ({status}): {}", first_line(&message));
             }
             Ok(Some(_)) => {}
