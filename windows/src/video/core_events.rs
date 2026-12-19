@@ -1,0 +1,362 @@
+//! Handling the events that come from the playback core.
+
+use crate::panels::settings::preferences::AbLoop;
+use crate::controls::osd::Osd;
+use crate::app::App;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use lanterna_core::formats::MediaKind;
+use lanterna_core::settings::WindowSize;
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, Repeat};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+use crate::menus::menu::Aspect;
+use crate::strings::{self, Key};
+use crate::theme;
+use crate::video::engine::CoreEvent;
+use crate::window::self;
+use crate::app::{Drag, TIMER_MEASURE, TIMER_UPDATE, VideoFit, video_dimensions};
+
+impl App {
+    pub fn on_core_events(&mut self) {
+        for ev in self.events.drain() {
+            if self.shutting_down && !matches!(ev, CoreEvent::ShutdownDone | CoreEvent::RecentStopped) {
+                continue;
+            }
+            match ev {
+                CoreEvent::State(s) => self.on_state(s),
+                CoreEvent::Loaded(info, audio_width) => self.on_loaded(*info, audio_width),
+                CoreEvent::TracksChanged(tracks) => {
+                    log::debug!("track list changed: {} entries", tracks.len());
+                    if let Some(info) = self.info.as_mut() {
+                        info.tracks = tracks;
+                        self.auto_check();
+                    }
+                }
+                CoreEvent::Projection(p) => self.on_projection(*p),
+                CoreEvent::Ended(reason) => self.on_ended(reason),
+                CoreEvent::Error(msg) => self.on_error(&msg),
+                CoreEvent::FirstFrame => {
+                    if self.opts.measure {
+                        // SAFETY: plain timer call.
+                        unsafe {
+                            SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
+                        }
+                    } else {
+                        self.touch_first_recent();
+                        self.check_remembered_device();
+                        self.schedule_integrations(150);
+                        // SAFETY: plain timer call.
+                        unsafe {
+                            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+                        }
+                        self.trigger_update_tasks(true);
+                    }
+                }
+                CoreEvent::Ready => {
+                    self.engine_ready = true;
+                    if !self.opts.starts_with_media && !self.opts.measure {
+                        self.refresh_recent();
+                        self.schedule_integrations(400);
+                        self.trigger_update_tasks(false);
+                    }
+                }
+                CoreEvent::Failed(msg) => {
+                    log::error!("engine failed: {msg}");
+                    self.loading = false;
+                    self.osd(Osd::error(Key::ErrorEngine));
+                    self.after_media_change();
+                }
+                CoreEvent::Notice(key, severity) => self.osd(Osd::Flagged(severity, Box::new(key.into()))),
+                CoreEvent::FilePreferences { path, prefs } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.file_prefs = prefs;
+                    }
+                }
+                CoreEvent::DelayChanged { path, audio, ms } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        let delay = if audio { &mut self.file_prefs.audio_delay } else { &mut self.file_prefs.sub_delay };
+                        *delay = (ms != 0).then_some(ms as f64 / 1000.0);
+                        self.osd(Osd::Delay { audio, ms });
+                    }
+                }
+                CoreEvent::Rotated { path, degrees, effective } => self.on_rotated(path, degrees, effective),
+                CoreEvent::AbLoopRefused { path } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.ab_loop = AbLoop::Off;
+                        self.sync_bar();
+                    }
+                }
+                CoreEvent::PlaylistChanged { merged } => {
+                    if merged && self.has_media {
+                        self.loading = false;
+                    }
+                    self.sync_playlist();
+                    self.sync_bar();
+                    self.sync_integrations();
+                }
+                CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
+                CoreEvent::Recent { generation, entries } => self.on_recent(generation, entries),
+                CoreEvent::UpdateNotice(version) => self.osd_for(Osd::UpdatedTo(version), theme::OSD_HOLD_UPDATE),
+                CoreEvent::UpdateCheck(outcome) => self.on_update_check(outcome),
+                CoreEvent::ShutdownDone => {
+                    self.closing_engine = false;
+                    if !self.closing_recent {
+                        self.destroy_window();
+                    }
+                }
+                CoreEvent::RecentStopped => {
+                    self.closing_recent = false;
+                    if self.shutting_down && !self.closing_engine {
+                        self.destroy_window();
+                    }
+                }
+                CoreEvent::Cast(event) => self.on_cast_event(event),
+                CoreEvent::Speech(event) => self.on_speech_event(event),
+                CoreEvent::Translate(event) => self.on_translate_event(event),
+                CoreEvent::CredentialsCleaned => {
+                    if !self.settings.credentials_cleaned {
+                        self.settings.credentials_cleaned = true;
+                        self.commit_settings(false);
+                    }
+                }
+            }
+        }
+        self.flush();
+    }
+
+    fn on_state(&mut self, mut s: PlaybackState) {
+        self.track_recent_progress(&s);
+        // While the volume slider is dragged it shows the pointer, not the player.
+        if self.drag == Drag::Volume {
+            s.volume = self.st.volume;
+        }
+        let old = std::mem::replace(&mut self.st, s);
+        if self.ab_loop != AbLoop::Off && old.path != self.st.path {
+            // A new file is starting (playlist jump, auto-advance, open): the loop belongs to the old one.
+            self.ab_loop = AbLoop::Off;
+        }
+        if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
+            log::debug!("selected tracks: audio {:?}, subtitle {:?}", self.st.audio_track, self.st.subtitle_track);
+        }
+        if self.has_media && old.paused != self.st.paused {
+            if !self.st.eof_reached && !self.cast_active() {
+                self.pop_glyph(!self.st.paused);
+            }
+            if self.st.paused {
+                self.show_cursor();
+                self.show_controls();
+            } else {
+                self.last_activity = Instant::now();
+            }
+            self.schedule_idle();
+        }
+        if self.st.eof_reached && !old.eof_reached {
+            self.show_cursor();
+            self.show_controls();
+        }
+        self.speech_state();
+        self.translate_state();
+        self.auto_check();
+        self.sync_integrations();
+        if let Some((target, until)) = self.seek_shown
+            && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
+        {
+            self.seek_shown = None;
+        }
+        self.sync_bar();
+    }
+
+    fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        // The same recording now plays as its low-resolution preview: nothing of the session changes.
+        if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.projection = info.projection;
+            self.info = Some(info);
+            self.osd(Osd::warning(Key::OsdInsta360Preview));
+            return;
+        }
+        self.ab_loop = AbLoop::Off;
+        self.file_prefs = lanterna_core::FilePrefs::default();
+        self.read_file_preferences(info.path.clone());
+        self.recent_loaded(&info);
+        self.cast_file_loaded(&info.path);
+        crate::speech::file_changed();
+        self.speech_loaded(&info);
+        self.translate_loaded(&info);
+        self.has_media = true;
+        self.loading = false;
+        let name = Path::new(&info.path).file_name().map(|n| n.to_string_lossy().into_owned());
+        self.title = info.title.clone().filter(|t| !t.is_empty()).or(name).unwrap_or_default();
+        self.sync_playlist();
+        self.seek_shown = None;
+        self.scrub = None;
+        self.thumb_wanted = None;
+        self.thumb_shown_for = None;
+        let audio = info.kind == MediaKind::Audio;
+        let was_audio = self.win.audio;
+        let center_on_monitor = !audio && std::mem::take(&mut self.center_first_video);
+        if was_audio || audio {
+            self.clear_cover();
+            self.invalidate_audio_metadata();
+        } else if let Some(w) = &self.thumbs {
+            w.cancel();
+        }
+        let (vw, vh) = video_dimensions(&info);
+        let resumed = info.resume_position;
+        let projection = info.projection;
+        self.projection = projection;
+        if projection.is_360() {
+            self.fill_screen = false;
+        }
+        self.proj_choice = None;
+        self.end_look(false);
+        self.cancel_view_motion();
+        let cover_path = audio.then(|| PathBuf::from(&info.path));
+        let insta360_notice = insta360_notice(&info);
+        self.info = Some(info);
+        self.auto_loaded();
+        self.auto_check();
+        self.set_audio_mode(audio, audio_width);
+        self.sync_orient();
+        if self.aspect != Aspect::Auto {
+            // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
+            self.aspect = Aspect::Auto;
+            self.engine.run("aspect ratio", |p| p.set_aspect_override(None));
+        }
+        self.set_window_title();
+        self.with_ui(|ui| {
+            ui.set_thumb_aspect(vw, vh);
+            ui.set_thumb(None)
+        });
+        if let Some(path) = cover_path {
+            self.sync_audio_labels();
+            self.request_cover(path);
+            if !self.opts.measure {
+                self.check_remembered_device();
+                self.schedule_integrations(150);
+            }
+        } else if self.win.is_pip() {
+            window::refit_pip(self.hwnd, self.display_aspect());
+        } else if vw > 0 && vh > 0 {
+            let fit = VideoFit { size: (vw, vh), center_on_monitor };
+            let from_audio = self.video_fit_pending.take().is_some() || was_audio;
+            // Custom keeps a window the user shaped; the fixed sizes always apply.
+            let keep_user_shape = self.settings.window_size == WindowSize::Custom && self.win.user_shaped;
+            if self.can_fit_video() && (from_audio || !keep_user_shape) {
+                self.apply_video_fit(fit);
+            } else if from_audio {
+                self.video_fit_pending = Some(fit);
+            }
+        }
+        if let Some(pos) = resumed {
+            self.osd(Osd::Resume(pos));
+        }
+        if !audio && projection.is_unsupported() {
+            self.osd(Osd::warning(Key::Osd360Unsupported));
+        }
+        if let Some(message) = insta360_notice {
+            self.osd(message);
+        }
+        self.after_media_change();
+        self.activity();
+    }
+
+    fn on_ended(&mut self, reason: EndReason) {
+        if reason == EndReason::Eof {
+            if self.repeat == Repeat::Folder && self.has_media && !self.loading && !self.cast_active()
+                && self.can_step_file(true)
+            {
+                self.step_file(true, true);
+                return;
+            }
+            self.show_cursor();
+            self.show_controls();
+        }
+    }
+
+    fn on_error(&mut self, msg: &str) {
+        self.record_recent_progress();
+        log::warn!("playback error: {msg}");
+        crate::speech::file_changed();
+        self.speech_cancel(false);
+        self.translate_cancel(false);
+        self.has_media = false;
+        self.loading = false;
+        self.info = None;
+        self.ab_loop = AbLoop::Off;
+        if self.playlist_open {
+            self.close_settings();
+        }
+        self.file_prefs = lanterna_core::FilePrefs::default();
+        if self.win.audio {
+            self.clear_cover();
+            self.set_audio_mode(false, None);
+            if !self.win.fullscreen && window::normal(self.hwnd)
+                && let Some(g) = &self.settings.window
+            {
+                // SAFETY: restoring the framed placement of our own window.
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, None, g.x, g.y, g.width as i32, g.height as i32, SWP_NOACTIVATE | SWP_NOZORDER);
+                }
+            }
+        }
+        self.projection = Projection::flat();
+        self.end_look(false);
+        self.cancel_view_motion();
+        self.sync_orient();
+        self.folder = self.engine.folder_position();
+        self.title.clear();
+        self.st = PlaybackState { volume: self.st.volume, muted: self.st.muted, speed: 1.0, ..PlaybackState::default() };
+        self.set_window_title();
+        self.osd(Osd::error(Key::ErrorOpen));
+        self.after_media_change();
+        self.check_remembered_device();
+        if !self.opts.measure {
+            self.trigger_update_tasks(false);
+            if !self.update_checked {
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_UPDATE, 10_000, None);
+                }
+            }
+        }
+    }
+
+    /// Re-evaluates everything that depends on whether a file is loaded.
+    fn after_media_change(&mut self) {
+        let empty = self.empty_visible();
+        if empty {
+            self.refresh_recent();
+            self.sync_recent_view();
+        }
+        if !self.controls_wanted() {
+            self.hide_controls();
+            self.show_cursor();
+        }
+        let title = self.title.clone();
+        self.with_ui(|ui| {
+            ui.set_empty_visible(empty)?;
+            ui.set_title(&title)
+        });
+        self.dirty_empty = true;
+        self.sync_bar();
+        self.sync_integrations();
+    }
+}
+
+/// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview, or
+/// the other half of the recording is not on disk.
+fn insta360_notice(info: &MediaInfo) -> Option<Osd> {
+    if info.insta360_preview {
+        return Some(Osd::warning(Key::OsdInsta360Preview));
+    }
+    if !info.insta360_missing_twin {
+        return info.insta360_missing_lens.then(|| Osd::warning(Key::OsdInsta360MissingLens));
+    }
+    // The other file of the pair: missing, or there but unusable.
+    let twin = lanterna_core::insta360::twin_of(Path::new(&info.path))?;
+    let name = twin.file_name()?.to_string_lossy().into_owned();
+    Some(Osd::warning(Osd::Message(strings::text_with(Key::OsdInsta360MissingTwin, &[("file", &name)]))))
+}
+
+#[cfg(test)]
+mod tests;

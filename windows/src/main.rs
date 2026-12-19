@@ -25,6 +25,7 @@ mod panels;
 mod pip;
 mod platform;
 mod speech;
+mod tracks;
 mod updates;
 mod video;
 mod view360;

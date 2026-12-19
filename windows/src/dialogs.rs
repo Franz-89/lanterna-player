@@ -1,6 +1,8 @@
 //! System dialogs and folders: the open-file dialog (run on its own thread so the message loop
 //! never re-enters application code) and the Pictures folder for screenshots.
 
+mod open_files;
+
 pub mod confirm;
 
 

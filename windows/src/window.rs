@@ -1,5 +1,7 @@
 //! Top-level window and video container: creation, dark frame, DPI, geometry, fullscreen.
 
+mod geometry;
+
 pub mod wndproc;
 
 

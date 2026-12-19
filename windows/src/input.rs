@@ -3,6 +3,10 @@
 //! Every binding is one row of [`BINDINGS`]. `map_key` and `map_char` look the keys up in it, and
 //! the shortcuts panel (F1) is generated from the same rows, so the two cannot drift apart.
 
+mod commands;
+mod keyboard;
+mod pointer;
+
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_LEFT,
     VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT,

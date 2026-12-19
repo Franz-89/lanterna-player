@@ -31,7 +31,7 @@ pub struct Integrations {
 }
 
 impl App {
-    pub(super) fn invalidate_audio_metadata(&mut self) {
+    pub(crate) fn invalidate_audio_metadata(&mut self) {
         self.integrations.title_sent = None;
         self.integrations.timeline_sent = None;
     }
@@ -48,7 +48,7 @@ impl App {
         }
     }
 
-    pub(super) fn schedule_integrations(&mut self, delay_ms: u32) {
+    pub(crate) fn schedule_integrations(&mut self, delay_ms: u32) {
         if self.integrations.started {
             return;
         }
