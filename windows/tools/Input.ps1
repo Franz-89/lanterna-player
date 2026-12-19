@@ -1,6 +1,6 @@
 # Real-input test helpers for lanterna.exe: SendInput mouse/keyboard, window lookup and DPI-aware captures.
 # Dot-source this file:  . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System;
 using System.Collections.Generic;
@@ -187,6 +187,18 @@ function Press-With($mod, $vk) {
   [NI]::KeyEvent([uint16]$mod, $true); Start-Sleep -Milliseconds 30
   [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 30
   [NI]::KeyEvent([uint16]$mod, $false); Start-Sleep -Milliseconds 90
+}
+# Opens the Subtitles submenu of the player's context menu (right click, Down, Down, Right) and waits $SettleMs.
+function Open-SubtitleMenu($Hwnd, [int]$SettleMs = 300) {
+  RightClick-Client $Hwnd 700 500; Start-Sleep -Milliseconds 500
+  Press 0x28; Press 0x28; Press 0x27; Start-Sleep -Milliseconds $SettleMs
+}
+# Types $Path into the file picker the player opened and confirms it, but only while the player owns the foreground.
+function Submit-FilePickerPath([string]$Path, [int]$TypeDelayMs = 300) {
+  if (Foreground-Is-Ours) {
+    [System.Windows.Forms.SendKeys]::SendWait($Path.Replace("(", "{(}").Replace(")", "{)}")); Start-Sleep -Milliseconds $TypeDelayMs
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+  } else { Write-Host "WARN: dialog is not foreground, typing skipped" }
 }
 function Letter($c) { Press ([int][char]$c.ToString().ToUpper()) }
 
