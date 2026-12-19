@@ -84,13 +84,10 @@ enum WindowTitle {
 /// File name of a screenshot: "<title> <yyyy-MM-dd HH.mm.ss>.png" (no characters a file name cannot hold).
 enum ScreenshotName {
     static func make(title: String, date: Date, timeZone: TimeZone = .current) -> String {
-        let cleaned = String(title.map { "/:\\\0".contains($0) ? "-" : $0 })
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = cleaned.isEmpty ? Strings.appName : cleaned
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "\(base) \(formatter.string(from: date)).png"
+        return screenshotFileName(title: title, fallback: Strings.appName, timestamp: formatter.string(from: date))
     }
 }
