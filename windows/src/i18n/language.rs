@@ -76,10 +76,12 @@ impl App {
         if strings::language() == lang {
             return;
         }
+        // The snapshot is taken before the switch: the names already read the new language after it.
+        let names = crate::a11y::uia::clients_are_listening().then(|| self.uia_names());
         strings::set_language(lang);
         log::info!("interface language changed to {}", lang.code());
-
-        let names = crate::a11y::uia::clients_are_listening().then(|| self.uia_names());
+        // The renames are raised below from the snapshot; the bar sync must not raise them twice.
+        self.uia_forget_bar_events();
         let rows = self.settings_rows();
         self.with_ui(move |ui| ui.refresh_language(rows));
         self.dirty_settings = true;

@@ -14,6 +14,7 @@ use std::time::Instant;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
+use crate::a11y::events::{Change, Snapshot, changes, osd_notification};
 use crate::a11y::uia::{self, ElemId, Info, Role};
 use crate::app::App;
 use crate::draw::widgets::WidgetId;
@@ -23,6 +24,11 @@ use crate::panels::settings::settings_panel::{Control, Part, Stop};
 use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::theme;
+
+thread_local! {
+    /// The bar as it was when events were last raised for it (the UI thread only).
+    static LAST_BAR: std::cell::RefCell<Vec<Snapshot>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 impl App {
     /// Converts a rectangle in client pixels to a screen rectangle (left, top, width, height).
@@ -46,6 +52,18 @@ impl App {
     pub fn uia_children(&self, id: ElemId) -> Vec<ElemId> {
         match id {
             ElemId::Root => {
+                // An overlay is modal: while it is open the controls behind it are not exposed.
+                if self.settings_open {
+                    return vec![if self.about_open {
+                        ElemId::AboutPane
+                    } else if self.shortcuts_open {
+                        ElemId::ShortcutsPane
+                    } else if self.playlist_open {
+                        ElemId::PlaylistPane
+                    } else {
+                        ElemId::SettingsPane
+                    }];
+                }
                 let mut out = Vec::new();
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
@@ -74,17 +92,6 @@ impl App {
                             .filter(|w| w.visible)
                             .map(|w| ElemId::Bar(w.id)),
                     );
-                }
-                if self.settings_open {
-                    out.push(if self.about_open {
-                        ElemId::AboutPane
-                    } else if self.shortcuts_open {
-                        ElemId::ShortcutsPane
-                    } else if self.playlist_open {
-                        ElemId::PlaylistPane
-                    } else {
-                        ElemId::SettingsPane
-                    });
                 }
                 out
             }
@@ -123,27 +130,74 @@ impl App {
         }
     }
 
-    /// Names of every exposed element, for detecting what a language change renamed.
-    pub fn uia_names(&mut self) -> Vec<(ElemId, String)> {
+    /// What a screen reader can observe about every exposed element, for detecting what a
+    /// language change renamed.
+    pub fn uia_names(&mut self) -> Vec<Snapshot> {
         let mut out = Vec::new();
         let mut pending = vec![ElemId::Root];
         while let Some(id) = pending.pop() {
             if let Some(info) = self.uia_info(id) {
-                out.push((id, info.name));
+                out.push(Snapshot::of(id, &info));
             }
             pending.extend(self.uia_children(id));
         }
         out
     }
 
-    /// Raises a name change for each element whose name differs from the `before` snapshot.
-    pub fn uia_announce_renames(&mut self, before: &[(ElemId, String)]) {
-        for (id, name) in self.uia_names() {
-            if let Some((_, old)) = before.iter().find(|(b, _)| *b == id)
-                && *old != name
-            {
-                uia::raise_name_changed(self.hwnd, id, old, &name);
+    /// Raises the property changes between the `before` snapshot and the elements now.
+    pub fn uia_announce_renames(&mut self, before: &[Snapshot]) {
+        let after = self.uia_names();
+        self.uia_raise(&changes(before, &after));
+    }
+
+    /// Raises the events for what changed in the bar since the last call, so a screen reader
+    /// hears slider values, button names and states that change while it is not looking.
+    /// Nothing is raised when no client is listening; the first call after one starts only
+    /// records the state.
+    pub(crate) fn uia_sync_bar_events(&mut self) {
+        if !uia::clients_are_listening() {
+            LAST_BAR.with_borrow_mut(Vec::clear);
+            return;
+        }
+        let now: Vec<Snapshot> = self
+            .uia_children(ElemId::Root)
+            .into_iter()
+            .filter_map(|id| self.uia_info(id).map(|i| Snapshot::of(id, &i)))
+            .collect();
+        let events = LAST_BAR.with_borrow_mut(|last| {
+            let events = changes(last, &now);
+            *last = now;
+            events
+        });
+        self.uia_raise(&events);
+    }
+
+    /// Forgets the recorded bar state, so the next sync raises nothing (the caller raises the
+    /// differences itself).
+    pub(crate) fn uia_forget_bar_events(&mut self) {
+        LAST_BAR.with_borrow_mut(Vec::clear);
+    }
+
+    fn uia_raise(&self, events: &[Change]) {
+        for event in events {
+            match event {
+                Change::Name { id, old, new } => uia::raise_name_changed(self.hwnd, *id, old, new),
+                Change::Value { id, old, new } => {
+                    uia::raise_value_changed(self.hwnd, *id, *old, *new);
+                }
+                Change::Toggle { id, old, new } => {
+                    uia::raise_toggle_changed(self.hwnd, *id, *old, *new);
+                }
             }
+        }
+    }
+
+    /// Sends an on-screen message to the screen reader's live region.
+    pub(crate) fn uia_announce(&self, text: &str) {
+        if uia::clients_are_listening()
+            && let Some(n) = osd_notification(text)
+        {
+            uia::raise_notification(self.hwnd, &n);
         }
     }
 
@@ -273,6 +327,9 @@ impl App {
                 None => ElemId::SettingsPane,
             });
         }
+        if self.settings_open {
+            return None;
+        }
         if self.orient_hit(p.x, p.y) {
             return Some(ElemId::Orient);
         }
@@ -338,7 +395,7 @@ impl App {
                 usable
             }
             ElemId::Orient => {
-                let usable = self.orient_state().is_some();
+                let usable = !self.settings_open && self.orient_state().is_some();
                 if usable {
                     self.reset_view();
                 }
@@ -422,13 +479,18 @@ impl App {
     }
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
+        // A client may send NaN or infinity; neither is a position or a volume.
+        if !value.is_finite() || self.settings_open {
+            return false;
+        }
         let done = match id {
             ElemId::Bar(WidgetId::Seek) if self.cast_active() && self.view_duration() > 0.0 => {
                 self.cast_seek_to(value);
                 true
             }
-            ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
+            ElemId::Bar(WidgetId::Seek) if !self.cast_active() && self.st.duration > 0.0 => {
                 let target = value.clamp(0.0, self.st.duration);
+                self.recent_user_seeked();
                 self.engine
                     .run_keyed("seek", move |p| p.seek_absolute(target));
                 self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));

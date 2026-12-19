@@ -2,7 +2,7 @@
 
 pub mod ui_bar;
 
-mod bar;
+pub(crate) mod bar;
 pub mod bottom_bar;
 pub mod osd;
 mod osd_ui;

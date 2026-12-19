@@ -8,28 +8,50 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SetTimer};
 
+/// What the bar shows of the playback: the local player, or the TV while casting. The bar and
+/// the screen reader tree both read it, so they agree.
+pub(crate) struct Playback {
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+}
+
 impl App {
-    fn bar_view(&self) -> BarView {
+    pub(crate) fn playback_view(&self) -> Playback {
         // While casting the bar shows the TV: its position, state and volume.
         let tv = self.cast.active.as_ref();
         let local_pos = self
             .scrub
             .or_else(|| self.seek_shown.map(|(t, _)| t))
             .unwrap_or(self.st.position);
-        let pos = match tv {
+        let position = match tv {
             Some(a) => self.scrub.unwrap_or(a.machine.position()),
             None => local_pos,
         };
-        BarView {
-            has_media: self.has_media,
-            position: pos,
+        Playback {
+            position,
             duration: self.view_duration(),
-            buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
             paused: tv.map_or(self.st.paused, |a| {
                 a.machine.phase() == crate::cast::Phase::Paused
             }),
             volume: tv.map_or(self.st.volume, |a| a.volume),
             muted: tv.map_or(self.st.muted, |a| a.muted_from.is_some()),
+        }
+    }
+
+    fn bar_view(&self) -> BarView {
+        let tv = self.cast.active.as_ref();
+        let playback = self.playback_view();
+        BarView {
+            has_media: self.has_media,
+            position: playback.position,
+            duration: playback.duration,
+            buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
+            paused: playback.paused,
+            volume: playback.volume,
+            muted: playback.muted,
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             subtitles_on: self.st.subtitle_track.is_some(),
@@ -58,6 +80,7 @@ impl App {
         if self.ui.as_mut().is_some_and(|ui| ui.set_status(&status)) {
             self.needs_commit = true;
         }
+        self.uia_sync_bar_events();
     }
 
     pub(crate) fn sync_working(&mut self) {

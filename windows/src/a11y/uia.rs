@@ -21,23 +21,26 @@ use windows::Win32::UI::Accessibility::{
     IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionItemProvider_Impl,
     IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl, NavigateDirection,
     NavigateDirection_FirstChild, NavigateDirection_LastChild, NavigateDirection_NextSibling,
-    NavigateDirection_Parent, NavigateDirection_PreviousSibling, ProviderOptions,
-    StructureChangeType_ChildrenInvalidated, ToggleState, ToggleState_Off, ToggleState_On,
-    UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
-    UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
-    UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId,
-    UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_ListControlTypeId,
-    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
-    UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
+    NavigateDirection_Parent, NavigateDirection_PreviousSibling, NotificationKind_ActionCompleted,
+    NotificationProcessing_All, ProviderOptions, StructureChangeType_ChildrenInvalidated,
+    ToggleState, ToggleState_Off, ToggleState_On, UIA_AutomationFocusChangedEventId,
+    UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_GroupControlTypeId,
+    UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsContentElementPropertyId,
+    UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsOffscreenPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+    UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ValuePatternId, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent,
-    UiaRaiseAutomationPropertyChangedEvent, UiaRaiseStructureChangedEvent, UiaRect,
+    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
+    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent,
+    UiaRaiseNotificationEvent, UiaRaiseStructureChangedEvent, UiaRect,
 };
 use windows::core::{
     BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
 };
 
+use crate::a11y::events::{Notification, Processing};
 use crate::app::{App, Unavailable, with_app};
 use crate::draw::widgets::WidgetId;
 use crate::panels::settings::settings_panel::RowId;
@@ -466,6 +469,11 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
         {
             return Err(unavailable());
         }
+        // Only the playlist can be given the keyboard focus from outside; claiming success for
+        // the rest would tell the client the focus moved when it did not.
+        if !matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_)) {
+            return Err(Error::from_hresult(E_FAIL));
+        }
         Ok(())
     }
 
@@ -636,6 +644,72 @@ pub fn raise_name_changed(hwnd: HWND, id: ElemId, old: &str, new: &str) {
         unsafe { UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_NamePropertyId, &old, &new) }
     {
         log::debug!("cannot raise the name change event: {e}");
+    }
+}
+
+fn provider_of(hwnd: HWND, id: ElemId) -> IRawElementProviderSimple {
+    if id == ElemId::Root {
+        root(hwnd.0 as isize)
+    } else {
+        element(hwnd.0 as isize, id)
+    }
+}
+
+/// Tells listening clients that the range value of `id` changed.
+pub fn raise_value_changed(hwnd: HWND, id: ElemId, old: f64, new: f64) {
+    let provider = provider_of(hwnd, id);
+    let (old, new) = (VARIANT::from(old), VARIANT::from(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe {
+        UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_RangeValueValuePropertyId, &old, &new)
+    } {
+        log::debug!("cannot raise the value change event: {e}");
+    }
+}
+
+/// Tells listening clients that the toggle state of `id` changed.
+pub fn raise_toggle_changed(hwnd: HWND, id: ElemId, old: bool, new: bool) {
+    let provider = provider_of(hwnd, id);
+    let state = |on: bool| {
+        VARIANT::from(if on {
+            ToggleState_On.0
+        } else {
+            ToggleState_Off.0
+        })
+    };
+    let (old, new) = (state(old), state(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe {
+        UiaRaiseAutomationPropertyChangedEvent(
+            &provider,
+            UIA_ToggleToggleStatePropertyId,
+            &old,
+            &new,
+        )
+    } {
+        log::debug!("cannot raise the toggle change event: {e}");
+    }
+}
+
+/// Sends a message to the screen reader's live region (what Narrator and NVDA read aloud).
+pub fn raise_notification(hwnd: HWND, notification: &Notification) {
+    let provider = root(hwnd.0 as isize);
+    let processing = match notification.processing {
+        Processing::Queued => NotificationProcessing_All,
+    };
+    let text = BSTR::from(notification.text.as_str());
+    let activity = BSTR::from("lanterna.osd");
+    // SAFETY: the provider and both strings outlive the call.
+    if let Err(e) = unsafe {
+        UiaRaiseNotificationEvent(
+            &provider,
+            NotificationKind_ActionCompleted,
+            processing,
+            &text,
+            &activity,
+        )
+    } {
+        log::debug!("cannot raise the notification event: {e}");
     }
 }
 
