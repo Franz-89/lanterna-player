@@ -19,12 +19,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
+. "$PSScriptRoot\Version.ps1"
 
-if (-not $Version) {
-    $m = Select-String -Path 'windows\Cargo.toml' -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
-    if (-not $m) { throw 'No version found in windows\Cargo.toml' }
-    $Version = $m.Matches[0].Groups[1].Value
-}
+if (-not $Version) { $Version = Get-LanternaVersion $root }
 if (-not $OutDir) { $OutDir = Join-Path $root 'windows\installer\dist' }
 
 if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
@@ -97,7 +94,7 @@ try {
 }
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
-$out = Join-Path $OutDir "Lanterna-Setup-$Version-x64.exe"
+$out = Join-Path $OutDir (Get-InstallerName $Version)
 Copy-Item (Join-Path $release 'lanterna-setup.exe') $out -Force
 Sign-File $out
 

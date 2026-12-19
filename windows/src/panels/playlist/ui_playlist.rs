@@ -11,15 +11,10 @@ impl Ui {
         let height = self.settings_rect_px().h / self.scale;
         let width = PlaylistPanel::width_for(self.client_dip().0);
         let panel = PlaylistPanel::new(width, height, paths, current);
-        let t = self.settings_t();
-        let before = self.content_width_px();
-        self.settings = Some(SettingsUi {
-            model: SettingsPanel::new(Vec::new(), height), about: None, shortcuts: None, playlist: Some(panel), t,
-        });
-        if self.content_width_px() != before {
-            self.layout();
-        }
-        self.draw_settings()
+        self.replace_overlay(|_, t| SettingsUi {
+            playlist: Some(panel),
+            ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t)
+        })
     }
 
     pub fn playlist_ref(&self) -> Option<&PlaylistPanel> {
@@ -32,8 +27,6 @@ impl Ui {
 
     pub fn playlist_hit(&self, x_px: i32, y_px: i32) -> Option<Option<playlist_panel::Part>> {
         let panel = self.playlist_ref()?;
-        let r = self.settings_rect_px();
-        let (x, y) = (x_px as f32, y_px as f32);
-        r.contains(x, y).then(|| panel.hit((x - r.x) / self.scale, (y - r.y) / self.scale))
+        self.overlay_hit(x_px, y_px, |x, y| panel.hit(x, y))
     }
 }

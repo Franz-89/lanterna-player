@@ -51,15 +51,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-pub fn encode_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
+pub use lanterna_kit::platform::hex::encode_hex;
 
 /// Computes the SHA-256 digest of a file using Windows BCrypt (streaming with a 1 MiB buffer).
 pub fn sha256_file(path: &Path) -> io::Result<[u8; 32]> {

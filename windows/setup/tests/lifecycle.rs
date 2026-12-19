@@ -37,19 +37,6 @@ impl Sandbox {
     }
 }
 
-fn sandbox_paths(root: &Path) -> Paths {
-    let roaming = root.join("roaming").join("Lanterna");
-    Paths {
-        install_dir: root.join("Programs").join("Lanterna"),
-        start_menu_dir: root.join("start-menu"),
-        desktop_dir: root.join("desktop"),
-        settings_dir: roaming.clone(),
-        roaming_data_dir: roaming,
-        local_data_dir: root.join("local").join("Lanterna"),
-        temp_dir: root.join("temp"),
-    }
-}
-
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let registry = self.registry.clear_sandbox();
@@ -106,7 +93,7 @@ fn check_shortcut(file: &Path, install_dir: &Path) {
 #[test]
 fn install_upgrade_uninstall() {
     let sandbox = Sandbox::new();
-    let paths = sandbox_paths(&sandbox.root);
+    let paths = Paths::sandbox(&sandbox.root);
     let engine = Engine::new(paths.clone(), sandbox.registry.clone()).unwrap();
     let canary = Value::String("other-player".into());
     sandbox.set(MKV, "", canary.clone());
@@ -222,7 +209,7 @@ fn running_uninstaller_removes_everything_including_itself() {
 
 fn shared_sandbox() -> (Sandbox, Paths, Engine) {
     let sandbox = Sandbox::new();
-    let paths = sandbox_paths(&sandbox.root);
+    let paths = Paths::sandbox(&sandbox.root);
     let engine = Engine::new(paths.clone(), sandbox.registry.clone()).unwrap();
     (sandbox, paths, engine)
 }
@@ -535,7 +522,7 @@ fn a_junction_in_the_test_root_is_refused() {
         .stdout(Stdio::null()).status().unwrap();
     assert!(status.success());
     let sandbox = Sandbox { root: root.clone(), registry: Registry::sandbox(&random_id().unwrap()).unwrap() };
-    let paths = sandbox_paths(&root);
+    let paths = Paths::sandbox(&root);
     let engine = Engine::new(paths, sandbox.registry.clone()).unwrap().with_test_root(root.clone());
     assert!(engine.install(FIXTURE, &InstallOptions::default()).is_err());
     assert_eq!(fs::read(outside.join("Lanterna").join("lanterna.exe")).unwrap(), b"real");
@@ -661,7 +648,7 @@ fn child_update_from_the_install_folder() {
     let Some(root) = std::env::var_os(CHILD_SANDBOX) else { return };
     let root = PathBuf::from(root);
     let id = root.file_name().unwrap().to_string_lossy().replacen("LanternaSetupTest-", "", 1);
-    let engine = Engine::new(sandbox_paths(&root), Registry::sandbox(&id).unwrap()).unwrap();
+    let engine = Engine::new(Paths::sandbox(&root), Registry::sandbox(&id).unwrap()).unwrap();
     engine.install_silent(FIXTURE, None).unwrap();
 }
 

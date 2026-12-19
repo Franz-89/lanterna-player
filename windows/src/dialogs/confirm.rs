@@ -37,16 +37,15 @@ use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
 use lanterna_kit::strings::{self};
-use lanterna_kit::window::{dpi_of, load_icon, style_frame};
+use lanterna_kit::window::{ChildWindowSpec, create_child, dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use lanterna_kit::window::outer_size_for_client;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
-use windows::Win32::UI::Shell::SetWindowSubclass;
+use windows::Win32::UI::Shell::SUBCLASSPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, w};
 
@@ -95,12 +94,7 @@ const SS_NOTIFY: u32 = 0x0100;
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            // SAFETY: validates the update region; the drawing goes through composition.
-            unsafe {
-                BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-            }
+            lanterna_kit::window::validate_paint(hwnd);
             dispatch(Dialog::paint);
         }
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => dispatch(Dialog::paint),
@@ -208,17 +202,8 @@ fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
     let registered = *REGISTERED.get_or_init(|| {
         // SAFETY: loads resources of this module and registers a class whose procedure is in it.
         unsafe {
-            let class = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(window_proc),
-                hInstance: instance,
-                lpszClassName: CLASS,
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                hIcon: load_icon(instance, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
-                hIconSm: load_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
-                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-                ..Default::default()
-            };
+            let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            let class = top_level_class(instance, CLASS, Some(window_proc), WNDCLASS_STYLES(0), cursor);
             RegisterClassExW(&class) != 0
         }
     });
@@ -227,14 +212,7 @@ fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
 
 /// Work area of a monitor, as left, top, right, bottom.
 fn work_area(monitor: HMONITOR) -> Option<[i32; 4]> {
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    // SAFETY: valid structure with its size set.
-    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some([
-        info.rcWork.left,
-        info.rcWork.top,
-        info.rcWork.right,
-        info.rcWork.bottom,
-    ])
+    monitor_info(monitor).map(|info| [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom])
 }
 
 /// Outer size in pixels of a window with the client area of `layout` at `dpi`.
@@ -243,34 +221,13 @@ fn frame_size(layout: &Layout, dpi: u32, ex_style: WINDOW_EX_STYLE) -> windows::
     outer_size_for_client((pixels(layout.size.0, scale), pixels(layout.size.1, scale)), STYLE, ex_style, dpi)
 }
 
-fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE) -> windows::core::Result<HWND> {
-    let text = wide(text);
-    // SAFETY: the text is NUL terminated and outlives the call.
-    unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class,
-            PCWSTR(text.as_ptr()),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            0,
-            0,
-            Some(parent),
-            None,
-            Some(instance),
-            None,
-        )
-    }
+/// A native child control of the dialog (the dialog's own pixels are drawn over it).
+fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE, subclass: SUBCLASSPROC) -> windows::core::Result<HWND> {
+    create_child(parent, instance, ChildWindowSpec { class, text, style, rect: [0; 4], subclass })
 }
 
 fn button(parent: HWND, instance: HINSTANCE, label: &str, kind: i32) -> windows::core::Result<HWND> {
-    let hwnd = child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32))?;
-    // SAFETY: the subclass procedure lives as long as the process.
-    if !unsafe { SetWindowSubclass(hwnd, Some(button_proc), 1, parent.0 as usize) }.as_bool() {
-        return Err(Error::from_thread());
-    }
-    Ok(hwnd)
+    child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32), Some(button_proc))
 }
 
 /// Everything the dialog needs once its window exists.
@@ -288,7 +245,7 @@ fn build(
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
     // The message is a native text window, for screen readers; its pixels are hidden by the drawing.
-    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY))?;
+    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY), None)?;
     let check = check
         .map(|label| button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox { hwnd, label: label.to_string() }))
         .transpose()?;
@@ -345,8 +302,7 @@ fn show_dialog(
     // SAFETY: window and monitor queries with valid out parameters.
     let (monitor, dpi, ex_style, anchor) = unsafe {
         let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
-        let (mut dpi, mut dpi_y) = (GetDpiForSystem(), 0);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        let dpi = monitor_dpi(monitor);
         // An owned window of a topmost owner (a fullscreen window may be) must stay above it.
         let topmost = GetWindowLongPtrW(owner, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
         let mut rect = RECT::default();
@@ -446,25 +402,12 @@ fn destroy_unrun(hwnd: HWND) {
 
 /// Runs the messages of the dialog until its window is gone.
 fn run_loop() {
-    let mut msg = MSG::default();
-    loop {
-        // SAFETY: standard message loop of the thread.
-        let received = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
-        if received <= 0 {
-            break;
-        }
+    let _ = lanterna_kit::window::run_message_loop(|msg| {
         if msg.message == WM_LBUTTONDOWN {
             with_dialog(|d| d.keyboard_focus = false);
         }
-        if msg.message == WM_KEYDOWN && handle_key(&msg) {
-            continue;
-        }
-        // SAFETY: the message was just received.
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+        msg.message == WM_KEYDOWN && handle_key(msg)
+    });
 }
 
 fn handle_key(msg: &MSG) -> bool {

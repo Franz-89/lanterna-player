@@ -11,7 +11,7 @@ impl App {
         use playlist_panel::Part;
         let ui = self.ui.as_ref()?;
         let panel = ui.playlist_ref()?;
-        let to_screen = |r: Rect| self.screen_rect(ui.about_local_to_px(r));
+        let to_screen = |r: Rect| self.screen_rect(ui.overlay_rect_to_px(r));
         let title = strings::text(strings::Key::PlaylistTitle);
         let info = match id {
             ElemId::PlaylistPane => {

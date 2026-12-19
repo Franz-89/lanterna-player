@@ -1,12 +1,7 @@
 # UI Automation check: lists the element tree, invokes play/pause, sets the sliders and drives the settings panel.
 param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe", [string]$Sample = "C:\WebDev\lanterna\samples")
 . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$UIA = [System.Windows.Automation.AutomationElement]; $Scope = [System.Windows.Automation.TreeScope]
-function Child($root, [string]$id) {
-  $c = New-Object System.Windows.Automation.PropertyCondition ($UIA::AutomationIdProperty), $id
-  $root.FindFirst($Scope::Descendants, $c)
-}
+. "$PSScriptRoot\Uia.ps1"
 $profile = "$env:TEMP\lanterna-uia-profile"; Remove-Item $profile -Recurse -Force -ErrorAction SilentlyContinue
 $app = Start-Lanterna $Exe @("--profile-dir", $profile, "`"$Sample\multi-audio-subs.mkv`"")
 $h = $app.Hwnd

@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, COINIT_APARTMENTTHREADED, CoTaskMemFree};
+use lanterna_kit::platform::com::Apartment;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, IFileOpenDialog, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -48,7 +49,7 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
     // SAFETY: COM is initialised for this thread and released before returning; all strings
     // handed to the dialog outlive the calls that use them.
     unsafe {
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
         let result = (|| {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let pattern = |extensions: &[&str]| extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
@@ -79,9 +80,7 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
             CoTaskMemFree(Some(name.0 as *const _));
             Ok(path)
         })();
-        if com {
-            CoUninitialize();
-        }
+        drop(apartment);
         result
     }
 }

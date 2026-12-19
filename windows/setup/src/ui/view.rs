@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use lanterna_kit::controls::{
-    draw_control_frame, draw_honey_face, draw_lantern_with_glow, draw_stepper, draw_switch,
+    draw_control_frame, draw_lantern_with_glow, draw_primary_button, draw_stepper, draw_switch,
 };
 use lanterna_kit::gfx::{Align, Canvas, Fonts, Result};
 use lanterna_kit::strings::{Key, UI_LANGUAGES, text_in};
@@ -440,13 +440,19 @@ impl Scene {
     }
 
     fn text(&mut self, id: Id, name: &str, rect: Rect, format: &IDWriteTextFormat, color: Color) {
+        self.push_text(id, name, rect, format, color, None);
+    }
+
+    /// Registers a text item named `name` (what accessibility reads); `shortened` is the text drawn when it
+    /// had to be cut to fit.
+    fn push_text(&mut self, id: Id, name: &str, rect: Rect, format: &IDWriteTextFormat, color: Color, shortened: Option<String>) {
         let item = self.item(id, Kind::Text, rect, name);
         self.texts.push(Text {
             item,
             format: format.clone(),
             color,
             rect,
-            shortened: None,
+            shortened,
         });
     }
 
@@ -484,14 +490,7 @@ impl Scene {
                 }
             }
             rect.h = fonts.wrapped_height(&shortened, format, rect.w)?;
-            let item = self.item(id, Kind::Text, rect, name);
-            self.texts.push(Text {
-                item,
-                format: format.clone(),
-                color,
-                rect,
-                shortened: Some(shortened),
-            });
+            self.push_text(id, name, rect, format, color, Some(shortened));
             return Ok(rect.bottom());
         }
         self.text(id, name, rect, format, color);
@@ -599,11 +598,13 @@ impl Scene {
                 Kind::Button => {
                     let primary = item.id == Id::Primary;
                     if primary {
-                        draw_honey_face(
+                        draw_primary_button(
                             c,
                             r,
+                            &item.name,
                             action.hot == Some(item.id),
                             action.pressed == Some(item.id),
+                            focused,
                         )?;
                     } else {
                         c.fill_rrect(
@@ -612,15 +613,10 @@ impl Scene {
                             action.highlight(item.id).unwrap_or(theme::BUTTON_BG),
                         );
                         c.rim(r, r.h / 2.0)?;
-                    }
-                    c.text(
-                        &item.name,
-                        r,
-                        &c.fonts.button,
-                        if primary { theme::INK } else { theme::TEXT },
-                    );
-                    if focused {
-                        c.focus(r, r.h / 2.0);
+                        c.text(&item.name, r, &c.fonts.button, theme::TEXT);
+                        if focused {
+                            c.focus(r, r.h / 2.0);
+                        }
                     }
                 }
                 Kind::Progress(fraction) => {

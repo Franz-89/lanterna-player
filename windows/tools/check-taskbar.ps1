@@ -29,8 +29,7 @@ function Hover-Thumb($btn) {
   Start-Sleep -Milliseconds 600; $t
 }
 function Shot-Rect($rect, $path) {
-  $bmp = New-Object System.Drawing.Bitmap ([int]$rect.Width), ([int]$rect.Height)
-  $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen([int]$rect.X, [int]$rect.Y, 0, 0, $bmp.Size); $g.Dispose(); $bmp.Save($path); $bmp.Dispose()
+  $bmp = Get-ScreenBitmap ([int]$rect.X) ([int]$rect.Y) ([int]$rect.Width) ([int]$rect.Height); $bmp.Save($path); $bmp.Dispose()
 }
 $app = Start-Lanterna $Exe @("--profile-dir", $profile, "`"C:\WebDev\lanterna\samples\h264-1080p.mp4`"") 6000
 try {

@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
     WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance};
+use lanterna_kit::platform::com::Apartment;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use std::os::windows::ffi::OsStrExt;
@@ -119,8 +120,8 @@ impl Drop for ThumbWorker {
 }
 
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, message: u32) {
-    // SAFETY: COM is initialised and uninitialised on this thread only.
-    let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    // COM is initialised and uninitialised on this thread only.
+    let apartment = Apartment::enter_best_effort(COINIT_MULTITHREADED);
     let mut generator: Option<ThumbnailGenerator> = None;
     loop {
         let (gen_id, req) = {
@@ -128,10 +129,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
             loop {
                 if s.stop {
                     drop(s);
-                    if com {
-                        // SAFETY: paired with the successful CoInitializeEx above.
-                        unsafe { CoUninitialize() };
-                    }
+                    drop(apartment);
                     return;
                 }
                 if let Some(r) = s.request.take() {

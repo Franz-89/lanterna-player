@@ -28,28 +28,10 @@ impl Ui {
             shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
         };
         let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure);
-        let t = self.settings_t();
-        let before = self.content_width_px();
-        match self.settings.as_mut() {
-            Some(s) => {
-                s.about = None;
-                s.shortcuts = Some(panel);
-                s.playlist = None;
-            }
-            None => {
-                self.settings = Some(SettingsUi {
-                    model: SettingsPanel::new(Vec::new(), height),
-                    about: None,
-                    shortcuts: Some(panel),
-                    playlist: None,
-                    t,
-                })
-            }
-        }
-        if self.content_width_px() != before {
-            self.layout();
-        }
-        self.draw_settings()
+        self.replace_overlay(|prev, t| match prev {
+            Some(s) => SettingsUi { about: None, shortcuts: Some(panel), playlist: None, ..s },
+            None => SettingsUi { shortcuts: Some(panel), ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t) },
+        })
     }
 
     pub fn shortcuts_mut(&mut self) -> Option<&mut ShortcutsPanel> {
@@ -59,13 +41,6 @@ impl Ui {
     /// What lies under a client-pixel point while the shortcuts panel is shown: `None` outside the panel.
     pub fn shortcuts_hit(&self, x_px: i32, y_px: i32) -> Option<Option<shortcuts_panel::Part>> {
         let p = self.shortcuts_ref()?;
-        let r = self.settings_rect_px();
-        if !r.contains(x_px as f32, y_px as f32) {
-            return None;
-        }
-        Some(p.hit(
-            (x_px as f32 - r.x) / self.scale,
-            (y_px as f32 - r.y) / self.scale,
-        ))
+        self.overlay_hit(x_px, y_px, |x, y| p.hit(x, y))
     }
 }

@@ -1,6 +1,8 @@
 //! Per-user Lanterna setup engine for Windows.
 pub mod cli;
 pub mod payload;
+#[path = "../payload_format.rs"]
+mod payload_format;
 pub mod registry;
 pub mod ui;
 

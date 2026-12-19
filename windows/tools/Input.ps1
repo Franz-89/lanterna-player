@@ -1,6 +1,6 @@
 # Real-input test helpers for lanterna.exe: SendInput mouse/keyboard, window lookup and DPI-aware captures.
 # Dot-source this file:  . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System;
 using System.Collections.Generic;
@@ -120,16 +120,27 @@ function Region-Is-Ours($h, $l, $t, $w, $ht) {
     if (-not [NO]::Owned([int]($l + $w * $fx), [int]($t + $ht * $fy), $pid2)) { return $false } } }
   $true
 }
+# Bitmap of a screen rectangle (physical pixels).
+function Get-ScreenBitmap($x, $y, $w, $ht) {
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose(); $bmp
+}
+# Bitmap of the whole outer window drawn by PrintWindow (works when the window is covered).
+function Get-PrintedWindowBitmap($h) {
+  $r = Get-WinRect $h; $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+  $g = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc(); [void][NP]::PrintWindow([IntPtr]$h, $hdc, 2); $g.ReleaseHdc($hdc); $g.Dispose()
+  $bmp
+}
+# Saves a capture as a PNG (creating the folder) and disposes it.
+function Save-CaptureBitmap($bmp, [string]$path) {
+  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+}
 # Bitmap of a client sub-rectangle: a screen copy when nothing foreign covers it, else a PrintWindow crop.
 function Get-ClientBitmap($h, $x, $y, $w, $ht) {
   $c = Get-Client $h
-  if (Region-Is-Ours $h ($c.L + $x) ($c.T + $y) $w $ht) {
-    $bmp = New-Object System.Drawing.Bitmap $w, $ht
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($c.L + $x, $c.T + $y, 0, 0, (New-Object System.Drawing.Size $w, $ht)); $g.Dispose(); return $bmp
-  }
-  $r = Get-WinRect $h; $full = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
-  $g = [System.Drawing.Graphics]::FromImage($full); $hdc = $g.GetHdc(); [void][NP]::PrintWindow([IntPtr]$h, $hdc, 2); $g.ReleaseHdc($hdc); $g.Dispose()
+  if (Region-Is-Ours $h ($c.L + $x) ($c.T + $y) $w $ht) { return (Get-ScreenBitmap ($c.L + $x) ($c.T + $y) $w $ht) }
+  $r = Get-WinRect $h; $full = Get-PrintedWindowBitmap $h
   $bmp = New-Object System.Drawing.Bitmap $w, $ht
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $ht), (New-Object System.Drawing.Rectangle ($c.L - $r.L + $x), ($c.T - $r.T + $y), $w, $ht), [System.Drawing.GraphicsUnit]::Pixel)
@@ -154,16 +165,15 @@ function Wiggle($h, $x = 300, $y = 300) {
   Move-Client $h ($x + 37) ($y + 11); Start-Sleep -Milliseconds 30
   Move-Client $h ($x + 90) ($y + 25)
 }
-function Click-Client($h, $x, $y) {
-  if (-not (Point-Is-Ours $h $x $y)) { Write-Host "WARN: click skipped, the player is covered there"; return }
+function Click-ClientButton($h, $x, $y, [bool]$right) {
+  $name = if ($right) { "right click" } else { "click" }
+  if (-not (Point-Is-Ours $h $x $y)) { Write-Host "WARN: $name skipped, the player is covered there"; return }
   Move-Client $h $x $y; Start-Sleep -Milliseconds 60
-  [NI]::Button($true); Start-Sleep -Milliseconds 40; [NI]::Button($false)
+  if ($right) { [NI]::RightButton($true); Start-Sleep -Milliseconds 40; [NI]::RightButton($false) }
+  else { [NI]::Button($true); Start-Sleep -Milliseconds 40; [NI]::Button($false) }
 }
-function RightClick-Client($h, $x, $y) {
-  if (-not (Point-Is-Ours $h $x $y)) { Write-Host "WARN: right click skipped, the player is covered there"; return }
-  Move-Client $h $x $y; Start-Sleep -Milliseconds 60
-  [NI]::RightButton($true); Start-Sleep -Milliseconds 40; [NI]::RightButton($false)
-}
+function Click-Client($h, $x, $y) { Click-ClientButton $h $x $y $false }
+function RightClick-Client($h, $x, $y) { Click-ClientButton $h $x $y $true }
 function Drag-Client($h, $x0, $y0, $x1, $y1, [int]$steps = 12) {
   if (-not (Point-Is-Ours $h $x0 $y0)) { Write-Host "WARN: drag skipped, the player is covered there"; return }
   Move-Client $h $x0 $y0; Start-Sleep -Milliseconds 80; [NI]::Button($true); Start-Sleep -Milliseconds 60
@@ -178,21 +188,28 @@ function Press-With($mod, $vk) {
   [NI]::KeyEvent([uint16]$vk, $true); [NI]::KeyEvent([uint16]$vk, $false); Start-Sleep -Milliseconds 30
   [NI]::KeyEvent([uint16]$mod, $false); Start-Sleep -Milliseconds 90
 }
+# Opens the Subtitles submenu of the player's context menu (right click, Down, Down, Right) and waits $SettleMs.
+function Open-SubtitleMenu($Hwnd, [int]$SettleMs = 300) {
+  RightClick-Client $Hwnd 700 500; Start-Sleep -Milliseconds 500
+  Press 0x28; Press 0x28; Press 0x27; Start-Sleep -Milliseconds $SettleMs
+}
+# Types $Path into the file picker the player opened and confirms it, but only while the player owns the foreground.
+function Submit-FilePickerPath([string]$Path, [int]$TypeDelayMs = 300) {
+  if (Foreground-Is-Ours) {
+    [System.Windows.Forms.SendKeys]::SendWait($Path.Replace("(", "{(}").Replace(")", "{)}")); Start-Sleep -Milliseconds $TypeDelayMs
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+  } else { Write-Host "WARN: dialog is not foreground, typing skipped" }
+}
 function Letter($c) { Press ([int][char]$c.ToString().ToUpper()) }
 
 # Captures the client area of the window to a PNG (physical pixels).
 function Shot($h, $path) {
-  $c = Get-Client $h; $bmp = Get-ClientBitmap $h 0 0 $c.W $c.H
-  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+  $c = Get-Client $h; Save-CaptureBitmap (Get-ClientBitmap $h 0 0 $c.W $c.H) $path
 }
 # Captures the whole outer window (title bar included).
 function Shot-Window($h, $path) {
-  $r = Get-WinRect $h; $w = $r.R - $r.L; $ht = $r.B - $r.T
-  $bmp = New-Object System.Drawing.Bitmap $w, $ht
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-  $g.Dispose(); New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
-  $bmp.Save($path); $bmp.Dispose()
+  $r = Get-WinRect $h
+  Save-CaptureBitmap (Get-ScreenBitmap $r.L $r.T ($r.R - $r.L) ($r.B - $r.T)) $path
 }
 # Counts near-white pixels of a client sub-rectangle (x, y, w, h in physical client pixels): the controls draw white glyphs.
 function White-Count($h, $x, $y, $w, $ht) {
@@ -223,16 +240,11 @@ function Bar-Geom($h) {
 }
 # Saves a crop (client coordinates, physical px) of the window.
 function Shot-Crop($h, $x, $y, $w, $ht, $path) {
-  $bmp = Get-ClientBitmap $h $x $y $w $ht
-  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+  Save-CaptureBitmap (Get-ClientBitmap $h $x $y $w $ht) $path
 }
 function Shot-Bar($h, $path) { $g = Bar-Geom $h; $c = Get-Client $h; Shot-Crop $h ($g.BarX - 20) ($g.BarY - 300) ($g.BarW + 40) 420 $path }
 
 # Captures the whole window with PrintWindow (works when covered; popup menus are not part of it).
 function Print-Window($h, $path) {
-  $r = Get-WinRect $h; $w = $r.R - $r.L; $ht = $r.B - $r.T
-  $bmp = New-Object System.Drawing.Bitmap $w, $ht
-  $g = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc()
-  [void][NP]::PrintWindow([IntPtr]$h, $hdc, 2); $g.ReleaseHdc($hdc); $g.Dispose()
-  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null; $bmp.Save($path); $bmp.Dispose()
+  Save-CaptureBitmap (Get-PrintedWindowBitmap $h) $path
 }

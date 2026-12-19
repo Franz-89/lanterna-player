@@ -3,11 +3,12 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, RPC_E_CHANGED_MODE, WIN32_ERROR};
+use lanterna_kit::platform::com::Apartment as ComApartment;
+use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, WIN32_ERROR};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
-    CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile};
+    CoTaskMemFree, IPersistFile};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED,
     SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
@@ -66,29 +67,12 @@ pub(crate) fn notify_associations(registry: &Registry) {
     }
 }
 
-pub(crate) struct Apartment {
-    initialized: bool,
-}
+/// The COM apartment of the calling thread (see [`ComApartment`]), with the error as an I/O error.
+pub(crate) struct Apartment(#[allow(dead_code, reason = "held for its drop")] ComApartment);
 
 impl Apartment {
     pub(crate) fn enter() -> io::Result<Self> {
-        // Every successful initialization, including S_FALSE, is balanced by CoUninitialize.
-        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if result == RPC_E_CHANGED_MODE {
-            // The thread already uses another model (MTA). Shell links marshal there, and that
-            // initialization is not ours to undo.
-            return Ok(Self { initialized: false });
-        }
-        result.ok().map_err(com_error)?;
-        Ok(Self { initialized: true })
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if self.initialized {
-            unsafe { CoUninitialize() };
-        }
+        ComApartment::enter(COINIT_APARTMENTTHREADED).map(Self).map_err(com_error)
     }
 }
 

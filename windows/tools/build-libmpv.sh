@@ -243,6 +243,8 @@ SPVCROSS_OPTS=(-DSPIRV_CROSS_SHARED=OFF -DSPIRV_CROSS_STATIC=ON -DSPIRV_CROSS_CL
 SHADERC_OPTS=(-DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON
   -DSHADERC_ENABLE_WERROR_COMPILE=OFF -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF
   -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF -DENABLE_CTEST=OFF)
+# The FFmpeg libraries libmpv and ffmpeg.exe share, installed as lib<name>.dll.a and <name>-<major>.dll.
+FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # FFmpeg as shared libraries (libmpv-2.dll and ffmpeg.exe use the same DLLs). Decoding: every LGPL decoder, demuxer,
 # parser, bitstream filter and filter stays. Encoders and muxers only for what Lanterna needs: MJPEG and PNG (mpv
 # screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
@@ -372,7 +374,7 @@ build_ffmpeg() {
   # The licence FFmpeg's configure settled on, from its own summary: must be LGPL.
   grep -q "^License: LGPL version 2.1 or later" "$work/ffmpeg.log" \
     || fail "ffmpeg is not LGPL 2.1+: $(grep '^License:' "$work/ffmpeg.log")"
-  for lib in avcodec avformat avutil avfilter swscale swresample; do
+  for lib in "${FFMPEG_LIBS[@]}"; do
     [ -f "$prefix_u/lib/lib$lib.dll.a" ] || fail "ffmpeg did not install lib$lib.dll.a"
     # libmpv-2.dll is linked with -static, which only looks at lib*.a: the import library is a normal archive.
     cp "$prefix_u/lib/lib$lib.dll.a" "$prefix_u/lib/lib$lib.a"
@@ -380,7 +382,7 @@ build_ffmpeg() {
   [ -f "$prefix_u/bin/ffmpeg.exe" ] || fail "ffmpeg.exe was not built"
   # The DLLs and the program go to their own folder: later packages remove the DLLs in bin/ (they need static libs).
   rm -rf "${prefix_u:?}/ffmpeg-out"; mkdir -p "$prefix_u/ffmpeg-out"
-  for lib in avcodec avformat avutil avfilter swscale swresample; do
+  for lib in "${FFMPEG_LIBS[@]}"; do
     set -- "$prefix_u/bin/$lib"-[0-9]*.dll
     [ -f "$1" ] && [ $# -eq 1 ] || fail "expected exactly one $lib DLL in $prefix_u/bin"
     cp "$1" "$prefix_u/ffmpeg-out/"
@@ -580,7 +582,7 @@ log "check $dll"
 for f in "$dll" "$out"/av*.dll "$out"/sw*.dll "$out/ffmpeg.exe"; do
   bad="$(objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr 'A-Z' 'a-z' \
     | grep -v -E '^(kernel32|user32|gdi32|advapi32|shell32|ole32|oleaut32|ws2_32|winmm|bcrypt|crypt32|dxgi|d3d11|d3d9|d3d12|d3dcompiler_47|dwmapi|imm32|version|shlwapi|setupapi|uuid|avrt|mfplat|mf|mfreadwrite|propsys|shcore|userenv|bcryptprimitives|comdlg32|comctl32|rpcrt4|secur32|ncrypt|ntdll|msvcrt|ucrtbase|usp10|uxtheme|winspool\.drv|dcomp|dwrite|d2d1|windowscodecs|avifil32|msacm32|iphlpapi|winhttp|api-ms-win-[a-z0-9-]+)\.(dll|drv)$' \
-    | grep -v -E '^(avcodec|avformat|avutil|avfilter|swscale|swresample)-[0-9]+\.dll$' || true)"
+    | grep -v -E "^($(IFS='|'; echo "${FFMPEG_LIBS[*]}"))-[0-9]+\\.dll\$" || true)"
   [ -z "$bad" ] || fail "$(basename "$f") imports non-system libraries: $bad"
 done
 # ffmpeg.exe: LGPL only, the wanted encoders and muxers present, no GPL encoder.
