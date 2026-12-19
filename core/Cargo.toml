@@ -22,9 +22,13 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
 
 [dev-dependencies]
-# The tests of the optional download run with the plain `cargo test -p lanterna-core`.
-lanterna-core = { path = ".", features = ["https-download"] }
 tempfile = "3.27.0"
+
+# The tests of the optional HTTPS download run with the plain `cargo test -p lanterna-core` on Linux
+# and macOS; Windows never builds that feature.
+[target.'cfg(unix)'.dev-dependencies.lanterna-core]
+path = "."
+features = ["https-download"]
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"

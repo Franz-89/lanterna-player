@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod coord;
 pub mod events;
 pub mod http;
+pub mod install;
 pub mod lang;
 pub mod model_policy;
 pub mod planner;

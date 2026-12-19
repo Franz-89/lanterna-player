@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::Ordering;
 
 fn make_zip(dir: &Path, files: &[(&str, &[u8])]) -> std::path::PathBuf {
     let source = dir.join("source");
@@ -115,11 +116,4 @@ fn each_component_is_announced_as_soon_as_it_is_published() {
     assert_eq!(result, Err(Outcome::Cancelled));
     assert_eq!(published, ["first.bin"]);
     assert!(first.main_file(dir.path()).is_file());
-}
-
-#[test]
-fn parts_follow_the_component_kind() {
-    use lanterna_core::speech::catalog::{WHISPER_RUNTIME, WHISPER_TURBO};
-    assert_eq!(part_of(&WHISPER_RUNTIME), Part::Engine);
-    assert_eq!(part_of(&WHISPER_TURBO), Part::Model);
 }

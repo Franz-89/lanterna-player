@@ -9,7 +9,7 @@ use std::path::Path;
 use lanterna_core::speech::catalog::{self, Component, TranslationModel, WhisperModel};
 
 pub use lanterna_core::speech::catalog::{
-    cleanup_legacy, download_percent, legacy_translation_bytes, legacy_translation_files,
+    cleanup_legacy, legacy_translation_bytes, legacy_translation_files,
     megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};

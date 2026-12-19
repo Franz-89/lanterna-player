@@ -18,13 +18,7 @@ pub mod translate;
 pub mod worker;
 
 pub use lanterna_core::speech::events::{file_changed, file_session};
-
-/// What is being downloaded now (for the on-screen message).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Engine,
-    Model,
-}
+pub use lanterna_core::speech::install::Part;
 
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

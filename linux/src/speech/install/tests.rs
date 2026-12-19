@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 fn make_archive(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
     let source = dir.join("source");
@@ -83,11 +84,4 @@ fn a_stopped_run_downloads_nothing() {
         Err(Outcome::Cancelled)
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn parts_follow_the_component_kind() {
-    use lanterna_core::speech::catalog::{WHISPER_RUNTIME, WHISPER_TURBO};
-    assert_eq!(part_of(&WHISPER_RUNTIME), Part::Engine);
-    assert_eq!(part_of(&WHISPER_TURBO), Part::Model);
 }

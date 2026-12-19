@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
+pub use crate::util::decode_hex_32;
 use sha2::{Digest, Sha256};
 
 /// Why [`fetch_verified`] did not leave a file behind.
@@ -33,17 +34,6 @@ enum Piece {
     Data(Vec<u8>),
     End,
     Failed(FetchError),
-}
-
-pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 /// The SHA-256 of a file, read in pieces.
